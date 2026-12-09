@@ -74,7 +74,7 @@ use crate::taint::*;
 #[allow(unused_imports)]
 use crate::taint_kind::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_acc::{acc_ty, vacc};
+use crate::taint_acc::{acc_ty, vacc, aown};
 #[cfg(verus_keep_ghost)]
 use crate::taint_org::{ptr_free, pfuel};
 use vstd::prelude::*;
@@ -775,7 +775,7 @@ pub open spec fn dix(dt: DTabs, i: nat, l: nat) -> bool {
 }
 
 pub open spec fn didx_ok(dt: DTabs, i: nat, ps: Seq<ProjectionElem>) -> bool {
-    forall|q: int| 0 <= q < idx_locals(ps).len() ==> !dix(dt, i, #[trigger] idx_locals(ps)[q])
+    forall|k: int| 0 <= k < ps.len() && (#[trigger] ps[k]) is Index ==> !dix(dt, i, ps[k]->Index_0 as nat)
 }
 
 pub open spec fn dop_iok(dt: DTabs, i: nat, o: Operand) -> bool {
@@ -844,6 +844,163 @@ pub open spec fn dflow_ok(m: MirCrate, tp: TPol, dt: DTabs, i: nat, b: Body) -> 
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         ==> dstmt_flow_ok(m, tp, b, dt, i, #[trigger] b.blocks@[bb].statements@[k])
     &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> dterm_flow_ok(m, tp, b, dt, i, #[trigger] b.blocks@[bb].terminator.kind)
+}
+
+// ------------------------------------------------------------------ the deep flow test against the shallow one
+
+/// The deep table covers the shallow one at an index: a tainted index local has a secret own pair (E2: the deep test
+/// reads the index's own bits where the shallow one reads `t`).
+pub open spec fn dcov_ix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, ps: Seq<ProjectionElem>) -> bool {
+    forall|k: int| 0 <= k < ps.len() && (#[trigger] ps[k]) is Index && in_t(t, i as int, ps[k]->Index_0 as int) ==> dix(dt, i, ps[k]->Index_0 as nat)
+}
+
+pub open spec fn dcov_oix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, o: Operand) -> bool {
+    match o { Operand::Copy(p) => dcov_ix(t, dt, i, p.projection@), Operand::Move(p) => dcov_ix(t, dt, i, p.projection@), _ => true }
+}
+
+pub open spec fn dcov_rix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::AddressOf(_, p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::CopyForDeref(p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::Discriminant(p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::Len(p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::Ref(_, _, p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::Reborrow(_, _, p) => dcov_ix(t, dt, i, p.projection@),
+        Rvalue::Aggregate(_, os) => forall|k: int| 0 <= k < os@.len() ==> dcov_oix(t, dt, i, #[trigger] os@[k]),
+        Rvalue::BinaryOp(_, x, y) => dcov_oix(t, dt, i, x) && dcov_oix(t, dt, i, y),
+        Rvalue::CheckedBinaryOp(_, x, y) => dcov_oix(t, dt, i, x) && dcov_oix(t, dt, i, y),
+        Rvalue::Cast(_, o, _) => dcov_oix(t, dt, i, o),
+        Rvalue::Repeat(o, _) => dcov_oix(t, dt, i, o),
+        Rvalue::UnaryOp(_, o) => dcov_oix(t, dt, i, o),
+        Rvalue::Use(o, _) => dcov_oix(t, dt, i, o),
+        _ => true,
+    }
+}
+
+/// The deep table covers the shallow one at a value sink: an operand whose own bytes the kind tables hold secret has a
+/// secret own pair.
+pub open spec fn dcov_v(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, dt: DTabs, i: nat, o: Operand) -> bool {
+    kown(m, tp, b, t, kt, i, o) ==> dcown(m, tp, b, dt, i, o, false)
+}
+
+pub open spec fn dcov_bin(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, dt: DTabs, i: nat, op: BinOp, x: Operand, y: Operand) -> bool {
+    &&& (op is Div || op is Rem || op is Unknown) ==> dcov_v(m, tp, b, t, kt, dt, i, x) && dcov_v(m, tp, b, t, kt, dt, i, y)
+    &&& (op is Shl || op is ShlUnchecked || op is Shr || op is ShrUnchecked || op is Offset) ==> dcov_v(m, tp, b, t, kt, dt, i, y)
+}
+
+pub open spec fn dcov_stmt(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, dt: DTabs, i: nat, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => dcov_ix(t, dt, i, p.projection@) && dcov_rix(t, dt, i, rv) && match rv {
+            Rvalue::BinaryOp(op, x, y) => dcov_bin(m, tp, b, t, kt, dt, i, op, x, y),
+            Rvalue::CheckedBinaryOp(op, x, y) => dcov_bin(m, tp, b, t, kt, dt, i, op, x, y),
+            Rvalue::Cast(k, o, ty) => cast_vt(m, b, k, o, ty) ==> dcov_v(m, tp, b, t, kt, dt, i, o),
+            _ => true,
+        },
+        StatementKind::SetDiscriminant { place, variant_index: _ } => dcov_ix(t, dt, i, place.projection@),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => dcov_oix(t, dt, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
+            dcov_oix(t, dt, i, c.src) && dcov_oix(t, dt, i, c.dst) && dcov_oix(t, dt, i, c.count) && dcov_v(m, tp, b, t, kt, dt, i, c.count),
+        _ => true,
+    }
+}
+
+/// At a decision: a decided value whose bytes (a bool's: its bool byte) the shallow tables hold secret has a secret own
+/// pair; for a switch on zero alone, a secret nullness or identity pair (the deep test asks only whether it is zero).
+pub open spec fn dcov_term(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, dt: DTabs, i: nat, tk: TerminatorKind) -> bool {
+    match tk {
+        TerminatorKind::SwitchInt { discr, targets } => dcov_oix(t, dt, i, discr)
+            && (aown(m, tp, b, t, kt, at, i, discr) ==> dcown(m, tp, b, dt, i, discr, zero_only(targets))),
+        TerminatorKind::Assert { cond, .. } => dcov_oix(t, dt, i, cond) && (aown(m, tp, b, t, kt, at, i, cond) ==> dcown(m, tp, b, dt, i, cond, false)),
+        TerminatorKind::Call { func, args, destination, .. } =>
+            dcov_oix(t, dt, i, func) && dcov_ix(t, dt, i, destination.projection@) && forall|k: int| 0 <= k < args@.len() ==> dcov_oix(t, dt, i, #[trigger] args@[k]),
+        TerminatorKind::Drop { place, .. } => dcov_ix(t, dt, i, place.projection@),
+        _ => true,
+    }
+}
+
+/// **The deep table covers the shallow one at every sink of fn `i`.** The places it is weaker than equality of the
+/// two tests are named: an index (E2), and a switch on zero alone (nullness).
+pub open spec fn dcov(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, dt: DTabs, i: nat, b: Body) -> bool {
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> dcov_stmt(m, tp, b, t, kt, dt, i, #[trigger] b.blocks@[bb].statements@[k])
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> dcov_term(m, tp, b, t, kt, at, dt, i, #[trigger] b.blocks@[bb].terminator.kind)
+}
+
+proof fn lemma_dcov_ix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, ps: Seq<ProjectionElem>)
+    requires didx_ok(dt, i, ps), dcov_ix(t, dt, i, ps),
+    ensures idx_ok(t, i, ps),
+{
+}
+
+proof fn lemma_dcov_oix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, o: Operand)
+    requires dop_iok(dt, i, o), dcov_oix(t, dt, i, o),
+    ensures op_iok(t, i, o),
+{
+}
+
+proof fn lemma_dcov_rix(t: Seq<Seq<bool>>, dt: DTabs, i: nat, rv: Rvalue)
+    requires drv_iok(dt, i, rv), dcov_rix(t, dt, i, rv),
+    ensures rv_iok(t, i, rv),
+{
+    match rv {
+        Rvalue::Aggregate(_, os) => {
+            assert forall|k: int| 0 <= k < os@.len() implies op_iok(t, i, #[trigger] os@[k]) by { lemma_dcov_oix(t, dt, i, os@[k]); }
+        },
+        Rvalue::BinaryOp(_, x, y) => { lemma_dcov_oix(t, dt, i, x); lemma_dcov_oix(t, dt, i, y); },
+        Rvalue::CheckedBinaryOp(_, x, y) => { lemma_dcov_oix(t, dt, i, x); lemma_dcov_oix(t, dt, i, y); },
+        Rvalue::Cast(_, o, _) => lemma_dcov_oix(t, dt, i, o),
+        Rvalue::Repeat(o, _) => lemma_dcov_oix(t, dt, i, o),
+        Rvalue::UnaryOp(_, o) => lemma_dcov_oix(t, dt, i, o),
+        Rvalue::Use(o, _) => lemma_dcov_oix(t, dt, i, o),
+        _ => {},
+    }
+}
+
+proof fn lemma_dcov_stmt(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, dt: DTabs, i: nat, s: Statement)
+    requires dstmt_flow_ok(m, tp, b, dt, i, s), dcov_stmt(m, tp, b, t, kt, dt, i, s),
+    ensures kstmt_flow_ok(m, tp, b, t, kt, i, s),
+{
+    match s.kind {
+        StatementKind::Assign(p, rv) => { lemma_dcov_ix(t, dt, i, p.projection@); lemma_dcov_rix(t, dt, i, rv); },
+        StatementKind::SetDiscriminant { place, variant_index: _ } => lemma_dcov_ix(t, dt, i, place.projection@),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => lemma_dcov_oix(t, dt, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => {
+            lemma_dcov_oix(t, dt, i, c.src); lemma_dcov_oix(t, dt, i, c.dst); lemma_dcov_oix(t, dt, i, c.count);
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_dcov_term(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, dt: DTabs, i: nat, tk: TerminatorKind)
+    requires dterm_flow_ok(m, tp, b, dt, i, tk), dcov_term(m, tp, b, t, kt, at, dt, i, tk),
+    ensures kterm_flow_ok(m, tp, b, t, kt, at, i, tk),
+{
+    match tk {
+        TerminatorKind::Call { func, args, destination, .. } => {
+            lemma_dcov_oix(t, dt, i, func); lemma_dcov_ix(t, dt, i, destination.projection@);
+            assert forall|k: int| 0 <= k < args@.len() implies op_iok(t, i, #[trigger] args@[k]) by { lemma_dcov_oix(t, dt, i, args@[k]); }
+        },
+        TerminatorKind::Drop { place, .. } => lemma_dcov_ix(t, dt, i, place.projection@),
+        _ => {},
+    }
+}
+
+/// **Where the deep table covers the shallow one, the deep flow test implies the shallow one** (CTP9-R7, condition 1):
+/// the deep test checks every sink the shallow one checks, on the same operands, with no sink of its own left out. So a
+/// fn the deep test passes and the shallow one fails is one where some secret the shallow tables hold has no deep pair:
+/// a path the typed paths separate, a provenance rule (identity, nullness, per-site substitution, the write effect), or
+/// one of the two named exceptions `dcov` states.
+pub proof fn lemma_dflow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, dt: DTabs, i: nat, b: Body)
+    requires dflow_ok(m, tp, dt, i, b), dcov(m, tp, t, kt, at, dt, i, b),
+    ensures kflow_ok(m, tp, t, kt, at, i, b),
+{
+    assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        implies kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k]) by {
+        lemma_dcov_stmt(m, tp, b, t, kt, dt, i, b.blocks@[bb].statements@[k]);
+    }
+    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind) by {
+        lemma_dcov_term(m, tp, b, t, kt, at, dt, i, b.blocks@[bb].terminator.kind);
+    }
 }
 
 // ------------------------------------------------------------------ the extended claim
