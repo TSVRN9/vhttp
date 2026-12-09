@@ -217,3 +217,103 @@ pub fn x_terms(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ one instance
+
+/// `d_inst` without its last conjunct (the concrete pairs, `chas`, which the round's `c` table meets by construction).
+pub open spec fn inst_ok(m: MirCrate, pol: crate::policy::Policy, tp: TPol, dt: DTabs, o: Seq<bool>, x: nat, i: nat, b: Body) -> bool {
+    let f = dt.ins[x as int].f;
+    let cs = dt.ins[x as int].cs;
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> d_stmt(m, tp, b, f, i, #[trigger] b.blocks@[bb].statements@[k])
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> d_term(m, pol, tp, b, dt, f, o, i, cs[bb], #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|z: nat| z < b.locals@.len() ==> #[trigger] dback(m, tp, f, i, z)
+    &&& forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= b.arg_count && !pub_node(m, tp, i, l) && #[trigger] dt.ins[x as int].ctx[l - 1].contains(x2)
+        ==> dhas(f, l, df(x2.0, x2.1, dsrc()))
+    &&& forall|l: nat, k: DK| src_node(m, tp, i, l) && dsk(k) ==> #[trigger] dhas(f, l, df(seq![], k, dsrc()))
+}
+
+pub proof fn lemma_inst_ok(m: MirCrate, pol: crate::policy::Policy, tp: TPol, dt: DTabs, o: Seq<bool>, x: nat, i: nat, b: Body)
+    requires inst_ok(m, pol, tp, dt, o, x, i, b),
+        forall|l: nat, g: DF| #[trigger] dnode(dt.ins[x as int].f, l).contains(g) && dsk(g.k) ==> chas(dt.c, i, l, (g.p, g.k)),
+    ensures d_inst(m, pol, tp, dt, o, x, i, b),
+{
+}
+
+/// What one instance's pass needs: it runs analysed fn `i` with body `b`, shaped as `b`.
+pub open spec fn inst_req(m: MirCrate, pol: crate::policy::Policy, tp: TPol, tabs: Seq<FnTab>, ins: Seq<XInst>, byfn: Seq<Vec<usize>>,
+    x: usize, i: usize, b: Body) -> bool
+{
+    &&& tabs_all(m, pol, tp, tabs) && byfn.len() == m.insts@.len() && i < tabs.len()
+    &&& x < ins.len() && xis_wf(ins) && byfn_ok(ins, byfn) && ins[x as int].j == i
+    &&& inst_body(m, i as nat) == Some(b) && ins[x as int].cs@.len() == b.blocks@.len() && ins[x as int].ctx@.len() == b.arg_count
+    &&& ins[x as int].f@.len() == b.locals@.len()
+}
+
+/// One pass over instance `x`: its statements, links, entry facts and terminators. When nothing changed, `inst_ok`.
+pub fn x_inst(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, b: &Body, ins: &mut Vec<XInst>,
+    byfn: &mut Vec<Vec<usize>>, x: usize, i: usize, wr: &Vec<bool>, wu: &Vec<bool>, ob: &Vec<bool>, kmax: usize,
+    tm: &mut crate::taint_kx::TyM, ch: &mut bool)
+    requires inst_req(*m, *pol, *tp, tabs@, old(ins)@, old(byfn)@, x, i, *b), crate::taint_kx::tym_ok(*m, *old(tm)),
+    ensures inst_req(*m, *pol, *tp, tabs@, final(ins)@, final(byfn)@, x, i, *b), ins_keep(old(ins)@, final(ins)@),
+        crate::taint_kx::tym_ok(*m, *final(tm)), *old(ch) ==> *final(ch),
+        !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && forall|dt: DTabs| #[trigger] dt_of(dt, final(ins)@, wr@, wu@) ==>
+            inst_ok(*m, *pol, *tp, dt, ob@, x as nat, i as nat, *b),
+{
+    let ghost i0 = ins@;
+    proof {
+        assert(crate::taint_x::tab_ok(*m, *pol, *tp, i as nat, tabs@[i as int]));
+        assert(xi_wf(ins@[x as int]));
+    }
+    let mut t = x_take_f(ins, x);
+    let ghost t0 = t@;
+    let mut c = false;
+    let pb = &tabs[i].pb;
+    x_stmts(m, tp, b, &mut t, pb, i, tm, &mut c);
+    let ghost t1 = t@;
+    let ghost c1 = c;
+    x_backs(m, tp, &mut t, pb, i, b.locals.len(), &mut c);
+    let ghost t2 = t@;
+    let ghost c2 = c;
+    x_entry(m, tp, &mut t, pb, &tabs[i].sn, i, &ins[x].ctx, &mut c);
+    let ghost t3 = t@;
+    x_put_f(ins, x, t);
+    let ghost i1 = ins@;
+    proof {
+        assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by { if z != x as int { assert(ins@[z] == i0[z]); } }
+        assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {
+            assert(byfn_ok(i0, byfn@));
+            if byfn@[j2]@[w2] != x { assert(ins@[byfn@[j2]@[w2] as int] == i0[byfn@[j2]@[w2] as int]); }
+        }
+        assert(xt_ext(t0, t3)) by { lemma_xt_ext_trans(t0, t1, t2); lemma_xt_ext_trans(t0, t2, t3); }
+        if !c { lemma_put_same(i0, ins@, x as int); }
+    }
+    x_terms(m, pol, tp, tabs, b, ins, byfn, x, i, wr, wu, ob, kmax, &mut c);
+    if c { *ch = true; }
+    proof {
+        assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
+            && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
+            assert(i1[z].j == i0[z].j);
+            if z == x as int { assert(xt_ext(t0, t3)); }
+        }
+        if !c {
+            assert(xt_same(t0, t1) && xt_same(t1, t2) && xt_same(t2, t3));
+            lemma_same_view(t0, t1); lemma_same_view(t1, t2); lemma_same_view(t2, t3);
+            assert(xis_same(i1, ins@));
+            assert forall|dt: DTabs| #[trigger] dt_of(dt, ins@, wr@, wu@) implies inst_ok(*m, *pol, *tp, dt, ob@, x as nat, i as nat, *b) by {
+                let f = dt.ins[x as int].f;
+                assert(f == xis_view(i1)[x as int].f);
+                assert(f == xt_view(t3));
+                assert(dt.ins[x as int].ctx == xcs_view(i0[x as int].ctx@));
+                assert forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= b.arg_count && !pub_node(*m, *tp, i as nat, l) && #[trigger] dt.ins[x as int].ctx[l - 1].contains(x2)
+                    implies dhas(f, l, df(x2.0, x2.1, dsrc())) by {
+                    assert(dt.ins[x as int].ctx[l - 1] == xc_view(i0[x as int].ctx@[l - 1]@));
+                }
+            }
+        }
+    }
+}
+
+} // verus!
