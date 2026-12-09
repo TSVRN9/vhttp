@@ -3333,3 +3333,34 @@ pub fn x_call_writes(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>,
 }
 
 } // verus!
+
+verus! {
+
+/// Every argument's write-back set from instance nodes `fy` (`dret` of `dback_set`).
+pub fn x_backs_of(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy: &Vec<Vec<XFact>>) -> (r: Vec<Vec<XFact>>)
+    requires xt_wf(fy@),
+    ensures r@.len() == args@.len(), forall|k: int| 0 <= k < r@.len() ==> xs_wf((#[trigger] r@[k])@),
+        forall|k: int, e: DF| 0 <= k < args@.len() && #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), (k + 1) as nat)).contains(e)
+            ==> xs_view(r@[k]@).contains(e),
+{
+    let mut r: Vec<Vec<XFact>> = Vec::new();
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), r@.len() == k, xt_wf(fy@), forall|k2: int| 0 <= k2 < r@.len() ==> xs_wf((#[trigger] r@[k2])@),
+            forall|k2: int, e: DF| 0 <= k2 < k && #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), (k2 + 1) as nat)).contains(e)
+                ==> xs_view(r@[k2]@).contains(e),
+        decreases args.len() - k,
+    {
+        let v = x_dret_node(m, b, args, dest, fy, k + 1, true);
+        let ghost r0 = r@;
+        r.push(v);
+        proof {
+            assert forall|k2: int, e: DF| 0 <= k2 < k + 1 && #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), (k2 + 1) as nat)).contains(e)
+                implies xs_view(r@[k2]@).contains(e) by { if k2 < k { assert(r@[k2] == r0[k2]); } }
+        }
+        k += 1;
+    }
+    r
+}
+
+} // verus!
