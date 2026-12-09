@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
-index f06429b6..b559aac2 100644
+index 3f27d5a..74ee5fe 100644
 --- a/crates/quic/src/conn/close.rs
 +++ b/crates/quic/src/conn/close.rs
 @@ -100,10 +100,6 @@ impl Connection {
@@ -10,6 +10,6 @@ index f06429b6..b559aac2 100644
 -                proof {
 -                    work = work + c2;
 -                }
-                 self.recv_i = RecvPns::new(k);
+                 self.recv_i.restart(k);
                  self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
              },

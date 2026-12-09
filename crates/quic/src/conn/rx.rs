@@ -174,7 +174,13 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Self::on_datagram_ensures(*old(self), *final(self), path, datagram_len, packets, error, now, rand, r),
     {
-        self.on_datagram_body(path, datagram_len, packets, error, now, rand)
+        let Ghost(c) = self.on_datagram_body(path, datagram_len, packets, error, now, rand);
+        // QC6-LIFT: the pre-cutover chain has no `rs` before or after.
+        proof {
+            lemma_rx_rec_steps_unfold(old(self).rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@),
+                self.now, old(self).peer_mad_spec(), self.rx_rec_req(*old(self), path));
+        }
+        Ghost(c)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
@@ -1203,10 +1209,10 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): only the space's receive state and the idle timer move; `pn` joins the space's
             // received history (CACK-R1).
             *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, ..*old(self) }),
-            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == if j == k {
-                old(self).recv(k).received().insert(pn)
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
+                old(self).recv(k).received_pns().insert(pn)
             } else {
-                old(self).recv(j).received()
+                old(self).recv(j).received_pns()
             },
             Connection::dgram_frame(*old(self), *final(self)),
     {
@@ -2066,7 +2072,7 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1); only the handshake path's state moves; the
             // Initial space's discard on `rs`.
-            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == old(self).recv(j).received(),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
             !final(self).live(PacketKind::Initial),
             old(self).live(PacketKind::Initial) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(

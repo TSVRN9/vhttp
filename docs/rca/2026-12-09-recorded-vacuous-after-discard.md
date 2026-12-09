@@ -19,13 +19,13 @@
   - Class C5 (an obligation reading state a later step of the same call resets: the clause is met vacuously).
 - **Class**: C5.
 - **Catch**:
-  - Proof obligation: `RecvPns::received()` (crates/quic/src/ack_track.rs) is a ghost history that `on_packet`
-    extends, `on_ack_sent` keeps, and `RecvPns::reset` (the only way a space's discard replaces its receive state,
+  - Proof obligation: `RecvPns::received_pns()` (crates/quic/src/ack_track.rs) is a ghost history that `on_packet`
+    extends, `on_ack_sent` keeps, and `RecvPns::restart` (the only way a space's discard replaces its receive state,
     conn/close.rs) keeps by its ensures. `recorded` reads it, and `discard_b` and `validate_hs_path_b` state that the
     histories are kept; the threading proof (conn/rx_ev.rs) must then discharge every recorded packet's ACK events,
     the Initial one included.
   - Non-vacuity witness: `sat_cack_r1` (conn/rx_rec.rs) records an Initial packet number, resets the space as the
     discard does, and shows that the history still holds the number while `seen()` is empty, and that
     `rx_rec_complete` over that datagram shape demands the Initial packet's `Ack(0, 0)` event.
-- **Fix** (CONN-ACK, branch phase-sc-connack): the history and `reset` above; `recorded` over `received()`; the four
-  `RecvPns::new` reset sites in conn/close.rs now call `reset`.
+- **Fix** (CONN-ACK, branch phase-sc-connack): the history and `restart` above; `recorded` over `received_pns()`; the four
+  `RecvPns::new` reset sites in conn/close.rs now call `restart`.

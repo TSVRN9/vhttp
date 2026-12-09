@@ -26,7 +26,7 @@ impl Connection {
     /// No packet recorded, no path added, the Initial space not discarded, from `a` to `b`.
     #[verifier::opaque]
     pub(super) open(super) spec fn rx_owes_base(a: Connection, b: Connection, path: PathId) -> bool {
-        &&& forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received()
+        &&& forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns()
         &&& b.paths.has(path) ==> a.paths.has(path)
         &&& a.live(PacketKind::Initial) ==> b.live(PacketKind::Initial)
     }
@@ -56,7 +56,7 @@ impl Connection {
         reveal(Connection::rx_still);
         reveal(Connection::rx_owes_base);
         reveal(Connection::rx_no_validated);
-        assert forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received() by {
+        assert forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns() by {
             assert(b.recv(k) == a.recv(k));
         }
     }
@@ -71,7 +71,7 @@ impl Connection {
         reveal(Connection::rx_still);
         reveal(Connection::rx_owes_base);
         reveal(Connection::rx_no_validated);
-        assert forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received() by {
+        assert forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns() by {
             assert(b.recv(k) == a.recv(k));
         }
     }
@@ -91,7 +91,7 @@ impl Connection {
     {
         reveal(Connection::rx_owes_base);
         reveal(Connection::rx_no_validated);
-        assert forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received() by {
+        assert forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns() by {
             assert(b.recv(k) == a.recv(k));
         }
         assert(b.live(PacketKind::Initial) == a.live(PacketKind::Initial));
@@ -152,7 +152,7 @@ impl Connection {
         lemma_sound_nil(a.rs_view()->0, cx);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
-            assert(b.recv(k).received() == a.recv(k).received());
+            assert(b.recv(k).received_pns() == a.recv(k).received_pns());
         }
         assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
     }
@@ -173,7 +173,7 @@ impl Connection {
         lemma_sound_one(a.rs_view()->0, b.rs_view()->0, e, cx);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
-            assert(b.recv(k).received() == a.recv(k).received());
+            assert(b.recv(k).received_pns() == a.recv(k).received_pns());
         }
         assert(rx_evs_in_order(cx.packets, seq![e]));
     }
@@ -319,7 +319,7 @@ impl Connection {
         lemma_sound_one(a.rs_view()->0, b.rs_view()->0, e, cx);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
-            assert(b.recv(k).received() == a.recv(k).received());
+            assert(b.recv(k).received_pns() == a.recv(k).received_pns());
         }
         assert forall|q2: PathId| #[trigger] (req.validated)(q2) implies exists|i2: nat, j2: nat|
             #[trigger] seq![e].contains(RxRecEv::Validated(q2, i2, j2)) by {
@@ -434,10 +434,10 @@ impl Connection {
         requires
             0 <= i < cx.packets.len(),
             b.rs == a.rs,
-            forall|j: PacketKind| #[trigger] b.recv(j).received() == if j == cx.packets[i].kind {
-                a.recv(j).received().insert(cx.packets[i].pn)
+            forall|j: PacketKind| #[trigger] b.recv(j).received_pns() == if j == cx.packets[i].kind {
+                a.recv(j).received_pns().insert(cx.packets[i].pn)
             } else {
-                a.recv(j).received()
+                a.recv(j).received_pns()
             },
             b.paths == a.paths,
             b.live(PacketKind::Initial) == a.live(PacketKind::Initial),
@@ -448,7 +448,7 @@ impl Connection {
         lemma_sound_nil(a.rs_view()->0, cx);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) implies x == (cx.packets[i].kind, cx.packets[i].pn) by {
-            assert(b.recv(x.0).received().contains(x.1));
+            assert(b.recv(x.0).received_pns().contains(x.1));
         }
     }
 
@@ -466,7 +466,7 @@ impl Connection {
         reveal(Connection::rx_after_work);
         let (r1, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(a, cx.path));
         assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) implies (r1.recorded)(x) by {
-            assert(c.recv(x.0).received() == b.recv(x.0).received());
+            assert(c.recv(x.0).received_pns() == b.recv(x.0).received_pns());
         }
         assert forall|q: PathId| #[trigger] (r.validated)(q) implies (r1.validated)(q) by {
             assert(b.paths.has(q));
@@ -490,7 +490,7 @@ impl Connection {
             0 <= i < cx.packets.len(),
             cx.packets[i].kind is Handshake,
             b.rs is Some,
-            forall|j: PacketKind| #[trigger] c.recv(j).received() == b.recv(j).received(),
+            forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == b.recv(j).received_pns(),
             forall|q: PathId| q != b.hs_path ==> #[trigger] c.paths.state_spec(q) == b.paths.state_spec(q),
             c.paths.ids() == b.paths.ids(),
             !c.live(PacketKind::Initial),
@@ -527,7 +527,7 @@ impl Connection {
         lemma_rx_ev_pos_one(cx.packets, e);
         let r0 = RxRecReq { recorded: |x: (PacketKind, u64)| false, ..r };
         assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) implies x == (cx.packets[i].kind, cx.packets[i].pn) by {
-            assert(c.recv(x.0).received() == b.recv(x.0).received());
+            assert(c.recv(x.0).received_pns() == b.recv(x.0).received_pns());
             assert((r1.recorded)(x));
         }
         assert(!r.new_path) by {
@@ -684,7 +684,7 @@ impl Connection {
         let e = RxRecEv::AddPath(cx.path);
         assert(seq![e][0] == e);
         assert(c.paths.has(cx.path));
-        assert forall|k: PacketKind| #[trigger] c.recv(k).received() == a.recv(k).received() by {
+        assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == a.recv(k).received_pns() by {
             assert(c.recv(k) == a.recv(k));
         }
         assert(c.live(PacketKind::Initial) == a.live(PacketKind::Initial));
@@ -692,7 +692,7 @@ impl Connection {
         lemma_sound_one(a.rs_view()->0, c.rs_view()->0, e, cx);
         let req = c.rx_rec_req(a, cx.path);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
-            assert(c.recv(k).received() == a.recv(k).received());
+            assert(c.recv(k).received_pns() == a.recv(k).received_pns());
         }
         assert forall|q: PathId| !#[trigger] (req.validated)(q) by {
             if a.paths.has(q) {
