@@ -104,6 +104,11 @@ pub enum DK { O, N, Z, I, K, M, A, C, X, Y }
 /// A kind of secrecy (not a link).
 pub open spec fn dsk(k: DK) -> bool { k is O || k is N || k is Z || k is I || k is K || k is M }
 
+/// An information kind: a secrecy kind other than `M`. `M` is structural (CTP9-R14): it marks a pointer that may sit off
+/// an element boundary, made at every `Offset` whatever its operands, so it carries nothing of the secret; the channels
+/// that turn one kind into another (a pun's tag, a punned write, the sources entering a call) count information kinds only.
+pub open spec fn dik(k: DK) -> bool { dsk(k) && !(k is M) }
+
 pub open spec fn dlim() -> nat { 24 }
 
 pub open spec fn dcut(s: Seq<DStep>) -> Seq<DStep> { if s.len() > dlim() { s.take(dlim() as int) } else { s } }
@@ -354,8 +359,8 @@ pub open spec fn dscal(s: ISet<DF>) -> ISet<DL> {
 
 pub open spec fn dkind_srcs(s: ISet<DF>, k: DK) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && h.k == k && h.l == l) }
 
-/// Every source of the set's secrecy facts.
-pub open spec fn dsrcs(s: ISet<DF>) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && dsk(h.k) && h.l == l) }
+/// Every source of the set's information facts (`dik`).
+pub open spec fn dsrcs(s: ISet<DF>) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && dik(h.k) && h.l == l) }
 
 /// A computed scalar: `O`, `N` and `Z` from the operands' own `O`, `N`, `Z`; tags from their tags (as `kbin`).
 pub open spec fn dbin(s: ISet<DF>) -> ISet<DF> {
@@ -395,7 +400,7 @@ pub open spec fn dcast(m: MirCrate, b: Body, ck: CastKind, o: Operand, ty: Ty, x
             || (g.k == DK::Z && (if ckeep(ck) { h.k == DK::Z || (h.k == DK::I && !cptr(ck)) } else { dbits(h.k) }))
             || (g.k == DK::I && (h.k == DK::I || (ck is PointerWithExposedProvenance && (h.k == DK::O || h.k == DK::N))))
             || (g.k == h.k && (h.k == DK::M || h.k == DK::A || h.k == DK::C || h.k == DK::X || h.k == DK::Y || h.k == DK::K))
-            || (g.k == DK::K && pn && dsk(h.k))))))
+            || (g.k == DK::K && pn && dik(h.k))))))
     .union(dcopy(m, b, o, seq![]))
 }
 
@@ -422,7 +427,7 @@ pub open spec fn dagg(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, 
         && match dagg_step(m, b, ak, p, k as nat) {
             Some(s) => g == df(s + h.p, h.k, h.l),
             None => (ak is RawPtr && k == 0 && !down(h) && g == h)
-                || (g.p == seq![] && (g.k == h.k || g.k == DK::K && dsk(h.k))),
+                || (g.p == seq![] && (g.k == h.k || g.k == DK::K && dik(h.k))),
         })
     .union(ISet::new(|g: DF| exists|k: int| 0 <= k < os.len() && #[trigger] dagg_copy(m, b, ak, os, p, k).contains(g)))
 }
@@ -494,7 +499,7 @@ pub open spec fn drv(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, r
 pub open spec fn dwr(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat, r: Seq<DStep>, pn: bool, ls: ISet<DL>, v: ISet<DF>) -> bool {
     !pub_node(m, tp, i, z) ==> {
         &&& forall|g: DF| #[trigger] v.contains(g) ==> dhas(f, z, df(r + g.p, g.k, g.l))
-        &&& pn ==> forall|g: DF, k: DK| v.contains(g) && dsk(g.k) && dsk(k) ==> #[trigger] dhas(f, z, df(r, k, g.l))
+        &&& pn ==> forall|g: DF, k: DK| v.contains(g) && dik(g.k) && dsk(k) ==> #[trigger] dhas(f, z, df(r, k, g.l))
         &&& forall|l: DL, k: DK| #[trigger] ls.contains(l) && dsk(k) ==> #[trigger] dhas(f, z, df(r, k, l))
     }
 }
