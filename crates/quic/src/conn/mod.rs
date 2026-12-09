@@ -108,6 +108,8 @@ pub use rec_view::*;
 pub mod bridge;
 /// `ConnApi`'s view facts over `view_spec` (QC-9): `conn_inv`.
 pub mod api_lemmas;
+mod rx_rec;
+pub use rx_rec::*;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
