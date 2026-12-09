@@ -229,3 +229,137 @@ pub fn x_has_deref_from(a: &Vec<DStep>, from: usize) -> (r: bool)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ facts and nodes
+
+pub fn x_dk_copy(k: &DK) -> (r: DK)
+    ensures r == *k,
+{
+    match k { DK::O => DK::O, DK::N => DK::N, DK::Z => DK::Z, DK::I => DK::I, DK::K => DK::K, DK::M => DK::M, DK::A => DK::A, DK::C => DK::C, DK::X => DK::X }
+}
+
+pub fn x_dk_eq(a: &DK, b: &DK) -> (r: bool)
+    ensures r == (*a == *b),
+{
+    match (a, b) {
+        (DK::O, DK::O) | (DK::N, DK::N) | (DK::Z, DK::Z) | (DK::I, DK::I) | (DK::K, DK::K) | (DK::M, DK::M)
+        | (DK::A, DK::A) | (DK::C, DK::C) | (DK::X, DK::X) => true,
+        _ => false,
+    }
+}
+
+pub fn x_dsk(k: &DK) -> (r: bool)
+    ensures r == dsk(*k),
+{
+    matches!(k, DK::O | DK::N | DK::Z | DK::I | DK::K | DK::M)
+}
+
+/// One fact: a secrecy fact of kind `k` at path `p` (from the secret), or a link of kind `k` at `p` to location
+/// `(l, lp)` (its source's kind `lk`).
+pub struct XFact { pub p: Vec<DStep>, pub k: DK, pub l: usize, pub lp: Vec<DStep>, pub lk: DK }
+
+pub open spec fn xf_view(x: XFact) -> DF {
+    DF { p: x.p@, k: x.k, l: if dsk(x.k) { dsrc() } else { DL { src: false, l: x.l as nat, p: x.lp@, k: x.lk } } }
+}
+
+/// The facts of a list.
+pub open spec fn xs_view(v: Seq<XFact>) -> ISet<DF> {
+    ISet::new(|g: DF| exists|i: int| 0 <= i < v.len() && xf_view(#[trigger] v[i]) == g)
+}
+
+/// Every path of the list is cut.
+pub open spec fn xs_wf(v: Seq<XFact>) -> bool {
+    forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).p@.len() <= dlim() && v[i].lp@.len() <= dlim()
+}
+
+pub fn x_fact_copy(x: &XFact) -> (r: XFact)
+    ensures r.p@ == x.p@, r.k == x.k, r.l == x.l, r.lp@ == x.lp@, r.lk == x.lk, xf_view(r) == xf_view(*x),
+{
+    XFact { p: x_path_copy(&x.p), k: x_dk_copy(&x.k), l: x.l, lp: x_path_copy(&x.lp), lk: x_dk_copy(&x.lk) }
+}
+
+/// `dheld`: the list holds the fact (a secrecy fact at its path or a prefix).
+pub fn x_held(n: &Vec<XFact>, g: &XFact) -> (r: bool)
+    ensures r == dheld(xs_view(n@), xf_view(*g)),
+{
+    let sk = x_dsk(&g.k);
+    let mut i: usize = 0;
+    while i < n.len()
+        invariant
+            i <= n@.len(), sk == dsk(g.k),
+            forall|q: int| 0 <= q < i ==> !(if sk { (#[trigger] n@[q]).k == g.k && dpre(n@[q].p@, g.p@) } else { xf_view(n@[q]) == xf_view(*g) }),
+        decreases n.len() - i,
+    {
+        let x = &n[i];
+        let hit = if sk { x_dk_eq(&x.k, &g.k) && x_dpre(&x.p, &g.p) }
+            else { x_dk_eq(&x.k, &g.k) && x.l == g.l && x_step_vec_eq(&x.p, &g.p) && x_step_vec_eq(&x.lp, &g.lp) && x_dk_eq(&x.lk, &g.lk) };
+        if hit {
+            proof {
+                if sk {
+                    let j = x.p@.len() as int;
+                    assert(xf_view(n@[i as int]) == DF { p: g.p@.take(j), k: g.k, l: xf_view(*g).l });
+                    assert(xs_view(n@).contains(DF { p: g.p@.take(j), k: g.k, l: xf_view(*g).l }));
+                } else {
+                    assert(xs_view(n@).contains(xf_view(*g)));
+                }
+            }
+            return true;
+        }
+        proof {
+            if !sk { assert(xf_view(n@[i as int]) == xf_view(*g) ==> x.p@ == g.p@ && x.lp@ == g.lp@ && x.l == g.l && x.lk == g.lk); }
+        }
+        i += 1;
+    }
+    proof {
+        if sk {
+            assert forall|j: int| 0 <= j <= xf_view(*g).p.len() implies !#[trigger] xs_view(n@).contains(DF { p: xf_view(*g).p.take(j), k: g.k, l: xf_view(*g).l }) by {
+                if xs_view(n@).contains(DF { p: xf_view(*g).p.take(j), k: g.k, l: xf_view(*g).l }) {
+                    let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == DF { p: g.p@.take(j), k: g.k, l: xf_view(*g).l };
+                    assert(n@[q].p@ == g.p@.take(j));
+                    assert(dpre(n@[q].p@, g.p@));
+                }
+            }
+        } else {
+            if xs_view(n@).contains(xf_view(*g)) {
+                let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == xf_view(*g);
+            }
+        }
+    }
+    false
+}
+
+/// Two paths are equal.
+pub fn x_step_vec_eq(a: &Vec<DStep>, b: &Vec<DStep>) -> (r: bool)
+    ensures r == (a@ == b@),
+{
+    if a.len() != b.len() { return false; }
+    let d = x_first_diff(a, b);
+    proof {
+        if d == a@.len() { assert(a@.take(d as int) == a@); assert(b@.take(d as int) == b@); }
+    }
+    d == a.len()
+}
+
+/// Add fact `g` to the list unless it is held; `ch` records a change.
+pub fn x_add(n: &mut Vec<XFact>, g: XFact, ch: &mut bool)
+    requires xs_wf(old(n)@), g.p@.len() <= dlim(), g.lp@.len() <= dlim(),
+    ensures
+        xs_wf(final(n)@), dheld(xs_view(final(n)@), xf_view(g)),
+        *final(ch) == (*old(ch) || final(n)@ != old(n)@),
+        final(n)@ == old(n)@ || final(n)@ == old(n)@.push(g),
+{
+    if x_held(n, &g) { return; }
+    let ghost gv = xf_view(g);
+    n.push(g);
+    proof {
+        assert(n@[n@.len() - 1] == g);
+        assert(xs_view(n@).contains(gv));
+        if dsk(gv.k) { assert(gv.p.take(gv.p.len() as int) == gv.p); }
+        assert(n@.len() == old(n)@.len() + 1);
+    }
+    *ch = true;
+}
+
+} // verus!
