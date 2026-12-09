@@ -510,3 +510,90 @@ pub fn x_idx_bits(t: &Vec<Vec<XFact>>, ps: &Vec<ProjectionElem>) -> (r: bool)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ reads
+
+pub fn x_loc_hit(m: &MirCrate, hp: &Vec<DStep>, r: &Vec<DStep>, tr: bool) -> (b: bool)
+    ensures b == dloc_hit(*m, hp@, r@, tr),
+{
+    if tr { return true; }
+    proof { assert(hp@.take(hp@.len() as int) == hp@); }
+    let mut j: usize = 0;
+    while j < r.len()
+        invariant j <= r@.len(), !tr, hp@.take(hp@.len() as int) == hp@,
+            forall|q: int| 0 <= q < j ==> !#[trigger] dloc_at(*m, hp@, r@, q),
+        decreases r.len() - j,
+    {
+        if matches!(r[j], DStep::Deref) {
+            let ov = !x_ddisj_n(m, hp, hp.len(), r, j);
+            let pr = x_dpre_n(r, j, hp, hp.len());
+            let hd = if pr { x_has_deref_from(hp, j) } else { false };
+            if ov && !(pr && hd) {
+                proof { assert(dloc_at(*m, hp@, r@, j as int)); }
+                return true;
+            }
+            proof { assert(!dloc_at(*m, hp@, r@, j as int)); }
+        } else {
+            proof { assert(!dloc_at(*m, hp@, r@, j as int)); }
+        }
+        j += 1;
+    }
+    false
+}
+
+/// `dloc_r`'s sources: the secret or none (every secrecy fact the exec keeps is from the secret).
+pub fn x_loc_r(m: &MirCrate, t: &Vec<Vec<XFact>>, z: usize, r: &Vec<DStep>, ps: &Vec<ProjectionElem>, tr: bool) -> (b: bool)
+    ensures
+        forall|i: nat, l: DL| #[trigger] dloc_r(*m, xt_view(t@), i, z as nat, r@, ps@, tr).contains(l) <==> (b && l == dsrc()),
+{
+    let mut hit = false;
+    let ghost mut w: int = 0;
+    if z < t.len() {
+        let n = &t[z];
+        let mut k: usize = 0;
+        while k < n.len() && !hit
+            invariant k <= n@.len(), z < t@.len(), *n == t@[z as int],
+                hit ==> 0 <= w < n@.len() && n@[w].k == DK::I && dloc_hit(*m, n@[w].p@, r@, tr),
+                !hit ==> forall|q: int| 0 <= q < k ==> !((#[trigger] n@[q]).k == DK::I && dloc_hit(*m, n@[q].p@, r@, tr)),
+            decreases n.len() - k,
+        {
+            if matches!(n[k].k, DK::I) && x_loc_hit(m, &n[k].p, r, tr) { hit = true; proof { w = k as int; } }
+            k += 1;
+        }
+    }
+    let ib = x_idx_bits(t, ps);
+    let b = hit || ib;
+    proof {
+        let v = xt_view(t@);
+        if hit {
+            assert(v[z as int] == xs_view(t@[z as int]@));
+            assert(dnode(v, z as nat).contains(xf_view(t@[z as int]@[w])));
+        }
+        if !hit && z < t@.len() {
+            assert forall|h: DF| #[trigger] dnode(v, z as nat).contains(h) implies !(h.k == DK::I && dloc_hit(*m, h.p, r@, tr)) by {
+                let q = choose|q: int| 0 <= q < t@[z as int]@.len() && xf_view(#[trigger] t@[z as int]@[q]) == h;
+            }
+        }
+        assert forall|i: nat, l: DL| #[trigger] dloc_r(*m, v, i, z as nat, r@, ps@, tr).contains(l) <==> (b && l == dsrc()) by {
+            if dloc_r(*m, v, i, z as nat, r@, ps@, tr).contains(l) {
+                if exists|h: DF| #[trigger] dnode(v, z as nat).contains(h) && h.k == DK::I && h.l == l && dloc_hit(*m, h.p, r@, tr) {
+                    let h = choose|h: DF| #[trigger] dnode(v, z as nat).contains(h) && h.k == DK::I && h.l == l && dloc_hit(*m, h.p, r@, tr);
+                    let q = choose|q: int| 0 <= q < t@[z as int]@.len() && xf_view(#[trigger] t@[z as int]@[q]) == h;
+                } else {
+                    let (q, h) = choose|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(v, idx_locals(ps@)[q]).contains(h)
+                        && down(h) && dbits(h.k) && h.l == l;
+                    let y = idx_locals(ps@)[q];
+                    let w2 = choose|w2: int| 0 <= w2 < t@[y as int]@.len() && xf_view(#[trigger] t@[y as int]@[w2]) == h;
+                }
+            }
+            if b && l == dsrc() {
+                if hit { assert(dnode(v, z as nat).contains(xf_view(t@[z as int]@[w]))); }
+            }
+        }
+    }
+    b
+}
+
+} // verus!

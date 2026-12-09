@@ -300,10 +300,19 @@ pub open spec fn ctab(c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, l: nat) -> IS
 /// fact on an index local's own bytes (spec D7 keeps lengths public; an index is a `usize` read by value).
 pub open spec fn dloc_r(m: MirCrate, f: Seq<ISet<DF>>, i: nat, z: nat, r: Seq<DStep>, ps: Seq<ProjectionElem>, tr: bool) -> ISet<DL> {
     ISet::new(|l: DL|
-        (exists|h: DF| #[trigger] dnode(f, z).contains(h) && h.k == DK::I && h.l == l && (tr || exists|j: int| 0 <= j < r.len()
-            && r[j] == DStep::Deref && dov(m, h.p, r.take(j)) && !(dpre(r.take(j), h.p) && #[trigger] has_deref(h.p.skip(j)))))
+        (exists|h: DF| #[trigger] dnode(f, z).contains(h) && h.k == DK::I && h.l == l && dloc_hit(m, h.p, r, tr))
         || (exists|q: int, h: DF| 0 <= q < idx_locals(ps).len() && #[trigger] dnode(f, idx_locals(ps)[q]).contains(h)
             && down(h) && dbits(h.k) && h.l == l))
+}
+
+/// An identity fact at path `hp` bears on the location with steps `r`: steps were lost (`tr`), or it overlaps the path
+/// up to one of its `Deref`s without lying below that `Deref` (`dloc_at`).
+pub open spec fn dloc_hit(m: MirCrate, hp: Seq<DStep>, r: Seq<DStep>, tr: bool) -> bool {
+    tr || exists|j: int| 0 <= j < r.len() && #[trigger] dloc_at(m, hp, r, j)
+}
+
+pub open spec fn dloc_at(m: MirCrate, hp: Seq<DStep>, r: Seq<DStep>, j: int) -> bool {
+    r[j] == DStep::Deref && dov(m, hp, r.take(j)) && !(dpre(r.take(j), hp) && has_deref(hp.skip(j)))
 }
 
 pub open spec fn dloc(m: MirCrate, b: Body, f: Seq<ISet<DF>>, i: nat, p: Place) -> ISet<DL> {
