@@ -7,7 +7,7 @@ use super::conn_view::*;
 use super::conn_vocab::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
@@ -238,6 +238,8 @@ pub open spec fn conn_step_crypto_read(
         level,
     ) ==> v_crypto_drained(new, level)
     &&& old.v_crypto_end_spec(level) <= old.v_crypto_base_spec(level) ==> new_out.len() == 0
+    // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+    &&& new_out == v_crypto_read_bytes(old, level, new_out.len())
     // The read hands over exactly the bytes its offset passes; no other level's moves.
     &&& new.v_crypto_kept_but(old, Some(level))
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()

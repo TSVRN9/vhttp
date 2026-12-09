@@ -172,6 +172,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_col(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -198,6 +199,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let may_elicit = self.may_elicit_b(k, can_pad, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
         let (mut fs, left, n) = self.ping_start(k, room, probe, now);

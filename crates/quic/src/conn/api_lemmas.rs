@@ -67,6 +67,26 @@ pub proof fn lemma_conn_inv(c: Connection)
     reveal(parts::wf_parts);
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();
+    // QS-G (QSG-G1).
+    lemma_bridge_crypto_drained();
+    lemma_bridge_crypto_held();
+    lemma_bridge_crypto_load();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_streams_known_spec();
+    Connection::lemma_dead_drained(c);
+    Connection::lemma_held_facts(c);
+    Connection::lemma_complete_known(c);
+    assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
+        assert(!c.live(k));
+    }
+    assert forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k) by {
+        assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
+    }
+    assert forall|k: PacketKind|
+        v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) implies #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k) by {
+        assert(crypto_open_level(c, k));
+        assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
+    }
 }
 
 /// The connection's view (`view_spec`, which only conn sees), for callers outside conn.

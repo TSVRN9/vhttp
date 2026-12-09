@@ -7,6 +7,44 @@ verus! {
 broadcast use crate::crx::lemma_crx_ok_closed;
 
 impl Connection {
+    /// `on_timeout_body_b`'s frame from its steps': the stamp `o` to `s1`, `timeout_phase` to `s2`, `fail_paths` (or
+    /// nothing) to `s5`, `timeout_open_b` (or nothing) to `c`.
+    proof fn lemma_timeout_frame(o: Connection, s1: Connection, s2: Connection, s5: Connection, c: Connection)
+        requires
+            Connection::moved_stamp(o, s1),
+            Connection::moved_phase(s1, s2),
+            Connection::streams_opened(s1, s2),
+            s2.streams == s1.streams || s2.streams is None,
+            Connection::moved_paths(s2, s5) || s5 == s2,
+            Connection::streams_opened(s2, s5),
+            s5.streams == s2.streams || s5.streams is None,
+            Connection::moved_open(s5, c),
+        ensures
+            Connection::moved_timeout(o, c),
+            Connection::streams_opened(o, c),
+            c.streams == o.streams || c.streams is None,
+    {
+        reveal(Connection::moved_stamp);
+        reveal(Connection::moved_phase);
+        reveal(Connection::moved_paths);
+        reveal(Connection::moved_open);
+        reveal(Connection::moved_timeout);
+        assert(s1.streams == o.streams && s1.events == o.events && s1.lc == o.lc);
+        Connection::lemma_streams_opened_trans(s1, s2, s5);
+        assert(c.streams == s5.streams && c.events == s5.events && c.lc == s5.lc);
+    }
+
+    /// `streams_opened` composes (`on_timeout_body_b`'s steps).
+    proof fn lemma_streams_opened_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_opened(a, b),
+            Connection::streams_opened(b, c),
+            c.streams == b.streams || c.streams is None,
+        ensures
+            Connection::streams_opened(a, c),
+    {
+    }
+
     /// Sending on the handshake path is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then).
     pub(super) open(super) spec fn amp_blocked_spec(&self) -> bool {
         !(self.paths.state_spec(self.hs_path) is Validated) && self.paths.budget_spec(self.hs_path) == 0
@@ -1447,6 +1485,10 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // The frame (G2).
+            Connection::moved_paths(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1458,6 +1500,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -1477,6 +1520,37 @@ impl Connection {
         self.fall_back_to(v);
     }
 
+    /// A silent close with the streams buried (split from `fall_back_to` and `timeout_phase` for the rlimit): no
+    /// connection ID is left for the validated path (RFC 9000 §9.3.2), or the idle timeout expired (§10.1).
+    #[verifier::spinoff_prover]
+    pub(super) fn close_bury(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            Connection::moved_paths(*old(self), *final(self)),
+            Connection::moved_phase(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).frames_kept(*old(self)),
+            final(self).lc.phase_spec() is Closed,
+            final(self).paths == old(self).paths,
+            final(self).clocks_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        proof { reveal(Connection::moved_paths); reveal(Connection::moved_phase); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+    }
+
     /// `fall_back`'s second half (split from it for the rlimit): the validated path `v` becomes the active one.
     #[verifier::spinoff_prover]
     pub(super) fn fall_back_to(&mut self, v: PathId)
@@ -1484,6 +1558,10 @@ impl Connection {
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            // The frame (G2).
+            Connection::moved_paths(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1497,6 +1575,7 @@ impl Connection {
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
+        proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -1507,12 +1586,8 @@ impl Connection {
             }
             let ghost s0 = *self;
             if !self.fresh_dcid(v) {
-                self.lc.close_silently();
-                let ghost cs = *self;
-                self.bury_streams();
-                proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                }
+                proof { assert(*self == s0); }
+                self.close_bury();
                 return;
             }
             proof {
@@ -1532,6 +1607,10 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // The frame (G2).
+            Connection::moved_phase(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
@@ -1546,6 +1625,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        proof { reveal(Connection::moved_phase); reveal(Connection::moved_dcid); }
         // Step 1: the closing and draining deadlines.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         self.lc.on_timeout(t);
@@ -1564,12 +1644,7 @@ impl Connection {
         if matches!(self.lc.phase(), Phase::Open) {
             if let Some(d) = self.idle_deadline() {
                 if t >= d {
-                    self.lc.close_silently();
-                    let ghost cs = *self;
-                    self.bury_streams();
-                    proof {
-                        Connection::lemma_streams_conn(cs, *self);
-                    }
+                    self.close_bury();
                 }
             }
         }
@@ -1583,6 +1658,10 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // The frame (G2).
+            Connection::moved_paths(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
@@ -1600,6 +1679,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
         let active_failed = self.expire_paths(t, pto0);
         let ghost s4 = *self;
@@ -2537,10 +2617,14 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            // The frame (G2) and the streams' step (G1): kept, or closed with no event.
+            crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
-            self.on_timeout_body_b(now, rand, Tracked(bud))
+            self.on_timeout_body_b(now, rand, Tracked(bud));
+            proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
         proof { lemma_rs_kept_view(o_rk, *self); }
         r_rk
@@ -2556,6 +2640,8 @@ impl Connection {
             old(self).lc.phase_spec() is Open,
             old(bud).n() >= c_timeout(),
         ensures
+            // The frame (G2): on the budgeted chain only `rs` moves.
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).crypto_same(*old(self)),
@@ -2589,6 +2675,49 @@ impl Connection {
         }
     }
 
+    /// Steps 3 and 6 of `on_timeout_body_b` on an open connection: the PTOs and the timers on `rs`, then fresh CIDs.
+    /// Split from `on_timeout_body_b` for the rlimit.
+    #[verifier::spinoff_prover]
+    fn timeout_open_b(&mut self, t: u64, rand: &[u8; RAND_LEN], pto0: u64, Ghost(s2): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).budgeted(),
+            old(self).wf(),
+            old(self).lc.phase_spec() is Open,
+            old(bud).n() >= c_timeout(),
+            Connection::moved_paths(s2, *old(self)) || *old(self) == s2,
+            old(self).frames_kept(s2),
+            old(self).clocks_kept(s2),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t),
+            old(self).lc == s2.lc || old(self).lc.phase_spec() is Closed,
+            pto0 == s2.pto_spec(),
+            forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q), pto0),
+        ensures
+            Connection::moved_open(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            final(self).lc == old(self).lc,
+            final(self).paths == old(self).paths,
+            final(self).pend == old(self).pend,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).crypto_same(*old(self)),
+            final(self).timers_later(t),
+            old(bud).n() - final(bud).n() <= c_timeout(),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        proof { reveal(Connection::moved_paths); }
+        let ghost s5 = *self;
+        self.ptos_rs_b(t, Tracked(bud));
+        let ghost s3 = *self;
+        self.issue_cids(rand);
+        proof {
+            reveal(Connection::moved_cids);
+            reveal(Connection::moved_open);
+            Connection::lemma_rs_kept_trans(s5, s3, *self);
+            self.lemma_after_timeout(s3, s2, s5, t, pto0);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2598,6 +2727,10 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_timeout(),
         ensures
+            // The frame (G2).
+            Connection::moved_timeout(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -2614,6 +2747,8 @@ impl Connection {
         if now > self.now {
             self.now = now;
         }
+        let ghost s1 = *self;
+        proof { assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); } }
         let t = self.now;
         let pto0 = self.pto();
         self.timeout_phase(t);
@@ -2623,17 +2758,11 @@ impl Connection {
             self.fail_paths(t, pto0);
         }
         let ghost s5 = *self;
-        // Step 3: every live space whose PTO passed.
+        // Steps 3 and 6.
         if matches!(self.lc.phase(), Phase::Open) {
-            self.ptos_rs_b(t, Tracked(bud));
+            self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
             proof {
                 Connection::lemma_rs_kept_trans(o, s5, *self);
-            }
-            let ghost s3 = *self;
-            // Step 6.
-            self.issue_cids(rand);
-            proof {
-                self.lemma_after_timeout(s3, s2, s5, t, pto0);
             }
         }
         proof {
@@ -2642,6 +2771,10 @@ impl Connection {
                 assert(s2.lc == self.lc);
             }
             self.lemma_timers_weaken(t, now);
+            if !(s5.lc.phase_spec() is Open) {
+                assert(Connection::moved_open(s5, *self)) by { reveal(Connection::moved_open); }
+            }
+            Connection::lemma_timeout_frame(o, s1, s2, s5, *self);
         }
     }
 }

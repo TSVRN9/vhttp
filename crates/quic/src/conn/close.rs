@@ -522,6 +522,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_disc(),
         ensures
+            // The frame (G2).
+            Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -555,7 +557,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }
         proof {
             reveal(crate::crx::crx_ok);
         }
