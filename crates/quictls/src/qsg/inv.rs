@@ -76,13 +76,19 @@ pub open spec fn qsg_keys_ok(v: SpecQuicServer) -> bool {
     &&& v.v_one_rtt_forgotten()
 }
 
-/// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
-pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
+/// `qsg_conn_ok` less the held bound, which a datagram's CRYPTO frames may break until TLS reads them (D6): what the
+/// steps inside `receive`, `accept` and `pump_backlog` carry.
+pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)
     &&& qsg_phase_ok(v.h3s.conn, v.tls)
     &&& qsg_stash_ok(v.stash)
+}
+
+/// The parts a connection step must carry (everything but the key slots, which the sync re-establishes).
+pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_core_ok(v)
     &&& v_crypto_held_ok(v.h3s.conn)
 }
 
@@ -167,6 +173,28 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     }
 }
 
+/// A connection step that keeps the CRYPTO state keeps `qsg_core_ok`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
+    requires
+        qsg_core_ok(v0),
+        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
+        v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        conn_inv(v1.h3s.conn),
+    ensures
+        qsg_core_ok(v1),
+{
+    let c = v1.h3s.conn;
+    let o = v0.h3s.conn;
+    lemma_kept_elim(c, o);
+    reveal(qsg_init_ok);
+    reveal(qsg_fed_ok);
+    reveal(qsg_phase_ok);
+    assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
+    assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
+    assert(qsg_phase_ok(c, v0.tls));
+}
+
 /// A connection step that keeps the CRYPTO state (`v_crypto_kept`) keeps every part but the key slots; the new
 /// connection's invariant (`ConnApi::lemma_wf`, through `H3ServerApi::lemma_wf`) gives the read offset's bound.
 #[verifier::spinoff_prover]
@@ -181,13 +209,8 @@ pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
+    lemma_core_kept(v0, v1);
     lemma_kept_elim(c, o);
-    reveal(qsg_init_ok);
-    reveal(qsg_fed_ok);
-    reveal(qsg_phase_ok);
-    assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
-    assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
-    assert(qsg_phase_ok(c, v0.tls));
     assert forall|k: PacketKind|
         #[trigger] c.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k)
             <= c.v_crypto_contiguous_spec(k) && c.v_crypto_load(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER
