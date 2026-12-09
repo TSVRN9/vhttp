@@ -1,0 +1,931 @@
+//! The secret-reach check's deep tables (CT-PROVE9; interface first: the specs and the extended claim, no exec yet).
+//! They carry CTP8-R2 (typed provenance), CTP8-R3 (per-call-site summaries) and CTP8-R4 (object identity apart from the
+//! numeric address; an allocator result's nullness fixed by P-OS 3.3), plus two parts the measurement showed the route
+//! needs (CT-PROVE9 report): an index is checked on its own bytes, and an excluded fn changes only the memory it writes.
+//!
+//! **Paths.** A place's path (`dpath`) is its projection as typed steps: a `Deref`, a field under its parent type, a
+//! variant. Indexes, constant indexes, subslices and opaque casts take no step: an array's elements are one (smashed), so
+//! a thin pointer to `T` and a fat pointer to `[T]` share their paths below a `Deref`. A path stops at a step the mirror
+//! does not know and at `dlim` steps: a fact at a path covers every extension of it. Two paths are apart (`ddisj`) only
+//! where they first differ in two fields of one struct, tuple or enum type; everything else overlaps (`dov`). So a
+//! union's fields overlap, a variant overlaps every other variant (a write under one `Downcast` can be read under
+//! another), and a view of memory under another type overlaps whatever was written under the first. That is the typed
+//! provenance of CTP8-R2: a pointer cast does not move paths; a read or a write under a type the memory was not written
+//! under overlaps everything below the step where the types part, so a pun is never typed by its view.
+//!
+//! **Facts.** Each (fn, local) holds a set of facts `DF { p, k, l }`: the subtree of the local's value at path `p` may
+//! carry kind `k` from source `l`. Paths with a `Deref` describe the memory the local's pointers reach (a pointer copy
+//! copies them; a write through an alias flows back by the link facts below). The kinds:
+//! - `O`: a byte that is no address may be secret; `N`: a numeric address byte may be secret; `Z`: whether the value is
+//!   zero may be secret (every rule that makes `O` or `N` makes `Z`, except an allocator's result, whose nullness P-OS 3.3
+//!   fixes, and the casts that keep a value's bits, which keep `Z` as it is);
+//! - `I`: the pointer's object identity or its offset within the object may be secret (`dloc`: where a place lies). A
+//!   fresh allocation's identity is public, and a root's result's identity follows its arguments' (ct-check's MIR model
+//!   has no pointer selection, so a root can select only by a branch or an index it is checked for);
+//! - `K`: an enum tag may be secret;
+//! - `M`: the pointer may sit at an offset that is no element boundary of its object's type, so a byte copy through it
+//!   does not keep paths (an `Offset`); a block's base, a borrow, an allocator result and a pointer made from an integer
+//!   (which may access no memory: `taint_org` fails exposed provenance) carry none;
+//! - links (`A`, `C`, `X`), whose source names a location `(local, path)` of the same fn: `A`, the pointer at `p` points
+//!   at that location; `C`, the subtree at `p` is a copy of that location's (its pointers point where those do); `X`,
+//!   the subtree may hold a pointer to anywhere below that location (an opaque callee's result). A write through the
+//!   linked pointer lands at the location (`dback`).
+//!
+//! A source is `Src`, the secret itself, or `Arg(l, p, k)`: kind `k` at path `p` of parameter `l` on entry. A fn's facts
+//! are symbolic in its parameters, so a call substitutes the caller's argument facts into the callee's result and into
+//! what it writes through its parameters (`dsub`): a shared helper's result follows the deep bits of its own call site's
+//! arguments (CTP8-R3), not the union over every caller. A flow test needs concrete bits: the concrete table `c` holds,
+//! per (fn, local), the (path, kind) pairs the facts may carry given every caller's arguments (`dconc`); a parameter's
+//! pairs are the union over the call sites, so a shared fn's own decisions are checked against every caller.
+//!
+//! **Calls.** A followed callee: by substitution (result, writes back through the arguments, links). A root (ct-check
+//! runs it): its result carries `O`, `N`, `Z`, `M` and every deep kind from what enters it, `I` from its arguments'
+//! identities and `K` from their tags (CTP7-R1; a `verdict` root's accept bits none); where it may write (`w`), its
+//! arguments' memory takes every kind of what enters. A fn the heap model has a row for: by the model, excluded or not
+//! (`lemma_heap_fresh`): an allocation's result carries the numeric address bits of what enters and nothing else; a
+//! reallocation's, the old block's memory at the same paths (the block's base by its contract) and the numeric address
+//! bits; `write_bytes`, its value's bits over the destination's memory. Any other callee (excluded, bodiless and not
+//! modeled, or unknown): its result carries every kind of what enters and may point anywhere its arguments reach (`X`);
+//! it writes through its arguments only when it may write at all (`w`, transitively: an excluded fn's implicit flows
+//! change only what it writes). What enters a call is every source of its arguments' facts, and `Src` when the callee
+//! may originate a secret (`call_orig`).
+//!
+//! **The claim.** `taint_sound_d` is `taint::taint_sound` with closed deep tables beside the others (`d_closed`) and a
+//! reached fn also allowed when its flows are clean on the concrete table (`dflow_ok`). `lemma_d_top` shows a closed
+//! table always exists (the full one), and `lemma_sound_d` that the shipped claim implies the extended one: the
+//! extension only adds a way to be allowed. `taint_vd::taint_pipeline` switches its ensures to `taint_sound_d` when the
+//! exec fixpoint lands (CT-PROVE9 build).
+#[allow(unused_imports)]
+use crate::mir::*;
+#[allow(unused_imports)]
+use crate::policy::*;
+#[cfg(verus_keep_ghost)]
+use crate::rel::fn_path;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::sem::*;
+#[allow(unused_imports)]
+use crate::taint::*;
+#[allow(unused_imports)]
+use crate::taint_kind::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_acc::{acc_ty, vacc};
+#[cfg(verus_keep_ghost)]
+use crate::taint_org::{ptr_free, pfuel};
+use vstd::prelude::*;
+
+verus! {
+
+// ------------------------------------------------------------------ paths
+
+/// A typed step of a path.
+#[derive(PartialEq, Eq)]
+pub enum DStep { Deref, Field(Ty, FieldIdx), Var(VariantIdx) }
+
+/// A fact's kind (module doc).
+#[derive(PartialEq, Eq)]
+pub enum DK { O, N, Z, I, K, M, A, C, X }
+
+/// A kind of secrecy (not a link).
+pub open spec fn dsk(k: DK) -> bool { k is O || k is N || k is Z || k is I || k is K || k is M }
+
+pub open spec fn dlim() -> nat { 24 }
+
+pub open spec fn dcut(s: Seq<DStep>) -> Seq<DStep> { if s.len() > dlim() { s.take(dlim() as int) } else { s } }
+
+/// The projection's `n`-th step is one the mirror knows, from type `t`, and so are those before it.
+pub open spec fn dok(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, n: nat) -> bool
+    decreases n,
+{
+    if n == 0 { true } else if n > ps.len() { false } else {
+        dok(m, t, ps, (n - 1) as nat) && match ps[n - 1] {
+            ProjectionElem::Field(_, _) => ttys_along(m, t, ps, (n - 1) as nat) is Some,
+            ProjectionElem::Unknown(_) => false,
+            _ => true,
+        }
+    }
+}
+
+/// The typed steps of the first `n` projections (stopping at the first one not known).
+pub open spec fn dsteps(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, n: nat) -> Seq<DStep>
+    decreases n,
+{
+    if n == 0 || n > ps.len() { seq![] } else if !dok(m, t, ps, n) { dsteps(m, t, ps, (n - 1) as nat) } else {
+        let pre = dsteps(m, t, ps, (n - 1) as nat);
+        match ps[n - 1] {
+            ProjectionElem::Deref => pre.push(DStep::Deref),
+            ProjectionElem::Field(f, _) => match ttys_along(m, t, ps, (n - 1) as nat) {
+                Some(u) => pre.push(DStep::Field(u, f)),
+                None => pre,
+            },
+            ProjectionElem::Downcast(v) => pre.push(DStep::Var(v)),
+            _ => pre,
+        }
+    }
+}
+
+/// Place `p`'s steps, uncut.
+pub open spec fn dfull(m: MirCrate, b: Body, p: Place) -> Seq<DStep> {
+    if p.local < b.locals@.len() { dsteps(m, b.locals@[p.local as int].ty, p.projection@, p.projection@.len()) } else { seq![] }
+}
+
+/// Place `p`'s path.
+pub open spec fn dpath(m: MirCrate, b: Body, p: Place) -> Seq<DStep> { dcut(dfull(m, b, p)) }
+
+/// Some step of `p` is not on its path (one the mirror does not know, or past `dlim`).
+pub open spec fn dtrunc(m: MirCrate, b: Body, p: Place) -> bool {
+    p.local >= b.locals@.len() || !dok(m, b.locals@[p.local as int].ty, p.projection@, p.projection@.len()) || dfull(m, b, p).len() > dlim()
+}
+
+/// Fields of the type are disjoint storage: a tuple, a struct, an enum (under one variant).
+pub open spec fn fdisj(m: MirCrate, u: Ty) -> bool {
+    match rigid(m, u) {
+        Some(RigidTy::Tuple(_)) => true,
+        Some(RigidTy::Adt(_, _)) => adt_row(m, u) matches Some(a) && (a.kind is Struct || a.kind is Enum),
+        _ => false,
+    }
+}
+
+/// Two steps are two disjoint fields of one type.
+pub open spec fn fsep(m: MirCrate, x: DStep, y: DStep) -> bool {
+    match (x, y) {
+        (DStep::Field(u, f), DStep::Field(w, g)) => u == w && f != g && fdisj(m, u),
+        _ => false,
+    }
+}
+
+/// **Two paths are apart**: they agree up to a step where they are two disjoint fields of one type.
+pub open spec fn ddisj(m: MirCrate, a: Seq<DStep>, b: Seq<DStep>) -> bool {
+    exists|j: int| 0 <= j < a.len() && j < b.len() && a.take(j) == b.take(j) && #[trigger] fsep(m, a[j], b[j])
+}
+
+/// Two paths may name overlapping storage.
+pub open spec fn dov(m: MirCrate, a: Seq<DStep>, b: Seq<DStep>) -> bool { !ddisj(m, a, b) }
+
+/// `a` is a prefix of `b`.
+pub open spec fn dpre(a: Seq<DStep>, b: Seq<DStep>) -> bool { a.len() <= b.len() && b.take(a.len() as int) == a }
+
+pub open spec fn has_deref(s: Seq<DStep>) -> bool { exists|j: int| 0 <= j < s.len() && s[j] == DStep::Deref }
+
+// ------------------------------------------------------------------ facts
+
+/// A fact's source: the secret (`src`), or kind `k` at path `p` of local `l` on entry (a parameter; for a link, the
+/// location `(l, p)` of the same fn).
+pub ghost struct DL { pub src: bool, pub l: nat, pub p: Seq<DStep>, pub k: DK }
+
+/// The subtree at path `p` may carry kind `k` from source `l`.
+pub ghost struct DF { pub p: Seq<DStep>, pub k: DK, pub l: DL }
+
+pub open spec fn dsrc() -> DL { DL { src: true, l: 0, p: seq![], k: DK::O } }
+
+pub open spec fn dlab(l: nat, p: Seq<DStep>, k: DK) -> DL { DL { src: false, l, p: dcut(p), k } }
+
+pub open spec fn df(p: Seq<DStep>, k: DK, l: DL) -> DF { DF { p: dcut(p), k, l } }
+
+/// A source read at a deeper path: an entry source names the deeper subtree.
+pub open spec fn lext(l: DL, r: Seq<DStep>) -> DL { if l.src { l } else { dlab(l.l, l.p + r, l.k) } }
+
+/// Fact `f` as seen from a value read at path `r` (where the paths overlap): its path below `r`; or, where `f` covers
+/// `r` or the two part by type, the whole value.
+pub open spec fn drebase(f: DF, r: Seq<DStep>) -> DF {
+    if dpre(r, f.p) { DF { p: f.p.skip(r.len() as int), k: f.k, l: f.l } }
+    else if dpre(f.p, r) { DF { p: seq![], k: f.k, l: lext(f.l, r.skip(f.p.len() as int)) } }
+    else { DF { p: seq![], k: f.k, l: f.l } }
+}
+
+/// The deep tables of one dump: the symbolic facts `f` and the concrete pairs `c` per (fn, local), and the write effect
+/// `w` per fn (it may write through a pointer it was handed, transitively).
+pub ghost struct DTabs {
+    pub f: Seq<Seq<ISet<DF>>>,
+    pub c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>,
+    pub w: Seq<bool>,
+}
+
+pub open spec fn dtab(f: Seq<Seq<ISet<DF>>>, i: nat, l: nat) -> ISet<DF> {
+    if i < f.len() && l < f[i as int].len() { f[i as int][l as int] } else { ISet::empty() }
+}
+
+/// Node `(i, l)` holds fact `g` (vacuous for a node the tables have no row for: no place names it).
+pub open spec fn dhas(f: Seq<Seq<ISet<DF>>>, i: nat, l: nat, g: DF) -> bool {
+    i < f.len() && l < f[i as int].len() ==> f[i as int][l as int].contains(g)
+}
+
+pub open spec fn chas(c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, l: nat, x: (Seq<DStep>, DK)) -> bool {
+    i < c.len() && l < c[i as int].len() ==> c[i as int][l as int].contains(x)
+}
+
+pub open spec fn ctab(c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, l: nat) -> ISet<(Seq<DStep>, DK)> {
+    if i < c.len() && l < c[i as int].len() { c[i as int][l as int] } else { ISet::empty() }
+}
+
+// ------------------------------------------------------------------ reads
+
+/// The sources a location may depend on (local `z`, full steps `r`, projection `ps`, `tr`: steps lost): an identity
+/// fact on a pointer's own bytes at a `Deref` of the path (any identity fact of the local when steps were lost), or a
+/// content or address fact on an index local (spec D7 keeps lengths public; an index is a `usize` read by value).
+pub open spec fn dloc_r(m: MirCrate, f: Seq<Seq<ISet<DF>>>, i: nat, z: nat, r: Seq<DStep>, ps: Seq<ProjectionElem>, tr: bool) -> ISet<DL> {
+    ISet::new(|l: DL|
+        (exists|h: DF| #[trigger] dtab(f, i, z).contains(h) && h.k == DK::I && h.l == l && (tr || exists|j: int| 0 <= j < r.len()
+            && r[j] == DStep::Deref && dov(m, h.p, r.take(j)) && !(dpre(r.take(j), h.p) && #[trigger] has_deref(h.p.skip(j)))))
+        || (exists|q: int, h: DF| 0 <= q < idx_locals(ps).len() && #[trigger] dtab(f, i, idx_locals(ps)[q]).contains(h)
+            && (h.k == DK::O || h.k == DK::N) && h.l == l))
+}
+
+pub open spec fn dloc(m: MirCrate, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, p: Place) -> ISet<DL> {
+    dloc_r(m, f, i, p.local as nat, dfull(m, b, p), p.projection@, dtrunc(m, b, p))
+}
+
+/// Every secrecy kind from source `l`, at path `p`.
+pub open spec fn dall(p: Seq<DStep>, l: DL) -> ISet<DF> { ISet::new(|g: DF| g.p == dcut(p) && dsk(g.k) && g.l == l) }
+
+/// Every secrecy kind from each source of `ls`, at path `p`.
+pub open spec fn dalls(p: Seq<DStep>, ls: ISet<DL>) -> ISet<DF> { ISet::new(|g: DF| g.p == dcut(p) && dsk(g.k) && ls.contains(g.l)) }
+
+/// What a read of place `p` yields: the facts of its local that overlap its path, rebased; every kind from what its
+/// location depends on; and, for a buffer's length (spec D7), only its index locals'.
+pub open spec fn dread(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, p: Place) -> ISet<DF> {
+    let r = dpath(m, b, p);
+    let loc = dalls(seq![], dloc(m, b, f, i, p));
+    if len_place(m, tp, b, p) { ISet::new(|g: DF| g.p == seq![] && dsk(g.k) && exists|q: int, h: DF| 0 <= q < idx_locals(p.projection@).len()
+        && #[trigger] dtab(f, i, idx_locals(p.projection@)[q]).contains(h) && (h.k == DK::O || h.k == DK::N) && h.l == g.l) }
+    else { ISet::new(|g: DF| exists|h: DF| #[trigger] dtab(f, i, p.local as nat).contains(h) && dov(m, h.p, r) && g == drebase(h, r)).union(loc) }
+}
+
+pub open spec fn dop(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, o: Operand) -> ISet<DF> {
+    match o { Operand::Copy(p) => dread(m, tp, b, f, i, p), Operand::Move(p) => dread(m, tp, b, f, i, p), _ => ISet::empty() }
+}
+
+/// The value's own bytes (no `Deref` on the path).
+pub open spec fn down(g: DF) -> bool { !has_deref(g.p) }
+
+/// The sources of a value's own facts of kinds `O`, `N` or `Z`: what a computed scalar carries.
+pub open spec fn dscal(s: ISet<DF>) -> ISet<DL> {
+    ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && down(h) && (h.k == DK::O || h.k == DK::N || h.k == DK::Z) && h.l == l)
+}
+
+pub open spec fn dkind_srcs(s: ISet<DF>, k: DK) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && h.k == k && h.l == l) }
+
+/// Every source of the set's secrecy facts.
+pub open spec fn dsrcs(s: ISet<DF>) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && dsk(h.k) && h.l == l) }
+
+/// A computed scalar: `O`, `N` and `Z` from the operands' own `O`, `N`, `Z`; tags from their tags (as `kbin`).
+pub open spec fn dbin(s: ISet<DF>) -> ISet<DF> {
+    ISet::new(|g: DF| g.p == seq![] && ((g.k == DK::O || g.k == DK::N || g.k == DK::Z) && dscal(s).contains(g.l)
+        || g.k == DK::K && dkind_srcs(s, DK::K).contains(g.l)))
+}
+
+/// A link of kind `k` at path `p` to location `(q, r)`.
+pub open spec fn dlink(p: Seq<DStep>, k: DK, q: nat, r: Seq<DStep>) -> DF { df(p, k, dlab(q, r, k)) }
+
+/// The copy link of an operand: the value is a copy of the place's subtree.
+pub open spec fn dcopy(m: MirCrate, b: Body, o: Operand, p: Seq<DStep>) -> ISet<DF> {
+    match o {
+        Operand::Copy(q) => iset![dlink(p, DK::C, q.local as nat, dpath(m, b, q))],
+        Operand::Move(q) => iset![dlink(p, DK::C, q.local as nat, dpath(m, b, q))],
+        _ => ISet::empty(),
+    }
+}
+
+/// A cast keeps the value's bits (and so its nullness).
+pub open spec fn ckeep(k: CastKind) -> bool { k is Transmute || k is PtrToPtr || k is PointerExposeAddress || k is PointerCoercion }
+
+/// What a cast yields: the memory its pointers reach as it was (a pointer cast moves no path); its own facts at the
+/// whole value: `O`, `N` mixed, `Z` kept by a cast that keeps the bits and else from `O`, `N`, `Z`; identity kept, and from
+/// the integer an exposed-provenance cast makes a pointer of; `M` and links kept; tags kept, and every secrecy source
+/// when the cast is a pun (`taint_kind::pun`); and a copy link.
+pub open spec fn dcast(m: MirCrate, b: Body, ck: CastKind, o: Operand, ty: Ty, x: ISet<DF>) -> ISet<DF> {
+    let pn = pun(m, b, o, ty);
+    ISet::new(|g: DF| exists|h: DF| #[trigger] x.contains(h) && h.l == g.l && (
+        (!down(h) && g == h)
+        || (down(h) && g.p == seq![] && (
+            ((g.k == DK::O || g.k == DK::N) && (h.k == DK::O || h.k == DK::N))
+            || (g.k == DK::Z && (if ckeep(ck) { h.k == DK::Z } else { h.k == DK::O || h.k == DK::N || h.k == DK::Z }))
+            || (g.k == DK::I && (h.k == DK::I || (ck is PointerWithExposedProvenance && (h.k == DK::O || h.k == DK::N))))
+            || (g.k == h.k && (h.k == DK::M || h.k == DK::A || h.k == DK::C || h.k == DK::X || h.k == DK::K))
+            || (g.k == DK::K && pn && dsk(h.k))))))
+    .union(dcopy(m, b, o, seq![]))
+}
+
+/// The step an aggregate puts its operand `k` under (`None`: a raw pointer or a union, a whole-value pun).
+pub open spec fn dagg_step(m: MirCrate, b: Body, ak: AggregateKind, p: Place, k: nat) -> Option<Seq<DStep>> {
+    if agg_pun(m, b, ak, p) { None } else {
+        match tplace_ty(m, b, p) {
+            Some(u) => match ak {
+                AggregateKind::Adt(_, v, _, _, _) => if adt_row(m, u) matches Some(a) && a.kind is Enum {
+                    Some(seq![DStep::Var(v), DStep::Field(u, k as usize)])
+                } else { Some(seq![DStep::Field(u, k as usize)]) },
+                _ => Some(seq![DStep::Field(u, k as usize)]),
+            },
+            None => None,
+        }
+    }
+}
+
+/// What an aggregate yields: each operand's facts under its field (and a copy link); for a raw pointer, the data
+/// pointer's memory as it was and the parts' own facts at the whole value; for a union or a type not known, the
+/// operands' facts at the whole value, and their sources as tags (`agg_pun`).
+pub open spec fn dagg(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, ak: AggregateKind, os: Seq<Operand>, p: Place) -> ISet<DF> {
+    ISet::new(|g: DF| exists|k: int, h: DF| 0 <= k < os.len() && #[trigger] dop(m, tp, b, f, i, os[k]).contains(h) && h.l == g.l
+        && match dagg_step(m, b, ak, p, k as nat) {
+            Some(s) => g == df(s + h.p, h.k, h.l),
+            None => (ak is RawPtr && k == 0 && !down(h) && g == h)
+                || (g.p == seq![] && (g.k == h.k || g.k == DK::K && dsk(h.k))),
+        })
+    .union(ISet::new(|g: DF| exists|k: int| 0 <= k < os.len() && #[trigger] dagg_copy(m, b, ak, os, p, k).contains(g)))
+}
+
+/// Operand `k`'s copy link under its field.
+pub open spec fn dagg_copy(m: MirCrate, b: Body, ak: AggregateKind, os: Seq<Operand>, p: Place, k: int) -> ISet<DF> {
+    match dagg_step(m, b, ak, p, k as nat) {
+        Some(s) => dcopy(m, b, os[k], s),
+        None => if ak is RawPtr && k == 0 { dcopy(m, b, os[k], seq![]) } else { ISet::empty() },
+    }
+}
+
+/// What a borrow of place `q` yields: a link to its location, its memory as seen through the pointer, and its location's
+/// sources as identity and numeric address bits.
+pub open spec fn dref(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, q: Place) -> ISet<DF> {
+    let ls = dloc(m, b, f, i, q);
+    iset![dlink(seq![], DK::A, q.local as nat, dpath(m, b, q))]
+        .union(ISet::new(|g: DF| exists|h: DF| #[trigger] dread(m, tp, b, f, i, q).contains(h) && g == df(seq![DStep::Deref] + h.p, h.k, h.l)))
+        .union(dlocf(ls))
+}
+
+/// A location's sources as a pointer's identity and numeric address bits.
+pub open spec fn dlocf(ls: ISet<DL>) -> ISet<DF> { ISet::new(|g: DF| g.p == seq![] && (g.k == DK::I || g.k == DK::N) && ls.contains(g.l)) }
+
+/// What rvalue `rv`, assigned to `p`, yields.
+pub open spec fn drv(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, rv: Rvalue, p: Place) -> ISet<DF> {
+    match rv {
+        Rvalue::Use(o, _) => dop(m, tp, b, f, i, o).union(dcopy(m, b, o, seq![])),
+        Rvalue::Repeat(o, _) => dop(m, tp, b, f, i, o),
+        Rvalue::CopyForDeref(q) => dread(m, tp, b, f, i, q).union(dcopy(m, b, Operand::Copy(q), seq![])),
+        Rvalue::Cast(ck, o, ty) => dcast(m, b, ck, o, ty, dop(m, tp, b, f, i, o)),
+        Rvalue::UnaryOp(UnOp::PtrMetadata, o) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
+            && exists|q: int, h: DF| 0 <= q < op_idx(o).len() && #[trigger] dtab(f, i, op_idx(o)[q]).contains(h)
+                && (h.k == DK::O || h.k == DK::N) && h.l == g.l),
+        Rvalue::UnaryOp(_, o) => dbin(dop(m, tp, b, f, i, o)),
+        Rvalue::BinaryOp(op, x, y) => if op is Offset {
+            dop(m, tp, b, f, i, x).union(dcopy(m, b, x, seq![])).union(iset![df(seq![], DK::M, dsrc())])
+                .union(ISet::new(|g: DF| g.p == seq![] && g.k == DK::I && dscal(dop(m, tp, b, f, i, y)).contains(g.l)))
+        } else { dbin(dop(m, tp, b, f, i, x).union(dop(m, tp, b, f, i, y))) },
+        Rvalue::CheckedBinaryOp(_, x, y) => dbin(dop(m, tp, b, f, i, x).union(dop(m, tp, b, f, i, y))),
+        Rvalue::Aggregate(ak, os) => dagg(m, tp, b, f, i, ak, os@, p),
+        Rvalue::Ref(_, _, q) => dref(m, tp, b, f, i, q),
+        Rvalue::AddressOf(_, q) => dref(m, tp, b, f, i, q),
+        Rvalue::Reborrow(_, _, q) => dref(m, tp, b, f, i, q),
+        Rvalue::Discriminant(q) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
+            && exists|h: DF| #[trigger] dread(m, tp, b, f, i, q).contains(h) && h.p == seq![] && h.k == DK::K && h.l == g.l),
+        Rvalue::Len(q) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
+            && exists|r: int, h: DF| 0 <= r < idx_locals(q.projection@).len() && #[trigger] dtab(f, i, idx_locals(q.projection@)[r]).contains(h)
+                && (h.k == DK::O || h.k == DK::N) && h.l == g.l),
+        Rvalue::ThreadLocalRef(_) => ISet::empty(),
+        Rvalue::Unknown(_) => dall(seq![], dsrc()),
+    }
+}
+
+// ------------------------------------------------------------------ the rules
+
+/// A write of value facts `v` at path `r` of local `z`: each lands under the path; a pun write (`pn`) gives every
+/// secrecy kind of each source; and the location's sources (`ls`) give every secrecy kind there. A public node
+/// (`pub_node`) takes nothing: no value enters it (its `public` entry's claim).
+pub open spec fn dwr(m: MirCrate, tp: TPol, f: Seq<Seq<ISet<DF>>>, i: nat, z: nat, r: Seq<DStep>, pn: bool, ls: ISet<DL>, v: ISet<DF>) -> bool {
+    !pub_node(m, tp, i, z) ==> {
+        &&& forall|g: DF| #[trigger] v.contains(g) ==> dhas(f, i, z, df(r + g.p, g.k, g.l))
+        &&& pn ==> forall|g: DF, k: DK| v.contains(g) && dsk(g.k) && dsk(k) ==> #[trigger] dhas(f, i, z, df(r, k, g.l))
+        &&& forall|l: DL, k: DK| #[trigger] ls.contains(l) && dsk(k) ==> #[trigger] dhas(f, i, z, df(r, k, l))
+    }
+}
+
+/// A write into place `p` (`taint_kind::wpun`: a pun).
+pub open spec fn dwrite(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, p: Place, v: ISet<DF>) -> bool {
+    dwr(m, tp, f, i, p.local as nat, dpath(m, b, p), wpun(m, b, p), dloc(m, b, f, i, p), v)
+}
+
+/// A write through pointer place `q` (into `*q`), bytewise.
+pub open spec fn dwrite_thru(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, q: Place, v: ISet<DF>) -> bool {
+    let r = dfull(m, b, q).push(DStep::Deref);
+    dwr(m, tp, f, i, q.local as nat, dcut(r), false, dloc_r(m, f, i, q.local as nat, r, q.projection@, dtrunc(m, b, q)), v)
+}
+
+/// The links of local `z` carry back what lies below them: through an `A` link, what is below the pointer's `Deref` to
+/// the pointed location; through a `C` link, what is below a `Deref` of the copy to the same path of the original;
+/// through an `X` link, every such fact to the location's whole subtree.
+pub open spec fn dback(m: MirCrate, tp: TPol, f: Seq<Seq<ISet<DF>>>, i: nat, z: nat) -> bool {
+    forall|a: DF, g: DF| #[trigger] dtab(f, i, z).contains(a) && #[trigger] dtab(f, i, z).contains(g) && !a.l.src
+        && !pub_node(m, tp, i, a.l.l) ==> {
+        &&& a.k == DK::A && dpre(a.p.push(DStep::Deref), g.p) ==> dhas(f, i, a.l.l, df(a.l.p + g.p.skip(a.p.len() + 1int), g.k, g.l))
+        &&& a.k == DK::C && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, i, a.l.l, df(a.l.p + g.p.skip(a.p.len() as int), g.k, g.l))
+        &&& a.k == DK::X && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, i, a.l.l, df(a.l.p, g.k, g.l))
+    }
+}
+
+/// A `copy_nonoverlapping` (`*dst = *src`, bytewise): the source's memory lands in the destination's at the same paths
+/// when neither pointer may be off an element boundary, else at its whole subtree; and the count's sources (which bytes
+/// are overwritten) give every kind there.
+pub open spec fn dcno(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, x: CopyNonOverlapping) -> bool {
+    let s = dop(m, tp, b, f, i, x.src);
+    let mis = dmis(m, tp, b, f, c, i, x.src) || dmis(m, tp, b, f, c, i, x.dst);
+    match x.dst {
+        Operand::Copy(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count))),
+        Operand::Move(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count))),
+        _ => true,
+    }
+}
+
+pub open spec fn dcno_into(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, q: Place, s: ISet<DF>, mis: bool, cnt: ISet<DL>) -> bool {
+    &&& dwrite_thru(m, tp, b, f, i, q, ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
+        && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } })))
+    &&& dwrite_thru(m, tp, b, f, i, q, dalls(seq![], cnt))
+}
+
+/// The operand may be off an element boundary (concretely).
+pub open spec fn dmis(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, o: Operand) -> bool {
+    exists|h: DF, x: (Seq<DStep>, DK)| #[trigger] dop(m, tp, b, f, i, o).contains(h) && down(h) && #[trigger] dconc(m, c, i, h).contains(x) && x.1 == DK::M
+}
+
+pub open spec fn d_stmt(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => dwrite(m, tp, b, f, i, p, drv(m, tp, b, f, i, rv, p)),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => dwrite(m, tp, b, f, i, place, ISet::empty()),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(x)) => dcno(m, tp, b, f, c, i, x),
+        _ => true,
+    }
+}
+
+// ------------------------------------------------------------------ concrete pairs
+
+/// What fact `g` of fn `i` may carry concretely: a secret one, itself; one from a parameter's entry, what the concrete
+/// table holds there (rebased: deeper where the parameter's pair is deeper).
+pub open spec fn dconc(m: MirCrate, c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, g: DF) -> ISet<(Seq<DStep>, DK)> {
+    if !dsk(g.k) { ISet::empty() }
+    else if g.l.src { iset![(g.p, g.k)] }
+    else { ISet::new(|x: (Seq<DStep>, DK)| exists|y: (Seq<DStep>, DK)| #[trigger] ctab(c, i, g.l.l).contains(y) && y.1 == g.l.k
+        && dov(m, y.0, g.l.p) && x.1 == g.k
+        && x.0 == (if dpre(g.l.p, y.0) { dcut(g.p + y.0.skip(g.l.p.len() as int)) } else { g.p })) }
+}
+
+/// The concrete pairs of a set of facts.
+pub open spec fn dconcs(m: MirCrate, c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, s: ISet<DF>) -> ISet<(Seq<DStep>, DK)> {
+    ISet::new(|x: (Seq<DStep>, DK)| exists|g: DF| #[trigger] s.contains(g) && dconc(m, c, i, g).contains(x))
+}
+
+// ------------------------------------------------------------------ calls
+
+/// The sources entering a call: every source of its arguments' facts, and the secret when the callee may originate one.
+pub open spec fn denter(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>) -> ISet<DL> {
+    ISet::new(|l: DL| (exists|k: int| 0 <= k < args.len() && #[trigger] dsrcs(dop(m, tp, b, f, i, args[k])).contains(l))
+        || (call_orig(m, o, func) && l == dsrc()))
+}
+
+/// A callee fact `g` with the call's argument facts substituted: a secret one as it is; one from parameter `k + 1`'s
+/// entry, the caller's facts of argument `k` of that kind at that path (rebased); a link to parameter `k + 1`'s location,
+/// a link to the argument's place below it (a constant argument has no location, and its link is dropped).
+pub open spec fn dsub1(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, args: Seq<Operand>, g: DF) -> ISet<DF> {
+    if g.l.src { iset![g] }
+    else if 1 <= g.l.l <= args.len() {
+        let a = args[g.l.l - 1];
+        if dsk(g.k) {
+            ISet::new(|x: DF| exists|h: DF| #[trigger] dop(m, tp, b, f, i, a).contains(h) && h.k == g.l.k && dov(m, h.p, g.l.p)
+                && x == df(g.p + drebase(h, g.l.p).p, g.k, drebase(h, g.l.p).l))
+        } else {
+            match a {
+                Operand::Copy(q) => iset![df(g.p, g.k, dlab(q.local as nat, dpath(m, b, q) + g.l.p, g.k))],
+                Operand::Move(q) => iset![df(g.p, g.k, dlab(q.local as nat, dpath(m, b, q) + g.l.p, g.k))],
+                _ => ISet::empty(),
+            }
+        }
+    } else { ISet::empty() }
+}
+
+pub open spec fn dsub(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, args: Seq<Operand>, s: ISet<DF>) -> ISet<DF> {
+    ISet::new(|x: DF| exists|g: DF| #[trigger] s.contains(g) && dsub1(m, tp, b, f, i, args, g).contains(x))
+}
+
+/// The callee writes through what it was handed (`w`, transitively).
+pub open spec fn dwr_call(m: MirCrate, b: Body, w: Seq<bool>, func: Operand, args: Seq<Operand>, target: Option<BasicBlockIdx>) -> bool {
+    target is Some && match call_target(m, func, args.len()) {
+        Some(j) => match inst_body(m, j) {
+            Some(_) => j < w.len() && w[j as int],
+            None => match hmod(m, j) {
+                Some(h) => h is Realloc || h is WriteBytes,
+                None => exists|k: int| 0 <= k < args.len() && !(match #[trigger] crate::taint::op_ty(m, b, args[k]) { Some(u) => ptr_free(m, u, pfuel()), None => false }),
+            },
+        },
+        None => true,
+    }
+}
+
+/// The write effect is closed: a fn with a body that writes through a pointer (an assignment or `SetDiscriminant` below a
+/// `Deref`, a `copy_nonoverlapping`) or calls a writing callee writes.
+pub open spec fn w_closed(m: MirCrate, w: Seq<bool>) -> bool {
+    &&& w.len() == m.insts@.len()
+    &&& forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(m, j) is Some && dwrites(m, w, inst_body(m, j)->Some_0) ==> w[j as int]
+}
+
+pub open spec fn pl_deref(p: Place) -> bool { exists|j: int| 0 <= j < p.projection@.len() && p.projection@[j] is Deref }
+
+pub open spec fn dwrites(m: MirCrate, w: Seq<bool>, b: Body) -> bool {
+    ||| exists|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len() && match (#[trigger] b.blocks@[bb].statements@[k]).kind {
+        StatementKind::Assign(p, _) => pl_deref(p),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => pl_deref(place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(_)) => true,
+        StatementKind::Unknown(_) => true,
+        _ => false,
+    }
+    ||| exists|bb: int| 0 <= bb < b.blocks@.len() && match (#[trigger] b.blocks@[bb].terminator).kind {
+        TerminatorKind::Call { func, args, target, .. } => dwr_call(m, b, w, func, args@, target),
+        TerminatorKind::InlineAsm { .. } => true,
+        TerminatorKind::Unknown(_) => true,
+        _ => false,
+    }
+}
+
+/// Each operand's place, as a location to write through: every kind of `ls` over its whole subtree.
+pub open spec fn dpollute(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, args: Seq<Operand>, ls: ISet<DL>) -> bool {
+    forall|k: int| 0 <= k < args.len() ==> match #[trigger] args[k] {
+        Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dalls(seq![], ls)),
+        Operand::Move(q) => dwrite(m, tp, b, f, i, q, dalls(seq![], ls)),
+        _ => true,
+    }
+}
+
+/// `X` links from the result to every argument's place.
+pub open spec fn dxlinks(m: MirCrate, b: Body, args: Seq<Operand>) -> ISet<DF> {
+    ISet::new(|g: DF| exists|k: int| 0 <= k < args.len() && match #[trigger] args[k] {
+        Operand::Copy(q) => g == dlink(seq![], DK::X, q.local as nat, dpath(m, b, q)),
+        Operand::Move(q) => g == dlink(seq![], DK::X, q.local as nat, dpath(m, b, q)),
+        _ => false,
+    })
+}
+
+/// A root's result: every kind of what enters (`O`, `N`, `Z`, `M` and the memory it reaches), identity from the
+/// arguments' identities, tags from their tags (CTP7-R1); a `verdict` root's bool, nothing; an accept tuple's
+/// (`taint_acc::vacc`), its fields that hold no bool only.
+pub open spec fn droot_ret(m: MirCrate, pol: Policy, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, o: Seq<bool>, i: nat, j: nat,
+    func: Operand, args: Seq<Operand>) -> ISet<DF>
+{
+    let en = denter(m, tp, b, f, o, i, func, args);
+    let ids = ISet::new(|l: DL| exists|k: int| 0 <= k < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[k]), DK::I).contains(l));
+    let tags = ISet::new(|l: DL| exists|k: int| 0 <= k < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[k]), DK::K).contains(l));
+    let all = ISet::new(|g: DF| g.p == seq![] && dsk(g.k) && (if g.k == DK::I { ids.contains(g.l) } else if g.k == DK::K { tags.contains(g.l) } else { en.contains(g.l) }));
+    if vroot(m, pol, tp, j) { ISet::empty() }
+    else if vacc(m, pol, tp, j) {
+        ISet::new(|g: DF| exists|h: DF, q: int| #[trigger] all.contains(h) && #[trigger] dacc_field(m, inst_body(m, j)->Some_0.locals@[0].ty, q)
+            && g == df(seq![DStep::Field(inst_body(m, j)->Some_0.locals@[0].ty, q as usize)], h.k, h.l))
+    } else { all }
+}
+
+/// Field `q` of accept tuple `u` holds no bool.
+pub open spec fn dacc_field(m: MirCrate, u: Ty, q: int) -> bool {
+    acc_ty(m, u) && match rigid(m, u) {
+        Some(RigidTy::Tuple(ts)) => 0 <= q < ts@.len() && rigid(m, ts@[q]) != Some(RigidTy::Bool),
+        _ => false,
+    }
+}
+
+/// A heap-model fn's result and effects (`sem_heap`, `lemma_heap_fresh`): an allocation's result, the numeric address
+/// bits of what enters (its identity is a fresh block's, its nullness fixed by P-OS 3.3, its memory not initialised); a
+/// reallocation's, those and the old block's memory at the same paths; `write_bytes`, its value's every kind over the
+/// destination's memory; the others nothing.
+pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, o: Seq<bool>, i: nat, h: crate::sem_heap::HeapFn,
+    func: Operand, args: Seq<Operand>, dest: Place) -> bool
+{
+    let en = denter(m, tp, b, f, o, i, func, args);
+    let nb = ISet::new(|g: DF| g.p == seq![] && g.k == DK::N && en.contains(g.l));
+    match h {
+        crate::sem_heap::HeapFn::Alloc => dwrite(m, tp, b, f, i, dest, nb),
+        crate::sem_heap::HeapFn::AllocZeroed => dwrite(m, tp, b, f, i, dest, nb),
+        crate::sem_heap::HeapFn::Realloc => args.len() >= 1 ==> dwrite(m, tp, b, f, i, dest, nb.union(ISet::new(|g: DF|
+            exists|x: DF| #[trigger] dop(m, tp, b, f, i, args[0]).contains(x) && x.p.len() > 0 && x.p[0] == DStep::Deref && g == x))),
+        crate::sem_heap::HeapFn::WriteBytes => args.len() >= 2 ==> match args[0] {
+            Operand::Copy(q) => dwrite_thru(m, tp, b, f, i, q, dalls(seq![], dscal(dop(m, tp, b, f, i, args[1])))),
+            Operand::Move(q) => dwrite_thru(m, tp, b, f, i, q, dalls(seq![], dscal(dop(m, tp, b, f, i, args[1])))),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn d_call(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>,
+    dest: Place, target: Option<BasicBlockIdx>) -> bool
+{
+    let f = dt.f;
+    let en = denter(m, tp, b, f, o, i, func, args);
+    match call_target(m, func, args.len()) {
+        Some(j) => if follows(m, pol, tp, j) {
+            // substitution: the result, and what the callee writes through its parameters lands in the arguments' places
+            &&& dwrite(m, tp, b, f, i, dest, dsub(m, tp, b, f, i, args, dtab(f, j, 0)))
+            &&& forall|k: int| 0 <= k < args.len() ==> match #[trigger] args[k] {
+                Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dsub(m, tp, b, f, i, args, ISet::new(|g: DF| dtab(f, j, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                Operand::Move(q) => dwrite(m, tp, b, f, i, q, dsub(m, tp, b, f, i, args, ISet::new(|g: DF| dtab(f, j, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                _ => true,
+            }
+            // the callee's parameters, concretely: every call site's argument
+            &&& forall|k: int, x: (Seq<DStep>, DK)| 0 <= k < args.len() && #[trigger] dconcs(m, dt.c, i, dop(m, tp, b, f, i, args[k])).contains(x)
+                ==> chas(dt.c, j, (k + 1) as nat, x)
+        } else if root_fn(m, pol, j) {
+            &&& dwrite(m, tp, b, f, i, dest, droot_ret(m, pol, tp, b, f, o, i, j, func, args).union(dxlinks(m, b, args)))
+            &&& dwr_call(m, b, dt.w, func, args, target) ==> dpollute(m, tp, b, f, i, args, en)
+        } else if hmod(m, j) is Some {
+            dheap(m, tp, b, f, o, i, hmod(m, j)->Some_0, func, args, dest)
+        } else {
+            &&& dwrite(m, tp, b, f, i, dest, dalls(seq![], en).union(dxlinks(m, b, args)))
+            &&& dwr_call(m, b, dt.w, func, args, target) ==> dpollute(m, tp, b, f, i, args, en)
+        },
+        None => {
+            &&& dwrite(m, tp, b, f, i, dest, dalls(seq![], en).union(dxlinks(m, b, args)))
+            &&& dpollute(m, tp, b, f, i, args, en)
+        },
+    }
+}
+
+/// A drop: its glue's parameter (a pointer to the place) concretely holds the place's pairs below its `Deref`, and the
+/// place's location as identity and numeric address bits.
+pub open spec fn d_drop(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, p: Place) -> bool {
+    match drop_target(m, b, p) {
+        Some(Some(g)) => inst_body(m, g) is Some ==> {
+            &&& forall|x: (Seq<DStep>, DK)| #[trigger] dconcs(m, dt.c, i, dread(m, tp, b, dt.f, i, p)).contains(x)
+                ==> chas(dt.c, g, 1, (dcut(seq![DStep::Deref] + x.0), x.1))
+            &&& forall|x: (Seq<DStep>, DK)| #[trigger] dconcs(m, dt.c, i, dlocf(dloc(m, b, dt.f, i, p))).contains(x) ==> chas(dt.c, g, 1, x)
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn d_term(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, o: Seq<bool>, i: nat, tk: TerminatorKind) -> bool {
+    match tk {
+        TerminatorKind::Call { func, args, destination, target, .. } => d_call(m, pol, tp, b, dt, o, i, func, args@, destination, target),
+        TerminatorKind::Drop { place, .. } => d_drop(m, tp, b, dt, i, place),
+        _ => true,
+    }
+}
+
+/// Fn `i` is closed: its statements and terminators, its links, its parameters' entry facts, and its concrete pairs.
+pub open spec fn d_fn(m: MirCrate, pol: Policy, tp: TPol, dt: DTabs, o: Seq<bool>, i: nat, b: Body) -> bool {
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> d_stmt(m, tp, b, dt.f, dt.c, i, #[trigger] b.blocks@[bb].statements@[k])
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> d_term(m, pol, tp, b, dt, o, i, #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|z: nat| z < b.locals@.len() ==> #[trigger] dback(m, tp, dt.f, i, z)
+    &&& forall|l: nat, k: DK| 1 <= l <= b.arg_count && dsk(k) && !pub_node(m, tp, i, l) ==> #[trigger] dhas(dt.f, i, l, df(seq![], k, dlab(l, seq![], k)))
+    &&& forall|l: nat, g: DF, x: (Seq<DStep>, DK)| #[trigger] dtab(dt.f, i, l).contains(g) && #[trigger] dconc(m, dt.c, i, g).contains(x) ==> chas(dt.c, i, l, x)
+}
+
+/// The tables have a row for every local of every fn with a body.
+pub open spec fn dshape(m: MirCrate, dt: DTabs) -> bool {
+    &&& dt.f.len() == m.insts@.len() && dt.c.len() == m.insts@.len()
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] inst_body(m, i) is Some ==> dt.f[i as int].len() == inst_body(m, i)->Some_0.locals@.len()
+        && dt.c[i as int].len() == inst_body(m, i)->Some_0.locals@.len()
+}
+
+/// **The deep tables are closed**: every source carries every kind, the write effect is closed, and every analysed fn is
+/// closed under the rules.
+pub open spec fn d_closed(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>, dt: DTabs) -> bool {
+    &&& dshape(m, dt) && w_closed(m, dt.w)
+    &&& forall|i: nat, l: nat, k: DK| src_node(m, tp, i, l) && dsk(k) ==> #[trigger] dhas(dt.f, i, l, df(seq![], k, dsrc()))
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> d_fn(m, pol, tp, dt, o, i, inst_body(m, i)->Some_0)
+}
+
+// ------------------------------------------------------------------ the flow test on the concrete table
+
+/// The concrete pairs of an operand's own bytes of one of the kinds `ks` (a decision reads its own bytes).
+pub open spec fn dcown(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, o: Operand, zero: bool) -> bool {
+    exists|x: (Seq<DStep>, DK)| #[trigger] dconcs(m, dt.c, i, dop(m, tp, b, dt.f, i, o)).contains(x) && !has_deref(x.0)
+        && (if zero { x.1 == DK::Z } else { x.1 == DK::O || x.1 == DK::N })
+}
+
+/// An index local's value may be secret: a concrete `O` or `N` pair (E2: an index is a `usize` read by value, so its own
+/// bytes are its whole value; a pointer-to-int cast mixes the address bits into `O`).
+pub open spec fn dix(dt: DTabs, i: nat, l: nat) -> bool {
+    exists|x: (Seq<DStep>, DK)| #[trigger] ctab(dt.c, i, l).contains(x) && (x.1 == DK::O || x.1 == DK::N)
+}
+
+pub open spec fn didx_ok(dt: DTabs, i: nat, ps: Seq<ProjectionElem>) -> bool {
+    forall|q: int| 0 <= q < idx_locals(ps).len() ==> !dix(dt, i, #[trigger] idx_locals(ps)[q])
+}
+
+pub open spec fn dop_iok(dt: DTabs, i: nat, o: Operand) -> bool {
+    match o { Operand::Copy(p) => didx_ok(dt, i, p.projection@), Operand::Move(p) => didx_ok(dt, i, p.projection@), _ => true }
+}
+
+pub open spec fn drv_iok(dt: DTabs, i: nat, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::AddressOf(_, p) => didx_ok(dt, i, p.projection@),
+        Rvalue::CopyForDeref(p) => didx_ok(dt, i, p.projection@),
+        Rvalue::Discriminant(p) => didx_ok(dt, i, p.projection@),
+        Rvalue::Len(p) => didx_ok(dt, i, p.projection@),
+        Rvalue::Ref(_, _, p) => didx_ok(dt, i, p.projection@),
+        Rvalue::Reborrow(_, _, p) => didx_ok(dt, i, p.projection@),
+        Rvalue::Aggregate(_, os) => forall|k: int| 0 <= k < os@.len() ==> dop_iok(dt, i, #[trigger] os@[k]),
+        Rvalue::BinaryOp(_, x, y) => dop_iok(dt, i, x) && dop_iok(dt, i, y),
+        Rvalue::CheckedBinaryOp(_, x, y) => dop_iok(dt, i, x) && dop_iok(dt, i, y),
+        Rvalue::Cast(_, o, _) => dop_iok(dt, i, o),
+        Rvalue::Repeat(o, _) => dop_iok(dt, i, o),
+        Rvalue::UnaryOp(_, o) => dop_iok(dt, i, o),
+        Rvalue::Use(o, _) => dop_iok(dt, i, o),
+        _ => true,
+    }
+}
+
+pub open spec fn dbin_ok(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, op: BinOp, x: Operand, y: Operand) -> bool {
+    &&& (op is Div || op is Rem || op is Unknown) ==> !dcown(m, tp, b, dt, i, x, false) && !dcown(m, tp, b, dt, i, y, false)
+    &&& (op is Shl || op is ShlUnchecked || op is Shr || op is ShrUnchecked || op is Offset) ==> !dcown(m, tp, b, dt, i, y, false)
+}
+
+pub open spec fn dstmt_flow_ok(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => didx_ok(dt, i, p.projection@) && drv_iok(dt, i, rv) && match rv {
+            Rvalue::BinaryOp(op, x, y) => dbin_ok(m, tp, b, dt, i, op, x, y),
+            Rvalue::CheckedBinaryOp(op, x, y) => dbin_ok(m, tp, b, dt, i, op, x, y),
+            Rvalue::Cast(k, o, ty) => cast_vt(m, b, k, o, ty) ==> !dcown(m, tp, b, dt, i, o, false),
+            _ => true,
+        },
+        StatementKind::SetDiscriminant { place, variant_index: _ } => didx_ok(dt, i, place.projection@),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => dop_iok(dt, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
+            dop_iok(dt, i, c.src) && dop_iok(dt, i, c.dst) && dop_iok(dt, i, c.count) && !dcown(m, tp, b, dt, i, c.count, false),
+        _ => true,
+    }
+}
+
+/// A switch whose only listed value is 0 asks only whether its operand is zero.
+pub open spec fn zero_only(t: SwitchTargets) -> bool { t.branches@.len() == 1 && t.branches@[0].0 == 0 }
+
+pub open spec fn dterm_flow_ok(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, tk: TerminatorKind) -> bool {
+    match tk {
+        TerminatorKind::SwitchInt { discr, targets } => dop_iok(dt, i, discr) && !dcown(m, tp, b, dt, i, discr, zero_only(targets)),
+        TerminatorKind::Assert { cond, .. } => dop_iok(dt, i, cond) && !dcown(m, tp, b, dt, i, cond, false),
+        TerminatorKind::Call { func, args, destination, .. } =>
+            dop_iok(dt, i, func) && didx_ok(dt, i, destination.projection@) && forall|k: int| 0 <= k < args@.len() ==> dop_iok(dt, i, #[trigger] args@[k]),
+        TerminatorKind::Drop { place, .. } => didx_ok(dt, i, place.projection@),
+        _ => true,
+    }
+}
+
+/// **Fn `i`'s flows are clean on the concrete deep table**: no opaque statement, and no value whose own bytes may be
+/// secret concretely decides a branch or an assert (a switch on zero alone: whether it is zero), feeds a `dbin_ok` or
+/// `cast_vt` operand or a copy's count, or indexes a place.
+pub open spec fn dflow_ok(m: MirCrate, tp: TPol, dt: DTabs, i: nat, b: Body) -> bool {
+    &&& !body_opq(b)
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> dstmt_flow_ok(m, tp, b, dt, i, #[trigger] b.blocks@[bb].statements@[k])
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> dterm_flow_ok(m, tp, b, dt, i, #[trigger] b.blocks@[bb].terminator.kind)
+}
+
+// ------------------------------------------------------------------ the extended claim
+
+/// `taint::allowed`, with a fn with a body also allowed when its flows are clean on the deep table.
+pub open spec fn allowed_d(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>,
+    dt: DTabs, i: nat) -> bool
+{
+    allowed(m, pol, tp, rt, t, kt, at, i) || (!root_path(pol, fn_path(m, i)) && match inst_body(m, i) { Some(b) => dflow_ok(m, tp, dt, i, b), None => false })
+}
+
+pub open spec fn verdict_d(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>,
+    g: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, dt: DTabs) -> bool
+{
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed_d(m, pol, tp, rt, t, kt, at, dt, i)
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, g, i, inst_body(m, i)->Some_0)
+        && crate::taint_heap::hsites_ok(m, tp, t, kt, i, inst_body(m, i)->Some_0)
+}
+
+pub ghost struct TWitD {
+    pub w: TWit,
+    pub ds: Seq<DTabs>,
+}
+
+pub open spec fn taint_wit_d(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq<Seq<u8>>, ok: bool, x: TWitD) -> bool {
+    let w = x.w;
+    let (ms, pol, tp, rt, ts, os, hs, gs, ks, ats) = (w.ms, w.pol, w.tp, w.rt, w.ts, w.os, w.hs, w.gs, w.ks, w.ats);
+    &&& dumps_are(dumps, ms) && policy_of(manifests, pol) && tpol_of(tfile, tp)
+    &&& forall|r: int| 0 <= r < rt.len() ==> root_entry(ms, pol, #[trigger] rt[r])
+    &&& ts.len() == ms.len() && os.len() == ms.len() && hs.len() == ms.len() && gs.len() == ms.len() && ks.len() == ms.len() && ats.len() == ms.len()
+        && x.ds.len() == ms.len()
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] t_closed(ms[y], pol, tp, ts[y], os[y], hs[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] crate::taint_org::g_closed(ms[y], tp, gs[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] k_closed(ms[y], pol, tp, ts[y], os[y], ks[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] crate::taint_acc::a_closed(ms[y], pol, tp, ts[y], os[y], ks[y], ats[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] d_closed(ms[y], pol, tp, os[y], x.ds[y])
+    &&& ok ==> sources_found(ms, tp) && forall|y: int| 0 <= y < ms.len()
+        ==> #[trigger] verdict_d(ms[y], pol, tp, rt, ts[y], os[y], hs[y], gs[y], ks[y], ats[y], x.ds[y])
+}
+
+/// **What the extended check claims**: `taint_sound`'s statement, with closed deep tables per dump and a reached fn also
+/// allowed when its flows are clean on them.
+pub open spec fn taint_sound_d(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq<Seq<u8>>, ok: bool) -> bool {
+    exists|x: TWitD| #[trigger] taint_wit_d(dumps, tfile, manifests, ok, x)
+}
+
+// ------------------------------------------------------------------ consistency
+
+/// The full table: every fact and every pair at every node, and every fn writes.
+pub open spec fn dtop(m: MirCrate) -> DTabs {
+    DTabs {
+        f: Seq::new(m.insts@.len(), |i: int| Seq::new(match inst_body(m, i as nat) { Some(b) => b.locals@.len(), None => 0nat }, |l: int| ISet::full())),
+        c: Seq::new(m.insts@.len(), |i: int| Seq::new(match inst_body(m, i as nat) { Some(b) => b.locals@.len(), None => 0nat }, |l: int| ISet::full())),
+        w: Seq::new(m.insts@.len(), |i: int| true),
+    }
+}
+
+/// The full table holds every fact and every pair.
+pub proof fn lemma_dtop_has(m: MirCrate)
+    ensures
+        forall|i: nat, l: nat, g: DF| #[trigger] dhas(dtop(m).f, i, l, g),
+        forall|i: nat, l: nat, x: (Seq<DStep>, DK)| #[trigger] chas(dtop(m).c, i, l, x),
+{
+}
+
+/// Every write into the full table holds.
+pub proof fn lemma_dwr_top(m: MirCrate, tp: TPol)
+    ensures forall|i: nat, z: nat, r: Seq<DStep>, pn: bool, ls: ISet<DL>, v: ISet<DF>| #[trigger] dwr(m, tp, dtop(m).f, i, z, r, pn, ls, v),
+{
+    lemma_dtop_has(m);
+}
+
+/// **A closed deep table always exists** (the rules ask only for facts, pairs and write bits to be present).
+pub proof fn lemma_d_top(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>)
+    ensures d_closed(m, pol, tp, o, dtop(m)),
+{
+    let dt = dtop(m);
+    lemma_dtop_has(m);
+    lemma_dwr_top(m, tp);
+    assert(dshape(m, dt));
+    assert(w_closed(m, dt.w));
+    assert forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) implies d_fn(m, pol, tp, dt, o, i, inst_body(m, i)->Some_0) by {
+        let b = inst_body(m, i)->Some_0;
+        assert forall|z: nat| z < b.locals@.len() implies #[trigger] dback(m, tp, dt.f, i, z) by {}
+        assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+            implies d_stmt(m, tp, b, dt.f, dt.c, i, #[trigger] b.blocks@[bb].statements@[k]) by {
+            match b.blocks@[bb].statements@[k].kind {
+                StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(x)) => {
+                    match x.dst { Operand::Copy(q) => {}, Operand::Move(q) => {}, _ => {} }
+                },
+                _ => {},
+            }
+        }
+        assert forall|bb: int| 0 <= bb < b.blocks@.len() implies d_term(m, pol, tp, b, dt, o, i, #[trigger] b.blocks@[bb].terminator.kind) by {
+            match b.blocks@[bb].terminator.kind {
+                TerminatorKind::Call { func, args, destination, target, .. } => lemma_dcall_top(m, pol, tp, b, o, i, func, args@, destination, target),
+                _ => {},
+            }
+        }
+    }
+}
+
+proof fn lemma_dcall_top(m: MirCrate, pol: Policy, tp: TPol, b: Body, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>, dest: Place,
+    target: Option<BasicBlockIdx>)
+    ensures d_call(m, pol, tp, b, dtop(m), o, i, func, args, dest, target),
+{
+    let dt = dtop(m);
+    let f = dt.f;
+    lemma_dtop_has(m);
+    lemma_dwr_top(m, tp);
+    let en = denter(m, tp, b, f, o, i, func, args);
+    assert(dpollute(m, tp, b, f, i, args, en)) by {
+        assert forall|k: int| 0 <= k < args.len() implies match #[trigger] args[k] {
+            Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dalls(seq![], en)),
+            Operand::Move(q) => dwrite(m, tp, b, f, i, q, dalls(seq![], en)),
+            _ => true,
+        } by { match args[k] { Operand::Copy(q) => {}, Operand::Move(q) => {}, _ => {} } }
+    }
+    match call_target(m, func, args.len()) {
+        Some(j) => {
+            if follows(m, pol, tp, j) {
+                assert forall|k: int| 0 <= k < args.len() implies match #[trigger] args[k] {
+                    Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dsub(m, tp, b, f, i, args, ISet::new(|g: DF| dtab(f, j, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                    Operand::Move(q) => dwrite(m, tp, b, f, i, q, dsub(m, tp, b, f, i, args, ISet::new(|g: DF| dtab(f, j, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                    _ => true,
+                } by { match args[k] { Operand::Copy(q) => {}, Operand::Move(q) => {}, _ => {} } }
+            } else if !root_fn(m, pol, j) && hmod(m, j) is Some {
+                match hmod(m, j)->Some_0 {
+                    crate::sem_heap::HeapFn::WriteBytes => {
+                        if args.len() >= 2 { match args[0] { Operand::Copy(q) => {}, Operand::Move(q) => {}, _ => {} } }
+                    },
+                    _ => {},
+                }
+            }
+        },
+        None => {},
+    }
+}
+
+/// **The extension is conservative**: what the shipped check claims implies the extended claim.
+pub proof fn lemma_sound_d(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq<Seq<u8>>, ok: bool)
+    requires taint_sound(dumps, tfile, manifests, ok),
+    ensures taint_sound_d(dumps, tfile, manifests, ok),
+{
+    let w = choose|w: TWit| #[trigger] taint_wit(dumps, tfile, manifests, ok, w);
+    let ds = Seq::new(w.ms.len(), |y: int| dtop(w.ms[y]));
+    let x = TWitD { w, ds };
+    assert forall|y: int| 0 <= y < w.ms.len() implies #[trigger] d_closed(w.ms[y], w.pol, w.tp, w.os[y], x.ds[y]) by {
+        lemma_d_top(w.ms[y], w.pol, w.tp, w.os[y]);
+    }
+    if ok {
+        assert forall|y: int| 0 <= y < w.ms.len() implies #[trigger] verdict_d(w.ms[y], w.pol, w.tp, w.rt, w.ts[y], w.os[y], w.hs[y], w.gs[y], w.ks[y], w.ats[y], x.ds[y]) by {
+            assert(verdict(w.ms[y], w.pol, w.tp, w.rt, w.ts[y], w.os[y], w.hs[y], w.gs[y], w.ks[y], w.ats[y]));
+        }
+    }
+    assert(taint_wit_d(dumps, tfile, manifests, ok, x));
+}
+
+} // verus!
