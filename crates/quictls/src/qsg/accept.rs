@@ -330,6 +330,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None,
             old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat),
     {
+        hide(crate::keys::rfc_initial_keys);
         [Some(initial_keys_b(dcid, Tracked(b))), None, None]
     }
 
