@@ -24,7 +24,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -97,6 +97,21 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
+    // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
+    // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded and are the level's
+    // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
+    &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
+    &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
+        PacketKind::Initial,
+    )
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
+        + crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
+    &&& forall|k: PacketKind|
+        v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
+    &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -159,6 +174,8 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] v_crypto_drained(new, k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == 0
     &&& frame_crypto_drop(old, new)
+    // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
+    &&& conn_rec_kept(old, new)
 }
 
 /// The bytes `stream_write` attempts: all of `len`, or the stream's room if less (today's `Connection::stream_write`).

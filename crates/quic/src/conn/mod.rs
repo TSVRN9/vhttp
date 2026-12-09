@@ -488,7 +488,7 @@ impl Connection {
     }
 
     /// Level `k`'s CRYPTO stream.
-    spec fn crx_spec(&self, k: PacketKind) -> CryptoStream {
+    pub closed spec fn crx_spec(&self, k: PacketKind) -> CryptoStream {
         match k {
             PacketKind::Initial => self.crx_i,
             PacketKind::Handshake => self.crx_h,
@@ -1208,7 +1208,10 @@ impl Connection {
     }
 
     closed spec fn wf_cidq(&self) -> bool {
-        parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+        // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
+        // last poll's `used_tokens`, at most `PEER_CID_CAP`.
+        &&& self.tokens_registered@.len() <= PEER_CID_CAP
     }
 
     closed spec fn wf_amp(&self) -> bool {
@@ -2416,6 +2419,8 @@ impl Connection {
             level,
         ) ==> crypto_drained(new, level)
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+        &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
@@ -2746,6 +2751,8 @@ impl Connection {
             level,
         ) ==> crypto_drained(new, level)
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+        &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()

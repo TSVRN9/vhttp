@@ -38,6 +38,7 @@ pub open spec fn sat_crx(s: CryptoStream) -> bool {
     &&& crypto_contiguous(s) == 0
     &&& s.held_spec() == 0
     &&& s.td_nodes() == 0
+    &&& s.end_spec() == 0
     &&& s.base_spec() <= crypto_contiguous(s) <= s.end_spec()
     &&& forall|p: nat| #[trigger] s.received(p) ==> p < s.end_spec()
     &&& s.end_spec() > 0 ==> s.received((s.end_spec() - 1) as nat)
@@ -101,6 +102,9 @@ proof fn lemma_sat_crypto(z: SpecConn)
         forall|k: PacketKind| #[trigger] z.v_crypto_base_spec(k) == 0,
         forall|k: PacketKind| #[trigger] z.v_crypto_contiguous_spec(k) == 0,
         forall|k: PacketKind| #[trigger] z.v_crypto_held(k) == 0,
+        forall|k: PacketKind| #[trigger] z.v_crypto_end_spec(k) == 0,
+        forall|k: PacketKind| #[trigger] z.v_crypto_load(k) == 0,
+        forall|k: PacketKind| #[trigger] v_crypto_read_bytes(z, k, 0) == Seq::<u8>::empty(),
         forall|k: PacketKind|
             #[trigger] z.v_crypto_base_spec(k) <= z.v_crypto_contiguous_spec(k) <= z.v_crypto_end_spec(k),
         forall|k: PacketKind, p: nat| #[trigger] z.v_crypto_received(k, p) ==> p < z.v_crypto_end_spec(k),
@@ -141,6 +145,24 @@ proof fn lemma_sat_crypto(z: SpecConn)
             PacketKind::Handshake => {},
             PacketKind::OneRtt => {},
         }
+    }
+    assert forall|k: PacketKind| #[trigger] z.v_crypto_end_spec(k) == 0 by {
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+    assert forall|k: PacketKind| #[trigger] z.v_crypto_load(k) == 0 by {
+        z.v_crx_spec(k).lemma_load();
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+    assert forall|k: PacketKind| #[trigger] v_crypto_read_bytes(z, k, 0) == Seq::<u8>::empty() by {
+        assert(v_crypto_read_bytes(z, k, 0) =~= Seq::<u8>::empty());
     }
 }
 
@@ -560,6 +582,9 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
             && s.peer_limit(false) == tp.initial_max_streams_uni,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
+        // QS-G (QSG-G1).
+        z.live.complete ==> !z.live.live_i && !z.live.live_h,
+        z.live.complete && z.lc.lc.phase_spec() is Open ==> z.hs.peer_tp is Some,
     ensures
         conn_inv(z),
 {
