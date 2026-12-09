@@ -143,6 +143,17 @@ impl Connection {
         reveal(Connection::dgram_frame);
     }
 
+    /// The fields of the frame the recovery events read: the peer's max_ack_delay and the handshake path.
+    pub(super) proof fn lemma_dgram_frame_keys(a: Connection, b: Connection)
+        requires
+            Connection::dgram_frame(a, b),
+        ensures
+            b.peer_tp == a.peer_tp,
+            b.hs_path == a.hs_path,
+    {
+        reveal(Connection::dgram_frame);
+    }
+
     pub(super) proof fn lemma_dgram_frame_trans(a: Connection, b: Connection, c: Connection)
         requires
             Connection::dgram_frame(a, b),

@@ -111,6 +111,8 @@ pub mod bridge;
 pub mod api_lemmas;
 mod rx_rec;
 pub use rx_rec::*;
+/// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
+mod rx_ev;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
