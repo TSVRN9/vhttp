@@ -83,7 +83,7 @@ verus! {
 /// (H34-R4: at most two `shutdown` calls reach h3, RFC 9114 §5.2's two-phase GOAWAY; later calls are no-ops on h3).
 pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 
-/// The most the glue's pending queue holds, in bytes (ruling CIFH-R2; closes the contract half of sc-h3s-resp-mem):
+/// The most the glue's pending queue holds, in bytes (ruling CIFH-R2):
 /// the 1 MiB `h3_server_compose::lemma_h3s_mem_parts` charges to the glue's queue, whatever response size the
 /// application brings. `send_response` takes a response of at most `H3S_PIECE_CAP` and `send_body` at most
 /// `H3S_BODY_CHUNK` bytes a call; the rest of this is h3's own small answers and control-stream writes.

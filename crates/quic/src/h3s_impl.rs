@@ -1,4 +1,4 @@
-//! `impl H3ServerApi for H3ServerG<C, H>` (fill H3-4, closes sc-h3s-api): every method is the inherent one of the same
+//! `impl H3ServerApi for H3ServerG<C, H>` (fill H3-4): every method is the inherent one of the same
 //! name (h3s_glue.rs, h3s_rx.rs, h3s_send.rs, h3s_drive.rs), which carries the trait's exact signature and ensures.
 #![allow(unused_imports)]
 use vstd::prelude::*;
