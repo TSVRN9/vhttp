@@ -644,6 +644,9 @@ proof fn bv_and01(a: u64, b: u64) by (bit_vector)
 }
 
 // Masked point select: b == 1 picks p, b == 0 picks q.
+// Not inlined, its mask from ct_mask: with `0u64.wrapping_sub(b)` inlined into scalar_mult_ct's bit loop, release
+// builds turned the `inf` select into a branch on the scalar bit (docs/rca/2026-12-09-scalar-bit-branch.md).
+#[inline(never)]
 #[ct::secret(b, p, q)]
 fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
     requires
@@ -655,12 +658,39 @@ fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
             *q
         }),
 {
-    let mask = 0u64.wrapping_sub(b);
-    let inf = (p.inf & mask) | (q.inf & !mask);
+    let m = crate::bignum::ct_mask(b);
+    let x = [
+        (p.x[0] & m) | (q.x[0] & !m),
+        (p.x[1] & m) | (q.x[1] & !m),
+        (p.x[2] & m) | (q.x[2] & !m),
+        (p.x[3] & m) | (q.x[3] & !m),
+    ];
+    let y = [
+        (p.y[0] & m) | (q.y[0] & !m),
+        (p.y[1] & m) | (q.y[1] & !m),
+        (p.y[2] & m) | (q.y[2] & !m),
+        (p.y[3] & m) | (q.y[3] & !m),
+    ];
+    let inf = (p.inf & m) | (q.inf & !m);
     proof {
         bv_sel(p.inf, q.inf, b);
+        bv_sel(p.x[0], q.x[0], b);
+        bv_sel(p.x[1], q.x[1], b);
+        bv_sel(p.x[2], q.x[2], b);
+        bv_sel(p.x[3], q.x[3], b);
+        bv_sel(p.y[0], q.y[0], b);
+        bv_sel(p.y[1], q.y[1], b);
+        bv_sel(p.y[2], q.y[2], b);
+        bv_sel(p.y[3], q.y[3], b);
+        if b == 1 {
+            assert(x =~= p.x);
+            assert(y =~= p.y);
+        } else {
+            assert(x =~= q.x);
+            assert(y =~= q.y);
+        }
     }
-    AffPt { x: select4(b, &p.x, &q.x), y: select4(b, &p.y, &q.y), inf }
+    AffPt { x, y, inf }
 }
 
 // The doubling num/den (rule 5) give the spec's lambda: 3 x1 x1 - 3 over 2 y1.
@@ -717,6 +747,7 @@ proof fn lemma_point_add_xy(l: int, x1: int, y1: int, x2: int, x3: int, s: int, 
 
 // SEC 1 v2 §2.2.1 rules 1-5 with masks: one inversion, no branch on the points.
 // Affine coordinates, one Fermat inversion (384 Montgomery multiplies) per point op, about 6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms). Jacobian or RCB complete formulas need FLT for p and the formula identities proved (Phase 5d).
+#[inline(never)]
 #[ct::secret(a, b)]
 #[verifier::spinoff_prover]
 fn point_add_ct(a: &AffPt, b: &AffPt) -> (res: (AffPt, Ghost<nat>))
@@ -938,6 +969,7 @@ proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
 // A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
 // big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
 // 256 doublings + 256 additions, all affine with one inversion each. A fixed window or a Montgomery ladder on projective coordinates needs 5d's RCB formulas wired to exec.
+#[inline(never)]
 #[ct::secret(k, pt)]
 #[verifier::spinoff_prover]
 pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))

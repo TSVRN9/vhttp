@@ -484,37 +484,6 @@ pub proof fn lemma_ecdsa_der_len(sig: Seq<u8>)
 {
 }
 
-/// The minimal octets of os2ip(t) are no longer than t (for t nonempty).
-proof fn lemma_min_octets_len(t: Seq<u8>)
-    requires
-        t.len() >= 1,
-    ensures
-        min_octets(os2ip(t)).len() <= t.len(),
-    decreases t.len(),
-{
-    let x = os2ip(t);
-    if x >= 256 {
-        let p = t.drop_last();
-        lemma_fundamental_div_mod_converse(x as int, 256, os2ip(p) as int, t.last() as int);
-        if p.len() == 0 {
-            assert(os2ip(p) == 0);
-        } else {
-            lemma_min_octets_len(p);
-        }
-    }
-}
-
-/// `spec_ecdsa_der` of a 64-octet (r, s) is at most 72 octets: each INTEGER's contents are at most 33.
-pub proof fn lemma_ecdsa_der_max(sig: Seq<u8>)
-    requires
-        sig.len() == 64,
-    ensures
-        spec_ecdsa_der(sig).len() <= 72,
-{
-    lemma_min_octets_len(sig.subrange(0, 32));
-    lemma_min_octets_len(sig.subrange(32, 64));
-}
-
 /// The contents length of the INTEGER whose minimal octets are sig[z..off + 32]: those octets, plus
 /// the 0x00 that a set top bit needs. Apart so the DER builders' queries stay small.
 proof fn lemma_der_uint_len(sig: Seq<u8>, z: int, off: int)

@@ -44,6 +44,43 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
 /// DER is at most 72.
 pub const CV_SIG_MAX: usize = 512;
 
+/// The minimal octets of os2ip(t) are no longer than t (for t nonempty). Here, not in crypto, so crypto's pinned object
+/// code (docs/crypto-binary-digests.txt) does not move for a proof.
+proof fn lemma_min_octets_len(t: Seq<u8>)
+    requires
+        t.len() >= 1,
+    ensures
+        min_octets(crypto::bytes::os2ip(t)).len() <= t.len(),
+    decreases t.len(),
+{
+    let x = crypto::bytes::os2ip(t);
+    if x >= 256 {
+        let p = t.drop_last();
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            x as int,
+            256,
+            crypto::bytes::os2ip(p) as int,
+            t.last() as int,
+        );
+        if p.len() == 0 {
+            assert(crypto::bytes::os2ip(p) == 0);
+        } else {
+            lemma_min_octets_len(p);
+        }
+    }
+}
+
+/// `spec_ecdsa_der` of a 64-octet (r, s) is at most 72 octets: each INTEGER's contents are at most 33.
+proof fn lemma_ecdsa_der_max(sig: Seq<u8>)
+    requires
+        sig.len() == 64,
+    ensures
+        spec_ecdsa_der(sig).len() <= 72,
+{
+    lemma_min_octets_len(sig.subrange(0, 32));
+    lemma_min_octets_len(sig.subrange(32, 64));
+}
+
 pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
     requires
         key_wf(key),

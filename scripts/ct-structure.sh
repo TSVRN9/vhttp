@@ -30,11 +30,17 @@ calls crypto::p256::p256_ecdh crypto::p256::scalar_in_range 1 ge
 calls crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 2 ge
 straight crypto::rsa::pow_step_ct
 straight crypto::bignum::ct_mask
+straight crypto::p256::sel_pt
+calls crypto::p256::sel_pt crypto::bignum::ct_mask 1 eq
+calls crypto::p256::scalar_mult_ct crypto::p256::sel_pt 8 eq
+calls crypto::p256::point_add_ct crypto::p256::sel_pt 2 eq
+callers crypto::p256::sel_pt crypto::p256::point_add_ct crypto::p256::scalar_mult_ct
 callers crypto::rsa::pow_step_ct crypto::rsa::rsasp1
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
-callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n
+callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n crypto::p256::sel_pt
 callers crypto::p256::scalar_in_range crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
 nojcc-between crypto::rsa::rsasp1 crypto::rsa::pow_step_ct
+nojcc-between crypto::p256::scalar_mult_ct crypto::p256::sel_pt
 out crypto::rsa::rsa_pss_sha256_sign'
 usage() { echo "usage: ct-structure.sh DIR | --outline" >&2; exit 1; }
 [ $# -eq 1 ] || usage

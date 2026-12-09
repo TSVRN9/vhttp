@@ -164,6 +164,25 @@ impl XExt {
 
     pub open spec fn wf(&self) -> bool { self.wf_a() && self.wf_s() && self.wf_l() && self.wf_b() }
 
+    /// The heap bytes `XExt` owns, a term per field (CMEM-R1: a new field must be given its term here). `seen` is made
+    /// by `vec![0u64; 1024]` and only ever `set`, so its length is its allocation's (premise (vi)); every other field
+    /// owns no heap (the `needs_drop` asserts at the end of this file).
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let XExt {
+            e: _, ct: _, ks: _, sn: _, sg: _, sa: _, sv: _, sc: _, al: _, pk: _, ed: _, ck: _, pm: _, tp: _, seen,
+            seen_g: _, bodies: _, flag: _, d: _, kk: _,
+        } = *self;
+        seen@.len() * 8
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() == crate::ch_parser::BITMAP_BYTES,
+    {
+    }
+
     /// The bytes CH1's kept copy takes from the body of `tag` (those the body keeps).
     pub open spec fn content(&self, tag: u8) -> Seq<u8> {
         if tag == T_SG { match &self.sg { Some(x) => x.cont@, None => Seq::empty() } }
@@ -1134,3 +1153,13 @@ impl XExt {
 }
 
 } // verus!
+
+// The fields `XExt::heap_bytes` counts as owning no heap: none has drop glue, so none holds an allocation.
+const _: () = assert!(!core::mem::needs_drop::<XEc>() && !core::mem::needs_drop::<Option<XKs>>()
+    && !core::mem::needs_drop::<Option<XSn>>() && !core::mem::needs_drop::<Option<XL16>>()
+    && !core::mem::needs_drop::<Option<XAl>>() && !core::mem::needs_drop::<Option<XPk>>()
+    && !core::mem::needs_drop::<Option<XVc>>() && !core::mem::needs_drop::<Option<XPm>>()
+    && !core::mem::needs_drop::<Option<XTp>>() && !core::mem::needs_drop::<Ghost<Set<u16>>>()
+    && !core::mem::needs_drop::<Ghost<Map<u16, BodyS>>>() && !core::mem::needs_drop::<Ghost<Option<ChKeptView>>>());
+// `heap_bytes`'s 8 bytes per bitmap word.
+const _: () = assert!(core::mem::size_of::<u64>() == 8);

@@ -1957,7 +1957,8 @@ expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/s
 # pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in rsasp1, the exponent loop's fn (calls eq); scalar_in_range inlined
 # into p256_ecdh (calls ge); a jcc between rsasp1's pow_step_ct calls, one between the byte load and the first call,
 # no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
-# (out); an unknown rule kind; no dump dir.
+# (out); the scalar bit's branch in scalar_mult_ct (nojcc-between), a branch in sel_pt (straight) and ct_mask inlined into
+# sel_pt (calls); an unknown rule kind; no dump dir.
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
 csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
 csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
@@ -1995,6 +1996,15 @@ csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
 csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
+# the base's own defect (docs/rca/2026-12-09-scalar-bit-branch.md): the select on the scalar bit lowered to a branch
+csfresh; f=$(csfn crypto::p256::scalar_mult_ct)
+l=$(grep -n -E -m1 "$(csre crypto::p256::sel_pt)" "$f" | cut -d: -f1)
+sed -i "${l}a bt %rax,%r12\nsetb %al\njae a0 <crypto::p256::scalar_mult_ct+0xa0>" "$f"
+expect_fail "ct-structure: a branch on the scalar bit in scalar_mult_ct" "crypto::p256::scalar_mult_ct has a branch between its byte load and its last call to crypto::p256::sel_pt (first: jae" cs
+csfresh; sed -i '1a test %rdi,%rdi\njne 20 <crypto::p256::sel_pt+0x20>' "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: a branch on the bit in sel_pt" "crypto::p256::sel_pt is not straight-line (first: jne" cs
+csfresh; csdel crypto::bignum::ct_mask "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: ct_mask inlined into sel_pt" "crypto::p256::sel_pt has 0 PLT32 calls to crypto::bignum::ct_mask" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
 csget crypto::rsa::pow_step_ct "$f" 1 >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
@@ -2420,6 +2430,38 @@ srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/cr
 expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures" "H3Api::send_body returns CapVec<Output> but its ensures state no" sr
 srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
 expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
+
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
+# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
+# does a master edited without regenerating its twin, and a twin block whose master is gone.
+gnfresh() {
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
+    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
+        "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
+    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
+}
+tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
+gnfresh
+expect_pass "tls_twin: the tree's twins" tw
+awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
+gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
+gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a twin block with no master" "no master block" tw
+gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
+gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
+gnfresh
+expect_pass "gen_tables: the tree's QPACK tables" gt
+expect_pass "gen_static_sum: the tree's static-table summaries" gs
+sed -i 's/^#\[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))\]$/#[derive(Debug, PartialEq, Eq)]/' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
+expect_fail "gen_tables: a hand-edited static table" "static_table.rs is not what" gt
+gnfresh; sed -i '0,/af: false/s/af: false/af: true/' "$tmp/gn/crates/h3/src/qpack/static_sum.rs"
+expect_fail "gen_static_sum: a hand-edited summary" "static_sum.rs is not what" gs
+gnfresh; sed -i '$a // hand edit' "$tmp/gn/crates/crypto/src/p256_group/chain.rs"
+expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "$tmp/gn/scripts/gen_p256_group.py" --check
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded that indexes by a secret, a root's public parameter

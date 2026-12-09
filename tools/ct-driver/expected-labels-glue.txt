@@ -1,7 +1,7 @@
 # <run> checked <fn> secret=.. ret=..: the `checked` lines of each glue run of scripts/ct-check.sh (tls, quictls, quic, shell), pinned exactly as tools/ct-driver/expected-labels.txt pins crypto's.
 tls checked crypto::bytes::copy_at secret=dst,src ret=p
 tls checked crypto::hkdf::copy_t secret=buf,t ret=p
-tls checked crypto::hkdf::hkdf_expand secret=prk,info ret=s
+tls checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
 tls checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
 tls checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
 tls checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
@@ -21,7 +21,9 @@ tls checked crypto::sha256::words_be secret=h ret=s
 tls checked tls::hkdf_label::derive_secret secret=secret,transcript_hash ret=s
 tls checked tls::hkdf_label::hkdf_expand_label secret=secret,context ret=s
 tls checked tls::hkdf_label::hkdf_expand_label_32 secret=secret,context ret=s
-tls checked tls::hkdf_label::hkdf_label secret=context ret=s
+tls checked tls::hkdf_label::hkdf_expand_label_32_w secret=secret,context ret=s
+tls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
+tls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
 tls checked tls::hs_exec::ct_eq32 secret=a,b ret=s
 tls checked tls::schedule::app_secrets secret=master ret=s
 tls checked tls::schedule::derived secret=secret ret=s
@@ -34,10 +36,10 @@ tls checked tls::schedule::zeros secret= ret=p
 tls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quictls checked crypto::bytes::copy_at secret=dst,src ret=p
 quictls checked crypto::hkdf::copy_t secret=buf,t ret=p
-quictls checked crypto::hkdf::hkdf_expand secret=prk,info ret=s
-quictls checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
-quictls checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
+quictls checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
+quictls checked crypto::hkdf::hkdf_extract_work secret=salt,ikm ret=s
 quictls checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
+quictls checked crypto::hmac::hmac_sha256_work secret=key,msg ret=s
 quictls checked crypto::sha256::add32_exec secret=a,b ret=s
 quictls checked crypto::sha256::bsig0_exec secret=x ret=s
 quictls checked crypto::sha256::bsig1_exec secret=x ret=s
@@ -53,13 +55,15 @@ quictls checked crypto::sha256::words_be secret=h ret=s
 quictls checked quictls::keys::expand_12 secret=secret ret=s
 quictls checked quictls::keys::expand_16 secret=secret ret=s
 quictls checked quictls::keys::initial_keys secret=dcid ret=s
+quictls checked quictls::keys::initial_keys_w secret=dcid ret=s
 quictls checked quictls::keys::packet_keys secret=secret ret=s
-quictls checked tls::hkdf_label::hkdf_expand_label secret=secret,context ret=s
-quictls checked tls::hkdf_label::hkdf_expand_label_32 secret=secret,context ret=s
-quictls checked tls::hkdf_label::hkdf_label secret=context ret=s
+quictls checked quictls::keys::packet_keys_w secret=secret ret=s
+quictls checked tls::hkdf_label::hkdf_expand_label_32_w secret=secret,context ret=s
+quictls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
+quictls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
-quic checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
+quic checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 quic checked crypto::aes::encrypt_rk secret=rk,block ret=s
 quic checked crypto::aes::expand_key secret=key ret=s
 quic checked crypto::aes::gmul_ct secret=a,b ret=s
