@@ -43,7 +43,11 @@
 //! places (`dret`). So a shared helper's result follows its own call site's arguments, not the union over every caller.
 //! Every analysed fn has an instance; the concrete table `c` holds every instance's pairs per (fn, local), so a shared
 //! fn's own decisions are checked against every context it runs in. A node may cut a secrecy fact's path shorter (a
-//! fact covers its subtree: `dheld`), which keeps nodes small and lets contexts merge.
+//! fact covers its subtree: `dheld`), which keeps nodes small and lets contexts merge; so every rule that takes the
+//! memory below a pointer also takes a fact at the pointer or above it, to the whole memory (CTP9-R12), and a link whose
+//! path is cut becomes an `X` link. A callee's exit link keeps its target only where that is a parameter's location
+//! reached by the pointers the parameter was handed; one into the callee's frame dies; any other becomes `X` links to
+//! every argument's place and the destination's (`dret1`, CTP9-R11).
 //!
 //! **Calls.** A followed callee: by its instance (result, writes back through the arguments, links). A root (ct-check
 //! runs it): its result carries `O`, `N`, `Z`, `M` and every deep kind from what enters it, `I` from its arguments'
@@ -221,7 +225,9 @@ pub open spec fn dsrc() -> DL { DL { src: true, l: 0, p: seq![], k: DK::O } }
 
 pub open spec fn dlab(l: nat, p: Seq<DStep>, k: DK) -> DL { DL { src: false, l, p: dcut(p), k } }
 
-pub open spec fn df(p: Seq<DStep>, k: DK, l: DL) -> DF { DF { p: dcut(p), k, l } }
+/// A fact at path `p`, cut at `dlim` steps. A link whose path is cut becomes an `X` link: the pointer it named lies
+/// somewhere below the cut path.
+pub open spec fn df(p: Seq<DStep>, k: DK, l: DL) -> DF { DF { p: dcut(p), k: if p.len() > dlim() && !dsk(k) { DK::X } else { k }, l } }
 
 /// A source read at a deeper path: an entry source names the deeper subtree.
 pub open spec fn lext(l: DL, r: Seq<DStep>) -> DL { if l.src { l } else { dlab(l.l, l.p + r, l.k) } }
@@ -405,11 +411,20 @@ pub open spec fn dagg(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, 
     .union(ISet::new(|g: DF| exists|k: int| 0 <= k < os.len() && #[trigger] dagg_copy(m, b, ak, os, p, k).contains(g)))
 }
 
-/// Operand `k`'s copy link under its field.
+/// An `X` link at the whole value to the operand's place (a pun: its pointers lie somewhere in the value).
+pub open spec fn dxlink(m: MirCrate, b: Body, o: Operand) -> ISet<DF> {
+    match o {
+        Operand::Copy(q) => iset![dlink(seq![], DK::X, q.local as nat, dpath(m, b, q))],
+        Operand::Move(q) => iset![dlink(seq![], DK::X, q.local as nat, dpath(m, b, q))],
+        _ => ISet::empty(),
+    }
+}
+
+/// Operand `k`'s copy link under its field (a pun's, an `X` link at the whole value).
 pub open spec fn dagg_copy(m: MirCrate, b: Body, ak: AggregateKind, os: Seq<Operand>, p: Place, k: int) -> ISet<DF> {
     match dagg_step(m, b, ak, p, k as nat) {
         Some(s) => dcopy(m, b, os[k], s),
-        None => if ak is RawPtr && k == 0 { dcopy(m, b, os[k], seq![]) } else { ISet::empty() },
+        None => if ak is RawPtr && k == 0 { dcopy(m, b, os[k], seq![]) } else { dxlink(m, b, os[k]) },
     }
 }
 
@@ -429,7 +444,7 @@ pub open spec fn dlocf(ls: ISet<DL>) -> ISet<DF> { ISet::new(|g: DF| g.p == seq!
 pub open spec fn drv(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, rv: Rvalue, p: Place) -> ISet<DF> {
     match rv {
         Rvalue::Use(o, _) => dop(m, tp, b, f, i, o).union(dcopy(m, b, o, seq![])),
-        Rvalue::Repeat(o, _) => dop(m, tp, b, f, i, o),
+        Rvalue::Repeat(o, _) => dop(m, tp, b, f, i, o).union(dcopy(m, b, o, seq![])),
         Rvalue::CopyForDeref(q) => dread(m, tp, b, f, i, q).union(dcopy(m, b, Operand::Copy(q), seq![])),
         Rvalue::Cast(ck, o, ty) => dcast(m, b, ck, o, ty, dop(m, tp, b, f, i, o)),
         Rvalue::UnaryOp(UnOp::PtrMetadata, o) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
@@ -481,13 +496,15 @@ pub open spec fn dwrite_thru(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i
 
 /// The links of local `z` carry back what lies below them: through an `A` link, what is below the pointer's `Deref` to
 /// the pointed location; through a `C` link, what is below a `Deref` of the copy to the same path of the original;
-/// through an `X` link, every such fact to the location's whole subtree.
+/// through an `X` link, every such fact to the location's whole subtree. A secrecy fact at the link's path or above it
+/// covers the memory below it too (a fact covers its subtree; a node may cut paths), and goes to the whole location.
 pub open spec fn dback(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat) -> bool {
     forall|a: DF, g: DF| #[trigger] dnode(f, z).contains(a) && #[trigger] dnode(f, z).contains(g) && !a.l.src
         && !pub_node(m, tp, i, a.l.l) ==> {
         &&& a.k == DK::A && dpre(a.p.push(DStep::Deref), g.p) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(a.p.len() + 1int), g.k, g.l))
         &&& a.k == DK::C && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(a.p.len() as int), g.k, g.l))
         &&& a.k == DK::X && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
+        &&& (a.k == DK::A || a.k == DK::C || a.k == DK::X) && dsk(g.k) && dpre(g.p, a.p) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
     }
 }
 
@@ -498,16 +515,30 @@ pub open spec fn dcno(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, 
     let s = dop(m, tp, b, f, i, x.src);
     let mis = dmis(m, tp, b, f, i, x.src) || dmis(m, tp, b, f, i, x.dst);
     match x.dst {
-        Operand::Copy(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count))),
-        Operand::Move(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count))),
+        Operand::Copy(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count)), dmem_link(m, b, seq![], x.src, mis)),
+        Operand::Move(q) => dcno_into(m, tp, b, f, i, q, s, mis, dscal(dop(m, tp, b, f, i, x.count)), dmem_link(m, b, seq![], x.src, mis)),
         _ => true,
     }
 }
 
-pub open spec fn dcno_into(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, q: Place, s: ISet<DF>, mis: bool, cnt: ISet<DL>) -> bool {
+pub open spec fn dcno_into(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, q: Place, s: ISet<DF>, mis: bool, cnt: ISet<DL>, lk: ISet<DF>) -> bool {
     &&& dwrite_thru(m, tp, b, f, i, q, ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
         && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } })))
+    &&& dwrite_thru(m, tp, b, f, i, q, ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p == Seq::<DStep>::empty() && dsk(h.k) && g == h))
+    &&& dwrite_thru(m, tp, b, f, i, q, lk)
     &&& dwrite_thru(m, tp, b, f, i, q, dalls(seq![], cnt))
+}
+
+/// A link at path `p` to the memory pointer operand `o` points at: a copy of it (`C`), or, when the copy may be off an
+/// element boundary (`mis`) or the pointer's path lost steps, may point anywhere below the pointer's place (`X`).
+pub open spec fn dmem_link(m: MirCrate, b: Body, p: Seq<DStep>, o: Operand, mis: bool) -> ISet<DF> {
+    match o {
+        Operand::Copy(q) => if mis || dtrunc(m, b, q) { iset![dlink(p, DK::X, q.local as nat, dpath(m, b, q))] }
+            else { iset![dlink(p, DK::C, q.local as nat, dfull(m, b, q).push(DStep::Deref))] },
+        Operand::Move(q) => if mis || dtrunc(m, b, q) { iset![dlink(p, DK::X, q.local as nat, dpath(m, b, q))] }
+            else { iset![dlink(p, DK::C, q.local as nat, dfull(m, b, q).push(DStep::Deref))] },
+        _ => ISet::empty(),
+    }
 }
 
 /// The operand may be off an element boundary (concretely).
@@ -532,22 +563,54 @@ pub open spec fn denter(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq
         || (call_orig(m, o, func) && l == dsrc()))
 }
 
-/// A callee instance's exit fact `g` as the caller sees it: a secrecy fact as it is; a link to parameter `k + 1`'s
-/// location, a link to the argument's place below it (a constant argument has no location, and the link is dropped,
-/// as is a link to a callee local, which dies with the call).
-pub open spec fn dret1(m: MirCrate, b: Body, args: Seq<Operand>, g: DF) -> ISet<DF> {
-    if dsk(g.k) { iset![g] }
-    else if !g.l.src && 1 <= g.l.l <= args.len() {
-        match args[g.l.l - 1] {
-            Operand::Copy(q) => iset![df(g.p, g.k, dlab(q.local as nat, dpath(m, b, q) + g.l.p, g.k))],
-            Operand::Move(q) => iset![df(g.p, g.k, dlab(q.local as nat, dpath(m, b, q) + g.l.p, g.k))],
-            _ => ISet::empty(),
-        }
-    } else { ISet::empty() }
+/// Some link of a callee's parameter node lies on the way to location `lp` (at or above a `Deref` on it): the parameter's
+/// pointers there may not be those it was handed.
+pub open spec fn dredir(n: ISet<DF>, lp: Seq<DStep>) -> bool {
+    exists|e: DF| #[trigger] n.contains(e) && !dsk(e.k) && dpre(e.p, lp) && has_deref(lp.skip(e.p.len() as int))
 }
 
-pub open spec fn dret(m: MirCrate, b: Body, args: Seq<Operand>, s: ISet<DF>) -> ISet<DF> {
-    ISet::new(|x: DF| exists|g: DF| #[trigger] s.contains(g) && dret1(m, b, args, g).contains(x))
+/// `X` links at path `p` to every argument's place and the destination's.
+pub open spec fn dopq(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place, p: Seq<DStep>) -> ISet<DF> {
+    ISet::new(|x: DF| x == dlink(p, DK::X, dest.local as nat, dpath(m, b, dest)) || exists|k: int| 0 <= k < args.len() && match #[trigger] args[k] {
+        Operand::Copy(q) => x == dlink(p, DK::X, q.local as nat, dpath(m, b, q)),
+        Operand::Move(q) => x == dlink(p, DK::X, q.local as nat, dpath(m, b, q)),
+        _ => false,
+    })
+}
+
+/// A callee instance's exit fact `g` (its nodes `fy`) as the caller sees it:
+/// - a secrecy fact, as it is;
+/// - a link to parameter `k + 1`'s location `lp`, when the parameter's pointers on the way to it are those it was handed
+///   (`dredir`), a link to the argument's place below it;
+/// - a link to a location with no `Deref` on its path otherwise (the callee's frame), nothing: it dies with the call;
+/// - any other link (to memory the callee reached, by its own pointers), `X` links to every argument's place and the
+///   destination's (`dopq`): what a callee can reach after it returns lies below what it was handed or what it returns.
+pub open spec fn dret1(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place, fy: Seq<ISet<DF>>, g: DF) -> ISet<DF> {
+    if dsk(g.k) { iset![g] }
+    else if g.l.src { ISet::empty() }
+    else if 1 <= g.l.l <= args.len() && !dredir(dnode(fy, g.l.l), g.l.p) && match args[g.l.l - 1] {
+        Operand::Copy(q) => !dtrunc(m, b, q),
+        Operand::Move(q) => !dtrunc(m, b, q),
+        _ => false,
+    } {
+        match args[g.l.l - 1] {
+            Operand::Copy(q) => iset![df(g.p, g.k, dlab(q.local as nat, dfull(m, b, q) + g.l.p, g.k))],
+            Operand::Move(q) => iset![df(g.p, g.k, dlab(q.local as nat, dfull(m, b, q) + g.l.p, g.k))],
+            _ => ISet::empty(),
+        }
+    }
+    else if g.k == DK::A && !has_deref(g.l.p) { ISet::empty() }
+    else { dopq(m, b, args, dest, g.p) }
+}
+
+pub open spec fn dret(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place, fy: Seq<ISet<DF>>, s: ISet<DF>) -> ISet<DF> {
+    ISet::new(|x: DF| exists|g: DF| #[trigger] s.contains(g) && dret1(m, b, args, dest, fy, g).contains(x))
+}
+
+/// What instance nodes `fy` write back through parameter `l`: its secrecy facts (one at a path with no `Deref` covers
+/// the memory below), and its links below a `Deref`.
+pub open spec fn dback_set(fy: Seq<ISet<DF>>, l: nat) -> ISet<DF> {
+    ISet::new(|g: DF| dnode(fy, l).contains(g) && (dsk(g.k) || has_deref(g.p)))
 }
 
 /// Instance `y` of fn `j` runs this call: its context holds every argument's secrecy facts as pairs.
@@ -670,7 +733,8 @@ pub open spec fn dacc_field(m: MirCrate, u: Ty, q: int) -> bool {
 
 /// A heap-model fn's result and effects (`sem_heap`, `lemma_heap_fresh`): an allocation's result, the numeric address
 /// and nullness bits of what enters (its identity is a fresh block's, its memory not initialised); a
-/// reallocation's, those and the old block's memory at the same paths; `write_bytes`, its value's every kind over the
+/// reallocation's, those and the old block's memory at the same paths (a fact at the old pointer covers it), its
+/// pointers linked to the old block's; `write_bytes`, its value's every kind over the
 /// destination's memory; the others nothing.
 pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq<bool>, i: nat, h: crate::sem_heap::HeapFn,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
@@ -681,7 +745,9 @@ pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq<
         crate::sem_heap::HeapFn::Alloc => dwrite(m, tp, b, f, i, dest, nb),
         crate::sem_heap::HeapFn::AllocZeroed => dwrite(m, tp, b, f, i, dest, nb),
         crate::sem_heap::HeapFn::Realloc => args.len() >= 1 ==> dwrite(m, tp, b, f, i, dest, nb.union(ISet::new(|g: DF|
-            exists|x: DF| #[trigger] dop(m, tp, b, f, i, args[0]).contains(x) && x.p.len() > 0 && x.p[0] == DStep::Deref && g == x))),
+            exists|x: DF| #[trigger] dop(m, tp, b, f, i, args[0]).contains(x) && (x.p.len() > 0 && x.p[0] == DStep::Deref && g == x
+                || x.p == Seq::<DStep>::empty() && dsk(x.k) && g == df(seq![DStep::Deref], x.k, x.l))))
+            .union(dmem_link(m, b, seq![DStep::Deref], args[0], false))),
         crate::sem_heap::HeapFn::WriteBytes => args.len() >= 2 ==> match args[0] {
             Operand::Copy(q) => dwrite_thru(m, tp, b, f, i, q, dalls(seq![], dscal(dop(m, tp, b, f, i, args[1])))),
             Operand::Move(q) => dwrite_thru(m, tp, b, f, i, q, dalls(seq![], dscal(dop(m, tp, b, f, i, args[1])))),
@@ -699,10 +765,10 @@ pub open spec fn d_call(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, 
         Some(j) => if follows(m, pol, tp, j) {
             // instance `y` of the callee: the result, and what it writes through its parameters lands in the arguments'
             &&& dctx_ok(m, tp, b, dt, f, i, j, y, args)
-            &&& dwrite(m, tp, b, f, i, dest, dret(m, b, args, dnode(dt.ins[y as int].f, 0)))
+            &&& dwrite(m, tp, b, f, i, dest, dret(m, b, args, dest, dt.ins[y as int].f, dnode(dt.ins[y as int].f, 0)))
             &&& forall|k: int| 0 <= k < args.len() ==> match #[trigger] args[k] {
-                Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, ISet::new(|g: DF| dnode(dt.ins[y as int].f, (k + 1) as nat).contains(g) && has_deref(g.p)))),
-                Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, ISet::new(|g: DF| dnode(dt.ins[y as int].f, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),
+                Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),
                 _ => true,
             }
         } else if root_fn(m, pol, j) {
@@ -1189,8 +1255,8 @@ proof fn lemma_dcall_top(m: MirCrate, pol: Policy, tp: TPol, b: Body, o: Seq<boo
             if follows(m, pol, tp, j) {
                 assert(dctx_ok(m, tp, b, dt, f, i, j, y, args));
                 assert forall|k: int| 0 <= k < args.len() implies match #[trigger] args[k] {
-                    Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, ISet::new(|g: DF| dnode(dt.ins[y as int].f, (k + 1) as nat).contains(g) && has_deref(g.p)))),
-                    Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, ISet::new(|g: DF| dnode(dt.ins[y as int].f, (k + 1) as nat).contains(g) && has_deref(g.p)))),
+                    Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),
+                    Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),
                     _ => true,
                 } by { match args[k] { Operand::Copy(q) => {}, Operand::Move(q) => {}, _ => {} } }
             } else if !root_fn(m, pol, j) && hmod(m, j) is Some {
