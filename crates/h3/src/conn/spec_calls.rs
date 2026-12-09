@@ -13,7 +13,7 @@ verus! {
 pub open spec fn step(c0: H3Conn, c1: H3Conn, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     &&& c1.wf()
     &&& extends(o0, o1)
-    &&& c0.closed() ==> c1.closed() && o1 == o0
+    &&& c0.closed() ==> c1.closed() && o1 == o0 && c1.spec_h3() == c0.spec_h3()
     &&& outs_ok(added(o0, o1), c1.closed() && !c0.closed())
     &&& c1.ctrl_bytes() == c0.ctrl_bytes() + writes_on(added(o0, o1), 3)
     &&& c1.goaways().len() >= c0.goaways().len()
