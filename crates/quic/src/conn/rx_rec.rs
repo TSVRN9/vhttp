@@ -144,6 +144,28 @@ pub open spec fn rec_ack_chain(
     &&& exists|lt: Option<u64>| #[trigger] rec_step_loss_time(m4, n, k, lt)
 }
 
+/// `rec_ack_step` at a time `t` (the clamped one, `max(now, clock)`) holds at any earlier `now`: the clamped time is
+/// `rec_ack_after`'s witness.
+pub proof fn lemma_rec_ack_step_now(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, t: u64, now: u64, mad: u64)
+    requires
+        rec_ack_step(o, n, k, a, t, mad),
+        now <= t,
+    ensures
+        rec_ack_step(o, n, k, a, now, mad),
+{
+    let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o, m1, k, a, cnt) && if cnt == 0 {
+        n == o
+    } else {
+        rec_ack_after(m1, n, k, a, t, mad)
+    };
+    if cnt > 0 {
+        let (t2, m2, m3, m4) = choose|t2: u64, m2: SpecRecovery, m3: SpecRecovery, m4: SpecRecovery|
+            t2 >= t && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t2, mad);
+        assert(rec_ack_after(m1, n, k, a, now, mad));
+    }
+    assert(rec_acked_batches(o, m1, k, a, cnt));
+}
+
 /// `cnt` acknowledged batches of space `k` take `o` to `m`, each non-empty and each record inside one of `a`'s ranges
 /// (RFC 9000 §13.2.3's ACK Ranges; RFC 9002 A.7 `DetectAndRemoveAckedPackets`). The batches' records are existential:
 /// tie `range_cut(store(k).ents(), lo, hi, i, j)` (recovery/spaces.rs `on_ack_range_b`), the in-flight records of one
