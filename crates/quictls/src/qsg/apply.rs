@@ -36,6 +36,8 @@ use quic::tp::{lemma_tp_err_allowed, theorem_peer_tp_wf, rfc_transport_params, a
 #[cfg(verus_keep_ghost)]
 use quic::conn::reason_cap;
 #[cfg(verus_keep_ghost)]
+use quic::conn::conn_rec_kept;
+#[cfg(verus_keep_ghost)]
 use tls::server::spec_rank;
 
 verus! {
@@ -52,12 +54,14 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.v_crypto_kept(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
+        conn_rec_kept(o, c),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
     ensures
         v_fed_kept(c, o),
 {
     lemma_kept_elim(c, o);
+    reveal(conn_rec_kept);
 }
 
 /// `lemma_fed_kept_of` from `v_crypto_kept_base`.
@@ -66,11 +70,13 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.v_crypto_kept_base(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
+        conn_rec_kept(o, c),
         c.streams.events == o.streams.events,
     ensures
         v_fed_kept(c, o),
 {
     lemma_base_elim(c, o);
+    reveal(conn_rec_kept);
 }
 
 /// What `shut` reads of `conn_step_close` with an empty reason.

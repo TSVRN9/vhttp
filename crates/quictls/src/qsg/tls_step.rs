@@ -75,6 +75,30 @@ pub open spec fn feed_stop_ok(v0: SpecQuicServer, v: SpecQuicServer, now: u64, r
         true, wi, bi))
 }
 
+/// `feed_stop_ok` of `feed_hs_levels`: the Initial feed (`fed_i`) from `v0` to `v1`, then the Handshake feed (`fed_h`)
+/// from `v1` to `v` when the first went on.
+pub proof fn lemma_hs_stop(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        fed_i ==> qs_ensures_feed(v0, v1, Level::Initial, now, r, false, max, ok1, w1.0, w1.1),
+        !fed_i ==> v1 == v0 && ok1,
+        fed_h ==> ok1 && qs_ensures_feed(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1),
+        !fed_h ==> v == v1,
+    ensures
+        feed_stop_ok(v0, v, now, r, max, false),
+{
+    reveal(feed_stop_ok);
+    if v0.h3s.conn.v_phase_spec() is Open && !(v.h3s.conn.v_phase_spec() is Open) {
+        if fed_i && !(v1.h3s.conn.v_phase_spec() is Open) {
+            assert(!ok1);
+            assert(qs_ensures_feed(v0, v1, Level::Initial, now, r, false, max, false, w1.0, w1.1));
+        } else {
+            assert(fed_h && !o2);
+            assert(qs_ensures_feed(v1, v, Level::Handshake, now, r, false, max, false, w2.0, w2.1));
+        }
+    }
+}
+
 /// The feeds' outcome from `v0` (`feed_levels`): `was` is whether 1-RTT was complete.
 #[verifier::opaque]
 pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -> bool {
@@ -313,14 +337,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             }
         }
         let ghost v1 = self.view();
-        proof {
-            reveal(feed_stop_ok);
-            if fed_i && v0.h3s.conn.v_phase_spec() is Open && !(v1.h3s.conn.v_phase_spec() is Open) {
-                assert(qs_ensures_feed(v0, v1, Level::Initial, now, qs_rand(*r), false, max as nat, ok, w1.0, w1.1));
-                assert(!ok) by { reveal(qs_ensures_feed); }
-            }
-            assert(!fed_i ==> v1 == v0);
-        }
+        let ghost ok1 = ok;
+        let ghost mut w2 = (v0, Seq::<u8>::empty());
+        let ghost mut o2 = true;
+        let ghost fed_h = false;
         let ghost c1 = v1.h3s.conn;
         proof {
             reveal(qs_ensures_feed);
@@ -329,22 +349,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_kept_refl(c0);
         }
         if ok && !matches!(self.level, Level::OneRtt) {
-            let (o2, Ghost(wx2)) = self.feed(Level::Handshake, now, r, false, max, Tracked(b));
+            let (o, Ghost(wx2)) = self.feed(Level::Handshake, now, r, false, max, Tracked(b));
             proof {
-                let v2 = self.view();
-                if v0.h3s.conn.v_phase_spec() is Open && !(v2.h3s.conn.v_phase_spec() is Open) {
-                    assert(qs_ensures_feed(v1, v2, Level::Handshake, now, qs_rand(*r), false, max as nat, o2, wx2.0, wx2.1));
-                    if fed_i {
-                        assert(qs_ensures_feed(v0, v1, Level::Initial, now, qs_rand(*r), false, max as nat, true, w1.0, w1.1));
-                    }
-                    reveal(qs_ensures_feed);
-                    assert(v1.h3s.conn.v_phase_spec() is Open);
-                    assert(!o2);
-                } else {
-                    reveal(qs_ensures_feed);
-                }
+                reveal(qs_ensures_feed);
                 lemma_fed_kept_trans(self.view().h3s.conn, c1, c0);
+                o2 = o;
+                w2 = wx2;
+                fed_h = true;
             }
+        }
+        proof {
+            lemma_hs_stop(v0, v1, self.view(), now, qs_rand(*r), max as nat, fed_i, ok1, w1, fed_h, o2, w2);
         }
         proof {
             let c = self.view().h3s.conn;

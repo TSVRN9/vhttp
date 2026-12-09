@@ -16,6 +16,8 @@ use quic::api_spec::conn_step::conn_step_crypto_read;
 use quic::api_spec::h3s_compose::h3s_conn_only;
 use quic::payload::PacketKind;
 use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_rec_kept;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
@@ -241,6 +243,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
 {
     lemma_read_elim(c, o, Some(k));
     lemma_unfold_v_read_same(c, o);
+    reveal(conn_rec_kept);
     if c.v_phase_spec() is Open && o.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER + max {
         if out.len() < max {
             assert(v_crypto_drained(c, k));
@@ -249,6 +252,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
 }
 
 /// What `feed` knows of its read: `feed_read`'s step from `v0` to `w`, read through `lemma_read_feed`.
+#[verifier::opaque]
 pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>) -> bool {
     &&& w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
     &&& w.v_fed_spec(l) == v0.v_fed_spec(l) + (if l is OneRtt { 0 } else { data.len() })
@@ -278,6 +282,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
     ensures
         qs_ensures_feed(v0, w, l, now, r, was, max, true, w, data),
 {
+    reveal(feed_read_post);
 }
 
 /// `feed` with bytes read and handed to TLS: `qs_ensures_feed` of the read, then `feed_tls`.
@@ -289,6 +294,7 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
     ensures
         qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
 {
+    reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
 }
@@ -637,7 +643,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         proof {
             self.s.lemma_wf();
             lemma_read_feed(v0.h3s.conn, w.h3s.conn, level_kind(l), max as u64, data@);
-            assert(feed_read_post(v0, w, l, max as nat, data@));
+            assert(feed_read_post(v0, w, l, max as nat, data@)) by {
+                reveal(feed_read_post);
+            }
         }
         // The read buffer drops at the end of this call: one allocation.
         tick(Tracked(b), 1);
