@@ -257,4 +257,113 @@ pub proof fn lemma_kept_backlog(c: SpecConn, o: SpecConn)
     lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
 }
 
+/// `v_crypto_kept_but(o, skip)` opened over the vocabulary, as `lemma_kept_elim` but the read offset of `skip` may
+/// move, with `v_read_same`'s received history and completion.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
+    requires
+        c.v_crypto_kept_but(o, skip),
+        c.v_read_same(o),
+    ensures
+        c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
+        c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
+        forall|k: PacketKind, p: nat| #[trigger] c.v_crypto_received(k, p) == o.v_crypto_received(k, p),
+        o.v_live(PacketKind::OneRtt) == c.v_live(PacketKind::OneRtt),
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+        skip != Some(PacketKind::Initial) && c.v_phase_spec() is Open && c.v_live(PacketKind::Initial)
+            ==> c.v_crypto_base_spec(PacketKind::Initial) == o.v_crypto_base_spec(PacketKind::Initial),
+        skip != Some(PacketKind::Handshake) && c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake)
+            ==> c.v_crypto_base_spec(PacketKind::Handshake) == o.v_crypto_base_spec(PacketKind::Handshake),
+        forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k),
+        forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k),
+        c.v_peer_tp_known_spec() == o.v_peer_tp_known_spec(),
+        c.v_crypto_backlog() <= o.v_crypto_backlog(),
+{
+    lemma_unfold_v_crypto_kept_but(c, o, skip);
+    lemma_unfold_v_crypto_kept_bg(c, o, skip, 0);
+    lemma_unfold_v_read_same(c, o);
+    lemma_unfold_v_hs_known_same(c, o);
+    lemma_unfold_v_peer_tp_known_spec(c);
+    lemma_unfold_v_peer_tp_known_spec(o);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Initial);
+    lemma_unfold_v_crypto_end_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crypto_end_spec(o, PacketKind::Initial);
+    assert forall|k: PacketKind| #[trigger] c.v_live(k) == match k {
+        PacketKind::Initial => c.live.live_i,
+        PacketKind::Handshake => c.live.live_h,
+        PacketKind::OneRtt => c.live.complete,
+    } && o.v_live(k) == match k {
+        PacketKind::Initial => o.live.live_i,
+        PacketKind::Handshake => o.live.live_h,
+        PacketKind::OneRtt => o.live.complete,
+    } by {
+        lemma_unfold_v_live(c, k);
+        lemma_unfold_v_live(o, k);
+    }
+    assert(c.v_live(PacketKind::Initial) == c.live.live_i);
+    assert(o.v_live(PacketKind::Initial) == o.live.live_i);
+    assert(c.v_live(PacketKind::Handshake) == c.live.live_h);
+    assert(o.v_live(PacketKind::Handshake) == o.live.live_h);
+    assert(c.v_live(PacketKind::OneRtt) == c.live.complete);
+    assert(o.v_live(PacketKind::OneRtt) == o.live.complete);
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) by {
+        lemma_unfold_v_crypto_held(c, k);
+        lemma_unfold_v_crypto_held(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k) by {
+        lemma_unfold_v_crypto_load(c, k);
+        lemma_unfold_v_crypto_load(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+}
+
+/// A CRYPTO read of `n` bytes at `l` (at or above TLS's level), counted in the fed counts, keeps `qsg_core_ok`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n: nat)
+    requires
+        qsg_core_ok(v0),
+        level_rank(l) >= level_rank(v0.level),
+        v1 == (SpecQuicServer { h3s: v1.h3s, fed_i: v1.fed_i, fed_h: v1.fed_h, ..v0 }),
+        v1.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { n } else { 0 }),
+        v1.v_fed_spec(Level::Handshake) == v0.v_fed_spec(Level::Handshake) + (if l is Handshake { n } else { 0 }),
+        v1.h3s.conn.v_crypto_kept_but(v0.h3s.conn, Some(crate::server::level_kind(l))),
+        v1.h3s.conn.v_read_same(v0.h3s.conn),
+        v1.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec(),
+        v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_crypto_base_spec(crate::server::level_kind(l))
+            == v0.h3s.conn.v_crypto_base_spec(crate::server::level_kind(l)) + n,
+        !(v0.h3s.conn.v_phase_spec() is Open) ==> n == 0,
+        conn_inv(v0.h3s.conn),
+        conn_inv(v1.h3s.conn),
+    ensures
+        qsg_core_ok(v1),
+{
+    let c = v1.h3s.conn;
+    let o = v0.h3s.conn;
+    lemma_read_elim(c, o, Some(crate::server::level_kind(l)));
+    reveal(qsg_init_ok);
+    reveal(qsg_fed_ok);
+    reveal(qsg_phase_ok);
+    assert(c.v_crypto_base_spec(PacketKind::Initial) <= c.v_crypto_end_spec(PacketKind::Initial));
+    assert(o.v_crypto_base_spec(PacketKind::Initial) <= o.v_crypto_end_spec(PacketKind::Initial));
+    assert(v1.fed_i <= c.v_crypto_end_spec(PacketKind::Initial)) by {
+        if l is Initial && o.v_phase_spec() is Open {
+            if !o.v_live(PacketKind::Initial) {
+                assert(o.v_crypto_base_spec(PacketKind::Initial) == o.v_crypto_end_spec(PacketKind::Initial));
+            }
+        }
+    }
+    assert(qsg_init_ok(c, v1.level, v1.init_end, v1.fed_i, v1.init_rx));
+    assert(qsg_fed_ok(c, v1.fed_i, v1.fed_h));
+    assert(qsg_phase_ok(c, v1.tls));
+}
+
 } // verus!
