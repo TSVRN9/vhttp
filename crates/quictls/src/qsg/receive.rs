@@ -180,6 +180,38 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
 }
 
+/// `rx_step`'s outcome from `v0`: the pipeline to `s1`, then TLS's step to `v`.
+#[verifier::opaque]
+pub open spec fn rx_step_post(v0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
+    now: u64, r: SpecRand) -> bool {
+    &&& h3s_step_receive(v0.h3s, v0.keys, d, path, now, r.conn, s1.h3s)
+    &&& s1 == (SpecQuicServer { h3s: s1.h3s, ..v0 })
+    &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
+    &&& qs_ensures_tls_step(s1, v, now, r, feed_max(d))
+    &&& qsg_keys_ok(v)
+    &&& v == (SpecQuicServer {
+        h3s: v.h3s,
+        tls: v.tls,
+        keys: v.keys,
+        level: v.level,
+        init_end: v.init_end,
+        fed_i: v.fed_i,
+        fed_h: v.fed_h,
+        init_rx: v.init_rx,
+        log: v.log,
+        ..s1
+    })
+}
+
+/// `maybe_refeed`'s outcome from `v0`: the refeed (`refed`) or nothing.
+#[verifier::opaque]
+pub open spec fn refeed_maybe(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    was: bool, refed: bool, s2b: SpecQuicServer) -> bool {
+    &&& refed == (!was && v0.h3s.conn.v_live(PacketKind::OneRtt))
+    &&& refed ==> refeed_post(v0, v, d, path, now, r, feed_max(d), s2b)
+    &&& !refed ==> v == v0 && s2b == v0
+}
+
 /// `x_settle` grows with the events it pumps.
 pub proof fn lemma_settle_mono(a: nat, c: nat)
     requires
@@ -211,33 +243,16 @@ pub proof fn lemma_rx_post(
 )
     requires
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
-        v0.stash == v0.stash,
-        s1 == (SpecQuicServer { h3s: s1.h3s, ..v0 }),
-        h3s_step_receive(v0.h3s, v0.keys, d, path, now, r.conn, s1.h3s),
-        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
-        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        rx_step_post(v0, s1, s2, d, path, now, r),
         qsg_core_ok(s2),
-        qsg_keys_ok(s2),
-        s2 == (SpecQuicServer {
-            h3s: s2.h3s,
-            tls: s2.tls,
-            keys: s2.keys,
-            level: s2.level,
-            init_end: s2.init_end,
-            fed_i: s2.fed_i,
-            fed_h: s2.fed_h,
-            init_rx: s2.init_rx,
-            log: s2.log,
-            ..s1
-        }),
-        refed == (!was && s2.h3s.conn.v_live(PacketKind::OneRtt)),
-        refed ==> refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
-        !refed ==> v == s2 && s2b == s2,
+        refeed_maybe(s2, v, d, path, now, r, was, refed, s2b),
         v.keys.len() == 3,
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
     reveal(rx_post);
+    reveal(rx_step_post);
+    reveal(refeed_maybe);
     lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
     if refed {
         reveal(refeed_post);
@@ -365,9 +380,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
-            res.0 == (!was && old(self).view().h3s.conn.v_live(PacketKind::OneRtt)),
-            res.0 ==> refeed_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), max as nat, res.1@),
-            !res.0 ==> final(self).view() == old(self).view() && res.1@ == old(self).view(),
+            refeed_maybe(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), was, res.0, res.1@),
             old(b).n() - final(b).n() <= k_h3s() + x_refeed(d@.len() as nat, max as nat),
     {
         proof {
@@ -384,7 +397,46 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 s2b = choose|w: SpecQuicServer| #[trigger] refeed_post(v0, v, d@, path, now, qs_rand(*r), max as nat, w);
             }
         }
+        proof {
+            reveal(refeed_maybe);
+        }
         (refed, Ghost(s2b))
+    }
+
+    /// The pipeline, then TLS's step on at most `feed_max(d)` bytes per level.
+    #[verifier::spinoff_prover]
+    fn rx_step(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        usize,
+        Ghost<SpecQuicServer>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= k_bytes(d@.len() as nat) + x_tls_step(feed_max(d@)),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            res.0 == feed_max(d@),
+            res.0 <= MAX_FEED,
+            dgram_g(d@) <= res.0,
+            rx_step_post(old(self).view(), res.1@, final(self).view(), d@, path, now, qs_rand(*r)),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            old(b).n() - final(b).n() <= k_bytes(d@.len() as nat) + x_tls_step(feed_max(d@)),
+    {
+        self.rx_pipe(d, path, now, r, Tracked(b));
+        let max = if d.len() <= MAX_FEED {
+            d.len()
+        } else {
+            MAX_FEED
+        };
+        let ghost s1 = self.view();
+        self.tls_step(now, r, max, Tracked(b));
+        proof {
+            reveal(rx_step_post);
+        }
+        (max, Ghost(s1))
     }
 
     /// The pipeline, TLS's step, and the refeed once TLS completed on this datagram (`rx_post`).
@@ -401,28 +453,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             rx_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
             old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)),
     {
-        hide(qs_ensures_tls_step);
-        hide(x_tls_step);
-        hide(x_refeed);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
         let was = self.s.is_live(PacketKind::OneRtt, Tracked(b));
-        self.rx_pipe(d, path, now, r, Tracked(b));
-        let max = if d.len() <= MAX_FEED {
-            d.len()
-        } else {
-            MAX_FEED
-        };
-        let ghost s1 = self.view();
-        self.tls_step(now, r, max, Tracked(b));
+        let (max, Ghost(s1)) = self.rx_step(d, path, now, r, Tracked(b));
         let ghost s2 = self.view();
-        proof {
-            self.s.lemma_wf();
-            lemma_cost_floor(self.s.mem_len(), 0, 0);
-        }
         let (refed, Ghost(s2b)) = self.maybe_refeed(was, d, path, now, r, max, Tracked(b));
         proof {
             assert(self.view().keys.len() == 3);
