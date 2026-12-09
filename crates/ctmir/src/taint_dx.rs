@@ -3474,3 +3474,70 @@ pub fn x_call_follow(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, by
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ opaque callees
+
+/// Some argument carries an information fact, or the callee may originate the secret (`orig`): `denter` holds the
+/// secret (and nothing else).
+pub fn x_denter(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, args: &Vec<Operand>, orig: bool,
+    Ghost(o): Ghost<Seq<bool>>, Ghost(func): Ghost<Operand>) -> (r: bool)
+    requires xt_wf(t@), orig == call_orig(*m, o, func),
+    ensures forall|i: nat, l: DL| #[trigger] denter(*m, *tp, *b, xt_view(t@), o, i, func, args@).contains(l) <==> (r && l == dsrc()),
+{
+    let mut en = orig;
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), xt_wf(t@), orig == call_orig(*m, o, func),
+            en == (orig || exists|i: nat, k2: int| 0 <= k2 < k && #[trigger] dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k2])).contains(dsrc())),
+            forall|i: nat, k2: int, l: DL| 0 <= k2 < args@.len() && #[trigger] dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k2])).contains(l) ==> l == dsrc(),
+        decreases args.len() - k,
+    {
+        let v = x_dop(m, tp, b, t, &args[k]);
+        let mut q: usize = 0;
+        let mut hit = false;
+        while q < v.len()
+            invariant q <= v@.len(), hit == exists|w: int| 0 <= w < q && dik((#[trigger] v@[w]).k),
+            decreases v.len() - q,
+        {
+            if x_dik(&v[q].k) { hit = true; }
+            q += 1;
+        }
+        proof {
+            assert forall|i: nat| dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k as int])).contains(dsrc()) <==> hit by {
+                if hit {
+                    let w = choose|w: int| 0 <= w < v@.len() && dik((#[trigger] v@[w]).k);
+                    assert(xs_view(v@).contains(xf_view(v@[w])));
+                    assert(dop(*m, *tp, *b, xt_view(t@), i, args@[k as int]).contains(xf_view(v@[w])));
+                    assert(xf_view(v@[w]).l == dsrc());
+                }
+                if dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k as int])).contains(dsrc()) {
+                    let h = choose|h: DF| #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[k as int]).contains(h) && dik(h.k) && h.l == dsrc();
+                    assert(xs_view(v@).contains(h));
+                    let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == h;
+                }
+            }
+            if hit { assert(dsrcs(dop(*m, *tp, *b, xt_view(t@), 0, args@[k as int])).contains(dsrc())); }
+        }
+        if hit { en = true; }
+        proof {
+            if exists|i: nat, k2: int| 0 <= k2 < k + 1 && #[trigger] dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k2])).contains(dsrc()) {
+                let (i2, k2) = choose|i: nat, k2: int| 0 <= k2 < k + 1 && #[trigger] dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k2])).contains(dsrc());
+                if k2 == k as int { assert(hit); }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|i: nat, l: DL| #[trigger] denter(*m, *tp, *b, xt_view(t@), o, i, func, args@).contains(l) <==> (en && l == dsrc()) by {
+            if en && l == dsrc() && !orig {
+                let (i2, k2) = choose|i2: nat, k2: int| 0 <= k2 < args@.len() && #[trigger] dsrcs(dop(*m, *tp, *b, xt_view(t@), i2, args@[k2])).contains(dsrc());
+                assert(dsrcs(dop(*m, *tp, *b, xt_view(t@), i, args@[k2])).contains(dsrc()));
+            }
+        }
+    }
+    en
+}
+
+} // verus!
