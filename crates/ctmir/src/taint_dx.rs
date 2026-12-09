@@ -2354,3 +2354,129 @@ pub fn x_dstmt(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ calls
+
+/// `dredir(n, lp)`, exactly.
+pub fn x_dredir(n: &Vec<XFact>, lp: &Vec<DStep>) -> (r: bool)
+    ensures r == dredir(xs_view(n@), lp@),
+{
+    let mut k: usize = 0;
+    while k < n.len()
+        invariant k <= n@.len(), forall|q: int| 0 <= q < k ==> !(!dsk((#[trigger] n@[q]).k) && dpre(n@[q].p@, lp@) && has_deref(lp@.skip(n@[q].p@.len() as int))),
+        decreases n.len() - k,
+    {
+        let e = &n[k];
+        if !x_dsk(&e.k) && x_dpre(&e.p, lp) && x_has_deref_from(lp, e.p.len()) {
+            proof { assert(xs_view(n@).contains(xf_view(n@[k as int]))); }
+            return true;
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|e: DF| #[trigger] xs_view(n@).contains(e) implies !(!dsk(e.k) && dpre(e.p, lp@) && has_deref(lp@.skip(e.p.len() as int))) by {
+            let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == e;
+        }
+    }
+    false
+}
+
+/// `dopq(args, dest, p)` onto `out`.
+pub fn x_dopq(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, p: &Vec<DStep>, out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@), forall|g: DF| #[trigger] xs_view(old(out)@).contains(g) ==> xs_view(final(out)@).contains(g),
+        forall|g: DF| #[trigger] dopq(*m, *b, args@, *dest, p@).contains(g) ==> xs_view(final(out)@).contains(g),
+{
+    let ghost o = out@;
+    let (dr, _) = x_dpath(m, b, dest);
+    let x = x_link(p, DK::X, dest.local, &dr);
+    proof { lemma_view_push(out@, x); }
+    out.push(x);
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), xs_wf(out@), forall|g: DF| #[trigger] xs_view(o).contains(g) ==> xs_view(out@).contains(g),
+            xs_view(out@).contains(dlink(p@, DK::X, dest.local as nat, dpath(*m, *b, *dest))),
+            forall|w: int| 0 <= w < k ==> match #[trigger] args@[w] {
+                Operand::Copy(q) => xs_view(out@).contains(dlink(p@, DK::X, q.local as nat, dpath(*m, *b, q))),
+                Operand::Move(q) => xs_view(out@).contains(dlink(p@, DK::X, q.local as nat, dpath(*m, *b, q))),
+                _ => true,
+            },
+        decreases args.len() - k,
+    {
+        match &args[k] {
+            Operand::Copy(q) | Operand::Move(q) => {
+                let (qr, _) = x_dpath(m, b, q);
+                let x = x_link(p, DK::X, q.local, &qr);
+                proof { lemma_view_push(out@, x); }
+                out.push(x);
+            },
+            _ => {},
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|g: DF| #[trigger] dopq(*m, *b, args@, *dest, p@).contains(g) implies xs_view(out@).contains(g) by {
+            if g != dlink(p@, DK::X, dest.local as nat, dpath(*m, *b, *dest)) {
+                let w = choose|w: int| 0 <= w < args@.len() && match #[trigger] args@[w] {
+                    Operand::Copy(q) => g == dlink(p@, DK::X, q.local as nat, dpath(*m, *b, q)),
+                    Operand::Move(q) => g == dlink(p@, DK::X, q.local as nat, dpath(*m, *b, q)),
+                    _ => false,
+                };
+            }
+        }
+    }
+}
+
+/// `dret1(args, dest, fy, g)` onto `out`, a superset (`fy`: the callee instance's nodes).
+pub fn x_dret1(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy: &Vec<Vec<XFact>>, g: &XFact, out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@), g.p@.len() <= dlim(), g.lp@.len() <= dlim(),
+    ensures xs_wf(final(out)@), forall|e: DF| #[trigger] xs_view(old(out)@).contains(e) ==> xs_view(final(out)@).contains(e),
+        forall|e: DF| #[trigger] dret1(*m, *b, args@, *dest, xt_view(fy@), xf_view(*g)).contains(e) ==> xs_view(final(out)@).contains(e),
+{
+    let ghost gv = xf_view(*g);
+    if x_dsk(&g.k) {
+        let x = x_fact_copy(g);
+        proof { lemma_view_push(out@, x); }
+        out.push(x);
+        return;
+    }
+    let l = g.l;
+    if 1 <= l && l <= args.len() {
+        let rd = if l < fy.len() { x_dredir(&fy[l], &g.lp) } else { false };
+        proof {
+            if l < fy@.len() { assert(dnode(xt_view(fy@), l as nat) == xs_view(fy@[l as int]@)); }
+            else { assert(dnode(xt_view(fy@), l as nat) == ISet::<DF>::empty()); assert(!dredir(ISet::<DF>::empty(), g.lp@)); }
+        }
+        if !rd {
+            match &args[l - 1] {
+                Operand::Copy(q) | Operand::Move(q) => {
+                    let (fl, _) = x_dfull(m, b, q);
+                    let (_, tr) = x_dpath(m, b, q);
+                    if !tr {
+                        let np = x_path_cat(&fl, &g.lp);
+                        let x = XFact { p: x_path_copy(&g.p), k: x_dk_copy(&g.k), l: q.local, lp: x_path_cut(&np), lk: x_dk_copy(&g.k) };
+                        proof {
+                            lemma_view_push(out@, x);
+                            assert(g.p@.len() <= dlim());
+                            assert(dcut(g.p@) == g.p@);
+                            assert(xf_view(x) == df(gv.p, gv.k, dlab(q.local as nat, dfull(*m, *b, *q) + gv.l.p, gv.k)));
+                        }
+                        out.push(x);
+                        return;
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if matches!(g.k, DK::A) && !x_has_deref_from(&g.lp, 0) {
+        proof { assert(g.lp@.skip(0) == g.lp@); }
+        return;
+    }
+    proof { assert(g.lp@.skip(0) == g.lp@); }
+    x_dopq(m, b, args, dest, &g.p, out);
+}
+
+} // verus!
