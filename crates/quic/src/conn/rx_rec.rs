@@ -11,7 +11,8 @@
 //! Soundness (`rx_rec_ev_ok`): every change of `rs` is such an event, drawn from the datagram. Completeness
 //! (`rx_rec_complete`): the events the call owes are present, pinned by what the call leaves in the connection's view
 //! (`RxRecReq`): every packet it recorded as received (RFC 9000 §13.1: a packet is acknowledged only once processed, so
-//! a recorded packet is one whose frames were all handled) has an event for each of its ACK frames; a path it added has
+//! a recorded packet is one whose frames were all handled; read from `RecvPns::received`, the history a space's discard
+//! keeps, ruling CACK-R1) has an event for each of its ACK frames; a path it added has
 //! its slot; a discarded Initial space has its discard; a path it validated by PATH_RESPONSE has its reset. A packet the
 //! call stopped in (an error that closed the connection, or a frame that left it no longer Open) is not recorded, so its
 //! ACK frames before the stop are covered by soundness only: the connection then sends nothing that recovery governs
@@ -51,7 +52,8 @@ pub enum RxRecEv {
 
 /// The events the call owes, read from the connection's view before (`old`) and after (`new`) the call.
 pub struct RxRecReq {
-    /// `(k, pn)`: packet `pn` of space `k` recorded as received by this call.
+    /// `(k, pn)`: packet `pn` of space `k` recorded as received by this call (`RecvPns::received`, which the Initial
+    /// discard a Handshake packet triggers in the same call keeps; ruling CACK-R1).
     pub recorded: spec_fn((PacketKind, u64)) -> bool,
     /// The datagram's path was added.
     pub new_path: bool,
@@ -315,7 +317,7 @@ impl Connection {
     /// the call on `path`.
     pub open(super) spec fn rx_rec_req(&self, old: Connection, path: PathId) -> RxRecReq {
         RxRecReq {
-            recorded: |x: (PacketKind, u64)| self.recv(x.0).seen().contains(x.1) && !old.recv(x.0).seen().contains(x.1),
+            recorded: |x: (PacketKind, u64)| self.recv(x.0).received().contains(x.1) && !old.recv(x.0).received().contains(x.1),
             new_path: !old.has_path(path) && self.has_path(path),
             discarded: old.live(PacketKind::Initial) && !self.live(PacketKind::Initial),
             validated: |q: PathId|

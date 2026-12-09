@@ -48,6 +48,36 @@ impl Connection {
         &&& self.crypto_kept_g(o, g)
     }
 
+    /// QC6-LIFT (CONN-ACK): what an rx op that is no recovery event leaves alone: `rs`, the peer's parameters (its
+    /// max_ack_delay), the clock, the handshake path and every path's validation (no known path newly Validated).
+    pub(super) open(super) spec fn rx_quiet(o: Connection, c: Connection) -> bool {
+        &&& c.rs == o.rs
+        &&& Connection::rx_fixed(o, c)
+        &&& forall|q: PathId| #[trigger] c.paths.state_spec(q) is Validated && o.paths.has(q) ==> o.paths.state_spec(q) is Validated
+    }
+
+    /// What every op of `on_datagram`'s chain keeps (QC6-LIFT): the peer's parameters (its max_ack_delay), the clock
+    /// and the handshake path.
+    pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
+        &&& c.peer_tp == o.peer_tp
+        &&& c.now == o.now
+        &&& c.hs_path == o.hs_path
+    }
+
+    /// `rx_quiet` composes (paths are never removed: `amp_grew`).
+    pub(super) proof fn lemma_rx_quiet_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::rx_quiet(a, b),
+            Connection::rx_quiet(b, c),
+            b.amp_grew(a),
+        ensures
+            Connection::rx_quiet(a, c),
+    {
+        assert forall|q: PathId| #[trigger] c.paths.state_spec(q) is Validated && a.paths.has(q) implies a.paths.state_spec(q) is Validated by {
+            assert(b.paths.has(q));
+        }
+    }
+
     /// `frames_kept_g` composes, the growths adding up.
     pub(super) proof fn lemma_frames_kept_g_trans(a: Connection, b: Connection, c: Connection, g1: nat, g2: nat)
         requires
