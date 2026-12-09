@@ -363,7 +363,7 @@ pub fn x_kops(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &V
     r
 }
 
-fn x_pun(m: &MirCrate, b: &Body, o: &Operand, ty: Ty, tm: &mut TyM) -> (r: bool)
+pub fn x_pun(m: &MirCrate, b: &Body, o: &Operand, ty: Ty, tm: &mut TyM) -> (r: bool)
     requires tym_ok(*m, *old(tm)),
     ensures tym_ok(*m, *final(tm)), pun(*m, *b, *o, ty) ==> r,
 {

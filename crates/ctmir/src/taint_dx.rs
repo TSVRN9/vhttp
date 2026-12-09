@@ -766,3 +766,154 @@ pub fn x_dread(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &Place
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ values
+
+/// What operand `o` yields (`dop`), exactly.
+pub fn x_dop(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, o: &Operand) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| xs_view(r@).contains(g) <==> #[trigger] dop(*m, *tp, *b, xt_view(t@), i, *o).contains(g),
+{
+    match o {
+        Operand::Copy(p) | Operand::Move(p) => x_dread(m, tp, b, t, p),
+        _ => {
+            let r: Vec<XFact> = Vec::new();
+            proof { assert forall|g: DF| !xs_view(r@).contains(g) by {} }
+            r
+        },
+    }
+}
+
+/// The list has an own-byte fact of kind `O`, `N`, `Z` or `I` (`dscal` holds the secret).
+pub fn x_scal(v: &Vec<XFact>) -> (r: bool)
+    ensures forall|l: DL| #[trigger] dscal(xs_view(v@)).contains(l) ==> r && l == dsrc(),
+        r ==> dscal(xs_view(v@)).contains(dsrc()),
+{
+    let mut k: usize = 0;
+    while k < v.len()
+        invariant k <= v@.len(), forall|q: int| 0 <= q < k ==> !(down(xf_view(#[trigger] v@[q])) && dbits(v@[q].k)),
+        decreases v.len() - k,
+    {
+        if matches!(v[k].k, DK::O | DK::N | DK::Z | DK::I) && !x_has_deref_from(&v[k].p, 0) {
+            proof { assert(v@[k as int].p@.skip(0) == v@[k as int].p@); assert(xs_view(v@).contains(xf_view(v@[k as int]))); }
+            return true;
+        }
+        proof { assert(v@[k as int].p@.skip(0) == v@[k as int].p@); }
+        k += 1;
+    }
+    proof {
+        assert forall|l: DL| #[trigger] dscal(xs_view(v@)).contains(l) implies false by {
+            let h = choose|h: DF| #[trigger] xs_view(v@).contains(h) && down(h) && dbits(h.k) && h.l == l;
+            let q = choose|q: int| 0 <= q < v@.len() && xf_view(#[trigger] v@[q]) == h;
+        }
+    }
+    false
+}
+
+/// The list has a fact of secrecy kind `k` (`dkind_srcs` holds the secret).
+pub fn x_ksrc(v: &Vec<XFact>, k: &DK) -> (r: bool)
+    requires dsk(*k),
+    ensures forall|l: DL| #[trigger] dkind_srcs(xs_view(v@), *k).contains(l) ==> r && l == dsrc(),
+        r ==> dkind_srcs(xs_view(v@), *k).contains(dsrc()),
+{
+    let mut q: usize = 0;
+    while q < v.len()
+        invariant q <= v@.len(), dsk(*k), forall|w: int| 0 <= w < q ==> (#[trigger] v@[w]).k != *k,
+        decreases v.len() - q,
+    {
+        if x_dk_eq(&v[q].k, k) {
+            proof { assert(xs_view(v@).contains(xf_view(v@[q as int]))); }
+            return true;
+        }
+        q += 1;
+    }
+    proof {
+        assert forall|l: DL| #[trigger] dkind_srcs(xs_view(v@), *k).contains(l) implies false by {
+            let h = choose|h: DF| #[trigger] xs_view(v@).contains(h) && h.k == *k && h.l == l;
+            let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == h;
+        }
+    }
+    false
+}
+
+/// Push a secrecy fact of kind code `c` at `[]`.
+pub fn x_push0(out: &mut Vec<XFact>, c: usize)
+    requires c < 6, xs_wf(old(out)@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g) || g == sf0(c as int),
+{
+    let x = x_sf(Vec::new(), x_kind(c));
+    proof { lemma_view_push(out@, x); }
+    out.push(x);
+}
+
+pub open spec fn kind_of(c: int) -> DK {
+    if c == 0 { DK::O } else if c == 1 { DK::N } else if c == 2 { DK::Z } else if c == 3 { DK::I } else if c == 4 { DK::K } else { DK::M }
+}
+
+/// The secrecy fact of kind code `c` at `[]`.
+pub open spec fn sf0(c: int) -> DF { DF { p: Seq::<DStep>::empty(), k: kind_of(c), l: dsrc() } }
+
+/// A computed scalar (`dbin`), a superset.
+pub fn x_dbin(v: &Vec<XFact>) -> (r: Vec<XFact>)
+    ensures xs_wf(r@), forall|g: DF| #[trigger] dbin(xs_view(v@)).contains(g) ==> xs_view(r@).contains(g),
+{
+    let mut r: Vec<XFact> = Vec::new();
+    let sc = x_scal(v);
+    let kk = x_ksrc(v, &DK::K);
+    if sc { x_push0(&mut r, 0); x_push0(&mut r, 1); x_push0(&mut r, 2); }
+    if kk { x_push0(&mut r, 4); }
+    proof {
+        assert forall|g: DF| #[trigger] dbin(xs_view(v@)).contains(g) implies xs_view(r@).contains(g) by {
+            if (g.k == DK::O || g.k == DK::N || g.k == DK::Z) && dscal(xs_view(v@)).contains(g.l) {
+                assert(g.l == dsrc());
+                if g.k == DK::O { assert(g == sf0(0)); }
+                if g.k == DK::N { assert(g == sf0(1)); }
+                if g.k == DK::Z { assert(g == sf0(2)); }
+            } else {
+                assert(g == sf0(4));
+            }
+        }
+    }
+    r
+}
+
+/// A copy of a cut path (at most `dlim` steps).
+pub fn x_path_cut(a: &Vec<DStep>) -> (r: Vec<DStep>)
+    ensures r@ == dcut(a@),
+{
+    let mut r = x_path_copy(a);
+    if r.len() > 24 { r.truncate(24); }
+    r
+}
+
+/// `dlink(p, k, q, r)`.
+pub fn x_link(p: &Vec<DStep>, k: DK, q: usize, r: &Vec<DStep>) -> (x: XFact)
+    requires !dsk(k),
+    ensures xf_view(x) == dlink(p@, k, q as nat, r@), x.p@.len() <= dlim(), x.lp@.len() <= dlim(),
+{
+    let long = p.len() > 24;
+    let kk = if long { DK::Y } else { x_dk_copy(&k) };
+    XFact { p: x_path_cut(p), k: kk, l: q, lp: x_path_cut(r), lk: k }
+}
+
+/// `dcopy(o, p)`.
+pub fn x_dcopy(m: &MirCrate, b: &Body, o: &Operand, p: &Vec<DStep>, out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g) || dcopy(*m, *b, *o, p@).contains(g),
+{
+    match o {
+        Operand::Copy(q) | Operand::Move(q) => {
+            let (r, _) = x_dpath(m, b, q);
+            let x = x_link(p, DK::C, q.local, &r);
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        },
+        _ => {},
+    }
+}
+
+} // verus!
