@@ -2431,6 +2431,38 @@ expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures
 srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
 expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
 
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
+# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
+# does a master edited without regenerating its twin, and a twin block whose master is gone.
+gnfresh() {
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
+    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
+        "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
+    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
+}
+tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
+gnfresh
+expect_pass "tls_twin: the tree's twins" tw
+awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
+gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
+gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
+expect_fail "tls_twin: a twin block with no master" "no master block" tw
+gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
+gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
+gnfresh
+expect_pass "gen_tables: the tree's QPACK tables" gt
+expect_pass "gen_static_sum: the tree's static-table summaries" gs
+sed -i 's/^#\[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))\]$/#[derive(Debug, PartialEq, Eq)]/' "$tmp/gn/crates/h3/src/qpack/static_table.rs"
+expect_fail "gen_tables: a hand-edited static table" "static_table.rs is not what" gt
+gnfresh; sed -i '0,/af: false/s/af: false/af: true/' "$tmp/gn/crates/h3/src/qpack/static_sum.rs"
+expect_fail "gen_static_sum: a hand-edited summary" "static_sum.rs is not what" gs
+gnfresh; sed -i '$a // hand edit' "$tmp/gn/crates/crypto/src/p256_group/chain.rs"
+expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "$tmp/gn/scripts/gen_p256_group.py" --check
+
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded that indexes by a secret, a root's public parameter
 # reached, a stale exclusion and public entry, an exclusion naming a root, a source that names no node, a call through a

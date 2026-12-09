@@ -32,16 +32,81 @@ pub open spec fn spec_cv_raw(key: SpecSigningKey, m: Seq<u8>, salt: Seq<u8>) -> 
     }
 }
 
-/// `None` for an invalid ECDSA scalar, no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS`
-/// attempts, or a signature over 0xffff octets.
+/// `None` for an invalid ECDSA scalar or no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS` attempts. A
+/// well-formed key's signature is at most `CV_SIG_MAX` octets (`lemma_cv_sig_len`), so it always fits the u16 vector.
 pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>) -> Option<
     Seq<u8>,
 > {
-    let sig = spec_cv_raw(key, spec_cv_content(th), salt);
-    match sig {
-        // Unreachable (DER <= 72 B, PSS <= 512 B); the guard stays until a length lemma over der_uint_content/i2osp is proved.
-        Some(s) if s.len() > 0xffff => None,
-        _ => sig,
+    spec_cv_raw(key, spec_cv_content(th), salt)
+}
+
+/// The longest CertificateVerify signature: RSA-PSS at the 4096-bit modulus `rsa_key_wf` allows (512 octets); ECDSA's
+/// DER is at most 72.
+pub const CV_SIG_MAX: usize = 512;
+
+/// The minimal octets of os2ip(t) are no longer than t (for t nonempty). Here, not in crypto, so crypto's pinned object
+/// code (docs/crypto-binary-digests.txt) does not move for a proof.
+proof fn lemma_min_octets_len(t: Seq<u8>)
+    requires
+        t.len() >= 1,
+    ensures
+        min_octets(crypto::bytes::os2ip(t)).len() <= t.len(),
+    decreases t.len(),
+{
+    let x = crypto::bytes::os2ip(t);
+    if x >= 256 {
+        let p = t.drop_last();
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            x as int,
+            256,
+            crypto::bytes::os2ip(p) as int,
+            t.last() as int,
+        );
+        if p.len() == 0 {
+            assert(crypto::bytes::os2ip(p) == 0);
+        } else {
+            lemma_min_octets_len(p);
+        }
+    }
+}
+
+/// `spec_ecdsa_der` of a 64-octet (r, s) is at most 72 octets: each INTEGER's contents are at most 33.
+proof fn lemma_ecdsa_der_max(sig: Seq<u8>)
+    requires
+        sig.len() == 64,
+    ensures
+        spec_ecdsa_der(sig).len() <= 72,
+{
+    lemma_min_octets_len(sig.subrange(0, 32));
+    lemma_min_octets_len(sig.subrange(32, 64));
+}
+
+pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
+    requires
+        key_wf(key),
+    ensures
+        spec_cv_signature(key, th, salt) matches Some(s) ==> s.len() <= CV_SIG_MAX,
+{
+    let m = spec_cv_content(th);
+    match key {
+        SpecSigningKey::EcdsaP256(d) => {
+            if let Some(rs) = spec_ecdsa_p256_sha256_sign(d, m) {
+                let h1 = crypto::sha256::spec_sha256(m);
+                let i = choose|i: nat| i < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(d, h1, i);
+                let k = rfc6979_k(d, h1, i);
+                crypto::bytes::lemma_i2osp_len(ecdsa_r(k), 32);
+                crypto::bytes::lemma_i2osp_len(ecdsa_s(crypto::bytes::os2ip(d), ecdsa_h(h1), k), 32);
+                lemma_ecdsa_der_max(rs);
+            }
+        },
+        SpecSigningKey::Rsa(k) => {
+            crypto::bytes::lemma_i2osp_len(
+                (vstd::arithmetic::power::pow(crypto::bytes::os2ip(
+                    crypto::rsa::emsa_pss_encode(m, (crypto::rsa::bitlen(k.0.n) - 1) as nat, salt),
+                ) as int, k.0.d) % (k.0.n as int)) as nat,
+                (crypto::rsa::bitlen(k.0.n) + 7) / 8,
+            );
+        },
     }
 }
 
@@ -159,9 +224,6 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
-    if sig.len() > 0xffff {
-        return (Err(ALERT_INTERNAL_ERROR), w);
-    }
     (Ok(sig), w)
 }
 
