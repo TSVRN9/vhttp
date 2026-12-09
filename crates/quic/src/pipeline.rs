@@ -101,6 +101,25 @@ pub(crate) fn open_first(d: &[u8], keys: &[Option<KeyPair>; 3]) -> (rx: Rx)
     rx
 }
 
+/// `open_first` on the budget: the datagram's opening, `x_open_datagram(d)` (AEAD-COST).
+#[verifier::spinoff_prover]
+pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rx: Rx)
+    requires
+        old(bud).n() >= x_open_datagram(d@.len()),
+    ensures
+        rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+{
+    hide(rfc_open_datagram);
+    let none = [None, None, None];
+    let gk = gate_keys(keys, false);
+    let rx = open_datagram_b(d, &gk, &none, Tracked(bud));
+    assert(none@ =~= seq![None::<u64>, None, None]);
+    rx
+}
+
 /// The Destination Connection ID of a client Initial: what the shell looks keys up by for
 /// `Route::NewInitial`.
 pub fn initial_dcid(d: &[u8]) -> (r: Option<Vec<u8>>)
