@@ -27,6 +27,7 @@ use tls::api::mem_tls;
 use crate::compose::lemma_qs_mem_parts;
 
 pub mod accept;
+pub mod api_impl;
 pub mod apply;
 pub mod cost;
 pub mod events;
