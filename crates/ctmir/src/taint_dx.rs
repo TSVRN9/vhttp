@@ -1930,3 +1930,96 @@ pub fn x_dback1(a: &XFact, g: &XFact, ad: &mut Vec<(usize, XFact)>)
 }
 
 } // verus!
+
+verus! {
+
+/// Add fact `x` to row `y` of the table.
+pub fn x_add_at(t: &mut Vec<Vec<XFact>>, y: usize, x: XFact, ch: &mut bool)
+    requires xt_wf(old(t)@), x.p@.len() <= dlim(), x.lp@.len() <= dlim(),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        dhas(xt_view(final(t)@), y as nat, xf_view(x)),
+{
+    if y >= t.len() { proof { lemma_xt_ext_refl(t@); } return; }
+    let ghost t0 = t@;
+    let mut n = x_take_row(t, y);
+    let ghost n0 = n@;
+    proof { assert(xs_wf(t0[y as int]@)); }
+    x_add_e(&mut n, x, ch);
+    t.set(y, n);
+    proof {
+        assert forall|l: int| 0 <= l < t0.len() implies xs_ext((#[trigger] t0[l])@, t@[l]@) by {
+            if l != y as int { assert(t@[l] == t0[l]); assert(t0[l]@.subrange(0, t0[l]@.len() as int) =~= t0[l]@); }
+        }
+        assert forall|l: int| 0 <= l < t@.len() implies xs_wf((#[trigger] t@[l])@) by { if l != y as int { assert(t@[l] == t0[l]); } }
+        if n@ == n0 { assert forall|l: int| 0 <= l < t0.len() implies (#[trigger] t0[l])@ == t@[l]@ by { if l != y as int { assert(t@[l] == t0[l]); } } }
+        if n@ != n0 { assert(t@[y as int]@ != t0[y as int]@); }
+        assert(xt_view(t@)[y as int] == xs_view(t@[y as int]@));
+    }
+}
+
+/// Apply every add of `ad` to the table.
+pub fn x_apply(t: &mut Vec<Vec<XFact>>, ad: &Vec<(usize, XFact)>, ch: &mut bool)
+    requires xt_wf(old(t)@), ad_wf(ad@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        forall|y: nat, e: DF| #[trigger] ad_has(ad@, y, e) ==> dhas(xt_view(final(t)@), y, e),
+{
+    let ghost t0 = t@;
+    let ghost ch0 = *ch;
+    proof { lemma_xt_ext_refl(t0); }
+    let mut w: usize = 0;
+    while w < ad.len()
+        invariant w <= ad@.len(), ad_wf(ad@), xt_wf(t@), xt_ext(t0, t@), *ch == (ch0 || !xt_same(t0, t@)),
+            forall|q: int| 0 <= q < w ==> dhas(xt_view(t@), (#[trigger] ad@[q]).0 as nat, xf_view(ad@[q].1)),
+        decreases ad.len() - w,
+    {
+        let ghost t1 = t@;
+        let x = x_fact_copy(&ad[w].1);
+        proof { assert(ad_wf(ad@)); assert(ad@[w as int].1.p@.len() <= dlim()); }
+        x_add_at(t, ad[w].0, x, ch);
+        proof {
+            lemma_xt_ext_trans(t0, t1, t@);
+            lemma_xt_ext_has(t1, t@);
+            assert forall|q: int| 0 <= q < w + 1 implies dhas(xt_view(t@), (#[trigger] ad@[q]).0 as nat, xf_view(ad@[q].1)) by {
+                if q < w { assert(dhas(xt_view(t1), ad@[q].0 as nat, xf_view(ad@[q].1))); }
+            }
+            if xt_same(t0, t@) {
+                assert(xt_same(t0, t1)) by {
+                    assert forall|l: int| 0 <= l < t0.len() implies (#[trigger] t0[l])@ == t1[l]@ by {
+                        assert(xs_ext(t0[l]@, t1[l]@)); assert(xs_ext(t1[l]@, t@[l]@));
+                        assert(t1[l]@ =~= t@[l]@.subrange(0, t1[l]@.len() as int));
+                    }
+                }
+                assert(xt_same(t1, t@)) by {
+                    assert forall|l: int| 0 <= l < t1.len() implies (#[trigger] t1[l])@ == t@[l]@ by {
+                        assert(xs_ext(t1[l]@, t@[l]@)); assert(t0[l]@ == t@[l]@); assert(xs_ext(t0[l]@, t1[l]@));
+                        assert(t1[l]@ =~= t@[l]@.subrange(0, t1[l]@.len() as int));
+                    }
+                }
+            }
+            if !xt_same(t1, t@) && xt_same(t0, t@) {}
+            if !xt_same(t0, t1) {
+                assert(!xt_same(t0, t@)) by {
+                    let l = choose|l: int| 0 <= l < t0.len() && (#[trigger] t0[l])@ != t1[l]@;
+                    assert(xs_ext(t0[l]@, t1[l]@)); assert(xs_ext(t1[l]@, t@[l]@));
+                    assert(t0[l]@.len() < t1[l]@.len());
+                }
+            }
+            if !xt_same(t1, t@) {
+                assert(!xt_same(t0, t@)) by {
+                    let l = choose|l: int| 0 <= l < t1.len() && (#[trigger] t1[l])@ != t@[l]@;
+                    assert(xs_ext(t0[l]@, t1[l]@)); assert(xs_ext(t1[l]@, t@[l]@));
+                    if t1[l]@.len() == t@[l]@.len() { assert(t@[l]@.subrange(0, t@[l]@.len() as int) =~= t@[l]@); }
+                    assert(t1[l]@.len() < t@[l]@.len());
+                }
+            }
+        }
+        w += 1;
+    }
+    proof {
+        assert forall|y: nat, e: DF| #[trigger] ad_has(ad@, y, e) implies dhas(xt_view(t@), y, e) by {
+            let q = choose|q: int| 0 <= q < ad@.len() && (#[trigger] ad@[q]).0 as nat == y && xf_view(ad@[q].1) == e;
+        }
+    }
+}
+
+} // verus!
