@@ -216,6 +216,30 @@ impl Connection {
         lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.mad, b.rx_rec_req(a, cx.path));
     }
 
+    /// `on_datagram`'s relation from `arrive`'s count (`a` to `b`, no event) and the work after it (`b` to `c`).
+    pub(super) proof fn lemma_work_arrive(a: Connection, b: Connection, c: Connection, cx: RxCx)
+        requires
+            b.rs == a.rs,
+            b.recv_i == a.recv_i,
+            b.recv_h == a.recv_h,
+            b.recv_1 == a.recv_1,
+            b.live_i == a.live_i,
+            b.paths.has(cx.path) ==> a.paths.has(cx.path),
+            forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx),
+            b.amp_grew(a),
+            b.hs_path == a.hs_path,
+            a.rs is Some,
+            c.rs is Some,
+        ensures
+            rx_rec_steps(a.rs_view(), c.rs_view(), cx.path, cx.packets, cx.now, cx.mad, c.rx_rec_req(a, cx.path)),
+    {
+        let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx);
+        Connection::lemma_still_struct(a, b, cx.path);
+        Connection::lemma_work_pre(a, b, c, e, cx);
+        Connection::lemma_work_steps(a, c, e, cx);
+    }
+
     /// `a` to `c` through a step that owes nothing (`arrive`'s count) and the work after it.
     pub(super) proof fn lemma_work_pre(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
         requires

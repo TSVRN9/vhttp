@@ -1676,6 +1676,68 @@ impl Connection {
                 assert(c_dgfix() == 27);
             }
         }
+        self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
+        proof {
+            if pv.len() == 0 {
+                assert(plains_load(pv) == 0);
+                assert(c_unit() * 0 == 0);
+            }
+        }
+    }
+
+    /// `on_datagram_body_b` after the datagram's charge (split out for the rlimit): the count, then the packets.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_arrived_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).budgeted(),
+            old(self).wf(),
+            old(self).settled(),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+            final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+            !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+            // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+            old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
+                self,
+            ).phase_spec() is Closed) ==> recv_counted(
+                old(self).amp_trace(path),
+                final(self).amp_trace(path),
+                datagram_len as nat,
+            ),
+            // An error alone: it closes the connection iff its header passes the gate.
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (error matches Some((_, h)) && old(
+                self,
+            ).gate_spec(path, datagram_len, &h) && old(self).has_path(path) ==> final(self).phase_spec() is Closing),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
+                && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
+            // G2: the datagram's frame.
+            Connection::dgram_frame(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
+            rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
+                final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+    {
+        let ghost pv = crate::protect::plains_view(packets@);
         let known = match self.arrive(path, datagram_len, now) {
             Some(k) => k,
             None => {
@@ -1699,10 +1761,7 @@ impl Connection {
         let ghost cx = RxCx { path, packets: pv, now: sc.now, mad: sc.peer_mad_spec() };
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
-            let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(sc, *self, e, cx);
-            Connection::lemma_still_struct(*old(self), sc, path);
-            Connection::lemma_work_pre(*old(self), sc, *self, e, cx);
-            Connection::lemma_work_steps(*old(self), *self, e, cx);
+            Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             Connection::lemma_rx_trans(*old(self), sc, *self);
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
@@ -1771,9 +1830,6 @@ impl Connection {
             Connection::lemma_still_struct(*self, *self, path);
             Connection::lemma_work_still(*self, *self, cx);
         }
-        let ghost g = plains_crypto(crate::protect::plains_view(packets@));
-        let ghost b0 = bud.n();
-        let mut known = known;
         proof {
             self.lemma_grew_same(*self);
         }
@@ -1804,6 +1860,75 @@ impl Connection {
                 },
             }
         };
+        self.on_counted_open_b(path, datagram_len, known, first, packets, error, rand, Tracked(bud), Ghost(cx));
+    }
+
+    /// `on_counted_b` on an open connection, from the first packet's DCID on (split out for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn on_counted_open_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        known: bool,
+        first: Vec<u8>,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(cx): Ghost<RxCx>,
+    )
+        requires
+            // QC6-LIFT (CONN-ACK): the datagram `cx`, handled at its time.
+            cx.packets == crate::protect::plains_view(packets@),
+            cx.path == path,
+            cx.now == old(self).now,
+            cx.mad == old(self).peer_mad_spec(),
+            old(self).budgeted(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            packets@.len() > 0 || error is Some,
+            // §12.2: the first packet's DCID, even if the gate drops that packet.
+            packets@.len() > 0 ==> first@ == packets@[0].dcid@,
+            packets@.len() == 0 ==> (error matches Some((_, h)) && first@ == h.dcid@),
+            known == old(self).paths.has(path),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(*old(self)),
+            final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+            !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (error matches Some((_, h)) && old(
+                self,
+            ).gate_spec(path, datagram_len, &h) && old(self).paths.has(path) ==> final(self).phase_spec() is Closing),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
+                && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
+            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            // QC6-LIFT (CONN-ACK): the datagram's recovery events.
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
+    {
+        let ghost g = plains_crypto(crate::protect::plains_view(packets@));
+        let mut known = known;
+        let ghost np = packets@.len();
+        proof {
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
+            Connection::lemma_dgram_frame_refl(*self);
+            Connection::lemma_still_struct(*self, *self, path);
+            self.lemma_grew_same(*self);
+        }
         let ghost s1 = *self;
         proof {
             Connection::lemma_rx_cut(s1, *self);
@@ -1822,83 +1947,14 @@ impl Connection {
         //# them, as if they were received as the payload of different UDP
         //# datagrams.
         if packets.len() > 0 {
-            let ghost ps = packets@;
-            proof {
-                assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
-            }
-            for p in it: packets
-                invariant
-                    Connection::rx_dgram_upto(s1, *self, evs, cx, it.index() as int),
-                    self.peer_tp == s1.peer_tp,
-                    self.hs_path == s1.hs_path,
-                    cx.packets == crate::protect::plains_view(ps),
-                    cx.path == path,
-                    cx.now == now,
-                    cx.mad == s1.peer_mad_spec(),
-                    Connection::dgram_frame(s1, *self),
-                    self.now == s1.now,
-                    now == s1.now,
-                    Connection::streams_rx(s1, *self),
-                    Connection::ev_load(s1, *self) <= plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
-                    self.budgeted() == old(self).budgeted(),
-                    Connection::rs_kept(*old(self), *self),
-                    self.budgeted(),
-                    it.seq() == ps,
-                    g == plains_crypto(crate::protect::plains_view(ps)),
-                    self.wf(),
-                    self.settled(),
-                    self.out_log() == old(self).out_log(),
-                    known == self.paths.has(path),
-                    self.phase_spec() is Open,
-                    self.amp_grew(s1),
-                    self.crypto_kept_g(s1, plains_crypto(crate::protect::plains_view(ps).take(it.index() as int))),
-                    b0 == old(bud).n(),
-                    b0 >= c_unit() * plains_load(crate::protect::plains_view(ps)),
-                    b0 - bud.n() <= c_unit() * plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
-                    s1 == *old(self),
-                    forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
-            {
-                let ghost i = it.index() as int;
-                let ghost b = *self;
-                let ghost pv = p@;
-                proof {
-                    assert(it.seq()[it.index()] == p);
-                    assert(plain_wf(it.seq()[it.index()]@));
-                    assert(crate::protect::plains_view(ps)[i] == p@);
-                    lemma_plains_crypto_take(crate::protect::plains_view(ps), i);
-                    lemma_plains_crypto_take(crate::protect::plains_view(ps), i + 1);
-                    lemma_plains_load_take(crate::protect::plains_view(ps), i);
-                    lemma_plains_load_take(crate::protect::plains_view(ps), i + 1);
-                }
-                let ghost u0 = bud.n();
-                proof {
-                    lemma_unit_room(b0, u0, plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps)), plains_load(crate::protect::plains_view(ps).take(i + 1)));
-                }
-                let r = self.on_counted_one_b(path, datagram_len, known, first.as_slice(), p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
-                proof {
-                    Connection::lemma_dgram_frame_trans(s1, b, *self);
-                    Connection::lemma_dgram_frame_keys(b, *self);
-                    let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
-                    Connection::lemma_dupto_step(s1, b, *self, evs, e2, cx, i);
-                    evs = evs + e2;
-                    Connection::lemma_rx_trans(s1, b, *self);
-                    self.lemma_grew_trans(b, s1);
-                    Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
-                    Connection::lemma_crypto_kept_g_mono(*self, s1, plains_crypto(crate::protect::plains_view(ps).take(i + 1)), g);
-                    lemma_unit_step_b(b0, u0, bud.n(), plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps).take(i + 1)));
-                }
-                match r {
-                    Some(kn) => known = kn,
-                    None => {
-                        proof { Connection::lemma_dupto_work(s1, *self, evs, cx, i + 1); }
-                        return;
-                    },
-                }
+            let r = self.on_counted_pkts_b(path, datagram_len, known, first.as_slice(), packets, now, rand, Tracked(bud), Ghost(cx));
+            match r {
+                Some(kn) => known = kn,
+                None => return,
             }
             proof {
-                assert(crate::protect::plains_view(ps).take(ps.len() as int) =~= crate::protect::plains_view(ps));
-                dn = ps.len() as int;
-                assert(Connection::rx_dgram_upto(s1, *self, evs, cx, dn));
+                evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_dgram_upto(s1, *self, e, cx, np as int);
+                dn = np as int;
             }
         }
         proof {
@@ -1927,6 +1983,143 @@ impl Connection {
             }
         }
         proof { Connection::lemma_dupto_work(s1, *self, evs, cx, dn); }
+    }
+
+    /// `on_counted_b`'s packets, in datagram order (split out for the rlimit): `None` once a packet closed the
+    /// connection, else whether the path is known after the last.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_counted_pkts_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        known: bool,
+        first: &[u8],
+        packets: Vec<PlainPacket>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(cx): Ghost<RxCx>,
+    ) -> (r: Option<bool>)
+        requires
+            cx.packets == crate::protect::plains_view(packets@),
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.mad == old(self).peer_mad_spec(),
+            old(self).budgeted(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            known == old(self).paths.has(path),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(*old(self)),
+            final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            r is None ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
+            r matches Some(kn) ==> kn == final(self).paths.has(path) && final(self).phase_spec() is Open,
+            r is Some ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_dgram_upto(*old(self), *final(self), e, cx,
+                packets@.len() as int),
+    {
+        let ghost s1 = *self;
+        let ghost b0 = bud.n();
+        let ghost g = plains_crypto(crate::protect::plains_view(packets@));
+        let mut known = known;
+        proof {
+            Connection::lemma_dgram_frame_refl(*self);
+            Connection::lemma_rx_cut(s1, *self);
+            Connection::lemma_still_struct(s1, s1, path);
+            Connection::lemma_dupto_still(s1, s1, cx);
+            self.lemma_grew_same(*self);
+        }
+        let ghost mut evs: Seq<RxRecEv> = Seq::empty();
+        let ghost ps = packets@;
+        proof {
+            assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
+        }
+        for p in it: packets
+            invariant
+                Connection::rx_dgram_upto(s1, *self, evs, cx, it.index() as int),
+                self.peer_tp == s1.peer_tp,
+                self.hs_path == s1.hs_path,
+                cx.packets == crate::protect::plains_view(ps),
+                cx.path == path,
+                cx.now == now,
+                cx.mad == s1.peer_mad_spec(),
+                Connection::dgram_frame(s1, *self),
+                self.now == s1.now,
+                now == s1.now,
+                Connection::streams_rx(s1, *self),
+                Connection::ev_load(s1, *self) <= plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
+                self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
+                self.budgeted(),
+                it.seq() == ps,
+                g == plains_crypto(crate::protect::plains_view(ps)),
+                self.wf(),
+                self.settled(),
+                self.out_log() == old(self).out_log(),
+                known == self.paths.has(path),
+                self.phase_spec() is Open,
+                self.amp_grew(s1),
+                self.crypto_kept_g(s1, plains_crypto(crate::protect::plains_view(ps).take(it.index() as int))),
+                b0 == old(bud).n(),
+                b0 >= c_unit() * plains_load(crate::protect::plains_view(ps)),
+                b0 - bud.n() <= c_unit() * plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
+                s1 == *old(self),
+                forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
+        {
+            let ghost i = it.index() as int;
+            let ghost b = *self;
+            let ghost pv = p@;
+            proof {
+                assert(it.seq()[it.index()] == p);
+                assert(plain_wf(it.seq()[it.index()]@));
+                assert(crate::protect::plains_view(ps)[i] == p@);
+                lemma_plains_crypto_take(crate::protect::plains_view(ps), i);
+                lemma_plains_crypto_take(crate::protect::plains_view(ps), i + 1);
+                lemma_plains_load_take(crate::protect::plains_view(ps), i);
+                lemma_plains_load_take(crate::protect::plains_view(ps), i + 1);
+            }
+            let ghost u0 = bud.n();
+            proof {
+                lemma_unit_room(b0, u0, plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps)), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+            }
+            let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+            proof {
+                Connection::lemma_dgram_frame_trans(s1, b, *self);
+                Connection::lemma_dgram_frame_keys(b, *self);
+                let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
+                Connection::lemma_dupto_step(s1, b, *self, evs, e2, cx, i);
+                evs = evs + e2;
+                Connection::lemma_rx_trans(s1, b, *self);
+                self.lemma_grew_trans(b, s1);
+                Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
+                Connection::lemma_crypto_kept_g_mono(*self, s1, plains_crypto(crate::protect::plains_view(ps).take(i + 1)), g);
+                lemma_unit_step_b(b0, u0, bud.n(), plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+            }
+            match r {
+                Some(kn) => known = kn,
+                None => {
+                    proof { Connection::lemma_dupto_work(s1, *self, evs, cx, i + 1); }
+                    return None;
+                },
+            }
+        }
+        proof {
+            assert(crate::protect::plains_view(ps).take(ps.len() as int) =~= crate::protect::plains_view(ps));
+        }
+        Some(known)
     }
 
     #[verifier::spinoff_prover]
