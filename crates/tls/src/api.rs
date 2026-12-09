@@ -58,7 +58,7 @@ pub proof fn lemma_tls_send_bytes_add(a: Seq<SpecTlsEvent>, b: Seq<SpecTlsEvent>
 }
 
 /// The most bytes one `on_crypto` call asks to send, derived from the flight's proved sizes: a HelloRetryRequest and
-/// the flight that answers ClientHello2, both in one call at Initial (`send_bound::theorem_send_bound`). 0x2_04F9.
+/// the flight that answers ClientHello2, both in one call at Initial (`send_bound::theorem_send_bound`). 0x1_06FA.
 pub const TLS_SEND_MAX: usize = crate::flight_s::HRR_LEN + crate::flight_s::FLIGHT_SEND_MAX;
 
 /// Cost constants (design §7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte
@@ -105,7 +105,7 @@ pub proof fn lemma_tls_cost_values()
         c_tls_new() == 0x3_1000,
         c_tls_drop() == 0x100,
         mem_tls() == 0x10_0000,
-        TLS_SEND_MAX == 0x2_04F9,
+        TLS_SEND_MAX == 0x1_06FA,
 {
 }
 

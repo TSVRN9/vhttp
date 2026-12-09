@@ -425,8 +425,8 @@ pub proof fn lemma_evs_push(v: Seq<TlsEvent>, e: TlsEvent)
 
 /// The most bytes one flight sends (`Send` data at both levels): the ServerHello (`SH_LEN`, QUIC's empty session id),
 /// then EncryptedExtensions (19 + our transport parameters, at most 1024), Certificate (`MAX_CERT_CHAIN` + 8),
-/// CertificateVerify (8 + a signature, at most 0xffff bytes: `spec_cv_signature`'s bound) and Finished (36).
-pub const FLIGHT_SEND_MAX: usize = SH_LEN + (19 + 1024) + (MAX_CERT_CHAIN + 8) + (8 + 0xffff) + 36;
+/// CertificateVerify (8 + a signature, at most `CV_SIG_MAX` bytes: `lemma_cv_sig_len`) and Finished (36).
+pub const FLIGHT_SEND_MAX: usize = SH_LEN + (19 + 1024) + (MAX_CERT_CHAIN + 8) + (8 + CV_SIG_MAX) + 36;
 
 /// Our public key's encoding: 65 bytes, or 1 for the point at infinity.
 proof fn lemma_pk_len(d: Seq<u8>)
@@ -523,7 +523,7 @@ pub(crate) proof fn lemma_flight_send(
     requires
         spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) is Ok,
         chain < cfg.len(),
-        cert_chain_ok(cfg[chain as int].der),
+        chain_wf(cfg[chain as int]),
         chain_capped(cfg[chain as int].der),
         tp.len() <= 1024,
         ch.legacy_session_id.len() == 0,
@@ -576,6 +576,34 @@ pub(crate) proof fn lemma_flight_send(
     lemma_fin_bytes_len(vd);
     let f = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0;
     lemma_send5(f.events, sh, ee + cert + cv + fin);
+}
+
+/// EncryptedExtensions from its pieces as `ser_ee_b` writes them (apart for the rlimit).
+proof fn lemma_ee_out(tp: Seq<u8>, m1: Seq<u8>, out: Seq<u8>)
+    requires
+        tp.len() <= 1024,
+        m1 == seq![HT_ENCRYPTED_EXTENSIONS] + spec_be_bytes((15 + tp.len()) as nat, len_width(0xff_ffff))
+            + spec_be_bytes((13 + tp.len()) as nat, len_width(0xffff)),
+        out == m1 + spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@))) + spec_be_bytes(
+            EXT_QUIC_TRANSPORT_PARAMETERS as nat,
+            2,
+        ) + spec_vec_bytes(0xffff, tp),
+    ensures
+        out == spec_encrypted_extensions_bytes(tp),
+{
+    let names = spec_vec_bytes(255, H3_ALPN@);
+    let exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
+        EXT_QUIC_TRANSPORT_PARAMETERS,
+        tp,
+    );
+    lemma_ee_bytes_len(tp);
+    lemma_vl(255, H3_ALPN@);
+    lemma_vl(0xffff, names);
+    lemma_vl(0xffff, tp);
+    assert(out =~= m1 + exts);
+    lemma_vl(0xffff, exts);
+    lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
+    assert(out =~= spec_encrypted_extensions_bytes(tp));
 }
 
 // ---- twin-master begin
@@ -726,27 +754,15 @@ pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     tick(Tracked(b), (n + 1) as u64);
     let mut out: CapVec<u8> = CapVec::new(n);
     tick(Tracked(b), 24);
-    let ghost names = spec_vec_bytes(255, H3_ALPN@);
-    let ghost exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
-        EXT_QUIC_TRANSPORT_PARAMETERS,
-        tp@,
-    );
     c_u8(&mut out, HT_ENCRYPTED_EXTENSIONS);
     c_len(&mut out, 0xff_ffff, 15 + tp.len());
     c_len(&mut out, 0xffff, 13 + tp.len());
     let ghost m1 = out@;
     c_alpn(&mut out);
-    let ghost m2 = out@;
     c_u16(&mut out, EXT_QUIC_TRANSPORT_PARAMETERS);
     c_vec_b(&mut out, 0xffff, tp, Tracked(b));
     proof {
-        lemma_vl(255, H3_ALPN@);
-        lemma_vl(0xffff, names);
-        lemma_vl(0xffff, tp@);
-        assert(out@ =~= m1 + exts);
-        lemma_vl(0xffff, exts);
-        lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
-        assert(out@ =~= spec_encrypted_extensions_bytes(tp@));
+        lemma_ee_out(tp@, m1, out@);
     }
     out
 }
@@ -1512,27 +1528,15 @@ pub fn ser_ee(tp: &[u8]) -> (r: CapVec<u8>)
     }
     let n = 19 + tp.len();
     let mut out: CapVec<u8> = CapVec::new(n);
-    let ghost names = spec_vec_bytes(255, H3_ALPN@);
-    let ghost exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
-        EXT_QUIC_TRANSPORT_PARAMETERS,
-        tp@,
-    );
     c_u8(&mut out, HT_ENCRYPTED_EXTENSIONS);
     c_len(&mut out, 0xff_ffff, 15 + tp.len());
     c_len(&mut out, 0xffff, 13 + tp.len());
     let ghost m1 = out@;
     c_alpn(&mut out);
-    let ghost m2 = out@;
     c_u16(&mut out, EXT_QUIC_TRANSPORT_PARAMETERS);
     c_vec(&mut out, 0xffff, tp);
     proof {
-        lemma_vl(255, H3_ALPN@);
-        lemma_vl(0xffff, names);
-        lemma_vl(0xffff, tp@);
-        assert(out@ =~= m1 + exts);
-        lemma_vl(0xffff, exts);
-        lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
-        assert(out@ =~= spec_encrypted_extensions_bytes(tp@));
+        lemma_ee_out(tp@, m1, out@);
     }
     out
 }
@@ -1611,7 +1615,12 @@ fn flight_kx(
         return Err(ALERT_INTERNAL_ERROR);
     }
     let d = slice_subrange(rand.as_slice(), 32, 64);
-    let pk = match p256_public_key(d).0 {
+    let (pk, Ghost(w1)) = p256_public_key(d);
+    proof {
+        assert(c_p256_public_key() <= K_P256) by (compute);
+        assert(w1 <= K_P256);
+    }
+    let pk = match pk {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -1619,7 +1628,12 @@ fn flight_kx(
     proof {
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
-    let z = match p256_ecdh(d, peer).0 {
+    let (z, Ghost(w2)) = p256_ecdh(d, peer);
+    proof {
+        assert(c_p256_ecdh() <= K_P256) by (compute);
+        assert(w2 <= K_P256);
+    }
+    let z = match z {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
@@ -1788,7 +1802,12 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
         assert(chain_wf(cfg@[chain as int]));
     }
     // the signing key's failure becomes internal_error at the caller (flight_rest, allowed_flight_err)
-    match sign_cv(cfg.key_at(chain), th2, &salt).0 {
+    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
+    proof {
+        assert(c_sign_pk() <= K_SIGN) by (compute);
+        assert(w <= K_SIGN);
+    }
+    match sg {
         Ok(s) => {
             proof {
                 lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);
