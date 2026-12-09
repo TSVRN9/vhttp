@@ -580,6 +580,7 @@ pub fn x_call_follow(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, by
     x: usize, bb: usize, i: usize, j: usize, args: &Vec<Operand>, dest: &Place, nloc: usize, nblk: usize, kmax: usize, ch: &mut bool)
     requires calls_req(old(ins)@, old(byfn)@, x, bb, j), pb_ok(*m, *tp, i as nat, pb@),
     ensures xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(), ins_keep(old(ins)@, final(ins)@),
+        ins_new(old(ins)@, final(ins)@, j, nloc, nblk, args@.len()),
         *old(ch) ==> *final(ch),
         !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && follow_ok(*m, *tp, *b, xis_view(final(ins)@), xis_view(final(ins)@)[x as int].f,
             i as nat, j as nat, final(ins)@[x as int].cs@[bb as int] as nat, args@, *dest),
@@ -1431,14 +1432,20 @@ pub open spec fn drop_ok(m: MirCrate, tp: TPol, b: Body, ins: Seq<DInst>, f: Seq
         ==> cheld(ins[y as int].ctx[0], (h.p, h.k))
 }
 
-/// The one-row pairs table of a drop of `p`.
-pub fn x_drop_pairs(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &Place) -> (r: Vec<Vec<XPair>>)
+/// The instances `b` adds to `a` run fn `j`, shaped by `nloc` locals, `nblk` blocks and `na` parameters.
+pub open spec fn ins_new(a: Seq<XInst>, b: Seq<XInst>, j: usize, nloc: usize, nblk: usize, na: nat) -> bool {
+    forall|z: int| a.len() <= z < b.len() ==> (#[trigger] b[z]).j == j && b[z].f@.len() == nloc && b[z].cs@.len() == nblk && b[z].ctx@.len() == na
+}
+
+/// The pairs table of a drop of `p`, one row per parameter of the glue (`n`): what the drop hands it in the first.
+pub fn x_drop_pairs(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &Place, n: usize) -> (r: Vec<Vec<XPair>>)
     requires xt_wf(t@),
-    ensures r@.len() == 1, pairs_wf(r@),
-        forall|i: nat, h: DF| #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *p).contains(h) && dsk(h.k)
+    ensures r@.len() == n, pairs_wf(r@),
+        n >= 1 ==> forall|i: nat, h: DF| #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *p).contains(h) && dsk(h.k)
             ==> xc_view(r@[0]@).contains((dcut(seq![DStep::Deref] + h.p), h.k)),
-        forall|i: nat, h: DF| #[trigger] dlocf(dloc(*m, *b, xt_view(t@), i, *p)).contains(h) ==> xc_view(r@[0]@).contains((h.p, h.k)),
+        n >= 1 ==> forall|i: nat, h: DF| #[trigger] dlocf(dloc(*m, *b, xt_view(t@), i, *p)).contains(h) ==> xc_view(r@[0]@).contains((h.p, h.k)),
 {
+    if n == 0 { return Vec::new(); }
     let v = x_dread(m, tp, b, t, p);
     let mut row: Vec<XPair> = Vec::new();
     let mut d: Vec<DStep> = Vec::new();
@@ -1485,22 +1492,29 @@ pub fn x_drop_pairs(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &
     }
     let mut r: Vec<Vec<XPair>> = Vec::new();
     r.push(row);
-    proof { assert forall|k: int| 0 <= k < r@.len() implies xc_wf((#[trigger] r@[k])@) by {} }
+    let ghost r0 = r@[0];
+    while r.len() < n
+        invariant 1 <= r@.len() <= n, r@[0] == r0, forall|k: int| 0 <= k < r@.len() ==> xc_wf((#[trigger] r@[k])@),
+        decreases n - r@.len(),
+    {
+        r.push(Vec::new());
+    }
     r
 }
 
 /// A drop of `p` whose glue `g` has a body (block `bb` of instance `x`, fn `i`): pick its instance and hand it the pairs.
 pub fn x_call_drop(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, byfn: &mut Vec<Vec<usize>>, x: usize, bb: usize, i: usize,
-    g: usize, p: &Place, nloc: usize, nblk: usize, kmax: usize, ch: &mut bool)
+    g: usize, p: &Place, nloc: usize, nblk: usize, na: usize, kmax: usize, ch: &mut bool)
     requires calls_req(old(ins)@, old(byfn)@, x, bb, g),
     ensures xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(), ins_keep(old(ins)@, final(ins)@),
+        ins_new(old(ins)@, final(ins)@, g, nloc, nblk, na as nat),
         *old(ch) ==> *final(ch),
         !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && drop_ok(*m, *tp, *b, xis_view(final(ins)@), xis_view(final(ins)@)[x as int].f,
             i as nat, g as nat, final(ins)@[x as int].cs@[bb as int] as nat, *p),
 {
     let ghost i0 = ins@;
     proof { assert(xi_wf(ins@[x as int])); }
-    let pairs = x_drop_pairs(m, tp, b, &ins[x].f, p);
+    let pairs = x_drop_pairs(m, tp, b, &ins[x].f, p, na);
     let cur = ins[x].cs[bb];
     let mut c = false;
     let y = x_pick(ins, byfn, g, &pairs, nloc, nblk, kmax, cur, &mut c);
@@ -1527,6 +1541,7 @@ pub fn x_call_drop(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, byfn
             let f = v[x as int].f;
             assert(f == xt_view(i0[x as int].f@));
             assert(ctx_covers(i1[y as int].ctx@, pairs@));
+            if na >= 1 {
             assert forall|h: DF| #[trigger] dread(*m, *tp, *b, f, i as nat, *p).contains(h) && dsk(h.k)
                 implies cheld(v[y as int].ctx[0], (dcut(seq![DStep::Deref] + h.p), h.k)) by {
                 let pr = (dcut(seq![DStep::Deref] + h.p), h.k);
@@ -1537,6 +1552,7 @@ pub fn x_call_drop(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, byfn
                 implies cheld(v[y as int].ctx[0], (h.p, h.k)) by {
                 let q = choose|q: int| 0 <= q < pairs@[0]@.len() && (#[trigger] pairs@[0]@[q]).0@ == h.p && pairs@[0]@[q].1 == h.k;
                 assert(cheld(xc_view(i1[y as int].ctx@[0]@), (pairs@[0]@[q].0@, pairs@[0]@[q].1)));
+            }
             }
         }
     }

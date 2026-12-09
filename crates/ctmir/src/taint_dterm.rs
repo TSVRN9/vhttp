@@ -73,6 +73,19 @@ pub open spec fn term_req(m: MirCrate, pol: crate::policy::Policy, tp: TPol, tab
     &&& x < ins.len() && bb < ins[x as int].cs@.len() && xis_wf(ins) && byfn_ok(ins, byfn) && ins[x as int].j == i && i < tabs.len()
 }
 
+/// Every instance runs a fn with a body and has its shape: a node per local, a choice per block, a context row per
+/// parameter (`dshape`).
+pub open spec fn ins_shape(m: MirCrate, ins: Seq<XInst>) -> bool {
+    forall|z: int| 0 <= z < ins.len() ==> #[trigger] shape_ok(m, ins[z])
+}
+
+pub open spec fn shape_ok(m: MirCrate, x: XInst) -> bool {
+    match inst_body(m, x.j as nat) {
+        Some(b) => x.f@.len() == b.locals@.len() && x.cs@.len() == b.blocks@.len() && x.ctx@.len() == b.arg_count,
+        None => false,
+    }
+}
+
 /// The deep tables over the instance table's view and write tables `wr`, `wu`.
 pub open spec fn dt_of(dt: DTabs, ins: Seq<XInst>, wr: Seq<bool>, wu: Seq<bool>) -> bool {
     dt.ins == xis_view(ins) && dt.wr == wr && dt.wu == wu
@@ -96,7 +109,9 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
     byfn: &mut Vec<Vec<usize>>, x: usize, bb: usize, i: usize, tk: &TerminatorKind, wr: &Vec<bool>, wu: &Vec<bool>, ob: &Vec<bool>,
     kmax: usize, ch: &mut bool)
     requires term_req(*m, *pol, *tp, tabs@, old(ins)@, old(byfn)@, x, bb, i), pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@),
+        ins_shape(*m, old(ins)@),
     ensures term_req(*m, *pol, *tp, tabs@, final(ins)@, final(byfn)@, x, bb, i), ins_keep(old(ins)@, final(ins)@),
+        ins_shape(*m, final(ins)@),
         *old(ch) ==> *final(ch),
         !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && forall|dt: DTabs| #[trigger] dt_of(dt, final(ins)@, wr@, wu@) ==>
             d_term(*m, *pol, *tp, *b, dt, xis_view(final(ins)@)[x as int].f, ob@, i as nat, final(ins)@[x as int].cs@[bb as int] as nat, *tk),
@@ -114,6 +129,10 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
                 if c { *ch = true; }
                 proof {
                     assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j by {}
+                    assert(analysed(*m, *pol, j as nat));
+                    assert forall|z: int| 0 <= z < ins@.len() implies #[trigger] shape_ok(*m, ins@[z]) by {
+                        if z < i0.len() { assert(shape_ok(*m, i0[z])); }
+                    }
                 }
             } else {
                 proof { assert(xi_wf(ins@[x as int])); }
@@ -134,6 +153,9 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
                         && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
                         if z != x as int { assert(ins@[z] == i0[z]); }
                     }
+                    assert forall|z: int| 0 <= z < ins@.len() implies #[trigger] shape_ok(*m, ins@[z]) by {
+                        if z != x as int { assert(ins@[z] == i0[z]); } else { assert(shape_ok(*m, i0[z])); }
+                    }
                     if !c {
                         lemma_put_same(i0, ins@, x as int);
                         assert forall|dt: DTabs| #[trigger] dt_of(dt, ins@, wr@, wu@) implies
@@ -152,9 +174,15 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
                     proof { assert(crate::taint_x::tab_ok(*m, *pol, *tp, g as nat, tabs@[g as int])); }
                     if tabs[g].has_body {
                         let mut c = false;
-                        x_call_drop(m, tp, b, ins, byfn, x, bb, i, g, place, tabs[g].nloc, tabs[g].tg.len(), kmax, &mut c);
+                        let na = match x_inst_body(m, g) { Some(gb) => gb.arg_count, None => 0 };
+                        x_call_drop(m, tp, b, ins, byfn, x, bb, i, g, place, tabs[g].nloc, tabs[g].tg.len(), na, kmax, &mut c);
                         if c { *ch = true; }
-                        proof { assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j by {} }
+                        proof {
+                            assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j by {}
+                            assert forall|z: int| 0 <= z < ins@.len() implies #[trigger] shape_ok(*m, ins@[z]) by {
+                                if z < i0.len() { assert(shape_ok(*m, i0[z])); }
+                            }
+                        }
                     }
                 },
                 _ => {},
@@ -173,8 +201,8 @@ pub fn x_terms(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
     byfn: &mut Vec<Vec<usize>>, x: usize, i: usize, wr: &Vec<bool>, wu: &Vec<bool>, ob: &Vec<bool>, kmax: usize, ch: &mut bool)
     requires x < old(ins)@.len(), xis_wf(old(ins)@), byfn_ok(old(ins)@, old(byfn)@), old(byfn)@.len() == m.insts@.len(),
         tabs_all(*m, *pol, *tp, tabs@), old(ins)@[x as int].j == i, i < tabs@.len(),
-        old(ins)@[x as int].cs@.len() == b.blocks@.len(), pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@),
-    ensures x < final(ins)@.len(), xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(),
+        old(ins)@[x as int].cs@.len() == b.blocks@.len(), pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@), ins_shape(*m, old(ins)@),
+    ensures x < final(ins)@.len(), xis_wf(final(ins)@), ins_shape(*m, final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(),
         ins_keep(old(ins)@, final(ins)@), *old(ch) ==> *final(ch),
         !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && forall|dt: DTabs, bb: int| #[trigger] dt_of(dt, final(ins)@, wr@, wu@) && 0 <= bb < b.blocks@.len() ==>
             d_term(*m, *pol, *tp, *b, dt, xis_view(final(ins)@)[x as int].f, ob@, i as nat, final(ins)@[x as int].cs@[bb] as nat, #[trigger] b.blocks@[bb].terminator.kind),
@@ -186,7 +214,7 @@ pub fn x_terms(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
     while bb < b.blocks.len()
         invariant bb <= b.blocks@.len(), x < ins@.len(), xis_wf(ins@), byfn_ok(ins@, byfn@), byfn@.len() == m.insts@.len(),
             tabs_all(*m, *pol, *tp, tabs@), ins@[x as int].j == i, i < tabs@.len(), ins@[x as int].cs@.len() == b.blocks@.len(),
-            pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@), ins_keep(i0, ins@),
+            pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@), ins_keep(i0, ins@), ins_shape(*m, ins@),
             !c ==> xis_same(i0, ins@) && forall|dt: DTabs, bb2: int| #[trigger] dt_of(dt, ins@, wr@, wu@) && 0 <= bb2 < bb ==>
                 d_term(*m, *pol, *tp, *b, dt, xis_view(ins@)[x as int].f, ob@, i as nat, ins@[x as int].cs@[bb2] as nat, #[trigger] b.blocks@[bb2].terminator.kind),
         decreases b.blocks.len() - bb,
@@ -249,7 +277,7 @@ pub open spec fn inst_req(m: MirCrate, pol: crate::policy::Policy, tp: TPol, tab
     &&& tabs_all(m, pol, tp, tabs) && byfn.len() == m.insts@.len() && i < tabs.len()
     &&& x < ins.len() && xis_wf(ins) && byfn_ok(ins, byfn) && ins[x as int].j == i
     &&& inst_body(m, i as nat) == Some(b) && ins[x as int].cs@.len() == b.blocks@.len() && ins[x as int].ctx@.len() == b.arg_count
-    &&& ins[x as int].f@.len() == b.locals@.len()
+    &&& ins[x as int].f@.len() == b.locals@.len() && ins_shape(m, ins)
 }
 
 /// One pass over instance `x`: its statements, links, entry facts and terminators. When nothing changed, `inst_ok`.
