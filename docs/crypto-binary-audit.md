@@ -400,6 +400,7 @@
   - **Gone**: `sha256::sha256_work` (inlined into `sha256`; `pub(crate)`, no `U` line).
   - **`U` and `I` lines**: quic now calls `aes128_encrypt_block_work` (hp.rs), quictls `hkdf_extract_work` (keys.rs) and tls `hkdf_expand_work` (hkdf_label.rs); each removed `U` line's call is gone from that dependent's source (they call the twin). `I crypto::aes::encrypt_rk` is new (the GCM units call it across the two units); `I` lines for `gcm_tag_exec`, `gctr_write`, `tag_ne` and `sha256_cat` went (same unit now); the two imported `anon` constants changed their module hash.
   **Clean**: no conditional jump, cmov selector, setcc or memory index on a secret outside `tag_ne`'s verdict, and the base's branch on the scalar bit is gone. The read is the comparison against the base, the conditional listings of every changed function and whole reads of the three new ones; tier B as in the KX-COST and SIGN-COST records. Timing: not re-run (sanity measurement only, step 4a).
+  Re-confirmed after merging phase-sc 38e02b07 (at 44e24fd0, whose crypto sources are those read): the per-function counts, the 7 functions whose conditional listing changed and the `U`/`I` diff are as above, against the base build (220 fns, digests equal to the tracked file); 222 fns.
 
 ## Timing tests (Phase 7a)
 
