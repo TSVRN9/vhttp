@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index fc2e0500..e40368bb 100644
+index ec00c374..893c921e 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -68,7 +68,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
+@@ -82,7 +82,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
  
  /// The number of maximal runs they form.
  pub open spec fn ooo_runs(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -16,33 +16,33 @@ index fc2e0500..e40368bb 100644
 +    if ins.len() == 0 { 0 } else { frame_count(ins.drop_last(), c) + if ins.last().0 > c { 1nat } else { 0nat } }
  }
  
- /// The errors `on_crypto` may return: CRYPTO_BUFFER_EXCEEDED when a non-empty frame would take
-@@ -196,6 +202,7 @@ pub struct CryptoStream {
-     /// The teardown slot: retired stores (`retire`), freed a bounded piece per call (`free_some`). Its keys are
-     /// all below `base`, so a store retired onto a full slot joins it in O(log n).
-     td: Tree<CapVec<u8>>,
-+    frames: u64,
-     /// Every insertion since the last `retire`, which records the bytes below its base (read,
-     /// but not data received anew) as zeros.
+ /// The positions held once `d` at `off` is in (CMEM-R2b): those received at or past the read offset, the unread
+@@ -308,6 +314,7 @@ pub struct CryptoStream {
      ins: Ghost<Seq<(nat, Seq<u8>)>>,
-@@ -347,6 +354,7 @@ impl CryptoStream {
-             hi: 0,
-             st: Frags::new(),
+     /// Every insertion `on_crypto` made, kept across `retire`: what was really received.
+     hist: Ghost<Seq<(nat, Seq<u8>)>>,
++    frames: u64,
+ }
+ 
+ impl CryptoStream {
+@@ -481,6 +488,7 @@ impl CryptoStream {
              td: None,
-+            frames: 0,
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
++            frames: 0,
          };
-@@ -602,7 +610,7 @@ impl CryptoStream {
-         } else {
-             0
-         };
--        if h - (self.contig - self.base) > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
-+        if h - (self.contig - self.base) > MAX_CRYPTO_BUFFER || self.frames >= MAX_CRYPTO_RANGES as u64 {
+         proof {
+             let m = rfc_received(r.ins@);
+@@ -755,7 +763,7 @@ impl CryptoStream {
+         proof {
+             lemma_held_after(a, offset, data@);
+         }
+-        if h > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
++        if h > MAX_CRYPTO_BUFFER || self.frames >= MAX_CRYPTO_RANGES as u64 {
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
              //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-@@ -612,6 +620,9 @@ impl CryptoStream {
+@@ -765,6 +773,9 @@ impl CryptoStream {
          proof {
              work = work + ci;
          }
