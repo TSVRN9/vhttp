@@ -1,5 +1,6 @@
 checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
+checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 checked crypto::aes::encrypt_rk secret=rk,block ret=s
 checked crypto::aes::expand_key secret=key ret=s
 checked crypto::aes::gmul_ct secret=a,b ret=s
@@ -49,6 +50,7 @@ checked crypto::gcm::store_be128 secret=x ret=s
 checked crypto::gcm::tag_ne secret=t,ct ret=p
 checked crypto::hkdf::copy_t secret=buf,t ret=p
 checked crypto::hkdf::hkdf_expand secret=prk,info ret=s
+checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
 checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
 checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
 checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s

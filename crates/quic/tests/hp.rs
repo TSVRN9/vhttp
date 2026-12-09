@@ -19,12 +19,12 @@ fn a3_input() -> Vec<u8> {
 
 #[test]
 fn a2_mask() {
-    assert_eq!(hp_mask(&CLIENT.hp, &hex(A2_SAMPLE)).to_vec(), hex("437b9aec36"));
+    assert_eq!(hp_mask(&CLIENT.hp, &hex(A2_SAMPLE)).0.to_vec(), hex("437b9aec36"));
 }
 
 #[test]
 fn a3_mask() {
-    assert_eq!(hp_mask(&SERVER.hp, &hex("2cd0991cd25b0aac406a5816b6394100")).to_vec(), hex("2ec0d8356a"));
+    assert_eq!(hp_mask(&SERVER.hp, &hex("2cd0991cd25b0aac406a5816b6394100")).0.to_vec(), hex("2ec0d8356a"));
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn a2_apply() {
     assert_eq!(b[..22], hex("c000000001088394c8f03e5157080000449e7b9aec34")[..]);
     assert_eq!(b[22..], input[22..]);
     assert_eq!(b[..], A2[..38]);
-    assert_eq!(remove_hp(&b, 18, &CLIENT.hp), input);
+    assert_eq!(remove_hp(&b, 18, &CLIENT.hp).0, input);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn a3_apply() {
     apply_hp(&mut b, 0, 18, &SERVER.hp);
     assert_eq!(b[..20], hex("cf000000010008f067a5502a4262b5004075c0d9")[..]);
     assert_eq!(b[..], A3[..38]);
-    assert_eq!(remove_hp(&b, 18, &SERVER.hp), input);
+    assert_eq!(remove_hp(&b, 18, &SERVER.hp).0, input);
 }
 
 #[test]
@@ -72,13 +72,13 @@ fn short_header_bits() {
     assert_eq!(b[1..9], input[1..9]);
     assert_eq!(b[9..11], [0xdb, 0x3b]);
     assert_eq!(b[11..], input[11..]);
-    assert_eq!(remove_hp(&b, 9, &CLIENT.hp), input);
+    assert_eq!(remove_hp(&b, 9, &CLIENT.hp).0, input);
 }
 
 // SERVER.hp over the A.2 sample gives mask[0] = 0x16, whose 0x10 bit tells 0x0f from 0x1f.
 #[test]
 fn mask_bit_0x10() {
-    assert_eq!(hp_mask(&SERVER.hp, &hex(A2_SAMPLE)).to_vec(), hex("165287d918"));
+    assert_eq!(hp_mask(&SERVER.hp, &hex(A2_SAMPLE)).0.to_vec(), hex("165287d918"));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn long_header_low_4_bits() {
     assert_eq!(b[1..18], input[1..18]);
     assert_eq!(b[18..22], hex("5287d91a")[..]);
     assert_eq!(b[22..], input[22..]);
-    assert_eq!(remove_hp(&b, 18, &SERVER.hp), input);
+    assert_eq!(remove_hp(&b, 18, &SERVER.hp).0, input);
 }
 
 #[test]
@@ -106,5 +106,5 @@ fn short_header_low_5_bits() {
     assert_eq!(b[1..9], input[1..9]);
     assert_eq!(b[9..11], [0xf2, 0x26]);
     assert_eq!(b[11..], input[11..]);
-    assert_eq!(remove_hp(&b, 9, &SERVER.hp), input);
+    assert_eq!(remove_hp(&b, 9, &SERVER.hp).0, input);
 }

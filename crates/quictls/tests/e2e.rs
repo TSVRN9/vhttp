@@ -426,7 +426,7 @@ impl Client {
                 Some(k) => k.rx,
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
-            let u = remove_hp(pkt, o, &k.hp);
+            let u = remove_hp(pkt, o, &k.hp).0;
             let n = (u[0] & 3) as usize + 1;
             let mut t = 0u64;
             for b in &u[o..o + n] {

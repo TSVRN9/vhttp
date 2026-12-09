@@ -179,12 +179,13 @@ fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<KeyPair>; 3])
 fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
-        old(b).n() >= 4 * x_conn(0),
+        // four conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= 4 * x_conn(0),
+        old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     let k1 = one_rtt_only(keys);
     open_gen(conn, d, &k1, Tracked(b))
@@ -194,12 +195,13 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
 fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
-        old(b).n() >= 4 * x_conn(0),
+        // four conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 4 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-        old(b).n() - final(b).n() <= 4 * x_conn(0),
+        old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
     let largest = [
@@ -209,7 +211,7 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked
     ];
     let complete = conn.handshake_complete(Tracked(b));
     let gk = gate_keys(keys, complete);
-    let rx = open_datagram(d, &gk, &largest);
+    let rx = open_datagram_b(d, &gk, &largest, Tracked(b));
     proof {
         assert(largest@ =~= largest3(conn.view()));
     }
