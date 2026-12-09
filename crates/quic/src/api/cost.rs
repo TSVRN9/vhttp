@@ -55,7 +55,9 @@ pub closed spec fn x_bstep() -> nat {
 /// parts `lemma_conn_mem_parts` names (CRYPTO send queues, the send buffers, the receive rings at their windows,
 /// recovery) are 16 MiB. Lowered by CONF-WIN (2026-12-07) from 0x123_4000 (18.2 MiB) to 7 MiB: `local_tp_ok`
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
-/// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`.
+/// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
+/// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
+/// (`conn::mem::conn_mem_sum`, 5,678,760 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`.
 pub closed spec fn conn_mem_cap() -> nat {
     0x70_0000
 }

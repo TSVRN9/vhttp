@@ -109,9 +109,9 @@ impl Connection {
             crx_1,
             ctx_i,
             ctx_h,
-            streams: _,
-            dead: _,
-            events: _,
+            streams,
+            dead,
+            events,
             local_cids,
             peer_cids,
             cid_updates,
@@ -139,7 +139,15 @@ impl Connection {
             + sent_bytes(sent_i) + sent_bytes(sent_h) + sent_bytes(sent_1)
             + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
             + ctx_i.heap_bytes() + ctx_h.heap_bytes()
-            + (EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat)
+            + match streams {
+                Some(s) => s.heap_bytes(),
+                None => 0,
+            }
+            + match dead {
+                Some(d) => d.heap_bytes(),
+                None => 0,
+            }
+            + (EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat) + ev_bytes(events@)
             + local_cids_bytes(local_cids)
             + peer_cids_bytes(peer_cids)
             + (CID_UPDATES_CAP as nat) * (crate::api::cost::CID_UPDATE_BYTES as nat)
@@ -170,11 +178,13 @@ pub open spec fn ctx_mem() -> nat {
 }
 
 /// The connection's bytes at most: itself, the small tables, three CRYPTO stores, two CRYPTO send contexts, the
-/// event and CID update queues' reservations and the recovery.
+/// streams (live or dead, never both: `wf_streams`), the event queue's reservation and payloads, the CID update
+/// queue's reservation and the recovery.
 pub open spec fn conn_mem_sum() -> nat {
     CONN_BYTES as nat + small_mem() + 3 * (crate::crypto_stream::CRX_STORE_BYTES as nat) + 2 * ctx_mem() + (
     EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat) + (CID_UPDATES_CAP as nat) * (
-    crate::api::cost::CID_UPDATE_BYTES as nat) + crate::recovery::spaces::rec_spaces_mem()
+    crate::api::cost::CID_UPDATE_BYTES as nat) + crate::recovery::spaces::rec_spaces_mem() + (STREAMS_MEM_CAP as nat)
+        + (EV_DATA_CAP as nat)
 }
 
 impl Connection {
@@ -260,6 +270,28 @@ impl Connection {
         lemma_ctx_mem(self.ctx_h);
     }
 
+    /// The live streams or the dead ones, never both, within `STREAMS_MEM_CAP`.
+    proof fn lemma_mem_streams(&self)
+        requires
+            self.wf(),
+        ensures
+            (match self.streams {
+                Some(s) => s.heap_bytes(),
+                None => 0,
+            }) + (match self.dead {
+                Some(d) => d.heap_bytes(),
+                None => 0,
+            }) <= STREAMS_MEM_CAP as nat,
+    {
+        reveal(parts::wf_streams);
+        if let Some(s) = self.streams {
+            s.lemma_heap_bytes();
+        }
+        if let Some(d) = self.dead {
+            d.lemma_heap_bytes();
+        }
+    }
+
     /// T7: the memory bound (`ConnApi::lemma_wf`): every term within its component's cap.
     pub proof fn lemma_mem(&self)
         requires
@@ -270,6 +302,8 @@ impl Connection {
     {
         self.lemma_mem_small();
         self.lemma_mem_crypto();
+        self.lemma_mem_streams();
+        self.lemma_ev_bytes();
         reveal(parts::wf_pn);
         self.rs->0.lemma_heap();
         lemma_conn_mem_sum();
@@ -314,7 +348,7 @@ pub proof fn lemma_conn_mem_sum()
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2161056) by (compute_only);
+    assert(conn_mem_sum() == 2161056 + 2469128 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 
