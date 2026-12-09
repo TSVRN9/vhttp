@@ -9,7 +9,9 @@ use super::feed::kind;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
-use crate::keys::packet_keys;
+use crate::keys::packet_keys_b;
+#[cfg(verus_keep_ghost)]
+use crate::keys::x_packet_keys;
 use crate::server::Rand;
 #[cfg(verus_keep_ghost)]
 use crate::server::{level_kind, level_rank};
@@ -251,7 +253,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 PacketKind::Initial,
             ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
-            old(b).n() >= k_h3s(),
+            old(b).n() >= k_h3s() + 2 * x_packet_keys(),
         ensures
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
@@ -267,15 +269,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !(l is Handshake) ==> final(self).view().level == old(self).view().level,
             l is Handshake ==> final(self).view().level is Handshake,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
-            old(b).n() - final(b).n() <= k_h3s(),
+            old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys(),
     {
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
-        // Key derivation runs off the budget (row sc-aead-cost).
-        let kp = KeyPair { rx: packet_keys(client), tx: packet_keys(server) };
+        let rx = packet_keys_b(client, Tracked(b));
+        let tx = packet_keys_b(server, Tracked(b));
+        let kp = KeyPair { rx, tx };
         match l {
             Level::Initial => self.keys[0] = Some(kp),
             Level::Handshake => {

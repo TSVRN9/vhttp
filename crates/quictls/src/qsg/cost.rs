@@ -18,6 +18,10 @@ use quic::conn::B_PUMP;
 use quic::datagram::MAX_DATAGRAM;
 use quic::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
+use quic::protect_b::{c_protect_byte, x_protect_datagram};
+#[cfg(verus_keep_ghost)]
+use quic::datagram::{out_datagram_len, SpecOutDatagram};
+#[cfg(verus_keep_ghost)]
 use h3::api::{cost_log2, lemma_h3_cost_values};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_height::lemma_cost_log2_mono;
@@ -69,12 +73,30 @@ pub proof fn lemma_pump_le(load: nat, ns: nat)
     ;
 }
 
+/// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`) at its largest.
+pub open spec fn x_protect_copy() -> nat {
+    (MAX_DATAGRAM as nat + 1) + c_protect_byte() * MAX_DATAGRAM as nat + 1
+}
+
+/// A datagram's protection costs at most a full datagram's.
+pub proof fn lemma_protect_le(d: SpecOutDatagram)
+    requires
+        out_datagram_len(d) <= MAX_DATAGRAM,
+    ensures
+        x_protect_datagram(d) <= c_protect_byte() * MAX_DATAGRAM as nat + 1,
+{
+    assert(c_protect_byte() * out_datagram_len(d) <= c_protect_byte() * MAX_DATAGRAM as nat) by (nonlinear_arith)
+        requires
+            out_datagram_len(d) <= MAX_DATAGRAM,
+    ;
+}
+
 /// `transmit`: `H3ServerApi::transmit`, the sync, and the datagram's copy into its `CapVec` (`new` and `push_slice_b`).
 pub proof fn lemma_ledger_transmit(ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_bytes(MAX_DATAGRAM as nat, ns) + 4 * k_h3s() + 2 * (MAX_DATAGRAM as nat + 1) <= x_qs_bytes(
+        x_h3s_bytes(MAX_DATAGRAM as nat, ns) + 4 * k_h3s() + x_protect_copy() <= x_qs_bytes(
             MAX_DATAGRAM as nat,
             n,
         ),

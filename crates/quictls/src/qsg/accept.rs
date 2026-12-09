@@ -180,11 +180,11 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (d + 1) == 0x200 * d + 0x200);
     assert(tls::api::c_tls_byte() * (MAX_SERVER_TP_LEN as nat + 1) == 0x200 * 175);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s());
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b70d000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd0d000);
-    assert(x_feed(Level::Initial, d) == 0x1089c7f208 + 0x100200 * d);
-    assert(x_feed(Level::Handshake, d) == 0x1a27f208 + 0x100200 * d);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
+    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
+    assert(x_feed(Level::Initial, d) == 0x1095c8be08 + 0x100200 * d);
+    assert(x_feed(Level::Handshake, d) == 0x2628be08 + 0x100200 * d);
     assert((d + 1) * k_h3s() == 0x819000 * d + 0x819000);
     assert(x_settle(d) == 0x203aaf000 + 0x919000 * d);
 }

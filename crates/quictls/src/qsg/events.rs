@@ -28,12 +28,17 @@ use tls::api::{lemma_tls_send_bytes_add, tls_send_bytes};
 use quic::codes::PROTOCOL_VIOLATION;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_send_level, spec_secrets_level};
+#[cfg(verus_keep_ghost)]
+use crate::keys::x_packet_keys;
+#[cfg(verus_keep_ghost)]
+use quic::tp_parse_b::x_tp_parse;
 
 verus! {
 
-/// One event's charge, less its bytes: at most `on_complete`'s.
+/// One event's charge, less its bytes: at most `on_complete`'s, plus the parameters' parse (`PeerParams` at most
+/// 0xffff bytes, G11) and two packet-key derivations (`Secrets`).
 pub open spec fn u_ev() -> nat {
-    k_bytes(2) + 2 * k_h3s()
+    k_bytes(2) + 2 * k_h3s() + x_tp_parse(0xffff) + 2 * x_packet_keys()
 }
 
 /// The bytes a `Send` event carries.

@@ -41,6 +41,7 @@ use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::protect::*;
+use quic::protect_b::protect_datagram_b;
 use quic::route::CidUpdate;
 use quic::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
@@ -76,29 +77,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         self.sync_keys(Tracked(b));
     }
 
-    /// `d` protected under `keys` (`rfc_protect_datagram`), copied into a `CapVec`. The protection's own work and the
-    /// `Vec` it writes are not on the budget (row sc-aead-cost).
+    /// `d` protected under `keys` (`rfc_protect_datagram`, `protect_datagram_b`) into a `CapVec` reserved for a whole
+    /// datagram.
     fn protect_copy(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<u8>)
         requires
             out_datagram_len(d@) <= MAX_DATAGRAM,
             forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
-            old(b).n() >= 2 * (MAX_DATAGRAM as nat + 1),
+            old(b).n() >= x_protect_copy(),
         ensures
             out.wf(),
             out@ == rfc_protect_datagram(d@, keys.deep_view()),
             out@.len() <= out_datagram_len(d@),
-            old(b).n() - final(b).n() <= 2 * (MAX_DATAGRAM as nat + 1),
+            old(b).n() - final(b).n() <= x_protect_copy(),
     {
-        let mut wire: Vec<u8> = Vec::new();
-        protect_datagram(d, keys, &mut wire);
-        assert(wire@ =~= rfc_protect_datagram(d@, keys.deep_view()));
-        let len = wire.len();
-        tick(Tracked(b), (len + 1) as u64);
-        let mut out: CapVec<u8> = CapVec::new(len);
-        if len > 0 {
-            out.push_slice_b(wire.as_slice(), Tracked(b));
+        // The buffer's slot writes (ruling R8).
+        tick(Tracked(b), (MAX_DATAGRAM + 1) as u64);
+        let mut out: CapVec<u8> = CapVec::new(MAX_DATAGRAM);
+        proof {
+            lemma_protect_le(d@);
         }
-        assert(out@ =~= wire@);
+        protect_datagram_b(d, keys, &mut out, Tracked(b));
+        assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));
         out
     }
 
