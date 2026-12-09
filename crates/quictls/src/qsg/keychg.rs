@@ -1,0 +1,220 @@
+//! RFC 9001 §4.1.3 at a key change (legacy `key_changes`, `unconsumed`, `key_events`): none of TLS's events are
+//! applied if they give keys above a level with data TLS has not consumed.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::apply::*;
+use super::cost::*;
+use super::inv::*;
+use super::*;
+use crate::api_spec::qs_ensures::*;
+use crate::server::TlsCall;
+use byteq::budget::Budget;
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+use quic::codes::PROTOCOL_VIOLATION;
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use tls::api::tls_events;
+use tls::flight::{SpecTlsEvent, TlsEvent};
+#[cfg(verus_keep_ghost)]
+use tls::server::{spec_reader, spec_secrets_level};
+#[cfg(verus_keep_ghost)]
+use crate::server::level_rank;
+
+verus! {
+
+/// Whether `ev` holds `Secrets { Handshake }`, and whether it holds `Complete`.
+pub fn key_events(ev: &CapVec<TlsEvent>) -> (r: (bool, bool))
+    requires
+        ev.wf(),
+    ensures
+        r == v_spec_key_events(tls_events(ev@)),
+{
+    let mut hs = false;
+    let mut done = false;
+    let mut i: usize = 0;
+    while i < ev.len()
+        invariant
+            ev.wf(),
+            i <= ev@.len(),
+            hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(tls_events(ev@)[j], Level::Handshake),
+            done == exists|j: int| #![trigger tls_events(ev@)[j]] 0 <= j < i && tls_events(ev@)[j] is Complete,
+        decreases ev@.len() - i,
+    {
+        let ghost dv = tls_events(ev@);
+        assert(dv[i as int] == ev@[i as int].deep_view());
+        match ev.index(i) {
+            TlsEvent::Secrets { level: Level::Handshake, .. } => hs = true,
+            TlsEvent::Complete => done = true,
+            _ => {},
+        }
+        i += 1;
+        proof {
+            let k = i - 1;
+            if spec_secrets_level(dv[k], Level::Handshake) {
+                assert(0 <= k < i && spec_secrets_level(dv[k], Level::Handshake));
+            }
+            if dv[k] is Complete {
+                assert(0 <= k < i && dv[k] is Complete);
+            }
+        }
+    }
+    proof {
+        assert(i == tls_events(ev@).len());
+    }
+    (hs, done)
+}
+
+/// A key change with nothing unread keeps the log's §4.1.3 clause.
+pub proof fn lemma_log_key_change(log: Seq<TlsCall>, lower: Level)
+    requires
+        qsg_log_ok(log),
+    ensures
+        qsg_log_ok(log.push(TlsCall::KeyChange { lower, unread: 0 })),
+{
+    reveal(qsg_log_ok);
+    let l2 = log.push(TlsCall::KeyChange { lower, unread: 0 });
+    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current }
+        ==> level_rank(level) >= level_rank(current)) by {
+        if i < log.len() {
+            assert(l2[i] == log[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::KeyChange { unread, .. }
+        ==> unread == 0) by {
+        if i < log.len() {
+            assert(l2[i] == log[i]);
+        }
+    }
+}
+
+/// Initial's data all consumed, on an open connection: its end is at the read offset, which is what TLS was handed.
+pub proof fn lemma_consumed_initial(v: SpecQuicServer)
+    requires
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        !v_tls_unconsumed(v, Level::Initial, PacketKind::Initial),
+    ensures
+        v.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v.h3s.conn.v_crypto_base_spec(PacketKind::Initial),
+        v.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v.fed_i,
+{
+    reveal(qsg_fed_ok);
+    let c = v.h3s.conn;
+    let e = c.v_crypto_end_spec(PacketKind::Initial);
+    if e > 0 {
+        assert(c.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
+        if e - 1 >= v.fed_i {
+            assert(v_past_received(c, PacketKind::Initial, v.v_fed_spec(Level::Initial)));
+        }
+    }
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+    /// RFC 9001 §4.1.3's unconsumed data at `l` (space `k`): TLS's reader, or bytes past what TLS was handed.
+    fn unconsumed(&self, l: Level, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.s.wf(),
+            self.tls.wf(),
+            !(l is OneRtt),
+            k == crate::server::level_kind(l),
+            old(b).n() >= k_h3s(),
+        ensures
+            r == v_tls_unconsumed(self.view(), l, k),
+            old(b).n() - final(b).n() <= k_h3s(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let e = self.s.crypto_end(k, Tracked(b));
+        let f = match l {
+            Level::Initial => self.fed_i,
+            _ => self.fed_h,
+        };
+        proof {
+            let c = self.view().h3s.conn;
+            if e > f {
+                assert(c.v_crypto_received(k, (e - 1) as nat));
+            }
+            if v_past_received(c, k, self.view().v_fed_spec(l)) {
+                let p = choose|p: nat| p >= self.view().v_fed_spec(l) && #[trigger] c.v_crypto_received(k, p);
+                assert(p < e);
+            }
+        }
+        self.tls.pending(l) || e > f
+    }
+
+    /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
+    #[verifier::spinoff_prover]
+    pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:
+        bool)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            ev.wf(),
+            qsg_core_ok(old(self).view()),
+            old(b).n() >= 2 * k_h3s() + k_bytes(0),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer {
+                h3s: final(self).view().h3s,
+                log: final(self).view().log,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            ok ==> final(self).s == old(self).s,
+            ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
+                old(self).view(),
+                Level::Initial,
+                PacketKind::Initial,
+            ),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
+            // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).
+            !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
+                &&& v_key_changes_refusal(old(self).view(), tls_events(ev@))
+                &&& final(self).view().h3s.conn.v_phase_spec() is Closing
+                &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
+            },
+            old(self).view().h3s.conn.v_phase_spec() is Open && v_key_changes_refusal(old(self).view(), tls_events(ev@))
+                ==> !ok,
+            old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
+    {
+        let ghost v0 = self.view();
+        let (to_hs, done) = key_events(ev);
+        if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
+            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            return false;
+        }
+        if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
+            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            return false;
+        }
+        proof {
+            lemma_kept_refl(v0.h3s.conn);
+        }
+        if to_hs || done {
+            proof {
+                lemma_log_key_change(self.log@, Level::Initial);
+            }
+            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
+        }
+        if done {
+            proof {
+                lemma_log_key_change(self.log@, Level::Handshake);
+            }
+            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
+        }
+        true
+    }
+}
+
+} // verus!

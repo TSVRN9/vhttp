@@ -30,6 +30,7 @@ pub mod apply;
 pub mod cost;
 pub mod feed;
 pub mod inv;
+pub mod keychg;
 pub mod keys;
 pub mod ops;
 pub mod settle;

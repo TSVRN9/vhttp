@@ -513,4 +513,20 @@ pub proof fn lemma_level_up(v0: SpecQuicServer, v1: SpecQuicServer)
     reveal(qsg_init_ok);
 }
 
+/// The identity step keeps the CRYPTO state and the fed bound.
+pub proof fn lemma_kept_refl(c: SpecConn)
+    ensures
+        c.v_crypto_kept(c),
+        v_fed_kept(c, c),
+{
+    lemma_unfold_v_crypto_kept(c, c);
+    lemma_unfold_v_crypto_kept_g(c, c, 0);
+    lemma_unfold_v_crypto_kept_bg(c, c, None, 0);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crypto_end_spec(c, PacketKind::Initial);
+    assert forall|p: nat| #[trigger] c.crypto.crx_i.received(p) implies c.crypto.crx_i.received(p) by {}
+}
+
 } // verus!
