@@ -28,10 +28,11 @@
 //! - `M`: the pointer may sit at an offset that is no element boundary of its object's type, so a byte copy through it
 //!   does not keep paths (an `Offset`); a block's base, a borrow, an allocator result and a pointer made from an integer
 //!   (which may access no memory: `taint_org` fails exposed provenance) carry none;
-//! - links (`A`, `C`, `X`), whose source names a location `(local, path)` of the same fn: `A`, the pointer at `p` points
-//!   at that location; `C`, the subtree at `p` is a copy of that location's (its pointers point where those do); `X`,
-//!   the subtree may hold a pointer to anywhere below that location (an opaque callee's result). A write through the
-//!   linked pointer lands at the location (`dback`).
+//! - links (`A`, `C`, `X`, `Y`), whose source names a location `(local, path)` of the same fn: `A`, the pointer at `p`
+//!   points at that location; `C`, the subtree at `p` is a copy of that location's (its pointers point where those do);
+//!   `X`, the subtree may hold a pointer to anywhere below that location (an opaque callee's result); `Y`, as `X`, but
+//!   the pointer may also lie in memory the subtree reaches (a link a node cut to stay small covers its own and deeper
+//!   links: `dcover`). A write through the linked pointer lands at the location (`dback`).
 //!
 //! A secrecy fact's source is `Src`, the secret; a link's names its location. A read carries no links (CTP9-R10): a
 //! copy links to its source, a borrow to its place, and `dback` follows the chain, so the closure is implied, not stored.
@@ -98,7 +99,7 @@ pub enum DStep { Deref, Field(Ty, FieldIdx), Var(VariantIdx) }
 
 /// A fact's kind (module doc).
 #[derive(PartialEq, Eq)]
-pub enum DK { O, N, Z, I, K, M, A, C, X }
+pub enum DK { O, N, Z, I, K, M, A, C, X, Y }
 
 /// A kind of secrecy (not a link).
 pub open spec fn dsk(k: DK) -> bool { k is O || k is N || k is Z || k is I || k is K || k is M }
@@ -225,9 +226,9 @@ pub open spec fn dsrc() -> DL { DL { src: true, l: 0, p: seq![], k: DK::O } }
 
 pub open spec fn dlab(l: nat, p: Seq<DStep>, k: DK) -> DL { DL { src: false, l, p: dcut(p), k } }
 
-/// A fact at path `p`, cut at `dlim` steps. A link whose path is cut becomes an `X` link: the pointer it named lies
+/// A fact at path `p`, cut at `dlim` steps. A link whose path is cut becomes a `Y` link: the pointer it named lies
 /// somewhere below the cut path.
-pub open spec fn df(p: Seq<DStep>, k: DK, l: DL) -> DF { DF { p: dcut(p), k: if p.len() > dlim() && !dsk(k) { DK::X } else { k }, l } }
+pub open spec fn df(p: Seq<DStep>, k: DK, l: DL) -> DF { DF { p: dcut(p), k: if p.len() > dlim() && !dsk(k) { DK::Y } else { k }, l } }
 
 /// A source read at a deeper path: an entry source names the deeper subtree.
 pub open spec fn lext(l: DL, r: Seq<DStep>) -> DL { if l.src { l } else { dlab(l.l, l.p + r, l.k) } }
@@ -263,9 +264,15 @@ pub open spec fn dnode(f: Seq<ISet<DF>>, l: nat) -> ISet<DF> {
 }
 
 /// A secrecy fact at path `p` is held at `p` or at a prefix of it (a fact covers its subtree: a node may cut its paths
-/// shorter to stay small); a link is held as it is.
+/// shorter to stay small); a link as it is, or by a `Y` link that covers it (`dcover`).
 pub open spec fn dheld(n: ISet<DF>, g: DF) -> bool {
-    if dsk(g.k) { exists|j: int| 0 <= j <= g.p.len() && #[trigger] n.contains(DF { p: g.p.take(j), k: g.k, l: g.l }) } else { n.contains(g) }
+    if dsk(g.k) { exists|j: int| 0 <= j <= g.p.len() && #[trigger] n.contains(DF { p: g.p.take(j), k: g.k, l: g.l }) }
+    else { n.contains(g) || exists|e: DF| #[trigger] n.contains(e) && dcover(e, g) }
+}
+
+/// Link `e` covers link `g`: a `Y` link at a prefix of its path, to the same local at a prefix of its location.
+pub open spec fn dcover(e: DF, g: DF) -> bool {
+    e.k == DK::Y && !e.l.src && !g.l.src && e.l.l == g.l.l && dpre(e.p, g.p) && dpre(e.l.p, g.l.p)
 }
 
 /// Node `l` holds fact `g` (vacuous for a node the instance has no row for: no place names it).
@@ -378,7 +385,7 @@ pub open spec fn dcast(m: MirCrate, b: Body, ck: CastKind, o: Operand, ty: Ty, x
             ((g.k == DK::O || g.k == DK::N) && (h.k == DK::O || h.k == DK::N || (h.k == DK::I && !cptr(ck))))
             || (g.k == DK::Z && (if ckeep(ck) { h.k == DK::Z || (h.k == DK::I && !cptr(ck)) } else { dbits(h.k) }))
             || (g.k == DK::I && (h.k == DK::I || (ck is PointerWithExposedProvenance && (h.k == DK::O || h.k == DK::N))))
-            || (g.k == h.k && (h.k == DK::M || h.k == DK::A || h.k == DK::C || h.k == DK::X || h.k == DK::K))
+            || (g.k == h.k && (h.k == DK::M || h.k == DK::A || h.k == DK::C || h.k == DK::X || h.k == DK::Y || h.k == DK::K))
             || (g.k == DK::K && pn && dsk(h.k))))))
     .union(dcopy(m, b, o, seq![]))
 }
@@ -494,17 +501,27 @@ pub open spec fn dwrite_thru(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i
     dwr(m, tp, f, i, q.local as nat, dcut(r), false, dloc_r(m, f, i, q.local as nat, r, q.projection@, dtrunc(m, b, q)), v)
 }
 
-/// The links of local `z` carry back what lies below them: through an `A` link, what is below the pointer's `Deref` to
-/// the pointed location; through a `C` link, what is below a `Deref` of the copy to the same path of the original;
-/// through an `X` link, every such fact to the location's whole subtree. A secrecy fact at the link's path or above it
-/// covers the memory below it too (a fact covers its subtree; a node may cut paths), and goes to the whole location.
+/// Two paths are on one line (one is a prefix of the other).
+pub open spec fn dcmp(a: Seq<DStep>, b: Seq<DStep>) -> bool { dpre(a, b) || dpre(b, a) }
+
+/// The links of local `z` carry back what lies below them (`a` the link, `g` a fact of the same node):
+/// - a secrecy fact below an `A` link's `Deref`, or below a `C` link's path, lands at the same path below the location;
+///   any other secrecy fact on the link's line (at its path, above it, or below an `X` or `Y` link's), on the whole
+///   location (a fact covers its subtree, memory included; a node may cut paths);
+/// - a link below an `A` link's `Deref`, or below a `Deref` under a `C` link's path, lands at the same path below the
+///   location; a link below a `Deref` under an `X` or `Y` link's path, and any link on the line of a `Y` link (either
+///   being one), lands on the whole location as a `Y` link.
 pub open spec fn dback(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat) -> bool {
-    forall|a: DF, g: DF| #[trigger] dnode(f, z).contains(a) && #[trigger] dnode(f, z).contains(g) && !a.l.src
+    forall|a: DF, g: DF| #[trigger] dnode(f, z).contains(a) && #[trigger] dnode(f, z).contains(g) && !dsk(a.k) && !a.l.src
         && !pub_node(m, tp, i, a.l.l) ==> {
-        &&& a.k == DK::A && dpre(a.p.push(DStep::Deref), g.p) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(a.p.len() + 1int), g.k, g.l))
-        &&& a.k == DK::C && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(a.p.len() as int), g.k, g.l))
-        &&& a.k == DK::X && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
-        &&& (a.k == DK::A || a.k == DK::C || a.k == DK::X) && dsk(g.k) && dpre(g.p, a.p) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
+        let xa = a.k == DK::X || a.k == DK::Y;
+        let base = if a.k == DK::A { a.p.push(DStep::Deref) } else { a.p };
+        &&& dsk(g.k) && !xa && dpre(base, g.p) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        &&& dsk(g.k) && (xa || !dpre(base, g.p)) && dcmp(g.p, a.p) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
+        &&& !dsk(g.k) && !xa && dpre(base, g.p) && (a.k == DK::A || has_deref(g.p.skip(base.len() as int)))
+            ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        &&& !dsk(g.k) && (xa && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) || (g.k == DK::Y || a.k == DK::Y) && dcmp(g.p, a.p))
+            ==> dhas(f, a.l.l, df(a.l.p, DK::Y, g.l))
     }
 }
 

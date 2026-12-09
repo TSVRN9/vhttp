@@ -237,7 +237,7 @@ verus! {
 pub fn x_dk_copy(k: &DK) -> (r: DK)
     ensures r == *k,
 {
-    match k { DK::O => DK::O, DK::N => DK::N, DK::Z => DK::Z, DK::I => DK::I, DK::K => DK::K, DK::M => DK::M, DK::A => DK::A, DK::C => DK::C, DK::X => DK::X }
+    match k { DK::O => DK::O, DK::N => DK::N, DK::Z => DK::Z, DK::I => DK::I, DK::K => DK::K, DK::M => DK::M, DK::A => DK::A, DK::C => DK::C, DK::X => DK::X, DK::Y => DK::Y }
 }
 
 pub fn x_dk_eq(a: &DK, b: &DK) -> (r: bool)
@@ -245,7 +245,7 @@ pub fn x_dk_eq(a: &DK, b: &DK) -> (r: bool)
 {
     match (a, b) {
         (DK::O, DK::O) | (DK::N, DK::N) | (DK::Z, DK::Z) | (DK::I, DK::I) | (DK::K, DK::K) | (DK::M, DK::M)
-        | (DK::A, DK::A) | (DK::C, DK::C) | (DK::X, DK::X) => true,
+        | (DK::A, DK::A) | (DK::C, DK::C) | (DK::X, DK::X) | (DK::Y, DK::Y) => true,
         _ => false,
     }
 }
@@ -289,20 +289,25 @@ pub fn x_held(n: &Vec<XFact>, g: &XFact) -> (r: bool)
     while i < n.len()
         invariant
             i <= n@.len(), sk == dsk(g.k),
-            forall|q: int| 0 <= q < i ==> !(if sk { (#[trigger] n@[q]).k == g.k && dpre(n@[q].p@, g.p@) } else { xf_view(n@[q]) == xf_view(*g) }),
+            forall|q: int| 0 <= q < i ==> !(if sk { (#[trigger] n@[q]).k == g.k && dpre(n@[q].p@, g.p@) } else {
+                xf_view(n@[q]) == xf_view(*g) || dcover(xf_view(n@[q]), xf_view(*g)) }),
         decreases n.len() - i,
     {
         let x = &n[i];
         let hit = if sk { x_dk_eq(&x.k, &g.k) && x_dpre(&x.p, &g.p) }
-            else { x_dk_eq(&x.k, &g.k) && x.l == g.l && x_step_vec_eq(&x.p, &g.p) && x_step_vec_eq(&x.lp, &g.lp) && x_dk_eq(&x.lk, &g.lk) };
+            else { (x_dk_eq(&x.k, &g.k) && x.l == g.l && x_step_vec_eq(&x.p, &g.p) && x_step_vec_eq(&x.lp, &g.lp) && x_dk_eq(&x.lk, &g.lk))
+                || (matches!(x.k, DK::Y) && x.l == g.l && x_dpre(&x.p, &g.p) && x_dpre(&x.lp, &g.lp)) };
         if hit {
             proof {
                 if sk {
                     let j = x.p@.len() as int;
                     assert(xf_view(n@[i as int]) == DF { p: g.p@.take(j), k: g.k, l: xf_view(*g).l });
                     assert(xs_view(n@).contains(DF { p: g.p@.take(j), k: g.k, l: xf_view(*g).l }));
-                } else {
+                } else if xf_view(n@[i as int]) == xf_view(*g) {
                     assert(xs_view(n@).contains(xf_view(*g)));
+                } else {
+                    assert(dcover(xf_view(n@[i as int]), xf_view(*g)));
+                    assert(xs_view(n@).contains(xf_view(n@[i as int])));
                 }
             }
             return true;
@@ -324,6 +329,9 @@ pub fn x_held(n: &Vec<XFact>, g: &XFact) -> (r: bool)
         } else {
             if xs_view(n@).contains(xf_view(*g)) {
                 let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == xf_view(*g);
+            }
+            assert forall|e: DF| #[trigger] xs_view(n@).contains(e) implies !dcover(e, xf_view(*g)) by {
+                let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == e;
             }
         }
     }
