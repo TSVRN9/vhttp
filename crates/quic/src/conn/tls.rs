@@ -5,7 +5,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::frame_crypto_drop;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::{frame_crypto_read, frame_crypto_write, frame_on_peer_params, frame_on_tls_alert};
+use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_crypto_write, frame_discard_closed, frame_on_handshake_complete, frame_on_peer_params, frame_on_tls_alert};
 
 verus! {
 
@@ -1327,6 +1327,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // The frame (G2): the local CID table and its update queue only.
+            *final(self) == (Connection { local_cids: final(self).local_cids, cid_updates: final(self).cid_updates, ..*old(self) }),
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1357,6 +1359,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < 4
             invariant
+                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, ..*old(self) }),
                 i <= 4,
                 self.wf(),
                 self.out_log() == old(self).out_log(),
@@ -1388,6 +1391,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * c_disc(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_discard_closed(old(self).view_spec(), final(self).view_spec()),
             Self::discard_closed_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
@@ -1433,6 +1438,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
             Self::backlog_step_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_bstep(),
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
@@ -1490,6 +1497,8 @@ impl Connection {
                 0
             }),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_on_handshake_complete(old(self).view_spec(), final(self).view_spec()),
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 2 * c_disc()
@@ -1522,6 +1531,23 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * c_disc(),
         ensures
+            // The frame (G2): `discard_b`'s, twice.
+            *final(self) == (Connection {
+                live_i: final(self).live_i,
+                live_h: final(self).live_h,
+                sent_i: final(self).sent_i,
+                sent_h: final(self).sent_h,
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                recv_i: final(self).recv_i,
+                recv_h: final(self).recv_h,
+                cid_updates: final(self).cid_updates,
+                recovery: final(self).recovery,
+                rs: final(self).rs,
+                ..*old(self)
+            }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1732,6 +1758,22 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            // The frame (G2): the delivery, the teardown and the recovery pump's fields only.
+            *final(self) == (Connection {
+                streams: final(self).streams,
+                events: final(self).events,
+                dead: final(self).dead,
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                hs_done: final(self).hs_done,
+                peer_cids: final(self).peer_cids,
+                local_cids: final(self).local_cids,
+                rs: final(self).rs,
+                ..*old(self)
+            }),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1817,6 +1859,16 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            // The frame (G2): only the CRYPTO teardown slots and `dead` move.
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                dead: final(self).dead,
+                ..*old(self)
+            }),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
                 self,
@@ -1870,6 +1922,7 @@ impl Connection {
             old(bud).n() >= B_PUMP,
             old(self).crx_i.td_nodes() > 0 || old(self).crx_h.td_nodes() > 0 || old(self).crx_1.td_nodes() > 0,
         ensures
+            *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
                 self,
@@ -2135,6 +2188,32 @@ impl Connection {
                 0
             }),
         ensures
+            // The frame (G2): `complete_checked_b`'s.
+            *final(self) == (Connection {
+                now: final(self).now,
+                chal_used: final(self).chal_used,
+                lc: final(self).lc,
+                streams: final(self).streams,
+                dead: final(self).dead,
+                live_i: final(self).live_i,
+                live_h: final(self).live_h,
+                sent_i: final(self).sent_i,
+                sent_h: final(self).sent_h,
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                recv_i: final(self).recv_i,
+                recv_h: final(self).recv_h,
+                cid_updates: final(self).cid_updates,
+                recovery: final(self).recovery,
+                rs: final(self).rs,
+                complete: final(self).complete,
+                hs_done: final(self).hs_done,
+                spin: final(self).spin,
+                local_cids: final(self).local_cids,
+                ..*old(self)
+            }),
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2199,6 +2278,32 @@ impl Connection {
                 0
             }),
         ensures
+            // The frame (G2): `complete_open_b`'s or a close's fields, and the stamp.
+            *final(self) == (Connection {
+                now: final(self).now,
+                chal_used: final(self).chal_used,
+                lc: final(self).lc,
+                streams: final(self).streams,
+                dead: final(self).dead,
+                live_i: final(self).live_i,
+                live_h: final(self).live_h,
+                sent_i: final(self).sent_i,
+                sent_h: final(self).sent_h,
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                recv_i: final(self).recv_i,
+                recv_h: final(self).recv_h,
+                cid_updates: final(self).cid_updates,
+                recovery: final(self).recovery,
+                rs: final(self).rs,
+                complete: final(self).complete,
+                hs_done: final(self).hs_done,
+                spin: final(self).spin,
+                local_cids: final(self).local_cids,
+                ..o
+            }),
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(o, *final(self)),
             final(self).rx_measure() <= o.rx_measure(),
@@ -2260,6 +2365,27 @@ impl Connection {
             old(self).streams is Some,
             old(bud).n() >= 2 * c_disc(),
         ensures
+            // The frame (G2): the two discards, the completion flags and the issued CIDs.
+            *final(self) == (Connection {
+                live_i: final(self).live_i,
+                live_h: final(self).live_h,
+                sent_i: final(self).sent_i,
+                sent_h: final(self).sent_h,
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                recv_i: final(self).recv_i,
+                recv_h: final(self).recv_h,
+                cid_updates: final(self).cid_updates,
+                recovery: final(self).recovery,
+                rs: final(self).rs,
+                complete: final(self).complete,
+                hs_done: final(self).hs_done,
+                spin: final(self).spin,
+                local_cids: final(self).local_cids,
+                ..*old(self)
+            }),
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
