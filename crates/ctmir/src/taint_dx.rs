@@ -4053,3 +4053,167 @@ pub fn x_call_root(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, b: &Bod
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ heap-model callees
+
+/// `realloc`'s carried facts from its pointer argument's value `s`: below its `Deref` as they are, and its own secrecy
+/// facts below a `Deref`; plus the `N` and `Z` of what enters (`en`), and the memory link.
+pub open spec fn rea_v(s: ISet<DF>) -> ISet<DF> {
+    ISet::new(|g: DF| exists|x: DF| #[trigger] s.contains(x) && (x.p.len() > 0 && x.p[0] == DStep::Deref && g == x
+        || x.p == Seq::<DStep>::empty() && dsk(x.k) && g == df(seq![DStep::Deref], x.k, x.l)))
+}
+
+pub fn x_rea_v(s: &Vec<XFact>) -> (r: Vec<XFact>)
+    requires xs_wf(s@),
+    ensures xs_wf(r@), forall|g: DF| #[trigger] rea_v(xs_view(s@)).contains(g) ==> xs_view(r@).contains(g),
+{
+    let mut out: Vec<XFact> = Vec::new();
+    let mut k: usize = 0;
+    while k < s.len()
+        invariant k <= s@.len(), xs_wf(s@), xs_wf(out@),
+            forall|w: int, g: DF| #![trigger s@[w], xs_view(out@).contains(g)] 0 <= w < k && (
+                (s@[w].p@.len() > 0 && s@[w].p@[0] == DStep::Deref && g == xf_view(s@[w]))
+                || (s@[w].p@.len() == 0 && dsk(s@[w].k) && g == df(seq![DStep::Deref], s@[w].k, dsrc()))) ==> xs_view(out@).contains(g),
+        decreases s.len() - k,
+    {
+        let h = &s[k];
+        if h.p.len() > 0 && matches!(h.p[0], DStep::Deref) {
+            let x = x_fact_copy(h);
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        } else if h.p.len() == 0 && x_dsk(&h.k) {
+            let mut p: Vec<DStep> = Vec::new();
+            p.push(DStep::Deref);
+            let x = x_sf(p, x_dk_copy(&h.k));
+            proof { lemma_view_push(out@, x); assert(df(seq![DStep::Deref], h.k, dsrc()) == xf_view(x)); }
+            out.push(x);
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|g: DF| #[trigger] rea_v(xs_view(s@)).contains(g) implies xs_view(out@).contains(g) by {
+            let x = choose|x: DF| #[trigger] xs_view(s@).contains(x) && (x.p.len() > 0 && x.p[0] == DStep::Deref && g == x
+                || x.p == Seq::<DStep>::empty() && dsk(x.k) && g == df(seq![DStep::Deref], x.k, x.l));
+            let w = choose|w: int| 0 <= w < s@.len() && xf_view(#[trigger] s@[w]) == x;
+        }
+    }
+    out
+}
+
+/// A heap-model callee `h` (`dheap`).
+pub fn x_call_heap(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, h: &crate::sem_heap::HeapFn,
+    func: &Operand, args: &Vec<Operand>, dest: &Place, en: bool, Ghost(o): Ghost<Seq<bool>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@),
+        forall|i2: nat, l: DL| #[trigger] denter(*m, *tp, *b, xt_view(old(t)@), o, i2, *func, args@).contains(l) <==> (en && l == dsrc()),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> dheap(*m, *tp, *b, xt_view(final(t)@), o, i as nat, *h, *func, args@, *dest),
+{
+    let ghost t0 = t@;
+    let ghost f0 = xt_view(t@);
+    let ghost nb = ISet::new(|g: DF| g.p == seq![] && (g.k == DK::N || g.k == DK::Z) && denter(*m, *tp, *b, f0, o, i as nat, *func, args@).contains(g.l));
+    let mut vals: Vec<XFact> = Vec::new();
+    if en { x_push0(&mut vals, 1); x_push0(&mut vals, 2); }
+    proof {
+        assert forall|g: DF| #[trigger] nb.contains(g) implies xs_view(vals@).contains(g) by {
+            assert(seq![] == Seq::<DStep>::empty());
+            if g.k == DK::N { assert(g == sf0(1)); } else { assert(g == sf0(2)); }
+        }
+    }
+    match h {
+        crate::sem_heap::HeapFn::Alloc | crate::sem_heap::HeapFn::AllocZeroed => {
+            x_dwrite(m, tp, b, t, pb, i, dest, &vals, ch);
+            proof {
+                if xt_same(t0, t@) {
+                    let f = xt_view(t@);
+                    lemma_same_view(t0, t@);
+                    lemma_dwr_sub(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
+                        dloc(*m, *b, f, i as nat, *dest), nb, xs_view(vals@));
+                }
+            }
+        },
+        crate::sem_heap::HeapFn::Realloc => {
+            if args.len() >= 1 {
+                let s = x_dop(m, tp, b, t, &args[0]);
+                let rv = x_rea_v(&s);
+                let ghost v1 = vals@;
+                let ghost v2;
+                x_extend(&mut vals, rv);
+                proof { v2 = vals@; }
+                match &args[0] {
+                    Operand::Copy(q) | Operand::Move(q) => {
+                        let (pr, tr) = x_dpath(m, b, q);
+                        let mut e: Vec<DStep> = Vec::new();
+                        e.push(DStep::Deref);
+                        let x = if tr { x_link(&e, DK::X, q.local, &pr) } else {
+                            let (mut fl, _) = x_dfull(m, b, q);
+                            fl.push(DStep::Deref);
+                            x_link(&e, DK::C, q.local, &fl)
+                        };
+                        proof { lemma_view_push(vals@, x); assert(e@ =~= seq![DStep::Deref]); }
+                        vals.push(x);
+                    },
+                    _ => {},
+                }
+                let ghost v = nb.union(rea_v(dop(*m, *tp, *b, f0, i as nat, args@[0]))).union(dmem_link(*m, *b, seq![DStep::Deref], args@[0], false));
+                proof {
+                    assert(dop(*m, *tp, *b, f0, i as nat, args@[0]) =~= xs_view(s@));
+                    assert forall|g: DF| #[trigger] v.contains(g) implies xs_view(vals@).contains(g) by {
+                        if nb.contains(g) { assert(xs_view(v1).contains(g)); assert(xs_view(v2).contains(g)); }
+                        else if rea_v(xs_view(s@)).contains(g) { assert(xs_view(v2).contains(g)); }
+                    }
+                }
+                x_dwrite(m, tp, b, t, pb, i, dest, &vals, ch);
+                proof {
+                    if xt_same(t0, t@) {
+                        let f = xt_view(t@);
+                        lemma_same_view(t0, t@);
+                        lemma_dwr_sub(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
+                            dloc(*m, *b, f, i as nat, *dest), v, xs_view(vals@));
+                        assert(v =~= nb.union(ISet::new(|g: DF| exists|x: DF| #[trigger] dop(*m, *tp, *b, f, i as nat, args@[0]).contains(x)
+                            && (x.p.len() > 0 && x.p[0] == DStep::Deref && g == x || x.p == Seq::<DStep>::empty() && dsk(x.k) && g == df(seq![DStep::Deref], x.k, x.l))))
+                            .union(dmem_link(*m, *b, seq![DStep::Deref], args@[0], false)));
+                    }
+                }
+            } else { proof { lemma_xt_ext_refl(t@); lemma_same_refl(t@); } }
+        },
+        crate::sem_heap::HeapFn::WriteBytes => {
+            if args.len() >= 2 {
+                match &args[0] {
+                    Operand::Copy(q) | Operand::Move(q) => {
+                        let s1 = x_dop(m, tp, b, t, &args[1]);
+                        let sc = x_scal(&s1);
+                        let w = x_all_if(sc);
+                        x_dwrite_thru(m, tp, b, t, pb, i, q, &w, ch);
+                        proof {
+                            if xt_same(t0, t@) {
+                                let f = xt_view(t@);
+                                lemma_same_view(t0, t@);
+                                let r = dfull(*m, *b, *q).push(DStep::Deref);
+                                let ls = dloc_r(*m, f, i as nat, q.local as nat, r, q.projection@, dtrunc(*m, *b, *q));
+                                let dv = dalls(seq![], dscal(dop(*m, *tp, *b, f, i as nat, args@[1])));
+                                assert(dop(*m, *tp, *b, f, i as nat, args@[1]) =~= xs_view(s1@));
+                                assert forall|g: DF| #[trigger] dv.contains(g) implies xs_view(w@).contains(g) by {
+                                    assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+                                    assert(seq![] == Seq::<DStep>::empty());
+                                }
+                                lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dcut(r), false, ls, ls, dv, xs_view(w@));
+                            }
+                        }
+                    },
+                    _ => { proof { lemma_xt_ext_refl(t@); lemma_same_refl(t@); } },
+                }
+            } else { proof { lemma_xt_ext_refl(t@); lemma_same_refl(t@); } }
+        },
+        _ => { proof { lemma_xt_ext_refl(t@); lemma_same_refl(t@); } },
+    }
+}
+
+pub proof fn lemma_same_refl(t: Seq<Vec<XFact>>)
+    ensures xt_same(t, t),
+{
+    assert forall|l: int| 0 <= l < t.len() implies (#[trigger] t[l])@ == t[l]@ by {}
+}
+
+} // verus!
