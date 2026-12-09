@@ -165,3 +165,55 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
 }
 
 } // verus!
+
+verus! {
+
+/// Every terminator of instance `x` (fn `i`, body `b`): when nothing changed, `d_term` holds of each block.
+pub fn x_terms(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, b: &Body, ins: &mut Vec<XInst>,
+    byfn: &mut Vec<Vec<usize>>, x: usize, i: usize, wr: &Vec<bool>, wu: &Vec<bool>, ob: &Vec<bool>, kmax: usize, ch: &mut bool)
+    requires x < old(ins)@.len(), xis_wf(old(ins)@), byfn_ok(old(ins)@, old(byfn)@), old(byfn)@.len() == m.insts@.len(),
+        tabs_all(*m, *pol, *tp, tabs@), old(ins)@[x as int].j == i, i < tabs@.len(),
+        old(ins)@[x as int].cs@.len() == b.blocks@.len(), pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@),
+    ensures x < final(ins)@.len(), xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(),
+        ins_keep(old(ins)@, final(ins)@), *old(ch) ==> *final(ch),
+        !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && forall|dt: DTabs, bb: int| #[trigger] dt_of(dt, final(ins)@, wr@, wu@) && 0 <= bb < b.blocks@.len() ==>
+            d_term(*m, *pol, *tp, *b, dt, xis_view(final(ins)@)[x as int].f, ob@, i as nat, final(ins)@[x as int].cs@[bb] as nat, #[trigger] b.blocks@[bb].terminator.kind),
+{
+    let ghost i0 = ins@;
+    let ghost ch0 = *ch;
+    let mut c = false;
+    let mut bb: usize = 0;
+    while bb < b.blocks.len()
+        invariant bb <= b.blocks@.len(), x < ins@.len(), xis_wf(ins@), byfn_ok(ins@, byfn@), byfn@.len() == m.insts@.len(),
+            tabs_all(*m, *pol, *tp, tabs@), ins@[x as int].j == i, i < tabs@.len(), ins@[x as int].cs@.len() == b.blocks@.len(),
+            pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@), ins_keep(i0, ins@),
+            !c ==> xis_same(i0, ins@) && forall|dt: DTabs, bb2: int| #[trigger] dt_of(dt, ins@, wr@, wu@) && 0 <= bb2 < bb ==>
+                d_term(*m, *pol, *tp, *b, dt, xis_view(ins@)[x as int].f, ob@, i as nat, ins@[x as int].cs@[bb2] as nat, #[trigger] b.blocks@[bb2].terminator.kind),
+        decreases b.blocks.len() - bb,
+    {
+        let ghost i1 = ins@;
+        let ghost c1 = c;
+        x_dterm(m, pol, tp, tabs, b, ins, byfn, x, bb, i, &b.blocks[bb].terminator.kind, wr, wu, ob, kmax, &mut c);
+        proof {
+            assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
+                && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
+                assert(i1[z].j == i0[z].j);
+            }
+            if !c {
+                assert(xis_same(i1, ins@));
+                assert(xis_view(i1) == xis_view(ins@));
+                assert forall|dt: DTabs, bb2: int| #[trigger] dt_of(dt, ins@, wr@, wu@) && 0 <= bb2 < bb + 1 implies
+                    d_term(*m, *pol, *tp, *b, dt, xis_view(ins@)[x as int].f, ob@, i as nat, ins@[x as int].cs@[bb2] as nat, #[trigger] b.blocks@[bb2].terminator.kind) by {
+                    assert(dt_of(dt, i1, wr@, wu@));
+                    assert(xis_view(i1)[x as int].cs == xis_view(ins@)[x as int].cs);
+                    assert(xis_view(ins@)[x as int].cs[bb2] == ins@[x as int].cs@[bb2] as nat);
+                    assert(xis_view(i1)[x as int].cs[bb2] == i1[x as int].cs@[bb2] as nat);
+                }
+            }
+        }
+        bb += 1;
+    }
+    if c { *ch = true; }
+}
+
+} // verus!
