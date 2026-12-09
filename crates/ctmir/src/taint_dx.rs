@@ -1771,3 +1771,72 @@ pub fn x_dwr_at(t: &mut Vec<Vec<XFact>>, z: usize, pubn: bool, r: &Vec<DStep>, p
 }
 
 } // verus!
+
+verus! {
+
+/// The public-node bits of fn `i` imply `pub_node`.
+pub open spec fn pb_ok(m: MirCrate, tp: TPol, i: nat, pb: Seq<bool>) -> bool {
+    forall|l: int| 0 <= l < pb.len() && #[trigger] pb[l] ==> pub_node(m, tp, i, l as nat)
+}
+
+/// A write of `v` to place `p` (`dwrite`), its location's sources taken from the table before the write.
+pub fn x_dwrite(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, p: &Place, v: &Vec<XFact>, ch: &mut bool)
+    requires xt_wf(old(t)@), xs_wf(v@), pb_ok(*m, *tp, i as nat, pb@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        dwr(*m, *tp, xt_view(final(t)@), i as nat, p.local as nat, dpath(*m, *b, *p), wpun(*m, *b, *p),
+            dloc(*m, *b, xt_view(old(t)@), i as nat, *p), xs_view(v@)),
+{
+    let ghost t0 = t@;
+    let z = p.local;
+    let pubn = z < pb.len() && pb[z];
+    let (r, tr) = x_dpath(m, b, p);
+    let (full, _) = x_dfull(m, b, p);
+    let pn = crate::taint_kx::x_wpun(m, b, p);
+    let loc = x_loc_r(m, t, z, &full, &p.projection, tr);
+    x_dwr_at(t, z, pubn, &r, pn, loc, v, ch);
+    proof {
+        let f = xt_view(t@);
+        let ls = dloc(*m, *b, xt_view(t0), i as nat, *p);
+        assert(ls == dloc_r(*m, xt_view(t0), i as nat, z as nat, full@, p.projection@, tr));
+        if !pub_node(*m, *tp, i as nat, z as nat) && z < t0.len() {
+            assert(f[z as int] == xs_view(t@[z as int]@));
+            assert forall|l: DL, k: DK| #[trigger] ls.contains(l) && dsk(k) implies #[trigger] dhas(f, z as nat, df(r@, k, l)) by {
+                assert(ls.contains(l) <==> (loc && l == dsrc()));
+            }
+        }
+        lemma_dwr_pn(*m, *tp, f, i as nat, z as nat, r@, wpun(*m, *b, *p), pn, ls, xs_view(v@));
+    }
+}
+
+/// A write of `v` through the pointer at place `q` (`dwrite_thru`), its location's sources from the table before.
+pub fn x_dwrite_thru(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, q: &Place, v: &Vec<XFact>, ch: &mut bool)
+    requires xt_wf(old(t)@), xs_wf(v@), pb_ok(*m, *tp, i as nat, pb@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        ({
+            let r = dfull(*m, *b, *q).push(DStep::Deref);
+            dwr(*m, *tp, xt_view(final(t)@), i as nat, q.local as nat, dcut(r), false,
+                dloc_r(*m, xt_view(old(t)@), i as nat, q.local as nat, r, q.projection@, dtrunc(*m, *b, *q)), xs_view(v@))
+        }),
+{
+    let ghost t0 = t@;
+    let z = q.local;
+    let pubn = z < pb.len() && pb[z];
+    let (_, tr) = x_dpath(m, b, q);
+    let (mut full, _) = x_dfull(m, b, q);
+    full.push(DStep::Deref);
+    let r = x_path_cut(&full);
+    let loc = x_loc_r(m, t, z, &full, &q.projection, tr);
+    x_dwr_at(t, z, pubn, &r, false, loc, v, ch);
+    proof {
+        let f = xt_view(t@);
+        let ls = dloc_r(*m, xt_view(t0), i as nat, z as nat, full@, q.projection@, tr);
+        if !pub_node(*m, *tp, i as nat, z as nat) && z < t0.len() {
+            assert(f[z as int] == xs_view(t@[z as int]@));
+            assert forall|l: DL, k: DK| #[trigger] ls.contains(l) && dsk(k) implies #[trigger] dhas(f, z as nat, df(r@, k, l)) by {
+                assert(ls.contains(l) <==> (loc && l == dsrc()));
+            }
+        }
+    }
+}
+
+} // verus!
