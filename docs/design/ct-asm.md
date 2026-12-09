@@ -485,6 +485,9 @@ The premise list does not grow. What leaves TRUSTED when CT-ASM lands:
 - **CTASM-R21.** SSE2 is the only vector extension. VEX/EVEX is a reject. The shipped build sets no `target-cpu`.
 - **CTASM-R22.** Flags are three-valued (`Pub`/`Sec`/`Undef`). `mul`, `imul`, `bt` and shifts set the SDM's undefined
   flags `Undef`. `bt` on a secret bit makes CF `Sec`, which is how the fixture fails: `jae` reads a `Sec` CF.
+- **CTASM-R23.** ctasm is an analyser, like ctcore and ctmir, for the acceptance gate (`tools/acceptance.py`
+  ANALYSERS). Its `Err` is a fail-closed refusal, not an RFC error path, and its guarantee is `asm_report_sound` over
+  what it accepts; an `allowed_*err` clause there would be vacuous (the Task 16 ruling of 2026-12-01).
 
 ### Proposals for the coordinator
 
