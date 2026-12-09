@@ -106,6 +106,26 @@ impl XChS {
 
     pub open spec fn wf(&self) -> bool { self.wf_a() && self.wf_b() }
 
+    /// The heap bytes `XChS` owns, a term per field (CMEM-R1): the extension machine's bitmap; every other field owns no
+    /// heap (the `needs_drop` assert at the end of this file).
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let XChS {
+            ch1: _, keeps: _, ph: _, pre_n: _, pre: _, pre0: _, ver: _, v: _, rn: _, first: _, raw: _, cs: _, cscont: _,
+            sid: _, sid_n: _, comp: _, comp_ok: _, xv: _, xl, xw: _, bad: _, csm: _, rnd: _, sidc: _,
+        } = *self;
+        xl.heap_bytes()
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() == crate::ch_parser::BITMAP_BYTES,
+    {
+        self.lemma_xl();
+        self.xl.lemma_heap();
+    }
+
     /// CH1's kept copy holds what this parse has handed it (a keeping parser).
     pub closed spec fn wf_c(&self, k: &ChKept) -> bool {
         self.keeps ==> {
@@ -650,3 +670,8 @@ impl XChS {
 }
 
 } // verus!
+
+// The fields `XChS::heap_bytes` counts as owning no heap: none has drop glue, so none holds an allocation.
+const _: () = assert!(!core::mem::needs_drop::<XVc>() && !core::mem::needs_drop::<XU16>()
+    && !core::mem::needs_drop::<XRw>() && !core::mem::needs_drop::<XLSum>() && !core::mem::needs_drop::<XCm>()
+    && !core::mem::needs_drop::<Ghost<Seq<u8>>>() && !core::mem::needs_drop::<Ghost<Option<ChKeptView>>>());

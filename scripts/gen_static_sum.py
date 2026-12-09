@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate crates/h3/src/qpack/static_sum.rs from static_table.rs (an unverified generator: the Verus proof in the
-output, by the byte automata of req_machine.rs, carries the claim)."""
+output, by the byte automata of req_machine.rs, carries the claim). Run: python3 -I scripts/gen_static_sum.py [--check]
+--check writes nothing and fails when the committed file differs from what the script generates
+(docs/rca/2026-12-09-generated-check-unwired.md)."""
 import re, sys, pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
 src = (root / "crates/h3/src/qpack/static_table.rs").read_text()
@@ -36,4 +38,11 @@ spec = "".join(("    if" if i == 0 else " else if") + f" i == {i} {{\n{a}\n    }
 ex = "".join(f"        {i} => {a.strip()},\n" for i, a in enumerate(arms))
 tmpl = (root / "scripts/static_sum.rs.in").read_text()
 out = tmpl.replace("@SPEC@", spec).replace("@EXEC@", ex)
-(root / "crates/h3/src/qpack/static_sum.rs").write_text(out)
+dst = root / "crates/h3/src/qpack/static_sum.rs"
+if "--check" in sys.argv[1:]:
+    if dst.read_text() != out:
+        print("gen_static_sum: crates/h3/src/qpack/static_sum.rs is not what scripts/gen_static_sum.py generates")
+        sys.exit(1)
+    print("gen_static_sum: ok (1 file)")
+else:
+    dst.write_text(out)

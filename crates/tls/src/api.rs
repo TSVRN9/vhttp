@@ -28,6 +28,39 @@ pub open spec fn tls_events(v: Seq<TlsEvent>) -> Seq<SpecTlsEvent> {
     v.map_values(|e: TlsEvent| e.deep_view())
 }
 
+/// The bytes `evs` asks to send: its `Send` events' data, at every level.
+pub open spec fn tls_send_bytes(evs: Seq<SpecTlsEvent>) -> nat
+    decreases evs.len(),
+{
+    if evs.len() == 0 {
+        0
+    } else {
+        tls_send_bytes(evs.drop_last()) + match evs.last() {
+            SpecTlsEvent::Send { data, .. } => data.len(),
+            _ => 0nat,
+        }
+    }
+}
+
+/// `tls_send_bytes` adds over concatenation.
+pub proof fn lemma_tls_send_bytes_add(a: Seq<SpecTlsEvent>, b: Seq<SpecTlsEvent>)
+    ensures
+        tls_send_bytes(a + b) == tls_send_bytes(a) + tls_send_bytes(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_tls_send_bytes_add(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
+/// The most bytes one `on_crypto` call asks to send, derived from the flight's proved sizes: a HelloRetryRequest and
+/// the flight that answers ClientHello2, both in one call at Initial (`send_bound::theorem_send_bound`). 0x1_06FA.
+pub const TLS_SEND_MAX: usize = crate::flight_s::HRR_LEN + crate::flight_s::FLIGHT_SEND_MAX;
+
 /// Cost constants (design §7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte
 /// fed, per ClientHello completed (key exchange, signature, flight keys), per flight built, and `new`'s fixed part.
 pub closed spec fn c_tls_byte() -> nat {
@@ -51,6 +84,12 @@ pub closed spec fn c_tls_new() -> nat {
     0x3_1000
 }
 
+/// `drop_empty`: the drop frees the handshake's five fixed allocations (each parser's kept buffer and extension bitmap,
+/// our transport parameters), whatever its phase, and visits a constant number of fields.
+pub closed spec fn c_tls_drop() -> nat {
+    0x100
+}
+
 /// The memory one handshake holds at most (T7): its two ClientHello parsers' buffers (CH1's kept fields, the
 /// extension bitmaps), our transport parameters and a constant for the fixed-size machines.
 pub closed spec fn mem_tls() -> nat {
@@ -64,7 +103,9 @@ pub proof fn lemma_tls_cost_values()
         c_tls_ch() == 0x2_0000,
         c_tls_flight() == 0x6A0_0000,
         c_tls_new() == 0x3_1000,
+        c_tls_drop() == 0x100,
         mem_tls() == 0x10_0000,
+        TLS_SEND_MAX == 0x1_06FA,
 {
 }
 
@@ -195,6 +236,22 @@ pub trait TlsApi<'a>: Sized {
                 e,
             ),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
+            // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
+            // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
+            tls_send_bytes(tls_events(r.1@)) <= if level is Initial {
+                TLS_SEND_MAX as nat
+            } else {
+                0
+            },
+    ;
+
+    /// Drops the handshake in constant time: its buffers are fixed allocations, freed one call each, in any phase.
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(b).n() >= c_tls_drop(),
+        ensures
+            old(b).n() - final(b).n() <= c_tls_drop(),
     ;
 
     /// Bytes left at `level` that no expected message will consume (RFC 9001 §4.1.3).
@@ -207,7 +264,8 @@ pub trait TlsApi<'a>: Sized {
 }
 
 /// `TlsApi` is satisfiable (design §7.3), and totally so: `new`'s ensures hold of a view, and from every view and
-/// every `on_crypto` input the spec's own outcome meets `tls_step` and, on an error, `allowed_tls_err`.
+/// every `on_crypto` input the spec's own outcome meets `tls_step` and, on an error, `allowed_tls_err`; and, for a
+/// configuration and parameters within `wf`'s caps (`send_cfg_ok`), the send bound.
 #[allow(non_snake_case)]
 pub proof fn sat_TlsApi(
     cfg: Seq<SpecCertChain>,
@@ -222,8 +280,17 @@ pub proof fn sat_TlsApi(
         tls_step(old, level, data, rand, r.1, Seq::empty(), r.3, r.2),
         r.2 matches Err(e) ==> allowed_tls_err(old.cfg, old.tp, old.hs, level, data, rand, e),
         r.3.len() <= EV_CAP,
+        crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3) <= if level
+            is Initial {
+            TLS_SEND_MAX as nat
+        } else {
+            0
+        },
 {
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
+    if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {
+        crate::send_bound::theorem_send_bound(old.cfg, old.tp, old.hs, level, data, rand);
+    }
     let s0 = SpecServerHs {
         phase: crate::server::SpecPhase::Start,
         initial: Seq::empty(),

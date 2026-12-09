@@ -100,6 +100,10 @@ step gates-wired "$root/scripts/gates-wired.sh" "$root"
 step acceptance "$root/scripts/acceptance.sh"
 step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
 step sc-rel python3 -I "$tools/sc_rel.py" --check
+step tls-twin python3 -I "$tools/tls_twin.py" --check
+step gen-tables python3 -I "$root/scripts/gen_tables.py" --check
+step gen-static-sum python3 -I "$root/scripts/gen_static_sum.py" --check
+step gen-p256 python3 -I "$root/scripts/gen_p256_group.py" --check
 step citations python3 -I "$tools/citations.py" cite "$root"
 step closes python3 -I "$tools/citations.py" closes "$root" "$tools/mutants.tsv"
 step rfc-quantity "$root/scripts/rfc-quantity.sh"

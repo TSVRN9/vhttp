@@ -49,7 +49,22 @@ impl ChParser {
     pub closed spec fn fresh(&self) -> bool { self.n@ == 0 }
 
     /// Bytes of the buffers (capacities); constant after `new`.
-    pub closed spec fn mem_len(&self) -> nat { self.kept.cap() + BITMAP_BYTES as nat }
+    /// The heap bytes the parser owns, a term per field (CMEM-R1): the parse state's (the extension bitmap) and the kept
+    /// copy's buffer, by its capacity.
+    pub closed spec fn mem_len(&self) -> nat {
+        let ChParser { c, kept, n: _ } = *self;
+        c.heap_bytes() + kept.cap()
+    }
+
+    /// Under `wf` the bitmap is `BITMAP_BYTES`.
+    proof fn lemma_mem(&self)
+        requires
+            self.wf(),
+        ensures
+            self.mem_len() == self.kept.cap() + BITMAP_BYTES,
+    {
+        self.c.lemma_heap();
+    }
 
     /// The scheme bodies were made with the table `d` (any `d` before the first scheme body).
     pub closed spec fn tab_ok(&self, d: Seq<u16>) -> bool { self.c.xl.tab_ok(d) }
@@ -82,6 +97,7 @@ impl ChParser {
             assert(r.c.keeps ==> r.kept.cap() == KEPT_CAP && r.c.ch1@ is None && r.kept.blen() <= r.n@);
             assert(!r.c.keeps ==> r.kept.cap() == 0);
             assert(r.wf());
+            r.lemma_mem();
         }
         r
     }
@@ -95,11 +111,16 @@ impl ChParser {
             final(self).count() == 0, final(self).mem_len() == old(self).mem_len(),
             forall|d: Seq<u16>| final(self).tab_ok(d),
     {
+        proof {
+            self.lemma_mem();
+        }
         self.c.arm(Ghost(k));
         proof {
             self.c.lemma_xl();
             assert(self.kept.blen() == old(self).kept.blen());
             assert(self.c.wf_c(&self.kept));
+            assert(self.wf());
+            self.lemma_mem();
         }
     }
 
@@ -119,10 +140,10 @@ impl ChParser {
     {
         let ghost g = ChEnv { cfg, k: self.c.ch1@ };
         let env = Env::new(tab, ch1, Ghost(g));
-        proof { kept_cap_facts(); self.kept.lemma_blen(); }
+        proof { kept_cap_facts(); self.kept.lemma_blen(); self.lemma_mem(); }
         self.c.step(b, &env, &mut self.kept);
         self.n = Ghost(self.n@ + 1);
-        proof { assert(ch_env(cfg, old(self).c@) == g); self.c.lemma_xl(); }
+        proof { assert(ch_env(cfg, old(self).c@) == g); self.c.lemma_xl(); assert(self.wf()); self.lemma_mem(); }
     }
 
     /// The outcome at the body's end; `ch1` is the kept copy this parse compared against (CH2).

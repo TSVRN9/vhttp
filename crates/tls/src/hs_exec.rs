@@ -456,7 +456,7 @@ proof fn lemma_room2(spent: int, j: int, start: int, n: int)
 }
 
 /// A ClientHello accepted has QUIC's empty legacy_session_id (`ch_pick`'s protocol_violation).
-proof fn lemma_ch_sid(body: Seq<u8>)
+pub(crate) proof fn lemma_ch_sid(body: Seq<u8>)
     requires
         rfc_client_hello(body) is Ok,
     ensures
@@ -493,6 +493,9 @@ proof fn lemma_no_ks(s: ChS)
 
 pub struct ServerHandshake<'a> {
     cfg: &'a ServerConfig,
+    /// Our transport parameters, copied at `new` into a buffer made at their exact length (`CapVec::new`, then
+    /// `into_vec` at full length), so `mem_len`'s length is the allocation's (premise (vi)); the caller's `Vec` may
+    /// hold more than its length (docs/rca/2026-12-09-tls-local-tp-capacity.md).
     local_tp: Vec<u8>,
     phase: SpecPhase,
     /// The spec's readers (ghost) and their lengths.
@@ -621,9 +624,18 @@ impl<'a> ServerHandshake<'a> {
         tab_of(self.cfg.d())
     }
 
-    /// The memory the handshake holds: the parsers' buffers, our transport parameters and a constant for the rest.
+    /// The memory the handshake holds, a term per field (CMEM-R1: a new field must be given its term here;
+    /// docs/rca/2026-12-09-tls-local-tp-capacity.md): the two parsers', our transport parameters (made at their exact
+    /// length by `new` and never changed after, so the length is the allocation's: premise (vi)) and its own bytes
+    /// (0x1000, the parsers' and machines' inline state included; rustc checks `size_of` against it after the module; a
+    /// literal because a named const here cost ch2_done 1M rlimit). `cfg` is the caller's; every other field owns no
+    /// heap (the `needs_drop` assert after the module).
     pub closed spec fn mem_len(&self) -> nat {
-        self.p1.mem_len() + self.p2.mem_len() + self.local_tp@.len() + 0x1000
+        let ServerHandshake {
+            cfg: _, local_tp, phase: _, rd_i: _, rd_h: _, n_i: _, n_h: _, fr: _, p1, p2, fin: _, hash: _, tr: _, ch1: _,
+            b1: _, x1: _, client_vd: _, err: _,
+        } = *self;
+        p1.mem_len() + p2.mem_len() + local_tp@.len() + 0x1000
     }
 
     /// The parts no message changes.
@@ -1296,6 +1308,13 @@ impl<'a> ServerHandshake<'a> {
             r.tp_view() == local_tp@,
             old(b).n() - final(b).n() <= 0x3_1000,
     {
+        // our transport parameters into an exact buffer: made and zero-filled (`len + 1`), the caller's `Vec` freed
+        // (1), then copied (`len`)
+        tick(Tracked(b), (local_tp.len() + 2) as u64);
+        let mut tp: CapVec<u8> = CapVec::new(local_tp.len());
+        tp.push_slice_b(local_tp.as_slice(), Tracked(b));
+        let tp = tp.into_vec();
+        assert(tp@ =~= local_tp@);
         // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
         tick(Tracked(b), 0x1_8001);
         let p1 = ChParser::new(true);
@@ -1304,7 +1323,7 @@ impl<'a> ServerHandshake<'a> {
         tick(Tracked(b), 0x200);
         let r = ServerHandshake {
             cfg,
-            local_tp,
+            local_tp: tp,
             phase: SpecPhase::Start,
             rd_i: Ghost(Seq::empty()),
             rd_h: Ghost(Seq::empty()),
@@ -1835,6 +1854,45 @@ impl<'a> ServerHandshake<'a> {
 }
 
 impl<'a> ServerHandshake<'a> {
+    /// Negotiation from the parser's summaries `o` of the ClientHello `ch` (`body`, run from `ch1`'s kept view into
+    /// `pv`), with the facts about `pv` the flight needs (split out of `ch1_nego_b` and `ch2_nego_b` for rlimit).
+    #[verifier::spinoff_prover]
+    fn nego_b(
+        &self,
+        h: bool,
+        Ghost(pv): Ghost<ChS>,
+        Ghost(ch1): Ghost<Option<ChKeptView>>,
+        Ghost(body): Ghost<Seq<u8>>,
+        Ghost(ch): Ghost<SpecClientHello>,
+        o: &ChOut,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<Choice, u64>)
+        requires
+            self.fixed_ok(),
+            pv == ch_run(self.tab(), ch_init(ch1), body),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(pv),
+            old(b).n() >= 16 + 3 * MAX_CHAINS,
+        ensures
+            r matches Ok(c) ==> rfc_negotiate(ch, self.cfg@, h) == Ok::<Choice, u64>(c),
+            r matches Err(e) ==> allowed_negotiate_err(ch, self.cfg@, h, e),
+            ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
+            ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
+            ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
+            ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
+            old(b).n() - final(b).n() <= 16 + 3 * MAX_CHAINS,
+    {
+        hide(rfc_negotiate);
+        hide(rfc_client_hello);
+        proof {
+            self.lemma_ch_sums(pv, ch1, body, ch, o);
+        }
+        tick(Tracked(b), 16);
+        let r = negotiate_ch_b(self.cfg, h, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt, o.ks_sec,
+            Ghost(ch), Tracked(b));
+        r
+    }
+
     /// The ClientHello `m` in phase Start: the parser's verdict, negotiation, then the HelloRetryRequest or the flight.
     #[verifier::spinoff_prover]
     fn ch1_done_b(
@@ -1953,11 +2011,8 @@ impl<'a> ServerHandshake<'a> {
         }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
-            self.lemma_ch_sums(self.p1@, None, body, ch, o);
         }
-        tick(Tracked(b), 16);
-        let c = match negotiate_ch_b(self.cfg, false, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
-            o.ks_sec, Ghost(ch), Tracked(b)) {
+        let c = match self.nego_b(false, Ghost(self.p1@), Ghost(None), Ghost(body), Ghost(ch), o, Tracked(b)) {
             Err(e) => return Err(e),
             Ok(c) => c,
         };
@@ -2103,11 +2158,9 @@ impl<'a> ServerHandshake<'a> {
         reveal(ch2_out);
         proof {
             lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
-            self.lemma_ch_sums(self.p2@, Some(ch_kept(self.p1@)), body, ch, o);
         }
-        tick(Tracked(b), 16);
-        let c = match negotiate_ch_b(self.cfg, true, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
-            o.ks_sec, Ghost(ch), Tracked(b)) {
+        let ghost k1 = Some(ch_kept(self.p1@));
+        let c = match self.nego_b(true, Ghost(self.p2@), Ghost(k1), Ghost(body), Ghost(ch), o, Tracked(b)) {
             Err(e) => return Err(e),
             Ok(c) => c,
         };
@@ -2701,12 +2754,18 @@ impl<'a> ServerHandshake<'a> {
             r.cfg_view() == cfg@,
             r.tp_view() == local_tp@,
     {
+        // our transport parameters into an exact buffer: made and zero-filled (`len + 1`), the caller's `Vec` freed
+        // (1), then copied (`len`)
+        let mut tp: CapVec<u8> = CapVec::new(local_tp.len());
+        tp.push_slice(local_tp.as_slice());
+        let tp = tp.into_vec();
+        assert(tp@ =~= local_tp@);
         // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
         let p1 = ChParser::new(true);
         let p2 = ChParser::new(false);
         let r = ServerHandshake {
             cfg,
-            local_tp,
+            local_tp: tp,
             phase: SpecPhase::Start,
             rd_i: Ghost(Seq::empty()),
             rd_h: Ghost(Seq::empty()),
@@ -3213,6 +3272,41 @@ impl<'a> ServerHandshake<'a> {
 }
 
 impl<'a> ServerHandshake<'a> {
+    /// Negotiation from the parser's summaries `o` of the ClientHello `ch` (`body`, run from `ch1`'s kept view into
+    /// `pv`), with the facts about `pv` the flight needs (split out of `ch1_nego` and `ch2_nego` for rlimit).
+    #[verifier::spinoff_prover]
+    fn nego(
+        &self,
+        h: bool,
+        Ghost(pv): Ghost<ChS>,
+        Ghost(ch1): Ghost<Option<ChKeptView>>,
+        Ghost(body): Ghost<Seq<u8>>,
+        Ghost(ch): Ghost<SpecClientHello>,
+        o: &ChOut,
+    ) -> (r: Result<Choice, u64>)
+        requires
+            self.fixed_ok(),
+            pv == ch_run(self.tab(), ch_init(ch1), body),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(pv),
+        ensures
+            r matches Ok(c) ==> rfc_negotiate(ch, self.cfg@, h) == Ok::<Choice, u64>(c),
+            r matches Err(e) ==> allowed_negotiate_err(ch, self.cfg@, h, e),
+            ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
+            ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
+            ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
+            ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
+    {
+        hide(rfc_negotiate);
+        hide(rfc_client_hello);
+        proof {
+            self.lemma_ch_sums(pv, ch1, body, ch, o);
+        }
+        let r = negotiate_ch(self.cfg, h, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt, o.ks_sec,
+            Ghost(ch));
+        r
+    }
+
     /// The ClientHello `m` in phase Start: the parser's verdict, negotiation, then the HelloRetryRequest or the flight.
     #[verifier::spinoff_prover]
     fn ch1_done(
@@ -3325,10 +3419,8 @@ impl<'a> ServerHandshake<'a> {
         }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
-            self.lemma_ch_sums(self.p1@, None, body, ch, o);
         }
-        let c = match negotiate_ch(self.cfg, false, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
-            o.ks_sec, Ghost(ch)) {
+        let c = match self.nego(false, Ghost(self.p1@), Ghost(None), Ghost(body), Ghost(ch), o) {
             Err(e) => return Err(e),
             Ok(c) => c,
         };
@@ -3467,10 +3559,9 @@ impl<'a> ServerHandshake<'a> {
         reveal(ch2_out);
         proof {
             lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
-            self.lemma_ch_sums(self.p2@, Some(ch_kept(self.p1@)), body, ch, o);
         }
-        let c = match negotiate_ch(self.cfg, true, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
-            o.ks_sec, Ghost(ch)) {
+        let ghost k1 = Some(ch_kept(self.p1@));
+        let c = match self.nego(true, Ghost(self.p2@), Ghost(k1), Ghost(body), Ghost(ch), o) {
             Err(e) => return Err(e),
             Ok(c) => c,
         };
@@ -4032,6 +4123,13 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
                 e,
             ),
     {
+        proof {
+            self.cfg.lemma_caps();
+            assert forall|i: int| 0 <= i < self.cfg@.len() implies chain_wf(#[trigger] self.cfg@[i]) && chain_capped(
+                self.cfg@[i].der,
+            ) by {}
+            crate::send_bound::theorem_send_bound(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
+        }
         let r = self.on_crypto_cv_b(level, data, rand, Tracked(b));
         proof {
             assert(crate::api::tls_events(r.1@) =~= crate::flight_s::evs_view(r.1@));
@@ -4042,6 +4140,13 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 
     fn pending(&self, level: Level) -> (r: bool) {
         ServerHandshake::pending(self, level)
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            crate::api::lemma_tls_cost_values();
+        }
+        tick(Tracked(b), 0x100);
     }
 }
 
@@ -4059,3 +4164,12 @@ mod ct_eq32_test {
         assert!(!super::ct_eq32(&a, &b));
     }
 }
+
+// `mem_len`'s 0x1000 covers the struct, and the fields `ServerHandshake::mem_len` counts as owning no heap have no drop glue, so
+// none holds an allocation (`cfg` is a borrow).
+const _: () = assert!(core::mem::size_of::<ServerHandshake<'static>>() <= 0x1000);
+const _: () = assert!(!core::mem::needs_drop::<SpecPhase>() && !core::mem::needs_drop::<Ghost<Seq<u8>>>()
+    && !core::mem::needs_drop::<Framer>() && !core::mem::needs_drop::<FinTok>()
+    && !core::mem::needs_drop::<Sha256Stream>() && !core::mem::needs_drop::<Ghost<Option<SpecClientHello>>>()
+    && !core::mem::needs_drop::<Ghost<Seq<SpecExt>>>() && !core::mem::needs_drop::<[u8; 32]>()
+    && !core::mem::needs_drop::<&'static ServerConfig>());

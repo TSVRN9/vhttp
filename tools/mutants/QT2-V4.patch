@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/ch_parser/field.rs b/crates/tls/src/ch_parser/field.rs
-index db01f48f..a4f393b4 100644
+index f8686b4..5d830d7 100644
 --- a/crates/tls/src/ch_parser/field.rs
 +++ b/crates/tls/src/ch_parser/field.rs
-@@ -523,7 +523,7 @@ impl XChS {
+@@ -543,7 +543,7 @@ impl XChS {
  /// `e` is the alert `ch_pick`, `rfc_client_hello`'s steps 2-10 (each cited in client_hello.rs), gives the ClientHello
  /// inputs `i`. A stricter refusal than its fails `pick`'s proof.
  pub open spec fn pick_allowed_err(i: ChIn, e: u64) -> bool {
