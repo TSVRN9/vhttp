@@ -272,27 +272,57 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         match l {
             Level::Initial => self.keys[0] = Some(kp),
             Level::Handshake => {
-                if matches!(self.level, Level::Initial) {
-                    self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
-                    self.init_rx = Ghost(self.s.view().conn);
-                }
+                self.to_handshake(Tracked(b));
                 self.keys[1] = Some(kp);
-                self.level = Level::Handshake;
             },
             Level::OneRtt => self.keys[2] = Some(kp),
         }
         proof {
-            let k1 = self.keys.deep_view();
-            assert(k1[2] == self.keys@[2].deep_view());
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
             assert(v0.keys[2] == old(self).keys@[2].deep_view());
-            if l is Handshake {
-                let vm = SpecQuicServer { keys: self.view().keys, ..v0 };
-                if v0.level is Initial {
-                    lemma_leave_initial(v0, SpecQuicServer { level: Level::Handshake, init_end: self.init_end,
-                        init_rx: self.init_rx@, ..v0 }, Level::Handshake);
-                } else {
-                    reveal(qsg_init_ok);
-                }
+        }
+    }
+
+    /// TLS receives at Handshake: leaving Initial, `init_end` and `init_rx` record what the connection received there.
+    #[verifier::spinoff_prover]
+    fn to_handshake(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+                <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_h3s(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer {
+                level: Level::Handshake,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            old(b).n() - final(b).n() <= k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        if matches!(self.level, Level::Initial) {
+            self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
+            self.init_rx = Ghost(self.s.view().conn);
+            self.level = Level::Handshake;
+            proof {
+                lemma_leave_initial(v0, self.view(), Level::Handshake);
+            }
+        } else {
+            self.level = Level::Handshake;
+            proof {
+                reveal(qsg_init_ok);
             }
         }
     }
