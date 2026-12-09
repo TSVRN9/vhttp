@@ -1,4 +1,5 @@
-//! The secret-reach check's deep tables (CT-PROVE9; interface first: the specs and the extended claim, no exec yet).
+//! The secret-reach check's deep tables (CT-PROVE9): the specs and the extended claim (exec: `taint_dx`, `taint_dcall`,
+//! `taint_dw`, `taint_dterm`, `taint_dround`, `taint_dflow`).
 //! They carry CTP8-R2 (typed provenance), CTP8-R3 (per-call-site summaries) and CTP8-R4 (object identity apart from the
 //! numeric address; nullness apart from both), plus two parts the measurement showed the route
 //! needs (CT-PROVE9 report): an index is checked on its own bytes, and an excluded fn changes only the memory it writes.
@@ -67,8 +68,8 @@
 //! reached fn also allowed when its flows are clean on the concrete table (`dflow_ok`). `lemma_d_top` shows a closed
 //! table always exists (the full one), and `lemma_sound_d` that the shipped claim implies the extended one: the
 //! extension only adds a way to be allowed. Neither is a soundness proof: like `taint_sound`'s, the claim's force lies in
-//! the rules matching the MIR semantics, which the statement fixes and the coordinator accepts. `taint_vd::taint_pipeline` switches its ensures to `taint_sound_d` when the
-//! exec fixpoint lands (CT-PROVE9 build).
+//! the rules matching the MIR semantics, which the statement fixes and the coordinator accepts. `taint_vd::taint_pipeline`
+//! ensures `taint_sound_d`, and `taint_sound` when no reached fn is allowed by the deep test alone.
 #[allow(unused_imports)]
 use crate::mir::*;
 use crate::json::Json;
@@ -764,7 +765,22 @@ pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq<
     }
 }
 
+/// A call: its effects on the caller (`d_call_eff`); and a callee the reach analyses but does not follow (an excluded fn)
+/// still runs an instance whose context holds the arguments' facts (`dctx_ok`), so what it calls is judged with the
+/// secret it was handed (its result and writes stay opaque: every kind of what enters). Without it an excluded fn ran
+/// only its entry instance, which holds no secret, and every fn reached only through it passed the deep test
+/// (docs/rca/2026-12-09-taint-deep-excluded-context.md).
 pub open spec fn d_call(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, f: Seq<ISet<DF>>, o: Seq<bool>, i: nat, y: nat,
+    func: Operand, args: Seq<Operand>, dest: Place, target: Option<BasicBlockIdx>, unwind: Json) -> bool
+{
+    &&& d_call_eff(m, pol, tp, b, dt, f, o, i, y, func, args, dest, target, unwind)
+    &&& match call_target(m, func, args.len()) {
+        Some(j) => analysed(m, pol, j) && !follows(m, pol, tp, j) ==> dctx_ok(m, tp, b, dt, f, i, j, y, args),
+        None => true,
+    }
+}
+
+pub open spec fn d_call_eff(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, f: Seq<ISet<DF>>, o: Seq<bool>, i: nat, y: nat,
     func: Operand, args: Seq<Operand>, dest: Place, target: Option<BasicBlockIdx>, unwind: Json) -> bool
 {
     let en = denter(m, tp, b, f, o, i, func, args);
@@ -1259,8 +1275,8 @@ proof fn lemma_dcall_top(m: MirCrate, pol: Policy, tp: TPol, b: Body, o: Seq<boo
     }
     match call_target(m, func, args.len()) {
         Some(j) => {
+            if analysed(m, pol, j) { assert(dctx_ok(m, tp, b, dt, f, i, j, y, args)); }
             if follows(m, pol, tp, j) {
-                assert(dctx_ok(m, tp, b, dt, f, i, j, y, args));
                 assert forall|k: int| 0 <= k < args.len() implies match #[trigger] args[k] {
                     Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),
                     Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, dt.ins[y as int].f, dback_set(dt.ins[y as int].f, (k + 1) as nat))),

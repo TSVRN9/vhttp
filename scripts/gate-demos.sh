@@ -2560,6 +2560,20 @@ fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
+# the deep tables (crates/ctmir/src/taint_deep.rs, CT-PROVE9): a branch on a public field read behind a reference beside a
+# secret field passes by the deep test alone, and its exclude is needless; a secret written through the pointer a callee
+# returns via its own local, and a copy of memory an excluded fn's result points at, fail (docs/rca/2026-12-09-taint-deep-exit-links.md);
+# a fn reached only through an excluded fn that branches on the secret fails (docs/rca/2026-12-09-taint-deep-excluded-context.md)
+fresh taint; echo 'source ct_taint::deep_field x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on a public field read behind a reference beside a secret field (deep test)" tf
+fresh taint; printf 'source ct_taint::deep_field x  # demo\nexclude ct_taint::deep_field  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclude the deep test cleans" "fail needless-exclude ct_taint::deep_field" tf
+fresh taint; echo 'source ct_taint::exit_link x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through the pointer a callee returns via its own local, then branched on" "fail unlisted ct_taint ct_taint::exit_link" tf
+fresh taint; printf 'source ct_taint::cut_copy x  # demo\nexclude ct_taint::ext_ref  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a copy of memory an excluded fn's result points at" "fail unlisted ct_taint ct_taint::cut_copy" tf
+fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass_on  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell

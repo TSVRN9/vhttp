@@ -18,7 +18,7 @@ use vstd::prelude::*;
 
 verus! {
 
-/// A call whose callee is not followed, on the caller's table: `d_call` holds (for any instance choice) once nothing
+/// A call whose callee is not followed, on the caller's table: `d_call_eff` holds (for any instance choice) once nothing
 /// changed.
 pub fn x_call_nf(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>,
     i: usize, func: &Operand, args: &Vec<Operand>, dest: &Place, target: &Option<BasicBlockIdx>, unwind: &Json,
@@ -26,7 +26,7 @@ pub fn x_call_nf(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Ve
     requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), tabs_all(*m, *pol, *tp, tabs@), dt.wr == wr@, dt.wu == wu@,
         call_target(*m, *func, args@.len()) matches Some(j) ==> !follows(*m, *pol, *tp, j),
     ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
-        xt_same(old(t)@, final(t)@) ==> d_call(*m, *pol, *tp, *b, dt, xt_view(final(t)@), ob@, i as nat, y, *func, args@, *dest, *target, *unwind),
+        xt_same(old(t)@, final(t)@) ==> d_call_eff(*m, *pol, *tp, *b, dt, xt_view(final(t)@), ob@, i as nat, y, *func, args@, *dest, *target, *unwind),
 {
     let (cal, tg) = crate::taint_x::x_call_target(m, func, args.len());
     let orig = match cal { Some(j) => j < ob.len() && ob[j], None => false };
@@ -135,34 +135,54 @@ pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
                     }
                 }
             } else {
+                // an analysed callee that is not followed (excluded): its instance takes the arguments' facts
+                let an = match tg { Some(j) => tabs[j].analysed, None => false };
+                let mut c = false;
+                if an {
+                    let j = match tg { Some(j) => j, None => { proof { assert(false); } return; } };
+                    proof { assert(crate::taint_x::tab_ok(*m, *pol, *tp, j as nat, tabs@[j as int])); }
+                    x_call_ctx(m, tp, b, ins, byfn, x, bb, i, j, args, tabs[j].nloc, tabs[j].tg.len(), kmax, &mut c);
+                    proof {
+                        assert forall|z: int| 0 <= z < ins@.len() implies #[trigger] shape_ok(*m, ins@[z]) by {
+                            if z < i0.len() { assert(shape_ok(*m, i0[z])); }
+                        }
+                    }
+                }
+                let ghost i1 = ins@;
+                let ghost c1 = c;
                 proof { assert(xi_wf(ins@[x as int])); }
                 let mut t = x_take_f(ins, x);
                 let ghost t0 = t@;
-                let mut c = false;
                 x_call_nf(m, pol, tp, tabs, b, &mut t, &tabs[i].pb, i, func, args, destination, target, unwind, wr, wu, ob,
-                    Ghost(DTabs { ins: xis_view(i0), c: Seq::empty(), wr: wr@, wu: wu@ }), Ghost(i0[x as int].cs@[bb as int] as nat), &mut c);
+                    Ghost(DTabs { ins: xis_view(i1), c: Seq::empty(), wr: wr@, wu: wu@ }), Ghost(i1[x as int].cs@[bb as int] as nat), &mut c);
                 x_put_f(ins, x, t);
                 if c { *ch = true; }
                 proof {
-                    assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by { if z != x as int { assert(ins@[z] == i0[z]); } }
+                    assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by { if z != x as int { assert(ins@[z] == i1[z]); } }
                     assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {
-                        assert(byfn_ok(i0, byfn@));
-                        if byfn@[j2]@[w2] != x { assert(ins@[byfn@[j2]@[w2] as int] == i0[byfn@[j2]@[w2] as int]); }
+                        assert(byfn_ok(i1, byfn@));
+                        if byfn@[j2]@[w2] != x { assert(ins@[byfn@[j2]@[w2] as int] == i1[byfn@[j2]@[w2] as int]); }
                     }
                     assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
                         && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
-                        if z != x as int { assert(ins@[z] == i0[z]); }
+                        assert(i1[z].j == i0[z].j);
+                        if z != x as int { assert(ins@[z] == i1[z]); }
                     }
                     assert forall|z: int| 0 <= z < ins@.len() implies #[trigger] shape_ok(*m, ins@[z]) by {
-                        if z != x as int { assert(ins@[z] == i0[z]); } else { assert(shape_ok(*m, i0[z])); }
+                        if z != x as int { assert(ins@[z] == i1[z]); } else { assert(shape_ok(*m, i1[z])); }
                     }
                     if !c {
-                        lemma_put_same(i0, ins@, x as int);
+                        assert(!c1);
+                        match tg { Some(j) => { assert(crate::taint_x::tab_ok(*m, *pol, *tp, j as nat, tabs@[j as int])); }, None => {} }
+                        assert(ins@[x as int].cs == i1[x as int].cs);
+                        lemma_put_same(i1, ins@, x as int);
+                        assert(xis_same(i0, i1));
                         assert forall|dt: DTabs| #[trigger] dt_of(dt, ins@, wr@, wu@) implies
                             d_term(*m, *pol, *tp, *b, dt, xis_view(ins@)[x as int].f, ob@, i as nat, ins@[x as int].cs@[bb as int] as nat, *tk) by {
-                            assert(dt == DTabs { ins: xis_view(i0), c: dt.c, wr: wr@, wu: wu@ });
+                            assert(dt == DTabs { ins: xis_view(i1), c: dt.c, wr: wr@, wu: wu@ });
                             lemma_same_view(t0, t@);
                             assert(xis_view(ins@)[x as int].f == xt_view(t@));
+                            assert(xis_view(ins@) == xis_view(i1));
                         }
                     }
                 }
