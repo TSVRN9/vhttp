@@ -82,6 +82,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
     })
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
+    &&& v.tls.cfg == v0.tls.cfg
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
     &&& v.h3s.conn.v_phase_spec() is Open ==> forall|k: PacketKind|
@@ -121,6 +122,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     ensures
         qs_ensures_tls_step(v0, v, now, r, max),
         qsg_core_ok(v),
+        v.tls.cfg == v0.tls.cfg,
         v == (SpecQuicServer {
             h3s: v.h3s,
             tls: v.tls,
@@ -363,6 +365,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_tls_step(max as nat),
         ensures
+            final(self).view().tls.cfg == old(self).view().tls.cfg,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,

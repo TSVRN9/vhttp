@@ -173,6 +173,7 @@ pub open spec fn feed_tls_post(
     })
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
+    &&& v.tls.cfg == v0.tls.cfg
     &&& ok && !(v0.tls.hs.phase is Failed) ==> !(v.tls.hs.phase is Failed)
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
@@ -604,6 +605,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             max <= MAX_FEED,
             old(b).n() >= x_feed(l, max as nat),
         ensures
+            final(self).view().tls.cfg == old(self).view().tls.cfg,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
