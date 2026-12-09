@@ -340,6 +340,7 @@ impl CryptoStream {
             crypto_contiguous(r) == 0,
             r.held_spec() == 0,
             r.td_nodes() == 0,
+            r.end_spec() == 0,
     {
         let r = CryptoStream {
             base: 0,

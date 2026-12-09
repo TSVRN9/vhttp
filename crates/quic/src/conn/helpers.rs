@@ -53,6 +53,15 @@ pub open spec fn crypto_drained(c: Connection, k: PacketKind) -> bool {
     c.crypto_base_spec(k) == c.crypto_contiguous_spec(k)
 }
 
+/// The `n` bytes `crypto_read(k, ..)` hands over: level `k`'s received bytes (RFC 9000 §19.6: the CRYPTO frames' data
+/// at their offsets) from its read offset on (QS-G, QSG-G2).
+pub open spec fn crypto_read_bytes(c: Connection, k: PacketKind, n: nat) -> Seq<u8> {
+    crate::reassembly::rfc_prefix(
+        crate::reassembly::rfc_received(c.crx_spec(k).inserted_frames()),
+        c.crx_spec(k).base_spec() + n,
+    ).subrange(c.crx_spec(k).base_spec() as int, (c.crx_spec(k).base_spec() + n) as int)
+}
+
 /// How many bytes `crypto_read(k, max)` takes on an open connection: `max`, or every unread in-order byte if fewer.
 pub open spec fn crypto_read_len(c: Connection, k: PacketKind, max: u64) -> nat {
     if max as int <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) {
@@ -324,6 +333,7 @@ pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 #[verifier::spinoff_prover]
 pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
     ensures
+        final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
         forall|i: int|
@@ -339,6 +349,7 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
     let mut i: usize = 0;
     while i < reg.len()
         invariant
+            out@.len() <= s0.len() + i,
             i <= reg@.len(),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
@@ -393,6 +404,7 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
 #[verifier::spinoff_prover]
 pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
     ensures
+        final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
         forall|i: int|
@@ -408,6 +420,7 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
     let mut i: usize = 0;
     while i < used.len()
         invariant
+            out@.len() <= s0.len() + i,
             i <= used@.len(),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
