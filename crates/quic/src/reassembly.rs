@@ -955,7 +955,8 @@ impl Reassembly {
 impl Reassembly {
     /// T7: the bytes the buffer holds (its ring's).
     pub closed spec fn heap_bytes(&self) -> nat {
-        self.r.heap_bytes()
+        let Reassembly { r, end: _, cnt: _, ins: _ } = *self;
+        r.heap_bytes()
     }
 
     /// At most a full slot vector and `page_bytes()` per allocated page.

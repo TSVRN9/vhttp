@@ -1836,6 +1836,13 @@ spec fn nsome(s: Seq<Option<Box<Page>>>) -> nat
     }
 }
 
+/// T7: an allocated page's bytes: its box and its byte buffer's capacity (CMEM-R1: every field named, so a field
+/// added later needs a term here).
+spec fn page_heap(p: Page) -> nat {
+    let Page { bytes, have: _, held: _ } = p;
+    PAGE_BOX_BYTES as nat + bytes.cap()
+}
+
 /// The bytes the allocated pages of slots `s` take: each one's box and its buffer's capacity.
 spec fn slots_bytes(s: Seq<Option<Box<Page>>>) -> nat
     decreases s.len(),
@@ -1844,7 +1851,7 @@ spec fn slots_bytes(s: Seq<Option<Box<Page>>>) -> nat
         0
     } else {
         slots_bytes(s.drop_last()) + match s.last() {
-            Some(b) => PAGE_BOX_BYTES as nat + b.bytes.cap(),
+            Some(b) => page_heap(*b),
             None => 0,
         }
     }
@@ -1899,7 +1906,8 @@ proof fn lemma_slots_bytes(s: Seq<Option<Box<Page>>>)
 impl Ring {
     /// T7: the bytes the ring holds: its slot vector at its capacity, and each allocated page's box and buffer.
     pub closed spec fn heap_bytes(&self) -> nat {
-        match self.slots {
+        let Ring { base: _, first: _, np: _, w: _, slots } = *self;
+        match slots {
             Some(v) => v.cap() * (SLOT_BYTES as nat) + slots_bytes(v@),
             None => 0,
         }

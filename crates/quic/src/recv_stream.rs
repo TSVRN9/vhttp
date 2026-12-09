@@ -2868,7 +2868,22 @@ impl RecvStream {
 impl RecvStream {
     /// T7: the bytes the receiving part holds: its reassembly buffer's, none once reset and read.
     pub closed spec fn heap_bytes(&self) -> nat {
-        match self.re {
+        let RecvStream {
+            id: _,
+            state: _,
+            re,
+            high: _,
+            final_size: _,
+            credit: _,
+            stopped: _,
+            stop_pending: _,
+            pend: _,
+            unpolled: _,
+            stop_ev: _,
+            trace: _,
+            emitted: _,
+        } = *self;
+        match re {
             Some(r) => r.heap_bytes(),
             None => 0,
         }

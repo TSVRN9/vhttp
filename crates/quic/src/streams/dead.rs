@@ -1,4 +1,5 @@
 use super::*;
+use super::mem::*;
 
 verus! {
 
@@ -25,6 +26,7 @@ impl Streams {
                 }
             }
             lemma_sum_w_nonneg(s);
+            self.lemma_ents_bytes_cap();
         }
         DeadStreams { entries: self.entries }
     }
@@ -35,6 +37,8 @@ impl DeadStreams {
         &&& self.entries.wf()
         &&& self.entries@.len() <= max_entries()
         &&& forall|k: int| 0 <= k < self.entries@.len() ==> dead_ok(#[trigger] self.entries@[k])
+        // T7: the bytes held, carried from the open streams' bound (`reap` never raises an entry's).
+        &&& ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat
     }
 
     /// D13's measure for a closed connection's streams: one per entry and its sending part's weighted nodes, and one
@@ -155,7 +159,9 @@ impl DeadStreams {
             if let Some(p) = ne.send {
                 let q = e0.send->0;
                 lemma_wt(p.ranges_held(), p.td_nodes(), q.ranges_held(), q.td_nodes());
+                assert(p.heap_bytes() <= q.heap_bytes());
             }
+            assert(ent_bytes(ne) <= ent_bytes(e0));
         }
         if keep {
             let Ghost(cw2) = self.entries.em_swap(k, Ghost(n), &mut e);
@@ -163,6 +169,7 @@ impl DeadStreams {
                 work = work + cw2;
                 assert(self.entries@ =~= s0.update(n as int, ne));
                 lemma_sum_update(s0, n as int, ne, 11);
+                lemma_ents_bytes_update(s0, n as int, ne);
                 assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
                     if j != n {
                         assert(self.entries@[j] == s0[j]);
@@ -176,6 +183,7 @@ impl DeadStreams {
                 work = work + c_rfree() + c_sfree() + cj;
                 assert(self.entries@ =~= s0.remove(n as int));
                 lemma_sum_remove(s0, n as int, 11);
+                lemma_ents_bytes_remove(s0, n as int);
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
@@ -196,6 +204,23 @@ impl DeadStreams {
     }
 }
 
+
+impl DeadStreams {
+    /// T7: the bytes the closed connection's entry map holds.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let DeadStreams { entries } = *self;
+        ents_bytes(entries@)
+    }
+
+    /// Within `STREAMS_MEM_CAP` (`wf` carries it from `into_dead`).
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= STREAMS_MEM_CAP as nat,
+    {
+    }
+}
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl DeadStreams {
@@ -251,13 +276,16 @@ impl DeadStreams {
             if let Some(p) = ne.send {
                 let q = e0.send->0;
                 lemma_wt(p.ranges_held(), p.td_nodes(), q.ranges_held(), q.td_nodes());
+                assert(p.heap_bytes() <= q.heap_bytes());
             }
+            assert(ent_bytes(ne) <= ent_bytes(e0));
         }
         if keep {
             self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
             proof {
                 assert(self.entries@ =~= s0.update(n as int, ne));
                 lemma_sum_update(s0, n as int, ne, 11);
+                lemma_ents_bytes_update(s0, n as int, ne);
                 assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
                     if j != n {
                         assert(self.entries@[j] == s0[j]);
@@ -272,6 +300,7 @@ impl DeadStreams {
             proof {
                 assert(self.entries@ =~= s0.remove(n as int));
                 lemma_sum_remove(s0, n as int, 11);
+                lemma_ents_bytes_remove(s0, n as int);
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
