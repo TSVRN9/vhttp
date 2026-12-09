@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -544,8 +544,16 @@ impl SpecConn {
         self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
     }
 
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
+    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
+    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
+    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
+    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec())
+        match self.rs {
+            Some(v) => pto_max(v, self.paths.paths.ids(), self.v_peer_mad_spec()),
+            None => self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec()),
+        }
     }
 
     /// When space `k`'s PTO fires: never for a dead space, with nothing in flight, or while §8.1

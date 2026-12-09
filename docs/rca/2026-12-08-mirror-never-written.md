@@ -31,7 +31,7 @@
   - The probe flags are no longer read on the budgeted chain: `probe_owed(k)` reads `rs`'s `probes_owed`, and
     `commit_record_b` consumes the probe through `rec_step_sent`. The pre-cutover chain, gated `!budgeted()`, still
     reads the flags.
-  - The placeholder PTO goes through the same discipline: `pto_spec` reads `rs` (carryover sc-qc6-pto-source).
+  - The placeholder PTO goes through the same discipline: `pto_spec` reads `rs` (closed in QC6-CUT6: `pto_max`, ruling QC6CUT6-R6).
 - **Evidence**: with the tie in `wf_pn` and `on_frame_b`'s ACK on `rs`, leaving out `raise_largest_acked` fails
   `on_ack_frame_rs`'s `final(self).wf()`, through `lemma_rs_conn`'s requirement
   `c1.sent(k).largest_acked_spec() == c1.rs->0.store(k).largest_acked_spec()`.

@@ -748,7 +748,10 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
     ensures
         this.v_pto_spec() == ({
-            this.rec.pto_us_spec(PacketKind::OneRtt, this.v_peer_mad_spec())
+            match this.rs {
+                Some(v) => pto_max(v, this.paths.paths.ids(), this.v_peer_mad_spec()),
+                None => this.rec.pto_us_spec(PacketKind::OneRtt, this.v_peer_mad_spec()),
+            }
         }),
 {
 }

@@ -49,8 +49,19 @@ impl<'a> QuicServer<'a> {
         reveal(wf_init);
         reveal(wf_h3);
         let ghost c0 = self.h3.conn_spec();
-        self.h3.on_timeout(now, rand, app);
+        // `H3Server::on_timeout`'s body, whose `budgeted` this ensures (its generated relation stays as it is).
+        self.h3.conn_mut().on_timeout(now, rand);
+        let ghost c1 = self.h3.conn_spec();
         proof {
+            self.h3.lemma_conn_wf();
+        }
+        self.h3.pump(app);
+        proof {
+            Connection::lemma_crypto_kept_trans(c0, c1, self.h3.conn_spec());
+            self.h3.conn_spec().lemma_keeps_now(c1);
+            if now < u64::MAX {
+                self.h3.conn_spec().lemma_keeps_elim(c1, now);
+            }
             Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
             self.h3.lemma_conn_wf();
             lemma_held_ok_kept(self.h3.conn_spec(), c0);

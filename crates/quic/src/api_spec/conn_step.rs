@@ -12,7 +12,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -159,6 +159,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
+    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -484,6 +485,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
+    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -605,6 +607,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
+    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto

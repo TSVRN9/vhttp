@@ -82,6 +82,7 @@ mod rx;
 mod rx_frames;
 mod cids;
 mod close;
+pub use close::*;
 mod tls;
 mod app;
 mod poll;
