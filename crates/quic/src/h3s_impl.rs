@@ -213,6 +213,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::client_scid_len(self, Tracked(b))
     }
 
+    fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams) {
+        H3ServerG::<C, H>::local_params(self, Tracked(b))
+    }
+
     fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::has_stream_backlog(self, Tracked(b))
     }

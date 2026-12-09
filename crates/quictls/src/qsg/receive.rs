@@ -1,0 +1,532 @@
+//! `receive` (T2's per-datagram step; legacy `receive_b` over `S` and `T`): the pipeline under the keys held, TLS's
+//! step on the CRYPTO bytes it added, the refeed once TLS completed on this datagram, the stash (D13), then `settle`.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::apply::*;
+use super::cost::*;
+use super::feed::*;
+use super::inv::*;
+use super::pipe::*;
+use super::tls_step::*;
+use super::events::*;
+use tls::hs_exec::EV_CAP;
+use tls::api::TLS_SEND_MAX;
+use super::*;
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_view::SpecRand;
+#[cfg(verus_keep_ghost)]
+use crate::api::qs_rand;
+use crate::server::{Rand, MAX_FEED};
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+use quic::aead::MAX_UDP_PAYLOAD;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::{h3s_step_receive, h3s_step_refeed};
+use quic::crypto_stream::MAX_CRYPTO_BUFFER;
+use quic::datagram::PathId;
+use quic::h3s_event::AppEvent;
+use quic::lifecycle::Phase;
+use super::settle::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::{qs_events, x_qs_bytes};
+use quic::payload::PacketKind;
+use tls::flight::Level;
+
+verus! {
+
+/// `refeed`'s charge: the pipeline's refeed of `d`, then the 1-RTT feed of at most `max` bytes.
+pub open spec fn x_refeed(d: nat, max: nat) -> nat {
+    k_bytes(d) + x_feed(Level::OneRtt, max)
+}
+
+/// `refeed`'s outcome from `v0`: `s2b` after the pipeline's refeed, then the 1-RTT feed (`receive_mid`'s refeed half).
+#[verifier::opaque]
+pub open spec fn refeed_post(
+    v0: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    max: nat,
+    s2b: SpecQuicServer,
+) -> bool {
+    &&& qsg_core_ok(v)
+    &&& v == (SpecQuicServer {
+        h3s: v.h3s,
+        tls: v.tls,
+        keys: v.keys,
+        level: v.level,
+        init_end: v.init_end,
+        fed_i: v.fed_i,
+        fed_h: v.fed_h,
+        init_rx: v.init_rx,
+        log: v.log,
+        ..v0
+    })
+    &&& qs_ensures_refeed(v0, v, d, path, now, r, max)
+    &&& h3s_step_refeed(v0.h3s, v0.keys, d, path, now, r.refeed, s2b.h3s)
+    &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..v0 })
+    &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb)
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
+}
+
+/// `receive`'s steps before the stash (`receive_mid` up to `s3 = v`), and what `settle` needs of `v`.
+#[verifier::opaque]
+pub open spec fn rx_post(
+    v0: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+) -> bool {
+    &&& h3s_step_receive(v0.h3s, v0.keys, d, path, now, r.conn, s1.h3s)
+    &&& s1 == (SpecQuicServer { h3s: s1.h3s, ..v0 })
+    &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
+    &&& s2.stash == s1.stash
+    &&& if !v0.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        &&& qs_ensures_refeed(s2, v, d, path, now, r, feed_max(d))
+        &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
+        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
+        &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
+        &&& v.stash == s2.stash
+    } else {
+        s2b == s2 && v == s2
+    }
+    &&& qsg_core_ok(v)
+    &&& v.stash == v0.stash
+    &&& v.keys.len() == 3
+    &&& v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn)
+    &&& v_loads_ok(v.h3s.conn)
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
+}
+
+/// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.
+pub open spec fn x_rx(d: nat, max: nat) -> nat {
+    2 * k_h3s() + k_bytes(d) + x_tls_step(max) + x_refeed(d, max)
+}
+
+/// The stash's charge: four getters, the old datagram's free (one allocation), the new one's allocation, its zeroed
+/// bytes and its copy (ruling QSG-R7).
+pub open spec fn x_stash(d: nat) -> nat {
+    5 * k_h3s() + 2 * d + 2
+}
+
+/// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
+/// hold, the loads within theirs, the events' load grown by at most the datagram's bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, max: nat)
+    requires
+        qsg_conn_ok(v0),
+        conn_inv(v0.h3s.conn),
+        s1 == (SpecQuicServer { h3s: s1.h3s, ..v0 }),
+        h3s_step_receive(v0.h3s, v0.keys, d, path, now, rand, s1.h3s),
+        dgram_g(d) <= max,
+    ensures
+        qsg_core_ok(s1),
+        held_ok_plus(s1.h3s.conn, max),
+        v_loads_ok(s1.h3s.conn),
+        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    reveal(h3s_step_receive);
+    let c0 = v0.h3s.conn;
+    let c1 = s1.h3s.conn;
+    lemma_pipe_step(c0, v0.keys, d, path, now, rand, c1);
+    lemma_core_kept_g(v0, s1, dgram_g(d));
+    assert(v_loads_ok(c0)) by {
+        assert forall|k: PacketKind| #[trigger] c0.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+            assert(c0.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
+        }
+    }
+    lemma_loads_g(c1, c0, dgram_g(d));
+    assert forall|k: PacketKind| #[trigger] c1.v_crypto_held(k) <= MAX_CRYPTO_BUFFER + max by {
+        assert(c0.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
+    }
+}
+
+/// `receive`'s ledger (ruling QSG-R2): the pipeline, TLS's step and the refeed (`x_rx`, at most `m <= d` bytes per
+/// feed), the stash, and `settle`'s pump on the events held before plus what the pipeline's two passes queued.
+pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
+    requires
+        m <= d,
+    ensures
+        x_rx(d, m) + x_stash(d) + x_settle(e + 2 * d) <= x_qs_bytes(d + e, n),
+{
+    lemma_cost_floor(0, d + e, n);
+    tls::api::lemma_tls_cost_values();
+    assert(tls::hs_exec::EV_CAP == 6);
+    assert(tls::api::c_tls_byte() * (m + 1) == 0x200 * m + 0x200);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s());
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b70d000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd0d000);
+    assert(x_feed(Level::Initial, m) == 0x1089c7f208 + 0x100200 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a27f208 + 0x100200 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a27f208 + 0x100200 * m);
+    assert(x_rx(d, m) == 0x10c3d90618 + 0x200000 * d + 0x300600 * m);
+    let l = e + 2 * d;
+    assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
+    assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
+}
+
+/// `x_settle` grows with the events it pumps.
+pub proof fn lemma_settle_mono(a: nat, c: nat)
+    requires
+        a <= c,
+    ensures
+        x_settle(a) <= x_settle(c),
+{
+    assert((a + 1) * k_h3s() <= (c + 1) * k_h3s()) by (nonlinear_arith)
+        requires
+            a <= c,
+    ;
+}
+
+/// `rx_post` from its parts: the pipeline (`v0` to `s1`), TLS's step (`s1` to `s2`), and the refeed (`s2` to `v`
+/// through `s2b`) when TLS completed on this datagram (`refed`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_rx_post(
+    v0: SpecQuicServer,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+    s2b: SpecQuicServer,
+    v: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    was: bool,
+    refed: bool,
+)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.stash == v0.stash,
+        s1 == (SpecQuicServer { h3s: s1.h3s, ..v0 }),
+        h3s_step_receive(v0.h3s, v0.keys, d, path, now, r.conn, s1.h3s),
+        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
+        qsg_core_ok(s2),
+        qsg_keys_ok(s2),
+        s2 == (SpecQuicServer {
+            h3s: s2.h3s,
+            tls: s2.tls,
+            keys: s2.keys,
+            level: s2.level,
+            init_end: s2.init_end,
+            fed_i: s2.fed_i,
+            fed_h: s2.fed_h,
+            init_rx: s2.init_rx,
+            log: s2.log,
+            ..s1
+        }),
+        refed == (!was && s2.h3s.conn.v_live(PacketKind::OneRtt)),
+        refed ==> refeed_post(s2, v, d, path, now, r, feed_max(d), s2b),
+        !refed ==> v == s2 && s2b == s2,
+        v.keys.len() == 3,
+    ensures
+        rx_post(v0, v, d, path, now, r, s1, s2, s2b),
+{
+    reveal(rx_post);
+    lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+    if refed {
+        reveal(refeed_post);
+    }
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+    /// The datagram's 1-RTT packet again under the keys TLS just installed, then the 1-RTT CRYPTO bytes it added, to
+    /// TLS (legacy `refeed_b`). Any such byte is unexpected_message, a close TLS requires at once.
+    #[verifier::spinoff_prover]
+    fn refeed(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            max <= MAX_FEED,
+            dgram_g(d@) <= max,
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
+            v_loads_ok(old(self).view().h3s.conn),
+            old(b).n() >= x_refeed(d@.len() as nat, max as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            exists|s2b: SpecQuicServer| #[trigger]
+                refeed_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), max as nat, s2b),
+            old(b).n() - final(b).n() <= x_refeed(d@.len() as nat, max as nat),
+    {
+        hide(qs_ensures_feed);
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        let ghost g = dgram_g(d@);
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        self.s.refeed(d, path, now, &r.refeed, &self.keys, Tracked(b));
+        let ghost s2b = self.view();
+        let ghost cb = s2b.h3s.conn;
+        proof {
+            self.s.lemma_wf();
+            reveal(h3s_step_refeed);
+            lemma_refeed_pipe(c0, v0.keys, d@, path, now, r.refeed@, cb);
+            lemma_core_kept_g(v0, s2b, g);
+            lemma_loads_g(cb, c0, g);
+            lemma_kept_g_elim(cb, c0, g);
+        }
+        let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));
+        proof {
+            reveal(qs_ensures_feed);
+            let v = self.view();
+            let c = v.h3s.conn;
+            self.s.lemma_wf();
+            lemma_ev_fed(c, cb);
+            if c.v_phase_spec() is Open {
+                assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
+                assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k)
+                    by {
+                    if !(k is OneRtt) {
+                        assert(!c.v_live(k));
+                    }
+                }
+                lemma_held_ok_of(c);
+            }
+            assert(v_loads_ok(c)) by {
+                assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+                    assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+                }
+            }
+            assert(qs_ensures_feed(s2b, v, Level::OneRtt, now, qs_rand(*r), true, max as nat, ok, wx.0, wx.1));
+            reveal(refeed_post);
+            assert(refeed_post(v0, v, d@, path, now, qs_rand(*r), max as nat, s2b));
+        }
+    }
+
+    /// The pipeline under the keys held (`H3ServerApi::receive`): only the connection moves.
+    #[verifier::spinoff_prover]
+    fn rx_pipe(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= k_bytes(d@.len() as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            h3s_step_receive(old(self).view().h3s, old(self).view().keys, d@, path, now, r.conn@, final(self).view().h3s),
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == 3,
+            held_ok_plus(final(self).view().h3s.conn, feed_max(d@)),
+            v_loads_ok(final(self).view().h3s.conn),
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + d@.len(),
+            old(b).n() - final(b).n() <= k_bytes(d@.len() as nat),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        self.s.receive(d, path, now, &r.conn, &self.keys, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_rx_pipe(v0, self.view(), d@, path, now, r.conn@, feed_max(d@));
+        }
+    }
+
+    /// The refeed when TLS completed on this datagram (`was`: 1-RTT was complete before it), else nothing.
+    #[verifier::spinoff_prover]
+    fn maybe_refeed(&mut self, was: bool, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize,
+        Tracked(b): Tracked<&mut Budget>) -> (res: (bool, Ghost<SpecQuicServer>))
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            qsg_core_ok(old(self).view()),
+            max <= MAX_FEED,
+            max == feed_max(d@),
+            dgram_g(d@) <= max,
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
+            v_loads_ok(old(self).view().h3s.conn),
+            old(b).n() >= k_h3s() + x_refeed(d@.len() as nat, max as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            res.0 == (!was && old(self).view().h3s.conn.v_live(PacketKind::OneRtt)),
+            res.0 ==> refeed_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), max as nat, res.1@),
+            !res.0 ==> final(self).view() == old(self).view() && res.1@ == old(self).view(),
+            old(b).n() - final(b).n() <= k_h3s() + x_refeed(d@.len() as nat, max as nat),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let refed = !was && self.s.is_live(PacketKind::OneRtt, Tracked(b));
+        let ghost v0 = self.view();
+        let ghost mut s2b = v0;
+        if refed {
+            self.refeed(d, path, now, r, max, Tracked(b));
+            proof {
+                let v = self.view();
+                s2b = choose|w: SpecQuicServer| #[trigger] refeed_post(v0, v, d@, path, now, qs_rand(*r), max as nat, w);
+            }
+        }
+        (refed, Ghost(s2b))
+    }
+
+    /// The pipeline, TLS's step, and the refeed once TLS completed on this datagram (`rx_post`).
+    #[verifier::spinoff_prover]
+    fn receive_tls(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res:
+        Ghost<(SpecQuicServer, SpecQuicServer, SpecQuicServer)>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rx(d@.len() as nat, feed_max(d@)),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            rx_post(old(self).view(), final(self).view(), d@, path, now, qs_rand(*r), res@.0, res@.1, res@.2),
+            old(b).n() - final(b).n() <= x_rx(d@.len() as nat, feed_max(d@)),
+    {
+        hide(qs_ensures_tls_step);
+        hide(x_tls_step);
+        hide(x_refeed);
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let was = self.s.is_live(PacketKind::OneRtt, Tracked(b));
+        self.rx_pipe(d, path, now, r, Tracked(b));
+        let max = if d.len() <= MAX_FEED {
+            d.len()
+        } else {
+            MAX_FEED
+        };
+        let ghost s1 = self.view();
+        self.tls_step(now, r, max, Tracked(b));
+        let ghost s2 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let (refed, Ghost(s2b)) = self.maybe_refeed(was, d, path, now, r, max, Tracked(b));
+        proof {
+            assert(self.view().keys.len() == 3);
+            lemma_rx_post(v0, s1, s2, s2b, self.view(), d@, path, now, qs_rand(*r), was, refed);
+        }
+        Ghost((s1, s2, s2b))
+    }
+
+    /// D13: unread CRYPTO bytes at a level TLS reads (`v_crypto_pending_spec`).
+    fn crypto_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.s.wf(),
+            old(b).n() >= 3 * k_h3s(),
+        ensures
+            r == self.view().v_crypto_pending_spec(),
+            old(b).n() - final(b).n() <= 3 * k_h3s(),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        (matches!(self.level, Level::Initial) && self.s.crypto_unread(PacketKind::Initial, Tracked(b)) > 0)
+            || (!matches!(self.level, Level::OneRtt) && self.s.crypto_unread(PacketKind::Handshake, Tracked(b)) > 0)
+            || self.s.crypto_unread(PacketKind::OneRtt, Tracked(b)) > 0
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+    //# Endpoints in either role MUST NOT decrypt 1-RTT packets from
+    //# their peer prior to completing the handshake.
+    /// D13's stash: a datagram that leaves CRYPTO bytes TLS will read while the handshake is incomplete is kept (its
+    /// 1-RTT packets had no keys yet), for `pump_backlog` to refeed once TLS completes; anything else clears it.
+    #[verifier::spinoff_prover]
+    fn stash_keep(&mut self, d: &[u8], path: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            old(b).n() >= x_stash(d@.len() as nat),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).keys == old(self).keys,
+            final(self).stash matches Some((v, _)) ==> v.wf(),
+            final(self).view() == (SpecQuicServer { stash: stash_after(old(self).view(), d@, path), ..old(self).view() }),
+            old(b).n() - final(b).n() <= x_stash(d@.len() as nat),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
+        let ph = self.s.phase(Tracked(b));
+        let keep = !live1 && d.len() <= MAX_UDP_PAYLOAD && matches!(ph, Phase::Open) && self.crypto_pending(Tracked(b));
+        // The datagram this one replaces drops here: one allocation (ruling QSG-R7).
+        tick(Tracked(b), 1);
+        if keep {
+            // The buffer: its allocation and its `d` zero-filled bytes, then the copy.
+            tick(Tracked(b), 1 + d.len() as u64);
+            let mut v: CapVec<u8> = CapVec::new(d.len());
+            let _ = v.push_slice_b(d, Tracked(b));
+            proof {
+                assert(v@ =~= d@);
+            }
+            self.stash = Some((v, path));
+        } else {
+            self.stash = None;
+        }
+    }
+
+    /// A datagram routed to this connection (`QuicServerApi::receive`).
+    #[verifier::spinoff_prover]
+    pub fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+        CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+    {
+        let ghost v0 = self.view();
+        proof {
+            lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());
+        }
+        let Ghost(mid) = self.receive_tls(d, path, now, r, Tracked(b));
+        let ghost v3 = self.view();
+        proof {
+            reveal(rx_post);
+        }
+        self.stash_keep(d, path, Tracked(b));
+        let ghost v4 = self.view();
+        proof {
+            assert(qsg_stash_ok(v4.stash));
+            assert(qs_events(v4) <= qs_events(v0) + 2 * d@.len());
+            lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());
+        }
+        let ev = self.settle(Tracked(b));
+        proof {
+            reveal(receive_step);
+            let v = self.view();
+            assert(receive_mid(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3));
+        }
+        ev
+    }
+}
+
+} // verus!

@@ -843,6 +843,17 @@ pub trait H3ServerApi: Sized {
             r <= MAX_CID_LEN,
     ;
 
+    /// The connection's own transport parameters (`ConnApi::local_params`), which TLS carries (RFC 9000 §7.4,
+    /// ruling QSG-R9).
+    fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            *r == self.view().conn.hs.local_tp,
+    ;
+
     fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

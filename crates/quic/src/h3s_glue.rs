@@ -511,6 +511,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.client_scid_len(Tracked(b))
     }
 
+    pub fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            *r == self.view().conn.hs.local_tp,
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            self.conn.lemma_wf();
+        }
+        self.conn.local_params(Tracked(b))
+    }
+
     pub fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
