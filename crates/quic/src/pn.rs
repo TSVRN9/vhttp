@@ -367,6 +367,7 @@ proof fn lemma_win(n: u8, e: u64)
 /// the window is selected under masks, `expected % win` a mask, and Figure 47's two adjustments are added
 /// under masks from borrow bits (every operand is below 2^63), at most one of them nonzero.
 #[ct::secret(truncated, pn_len)] #[ct::public(largest)]
+#[verifier::spinoff_prover]
 pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
     requires
         1 <= pn_len <= 4,
@@ -398,6 +399,8 @@ pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
             low == expected % win,
             win >= 256,
     ;
+    // The subtraction and the add in bounds, stated so the proof does not hang on the solver's path (C11).
+    assert(truncated < win && expected <= PN_MAX && low <= expected);
     let candidate = expected - low + truncated;
     let a = lt_bit(expected, candidate + hwin);
     let b = lt_bit(candidate, 0x4000_0000_0000_0000u64 - win);

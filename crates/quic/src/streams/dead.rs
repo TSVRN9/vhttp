@@ -170,11 +170,7 @@ impl DeadStreams {
                 assert(self.entries@ =~= s0.update(n as int, ne));
                 lemma_sum_update(s0, n as int, ne, 11);
                 lemma_ents_bytes_update(s0, n as int, ne);
-                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
-                    if j != n {
-                        assert(self.entries@[j] == s0[j]);
-                    }
-                }
+                lemma_dead_ok_update(s0, n as int, ne);
             }
         } else {
             let (_, Ghost(cj)) = self.entries.em_remove_root();
@@ -187,13 +183,7 @@ impl DeadStreams {
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
-                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
-                    if j < n {
-                        assert(self.entries@[j] == s0[j]);
-                    } else {
-                        assert(self.entries@[j] == s0[j + 1]);
-                    }
-                }
+                lemma_dead_ok_remove(s0, n as int);
             }
         }
         proof {
@@ -204,6 +194,34 @@ impl DeadStreams {
     }
 }
 
+
+/// `reap`'s entry kept: every entry still `dead_ok` (split out of `reap` for the rlimit).
+proof fn lemma_dead_ok_update(s0: Seq<Entry>, n: int, ne: Entry)
+    requires
+        0 <= n < s0.len(),
+        dead_ok(ne),
+        forall|j: int| 0 <= j < s0.len() ==> dead_ok(#[trigger] s0[j]),
+    ensures
+        forall|j: int| 0 <= j < s0.len() ==> dead_ok(#[trigger] s0.update(n, ne)[j]),
+{
+}
+
+/// `reap`'s entry dropped: every entry left still `dead_ok`.
+proof fn lemma_dead_ok_remove(s0: Seq<Entry>, n: int)
+    requires
+        0 <= n < s0.len(),
+        forall|j: int| 0 <= j < s0.len() ==> dead_ok(#[trigger] s0[j]),
+    ensures
+        forall|j: int| 0 <= j < s0.len() - 1 ==> dead_ok(#[trigger] s0.remove(n)[j]),
+{
+    assert forall|j: int| 0 <= j < s0.len() - 1 implies dead_ok(#[trigger] s0.remove(n)[j]) by {
+        if j < n {
+            assert(s0.remove(n)[j] == s0[j]);
+        } else {
+            assert(s0.remove(n)[j] == s0[j + 1]);
+        }
+    }
+}
 
 impl DeadStreams {
     /// T7: the bytes the closed connection's entry map holds.
@@ -286,11 +304,7 @@ impl DeadStreams {
                 assert(self.entries@ =~= s0.update(n as int, ne));
                 lemma_sum_update(s0, n as int, ne, 11);
                 lemma_ents_bytes_update(s0, n as int, ne);
-                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
-                    if j != n {
-                        assert(self.entries@[j] == s0[j]);
-                    }
-                }
+                lemma_dead_ok_update(s0, n as int, ne);
             }
         } else {
             // The entry goes with no node left: its ring and its queue are what drop (`c_rfree() + c_sfree()`), and the
@@ -304,13 +318,7 @@ impl DeadStreams {
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
-                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
-                    if j < n {
-                        assert(self.entries@[j] == s0[j]);
-                    } else {
-                        assert(self.entries@[j] == s0[j + 1]);
-                    }
-                }
+                lemma_dead_ok_remove(s0, n as int);
             }
         }
         proof {
