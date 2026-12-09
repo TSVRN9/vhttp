@@ -5,11 +5,14 @@ use super::ext::*;
 use super::kept::*;
 use super::leaf::*;
 use super::out::*;
+use super::raw::*;
 use super::sums::*;
 #[allow(unused_imports)]
 use crate::ch_ext::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
+#[allow(unused_imports)]
+use crate::ch_raw::*;
 use crate::client_hello::SpecClientHello;
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -43,6 +46,7 @@ pub struct XChS {
     pub comp_ok: bool,
     pub xv: XVc,
     pub xl: XExt,
+    pub xw: XRw,
     pub bad: bool,
     pub csm: XLSum,
     pub rnd: XCm,
@@ -54,7 +58,7 @@ impl View for XChS {
     open spec fn view(&self) -> ChS {
         ChS {
             ch1: self.ch1@, ph: self.ph as nat, pre: self.pre@, v: self.v@, raw: self.raw@, cs: self.cs@,
-            sid: self.sid@, comp: self.comp@, xb: XbS { v: self.xv@, l: self.xl@ }, bad: self.bad, csm: self.csm@,
+            sid: self.sid@, comp: self.comp@, xb: XbS { v: self.xv@, l: self.xl@, w: self.xw@ }, bad: self.bad, csm: self.csm@,
         }
     }
 }
@@ -82,7 +86,8 @@ impl XChS {
     /// The cursors and summaries are well-formed and agree with the spec's.
     pub closed spec fn wf_b(&self) -> bool {
         &&& self.v.wf() && self.xv.wf() && self.csm.wf() && self.rnd.wf() && self.sidc.wf() && self.xl.wf()
-        &&& self.xl.kk == self.ch1 && self.xl.keeps == self.keeps
+        &&& self.xl.kk == self.ch1
+        &&& self.xw.wf() && self.xw.cmp_ok(rf_x(self.ch1@))
         &&& (self.ph == 1 || self.ph == 3) ==> self.v@.n < 0x100
         &&& self.ph == 2 ==> self.v@.n < 0x1_0000
         &&& (1 <= self.ph <= 3 && self.v@.k >= ph_w(self.ph as nat)) ==> ph_len_ok(self.ph as nat, self.v@.n)
@@ -93,8 +98,8 @@ impl XChS {
         &&& self.csm@ == lsum_fold(cs_lp(self.ch1@), self.cs@.list)
         &&& self.rnd@ == cm_fold(rf_rnd(self.ch1@), tail2(self.pre@))
         &&& self.sidc@ == cm_fold(rf_sid(self.ch1@), if self.ph == 1 { self.raw@ } else if self.ph >= 2 { self.sid@ } else { Seq::empty() })
-        &&& self.ph < 4 ==> self.xv@ == vc_init() && self.xl@ == extl_init()
-        &&& self.xv@.k <= 2 ==> self.xl@ == extl_init()
+        &&& self.ph < 4 ==> self.xv@ == vc_init() && self.xl@ == extl_init() && self.xw@ == rw_init()
+        &&& self.xv@.k <= 2 ==> self.xl@ == extl_init() && self.xw@ == rw_init()
         &&& self.ph < 4 ==> forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] self.xl.slot_v(tag)) is None
         &&& self.ph == 0 ==> self.v@ == vc_init() && self.raw@ == Seq::<u8>::empty()
     }
@@ -105,8 +110,8 @@ impl XChS {
     pub closed spec fn wf_c(&self, k: &ChKept) -> bool {
         self.keeps ==> {
             &&& k.cap() == KEPT_CAP
-            &&& self.ph < 4 ==> forall|i: int| 3 <= i < 10 ==> !k.on(i)
-            &&& self.ph >= 4 ==> self.xl.wf_k(k)
+            &&& self.ph < 4 ==> forall|i: int| 3 <= i < NF ==> !k.on(i)
+            &&& self.ph >= 4 ==> self.xw.wf_k(k)
             &&& !self.bad ==> {
                 &&& self.ph == 0 ==> k.region() == tail2(self.pre@)
                 &&& self.ph >= 1 ==> k.on(F_RND as int) && k.bytes(F_RND as int) == tail2(self.pre@)
@@ -121,7 +126,7 @@ impl XChS {
     pub proof fn lemma_xl(&self)
         requires self.wf(),
         ensures
-            self.xl.keeps == self.keeps, self.xl.wf(), self.xl.kk == self.ch1,
+            self.xl.wf(), self.xl.kk == self.ch1,
             self.ph < 4 ==> self.xl@ == extl_init() && forall|t: u8| 1 <= t <= 12 ==> (#[trigger] self.xl.slot_v(t)) is None,
     {}
 
@@ -129,7 +134,7 @@ impl XChS {
     pub proof fn lemma_c_init(&self, k: &ChKept)
         requires
             self.wf(), self.ph == 0, self.pre@ == Seq::<u8>::empty(), k.wf(), k.blen() == 0,
-            forall|i: int| 0 <= i < 10 ==> !k.on(i), self.keeps ==> k.cap() == KEPT_CAP,
+            forall|i: int| 0 <= i < NF ==> !k.on(i), self.keeps ==> k.cap() == KEPT_CAP,
         ensures self.wf_c(k),
     {
         k.lemma_blen();
@@ -163,7 +168,7 @@ impl XChS {
         let r = XChS {
             ch1: Ghost(None), keeps, ph: 0, pre_n: 0, pre: Ghost(Seq::empty()), pre0: 0, ver: 0, v: XVc::new(), rn: 0, first: 0,
             raw: Ghost(Seq::empty()), cs: XU16::new(), cscont: Ghost(Seq::empty()), sid: Ghost(Seq::empty()), sid_n: 0,
-            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(keeps), bad: false, csm: XLSum::new(),
+            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(), xw: XRw::new(), bad: false, csm: XLSum::new(),
             rnd: XCm::new(), sidc: XCm::new(),
         };
         r
@@ -218,7 +223,7 @@ impl XChS {
             assert(self@ =~= ch_step(env.g@.cfg, s0@, b));
             if self.keeps {
                 assert(kept.cap() == KEPT_CAP);
-                assert(self.ph < 4 ==> forall|i: int| 3 <= i < 10 ==> !kept.on(i));
+                assert(self.ph < 4 ==> forall|i: int| 3 <= i < NF ==> !kept.on(i));
                 assert(!self.bad ==> self.ph == 0 ==> kept.region() == tail2(self.pre@));
                 assert(!self.bad ==> self.ph >= 1 ==> kept.on(F_RND as int) && kept.bytes(F_RND as int) == tail2(self.pre@));
                 assert(!self.bad ==> self.ph == 1 ==> kept.region() == tail2(self.pre@) + self.raw@);
@@ -313,7 +318,7 @@ impl XChS {
             }
             assert(self.wf_a());
             assert(self.v.wf() && self.xv.wf() && self.csm.wf() && self.rnd.wf() && self.sidc.wf() && self.xl.wf());
-            assert(self.xl.kk == self.ch1 && self.xl.keeps == self.keeps);
+            assert(self.xl.kk == self.ch1);
             assert((self.ph == 1 || self.ph == 3) ==> self.v@.n < 0x100);
             assert(self.ph == 2 ==> self.v@.n < 0x1_0000);
             assert(self.ph < 2 ==> self.cs@ == u16_init() && self.cscont@ == Seq::<u8>::empty());
@@ -362,6 +367,10 @@ impl XChS {
         } else {
             self.comp = Ghost(self.raw@);
             self.comp_ok = self.rn == 1 && self.first == 0;
+            if self.keeps {
+                proof { assert(F_X == 3 && F_TP == 4); }
+                self.xw.start_k(kept);
+            }
         }
         self.raw = Ghost(Seq::empty());
         self.rn = 0;
@@ -384,14 +393,14 @@ impl XChS {
                 assert(self.comp@ == s0.raw@);
                 if s0.rn == 1 && s0.first == 0 { assert(s0.raw@ =~= seq![0u8]); }
                 if s0.raw@ == seq![0u8] { assert(s0.raw@[0] == 0u8); }
-                if self.keeps { lemma_fresh_k(&self.xl, kept); }
+
             }
             assert(self.wf_a());
             assert(self.wf_b());
             if self.keeps {
                 assert(kept.cap() == KEPT_CAP);
-                assert(self.ph < 4 ==> forall|i: int| 3 <= i < 10 ==> !kept.on(i));
-                assert(self.ph >= 4 ==> self.xl.wf_k(kept));
+                assert(self.ph < 4 ==> forall|i: int| 3 <= i < NF ==> !kept.on(i));
+                assert(self.ph >= 4 ==> self.xw.wf_k(kept));
                 assert(!self.bad ==> self.ph == 1 ==> kept.region() == tail2(self.pre@) + self.raw@);
                 assert(!self.bad ==> self.ph >= 2 ==> kept.on(F_SID as int) && kept.bytes(F_SID as int) == self.sid@);
                 assert(!self.bad ==> self.ph == 2 ==> kept.region() == tail2(self.pre@) + self.sid@ + self.cscont@);
@@ -457,9 +466,9 @@ impl XChS {
     {
         let ghost s0 = *self;
         let body = self.xv.body(2);
-        proof { assert(self.xl.keeps == self.keeps); if !self.keeps { lemma_nokeep_k(&self.xl, kept); } }
         if body {
-            self.xl.step(b, env, kept);
+            self.xl.step(b, env);
+            self.xw.step(b, env, kept, self.keeps);
         }
         self.xv.step(b, 2);
         proof {
@@ -603,10 +612,9 @@ impl XChS {
         let rnd = self.rnd.ne::<u8>(Ghost(k.random), c.len8(F_RND));
         let sid = self.sidc.ne::<u8>(Ghost(k.legacy_session_id), c.len8(F_SID));
         let cs = self.csm.cm_ne::<u16>(Ghost(k.cipher_suites), c.len8(F_CS) / 2);
-        let l = self.xl.cmp_l16(c);
-        let rest = self.xl.cmp_rest(c);
+        let x = self.xw.ne(Ghost(k.exts), c.len8(F_X));
         proof { assert(self.pre@.subrange(2, 34) =~= tail2(self.pre@)); }
-        rnd || sid || cs || l || rest
+        rnd || sid || cs || x
     }
 }
 
@@ -622,9 +630,10 @@ impl XChS {
         assert(self.ph == 4 && !self.bad);
         assert(self.xv@.k == 0 ==> self.xl@ == extl_init());
         assert(self.xl.at_end());
-        assert(self.xl.wf_k(k));
-        self.xl.lemma_kept_ext(k);
+        assert(self.xw.wf_k(k));
+        self.xw.lemma_kept(k);
         k.lemma_view();
+        k.lemma_fend();
         lemma_u16_inv(self.cscont@);
         lemma_u16s_run(self.cscont@);
         assert(self.cs@.list == u16s(self.cscont@));
@@ -636,14 +645,7 @@ impl XChS {
         assert(v.random == c.random);
         assert(v.legacy_session_id == c.legacy_session_id);
         assert(v.cipher_suites == c.cipher_suites);
-        assert(v.versions == c.versions);
-        assert(v.groups == c.groups);
-        assert(v.sig_algs == c.sig_algs);
-        assert(v.sig_algs_cert == c.sig_algs_cert);
-        assert(v.alpn == c.alpn);
-        assert(v.server_name == c.server_name);
-        assert(v.transport_params == c.transport_params);
-        assert(k.view() =~= kept_of(c));
+        assert(k.view() =~= ch_kept(s));
     }
 }
 

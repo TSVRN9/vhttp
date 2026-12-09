@@ -86,11 +86,6 @@ impl XL16 {
         XL16 { p: Ghost(p), tgt, use_tab, v: XVc::new(), u: XU16::new(), sm: XLSum::new(), cont: Ghost(Seq::empty()) }
     }
 
-    pub proof fn lemma_list(&self)
-        requires self.wf(),
-        ensures self@.u == u16_run(u16_init(), self.cont@),
-    {}
-
     /// `l16_result(2, ce, _)` is `Some`, for a body whose length prefix is `w` bytes.
     pub fn ok(&self, w: u32, ce: u32) -> (r: bool)
         requires self.wf(), 1 <= w <= 2, w as nat == len_width(ce as nat),
@@ -193,11 +188,6 @@ impl XTp {
         ensures r.wf(), r@ == tp_init(rf),
     { XTp { raw: Ghost(Seq::empty()), rf: Ghost(rf), cm: XCm::new() } }
 
-    pub fn cm_ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
-        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
-        ensures b == cm_ne(r, self@.cm),
-    { self.cm.ne::<u8>(Ghost(r), rlen) }
-
     pub fn cm_n(&self) -> (r: u32)
         requires self.wf(),
         ensures r as nat == if self@.cm.n < u32::MAX as nat { self@.cm.n } else { u32::MAX as nat },
@@ -215,19 +205,5 @@ impl XTp {
     }
 }
 
-
-/// `l16_ne`: a body's compare against CH1's list (`r_some`: CH1 has one, `l` its elements, `rlen` their count).
-pub fn l16_cmp(x: &Option<XL16>, r_some: bool, Ghost(l): Ghost<Seq<u16>>, rlen: u32) -> (b: bool)
-    requires
-        match x { Some(y) => y.wf(), None => true },
-        rlen as nat == l.len(), rlen < u32::MAX,
-    ensures
-        b == l16_ne(if r_some { Some(l) } else { None::<Seq<u16>> }, match x { Some(y) => Some(y@), None => None::<L16S> }),
-{
-    match x {
-        Some(y) => if r_some { y.sm.cm.ne::<u16>(Ghost(l), rlen) } else { true },
-        None => r_some,
-    }
-}
 
 } // verus!

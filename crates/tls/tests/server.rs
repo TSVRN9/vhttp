@@ -335,7 +335,19 @@ fn ch2_field_changes() -> Vec<Vec<u8>> {
         h3_ch(&[p256()], |e| set(e, 0x0d, u16_list(&[0x0403, 0x0804]))),
         h3_ch(&[p256()], |e| e.push((50, u16_list(&[0x0403])))),
         h3_ch(&[p256()], |e| set(e, 0x00, sni)),
+        h3_ch(&[p256()], |e| e.push((0x1234, vec![1, 2, 3]))),
+        h3_ch(&[p256()], |e| e.swap(0, 1)),
     ]
+}
+
+/// RFC 7685: padding may change between the two ClientHellos.
+#[test]
+fn ch2_padding_may_change() {
+    let cfg = ecdsa_cfg();
+    let mut hs = after_hrr(&cfg);
+    let (r, ev) = feed(&mut hs, Level::Initial, &h3_ch(&[p256()], |e| e.push((21, vec![0; 7]))));
+    assert_eq!(r, Ok(()));
+    check_flight(&ev);
 }
 
 #[test]

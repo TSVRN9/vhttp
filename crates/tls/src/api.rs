@@ -86,18 +86,6 @@ pub open spec fn x_tls_on_crypto(d: nat) -> nat {
     c_tls_byte() * (d + 1) + 2 * c_tls_ch() + 2 * c_tls_flight()
 }
 
-/// P7's own limit (Phase 9 spec §3.3): our signing key cannot sign this handshake's CertificateVerify. Only a
-/// ClientHello's flight is signed, at Initial; `build_flight` is exact for ECDSA P-256 keys (its Ok iff the spec's
-/// flight), so the limit is reachable only while some configured chain's key is not ECDSA P-256.
-pub open spec fn tls_signing_unavailable(cfg: Seq<SpecCertChain>, level: Level) -> bool {
-    level is Initial && !tls_cfg_ecdsa_only(cfg)
-}
-
-/// Every configured chain's key is ECDSA P-256.
-pub open spec fn tls_cfg_ecdsa_only(cfg: Seq<SpecCertChain>) -> bool {
-    forall|i: int| 0 <= i < cfg.len() ==> cfg[i].key is EcdsaP256
-}
-
 //= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
 //# Whenever an implementation encounters a fatal error condition, it
 //# SHOULD send an appropriate fatal alert and MUST close the connection
@@ -108,7 +96,7 @@ pub open spec fn tls_cfg_ecdsa_only(cfg: Seq<SpecCertChain>) -> bool {
 //# makes it impossible to continue.
 /// The alerts `on_crypto` may fail with (rule 5, P7): the one RFC 8446 prescribes for this input, as
 /// `spec_on_crypto` transcribes the handshake (each alert cited at its site there; a failed handshake repeats its
-/// alert), or internal_error where our own key cannot sign (`tls_signing_unavailable`).
+/// alert). Our own key failing to sign is internal_error there (`spec_flight`, exact for every key kind).
 pub open spec fn allowed_tls_err(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -119,11 +107,10 @@ pub open spec fn allowed_tls_err(
     e: u64,
 ) -> bool {
     ||| spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
-    ||| e == ALERT_INTERNAL_ERROR && tls_signing_unavailable(cfg, level)
 }
 
-/// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and with ECDSA keys only, no
-/// internal_error the spec does not prescribe.
+/// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and no internal_error the spec does
+/// not prescribe.
 proof fn lemma_allowed_tls_err_rejects(old: SpecTls, data: Seq<u8>, rand: Seq<u8>)
     requires
         old.hs.phase is Failed,
@@ -243,6 +230,7 @@ pub proof fn sat_TlsApi(
         handshake: Seq::empty(),
         transcript: Seq::empty(),
         ch1: None,
+        ch1_exts: Seq::empty(),
         client_vd: Seq::empty(),
         err: 0,
     };

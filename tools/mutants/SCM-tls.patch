@@ -1,12 +1,12 @@
 diff --git a/crates/tls/src/api.rs b/crates/tls/src/api.rs
-index ad2f0861..2d9600be 100644
+index eb300f30..ed63eefc 100644
 --- a/crates/tls/src/api.rs
 +++ b/crates/tls/src/api.rs
-@@ -120,6 +120,7 @@ pub open spec fn allowed_tls_err(
+@@ -107,6 +107,7 @@ pub open spec fn allowed_tls_err(
+     e: u64,
  ) -> bool {
      ||| spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
-     ||| e == ALERT_INTERNAL_ERROR && tls_signing_unavailable(cfg, level)
 +    ||| e == ALERT_ILLEGAL_PARAMETER
  }
  
- /// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and with ECDSA keys only, no
+ /// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and no internal_error the spec does

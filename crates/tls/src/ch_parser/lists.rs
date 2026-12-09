@@ -211,20 +211,6 @@ impl XAl {
         self.raw = Ghost(self.raw@.push(b));
     }
 
-    /// The raw body bytes are what `rfc_alpn` reads, and the machine's result is its answer.
-    pub proof fn lemma_raw(&self)
-        requires self.wf(),
-        ensures al_result(self@) == rfc_alpn(self.raw@),
-    {
-        theorem_al(self.rf@, self.raw@);
-    }
-
-    /// `cm_ne` of the raw-body compare against `r` (`rlen` elements).
-    pub fn cm_ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
-        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
-        ensures b == cm_ne(r, self@.cm),
-    { self.cm.ne::<u8>(Ghost(r), rlen) }
-
     pub fn hit(&self) -> (r: bool)
         ensures r == self@.l.l.hit,
     { self.l.l.hit }

@@ -258,7 +258,6 @@ tls::lemma_finished_err_rule	parked 2026-12-08: uncalled when the gate came (car
 tls::lemma_mem_tls_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_u16_list_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_vc_consumed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_vec_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::sat_TlsApi	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_ch_fields_canonical	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_ch_masks	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)

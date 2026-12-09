@@ -1,6 +1,5 @@
 //! Exec mirror of the extension-list machine (`ExtL`) and the extension block (`XbS`).
 use super::env::*;
-use super::kept::*;
 use super::ks::*;
 use super::leaf::*;
 use super::lists::*;
@@ -94,20 +93,6 @@ pub struct XExt {
     pub d: Ghost<nat>,
     /// CH1's view this parse compares against, and the table's `d` the scheme bodies were made with.
     pub kk: Ghost<Option<ChKeptView>>,
-    /// A keeping parser: where the body being read starts in CH1's kept region.
-    pub kstart: usize,
-    pub keeps: bool,
-}
-
-pub open spec fn is_ktag(tag: u8) -> bool {
-    tag == T_SG || tag == T_SA || tag == T_SV || tag == T_SC || tag == T_AL || tag == T_SN || tag == T_TP
-}
-
-/// The kept field a body's bytes go to.
-pub open spec fn tag_fld(tag: u8) -> int {
-    if tag == T_SG { F_SG as int } else if tag == T_SA { F_SA as int } else if tag == T_SV { F_SV as int }
-    else if tag == T_SC { F_SC as int } else if tag == T_AL { F_AL as int } else if tag == T_SN { F_SN as int }
-    else { F_TP as int }
 }
 
 impl XExt {
@@ -191,30 +176,6 @@ impl XExt {
         else { Seq::empty() }
     }
 
-    /// The body of `tag` is complete.
-    pub open spec fn done_v(&self, tag: u8) -> bool { self.slot_v(tag) is Some && self.ct != tag }
-
-    /// Complete, and its bytes are what CH1 keeps (alpn: a valid list; server_name: a host).
-    pub open spec fn commits(&self, tag: u8) -> bool { self.done_v(tag) && self.cond_v(tag) }
-
-    /// The body's own condition for being kept (alpn: a valid list; server_name: a host name).
-    pub open spec fn cond_v(&self, tag: u8) -> bool {
-        if tag == T_AL {
-            match self.slot_v(T_AL) { Some(BodyS::Al(a)) => al_result(a) is Some, _ => false }
-        } else if tag == T_SN {
-            match self.slot_v(T_SN) { Some(BodyS::Sn(x)) => x.l.host is Some, _ => false }
-        } else { true }
-    }
-
-    /// CH1's kept copy holds each complete body's bytes; the body being read has its bytes so far from `kstart`.
-    pub closed spec fn wf_k(&self, k: &ChKept) -> bool {
-        self.keeps ==> forall|tag: u8| is_ktag(tag) ==> {
-            &&& k.on(#[trigger] tag_fld(tag)) == self.commits(tag)
-            &&& k.on(tag_fld(tag)) ==> k.bytes(tag_fld(tag)) == self.content(tag)
-            &&& self.ct == tag ==> self.kstart <= k.blen() && k.region().subrange(self.kstart as int, k.blen() as int) == self.content(tag)
-        }
-    }
-
     /// The body being read (`Skip` between entries and for a repeated type).
     pub open spec fn cur_view(&self) -> BodyS {
         if self.ct == 0 { BodyS::Skip } else { self.slot_v(self.ct)->Some_0 }
@@ -229,9 +190,9 @@ impl View for XExt {
 }
 
 impl XExt {
-    pub fn new(keeps: bool) -> (r: XExt)
+    pub fn new() -> (r: XExt)
         ensures
-            r.wf(), r.keeps == keeps, r.kstart == 0,
+            r.wf(),
             r@ == extl_init(),
             r.kk@ is None,
             forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] r.slot_v(tag)) is None,
@@ -241,7 +202,7 @@ impl XExt {
         let r = XExt {
             e: XEc::new(), ct: 0, ks: None, sn: None, sg: None, sa: None, sv: None, sc: None, al: None, pk: None,
             ed: None, ck: None, pm: None, tp: None, seen, seen_g: Ghost(Set::empty()), bodies: Ghost(Map::empty()),
-            flag: false, d: Ghost(0), kk: Ghost(None), kstart: 0, keeps,
+            flag: false, d: Ghost(0), kk: Ghost(None),
         };
         proof {
             assert forall|t: u16| #[trigger] r.seen_g@.contains(t) == bit(r.seen@[t as int / 64], (t as nat) % 64) by {
@@ -260,10 +221,9 @@ impl XExt {
         requires
             old(self).wf(), old(self)@ == extl_init(), forall|t: u8| 1 <= t <= 12 ==> (#[trigger] old(self).slot_v(t)) is None,
         ensures
-            final(self).wf(), final(self)@ == old(self)@, final(self).kk@ == k, final(self).keeps == old(self).keeps,
+            final(self).wf(), final(self)@ == old(self)@, final(self).kk@ == k,
             forall|t: u8| 1 <= t <= 12 ==> (#[trigger] final(self).slot_v(t)) is None,
             forall|d: Seq<u16>| final(self).tab_ok(d),
-            final(self).kstart == old(self).kstart,
     {
         self.kk = Ghost(k);
         proof {
@@ -291,7 +251,6 @@ impl XExt {
             final(self).bm_wf(), final(self).seen_g@ == old(self).seen_g@.insert(ty),
             final(self).e == old(self).e, final(self).ct == old(self).ct, final(self).bodies == old(self).bodies,
             final(self).flag == old(self).flag, final(self).d == old(self).d, final(self).kk == old(self).kk,
-            final(self).kstart == old(self).kstart, final(self).keeps == old(self).keeps,
             forall|t: u8| 1 <= t <= 12 ==> final(self).slot_v(t) == old(self).slot_v(t) && final(self).slot_wf(t) == old(self).slot_wf(t)
                 && final(self).content(t) == old(self).content(t),
     {
@@ -327,14 +286,13 @@ impl XExt {
     }
 
     pub closed spec fn frame(&self, o: &XExt) -> bool {
-        &&& self.frame_n(o) && self.ct == o.ct && self.kstart == o.kstart
+        &&& self.frame_n(o) && self.ct == o.ct
     }
 
-    /// Everything but the cursor's tag, the slots and `kstart`.
+    /// Everything but the cursor's tag and the slots.
     pub closed spec fn frame_n(&self, o: &XExt) -> bool {
         &&& self.e == o.e && self.seen_g == o.seen_g && self.bodies == o.bodies
         &&& self.flag == o.flag && self.d == o.d && self.kk == o.kk && self.seen == o.seen
-        &&& self.keeps == o.keeps
     }
 
     /// `body_step` on the entry being read; `emit` says `b` goes to CH1's kept copy.
@@ -618,169 +576,93 @@ impl XExt {
         else { self.tp = Some(XTp::new(Ghost(tp_ref(env.g@)))); }
     }
 
-    /// `extl_step`; CH1's kept copy takes the bodies' bytes (a keeping parser).
-    pub fn step(&mut self, b: u8, env: &Env, kept: &mut ChKept)
+    /// `extl_step`.
+    pub fn step(&mut self, b: u8, env: &Env)
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).tab_ok(env.tab.d()),
-            old(self).wf_k(old(kept)), old(kept).wf(), old(self).keeps ==> old(kept).blen() < old(kept).cap(),
         ensures
             final(self).wf(),
             final(self)@ == extl_step(env.g@, old(self)@, b),
             final(self).kk == old(self).kk,
-            final(self).keeps == old(self).keeps,
             final(self).tab_ok(env.tab.d()),
-            final(self).wf_k(final(kept)), final(kept).wf(), final(kept).cap() == old(kept).cap(),
-            final(kept).blen() <= old(kept).blen() + 1,
-            forall|i: int| 0 <= i < 3 ==> final(kept).bytes(i) == old(kept).bytes(i) && final(kept).on(i) == old(kept).on(i),
     {
         if self.e.hv.kis(1) {
-            self.type_byte(b, env, kept);
+            self.type_byte(b, env);
         } else {
-            self.entry_byte(b, env, kept);
+            self.entry_byte(b, env);
         }
     }
 
     /// A byte inside an entry or at its start (not the second type byte).
-    fn entry_byte(&mut self, b: u8, env: &Env, kept: &mut ChKept)
+    fn entry_byte(&mut self, b: u8, env: &Env)
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).tab_ok(env.tab.d()),
             old(self).e@.hv.k != 1,
-            old(self).wf_k(old(kept)), old(kept).wf(), old(self).keeps ==> old(kept).blen() < old(kept).cap(),
         ensures
             final(self).wf(),
             final(self)@ == extl_step(env.g@, old(self)@, b),
             final(self).kk == old(self).kk,
-            final(self).keeps == old(self).keeps,
             final(self).tab_ok(env.tab.d()),
-            final(self).wf_k(final(kept)), final(kept).wf(), final(kept).cap() == old(kept).cap(),
-            final(kept).blen() <= old(kept).blen() + 1,
-            forall|i: int| 0 <= i < 3 ==> final(kept).bytes(i) == old(kept).bytes(i) && final(kept).on(i) == old(kept).on(i),
     {
         let body = self.e.body(2);
         let mut e2 = self.e.dup();
         e2.step(b, 2);
         let ghost s1 = *self;
-        self.body_byte(b, env, kept, body);
+        self.body_byte(b, env, body);
         let ghost m = *self;
         if e2.done(2) {
-            self.done_entry(e2, kept);
+            self.done_entry(e2);
         } else {
             self.e = e2;
             proof {
                 lemma_cont_wf(&s1, &m, self, b);
-                lemma_same_k(&m, self, kept);
             }
         }
     }
 
-    /// The body machine takes `b` (when inside a body); CH1's kept copy takes the byte the body keeps.
-    fn body_byte(&mut self, b: u8, env: &Env, kept: &mut ChKept, body: bool)
+    /// The body machine takes `b` (when inside a body).
+    fn body_byte(&mut self, b: u8, env: &Env, body: bool)
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).tab_ok(env.tab.d()),
-            old(self).wf_k(old(kept)), old(kept).wf(), old(self).keeps ==> old(kept).blen() < old(kept).cap(),
             body == ec_body(old(self).e@, 2),
         ensures
             final(self).wf(), final(self).frame(old(self)),
             final(self).tab_ok(env.tab.d()),
             final(self).cur_view() == (if body { body_step(old(self).cur_view(), b) } else { old(self).cur_view() }),
-            final(self).wf_k(final(kept)), final(kept).wf(), final(kept).cap() == old(kept).cap(),
-            final(kept).blen() <= old(kept).blen() + 1,
-            forall|i: int| 0 <= i < 10 ==> final(kept).bytes(i) == old(kept).bytes(i) && final(kept).on(i) == old(kept).on(i),
             forall|t: u8| 1 <= t <= 12 ==> final(self).slot_wf(t) == old(self).slot_wf(t),
     {
         let ghost s1 = *self;
-        let ghost k1 = *kept;
-        let mut emit = false;
         if body && self.ct != 0 {
-            emit = self.step_cur(b, env);
+            self.step_cur(b, env);
         }
         proof {
             if body && s1.ct == 0 { assert(body_step(BodyS::Skip, b) == BodyS::Skip); }
             assert(!(body && s1.ct != 0) ==> *self == s1);
         }
-        let ghost m = *self;
-        if emit && self.keeps {
-            kept.push(b);
-        }
-        proof { lemma_push_k(&s1, &m, &k1, kept, b, emit, body); }
-    }
-
-    /// The kept field of the body being read takes its bytes (they were pushed from `kstart`).
-    fn commit_k(&self, kept: &mut ChKept)
-        requires
-            self.wf(), self.wf_k(old(kept)), old(kept).wf(), self.keeps, self.ct != 0,
-        ensures
-            final(kept).wf(), final(kept).cap() == old(kept).cap(), final(kept).blen() == old(kept).blen(),
-            final(kept).region() == old(kept).region(),
-            forall|i: int| 0 <= i < 10 && !(is_ktag(self.ct) && i == tag_fld(self.ct)) ==>
-                final(kept).bytes(i) == old(kept).bytes(i) && final(kept).on(i) == old(kept).on(i),
-            is_ktag(self.ct) ==> final(kept).on(tag_fld(self.ct)) == self.cond_v(self.ct),
-            is_ktag(self.ct) && final(kept).on(tag_fld(self.ct)) ==> final(kept).bytes(tag_fld(self.ct)) == self.content(self.ct),
-    {
-        let ct = self.ct;
-        proof {
-            assert(1 <= ct <= 12);
-            kept.lemma_blen();
-            if is_ktag(ct) { lemma_k_at(self, kept, ct); }
-        }
-        if ct == T_SG { kept.commit(F_SG, self.kstart); }
-        else if ct == T_SA { kept.commit(F_SA, self.kstart); }
-        else if ct == T_SV { kept.commit(F_SV, self.kstart); }
-        else if ct == T_SC { kept.commit(F_SC, self.kstart); }
-        else if ct == T_TP { kept.commit(F_TP, self.kstart); }
-        else if ct == T_AL {
-            proof { assert(self.slot_wf(T_AL)); }
-            if let Some(x) = &self.al {
-                if x.result_some() {
-                    proof {
-                        x.lemma_raw();
-                        assert(x@ == match self.slot_v(T_AL) { Some(BodyS::Al(a)) => a, _ => arbitrary() });
-                    }
-                    kept.commit(F_AL, self.kstart);
-                }
-            }
-        } else if ct == T_SN {
-            proof { assert(self.slot_wf(T_SN)); }
-            if let Some(x) = &self.sn {
-                if x.has_host() {
-                    kept.commit(F_SN, self.kstart);
-                }
-            }
-        }
     }
 
     /// The entry is complete (`e2` is the cursor after its last byte).
-    fn done_entry(&mut self, e2: XEc, kept: &mut ChKept)
+    fn done_entry(&mut self, e2: XEc)
         requires
             old(self).wf(), old(self).e@.hv.k >= 2, e2.wf(), ec_done(e2@, 2),
             e2@.hv.n as u16 == old(self).e@.hv.n as u16,
-            old(self).wf_k(old(kept)), old(kept).wf(),
         ensures
             final(self).wf(),
             final(self).tab_ok_same(old(self)),
             final(self).seen_g == old(self).seen_g, final(self).kk == old(self).kk, final(self).flag == old(self).flag,
-            final(self).keeps == old(self).keeps,
             final(self).e@ == ec_init(), final(self).ct == 0,
             final(self).bodies@ == (if old(self).bodies@.contains_key(e2@.hv.n as u16) { old(self).bodies@ } else { old(self).bodies@.insert(e2@.hv.n as u16, old(self).cur_view()) }),
             final(self).d@ == old(self).d@ + e2@.hv.k,
             forall|t: u8| 1 <= t <= 12 ==> final(self).slot_v(t) == old(self).slot_v(t) && final(self).content(t) == old(self).content(t),
-            final(self).wf_k(final(kept)), final(kept).wf(), final(kept).cap() == old(kept).cap(),
-            final(kept).blen() == old(kept).blen(),
-            forall|i: int| 0 <= i < 3 ==> final(kept).bytes(i) == old(kept).bytes(i) && final(kept).on(i) == old(kept).on(i),
     {
         let ty = e2.hv.n as u16;
         let ghost s2 = *self;
-        let ghost k0 = *kept;
-        if self.keeps && self.ct != 0 {
-            self.commit_k(kept);
-        }
         self.bodies = Ghost(if s2.bodies@.contains_key(ty) { s2.bodies@ } else { s2.bodies@.insert(ty, s2.cur_view()) });
         self.d = Ghost(self.d@ + e2.hv.k.val());
         self.ct = 0;
         self.e = XEc::new();
         proof {
             lemma_done_wf(&s2, self, ty);
-            lemma_done_k(&s2, self, &k0, kept);
         }
     }
 
@@ -795,7 +677,7 @@ impl XExt {
                 &&& final(self).bm_wf() && final(self).seen_g@ == old(self).seen_g@.insert(ty)
                 &&& final(self).bodies == old(self).bodies && final(self).kk == old(self).kk
                 &&& final(self).flag == (old(self).flag || seen || old(self).seen_g@.contains(EXT_PRE_SHARED_KEY) || ty == EXT_OID_FILTERS)
-                &&& final(self).ct == old(self).ct && final(self).kstart == old(self).kstart && final(self).keeps == old(self).keeps
+                &&& final(self).ct == old(self).ct
                 &&& final(self).d == old(self).d
                 &&& forall|t: u8| 1 <= t <= 12 ==> final(self).slot_v(t) == old(self).slot_v(t) && final(self).slot_wf(t) == old(self).slot_wf(t)
                     && final(self).content(t) == old(self).content(t)
@@ -829,25 +711,22 @@ impl XExt {
             assert(self.bm_wf() && self.seen_g@ == s1.seen_g@.insert(ty));
             assert(self.bodies == s1.bodies && self.kk == s1.kk);
             assert(self.flag == (s1.flag || seen || s1.seen_g@.contains(EXT_PRE_SHARED_KEY) || ty == EXT_OID_FILTERS));
-            assert(self.ct == s1.ct && self.kstart == s1.kstart && self.keeps == s1.keeps && self.d == s1.d);
+            assert(self.ct == s1.ct && self.d == s1.d);
             assert forall|t: u8| 1 <= t <= 12 implies self.content(t) == s1.content(t) by {}
         }
         (ty, tag, seen)
     }
 
     /// The second type byte: the type is known, the body starts (or is skipped for a repeated type).
-    fn type_byte(&mut self, b: u8, env: &Env, kept: &ChKept)
+    fn type_byte(&mut self, b: u8, env: &Env)
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).tab_ok(env.tab.d()),
             old(self).e@.hv.k == 1,
-            old(self).wf_k(kept), kept.wf(),
         ensures
             final(self).wf(),
             final(self)@ == extl_step(env.g@, old(self)@, b),
             final(self).kk == old(self).kk,
-            final(self).keeps == old(self).keeps,
             final(self).tab_ok(env.tab.d()),
-            final(self).wf_k(kept),
     {
         proof { env.lemma_tab(); lemma_tag_inv(); }
         let ghost s1 = *self;
@@ -857,24 +736,21 @@ impl XExt {
             assert(s1.ct == 0);
             assert(self.slot_v(T_SA) == s1.slot_v(T_SA) && self.slot_v(T_SC) == s1.slot_v(T_SC));
         }
-        self.type_slot(tag, seen, env, kept);
+        self.type_slot(tag, seen, env);
         proof {
             assert(self.e.wf() && self.e@.hv.k == 2 && self.e@.hv.n as u16 == ty && self.e@.lv == vc_init());
             assert(self.bm_wf() && self.seen_g@ == s1.seen_g@.insert(ty) && self.bodies == s1.bodies && self.kk == s1.kk);
             lemma_type_wf(&s1, self, ty, tag, seen);
-            kept.lemma_blen();
-            lemma_type_k(&s1, self, kept, tag, seen);
         }
     }
 
-    /// The body of a first-seen type starts: its slot is made, the cursor and `kstart` move to it.
-    fn type_slot(&mut self, tag: u8, seen: bool, env: &Env, kept: &ChKept)
+    /// The body of a first-seen type starts: its slot is made, the cursor moves to it.
+    fn type_slot(&mut self, tag: u8, seen: bool, env: &Env)
         requires
-            env.wf(), env.g@.k == old(self).kk@, kept.wf(), old(self).ct == 0, tag <= 12,
+            env.wf(), env.g@.k == old(self).kk@, old(self).ct == 0, tag <= 12,
             !(seen || tag == 0) ==> old(self).slot_v(tag) is None && 1 <= tag,
         ensures
             final(self).frame_n(old(self)),
-            final(self).kstart as nat == (if seen || tag == 0 { old(self).kstart as nat } else { kept.blen() }),
             (seen || tag == 0) ==> final(self).ct == 0 && forall|t: u8| 1 <= t <= 12 ==>
                 final(self).slot_v(t) == old(self).slot_v(t) && final(self).slot_wf(t) == old(self).slot_wf(t) && final(self).content(t) == old(self).content(t),
             !(seen || tag == 0) ==> {
@@ -891,176 +767,6 @@ impl XExt {
         } else {
             self.make_slot(tag, env);
             self.ct = tag;
-            self.kstart = kept.len();
-        }
-    }
-}
-
-/// A non-keeping parser has no link to keep.
-pub proof fn lemma_nokeep_k(x: &XExt, k: &ChKept)
-    requires !x.keeps,
-    ensures x.wf_k(k),
-{}
-
-/// A parser that has not started its extensions links to a region with no extension field.
-pub proof fn lemma_fresh_k(x: &XExt, k: &ChKept)
-    requires
-        x.wf(), x.e@ == ec_init(),
-        forall|t: u8| 1 <= t <= 12 ==> (#[trigger] x.slot_v(t)) is None,
-        forall|i: int| 3 <= i < 10 ==> !k.on(i),
-    ensures x.wf_k(k),
-{
-    assert(x.ct == 0) by { assert(x.wf_a()); }
-    assert forall|tag: u8| is_ktag(tag) implies {
-        &&& k.on(#[trigger] tag_fld(tag)) == x.commits(tag)
-        &&& k.on(tag_fld(tag)) ==> k.bytes(tag_fld(tag)) == x.content(tag)
-        &&& x.ct == tag ==> x.kstart <= k.blen() && k.region().subrange(x.kstart as int, k.blen() as int) == x.content(tag)
-    } by {
-        assert(1 <= tag <= 12);
-        assert(x.slot_v(tag) is None);
-    }
-}
-
-/// The kept link at one tag.
-proof fn lemma_k_at(s: &XExt, k: &ChKept, tag: u8)
-    requires s.wf_k(k), s.keeps, is_ktag(tag), k.wf(),
-    ensures
-        k.on(tag_fld(tag)) == s.commits(tag),
-        k.on(tag_fld(tag)) ==> k.bytes(tag_fld(tag)) == s.content(tag),
-        s.ct == tag ==> s.kstart <= k.blen() && k.region().len() == k.blen() && k.region().subrange(s.kstart as int, k.blen() as int) == s.content(tag),
-{
-    k.lemma_blen();
-}
-
-/// Only the cursor changed: the kept link is the same.
-#[verifier::spinoff_prover]
-proof fn lemma_same_k(m: &XExt, s2: &XExt, k: &ChKept)
-    requires
-        m.wf_k(k), k.wf(), s2.ct == m.ct, s2.kstart == m.kstart, s2.keeps == m.keeps,
-        forall|t: u8| 1 <= t <= 12 ==> s2.slot_v(t) == m.slot_v(t) && s2.content(t) == m.content(t),
-    ensures s2.wf_k(k),
-{
-    k.lemma_blen();
-    if s2.keeps {
-        assert forall|tag: u8| is_ktag(tag) implies {
-            &&& k.on(#[trigger] tag_fld(tag)) == s2.commits(tag)
-            &&& k.on(tag_fld(tag)) ==> k.bytes(tag_fld(tag)) == s2.content(tag)
-            &&& s2.ct == tag ==> s2.kstart <= k.blen() && k.region().subrange(s2.kstart as int, k.blen() as int) == s2.content(tag)
-        } by {
-            assert(1 <= tag <= 12);
-            lemma_k_at(m, k, tag);
-            assert(m.commits(tag) == s2.commits(tag));
-        }
-    }
-}
-
-/// A body byte was (maybe) pushed to the region.
-#[verifier::spinoff_prover]
-proof fn lemma_push_k(s1: &XExt, m: &XExt, k1: &ChKept, k2: &ChKept, b: u8, emit: bool, body: bool)
-    requires
-        s1.wf(), s1.wf_k(k1), k1.wf(), k2.wf(),
-        m.ct == s1.ct, m.kstart == s1.kstart, m.keeps == s1.keeps,
-        forall|t: u8| 1 <= t <= 12 && t != s1.ct ==> m.slot_v(t) == s1.slot_v(t) && m.content(t) == s1.content(t),
-        s1.ct != 0 ==> m.content(s1.ct) == (if emit { s1.content(s1.ct).push(b) } else { s1.content(s1.ct) }),
-        s1.ct != 0 ==> m.slot_v(s1.ct) is Some,
-        (emit && s1.keeps) ==> k2.region() == k1.region().push(b),
-        !(emit && s1.keeps) ==> k2.region() == k1.region(),
-        forall|i: int| 0 <= i < 10 ==> k2.bytes(i) == k1.bytes(i) && k2.on(i) == k1.on(i),
-    ensures m.wf_k(k2),
-{
-    k1.lemma_blen();
-    k2.lemma_blen();
-    if m.keeps {
-        assert forall|tag: u8| is_ktag(tag) implies {
-            &&& k2.on(#[trigger] tag_fld(tag)) == m.commits(tag)
-            &&& k2.on(tag_fld(tag)) ==> k2.bytes(tag_fld(tag)) == m.content(tag)
-            &&& m.ct == tag ==> m.kstart <= k2.blen() && k2.region().subrange(m.kstart as int, k2.blen() as int) == m.content(tag)
-        } by {
-            assert(1 <= tag <= 12);
-            lemma_k_at(s1, k1, tag);
-            assert(s1.commits(tag) == m.commits(tag));
-            if s1.ct == tag {
-                assert(!s1.commits(tag));
-                assert(!m.commits(tag));
-            }
-            if m.ct == tag {
-                assert(k1.region().subrange(s1.kstart as int, k1.blen() as int) == s1.content(tag));
-                if emit {
-                    assert(k2.region().subrange(m.kstart as int, k2.blen() as int) =~= k1.region().subrange(s1.kstart as int, k1.blen() as int).push(b));
-                }
-            }
-        }
-    }
-}
-
-/// The body being read ended: its field was committed (or not), the cursor restarts.
-#[verifier::spinoff_prover]
-proof fn lemma_done_k(s0: &XExt, s2: &XExt, k0: &ChKept, k1: &ChKept)
-    requires
-        s0.wf(), s0.wf_k(k0), k0.wf(), k1.wf(),
-        s2.ct == 0, s2.kstart == s0.kstart, s2.keeps == s0.keeps,
-        forall|t: u8| 1 <= t <= 12 ==> s2.slot_v(t) == s0.slot_v(t) && s2.content(t) == s0.content(t),
-        s0.keeps && s0.ct != 0 ==> {
-            &&& k1.region() == k0.region()
-            &&& forall|i: int| 0 <= i < 10 && !(is_ktag(s0.ct) && i == tag_fld(s0.ct)) ==> k1.bytes(i) == k0.bytes(i) && k1.on(i) == k0.on(i)
-            &&& is_ktag(s0.ct) ==> k1.on(tag_fld(s0.ct)) == s0.cond_v(s0.ct)
-            &&& is_ktag(s0.ct) && k1.on(tag_fld(s0.ct)) ==> k1.bytes(tag_fld(s0.ct)) == s0.content(s0.ct)
-        },
-        !(s0.keeps && s0.ct != 0) ==> k1.region() == k0.region() && forall|i: int| 0 <= i < 10 ==> k1.bytes(i) == k0.bytes(i) && k1.on(i) == k0.on(i),
-    ensures s2.wf_k(k1),
-{
-    k0.lemma_blen();
-    k1.lemma_blen();
-    if s2.keeps {
-        assert forall|tag: u8| is_ktag(tag) implies {
-            &&& k1.on(#[trigger] tag_fld(tag)) == s2.commits(tag)
-            &&& k1.on(tag_fld(tag)) ==> k1.bytes(tag_fld(tag)) == s2.content(tag)
-            &&& s2.ct == tag ==> s2.kstart <= k1.blen() && k1.region().subrange(s2.kstart as int, k1.blen() as int) == s2.content(tag)
-        } by {
-            assert(1 <= tag <= 12);
-            if s0.keeps { lemma_k_at(s0, k0, tag); }
-            if s0.ct == tag {
-                assert(s0.slot_v(tag) is Some);
-                assert(s2.commits(tag) == s0.cond_v(tag));
-            } else {
-                assert(s0.commits(tag) == s2.commits(tag));
-                if s0.ct != 0 && is_ktag(s0.ct) {
-                    assert(tag_fld(tag) != tag_fld(s0.ct));
-                }
-            }
-        }
-    }
-}
-
-/// A new body starts: nothing is in progress yet (`kstart` is the region's end).
-#[verifier::spinoff_prover]
-proof fn lemma_type_k(s1: &XExt, s2: &XExt, k: &ChKept, tag: u8, seen: bool)
-    requires
-        s1.wf(), s1.wf_k(k), k.wf(), s1.ct == 0, s2.keeps == s1.keeps,
-        (seen || tag == 0) ==> s2.ct == 0 && s2.kstart == s1.kstart
-            && forall|t: u8| 1 <= t <= 12 ==> s2.slot_v(t) == s1.slot_v(t) && s2.content(t) == s1.content(t),
-        !(seen || tag == 0) ==> {
-            &&& s2.ct == tag && 1 <= tag <= 12 && s1.slot_v(tag) is None
-            &&& s2.kstart == k.blen() && s2.slot_v(tag) is Some && s2.content(tag) == Seq::<u8>::empty()
-            &&& forall|t: u8| 1 <= t <= 12 && t != tag ==> s2.slot_v(t) == s1.slot_v(t) && s2.content(t) == s1.content(t)
-        },
-    ensures s2.wf_k(k),
-{
-    k.lemma_blen();
-    if s2.keeps {
-        assert forall|tag2: u8| is_ktag(tag2) implies {
-            &&& k.on(#[trigger] tag_fld(tag2)) == s2.commits(tag2)
-            &&& k.on(tag_fld(tag2)) ==> k.bytes(tag_fld(tag2)) == s2.content(tag2)
-            &&& s2.ct == tag2 ==> s2.kstart <= k.blen() && k.region().subrange(s2.kstart as int, k.blen() as int) == s2.content(tag2)
-        } by {
-            assert(1 <= tag2 <= 12);
-            lemma_k_at(s1, k, tag2);
-            assert(s1.commits(tag2) == s2.commits(tag2) || tag2 == tag);
-            if !(seen || tag == 0) && tag2 == tag {
-                assert(!s1.commits(tag));
-                assert(!s2.commits(tag));
-                assert(k.region().subrange(k.blen() as int, k.blen() as int) =~= Seq::<u8>::empty());
-            }
         }
     }
 }
@@ -1425,128 +1131,6 @@ impl XExt {
         }
     }
 
-    /// `l16_ne` for the four u16 bodies against CH1's kept lists.
-    pub fn cmp_l16(&self, c: &ChKept) -> (r: bool)
-        requires self.wf(), self.at_end(), c.wf(), self.kk@ == Some(c.view()),
-        ensures
-            r == (({ let k = c.view(); let m = self.bodies@;
-                l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS)) || l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS))
-                    || l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS))
-                    || l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT)) })),
-    {
-        proof {
-            c.lemma_view(); c.lemma_lens();
-            self.lemma_slot_body(T_SV); self.lemma_slot_body(T_SG); self.lemma_slot_body(T_SA); self.lemma_slot_body(T_SC);
-            assert(self.slot_wf(T_SV) && self.slot_wf(T_SG) && self.slot_wf(T_SA) && self.slot_wf(T_SC));
-            assert(tag_ty(T_SV) == EXT_SUPPORTED_VERSIONS && tag_ty(T_SG) == EXT_SUPPORTED_GROUPS);
-            assert(tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS && tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT);
-            assert(0 <= F_SV < 10 && 0 <= F_SG < 10 && 0 <= F_SA < 10 && 0 <= F_SC < 10);
-        }
-        let ghost k = c.view();
-        let nv = c.len8(F_SV) / 2;
-        let ng = c.len8(F_SG) / 2;
-        let na = c.len8(F_SA) / 2;
-        let nc = c.len8(F_SC) / 2;
-        let a = l16_cmp(&self.sv, true, Ghost(k.versions), nv);
-        let b = l16_cmp(&self.sg, c.on_fld(F_SG), Ghost(opt_or(k.groups)), ng);
-        let d = l16_cmp(&self.sa, true, Ghost(k.sig_algs), na);
-        let e = l16_cmp(&self.sc, c.on_fld(F_SC), Ghost(opt_or(k.sig_algs_cert)), nc);
-        a || b || d || e
-    }
-
-    /// `al_ne`, `sn_ne` and `tp_ne` against CH1's kept fields.
-    pub fn cmp_rest(&self, c: &ChKept) -> (r: bool)
-        requires self.wf(), self.at_end(), c.wf(), self.kk@ == Some(c.view()),
-        ensures
-            r == (({ let k = c.view(); let m = self.bodies@;
-                al_ne(k.alpn, al_at(m)) || sn_ne(k.server_name, sn_at(m)) || tp_ne(k.transport_params, tp_at(m)) })),
-    {
-        proof {
-            c.lemma_view(); c.lemma_lens();
-            self.lemma_slot_body(T_AL); self.lemma_slot_body(T_SN); self.lemma_slot_body(T_TP);
-            assert(self.slot_wf(T_AL) && self.slot_wf(T_SN) && self.slot_wf(T_TP));
-            assert(tag_ty(T_AL) == EXT_ALPN && tag_ty(T_SN) == EXT_SERVER_NAME && tag_ty(T_TP) == EXT_QUIC_TRANSPORT_PARAMETERS);
-        }
-        let ghost k = c.view();
-        let al_some = c.on_fld(F_AL);
-        let al = match &self.al {
-            Some(x) => if al_some { x.cm_ne(Ghost(kv_al(k)), c.len8(F_AL)) } else { true },
-            None => al_some,
-        };
-        let sn_some = c.on_fld(F_SN);
-        let sn = match &self.sn {
-            Some(y) => {
-                let h = y.has_host();
-                if sn_some { if h { y.hc_ne(Ghost(host_or(k.server_name)), c.len8(F_SN)) } else { true } } else { h }
-            }
-            None => sn_some,
-        };
-        let tp = match &self.tp {
-            Some(x) => x.cm_ne(Ghost(k.transport_params), c.len8(F_TP)),
-            None => true,
-        };
-        al || sn || tp
-    }
-}
-
-
-/// CH1's kept fields equal the accepted bodies' results (the lists, alpn, host name, transport parameters).
-pub open spec fn ext_kept(m: Map<u16, BodyS>, k: &ChKept) -> bool {
-    &&& (l16_of(EXT_SUPPORTED_VERSIONS, slot(m, EXT_SUPPORTED_VERSIONS)) matches Some(Some(l)) ==> u16s(k.bytes(F_SV as int)) == l)
-    &&& (l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)) matches Some(Some(l)) ==> u16s(k.bytes(F_SA as int)) == l)
-    &&& (l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)) matches Some(Some(l)) ==> k.on(F_SG as int) && u16s(k.bytes(F_SG as int)) == l)
-    &&& (slot(m, EXT_SUPPORTED_GROUPS) is None ==> !k.on(F_SG as int))
-    &&& (l16_of(EXT_SIGNATURE_ALGORITHMS_CERT, slot(m, EXT_SIGNATURE_ALGORITHMS_CERT)) matches Some(Some(l)) ==> k.on(F_SC as int) && u16s(k.bytes(F_SC as int)) == l)
-    &&& (slot(m, EXT_SIGNATURE_ALGORITHMS_CERT) is None ==> !k.on(F_SC as int))
-    &&& (alpn_of(slot(m, EXT_ALPN)) matches Some(Some(l)) ==> k.on(F_AL as int) && rfc_alpn(k.bytes(F_AL as int)) == Some(l))
-    &&& (slot(m, EXT_ALPN) is None ==> !k.on(F_AL as int))
-    &&& (sn_of(slot(m, EXT_SERVER_NAME)) matches Some(Some(h)) ==> (h is Some ==> k.on(F_SN as int) && k.bytes(F_SN as int) == h->Some_0)
-        && (h is None ==> !k.on(F_SN as int)))
-    &&& (slot(m, EXT_SERVER_NAME) is None ==> !k.on(F_SN as int))
-    &&& (tp_of(slot(m, EXT_QUIC_TRANSPORT_PARAMETERS)) matches Some(r) ==> k.on(F_TP as int) && k.bytes(F_TP as int) == r)
-}
-
-impl XExt {
-    /// A u16 body's kept bytes spell its list.
-    proof fn lemma_kept_l16(&self, k: &ChKept, tag: u8)
-        requires
-            self.wf(), self.at_end(), self.keeps, self.wf_k(k), k.wf(), tag == T_SV || tag == T_SA || tag == T_SG || tag == T_SC,
-        ensures
-            k.on(tag_fld(tag)) == (self.slot_v(tag) is Some),
-            self.slot_v(tag) matches Some(BodyS::L16(_, u)) ==> (l16_result(2, l16_ce(tag_ty(tag)), u) matches Some(l) ==> k.on(tag_fld(tag)) && u16s(k.bytes(tag_fld(tag))) == l),
-    {
-        assert(self.wf_a());
-        assert(self.ct == 0);
-        lemma_k_at(self, k, tag);
-        assert(self.slot_wf(tag));
-        if let Some(BodyS::L16(_, u)) = self.slot_v(tag) {
-            if tag == T_SV { self.sv->Some_0.lemma_list(); lemma_u16s_run(self.sv->Some_0.cont@); }
-            if tag == T_SA { self.sa->Some_0.lemma_list(); lemma_u16s_run(self.sa->Some_0.cont@); }
-            if tag == T_SG { self.sg->Some_0.lemma_list(); lemma_u16s_run(self.sg->Some_0.cont@); }
-            if tag == T_SC { self.sc->Some_0.lemma_list(); lemma_u16s_run(self.sc->Some_0.cont@); }
-        }
-    }
-
-    pub proof fn lemma_kept_ext(&self, k: &ChKept)
-        requires self.wf(), self.at_end(), self.keeps, self.wf_k(k), k.wf(),
-        ensures ext_kept(self.bodies@, k),
-    {
-        assert(self.wf_a());
-        assert(self.ct == 0);
-        lemma_tag_inv();
-        self.lemma_slot_body(T_SV); self.lemma_slot_body(T_SA); self.lemma_slot_body(T_SG); self.lemma_slot_body(T_SC);
-        self.lemma_slot_body(T_AL); self.lemma_slot_body(T_SN); self.lemma_slot_body(T_TP);
-        self.lemma_kept_l16(k, T_SV); self.lemma_kept_l16(k, T_SA); self.lemma_kept_l16(k, T_SG); self.lemma_kept_l16(k, T_SC);
-        assert(self.slot_wf(T_AL) && self.slot_wf(T_SN) && self.slot_wf(T_TP));
-        lemma_k_at(self, k, T_AL); lemma_k_at(self, k, T_SN); lemma_k_at(self, k, T_TP);
-        if let Some(x) = &self.al { x.lemma_raw(); }
-        if let Some(x) = &self.sn { if snl_ok(x@.l) { x.lemma_kc(); } }
-        assert(tag_ty(T_SV) == EXT_SUPPORTED_VERSIONS && tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS);
-        assert(tag_ty(T_SG) == EXT_SUPPORTED_GROUPS && tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT);
-        assert(tag_ty(T_AL) == EXT_ALPN && tag_ty(T_SN) == EXT_SERVER_NAME && tag_ty(T_TP) == EXT_QUIC_TRANSPORT_PARAMETERS);
-        assert(tag_fld(T_SV) == F_SV as int && tag_fld(T_SA) == F_SA as int && tag_fld(T_SG) == F_SG as int && tag_fld(T_SC) == F_SC as int);
-        assert(tag_fld(T_AL) == F_AL as int && tag_fld(T_SN) == F_SN as int && tag_fld(T_TP) == F_TP as int);
-    }
 }
 
 } // verus!
