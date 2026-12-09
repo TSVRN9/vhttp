@@ -383,21 +383,19 @@ proof fn lemma_take_step(m: Map<nat, u8>, base: nat, pos: nat, nxt: nat, o: Seq<
     assert(o + run(from(m, pos), pos, (nxt - pos) as nat) =~= run(m, base, (nxt - base) as nat));
 }
 
-/// `PAGE` positions: `bytes` and their `have` flags; `held` counts the flags set.
+/// `PAGE` positions: `bytes` and their `have` flags (an inline bitmap, CMEM-R3); `held` counts the flags set.
 pub struct Page {
     bytes: CapVec<u8>,
-    have: CapVec<bool>,
+    have: crate::bits::Bits256,
     held: u16,
 }
 
 impl Page {
     spec fn ok(&self) -> bool {
         &&& self.bytes.wf()
-        &&& self.have.wf()
         &&& self.bytes@.len() == 256
         &&& self.have@.len() == 256
         &&& self.bytes.cap() == 256
-        &&& self.have.cap() == 256
         &&& self.held as nat == count(self.have@)
     }
 
@@ -442,7 +440,7 @@ impl Page {
                 work <= 3 * (i - lo),
             decreases hi - i,
         {
-            if !*self.have.index(i) {
+            if !self.have.get(i) {
                 self.bytes.set(i, src[j + (i - lo)]);
                 proof {
                     lemma_count_set(self.have@, i as int, true);
@@ -527,8 +525,8 @@ impl Page {
     }
 }
 
-/// A page of zeros with no flag set: two buffers (each an allocation and its 256 zero-filled slots, ruling R8),
-/// 512 pushes and the box.
+/// A page of zeros with no flag set: its buffer (an allocation and its 256 zero-filled slots, ruling R8), 256 pushes,
+/// the flag words and the box; charged at the bound set when the flags were a second buffer (CMEM-R3 kept it).
 fn new_page() -> (r: (Box<Page>, Ghost<nat>))
     ensures
         r.0.ok(),
@@ -537,25 +535,19 @@ fn new_page() -> (r: (Box<Page>, Ghost<nat>))
 {
     let ghost mut work: nat = 514;
     let mut bytes: CapVec<u8> = CapVec::new(256);
-    let mut have: CapVec<bool> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
         invariant
             bytes.wf(),
-            have.wf(),
             bytes.cap() == 256,
-            have.cap() == 256,
             i <= 256,
             bytes@.len() == i,
-            have@ == Seq::new(i as nat, |_x: int| false),
+            have@ == Seq::new(256, |_x: int| false),
             work == 514 + 2 * i,
         decreases 256 - i,
     {
         bytes.push(0);
-        have.push(false);
-        proof {
-            assert(have@ =~= Seq::new((i + 1) as nat, |_x: int| false));
-        }
         i = i + 1;
         proof {
             work = work + 2;
@@ -1290,7 +1282,7 @@ impl Ring {
                             lemma_dm(p as nat);
                             assert(self.pg(self.rel(p as nat)) is Some);
                         }
-                        *g.have.index((p % PAGE) as usize)
+                        g.have.get((p % PAGE) as usize)
                     },
                     None => false,
                 }
@@ -1830,27 +1822,21 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
     let ghost b0 = bud.n();
     tick(Tracked(bud), 514);
     let mut bytes: CapVec<u8> = CapVec::new(256);
-    let mut have: CapVec<bool> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
         invariant
             bytes.wf(),
-            have.wf(),
             bytes.cap() == 256,
-            have.cap() == 256,
             i <= 256,
             bytes@.len() == i,
-            have@ == Seq::new(i as nat, |_x: int| false),
+            have@ == Seq::new(256, |_x: int| false),
             b0 >= 1027,
             b0 - bud.n() == 514 + 2 * i,
         decreases 256 - i,
     {
         tick(Tracked(bud), 2);
         bytes.push(0);
-        have.push(false);
-        proof {
-            assert(have@ =~= Seq::new((i + 1) as nat, |_x: int| false));
-        }
         i = i + 1;
     }
     proof {
@@ -1904,7 +1890,7 @@ impl Page {
             decreases hi - i,
         {
             tick(Tracked(bud), 3);
-            if !*self.have.index(i) {
+            if !self.have.get(i) {
                 self.bytes.set(i, src[j + (i - lo)]);
                 proof {
                     lemma_count_set(self.have@, i as int, true);
