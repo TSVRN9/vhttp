@@ -225,4 +225,24 @@ pub proof fn lemma_bpump_le(ns: nat)
     lemma_h3s_cost_values();
 }
 
+/// One `on_crypto`'s output to the connection (ruling TLSI-R3b): its `Send` events, at most `TLS_SEND_MAX` bytes in all
+/// (`TlsApi::on_crypto`'s send bound) and at most `EV_CAP` events, each one `crypto_write` at `x_h3s_bytes(len, ns)`.
+pub open spec fn flight_cap() -> nat {
+    0x10_0000 * (tls::api::TLS_SEND_MAX as nat + tls::hs_exec::EV_CAP as nat) + tls::hs_exec::EV_CAP as nat * k_h3s()
+}
+
+/// The fit check of QSG-R2 against TLS's send bound, with `TLS_SEND_MAX` symbolic: a call that completes the handshake
+/// (`receive`, `accept`, `pump_backlog`) has, beyond its per-byte terms, the flight's writes, at most three TLS calls'
+/// fixed parts (Initial, Handshake, the 1-RTT refeed), two `B_PUMP` glue calls (settle's pump and `crypto_drop`) and at
+/// most 32 more glue calls' fixed parts, all within `c_qs_unit` (8.02e10 of 1.37e11 at `TLS_SEND_MAX` = 67,322).
+pub proof fn lemma_ledger_flight()
+    ensures
+        flight_cap() + 3 * tls::api::x_tls_on_crypto(0) + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 32 * k_h3s()
+            <= c_qs_unit(),
+{
+    tls::api::lemma_tls_cost_values();
+    lemma_qs_cost_values();
+    assert(tls::hs_exec::EV_CAP == 6);
+}
+
 } // verus!
