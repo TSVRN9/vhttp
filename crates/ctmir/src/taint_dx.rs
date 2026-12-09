@@ -1551,3 +1551,147 @@ pub fn x_take_row(t: &mut Vec<Vec<XFact>>, z: usize) -> (r: Vec<XFact>)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ writes
+
+/// List `b` extends list `a`.
+pub open spec fn xs_ext(a: Seq<XFact>, b: Seq<XFact>) -> bool { a.len() <= b.len() && b.subrange(0, a.len() as int) == a }
+
+pub proof fn lemma_ext_view(a: Seq<XFact>, b: Seq<XFact>)
+    requires xs_ext(a, b),
+    ensures forall|g: DF| #[trigger] xs_view(a).contains(g) ==> xs_view(b).contains(g),
+{
+    assert forall|g: DF| #[trigger] xs_view(a).contains(g) implies xs_view(b).contains(g) by {
+        let q = choose|q: int| 0 <= q < a.len() && xf_view(#[trigger] a[q]) == g;
+        assert(b.subrange(0, a.len() as int)[q] == b[q]);
+    }
+}
+
+/// Holding is kept by a larger set.
+pub proof fn lemma_held_mono(a: ISet<DF>, b: ISet<DF>, g: DF)
+    requires forall|h: DF| #[trigger] a.contains(h) ==> b.contains(h), dheld(a, g),
+    ensures dheld(b, g),
+{
+    if dsk(g.k) {
+        let j = choose|j: int| 0 <= j <= g.p.len() && #[trigger] a.contains(DF { p: g.p.take(j), k: g.k, l: g.l });
+        assert(b.contains(DF { p: g.p.take(j), k: g.k, l: g.l }));
+    } else if !a.contains(g) {
+        let e = choose|e: DF| #[trigger] a.contains(e) && dcover(e, g);
+        assert(b.contains(e));
+    }
+}
+
+pub proof fn lemma_ext_held(a: Seq<XFact>, b: Seq<XFact>)
+    requires xs_ext(a, b),
+    ensures forall|g: DF| #[trigger] dheld(xs_view(a), g) ==> dheld(xs_view(b), g),
+{
+    lemma_ext_view(a, b);
+    assert forall|g: DF| #[trigger] dheld(xs_view(a), g) implies dheld(xs_view(b), g) by { lemma_held_mono(xs_view(a), xs_view(b), g); }
+}
+
+/// `x_add`, as an extension.
+pub fn x_add_e(n: &mut Vec<XFact>, g: XFact, ch: &mut bool)
+    requires xs_wf(old(n)@), g.p@.len() <= dlim(), g.lp@.len() <= dlim(),
+    ensures
+        xs_wf(final(n)@), dheld(xs_view(final(n)@), xf_view(g)), xs_ext(old(n)@, final(n)@),
+        *final(ch) == (*old(ch) || final(n)@ != old(n)@),
+        forall|h: DF| #[trigger] dheld(xs_view(old(n)@), h) ==> dheld(xs_view(final(n)@), h),
+{
+    let ghost o = n@;
+    x_add(n, g, ch);
+    proof {
+        if n@ != o { assert(n@.subrange(0, o.len() as int) =~= o); } else { assert(n@.subrange(0, o.len() as int) =~= o); }
+        lemma_ext_held(o, n@);
+    }
+}
+
+/// Add every secrecy kind at path `r` from the secret.
+pub fn x_add_all(n: &mut Vec<XFact>, r: &Vec<DStep>, ch: &mut bool)
+    requires xs_wf(old(n)@),
+    ensures xs_wf(final(n)@), xs_ext(old(n)@, final(n)@), *final(ch) == (*old(ch) || final(n)@ != old(n)@),
+        forall|h: DF| #[trigger] dheld(xs_view(old(n)@), h) ==> dheld(xs_view(final(n)@), h),
+        forall|k: DK| dsk(k) ==> #[trigger] dheld(xs_view(final(n)@), df(r@, k, dsrc())),
+{
+    let ghost o = n@;
+    proof { assert(o.subrange(0, o.len() as int) =~= o); }
+    let mut c: usize = 0;
+    while c < 6
+        invariant c <= 6, xs_wf(n@), xs_ext(o, n@), *ch == (*old(ch) || n@ != o),
+            forall|h: DF| #[trigger] dheld(xs_view(o), h) ==> dheld(xs_view(n@), h),
+            forall|k: DK| dsk(k) && kcode(k) < c ==> #[trigger] dheld(xs_view(n@), df(r@, k, dsrc())),
+        decreases 6 - c,
+    {
+        let ghost n0 = n@;
+        let x = x_sf(x_path_cut(r), x_kind(c));
+        x_add_e(n, x, ch);
+        proof {
+            assert(n@.subrange(0, o.len() as int) =~= n@.subrange(0, n0.len() as int).subrange(0, o.len() as int));
+            assert forall|k: DK| dsk(k) && kcode(k) < c + 1 implies #[trigger] dheld(xs_view(n@), df(r@, k, dsrc())) by {
+                if kcode(k) == c { assert(x.k == k) by { lemma_kind10(k); } assert(df(r@, k, dsrc()) == xf_view(x)); }
+                else { assert(dheld(xs_view(n0), df(r@, k, dsrc()))); }
+            }
+            if n@ == o { assert(n0 == o) by { assert(n0.len() <= n@.len()); assert(o.len() <= n0.len()); assert(n0 =~= n@.subrange(0, n0.len() as int)); } }
+        }
+        c += 1;
+    }
+}
+
+/// `dwr` on node row `n` (its own pub test left to the caller): `v` at `r`; under a pun every secrecy kind of `v`'s
+/// sources at `r`; and every kind of the location's sources (`loc`: the secret is one) at `r`.
+pub fn x_dwr(n: &mut Vec<XFact>, r: &Vec<DStep>, pn: bool, loc: bool, v: &Vec<XFact>, ch: &mut bool)
+    requires xs_wf(old(n)@), xs_wf(v@),
+    ensures xs_wf(final(n)@), xs_ext(old(n)@, final(n)@), *final(ch) == (*old(ch) || final(n)@ != old(n)@),
+        forall|h: DF| #[trigger] dheld(xs_view(old(n)@), h) ==> dheld(xs_view(final(n)@), h),
+        forall|g: DF| #[trigger] xs_view(v@).contains(g) ==> dheld(xs_view(final(n)@), df(r@ + g.p, g.k, g.l)),
+        pn ==> forall|g: DF, k: DK| xs_view(v@).contains(g) && dsk(g.k) && dsk(k) ==> #[trigger] dheld(xs_view(final(n)@), df(r@, k, g.l)),
+        loc ==> forall|k: DK| dsk(k) ==> #[trigger] dheld(xs_view(final(n)@), df(r@, k, dsrc())),
+{
+    let ghost o = n@;
+    proof { assert(o.subrange(0, o.len() as int) =~= o); }
+    let mut q: usize = 0;
+    let mut sec = false;
+    while q < v.len()
+        invariant q <= v@.len(), xs_wf(v@), xs_wf(n@), xs_ext(o, n@), *ch == (*old(ch) || n@ != o),
+            forall|h: DF| #[trigger] dheld(xs_view(o), h) ==> dheld(xs_view(n@), h),
+            forall|w: int| 0 <= w < q ==> #[trigger] dheld(xs_view(n@), df(r@ + xf_view(v@[w]).p, v@[w].k, xf_view(v@[w]).l)),
+            sec == exists|w: int| 0 <= w < q && dsk(#[trigger] v@[w].k),
+        decreases v.len() - q,
+    {
+        let ghost n0 = n@;
+        let np = x_path_cat(r, &v[q].p);
+        let x = x_df(&np, &v[q]);
+        x_add_e(n, x, ch);
+        if x_dsk(&v[q].k) { sec = true; }
+        proof {
+            assert(n@.subrange(0, o.len() as int) =~= n@.subrange(0, n0.len() as int).subrange(0, o.len() as int));
+            if n@ == o { assert(n0 =~= n@.subrange(0, n0.len() as int)); }
+            assert forall|w: int| 0 <= w < q + 1 implies #[trigger] dheld(xs_view(n@), df(r@ + xf_view(v@[w]).p, v@[w].k, xf_view(v@[w]).l)) by {
+                if w < q { assert(dheld(xs_view(n0), df(r@ + xf_view(v@[w]).p, v@[w].k, xf_view(v@[w]).l))); }
+            }
+            if sec { if !x_dsk_spec(v@[q as int].k) { let w = choose|w: int| 0 <= w < q && dsk(#[trigger] v@[w].k); assert(0 <= w < q + 1); } }
+        }
+        q += 1;
+    }
+    let ghost n1 = n@;
+    if (pn && sec) || loc { x_add_all(n, r, ch); }
+    proof {
+        if n@ != n1 { assert(n@.subrange(0, o.len() as int) =~= n@.subrange(0, n1.len() as int).subrange(0, o.len() as int)); }
+        if n@ == o { assert(n1 =~= n@.subrange(0, n1.len() as int)); }
+        assert forall|g: DF| #[trigger] xs_view(v@).contains(g) implies dheld(xs_view(n@), df(r@ + g.p, g.k, g.l)) by {
+            let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == g;
+            assert(dheld(xs_view(n1), df(r@ + xf_view(v@[w]).p, v@[w].k, xf_view(v@[w]).l)));
+        }
+        if pn {
+            assert forall|g: DF, k: DK| xs_view(v@).contains(g) && dsk(g.k) && dsk(k) implies #[trigger] dheld(xs_view(n@), df(r@, k, g.l)) by {
+                let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == g;
+                assert(dsk(v@[w].k));
+            }
+        }
+    }
+}
+
+pub open spec fn x_dsk_spec(k: DK) -> bool { dsk(k) }
+
+} // verus!
