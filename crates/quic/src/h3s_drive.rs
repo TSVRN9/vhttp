@@ -1,0 +1,502 @@
+//! `H3ServerG`'s driving calls (fill H34F6): `pump`, and `on_datagram` and `on_timeout`, which are the connection's
+//! call then `pump`, each with the trait's signature and ensures plus the queue's round-robin trace (`pq_call`, ruling
+//! H34F6-R1).
+//! - `pump` starts h3 once the connection can carry it (1-RTT keys live, phase Open) and the peer allows the
+//!   unidirectional streams HTTP/3 needs (ruling H34F6-R2: else the connection closes, RFC 9114 §6.2), takes the held
+//!   events (`poll_stream_events`), feeds them to h3 (`feed_all`), and flushes last, so h3's answers go out in the
+//!   same call and the queue's change is order-keeping operations then one flush.
+//! - Its cost does not depend on the state's size (`x_pump_core`): `on_datagram` and `on_timeout` run it after a
+//!   connection call that may grow the connection, within the share stated at the old size.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::api::conn::ConnApi;
+use crate::api::cost::*;
+use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_view::SpecConn;
+#[allow(unused_imports)]
+use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
+use crate::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_ensures::*;
+use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_view::h3s_pending_bytes;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_ended::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_events::lemma_events_on_datagram;
+use crate::conn::{B_PUMP, RAND_LEN};
+#[cfg(verus_keep_ghost)]
+use crate::conn::conn_peer_inv;
+#[cfg(verus_keep_ghost)]
+use crate::conn::reason_cap;
+#[cfg(verus_keep_ghost)]
+use crate::crypto_count::plains_load;
+use crate::datagram::{PathId, PlainPacket};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+use crate::h3_server_api::*;
+use crate::h3s_event::*;
+use crate::h3s_g1::*;
+use crate::h3s_glue::*;
+use crate::h3s_pend::*;
+use crate::h3s_pump::*;
+use crate::h3s_queue::*;
+use crate::h3s_rr::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::*;
+use crate::lifecycle::Phase;
+use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::protect::{error_view, plains_view};
+use crate::recv_stream::{SpecStreamEvent, StreamEvent};
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::event_views;
+use crate::streams::Streams;
+#[cfg(verus_keep_ghost)]
+use crate::streams::EV_CAP;
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+use h3::api::H3Api;
+#[cfg(verus_keep_ghost)]
+use h3::api::{h3_fresh, h3_quiet, h3_writes_le, x_h3_call};
+use h3::codes::H3_GENERAL_PROTOCOL_ERROR;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_glue::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_step::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_vocab::*;
+use h3::api_spec::h3_view::SpecH3;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{added, ctrl_preamble, outs_view, writes_on};
+use h3::conn::{Output, SpecOutput};
+use h3::limits::MIN_PEER_UNI_STREAMS;
+
+verus! {
+
+// =============================================================================
+// The start gate (ruling H34F6-R2)
+// =============================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+//# H3_GENERAL_PROTOCOL_ERROR (0x0101):  Peer violated protocol
+//# requirements in a way that does not match a more specific error
+//# code or endpoint declines to use the more specific error code.
+/// When `pump` may refuse to start h3 and close the connection instead: only while the peer allows fewer than three
+/// of our unidirectional streams (RFC 9114 §6.2), and with H3_GENERAL_PROTOCOL_ERROR (§8.1: a peer violation with no
+/// more specific code).
+pub open spec fn allowed_h3s_start_err(limit: u64, code: u64) -> bool {
+    &&& limit < MIN_PEER_UNI_STREAMS
+    &&& code == H3_GENERAL_PROTOCOL_ERROR
+}
+
+/// `allowed_h3s_start_err` is not vacuous: a peer that allows three unidirectional streams is not refused.
+pub proof fn lemma_allowed_h3s_start_err_rejects()
+    ensures
+        !allowed_h3s_start_err(MIN_PEER_UNI_STREAMS, H3_GENERAL_PROTOCOL_ERROR),
+{
+}
+
+/// The peer's limit on our unidirectional streams against RFC 9114 §6.2's three: `Err` with the close code when short.
+pub fn h3s_start_gate(limit: u64) -> (r: Result<(), u64>)
+    ensures
+        r matches Err(c) ==> allowed_h3s_start_err(limit, c),
+        r is Ok ==> limit >= MIN_PEER_UNI_STREAMS,
+{
+    if limit < MIN_PEER_UNI_STREAMS {
+        Err(H3_GENERAL_PROTOCOL_ERROR)
+    } else {
+        Ok(())
+    }
+}
+
+/// `start`: every stream's state kept, so G1, the queue's link and the FIN and head links hold; h3 was fresh, so no
+/// entry is our control stream's yet, and its one output is the preamble write on stream 3.
+proof fn lemma_start_wf(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, o1: Seq<Output>)
+    requires
+        h3s_es_inv(c, h0, es),
+        h3s_pend_ok(c, h0, es, p),
+        h3s_fin_ok(c, h0, es),
+        h3_head_ok(h0),
+        h3_fresh(h0),
+        h3_step_start(h0, h1, Seq::empty(), o1),
+    ensures
+        h3s_es_inv(c, h1, es),
+        h3s_pend_ok(c, h1, es, p),
+        h3s_fin_ok(c, h1, es),
+        h3_head_ok(h1),
+        h3_quiet(h1, 3),
+        !h1.v_closed(),
+        h1.v_ctrl_bytes() == ctrl_preamble(),
+        forall|y: u64| #[trigger] h3s_tracks(h1, y) == h3s_tracks(h0, y),
+        !pq_has(p, 3),
+        o1.len() == 1,
+        outs_view(o1) == seq![SpecOutput::StreamWrite { stream_id: 3, data: ctrl_preamble(), fin: false }],
+{
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    lemma_hh_frame(h0, h1);
+    assert(outs_view(o1).len() == o1.len());
+    assert forall|y: u64| #[trigger] h3s_tracks(h1, y) == h3s_tracks(h0, y) by {
+        assert(h1.v_req_state(y) == h0.v_req_state(y));
+        assert(h1.v_uni_known(y) == h0.v_uni_known(y));
+    }
+    match es {
+        Some(s) => {
+            assert forall|x: u64| #[trigger] h3s_tracks(h1, x) implies !s.is_released(x) && x / 4 < s.peer_limit(
+                x % 4 == 0,
+            ) by {
+                assert(h3s_tracks(h0, x));
+            }
+        },
+        None => {
+            assert forall|x: u64| !#[trigger] h3s_tracks(h1, x) by {
+                assert(h3s_tracks(h1, x) == h3s_tracks(h0, x));
+            }
+        },
+    }
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c, h1, es, #[trigger] p[i].id, p[i].data.len()) by {
+        let s = p[i].id;
+        assert(h3s_entry_ok(c, h0, es, s, p[i].data.len()));
+        assert(h1.v_req_state(s) == h0.v_req_state(s));
+        assert(h1.v_req_hist(s) == h0.v_req_hist(s));
+    }
+    assert forall|x: u64| #[trigger] h1.v_req_known(x) && h1.v_req_state(x)->0.fin_seen implies x % 4 == 0
+        && h3s_drained(c, es, x) by {
+        assert(h1.v_req_state(x) == h0.v_req_state(x));
+        assert(h0.v_req_known(x));
+    }
+    if pq_has(p, 3) {
+        let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == 3;
+        assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
+    }
+}
+
+/// `start_h3`'s bound: three getters, at most a close (`now`, `close`), h3's call and the queue push.
+pub open spec fn x_start() -> nat {
+    0x20_0000
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+    //# Therefore, the transport parameters sent by both clients
+    //# and servers MUST allow the peer to create at least three
+    //# unidirectional streams.
+    /// Starts h3 once the connection can carry it (1-RTT keys live, phase Open): its SETTINGS preamble joins the queue
+    /// as our control stream's entry. A peer that allows fewer than three of our unidirectional streams is refused
+    /// with H3_GENERAL_PROTOCOL_ERROR (ruling H34F6-R2, `allowed_h3s_start_err`), and h3 stays unstarted.
+    fn start_h3(&mut self, Tracked(b): Tracked<&mut Budget>) -> (closed: bool)
+        requires
+            old(self).wf(),
+            !old(self).started,
+            old(b).n() >= x_start(),
+        ensures
+            final(self).wf(),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).started ==> old(self).conn.view().v_live(PacketKind::OneRtt)
+                && old(self).conn.view().v_phase_spec() is Open && final(self).h3.view().v_ctrl_bytes()
+                == ctrl_preamble(),
+            !final(self).started ==> final(self).h3.view() == old(self).h3.view(),
+            closed ==> !final(self).started && final(self).conn.view().v_phase_spec() is Closing
+                && final(self).conn.view().v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty())),
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
+            old(b).n() - final(b).n() <= x_start(),
+    {
+        let ghost c0 = self.conn.view();
+        let ghost h0 = self.h3.view();
+        let ghost p0 = self.pend.view();
+        let ghost e0 = self.emitted@;
+        let ghost g0 = self.goaways as nat;
+        proof {
+            lemma_conn_cost_values();
+            lemma_pump_kept_refl(c0);
+            lemma_path_refl(p0);
+            self.conn.lemma_wf();
+        }
+        let live = self.conn.is_live(PacketKind::OneRtt, Tracked(b));
+        let ph = self.conn.phase(Tracked(b));
+        if !live || !matches!(ph, Phase::Open) {
+            return false;
+        }
+        let limit = match self.conn.peer_uni_limit(Tracked(b)) {
+            Some(l) => l,
+            None => {
+                // `conn_inv`: live 1-RTT keys in phase Open have the streams.
+                proof {
+                    assert(false);
+                }
+                return false;
+            },
+        };
+        match h3s_start_gate(limit) {
+            Err(code) => {
+                let now = self.conn.now(Tracked(b));
+                let none: Vec<u8> = Vec::new();
+                self.conn.close(code, true, none.as_slice(), now, Tracked(b));
+                proof {
+                    self.conn.lemma_wf();
+                    let c1 = self.conn.view();
+                    lemma_rx_step_of(c0, c1);
+                    lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
+                    lemma_pump_kept_close(c0, c1, code, true, none@, now);
+                    assert(none@ =~= Seq::<u8>::empty());
+                    assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+                }
+                self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+                return true;
+            },
+            Ok(()) => {},
+        }
+        proof {
+            self.h3.lemma_wf();
+            h3::api::lemma_h3_cost_values();
+            lemma_feed_h3_bound(self.h3.mem_len(), 0);
+        }
+        let outs = self.h3.start(Tracked(b));
+        let ghost h1 = self.h3.view();
+        proof {
+            self.h3.lemma_wf();
+            lemma_start_wf(c0, h0, h1, self.es@, p0, outs@);
+            lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
+            assert(outs_view(outs@)[0] == outs@[0]@);
+        }
+        self.started = true;
+        self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
+        let mut outs = outs;
+        let o = outs.replace(0, Output::CloseConnection { code: 0 });
+        match o {
+            Output::StreamWrite { stream_id, data, fin } => {
+                let e = PEntry { id: stream_id, data, off: 0, fin };
+                proof {
+                    let pe = pq_pv(e);
+                    let w = p0.push(pe);
+                    assert(pe.id == 3 && pe.data == ctrl_preamble());
+                    assert(outs_view(outs@)[0] matches SpecOutput::StreamWrite { data, .. } ==> data.len() <= 64);
+                    assert forall|k: int| 0 <= k < w.len() implies h3s_entry_ok(
+                        c0,
+                        h1,
+                        self.es@,
+                        #[trigger] w[k].id,
+                        w[k].data.len(),
+                    ) by {
+                        if k < p0.len() {
+                            assert(w[k] == p0[k]);
+                        }
+                    }
+                    lemma_qsize_push(p0, pe, g0);
+                    lemma_pend_fits(c0, h1, self.es@, p0, pe, g0);
+                    lemma_order_push(p0, pe);
+                    lemma_ra_push(c0, h1, self.es@, p0, pe, Seq::empty(), None);
+                }
+                self.pend.push_new(e);
+                proof {
+                    lemma_path_one(p0, self.pend.view());
+                }
+            },
+            _ => {
+                proof {
+                    assert(false);
+                }
+            },
+        }
+        false
+    }
+}
+
+// =============================================================================
+// pump, on_datagram, on_timeout
+// =============================================================================
+
+/// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
+/// application buffer, and a constant for the start and the flush (`x_flush`).
+pub open spec fn x_pump_core(l: nat) -> nat {
+    0x50_0000 * l + 0x6000_0000
+}
+
+/// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
+pub proof fn lemma_pump_core_le(l: nat, n: nat)
+    ensures
+        x_pump_core(l) <= x_h3s_pump(l, n),
+{
+    lemma_h3s_cost_values();
+    assert(B_PUMP == 4096);
+    let k = x_h3s_call(n);
+    assert(k >= 0x80_0000);
+    assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
+        requires k >= 0x80_0000;
+    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 4097) + (l + 1) * k);
+}
+
+/// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
+proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
+    requires
+        m <= l,
+        fl <= 0x1_0000 * l + 0x45_0000 * m,
+    ensures
+        x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(l),
+{
+    lemma_conn_cost_values();
+    assert(B_PUMP == 4096);
+    assert(x_fstep() == 0x5_0070);
+    assert(x_flush() == 0x4_0000 * 4112 + 16 * 0x5_0070);
+    assert(x_conn(m) == 0x4_0000 * m + 0x4_0000);
+    assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
+        requires m <= l;
+    assert(0x4_0000 * 4112 + 16 * 0x5_0070 == 0x4090_0700nat) by (compute_only);
+    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0x6000_0000);
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `pump` with a bound independent of the state's size (`x_pump_core`): start h3 if it can be (`start_h3`), take
+    /// and feed the held events once started (`feed_all`), then flush.
+    #[verifier::spinoff_prover]
+    pub fn pump_core(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_core(h3s_pending_events(old(self).view())),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
+            pq_call(old(self).pend.view(), final(self).pend.view()),
+            old(b).n() - final(b).n() <= x_pump_core(h3s_pending_events(old(self).view())),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.conn;
+        let ghost l = h3s_pending_events(v0);
+        let ghost n0 = b.n();
+        let ghost ev0 = event_views(c0.streams.events);
+        proof {
+            self.conn.lemma_wf();
+            lemma_unfold_v_events_spec(c0);
+            lemma_load_ge_len(ev0);
+            assert(ev0.len() == c0.streams.events.len());
+            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x45_0000 * ev0.len());
+            lemma_pump_kept_refl(c0);
+            lemma_path_refl(v0.pending);
+        }
+        if !self.started {
+            self.start_h3(Tracked(b));
+        }
+        let ghost c1 = self.conn.view();
+        let ghost h1 = self.h3.view();
+        let ghost p1 = self.pend.view();
+        let ghost path1 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p1, path);
+        let ghost n1 = b.n();
+        proof {
+            lemma_unfold_v_events_spec(c1);
+            assert(c1.streams.events == c0.streams.events);
+        }
+        let mut app: CapVec<AppEvent>;
+        if self.started {
+            let evs = self.conn.poll_stream_events(Tracked(b));
+            let ghost c2 = self.conn.view();
+            let ghost rest = event_views(evs@);
+            proof {
+                self.conn.lemma_wf();
+                assert(evs@ =~= c1.streams.events);
+                if conn_ended(c1) {
+                    lemma_ended_poll_stream_events(c1, c2, Seq::empty(), evs@);
+                }
+                lemma_unfold_v_events_spec(c2);
+                lemma_g_poll(c1, c2, h1, self.es@, p1);
+                lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
+                assert(evs@.len() <= EV_CAP);
+            }
+            self.es = Ghost(h3s_es_next(c1, c2, self.es@));
+            let m = evs.len();
+            // `CapVec::new`'s slot writes (ruling R8).
+            tick(Tracked(b), (7 * m + 1) as u64);
+            app = CapVec::new(7 * m);
+            proof {
+                assert(rest == ev0);
+                assert(app@.len() + 7 * rest.len() <= app.cap());
+            }
+            self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
+            proof {
+                lemma_pump_kept_trans(self.conn.view(), c2, c1);
+                assert(app_grew(Seq::empty(), app@));
+            }
+        } else {
+            tick(Tracked(b), 1);
+            app = CapVec::new(0);
+            proof {
+                lemma_pump_kept_refl(c1);
+                lemma_path_refl(p1);
+                assert(app_grew(Seq::empty(), app@));
+            }
+        }
+        let ghost c3 = self.conn.view();
+        let ghost h3v = self.h3.view();
+        let ghost p3 = self.pend.view();
+        proof {
+            let path2 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(p1, p3, path);
+            lemma_path_cat(v0.pending, p1, p3, path1, path2);
+            lemma_pump_kept_trans(c3, c1, c0);
+        }
+        let ghost pathx = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p3, path);
+        let att = self.flush(Tracked(b));
+        proof {
+            lemma_call_of(v0.pending, p3, self.pend.view(), pathx, att@);
+            let c4 = self.conn.view();
+            lemma_pump_kept_trans(c4, c3, c0);
+            lemma_pump_kept_ensures(c4, c0);
+            lemma_unfold_v_events_spec(c4);
+            lemma_unfold_v_events_spec(c3);
+            lemma_unfold_v_events_spec(c0);
+            let v4 = self.view();
+            reveal(h3s_step_pump);
+            assert(v4.reset_ids == v0.reset_ids);
+            assert((v4.v_conn_spec().rs is Some) == (v0.v_conn_spec().rs is Some));
+            assert(v4.v_conn_spec().v_out_log() == v0.v_conn_spec().v_out_log());
+            assert(app_grew(Seq::empty(), app@));
+            assert(!v4.v_started_spec() ==> v4.v_h3_spec() == v0.v_h3_spec()
+                && v4.v_conn_spec().v_events_spec() == v0.v_conn_spec().v_events_spec());
+            assert(!v0.v_started_spec() && !(v0.v_conn_spec().v_live(PacketKind::OneRtt)
+                && v0.v_conn_spec().v_phase_spec() is Open) ==> !v4.v_started_spec());
+            assert(v0.v_started_spec() ==> v4.v_started_spec());
+            assert(v4.v_started_spec() ==> v4.v_conn_spec().v_events_spec().len() == 0);
+            assert(v0.v_started_spec() ==> v_fed(
+                v0.v_h3_spec(),
+                event_views(v0.v_conn_spec().v_events_spec()),
+                v4.v_h3_spec(),
+            ));
+            if !v0.started && v4.started {
+                assert(h1.v_ctrl_bytes() == ctrl_preamble());
+                assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
+            }
+            assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
+        }
+        app
+    }
+
+    /// Starts h3 once the connection can carry it, feeds it every held stream event, applies its outputs, flushes.
+    pub fn pump(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
+            pq_call(old(self).view().pending, final(self).view().pending),
+            old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+    {
+        proof {
+            lemma_pump_core_le(h3s_pending_events(self.view()), self.mem_len());
+        }
+        self.pump_core(Tracked(b))
+    }
+}
+
+} // verus!

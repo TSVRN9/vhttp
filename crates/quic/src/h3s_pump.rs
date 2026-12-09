@@ -183,8 +183,6 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
     reveal(conn_rec_kept);
 }
 
-/// The most connection writes one flush makes.
-pub const F_CALLS: usize = 16;
 
 /// The glue's own work per flush step: the queue scans.
 pub const F_STEP: u64 = 112;

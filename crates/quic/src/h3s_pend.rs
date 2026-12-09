@@ -17,7 +17,7 @@ use crate::api_spec::h3s_view::SpecPending;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::h3s_pending_bytes;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_release_step};
+use crate::conn::{conn_peer_inv, conn_poll_step, conn_release_step};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::conn_ended;
 use crate::h3s_g1::*;
@@ -29,7 +29,7 @@ use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, ends_stream, recv_events_ok};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{ev_pushed, ev_appended, peer_rx, release_step, rx_event_id, rx_of, Streams, MAX_LOCAL_STREAMS};
+use crate::streams::{ev_pushed, ev_appended, peer_rx, poll_steps, release_step, rx_event_id, rx_of, rx_same_but_take, Streams, MAX_LOCAL_STREAMS};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_answer_write_max, h3_fed_kept, h3_inv, h3_kept, h3_quiet, h3_writes_le, h3_writes_new, h3_writes_only, h3_written};
 #[cfg(verus_keep_ghost)]
@@ -714,37 +714,95 @@ pub proof fn lemma_batch_has(rest: Seq<SpecStreamEvent>, id: u64)
 }
 
 
-/// After `poll_stream_events` (the streams kept, no event held): the link holds, and the batch taken holds no event of
-/// a drained entry's stream (what `feed_all` requires).
+/// Across `poll_stream_events` (`conn_poll_step`: only what was taken and the `StopSending` pendencies move, releases,
+/// limits and receive histories kept) the ghost streams keep each stream's ended, released and limit facts.
+pub proof fn lemma_poll_same(c0: SpecConn, c1: SpecConn, es: Option<Streams>, x: u64)
+    requires
+        h3s_link(c0, es),
+        conn_poll_step(c0, c1),
+    ensures
+        (h3s_es_next(c0, c1, es) is Some) == (es is Some),
+        es matches Some(s) ==> {
+            let s1 = h3s_es_next(c0, c1, es)->0;
+            &&& s1.rx_ended(x) == s.rx_ended(x)
+            &&& s1.is_released(x) == s.is_released(x)
+            &&& s1.peer_limit(true) == s.peer_limit(true)
+        },
+{
+    if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+        assert(poll_steps(s0, s1, event_views(c0.streams.events)));
+        assert(rx_same_but_take(s0.rx_spec(x), s1.rx_spec(x)));
+    }
+}
+
+/// Across `poll_stream_events` (the streams take a `poll_steps`, no event is held after): the link holds, and the batch
+/// taken holds no event of a drained entry's stream nor of a stream h3 has seen the FIN of (what `feed_all` requires).
 pub proof fn lemma_pend_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
     requires
-        c1.streams.streams == c0.streams.streams,
+        h3s_link(c0, es),
+        conn_poll_step(c0, c1),
         c1.streams.events.len() == 0,
         h3s_pend_ok(c0, h, es, p),
         h3s_fin_ok(c0, h, es),
     ensures
-        h3s_pend_ok(c1, h, es, p),
+        h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
         h3s_batch_pend(h, p, event_views(c0.streams.events)),
-        h3s_fin_ok(c1, h, es),
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
         h3s_batch_fin(h, event_views(c0.streams.events)),
 {
-    assert(rx_of(event_views(c1.streams.events), 0) =~= Seq::<SpecStreamEvent>::empty()) by {
-        assert(event_views(c1.streams.events).len() == 0);
+    let es1 = h3s_es_next(c0, c1, es);
+    let v0 = event_views(c0.streams.events);
+    let v1 = event_views(c1.streams.events);
+    assert(v1.len() == 0);
+    assert forall|x: u64| #[trigger] h3s_drained(c0, es, x) implies h3s_drained(c1, es1, x) && rx_of(v0, x).len() == 0 by {
+        lemma_poll_same(c0, c1, es, x);
+        assert(rx_of(v1, x) =~= Seq::<SpecStreamEvent>::empty());
     }
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies x % 4 == 0
-            && h3s_drained(c1, es, x) && rx_of(event_views(c0.streams.events), x).len() == 0 by {
-            assert(event_views(c1.streams.events).len() == 0);
-            assert(rx_of(event_views(c1.streams.events), x) =~= Seq::<SpecStreamEvent>::empty());
+            && h3s_drained(c1, es1, x) by {
+            assert(h3s_drained(c0, es, x));
+        }
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies rx_of(v0, x).len()
+            == 0 by {
+            assert(h3s_drained(c0, es, x));
         }
     }
-    let v1 = event_views(c1.streams.events);
-    assert(v1.len() == 0);
-    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len())
-        && h3s_batch_one(h, p[i].id, event_views(c0.streams.events)) by {
-        assert(h3s_entry_ok(c0, h, es, p[i].id, p[i].data.len()));
-        assert(rx_of(v1, p[i].id) =~= Seq::<SpecStreamEvent>::empty());
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es1, #[trigger] p[i].id, p[i].data.len())
+        && h3s_batch_one(h, p[i].id, v0) by {
+        let x = p[i].id;
+        assert(h3s_entry_ok(c0, h, es, x, p[i].data.len()));
+        lemma_poll_same(c0, c1, es, x);
+        if x % 4 == 0 && h3s_drained(c0, es, x) {
+            assert(h3s_drained(c1, es1, x));
+        }
     }
+}
+
+/// `lemma_es_poll`, `lemma_pend_poll` and the release invariant's carry (`lemma_ra_poll`) together: what `pump` proves
+/// at its `poll_stream_events`, from `wf` (batch empty) to `wf_at(batch, None)` with the batch the events taken.
+pub proof fn lemma_g_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_poll_step(c0, c1),
+        c1.streams.events.len() == 0,
+        c1.streams.streams matches Some(s1) ==> s1.wf(),
+        conn_ended(c0) ==> conn_ended(c1),
+        h3s_pend_ok(c0, h, es, p),
+        h3s_fin_ok(c0, h, es),
+        h3s_rel_all(c0, h, es, p, Seq::empty(), None),
+    ensures
+        h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        h3s_batch_ok(h3s_es_next(c0, c1, es), event_views(c0.streams.events)),
+        h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+        h3s_batch_pend(h, p, event_views(c0.streams.events)),
+        h3s_batch_fin(h, event_views(c0.streams.events)),
+        h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, event_views(c0.streams.events), None),
+{
+    lemma_es_poll(c0, c1, h, es);
+    lemma_pend_poll(c0, c1, h, es, p);
+    crate::h3s_relall::lemma_ra_poll(c0, c1, h, es, p);
 }
 
 // =============================================================================
