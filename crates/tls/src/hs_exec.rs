@@ -624,9 +624,18 @@ impl<'a> ServerHandshake<'a> {
         tab_of(self.cfg.d())
     }
 
-    /// The memory the handshake holds: the parsers' buffers, our transport parameters and a constant for the rest.
+    /// The memory the handshake holds, a term per field (CMEM-R1: a new field must be given its term here;
+    /// docs/rca/2026-12-09-tls-local-tp-capacity.md): the two parsers', our transport parameters (made at their exact
+    /// length by `new` and never changed after, so the length is the allocation's: premise (vi)) and its own bytes
+    /// (0x1000, the parsers' and machines' inline state included; rustc checks `size_of` against it after the module; a
+    /// literal because a named const here cost ch2_done 1M rlimit). `cfg` is the caller's; every other field owns no
+    /// heap (the `needs_drop` assert after the module).
     pub closed spec fn mem_len(&self) -> nat {
-        self.p1.mem_len() + self.p2.mem_len() + self.local_tp@.len() + 0x1000
+        let ServerHandshake {
+            cfg: _, local_tp, phase: _, rd_i: _, rd_h: _, n_i: _, n_h: _, fr: _, p1, p2, fin: _, hash: _, tr: _, ch1: _,
+            b1: _, x1: _, client_vd: _, err: _,
+        } = *self;
+        p1.mem_len() + p2.mem_len() + local_tp@.len() + 0x1000
     }
 
     /// The parts no message changes.
@@ -4155,3 +4164,12 @@ mod ct_eq32_test {
         assert!(!super::ct_eq32(&a, &b));
     }
 }
+
+// `mem_len`'s 0x1000 covers the struct, and the fields `ServerHandshake::mem_len` counts as owning no heap have no drop glue, so
+// none holds an allocation (`cfg` is a borrow).
+const _: () = assert!(core::mem::size_of::<ServerHandshake<'static>>() <= 0x1000);
+const _: () = assert!(!core::mem::needs_drop::<SpecPhase>() && !core::mem::needs_drop::<Ghost<Seq<u8>>>()
+    && !core::mem::needs_drop::<Framer>() && !core::mem::needs_drop::<FinTok>()
+    && !core::mem::needs_drop::<Sha256Stream>() && !core::mem::needs_drop::<Ghost<Option<SpecClientHello>>>()
+    && !core::mem::needs_drop::<Ghost<Seq<SpecExt>>>() && !core::mem::needs_drop::<[u8; 32]>()
+    && !core::mem::needs_drop::<&'static ServerConfig>());
