@@ -327,4 +327,257 @@ impl Connection {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The threading through rx.rs (CONN-ACK): segments of the event chain, from one frame to the whole datagram.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The datagram's fixed inputs to its recovery events: its path, its packets, the call's time and the peer's
+/// max_ack_delay.
+pub struct RxCx {
+    pub path: PathId,
+    pub packets: Seq<SpecPlain>,
+    pub now: u64,
+    pub mad: u64,
+}
+
+/// `t` is a chain of recovery views from `o` to `n` through the events `evs`, each sound.
+pub open spec fn rx_sound_t(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, t: Seq<SpecRecovery>, cx: RxCx) -> bool {
+    &&& t.len() == evs.len() + 1
+    &&& t[0] == o
+    &&& t.last() == n
+    &&& forall|x: int| 0 <= x < evs.len() ==> rx_rec_ev_ok(t[x], t[x + 1], #[trigger] evs[x], cx.path, cx.packets, cx.now, cx.mad)
+}
+
+/// The events `evs` take `o` to `n`, each sound.
+pub open spec fn rx_sound(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
+    exists|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(o, n, evs, t, cx)
+}
+
+/// Every event of `e1` comes before every event of `e2` in datagram order.
+pub open spec fn rx_evs_before(packets: Seq<SpecPlain>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>) -> bool {
+    forall|x: int, y: int|
+        0 <= x < e1.len() && 0 <= y < e2.len() ==> pos_lt(rx_ev_pos(packets, #[trigger] e1[x]), rx_ev_pos(packets, #[trigger] e2[y]))
+}
+
+/// Packet `i`'s ACK frames each have their event in `evs`.
+pub open spec fn rx_acks_in(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>, i: int) -> bool {
+    forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+        ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+}
+
+pub proof fn lemma_sound_nil(o: SpecRecovery, cx: RxCx)
+    ensures
+        rx_sound(o, o, Seq::<RxRecEv>::empty(), cx),
+{
+    let t = seq![o];
+    assert(t.last() == o);
+    assert(rx_sound_t(o, o, Seq::<RxRecEv>::empty(), t, cx));
+}
+
+pub proof fn lemma_sound_one(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, cx: RxCx)
+    requires
+        rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.mad),
+    ensures
+        rx_sound(o, n, seq![e], cx),
+{
+    let t = seq![o, n];
+    assert(t.last() == n);
+    assert(seq![e][0] == e);
+    assert(rx_sound_t(o, n, seq![e], t, cx));
+}
+
+pub proof fn lemma_sound_cat(o: SpecRecovery, m: SpecRecovery, n: SpecRecovery, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx)
+    requires
+        rx_sound(o, m, e1, cx),
+        rx_sound(m, n, e2, cx),
+    ensures
+        rx_sound(o, n, e1 + e2, cx),
+{
+    let t1 = choose|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(o, m, e1, t, cx);
+    let t2 = choose|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(m, n, e2, t, cx);
+    let t = t1 + t2.skip(1);
+    let e = e1 + e2;
+    assert(t.len() == e.len() + 1);
+    assert(t[0] == o);
+    assert(t.last() == n) by {
+        if e2.len() == 0 {
+            assert(t[t.len() - 1] == t1[t1.len() - 1]);
+        } else {
+            assert(t[t.len() - 1] == t2[t2.len() - 1]);
+        }
+    }
+    assert forall|x: int| 0 <= x < e.len() implies rx_rec_ev_ok(t[x], t[x + 1], #[trigger] e[x], cx.path, cx.packets, cx.now, cx.mad) by {
+        if x < e1.len() {
+            assert(e[x] == e1[x]);
+            assert(t[x] == t1[x]);
+            assert(t[x + 1] == t1[x + 1]);
+        } else {
+            let y = x - e1.len();
+            assert(e[x] == e2[y]);
+            assert(t[x] == t2[y]) by {
+                if y == 0 {
+                    assert(t[x] == t1[t1.len() - 1]);
+                }
+            }
+            assert(t[x + 1] == t2[y + 1]);
+        }
+    }
+    assert(rx_sound_t(o, n, e, t, cx));
+}
+
+pub proof fn lemma_order_cat(packets: Seq<SpecPlain>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
+    requires
+        rx_evs_in_order(packets, e1),
+        rx_evs_in_order(packets, e2),
+        rx_evs_before(packets, e1, e2),
+    ensures
+        rx_evs_in_order(packets, e1 + e2),
+{
+    let e = e1 + e2;
+    assert forall|x: int, y: int| 0 <= x < y < e.len() implies pos_lt(rx_ev_pos(packets, #[trigger] e[x]), rx_ev_pos(packets, #[trigger] e[y])) by {
+        if y < e1.len() {
+            assert(e[x] == e1[x] && e[y] == e1[y]);
+        } else if x < e1.len() {
+            assert(e[x] == e1[x] && e[y] == e2[y - e1.len()]);
+        } else {
+            assert(e[x] == e2[x - e1.len()] && e[y] == e2[y - e1.len()]);
+        }
+    }
+}
+
+/// An event of `e1` or of `e2` is one of `e1 + e2`.
+pub proof fn lemma_contains_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
+    ensures
+        forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) <== e1.contains(v) || e2.contains(v),
+{
+    assert forall|v: RxRecEv| e1.contains(v) || e2.contains(v) implies #[trigger] (e1 + e2).contains(v) by {
+        if e1.contains(v) {
+            let i = choose|i: int| 0 <= i < e1.len() && e1[i] == v;
+            assert((e1 + e2)[i] == v);
+        } else {
+            let i = choose|i: int| 0 <= i < e2.len() && e2[i] == v;
+            assert((e1 + e2)[e1.len() + i] == v);
+        }
+    }
+}
+
+/// Completeness composes: what `r` owes, `r1` or `r2` owed, `e1` and `e2` cover.
+pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, r1: RxRecReq, r2: RxRecReq, r: RxRecReq)
+    requires
+        rx_rec_complete(e1, path, packets, r1),
+        rx_rec_complete(e2, path, packets, r2),
+        r.new_path ==> r1.new_path || r2.new_path,
+        r.discarded ==> r1.discarded || r2.discarded,
+        forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) ==> (r1.recorded)(x) || (r2.recorded)(x),
+        forall|q: PathId| #[trigger] (r.validated)(q) ==> (r1.validated)(q) || (r2.validated)(q),
+    ensures
+        rx_rec_complete(e1 + e2, path, packets, r),
+{
+    let e = e1 + e2;
+    lemma_contains_cat(e1, e2);
+    if r.discarded {
+        if r1.discarded {
+            let i = choose|i: nat| #[trigger] e1.contains(RxRecEv::DiscardInitial(i));
+            assert(e.contains(RxRecEv::DiscardInitial(i)));
+        } else {
+            let i = choose|i: nat| #[trigger] e2.contains(RxRecEv::DiscardInitial(i));
+            assert(e.contains(RxRecEv::DiscardInitial(i)));
+        }
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] (r.recorded)((k, pn)) implies exists|i: int|
+        {
+            &&& 0 <= i < packets.len()
+            &&& #[trigger] packets[i].kind == k
+            &&& packets[i].pn == pn
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                ==> e.contains(RxRecEv::Ack(i as nat, j as nat))
+        } by {
+        if (r1.recorded)((k, pn)) {
+            let i = choose|i: int|
+                {
+                    &&& 0 <= i < packets.len()
+                    &&& #[trigger] packets[i].kind == k
+                    &&& packets[i].pn == pn
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                        ==> e1.contains(RxRecEv::Ack(i as nat, j as nat))
+                };
+            assert(packets[i].kind == k);
+        } else {
+            assert((r2.recorded)((k, pn)));
+            let i = choose|i: int|
+                {
+                    &&& 0 <= i < packets.len()
+                    &&& #[trigger] packets[i].kind == k
+                    &&& packets[i].pn == pn
+                    &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                        ==> e2.contains(RxRecEv::Ack(i as nat, j as nat))
+                };
+            assert(packets[i].kind == k);
+        }
+    }
+    assert forall|q: PathId| #[trigger] (r.validated)(q) implies exists|i: nat, j: nat| #[trigger] e.contains(RxRecEv::Validated(q, i, j)) by {
+        if (r1.validated)(q) {
+            let (i, j) = choose|i: nat, j: nat| #[trigger] e1.contains(RxRecEv::Validated(q, i, j));
+            assert(e.contains(RxRecEv::Validated(q, i, j)));
+        } else {
+            let (i, j) = choose|i: nat, j: nat| #[trigger] e2.contains(RxRecEv::Validated(q, i, j));
+            assert(e.contains(RxRecEv::Validated(q, i, j)));
+        }
+    }
+}
+
+impl Connection {
+    /// `on_datagram`'s recovery work from `a` to `b` on the datagram `cx`: the events `evs` are sound, in datagram order,
+    /// and complete for what `b` owes against `a`.
+    pub(super) open(super) spec fn rx_work(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
+        &&& rx_sound(a.rs_view()->0, b.rs_view()->0, evs, cx)
+        &&& rx_evs_in_order(cx.packets, evs)
+        &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
+    }
+
+    /// Nothing owed from `a` to `b`, and `rs` as it was.
+    pub(super) open(super) spec fn rx_still(a: Connection, b: Connection, path: PathId) -> bool {
+        &&& b.rs == a.rs
+        &&& forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received()
+        &&& b.paths.has(path) ==> a.paths.has(path)
+        &&& a.live(PacketKind::Initial) ==> b.live(PacketKind::Initial)
+        &&& forall|q: PathId| #[trigger] b.paths.state_spec(q) is Validated && a.paths.has(q) ==> a.paths.state_spec(q) is Validated
+    }
+
+    pub(super) proof fn lemma_work_still(a: Connection, b: Connection, cx: RxCx)
+        requires
+            Connection::rx_still(a, b, cx.path),
+        ensures
+            Connection::rx_work(a, b, Seq::<RxRecEv>::empty(), cx),
+    {
+        lemma_sound_nil(a.rs_view()->0, cx);
+        let req = b.rx_rec_req(a, cx.path);
+        assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
+            assert(b.recv(k).received() == a.recv(k).received());
+        }
+        assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
+    }
+
+    /// The work composes across `b` (paths are never removed, and the handshake path stays).
+    pub(super) proof fn lemma_work_cat(a: Connection, b: Connection, c: Connection, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx)
+        requires
+            Connection::rx_work(a, b, e1, cx),
+            Connection::rx_work(b, c, e2, cx),
+            rx_evs_before(cx.packets, e1, e2),
+            forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q),
+            b.hs_path == a.hs_path,
+        ensures
+            Connection::rx_work(a, c, e1 + e2, cx),
+    {
+        lemma_sound_cat(a.rs_view()->0, b.rs_view()->0, c.rs_view()->0, e1, e2, cx);
+        lemma_order_cat(cx.packets, e1, e2);
+        let (r1, r2, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(b, cx.path), c.rx_rec_req(a, cx.path));
+        assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) implies (r1.recorded)(x) || (r2.recorded)(x) by {}
+        assert forall|q: PathId| #[trigger] (r.validated)(q) implies (r1.validated)(q) || (r2.validated)(q) by {
+            assert(b.paths.has(q));
+        }
+        lemma_complete_cat(e1, e2, cx.path, cx.packets, r1, r2, r);
+    }
+}
+
 } // verus!

@@ -1201,6 +1201,9 @@ impl Connection {
                 ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
             (forall|q: PathId| !#[trigger] Connection::newly_validated(*old(self), *final(self), q)) ==> final(self).rs
                 == old(self).rs,
+            // At most one path validated (QC6-LIFT: one event per frame).
+            forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
+                && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
@@ -1237,6 +1240,11 @@ impl Connection {
                     assert(Connection::newly_validated(s0, s1, p));
                 }
                 assert(Connection::newly_validated(s0, *self, q));
+                assert forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(s0, *self, q1)
+                    && #[trigger] Connection::newly_validated(s0, *self, q2) implies q1 == q2 by {
+                    assert(Connection::newly_validated(s0, s1, q1));
+                    assert(Connection::newly_validated(s0, s1, q2));
+                }
             }
         } else {
             proof {
