@@ -37,6 +37,8 @@ use tls::hs_exec::EV_CAP;
 #[cfg(verus_keep_ghost)]
 use tls::api::{tls_events, tls_send_bytes, x_tls_on_crypto, TLS_SEND_MAX};
 #[cfg(verus_keep_ghost)]
+use tls::api::allowed_tls_err;
+#[cfg(verus_keep_ghost)]
 use tls::server::*;
 #[cfg(verus_keep_ghost)]
 use tls::config::SpecCertChain;
@@ -414,6 +416,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 Ok(evs) => res.0 is Ok && !(l is OneRtt) && tls_events(res.1@) == evs && events_ok(final(self).view(), evs)
                     && (!(old(self).view().tls.hs.phase is Failed) ==> !(final(self).view().tls.hs.phase is Failed)),
             },
+            // Acceptance (rule 5): TLS's own clause, RFC 8446 §6.2 by way of `on_crypto`.
+            res.0 matches Err(e) ==> allowed_tls_err(old(self).view().tls.cfg, old(self).view().tls.tp,
+                old(self).view().tls.hs, l, data@, r.tls@, e),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
     {
         let ghost v0 = self.view();
@@ -431,6 +436,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         res
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+    //# A TLS alert is converted into a QUIC connection error.  The
+    //# AlertDescription value is added to 0x0100 to produce a QUIC error
+    //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
+    //# [QUIC-TRANSPORT].
     /// TLS failed: the 1-RTT keys go unless the handshake had completed (RFC 8446 §6), and the connection closes
     /// with the alert's code (RFC 9001 §4.8).
     #[verifier::spinoff_prover]

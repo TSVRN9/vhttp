@@ -182,6 +182,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
+    //# An endpoint MUST treat receipt of a transport parameter with an
+    //# invalid value as a connection error of type
+    //# TRANSPORT_PARAMETER_ERROR.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+    //# An endpoint MUST treat the absence of the
+    //# initial_source_connection_id transport parameter from either endpoint
+    //# or the absence of the original_destination_connection_id transport
+    //# parameter from the server as a connection error of type
+    //# TRANSPORT_PARAMETER_ERROR.
     /// `PeerParams`: the client's transport parameters. No keys are installed on a connection they closed.
     #[verifier::spinoff_prover]
     pub(super) fn on_params(&mut self, tp: &Vec<u8>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
@@ -346,6 +356,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+    //# and cannot continue with the connection.
     /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). No more is applied to a connection it
     /// closed.
     #[verifier::spinoff_prover]

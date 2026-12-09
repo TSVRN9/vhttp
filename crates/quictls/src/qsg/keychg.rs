@@ -147,6 +147,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         self.tls.pending(l) || e > f
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+    //# When TLS
+    //# provides keys for a higher encryption level, if there is data from
+    //# a previous encryption level that TLS has not consumed, this MUST
+    //# be treated as a connection error of type PROTOCOL_VIOLATION.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:
