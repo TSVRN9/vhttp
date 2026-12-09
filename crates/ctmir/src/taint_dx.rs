@@ -2591,8 +2591,14 @@ pub fn x_cadd(c: &mut Vec<XPair>, p: &Vec<DStep>, k: &DK, ch: &mut bool)
     ensures xc_wf(final(c)@), cheld(xc_view(final(c)@), (p@, *k)), *final(ch) == (*old(ch) || final(c)@.len() != old(c)@.len()),
         forall|x: (Seq<DStep>, DK)| #[trigger] xc_view(old(c)@).contains(x) ==> xc_view(final(c)@).contains(x),
         final(c)@.len() >= old(c)@.len(),
+        final(c)@.len() == old(c)@.len() ==> final(c)@ == old(c)@,
+        final(c)@.len() != old(c)@.len() ==> xc_view(final(c)@).contains((p@, *k)) && !xc_view(old(c)@).contains((p@, *k)),
 {
     if x_cheld(c, p, k) { return; }
+    proof {
+        assert(p@.take(p@.len() as int) == p@);
+        if xc_view(c@).contains((p@, *k)) { assert(xc_view(c@).contains((p@.take(p@.len() as int), *k))); }
+    }
     let ghost o = c@;
     c.push((x_path_copy(p), x_dk_copy(k)));
     proof {
@@ -2819,6 +2825,213 @@ pub fn x_entry(m: &MirCrate, tp: &TPol, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>,
         l += 1;
     }
     proof { lemma_xt_ext_has(t2, t@); }
+}
+
+} // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ the instance table
+
+/// One instance (exec `DInst`).
+pub struct XInst {
+    pub j: usize,
+    pub ctx: Vec<Vec<XPair>>,
+    pub f: Vec<Vec<XFact>>,
+    pub cs: Vec<usize>,
+}
+
+pub open spec fn xcs_view(c: Seq<Vec<XPair>>) -> Seq<ISet<(Seq<DStep>, DK)>> { Seq::new(c.len(), |k: int| xc_view(c[k]@)) }
+
+pub open spec fn xi_view(x: XInst) -> DInst {
+    DInst { j: x.j as nat, ctx: xcs_view(x.ctx@), f: xt_view(x.f@), cs: Seq::new(x.cs@.len(), |q: int| x.cs@[q] as nat) }
+}
+
+pub open spec fn xi_wf(x: XInst) -> bool {
+    xt_wf(x.f@) && forall|k: int| 0 <= k < x.ctx@.len() ==> xc_wf((#[trigger] x.ctx@[k])@)
+}
+
+pub open spec fn xis_view(v: Seq<XInst>) -> Seq<DInst> { Seq::new(v.len(), |x: int| xi_view(v[x])) }
+
+pub open spec fn xis_wf(v: Seq<XInst>) -> bool { forall|x: int| 0 <= x < v.len() ==> xi_wf(#[trigger] v[x]) }
+
+/// Two instance tables have the same view.
+pub open spec fn xis_same(a: Seq<XInst>, b: Seq<XInst>) -> bool { xis_view(a) == xis_view(b) }
+
+/// Take instance `x`'s nodes out (to write them), leaving an empty table there.
+pub fn x_take_f(ins: &mut Vec<XInst>, x: usize) -> (r: Vec<Vec<XFact>>)
+    requires x < old(ins)@.len(),
+    ensures r == old(ins)@[x as int].f, final(ins)@.len() == old(ins)@.len(),
+        final(ins)@[x as int].j == old(ins)@[x as int].j, final(ins)@[x as int].ctx == old(ins)@[x as int].ctx,
+        final(ins)@[x as int].cs == old(ins)@[x as int].cs, final(ins)@[x as int].f@.len() == 0,
+        forall|y: int| 0 <= y < old(ins)@.len() && y != x ==> final(ins)@[y] == old(ins)@[y],
+{
+    let mut f: Vec<Vec<XFact>> = Vec::new();
+    std::mem::swap(&mut f, &mut ins[x].f);
+    f
+}
+
+/// Put nodes `f` back as instance `x`'s.
+pub fn x_put_f(ins: &mut Vec<XInst>, x: usize, f: Vec<Vec<XFact>>)
+    requires x < old(ins)@.len(),
+    ensures final(ins)@.len() == old(ins)@.len(), final(ins)@[x as int].f == f,
+        final(ins)@[x as int].j == old(ins)@[x as int].j, final(ins)@[x as int].ctx == old(ins)@[x as int].ctx,
+        final(ins)@[x as int].cs == old(ins)@[x as int].cs,
+        forall|y: int| 0 <= y < old(ins)@.len() && y != x ==> final(ins)@[y] == old(ins)@[y],
+{
+    let mut f = f;
+    std::mem::swap(&mut f, &mut ins[x].f);
+}
+
+} // verus!
+
+verus! {
+
+/// The per-fn index lists instances of that fn.
+pub open spec fn byfn_ok(ins: Seq<XInst>, byfn: Seq<Vec<usize>>) -> bool {
+    forall|j: int, w: int| 0 <= j < byfn.len() && 0 <= w < byfn[j]@.len() ==> (#[trigger] byfn[j]@[w]) < ins.len() && ins[byfn[j]@[w] as int].j == j
+}
+
+/// Every pair of `pairs` is held by context `ctx` (same row count).
+pub open spec fn ctx_covers(ctx: Seq<Vec<XPair>>, pairs: Seq<Vec<XPair>>) -> bool {
+    ctx.len() == pairs.len() && forall|k: int, q: int| 0 <= k < pairs.len() && 0 <= q < pairs[k]@.len()
+        ==> cheld(xc_view(ctx[k]@), ((#[trigger] pairs[k]@[q]).0@, pairs[k]@[q].1))
+}
+
+pub open spec fn pairs_wf(pairs: Seq<Vec<XPair>>) -> bool { forall|k: int| 0 <= k < pairs.len() ==> xc_wf((#[trigger] pairs[k])@) }
+
+/// `ctx_covers`, exactly.
+pub fn x_covers(ctx: &Vec<Vec<XPair>>, pairs: &Vec<Vec<XPair>>) -> (r: bool)
+    ensures r == ctx_covers(ctx@, pairs@),
+{
+    if ctx.len() != pairs.len() { return false; }
+    let mut k: usize = 0;
+    while k < pairs.len()
+        invariant k <= pairs@.len(), ctx@.len() == pairs@.len(),
+            forall|k2: int, q: int| 0 <= k2 < k && 0 <= q < pairs@[k2]@.len() ==> cheld(xc_view(ctx@[k2]@), ((#[trigger] pairs@[k2]@[q]).0@, pairs@[k2]@[q].1)),
+        decreases pairs.len() - k,
+    {
+        let mut q: usize = 0;
+        while q < pairs[k].len()
+            invariant k < pairs@.len(), q <= pairs@[k as int]@.len(), ctx@.len() == pairs@.len(),
+                forall|k2: int, q2: int| 0 <= k2 < k && 0 <= q2 < pairs@[k2]@.len() ==> cheld(xc_view(ctx@[k2]@), ((#[trigger] pairs@[k2]@[q2]).0@, pairs@[k2]@[q2].1)),
+                forall|q2: int| 0 <= q2 < q ==> cheld(xc_view(ctx@[k as int]@), ((#[trigger] pairs@[k as int]@[q2]).0@, pairs@[k as int]@[q2].1)),
+            decreases pairs@[k as int]@.len() - q,
+        {
+            if !x_cheld(&ctx[k], &pairs[k][q].0, &pairs[k][q].1) { return false; }
+            q += 1;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Add every pair to the context (row counts equal).
+pub fn x_ctx_add(ctx: &mut Vec<Vec<XPair>>, pairs: &Vec<Vec<XPair>>, ch: &mut bool)
+    requires old(ctx)@.len() == pairs@.len(), pairs_wf(pairs@), pairs_wf(old(ctx)@),
+    ensures final(ctx)@.len() == old(ctx)@.len(), pairs_wf(final(ctx)@), ctx_covers(final(ctx)@, pairs@),
+        forall|k2: int, x: (Seq<DStep>, DK)| 0 <= k2 < old(ctx)@.len() && #[trigger] xc_view(old(ctx)@[k2]@).contains(x) ==> xc_view(final(ctx)@[k2]@).contains(x),
+        *final(ch) == (*old(ch) || xcs_view(final(ctx)@) != xcs_view(old(ctx)@)),
+{
+    let ghost c0 = ctx@;
+    let ghost ch0 = *ch;
+    let mut k: usize = 0;
+    while k < pairs.len()
+        invariant k <= pairs@.len(), ctx@.len() == pairs@.len(), pairs_wf(pairs@), pairs_wf(ctx@), c0.len() == ctx@.len(),
+            forall|k2: int, q: int| 0 <= k2 < k && 0 <= q < pairs@[k2]@.len() ==> cheld(xc_view(ctx@[k2]@), ((#[trigger] pairs@[k2]@[q]).0@, pairs@[k2]@[q].1)),
+            forall|k2: int| k <= k2 < ctx@.len() ==> #[trigger] ctx@[k2] == c0[k2],
+            forall|k2: int, x: (Seq<DStep>, DK)| 0 <= k2 < ctx@.len() && #[trigger] xc_view(c0[k2]@).contains(x) ==> xc_view(ctx@[k2]@).contains(x),
+            *ch == (ch0 || exists|k2: int| 0 <= k2 < k && xc_view((#[trigger] ctx@[k2])@) != xc_view(c0[k2]@)),
+        decreases pairs.len() - k,
+    {
+        let ghost cs0 = ctx@;
+        let ghost chs = *ch;
+        let mut row: Vec<XPair> = Vec::new();
+        std::mem::swap(&mut row, &mut ctx[k]);
+        let ghost r0 = row@;
+        proof { assert(r0 == c0[k as int]@); assert(xc_wf(r0)); }
+        let mut q: usize = 0;
+        let mut rch = false;
+        while q < pairs[k].len()
+            invariant k < pairs@.len(), q <= pairs@[k as int]@.len(), xc_wf(row@), pairs_wf(pairs@),
+                forall|q2: int| 0 <= q2 < q ==> cheld(xc_view(row@), ((#[trigger] pairs@[k as int]@[q2]).0@, pairs@[k as int]@[q2].1)),
+                forall|x: (Seq<DStep>, DK)| #[trigger] xc_view(r0).contains(x) ==> xc_view(row@).contains(x),
+                !rch ==> row@ == r0,
+                rch ==> exists|x: (Seq<DStep>, DK)| #[trigger] xc_view(row@).contains(x) && !xc_view(r0).contains(x),
+            decreases pairs@[k as int]@.len() - q,
+        {
+            let ghost rw = row@;
+            let ghost rc = rch;
+            proof { assert(xc_wf(pairs@[k as int]@)); }
+            let mut g = false;
+            x_cadd(&mut row, &pairs[k][q].0, &pairs[k][q].1, &mut g);
+            if g { rch = true; }
+            proof {
+                assert forall|q2: int| 0 <= q2 < q + 1 implies cheld(xc_view(row@), ((#[trigger] pairs@[k as int]@[q2]).0@, pairs@[k as int]@[q2].1)) by {
+                    if q2 < q {
+                        let x2 = (pairs@[k as int]@[q2].0@, pairs@[k as int]@[q2].1);
+                        let j = choose|j: int| 0 <= j <= x2.0.len() && #[trigger] xc_view(rw).contains((x2.0.take(j), x2.1));
+                        assert(xc_view(row@).contains((x2.0.take(j), x2.1)));
+                    }
+                }
+                if rc {
+                    let x = choose|x: (Seq<DStep>, DK)| #[trigger] xc_view(rw).contains(x) && !xc_view(r0).contains(x);
+                    assert(xc_view(row@).contains(x));
+                } else if g {
+                    let x = (pairs@[k as int]@[q as int].0@, pairs@[k as int]@[q as int].1);
+                    assert(xc_view(row@).contains(x));
+                }
+            }
+            q += 1;
+        }
+        let ghost c1 = ctx@;
+        ctx.set(k, row);
+        if rch { *ch = true; }
+        proof {
+            assert forall|k2: int, q2: int| 0 <= k2 < k + 1 && 0 <= q2 < pairs@[k2]@.len() implies cheld(xc_view(ctx@[k2]@), ((#[trigger] pairs@[k2]@[q2]).0@, pairs@[k2]@[q2].1)) by {
+                if k2 < k { assert(ctx@[k2] == c1[k2]); }
+            }
+            assert forall|k2: int, x: (Seq<DStep>, DK)| 0 <= k2 < ctx@.len() && #[trigger] xc_view(c0[k2]@).contains(x) implies xc_view(ctx@[k2]@).contains(x) by {
+                if k2 != k as int { assert(ctx@[k2] == c1[k2]); }
+            }
+            if rch {
+                let x = choose|x: (Seq<DStep>, DK)| #[trigger] xc_view(ctx@[k as int]@).contains(x) && !xc_view(r0).contains(x);
+                assert(xc_view(ctx@[k as int]@) != xc_view(c0[k as int]@));
+            }
+            if !rch { assert(ctx@[k as int]@ == c0[k as int]@); }
+            assert(chs == (ch0 || exists|k2: int| 0 <= k2 < k && xc_view((#[trigger] cs0[k2])@) != xc_view(c0[k2]@)));
+            assert forall|k2: int| 0 <= k2 < k implies #[trigger] cs0[k2] == c1[k2] by {}
+            let eo = exists|k2: int| 0 <= k2 < k && xc_view((#[trigger] c1[k2])@) != xc_view(c0[k2]@);
+            if eo { let k2 = choose|k2: int| 0 <= k2 < k && xc_view((#[trigger] c1[k2])@) != xc_view(c0[k2]@); assert(cs0[k2] == c1[k2]); }
+            if exists|k2: int| 0 <= k2 < k && xc_view((#[trigger] cs0[k2])@) != xc_view(c0[k2]@) {
+                let k2 = choose|k2: int| 0 <= k2 < k && xc_view((#[trigger] cs0[k2])@) != xc_view(c0[k2]@); assert(cs0[k2] == c1[k2]); assert(eo);
+            }
+            let en = exists|k2: int| 0 <= k2 < k + 1 && xc_view((#[trigger] ctx@[k2])@) != xc_view(c0[k2]@);
+            if en {
+                let k2 = choose|k2: int| 0 <= k2 < k + 1 && xc_view((#[trigger] ctx@[k2])@) != xc_view(c0[k2]@);
+                if k2 < k { assert(ctx@[k2] == c1[k2]); assert(eo); } else { assert(rch); }
+            }
+            if eo {
+                let k2 = choose|k2: int| 0 <= k2 < k && xc_view((#[trigger] c1[k2])@) != xc_view(c0[k2]@);
+                assert(ctx@[k2] == c1[k2]);
+                assert(xc_view(ctx@[k2]@) != xc_view(c0[k2]@));
+                assert(en);
+            }
+            if rch { assert(en); }
+        }
+        k += 1;
+    }
+    proof {
+        if xcs_view(ctx@) != xcs_view(c0) {
+            assert(!(xcs_view(ctx@) =~= xcs_view(c0)));
+            let k2 = choose|k2: int| 0 <= k2 < ctx@.len() && xcs_view(ctx@)[k2] != xcs_view(c0)[k2];
+            assert(xc_view(ctx@[k2]@) != xc_view(c0[k2]@));
+        }
+        if exists|k2: int| 0 <= k2 < ctx@.len() && xc_view((#[trigger] ctx@[k2])@) != xc_view(c0[k2]@) {
+            let k2 = choose|k2: int| 0 <= k2 < ctx@.len() && xc_view((#[trigger] ctx@[k2])@) != xc_view(c0[k2]@);
+            assert(xcs_view(ctx@)[k2] != xcs_view(c0)[k2]);
+        }
+    }
 }
 
 } // verus!
