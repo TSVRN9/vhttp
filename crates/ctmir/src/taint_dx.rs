@@ -1695,3 +1695,79 @@ pub fn x_dwr(n: &mut Vec<XFact>, r: &Vec<DStep>, pn: bool, loc: bool, v: &Vec<XF
 pub open spec fn x_dsk_spec(k: DK) -> bool { dsk(k) }
 
 } // verus!
+
+verus! {
+
+/// Tables `a` and `b` have the same rows.
+pub open spec fn xt_same(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>) -> bool {
+    a.len() == b.len() && forall|l: int| 0 <= l < a.len() ==> (#[trigger] a[l])@ == b[l]@
+}
+
+/// Table `b` extends table `a` row by row.
+pub open spec fn xt_ext(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>) -> bool {
+    a.len() == b.len() && forall|l: int| 0 <= l < a.len() ==> xs_ext((#[trigger] a[l])@, b[l]@)
+}
+
+pub proof fn lemma_xt_ext_refl(a: Seq<Vec<XFact>>)
+    ensures xt_ext(a, a),
+{
+    assert forall|l: int| 0 <= l < a.len() implies xs_ext((#[trigger] a[l])@, a[l]@) by { assert(a[l]@.subrange(0, a[l]@.len() as int) =~= a[l]@); }
+}
+
+pub proof fn lemma_xt_ext_trans(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>, c: Seq<Vec<XFact>>)
+    requires xt_ext(a, b), xt_ext(b, c),
+    ensures xt_ext(a, c),
+{
+    assert forall|l: int| 0 <= l < a.len() implies xs_ext((#[trigger] a[l])@, c[l]@) by {
+        assert(xs_ext(a[l]@, b[l]@)); assert(xs_ext(b[l]@, c[l]@));
+        assert(c[l]@.subrange(0, a[l]@.len() as int) =~= c[l]@.subrange(0, b[l]@.len() as int).subrange(0, a[l]@.len() as int));
+    }
+}
+
+/// Holding in a table is kept by an extension.
+pub proof fn lemma_xt_ext_has(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>)
+    requires xt_ext(a, b),
+    ensures forall|z: nat, g: DF| #[trigger] dhas(xt_view(a), z, g) ==> dhas(xt_view(b), z, g),
+{
+    assert forall|z: nat, g: DF| #[trigger] dhas(xt_view(a), z, g) implies dhas(xt_view(b), z, g) by {
+        if z < a.len() { assert(xs_ext(a[z as int]@, b[z as int]@)); lemma_ext_held(a[z as int]@, b[z as int]@); }
+    }
+}
+
+/// `dwr` with a stronger pun flag implies it with a weaker one.
+pub proof fn lemma_dwr_pn(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat, r: Seq<DStep>, pn: bool, xpn: bool, ls: ISet<DL>, v: ISet<DF>)
+    requires dwr(m, tp, f, i, z, r, xpn, ls, v), pn ==> xpn,
+    ensures dwr(m, tp, f, i, z, r, pn, ls, v),
+{
+}
+
+/// Grow row `z` of table `t` by `dwr` (`pubn`: the node is public, so `dwr` holds as it is).
+pub fn x_dwr_at(t: &mut Vec<Vec<XFact>>, z: usize, pubn: bool, r: &Vec<DStep>, pn: bool, loc: bool, v: &Vec<XFact>, ch: &mut bool)
+    requires xt_wf(old(t)@), xs_wf(v@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        !pubn && z < old(t)@.len() ==> {
+            let n = xs_view(final(t)@[z as int]@);
+            &&& forall|g: DF| #[trigger] xs_view(v@).contains(g) ==> dheld(n, df(r@ + g.p, g.k, g.l))
+            &&& pn ==> forall|g: DF, k: DK| xs_view(v@).contains(g) && dsk(g.k) && dsk(k) ==> #[trigger] dheld(n, df(r@, k, g.l))
+            &&& loc ==> forall|k: DK| dsk(k) ==> #[trigger] dheld(n, df(r@, k, dsrc()))
+        },
+{
+    if pubn || z >= t.len() { proof { lemma_xt_ext_refl(t@); } return; }
+    let ghost ch0 = *ch;
+    let ghost t0 = t@;
+    let mut n = x_take_row(t, z);
+    let ghost n0 = n@;
+    proof { assert(xs_wf(t0[z as int]@)); }
+    x_dwr(&mut n, r, pn, loc, v, ch);
+    t.set(z, n);
+    proof {
+        assert forall|l: int| 0 <= l < t0.len() implies xs_ext((#[trigger] t0[l])@, t@[l]@) by {
+            if l == z as int { } else { assert(t@[l] == t0[l]); assert(t0[l]@.subrange(0, t0[l]@.len() as int) =~= t0[l]@); }
+        }
+        assert forall|l: int| 0 <= l < t@.len() implies xs_wf((#[trigger] t@[l])@) by { if l != z as int { assert(t@[l] == t0[l]); } }
+        if n@ == n0 { assert forall|l: int| 0 <= l < t0.len() implies (#[trigger] t0[l])@ == t@[l]@ by { if l != z as int { assert(t@[l] == t0[l]); } } }
+        if n@ != n0 { assert(t@[z as int]@ != t0[z as int]@); }
+    }
+}
+
+} // verus!
