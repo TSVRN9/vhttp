@@ -4003,6 +4003,8 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         !r.2,
         r.2 == eready(*final(e)),
         final(e).queued == r.2,
+        // QS-G (G9): the events queued weigh at most the budget plus one.
+        h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
         r.1@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -4026,6 +4028,11 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         lemma_deliver_wt(x, rs0.rfc(), budget as nat);
         assert(rs0.trace().push(d) =~= rs0.trace() + seq![d]);
         lemma_ins_keep(x, w, rs0.trace(), seq![d]);
+        // QS-G (G9).
+        lemma_deliver_load(x, w, rs0.trace(), budget as nat);
+        let ev0 = old(ev)@;
+        assert(event_views(ev0).len() == ev0.len());
+        assert(ev_pushed(ev0, ev@) =~= rs.rfc().events.skip(rs0.rfc().events.len() as int));
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();

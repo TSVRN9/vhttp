@@ -445,6 +445,8 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
     &&& ev_appended(Seq::empty(), p.evb)
+    // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
+    &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
     &&& peer_limits_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
@@ -614,12 +616,21 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.hs.peer_tp is Some,
+        // QS-G (G10).
+        z.streams.dead is None,
+        sat_ctx(z.crypto.ctx_i),
+        sat_ctx(z.crypto.ctx_h),
     ensures
         conn_inv(z),
 {
     lemma_sat_crypto(z);
     if let Some(s) = z.streams.streams {
         s.lemma_removed_released();
+        // QS-G (G10): the streams' measure is within `rx_cap` (as `Connection::lemma_rx_measure`).
+        s.lemma_measure();
+        assert(crate::streams::max_entries() * (2058 * crate::streams::kw()) <= crate::streams::max_entries() * (1
+            + 2058 * crate::streams::kw()) + 1) by (nonlinear_arith);
+        assert(crate::streams::max_entries() * (1 + 2058 * crate::streams::kw()) + 1 >= 0) by (nonlinear_arith);
     }
 }
 

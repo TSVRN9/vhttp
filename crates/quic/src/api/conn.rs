@@ -112,6 +112,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& forall|k: PacketKind|
         v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
     &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
+    // QS-G (G10): the receive work left is within its cap (`Connection::lemma_rx_measure`).
+    &&& v.v_rx_measure() <= crate::conn::rx_cap()
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -1082,6 +1084,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
                 evb@,
             ));
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
+            crate::streams::lemma_ev_load_none(evb0);
         }
     }
     let ghost s3 = s;
