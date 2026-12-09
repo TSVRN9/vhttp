@@ -61,3 +61,107 @@ pub fn x_call_nf(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Ve
 }
 
 } // verus!
+
+verus! {
+
+/// What one block's terminator needs of the instance table: instance `x` runs fn `i` (body `b`), the per-fn index covers
+/// every fn, and block `bb` has a choice.
+pub open spec fn term_req(m: MirCrate, pol: crate::policy::Policy, tp: TPol, tabs: Seq<FnTab>, ins: Seq<XInst>, byfn: Seq<Vec<usize>>,
+    x: usize, bb: usize, i: usize) -> bool
+{
+    &&& tabs_all(m, pol, tp, tabs) && byfn.len() == m.insts@.len()
+    &&& x < ins.len() && bb < ins[x as int].cs@.len() && xis_wf(ins) && byfn_ok(ins, byfn) && ins[x as int].j == i && i < tabs.len()
+}
+
+/// The deep tables over the instance table's view and write tables `wr`, `wu`.
+pub open spec fn dt_of(dt: DTabs, ins: Seq<XInst>, wr: Seq<bool>, wu: Seq<bool>) -> bool {
+    dt.ins == xis_view(ins) && dt.wr == wr && dt.wu == wu
+}
+
+proof fn lemma_put_same(a: Seq<XInst>, b: Seq<XInst>, x: int)
+    requires 0 <= x < a.len(), a.len() == b.len(), b[x].j == a[x].j, b[x].ctx == a[x].ctx, b[x].cs == a[x].cs,
+        xt_same(a[x].f@, b[x].f@), forall|y: int| 0 <= y < a.len() && y != x ==> b[y] == a[y],
+    ensures xis_same(a, b),
+{
+    lemma_same_view(a[x].f@, b[x].f@);
+    assert(xis_view(a) =~= xis_view(b)) by {
+        assert forall|z: int| 0 <= z < a.len() implies xis_view(a)[z] == xis_view(b)[z] by {
+            if z == x { assert(xi_view(a[x]) =~= xi_view(b[x])); }
+        }
+    }
+}
+
+/// Block `bb`'s terminator `tk` in instance `x`: when nothing changed, `d_term` holds.
+pub fn x_dterm(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, b: &Body, ins: &mut Vec<XInst>,
+    byfn: &mut Vec<Vec<usize>>, x: usize, bb: usize, i: usize, tk: &TerminatorKind, wr: &Vec<bool>, wu: &Vec<bool>, ob: &Vec<bool>,
+    kmax: usize, ch: &mut bool)
+    requires term_req(*m, *pol, *tp, tabs@, old(ins)@, old(byfn)@, x, bb, i), pb_ok(*m, *tp, i as nat, tabs@[i as int].pb@),
+    ensures term_req(*m, *pol, *tp, tabs@, final(ins)@, final(byfn)@, x, bb, i), ins_keep(old(ins)@, final(ins)@),
+        *old(ch) ==> *final(ch),
+        !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && forall|dt: DTabs| #[trigger] dt_of(dt, final(ins)@, wr@, wu@) ==>
+            d_term(*m, *pol, *tp, *b, dt, xis_view(final(ins)@)[x as int].f, ob@, i as nat, final(ins)@[x as int].cs@[bb as int] as nat, *tk),
+{
+    let ghost i0 = ins@;
+    match tk {
+        TerminatorKind::Call { func, args, destination, target, unwind } => {
+            let (_, tg) = crate::taint_x::x_call_target(m, func, args.len());
+            let fo = match tg { Some(j) => tabs[j].fo, None => false };
+            if fo {
+                let j = match tg { Some(j) => j, None => { proof { assert(false); } return; } };
+                proof { assert(crate::taint_x::tab_ok(*m, *pol, *tp, j as nat, tabs@[j as int])); }
+                let mut c = false;
+                x_call_follow(m, tp, b, ins, byfn, &tabs[i].pb, x, bb, i, j, args, destination, tabs[j].nloc, tabs[j].tg.len(), kmax, &mut c);
+                if c { *ch = true; }
+                proof {
+                    assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j by {}
+                }
+            } else {
+                proof { assert(xi_wf(ins@[x as int])); }
+                let mut t = x_take_f(ins, x);
+                let ghost t0 = t@;
+                let mut c = false;
+                x_call_nf(m, pol, tp, tabs, b, &mut t, &tabs[i].pb, i, func, args, destination, target, unwind, wr, wu, ob,
+                    Ghost(DTabs { ins: xis_view(i0), c: Seq::empty(), wr: wr@, wu: wu@ }), Ghost(i0[x as int].cs@[bb as int] as nat), &mut c);
+                x_put_f(ins, x, t);
+                if c { *ch = true; }
+                proof {
+                    assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by { if z != x as int { assert(ins@[z] == i0[z]); } }
+                    assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {
+                        assert(byfn_ok(i0, byfn@));
+                        if byfn@[j2]@[w2] != x { assert(ins@[byfn@[j2]@[w2] as int] == i0[byfn@[j2]@[w2] as int]); }
+                    }
+                    assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
+                        && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
+                        if z != x as int { assert(ins@[z] == i0[z]); }
+                    }
+                    if !c {
+                        lemma_put_same(i0, ins@, x as int);
+                        assert forall|dt: DTabs| #[trigger] dt_of(dt, ins@, wr@, wu@) implies
+                            d_term(*m, *pol, *tp, *b, dt, xis_view(ins@)[x as int].f, ob@, i as nat, ins@[x as int].cs@[bb as int] as nat, *tk) by {
+                            assert(dt == DTabs { ins: xis_view(i0), c: dt.c, wr: wr@, wu: wu@ });
+                            lemma_same_view(t0, t@);
+                            assert(xis_view(ins@)[x as int].f == xt_view(t@));
+                        }
+                    }
+                }
+            }
+        },
+        TerminatorKind::Drop { place, .. } => {
+            match crate::taint_x::x_drop_target(m, b, place) {
+                Some(Some(g)) => {
+                    proof { assert(crate::taint_x::tab_ok(*m, *pol, *tp, g as nat, tabs@[g as int])); }
+                    if tabs[g].has_body {
+                        let mut c = false;
+                        x_call_drop(m, tp, b, ins, byfn, x, bb, i, g, place, tabs[g].nloc, tabs[g].tg.len(), kmax, &mut c);
+                        if c { *ch = true; }
+                        proof { assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j by {} }
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+} // verus!
