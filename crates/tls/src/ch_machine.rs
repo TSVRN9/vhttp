@@ -1403,20 +1403,6 @@ proof fn lemma_names_canonical(b: Seq<u8>)
     }
 }
 
-/// A parsed alpn body is exactly its list's canonical encoding (P4: equal bytes iff equal lists).
-pub proof fn lemma_alpn_canonical(d: Seq<u8>)
-    ensures
-        rfc_alpn(d) matches Some(l) ==> alpn_bytes(l) == d,
-{
-    if let Some(l) = rfc_alpn(d) {
-        let c = rfc_vec_exact(d, 2, 0xffff)->Some_0;
-        let (x, rest) = rfc_vec(d, 2, 0xffff)->Some_0;
-        lemma_vec_canonical(d, 2, 0xffff, x, rest);
-        lemma_names_canonical(c);
-        assert(d =~= spec_vec_bytes(0xffff, c) + Seq::<u8>::empty());
-    }
-}
-
 // ---- pre_shared_key: `PskIdentity identities<7..2^16-1>` (each `opaque<1..2^16-1>` then a uint32), then
 // `PskBinderEntry binders<33..2^16-1>` (each `opaque<32..255>`) to the body's end ----
 
@@ -3775,34 +3761,6 @@ proof fn lemma_al_at(env: ChEnv, x: Seq<SpecExt>)
     if let Some(d) = spec_find(x, EXT_ALPN) {
         lemma_body_run(body_init(env, EXT_ALPN), d);
         theorem_al(al_ref(env), d);
-    }
-}
-
-proof fn lemma_sn_at(env: ChEnv, x: Seq<SpecExt>)
-    ensures
-        (sn_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_SERVER_NAME) is Some),
-        spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> (rfc_server_name(d) matches Some(h) ==> ({
-            let y = sn_at(ext_bodies(env, x))->Some_0;
-            y.l.host == h && y.l.hc == cm_fold(sn_ref(env), host_or(h))
-        })),
-{
-    lemma_slot(env, x, EXT_SERVER_NAME);
-    if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
-        lemma_body_run(body_init(env, EXT_SERVER_NAME), d);
-        theorem_sn(sn_ref(env), d);
-    }
-}
-
-proof fn lemma_tp_at(env: ChEnv, x: Seq<SpecExt>)
-    ensures
-        (tp_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some),
-        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) matches Some(d) ==>
-            tp_at(ext_bodies(env, x))->Some_0.cm == cm_fold(tp_ref(env), d),
-{
-    lemma_slot(env, x, EXT_QUIC_TRANSPORT_PARAMETERS);
-    if let Some(d) = spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) {
-        lemma_body_run(body_init(env, EXT_QUIC_TRANSPORT_PARAMETERS), d);
-        theorem_tp(tp_ref(env), d);
     }
 }
 

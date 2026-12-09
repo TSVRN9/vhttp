@@ -139,20 +139,10 @@ impl XSn {
         ensures r.wf(), r@ == sn_init(rf), r.l.kc@ == Seq::<u8>::empty(),
     { XSn { v: XVc::new(), l: XSnl::new(Ghost(rf)) } }
 
-    pub proof fn lemma_kc(&self)
-        requires self.wf(), snl_ok(self@.l),
-        ensures self.l.kc@ == host_or(self@.l.host),
-    {}
-
     pub fn has_host(&self) -> (r: bool)
         requires self.wf(),
         ensures r == (self@.l.host is Some),
     { self.l.has_host }
-
-    pub fn hc_ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
-        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
-        ensures b == cm_ne(r, self@.l.hc),
-    { self.l.hc.ne::<u8>(Ghost(r), rlen) }
 
     pub fn hc_n(&self) -> (r: u32)
         requires self.wf(),
