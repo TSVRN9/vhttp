@@ -113,6 +113,8 @@ pub mod api_lemmas;
 mod api_impl;
 mod rx_rec;
 pub use rx_rec::*;
+/// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
+mod rx_ev;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
@@ -2235,6 +2237,9 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_mad_spec(), new.rx_rec_req(old, path))
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2831,6 +2836,9 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_mad_spec(), new.rx_rec_req(old, path))
     }
 }
 

@@ -1240,10 +1240,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
-        rs: Some(sat_v2()),
         ..zy
     };
-    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },

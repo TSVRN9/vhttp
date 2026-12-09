@@ -134,7 +134,7 @@ pub struct RecvPns {
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     unacked_low: Option<u64>,
     seen: Ghost<Set<u64>>,
-    /// Every packet number ever processed in this space, kept across `reset` (ruling CACK-R1).
+    /// Every packet number ever processed in this space, kept across `restart` (ruling CACK-R1).
     received: Ghost<Set<u64>>,
     /// The ack-eliciting packet numbers received since the last ACK was sent.
     unreported: Ghost<Set<u64>>,
@@ -150,7 +150,7 @@ impl RecvPns {
 
     /// Every packet number processed in this space, ever: `seen` survives the space's discard here (`reset`), so a
     /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
-    pub closed spec fn received(&self) -> Set<u64> {
+    pub closed spec fn received_pns(&self) -> Set<u64> {
         self.received@
     }
 
@@ -347,7 +347,7 @@ impl RecvPns {
             r.wf(),
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
-            r.received() == Set::<u64>::empty(),
+            r.received_pns() == Set::<u64>::empty(),
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -355,6 +355,8 @@ impl RecvPns {
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
             r.range_count() == 0,
+            // CACK-R1's witness (conn/rx_rec.rs `sat_cack_r1`): a fresh space takes any packet number.
+            forall|pn: u64| !#[trigger] r.is_duplicate_spec(pn),
     {
         RecvPns {
             kind,
@@ -374,13 +376,18 @@ impl RecvPns {
         }
     }
 
-    /// `new(kind)` for a discarded space, its history (`received`) kept.
-    pub fn reset(&mut self, kind: PacketKind)
+    /// `new(kind)` for a discarded space, its history (`received_pns`) kept. Constant cost (rule 7): the one value dropped is
+    /// the range list, a `Vec` of at most `MAX_ACK_RANGES` `Copy` pairs (`wf`), freed in one deallocation.
+    pub fn restart(&mut self, kind: PacketKind)
+        requires
+            old(self).wf(),
         ensures
+            // The cost: the list freed holds at most `MAX_ACK_RANGES` pairs.
+            old(self).range_count() <= MAX_ACK_RANGES,
             final(self).wf(),
             final(self).kind_spec() == kind,
             final(self).seen() == Set::<u64>::empty(),
-            final(self).received() == old(self).received(),
+            final(self).received_pns() == old(self).received_pns(),
             final(self).largest_spec() is None,
             final(self).eliciting_since_ack() == 0,
             !final(self).has_new_spec(),
@@ -472,7 +479,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
-            final(self).received() == old(self).received().insert(pn),
+            final(self).received_pns() == old(self).received_pns().insert(pn),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == Some(
                 match old(self).largest_spec() {
@@ -815,7 +822,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen(),
-            final(self).received() == old(self).received(),
+            final(self).received_pns() == old(self).received_pns(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,

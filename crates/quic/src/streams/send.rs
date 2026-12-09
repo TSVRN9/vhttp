@@ -638,43 +638,73 @@ impl Streams {
         }
         let (found, Ghost(i), _) = self.find(id);
         if found {
+            self.stop_sending_at(id, code, Ghost(i));
+        } else {
             proof {
-                assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-                lemma_entries_bound(s0);
+                lemma_kept_of_flights(s0, *self);
+                lemma_stop_step(s0, *self, id);
             }
-            if self.entry(id, Ghost(i)).0.recv.is_some() {
-                let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
-                let ghost e0 = e;
-                if let Some(mut r) = e.recv.take() {
-                    let _ = r.stop(code);
-                    proof {
-                        lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
-                    }
-                    self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
-                    e.recv = Some(r);
-                }
-                let ghost ne = e;
-                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+        }
+    }
+
+    /// `stop_sending` on stream `id`'s entry `i` (split out for the rlimit).
+    #[verifier::spinoff_prover]
+    fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            code <= VARINT_MAX,
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == id,
+        ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
+            Self::stop_sending_ensures(*old(self), *final(self), id, code),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        proof {
+            s0.ids.lemma_wf();
+            if s0.rx_live(id) {
+                assert(s0.rtr@.contains_key(id));
+            }
+            assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+            lemma_entries_bound(s0);
+        }
+        if self.entry(id, Ghost(i)).0.recv.is_some() {
+            let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
+            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            let ghost e0 = e;
+            if let Some(mut r) = e.recv.take() {
+                let _ = r.stop(code);
                 proof {
-                    assert(self.entries@ == s0.entries@.update(i as int, ne));
-                    lemma_swap(s0, *self, i as int, ne);
-                    lemma_part_at(s0, i as int);
-                    lemma_part_at(*self, i as int);
-                    assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                        if j != id {
-                            lemma_part_other(s0, *self, i as int, j);
-                        }
-                    }
-                    assert forall|j: u64| #[trigger] rx_wt(self.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
-                        if j != id {
-                            assert(self.rx_trace(j) == s0.rx_trace(j));
-                        }
-                    }
-                    assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
-                        == s0.entries@[k].id by {}
-                    lemma_backlog_pending(s0, *self);
+                    lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
                 }
+                self.rtr = Ghost(self.rtr@.insert(id, r.trace()));
+                e.recv = Some(r);
+            }
+            let ghost ne = e;
+            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            proof {
+                assert(self.entries@ == s0.entries@.update(i as int, ne));
+                lemma_swap(s0, *self, i as int, ne);
+                lemma_part_at(s0, i as int);
+                lemma_part_at(*self, i as int);
+                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                    if j != id {
+                        lemma_part_other(s0, *self, i as int, j);
+                    }
+                }
+                assert forall|j: u64| #[trigger] rx_wt(self.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
+                    if j != id {
+                        assert(self.rx_trace(j) == s0.rx_trace(j));
+                    }
+                }
+                assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                    == s0.entries@[k].id by {}
+                lemma_backlog_pending(s0, *self);
             }
         }
         proof {

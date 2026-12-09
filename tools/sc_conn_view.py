@@ -205,7 +205,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -614,7 +614,11 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
         if n in OPAQUE:
             # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
             o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
-        o += ['        %s;' % unf, '    }', '}', '']
+        o.append('        %s;' % unf)
+        # a value holding closures (`rx_rec_req`): each closure field equal by extensionality
+        for f in re.findall(r'(\w+): \|\w+: [^|]+\|', '\n'.join(body) if isinstance(body, list) else body):
+            o.append('        assert(%s.%s =~= %s.%s);' % (lhs, f, rhs, f))
+        o += ['    }', '}', '']
     o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'

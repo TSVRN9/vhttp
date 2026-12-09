@@ -1539,6 +1539,91 @@ impl Connection {
                 return;
             },
         };
+        self.add_built_b(k, budget, left, room, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+    }
+
+    /// `add_space_packet_b` once the space is live and has room (split out for the rlimit): the packet, if one is built.
+    #[verifier::spinoff_prover]
+    fn add_built_b(
+        &mut self,
+        k: PacketKind,
+        budget: usize,
+        left: usize,
+        room: usize,
+        can_pad: bool,
+        now: u64,
+        d: &mut OutDatagram,
+        pad: &mut bool,
+        Ghost(o): Ghost<Connection>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            old(self).built_ok(o, old(d)@.packets),
+            old(d)@.packets.len() <= 2,
+            out_datagram_sized(old(d)@),
+            budget <= MAX_DATAGRAM,
+            out_datagram_len(old(d)@) <= budget,
+            *old(pad) == has_eliciting_initial(old(d)@.packets),
+            *old(pad) ==> can_pad,
+            old(bud).n() >= c_tx_pkt(k),
+            // `add_space_packet_b`'s checks: the space is live and `room_for(k, left)` gave `room`.
+            old(self).live(k),
+            left as int == budget - out_datagram_len(old(d)@),
+            room <= MAX_DATAGRAM,
+            forall|n: nat| #[trigger] min_pn_len(old(self).sent(k).next_pn_spec(), old(self).sent(k).largest_acked_spec(), n)
+                ==> room + old(self).header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
+            old(self).room_spec(k, left as nat) == Some(room as nat),
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            !(k is OneRtt) ==> final(self).polled@.len() == 0,
+            !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
+            final(d)@.path == old(d)@.path,
+            final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).now == old(self).now,
+            final(self).tx_timers(*old(self), now),
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
+            // QC6CUT5-R1: an empty datagram at the active path's budget leaves no ready probe of `k`.
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
+            final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
+            final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
+            final(self).phase_spec() is Open ==> {
+                &&& final(self).built_ok(o, final(d)@.packets)
+                &&& final(d)@.packets.len() <= old(d)@.packets.len() + 1
+                &&& out_datagram_sized(final(d)@)
+                &&& out_datagram_len(final(d)@) <= budget
+                &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
+                &&& *final(pad) ==> can_pad
+                &&& polled_placed(final(self).polled@, final(d)@)
+                &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
+                    == old(self).sent(j).next_pn_spec()
+            },
+            old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
+    {
+        // The streams' relation passes through unopened (rlimit).
+        hide(Connection::streams_tx);
+        proof { reveal(Connection::tx_frame); }
+        proof { reveal(parts::wf_parts); }
+        let ghost s = d@.packets;
+        proof {
+            assert(polled_placed(self.polled@, d@));
+            self.lemma_tx_same(*old(self), now);
+            assert(self.tx_kept(*old(self)));
+        }
         let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Tracked(bud)) {
             Some(x) => x,
             None => {

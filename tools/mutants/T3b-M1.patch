@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 59823773..1f367261 100644
+index 8a7415ad..4a2f9548 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2424,7 +2424,6 @@ impl Connection {
+@@ -2429,7 +2429,6 @@ impl Connection {
          // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
          &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
          // The read hands over exactly the bytes its offset passes; no other level's moves.
