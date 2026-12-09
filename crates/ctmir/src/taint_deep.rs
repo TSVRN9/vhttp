@@ -69,7 +69,8 @@
 //! table always exists (the full one), and `lemma_sound_d` that the shipped claim implies the extended one: the
 //! extension only adds a way to be allowed. Neither is a soundness proof: like `taint_sound`'s, the claim's force lies in
 //! the rules matching the MIR semantics, which the statement fixes and the coordinator accepts. `taint_vd::taint_pipeline`
-//! ensures `taint_sound_d`, and `taint_sound` when no reached fn is allowed by the deep test alone.
+//! does not use them (it ensures `taint_sound`): on the shipped dumps they retire none of the excludes (CT-PROVE9), so
+//! they stay the base the next rules (heap addresses, fail-stop branches, tags apart from payloads) build on.
 #[allow(unused_imports)]
 use crate::mir::*;
 use crate::json::Json;

@@ -27,11 +27,6 @@ use crate::taint::*;
 #[allow(unused_imports)]
 use crate::taint_run::*;
 use crate::taint_flow::kflow_x;
-use crate::taint_dflow::{x_deep_ok, x_deep_all, XDeep};
-#[allow(unused_imports)]
-use crate::taint_dflow::*;
-#[allow(unused_imports)]
-use crate::taint_deep::*;
 use crate::taint_kx::{kind_reach, tym_new, KX, TyM};
 #[cfg(verus_keep_ghost)]
 use crate::taint_kx::{kview, kx_ok, tym_ok};
@@ -376,15 +371,12 @@ pub fn x_glob_rv(m: &MirCrate, fuel: usize, memo: &mut Vec<u8>, rv: &Rvalue) -> 
     }
 }
 
-/// `allowed` (only implied); `0` when allowed, `4` when allowed only by the deep flow test (`allowed_d`), else what
-/// fails: `1` unlisted (no `exclude`, and no body or one whose flows are not clean), `2` a root without a table entry,
-/// `3` a root's tainted local its entry does not allow.
+/// `allowed` (only implied); `0` when allowed, else what fails: `1` unlisted (no `exclude`, and no body or one whose
+/// flows are not clean), `2` a root without a table entry, `3` a root's tainted local its entry does not allow.
 fn allowed_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>)>, tabs: &Vec<FnTab>, off: &Vec<usize>,
-    t: &Vec<bool>, kx: &KX, ax: &Vec<bool>, tm: &mut TyM, i: usize, dk: &XDeep, Ghost(dt): Ghost<DTabs>) -> (r: u8)
+    t: &Vec<bool>, kx: &KX, ax: &Vec<bool>, tm: &mut TyM, i: usize) -> (r: u8)
     requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), kx_ok(t@, off@, *kx), ax@.len() == t@.len(), tym_ok(*m, *old(tm)),
-        dk_ok(*dk, dt),
     ensures tym_ok(*m, *final(tm)), r == 0 ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), tview(ax@, off@), i as nat),
-        r == 4 ==> allowed_d(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), tview(ax@, off@), dt, i as nat),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(*m, *pol, *tp, i as nat, *tab)); }
@@ -392,10 +384,7 @@ fn allowed_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     if !has_exec(&pol.roots, p.as_slice()) {
         if has_exec(&tp.excludes, p.as_slice()) { return 0; }
         proof { assert(off@.len() == tabs@.len() + 1); }
-        return match x_inst_body(m, i) {
-            Some(b) => if kflow_x(m, tp, t, kx, ax, off, i, b, tab.opq, tm).0 { 0 } else if x_deep_ok(m, tp, b, dk, i, tab.opq, Ghost(dt)).0 { 4 } else { 1 },
-            None => if tab.hm.is_some() { 0 } else { 1 },
-        };
+        return match x_inst_body(m, i) { Some(b) => if kflow_x(m, tp, t, kx, ax, off, i, b, tab.opq, tm).0 { 0 } else { 1 }, None => if tab.hm.is_some() { 0 } else { 1 } };
     }
     if !tab.has_body || !bytes_eq(m.insts[i].name.as_slice(), p.as_slice()) { return 2; }
     let mut found = false;
@@ -656,9 +645,8 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>
 /// names it, an `unclean bb<n>` line names the first block that breaks `kflow_ok` (hygiene beyond the claim: an `exclude`
 /// entry every reached instance of which is clean is needless, and fails in `taint_pipeline`).
 fn flow_hyg(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>, kx: &KX, ax: &Vec<bool>,
-    tm: &mut TyM, i: usize, hbad: &Vec<bool>, out: &mut Vec<u8>, dk: &XDeep, Ghost(dt): Ghost<DTabs>) -> bool
+    tm: &mut TyM, i: usize, hbad: &Vec<bool>, out: &mut Vec<u8>) -> bool
     requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), kx_ok(t@, off@, *kx), ax@.len() == t@.len(), tym_ok(*m, *old(tm)),
-        dk_ok(*dk, dt),
     ensures tym_ok(*m, *final(tm)),
 {
     let tab = &tabs[i];
@@ -666,16 +654,10 @@ fn flow_hyg(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab
     // a modeled fn with no body is clean when every call of it keeps to the model's terms (`taint_heap::hterms`)
     let b = match x_inst_body(m, i) { Some(b) => b, None => return tab.hm.is_some() && i < hbad.len() && !hbad[i] };
     let p = x_fn_path(m, i);
-    let (kclean, bb) = kflow_x(m, tp, t, kx, ax, off, i, b, tab.opq, tm);
-    // the deep test cleans what the shallow one does not: an `exclude` of such a fn is needless
-    let (dclean, dbb) = if kclean { (true, 0) } else { x_deep_ok(m, tp, b, dk, i, tab.opq, Ghost(dt)) };
-    let clean = kclean || dclean;
-    if !clean {
-        // an excluded fn's line names the first block each test fails at (hygiene: what keeps the exclude)
-        let ex = has_exec(&tp.excludes, p.as_slice());
-        put(out, if ex { b"excluded-unclean bb" as &[u8] } else { b"unclean bb" as &[u8] });
+    let (clean, bb) = kflow_x(m, tp, t, kx, ax, off, i, b, tab.opq, tm);
+    if !clean && !has_exec(&tp.excludes, p.as_slice()) {
+        put(out, b"unclean bb");
         put(out, crate::text::dec(bb as u64).as_slice());
-        if ex { put(out, b" deep bb"); put(out, crate::text::dec(dbb as u64).as_slice()); }
         line(out, b"", &m.crate_name, p);
     }
     clean
@@ -695,15 +677,12 @@ fn line(out: &mut Vec<u8>, what: &[u8], krate: &Vec<u8>, path: &Vec<u8>) {
 #[verifier::spinoff_prover]
 fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>)>, tabs: &Vec<FnTab>, off: &Vec<usize>,
     t: &Vec<bool>, o: &Vec<bool>, h: &Vec<bool>, g: &Vec<bool>, kx: &KX, ax: &Vec<bool>, seen: &mut Vec<bool>, need: &mut Vec<bool>,
-    nreach: &mut usize, out: &mut Vec<u8>, dk: &XDeep, Ghost(dt): Ghost<DTabs>, used: &mut bool) -> (ok: bool)
+    nreach: &mut usize, out: &mut Vec<u8>) -> (ok: bool)
     requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(), g@.len() == t@.len(),
         old(seen)@.len() == tp.excludes@.len(), old(need)@.len() == tp.excludes@.len(), kx_ok(t@, off@, *kx), ax@.len() == t@.len(),
-        dk_ok(*dk, dt),
-    ensures final(seen)@.len() == old(seen)@.len(), final(need)@.len() == old(need)@.len(), *old(used) ==> *final(used),
-        ok ==> verdict_d(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@, tview(g@, off@), kview(*kx, off@), tview(ax@, off@), dt),
-        ok && !*final(used) ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@, tview(g@, off@), kview(*kx, off@), tview(ax@, off@)),
+    ensures final(seen)@.len() == old(seen)@.len(), final(need)@.len() == old(need)@.len(),
+        ok ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@, tview(g@, off@), kview(*kx, off@), tview(ax@, off@)),
 {
-    let ghost used0 = *used;
     let fuel = match x_tfuel(m) { Some(f) => f, None => { put(out, b"fail too many types\n"); return false; } };
     let mut memo: Vec<u8> = Vec::new();
     let mut tm = tym_new(m);
@@ -733,9 +712,8 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     while i < tabs.len()
         invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(), g@.len() == t@.len(),
             seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
-            kx_ok(t@, off@, *kx), ax@.len() == t@.len(), tym_ok(*m, tm), hbad@.len() == tabs@.len(), dk_ok(*dk, dt), used0 ==> *used,
-            ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed_d(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), tview(ax@, off@), dt, ii),
-            ok && !*used ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), tview(ax@, off@), ii),
+            kx_ok(t@, off@, *kx), ax@.len() == t@.len(), tym_ok(*m, tm), hbad@.len() == tabs@.len(),
+            ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), tview(ax@, off@), ii),
             ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, tview(g@, off@), ii, inst_body(*m, ii)->Some_0)
                 && crate::taint_heap::hsites_ok(*m, *tp, tview(t@, off@), kview(*kx, off@), ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
@@ -755,9 +733,8 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
                 l += 1;
             }
             line(out, b"", &m.crate_name, p);
-            match allowed_x(m, pol, tp, rt, tabs, off, t, kx, ax, &mut tm, i, dk, Ghost(dt)) {
+            match allowed_x(m, pol, tp, rt, tabs, off, t, kx, ax, &mut tm, i) {
                 0 => {},
-                4 => { *used = true; },
                 1 => { line(out, b"fail unlisted", &m.crate_name, p); ok = false; },
                 2 => { line(out, b"fail root-no-entry", &m.crate_name, p); ok = false; },
                 _ => {
@@ -776,7 +753,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
             }
             // an exclusion is used only by a reached fn that is no root (one naming a root stays stale, and fails)
             let nroot = !has_exec(&pol.roots, p.as_slice());
-            let clean = nroot && flow_hyg(m, Ghost(*pol), tp, tabs, off, t, kx, ax, &mut tm, i, &hbad, out, dk, Ghost(dt));
+            let clean = nroot && flow_hyg(m, Ghost(*pol), tp, tabs, off, t, kx, ax, &mut tm, i, &hbad, out);
             let mut e: usize = 0;
             while e < tp.excludes.len()
                 invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(),
@@ -927,11 +904,9 @@ fn src_found_x(ms: &Vec<MirCrate>, e: &(Vec<u8>, Vec<u8>)) -> (r: bool)
     false
 }
 
-/// **The secret-reach check.** `Ok((report, ok, deep))`; `Err` when an input does not parse or a reach does not settle.
-/// `deep`: some reached fn is allowed only by the deep flow test; without it the shallow claim `taint_sound` holds too.
-pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, bool, bool), Vec<u8>>)
-    ensures r matches Ok((_, ok, deep)) ==> taint_sound_d(views(dumps@), tfile@, views(manifests@), ok)
-        && taint_sound(views(dumps@), tfile@, views(manifests@), ok && !deep),
+/// **The secret-reach check.** `Ok((report, ok))`; `Err` when an input does not parse or a reach does not settle.
+pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, bool), Vec<u8>>)
+    ensures r matches Ok((_, ok)) ==> taint_sound(views(dumps@), tfile@, views(manifests@), ok),
 {
     let pol = parse_manifests(manifests)?;
     let tp = parse_taint(tfile)?;
@@ -1007,14 +982,6 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
         need.push(false);
         e += 1;
     }
-    proof {
-        assert forall|x: int| 0 <= x < ms@.len() implies #[trigger] crate::taint_dw::tabs_all(ms@[x], pol, tp, tbs@[x]@) by {
-            crate::taint_dflow::lemma_tabs_all(ms@[x], pol, tp, tbs@[x]@, offs@[x]@, ts@[x]@.len());
-        }
-    }
-    let (dks, gd) = x_deep_all(&ms, &pol, &tp, &tbs, &os, &ts, &hs, &mut out);
-    let ghost dts = gd@;
-    let mut dused = false;
     let mut nreach: usize = 0;
     let mut y: usize = 0;
     while y < ms.len()
@@ -1028,19 +995,12 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
                 && kx_ok(ts@[x]@, offs@[x]@, ks@[x]) && k_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, kview(ks@[x], offs@[x]@))
                 && acs@[x]@.len() == ts@[x]@.len()
                 && a_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, kview(ks@[x], offs@[x]@), tview(acs@[x]@, offs@[x]@)),
-            deeps_ok(ms@, pol, tp, os@, dks@, dts),
-            ok ==> forall|x: int| 0 <= x < y ==> #[trigger] verdict_d(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
-                tview(gs@[x]@, offs@[x]@), kview(ks@[x], offs@[x]@), tview(acs@[x]@, offs@[x]@), dts[x]),
-            ok && !dused ==> forall|x: int| 0 <= x < y ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
+            ok ==> forall|x: int| 0 <= x < y ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
                 tview(gs@[x]@, offs@[x]@), kview(ks@[x], offs@[x]@), tview(acs@[x]@, offs@[x]@)),
         decreases ms.len() - y,
     {
-        proof {
-            assert(tabs_ok(ms@[y as int], pol, tp, tbs@[y as int]@, offs@[y as int]@, ts@[y as int]@.len()));
-            lemma_deeps(ms@, pol, tp, os@, dks@, dts, y as int);
-        }
-                if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &gs[y], &ks[y], &acs[y], &mut seen, &mut need, &mut nreach, &mut out,
-            &dks[y], Ghost(dts[y as int]), &mut dused) {
+        proof { assert(tabs_ok(ms@[y as int], pol, tp, tbs@[y as int]@, offs@[y as int]@, ts@[y as int]@.len())); }
+        if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &gs[y], &ks[y], &acs[y], &mut seen, &mut need, &mut nreach, &mut out) {
             ok = false;
         }
         y += 1;
@@ -1048,9 +1008,7 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     let mut k: usize = 0;
     while k < tp.sources.len()
         invariant k <= tp.sources@.len(), ok ==> forall|q: int| 0 <= q < k ==> #[trigger] src_found(ms@, pv(tp.sources@)[q]),
-            ok ==> forall|x: int| 0 <= x < ms@.len() ==> #[trigger] verdict_d(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
-                tview(gs@[x]@, offs@[x]@), kview(ks@[x], offs@[x]@), tview(acs@[x]@, offs@[x]@), dts[x]),
-            ok && !dused ==> forall|x: int| 0 <= x < ms@.len() ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
+            ok ==> forall|x: int| 0 <= x < ms@.len() ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
                 tview(gs@[x]@, offs@[x]@), kview(ks@[x], offs@[x]@), tview(acs@[x]@, offs@[x]@)),
         decreases tp.sources.len() - k,
     {
@@ -1177,29 +1135,16 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
         }
         if ok {
             assert(ok_core);
-            assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] verdict_d(ms@[y], pol, tp, rtv(rt@), tsv[y], osv[y], hsv[y], gsv[y], ksv[y], asv[y], dts[y]) by {
+            assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] verdict(ms@[y], pol, tp, rtv(rt@), tsv[y], osv[y], hsv[y], gsv[y], ksv[y], asv[y]) by {
                 assert(tsv[y] == tview(ts@[y]@, offs@[y]@) && osv[y] == os@[y]@ && hsv[y] == hs@[y]@ && gsv[y] == tview(gs@[y]@, offs@[y]@));
                 assert(ksv[y] == kview(ks@[y], offs@[y]@) && asv[y] == tview(acs@[y]@, offs@[y]@));
             }
-            if !dused {
-                assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] verdict(ms@[y], pol, tp, rtv(rt@), tsv[y], osv[y], hsv[y], gsv[y], ksv[y], asv[y]) by {
-                    assert(tsv[y] == tview(ts@[y]@, offs@[y]@) && osv[y] == os@[y]@ && hsv[y] == hs@[y]@ && gsv[y] == tview(gs@[y]@, offs@[y]@));
-                    assert(ksv[y] == kview(ks@[y], offs@[y]@) && asv[y] == tview(acs@[y]@, offs@[y]@));
-                }
-            }
             assert(sources_found(ms@, tp));
         }
-        assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] d_closed(ms@[y], pol, tp, osv[y], dts[y]) by {
-            lemma_deeps(ms@, pol, tp, os@, dks@, dts, y);
-            assert(osv[y] == os@[y]@);
-        }
         let w = TWit { ms: ms@, pol, tp, rt: rtv(rt@), ts: tsv, os: osv, hs: hsv, gs: gsv, ks: ksv, ats: asv };
-        assert(taint_wit(views(dumps@), tfile@, views(manifests@), ok && !dused, w));
-        lemma_deeps_len(ms@, pol, tp, os@, dks@, dts);
-        let x = TWitD { w, ds: dts };
-        assert(taint_wit_d(views(dumps@), tfile@, views(manifests@), ok, x));
+        assert(taint_wit(views(dumps@), tfile@, views(manifests@), ok, w));
     }
-    Ok((out, ok, dused))
+    Ok((out, ok))
 }
 
 } // verus!
