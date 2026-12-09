@@ -115,6 +115,7 @@ pub proof fn lemma_pump_kept_write(c0: SpecConn, c1: SpecConn, id: u64, d: Seq<u
     ensures
         pump_kept(c1, c0),
         c1.v_events_spec() == c0.v_events_spec(),
+        c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
     assert(c1.v_keeps_later(c0));
@@ -154,6 +155,7 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
     ensures
         pump_kept(c1, c0),
         c1.v_events_spec() == c0.v_events_spec(),
+        c1.lc == c0.lc,
 {
     reveal(conn_rec_kept);
     assert(c1.v_keeps_later(c0));
@@ -183,8 +185,6 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
     reveal(conn_rec_kept);
 }
 
-/// The most connection writes one flush makes.
-pub const F_CALLS: usize = 16;
 
 /// The glue's own work per flush step: the queue scans.
 pub const F_STEP: u64 = 112;
@@ -214,6 +214,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            // Ruling H34F6-R9: stream writes and releases leave the lifecycle (phase, close) alone.
+            final(self).conn.view().lc == old(self).conn.view().lc,
             final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
@@ -271,6 +273,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            // Ruling H34F6-R9: stream writes and releases leave the lifecycle (phase, close) alone.
+            final(self).conn.view().lc == old(self).conn.view().lc,
             final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
@@ -364,6 +368,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
+            // Ruling H34F6-R9: stream writes and releases leave the lifecycle (phase, close) alone.
+            final(self).conn.view().lc == old(self).conn.view().lc,
             final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
@@ -391,6 +397,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.wf(),
                 pump_kept(self.conn.view(), c_init),
                 self.conn.view().v_events_spec() == c_init.v_events_spec(),
+                self.conn.view().lc == c_init.lc,
                 self.h3.view() == old(self).h3.view(),
                 self.started == old(self).started,
                 self.emitted@ == old(self).emitted@,

@@ -10,6 +10,8 @@ use crate::api_spec::h3s_view::SpecPending;
 use crate::api_spec::h3s_view::h3s_pending_bytes;
 use crate::h3_server_api::*;
 use crate::h3s_glue::*;
+#[cfg(verus_keep_ghost)]
+pub use crate::api_spec::h3s_rr::pq_has;
 use byteq::capvec::CapVec;
 use byteq::budget::{tick, Budget};
 
@@ -25,10 +27,6 @@ pub open spec fn pq_same(p: Seq<SpecPending>, i: int, j: int) -> bool {
     p[i].id == p[j].id
 }
 
-/// Some entry is stream `id`'s.
-pub open spec fn pq_has(p: Seq<SpecPending>, id: u64) -> bool {
-    exists|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == id
-}
 
 pub proof fn lemma_bytes_push(s: Seq<SpecPending>, e: SpecPending)
     ensures

@@ -1,4 +1,4 @@
-//! H3-4 (G1, carryover sc-h3s-g1): `H3Api::on_stream_data`'s stream-count requires from `ConnApi`'s ensures, by
+//! H3-4 (G1): `H3Api::on_stream_data`'s stream-count requires from `ConnApi`'s ensures, by
 //! pigeonhole and without a runtime check (L-H3S-1). Ruling H34-R1 makes the transport hold a peer stream's slot until
 //! the glue releases it (`conn_peer_inv`: removed ==> released), and the glue releases a stream only once h3 no longer
 //! tracks it, so h3's table lies in the room the transport admits at every call. A stream h3 starts on is in the room

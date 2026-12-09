@@ -15,5 +15,7 @@ pub mod conn_view;
 pub mod conn_vocab;
 pub mod h3s_compose;
 pub mod h3s_ensures;
+/// Round-robin vocabulary (ruling H34F6-R1).
+pub mod h3s_rr;
 pub mod h3s_view;
 pub mod pipe_step;

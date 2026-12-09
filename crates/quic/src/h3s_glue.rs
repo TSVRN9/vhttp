@@ -3,8 +3,8 @@
 //! view is `SpecH3Server`. `wf` carries the connection's and h3's, the queue's capacity, and G1's invariant
 //! (`h3s_es_inv`, h3s_g1.rs, over the glue's ghost `es`: rulings H34F-R5, H34F-R10).
 //!
-//! The methods are inherent while the fill is partial (the trait needs every method at once); each has the trait's
-//! signature and ensures, so the trait impl is these moved.
+//! The methods are inherent, each with the trait's signature and ensures (pump, on_datagram and on_timeout in
+//! h3s_drive.rs); h3s_impl.rs forwards the trait's methods to them.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
