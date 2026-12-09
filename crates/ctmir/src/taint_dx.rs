@@ -3196,3 +3196,76 @@ pub fn vec_zeros(n: usize) -> (r: Vec<usize>)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ a followed call
+
+/// The secrecy pairs of every argument's value (`dctx_ok`'s demand), one row per argument.
+pub fn x_arg_pairs(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, args: &Vec<Operand>) -> (r: Vec<Vec<XPair>>)
+    requires xt_wf(t@),
+    ensures r@.len() == args@.len(), pairs_wf(r@),
+        forall|i: nat, k: int, h: DF| 0 <= k < args@.len() && #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[k]).contains(h) && dsk(h.k)
+            ==> xc_view(r@[k]@).contains((h.p, h.k)),
+{
+    let mut r: Vec<Vec<XPair>> = Vec::new();
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), r@.len() == k, pairs_wf(r@), xt_wf(t@),
+            forall|i: nat, k2: int, h: DF| 0 <= k2 < k && #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[k2]).contains(h) && dsk(h.k)
+                ==> xc_view(r@[k2]@).contains((h.p, h.k)),
+        decreases args.len() - k,
+    {
+        let v = x_dop(m, tp, b, t, &args[k]);
+        let mut row: Vec<XPair> = Vec::new();
+        let mut q: usize = 0;
+        while q < v.len()
+            invariant q <= v@.len(), xs_wf(v@), xc_wf(row@),
+                forall|w: int| 0 <= w < q && dsk((#[trigger] v@[w]).k) ==> xc_view(row@).contains((v@[w].p@, v@[w].k)),
+            decreases v.len() - q,
+        {
+            if x_dsk(&v[q].k) {
+                let ghost r0 = row@;
+                row.push((x_path_copy(&v[q].p), x_dk_copy(&v[q].k)));
+                proof {
+                    assert(row@[r0.len() as int].0@ == v@[q as int].p@);
+                    assert forall|w: int| 0 <= w < q + 1 && dsk((#[trigger] v@[w]).k) implies xc_view(row@).contains((v@[w].p@, v@[w].k)) by {
+                        if w < q { let z = choose|z: int| 0 <= z < r0.len() && (#[trigger] r0[z]).0@ == v@[w].p@ && r0[z].1 == v@[w].k; assert(row@[z] == r0[z]); }
+                    }
+                }
+            }
+            q += 1;
+        }
+        let ghost r1 = r@;
+        r.push(row);
+        proof {
+            assert forall|i: nat, k2: int, h: DF| 0 <= k2 < k + 1 && #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[k2]).contains(h) && dsk(h.k)
+                implies xc_view(r@[k2]@).contains((h.p, h.k)) by {
+                if k2 < k { assert(r@[k2] == r1[k2]); }
+                else {
+                    assert(xs_view(v@).contains(h));
+                    let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == h;
+                }
+            }
+        }
+        k += 1;
+    }
+    r
+}
+
+/// The followed-callee part of `d_call`, over instance views `ins`.
+pub open spec fn follow_ok(m: MirCrate, tp: TPol, b: Body, ins: Seq<DInst>, f: Seq<ISet<DF>>, i: nat, j: nat, y: nat,
+    args: Seq<Operand>, dest: Place) -> bool
+{
+    &&& y < ins.len() && ins[y as int].j == j && ins[y as int].ctx.len() == args.len()
+    &&& forall|k: int, h: DF| 0 <= k < args.len() && #[trigger] dop(m, tp, b, f, i, args[k]).contains(h) && dsk(h.k)
+        ==> cheld(ins[y as int].ctx[k], (h.p, h.k))
+    &&& dwrite(m, tp, b, f, i, dest, dret(m, b, args, dest, ins[y as int].f, dnode(ins[y as int].f, 0)))
+    &&& forall|k: int| 0 <= k < args.len() ==> match #[trigger] args[k] {
+        Operand::Copy(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, ins[y as int].f, dback_set(ins[y as int].f, (k + 1) as nat))),
+        Operand::Move(q) => dwrite(m, tp, b, f, i, q, dret(m, b, args, dest, ins[y as int].f, dback_set(ins[y as int].f, (k + 1) as nat))),
+        _ => true,
+    }
+}
+
+} // verus!
