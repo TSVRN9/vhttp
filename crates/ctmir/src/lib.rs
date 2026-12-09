@@ -64,6 +64,7 @@ pub mod taint_acc;
 pub mod taint_deep;
 pub mod taint_dx;
 pub mod taint_dcall;
+pub mod taint_dw;
 pub mod taint_ax;
 pub mod taint_heap;
 pub mod taint_vd;
