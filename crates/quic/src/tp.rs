@@ -1116,7 +1116,7 @@ spec fn tp_unk_is(unk: Seq<u64>, ids: Set<u64>) -> bool {
 }
 
 /// The empty list holds no repeat.
-proof fn lemma_dup_empty()
+pub(crate) proof fn lemma_dup_empty()
     ensures
         !tp_dup(Seq::<u64>::empty()),
 {
@@ -1124,7 +1124,7 @@ proof fn lemma_dup_empty()
 }
 
 /// A pushed value is held, and makes a repeat exactly when it was held already.
-proof fn lemma_dup_push(s: Seq<u64>, x: u64)
+pub(crate) proof fn lemma_dup_push(s: Seq<u64>, x: u64)
     ensures
         tp_dup(s.push(x)) == (tp_dup(s) || s.contains(x)),
         forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x),
@@ -1374,29 +1374,32 @@ pub fn default_transport_params() -> (r: TransportParams)
 }
 
 /// `rfc_tp_value`: `t` with known parameter `id` set from `v`.
-fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams>)
+pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some(t2) => rfc_tp_value(id, v@, t@) == Some(t2@),
             None => rfc_tp_value(id, v@, t@) is None,
         },
+        // one varint, or a copy of at most MAX_CID_LEN + 1 or RESET_TOKEN_LEN octets (AEAD-COST)
+        r.1@ <= 32,
 {
     let mut t = t;
     if id == TP_MAX_IDLE_TIMEOUT || (TP_MAX_UDP_PAYLOAD_SIZE <= id && id <= TP_MAX_ACK_DELAY) || id
         == TP_ACTIVE_CONNECTION_ID_LIMIT {
-        let x = match parse_varint(v) {
+        let (pv, Ghost(wv)) = parse_varint_w(v);
+        let x = match pv {
             Some((n, x)) => if n == v.len() {
                 x
             } else {
-                return None;
+                return (None, Ghost(wv));
             },
-            None => return None,
+            None => return (None, Ghost(wv)),
         };
         if (id == TP_MAX_UDP_PAYLOAD_SIZE && x < 1200) || (id == TP_ACK_DELAY_EXPONENT && x > 20)
             || (id == TP_MAX_ACK_DELAY && x >= MAX_ACK_DELAY_LIMIT) || (id
             == TP_ACTIVE_CONNECTION_ID_LIMIT && x < 2) || ((id == TP_INITIAL_MAX_STREAMS_BIDI || id
             == TP_INITIAL_MAX_STREAMS_UNI) && x > MAX_STREAMS_LIMIT) {
-            return None;
+            return (None, Ghost(wv));
         }
         if id == TP_MAX_IDLE_TIMEOUT {
             t.max_idle_timeout = x;
@@ -1421,40 +1424,44 @@ fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams
         } else {
             t.active_connection_id_limit = x;
         }
-    } else if id == TP_DISABLE_ACTIVE_MIGRATION {
+        return (Some(t), Ghost(wv));
+    }
+    if id == TP_DISABLE_ACTIVE_MIGRATION {
         if v.len() != 0 {
-            return None;
+            return (None, Ghost(0));
         }
         t.disable_active_migration = true;
     } else if id == TP_STATELESS_RESET_TOKEN {
         if v.len() != RESET_TOKEN_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         let mut k = [0u8; 16];
         k.copy_from_slice(v);
         t.stateless_reset_token = Some(k);
     } else if id == TP_ORIGINAL_DESTINATION_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.original_destination_connection_id = Some(slice_to_vec(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.initial_source_connection_id = Some(slice_to_vec(v));
     } else {
-        return None;
+        return (None, Ghost(0));
     }
-    Some(t)
+    // the token's 16 octets, or a connection ID's copy (its n + 1, AEAD-R2)
+    (Some(t), Ghost(MAX_CID_LEN as nat + 1))
 }
 
 /// `rfc_tp_apply`: one parameter applied to `t`, with the new seen-mask.
-fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: Option<
+pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
     (TransportParams, u32),
->)
+>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 32,
+        match r.0 {
             Some((t2, seen2)) => rfc_tp_apply(id, v@, from_client, t@, seen) == Some(
                 (t2@, seen2),
             ),
@@ -1462,19 +1469,20 @@ fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32)
         },
 {
     if id > TP_RETRY_SOURCE_CONNECTION_ID {
-        return Some((t, seen));
+        return (Some((t, seen)), Ghost(0));
     }
     let bit = 1u32 << (id as u32);
     if seen & bit != 0 {
-        return None;
+        return (None, Ghost(0));
     }
     if id == TP_PREFERRED_ADDRESS || id == TP_RETRY_SOURCE_CONNECTION_ID || (from_client && (id
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
-        return None;
+        return (None, Ghost(0));
     }
-    match tp_value(id, v, t) {
-        Some(t2) => Some((t2, seen | bit)),
-        None => None,
+    let (r, w) = tp_value(id, v, t);
+    match r {
+        Some(t2) => (Some((t2, seen | bit)), w),
+        None => (None, w),
     }
 }
 
@@ -1524,7 +1532,7 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen) {
+        match tp_apply(id, v, from_client, t, seen).0 {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
