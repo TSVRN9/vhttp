@@ -83,14 +83,14 @@ stays `never`.
 - Scope: the server's DoS goal. The handshake deadline (F2, a bug: RCA, class and catch), MAX_CONNS admission and
   slot eviction under RFC 9000 §10.1's 3·PTO floor, Retry or a per-source handshake limit, the SipHash CID and token
   index, path-slot eviction, the RSA key loader that establishes `rsa_key_wf`, the shell's per-datagram walk (F14),
-  the per-connection memory figure (F15), transmit-loop termination, and proved server-level running-time and
+  the per-connection memory figure (F15), transmit-loop termination, path validation history, and proved server-level running-time and
   memory bounds. Owns catalog class C10.
 - Owner decision (2026-11-10): Phase 6 goes before 10a (orders 5 and 6; 10a shares 6 with 9b/9c's `conn.rs` parts), so 10a's handshake deadline is proved once, on
   Phase 6's re-proved `open_timeout` (`bind-timers`). F2's slot exhaustion stays open until 10a.
 - Sources: audit F2 (`:72-87`), F10 (`:176-189`), F14, F15; 3d2 plan `:799`, `:804-805`; 3e plan `:445`; 4c plan
   `:680`; `docs/rca/catalog.md:206-209`; TRUSTED.md `:34`.
 - Carryovers: `aud-F2`, `bind-maxconns`, `bind-retry`, `bind-siphash`, `aud-s6`, `tr-34`, `aud-F14`, `aud-F15`,
-  `aud-s4`, `cat-C10`, `cat-C15-ratio`, `cat-C18`, `mem-fs-copy`, `req-10a`.
+  `aud-s4`, `sc-cf-path-evict`, `sc-cf-validated-history`, `sc-cf-poll-termination`, `cat-C10`, `cat-C15-ratio`, `cat-C18`, `mem-fs-copy`, `req-10a`.
 
 ### 9b: spec-only acceptance lemmas and rule 2(b)
 
@@ -123,12 +123,12 @@ stays `never`.
 
 - Scope: the owner's rule 14 (2026-11-21): every remaining interface is specified and stubbed top-down from the
   end-to-end theorem, and the bodies are filled against the frozen interfaces. It supersedes 9b4's Tasks 4-16 and 9b5's
-  Tasks 8-fix to 19. It owns the unverified gates being replaced by Verus-enforced checks: `tools/cost_charge.py` (by a cost
-  interface Verus enforces) and `tools/rfc_quantity.py` (by a Verus-side check of what an `allowed_*err` reads), with
-  the items 9b2 Task 11 left to it when it was rescoped (2026-11-21): the cost-charge demos for byteq and the ring, the
-  plan's byteq mutants, the mutant compile-check catch, and the rfc-quantity resolver's known fail-open gaps.
+  Tasks 8-fix to 19. It owns the unverified gate being replaced by a Verus-enforced check, `tools/cost_charge.py` (by a cost
+  interface Verus enforces), with the item 9b2 Task 11 left to it when it was rescoped (2026-11-21): the cost-charge
+  demos for byteq and the ring (`sc-budget-unticked`). Coordinator ruling SCT-R2, 2026-12-09: `tools/rfc_quantity.py`'s
+  replacement and its resolver gaps moved to 9c; the mutant compile-check catch to 12.
 - Sources: the scaffold design spec of 2026-11-21 (drafting); 9b2 Task 11's rescoped brief (controller, 2026-11-21).
-- Carryovers: `sc-9b2-cost-demos`, `sc-9b2-mutants`, `sc-mutant-compile`, `sc-rfcq-resolve`.
+- Carryovers: `sc-9b2-cost-demos`, `sc-9b2-mutants`.
 
 ### 6: loss recovery and congestion control
 
@@ -136,18 +136,20 @@ stays `never`.
   per-path congestion state, and the proved invariants (bytes in flight <= cwnd). It rewrites `fire_pto` and
   `Recovery` in `conn.rs`, which is why it lands before 9b/9c's `conn.rs` parts. 21 requirements rows (`open:6`: the 19 RFC 9002 rows and the two RFC 9000 recovery halves, §9.4 and §13.3).
 - Sources: design spec `:118-119`; 3d2 plan `:29` (E8), `:808-815`; TRUSTED.md `:37`.
-- Carryovers: `tr-37`, `bind-amp-path`, `bind-timers`, `bind-path-amp`, `bind-sent-size`, `req-6`.
+- Scope also: ACK processing limits and the cost of `on_ack` (`sc-cf-ack-process`).
+- Carryovers: `sc-cf-ack-process`, `tr-37`, `bind-amp-path`, `bind-timers`, `bind-path-amp`, `bind-sent-size`, `req-6`.
 
 ### 9c: frame errors, h3 to quic closes, tls own limits
 
 - Scope: P5 (rule 1 and 2(a) for frame errors inside packets), P6 (h3 to quic closes), P7 (the tls own-limit
   escapes), the quictls `apply`/`feed`/`tls_step` lift, STREAM flow control and final size in both directions, and the
-  acceptance and close-code gate widening of audit F6 and F7. Parts that touch no `conn.rs` send or recovery path (the
+  acceptance and close-code gate widening of audit F6 and F7, and `tools/rfc_quantity.py`'s replacement by a Verus-side
+  check of what an `allowed_*err` reads (its resolver's fail-open gaps and the allowlist vouches; SCT-R2). Parts that touch no `conn.rs` send or recovery path (the
   gate widening, P7's tls predicates, the h3-side lemmas) may run at order 4; the rest goes after Phase 6, at 6.
 - Sources: Phase 9 spec `:51`, `:143-161`; audit F6 (`:123-136`), F7 (`:138-150`); `docs/rca/catalog.md` C5-C9.
 - Carryovers: `aud-F6`, `aud-F7`, `cat-C5`, `cat-C6`, `cat-C7`, `cat-C8`, `cat-C9`, `mem-tls-close`,
   `mem-stream-fc`, `r9a2-vstd`, `r9a2-p5`, `r9a2-resolver`, `r9a2-sup-body`, `r9a2-accept-rl`,
-  `cat-C5-insert`, `req-9c`.
+  `cat-C5-insert`, `sc-rfcq-resolve`, `sc-rfcq-meaning`, `req-9c`.
 
 ### 9t1 to 9t6: trust-base sub-phases
 
@@ -157,14 +159,16 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - 9t2, `mir_run` fuel monotonicity. Carryovers: `tr-49-fuel`.
 - 9t3, quic packet protection, quictls key handling and the tls key-schedule glue as CT roots (RFC 9001 §9.5), plus
   the other secret compares outside crypto and per-call-site label summaries. Carryovers: `tr-42`, `tr-35-36`,
-  `mem-labels`, `req-9t3`.
+  `mem-labels`, `req-9t3`, `sc-ct-taint-sources`, `sc-ct-taint-addr`, `sc-ct-taint-tag`, `sc-ct-taint-len-pun`,
+  `sc-ct-taint-sem`, `cth-cframe`, `cth-std-rows`. Scope also: the secret-reach taint model's open layers and the ctmir heap's
+  CFrame and std rows (CT-H; SCT-R6).
 - 9t4, cost bounds for network-driven fns (8b's unmet DoS aim). Carryovers: `tr-51`.
 - 9t5, `respond`'s stop-at-first-Busy ordering proved or moved into verified code. Carryovers: `mem-busy`.
 - 9t6, never-Stuck for bounded roots via their cost proofs. Carryovers: `tr-49-stuck`, `mem-signed-cast`.
 - 9t7, ct-front's 37-line `main` and the decisions in `scripts/ct-check.sh` (dump, run, coverage join) moved into verified
-  code, file IO aside; the report's statements stay the claim's definition. Carryovers: `tr-46`.
+  code, file IO aside, and the Verus-configuration record of `scripts/ct-lib.sh` (vrun); the report's statements stay the claim's definition. Carryovers: `tr-46`, `fd6-vrun-flags`.
 - 9t8, vest_lib's 31 `external_body`, 3 `assume_specification`, 1 axiom and 1 `external_type_specification` proved
-  in-tree (verified replacements, a vendored and proved copy, or dropping the dependency). Carryovers: `tr-28`.
+  in-tree (verified replacements, a vendored and proved copy, or dropping the dependency), and the derived `Clone`/`Copy` impls of TRUSTED (hand-written verified, SCT-R8). Carryovers: `tr-28`.
 - 9t9, crypto trust items a proof can remove: each declassified value that is the fn's own public outcome proved a
   function of that outcome (TRUSTED `:52-55`, `:58`; the RFC 6979 retry rows `:59-61` rest on a probability argument and
   stay `never`), `SHA256_K`/`SHA256_H0` derived from the prime roots and `P256_P` equal to its formula by compute.
@@ -180,9 +184,9 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 
 - Scope: h3spec, h3i, quic-interop-runner, Chrome and Firefox with a local-CA P-256 certificate; a duvet report with
   no unannotated MUSTs (no script checks this exit today); the binary-level CT items 7a left ("Remains" in the design
-  spec).
+  spec), and sending a Stateless Reset (RFC 9000 §10.3, a MAY; SCT-R5).
 - Sources: design spec `:120-122`; 3e plan `:450`; audit F16.
-- Carryovers: `aud-F16`, `cat-C14`, `mem-binary-ct`, `mem-duvet-7541`, `mem-exceptions`, `req-duvet`.
+- Carryovers: `aud-F16`, `sc-cf-stateless-reset`, `cat-C14`, `mem-binary-ct`, `mem-duvet-7541`, `mem-exceptions`, `req-duvet`.
 
 ### 11: composed end-to-end theorem
 
@@ -197,17 +201,18 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - Scope: logging and metrics, CI, a handler API beyond the one static body, an async shell with its decisions in
   verified code, zeroisation of secrets, certificate-derived `chain_schemes`, the shell's ignored errors, and the
   class catches no phase has taken yet (C1 prose claims, C2 doclint, C4's remaining ct-check stages, C13, C16, C17,
-  the smaller gate holes of the audit).
+  the smaller gate holes of the audit), the mutant compile-check catch (`mutants.sh` builds each patch) and the
+  `tools/proof-uncalled.txt` parked proofs.
 - Sources: audit F10 (`:186-188`), "Smaller items" (`:251-258`); design spec `:32` (the missing production-readiness
   document); 4c plan `:680`; TRUSTED.md `:43`, `:65`; `docs/rca/catalog.md` C1, C2, C4, C13, C16, C17.
 - Carryovers: `tr-43`, `tr-66`, `bind-chain-schemes`, `aud-prod`, `aud-s1`, `aud-s2`, `aud-s3`, `aud-s5`, `cat-C1`,
-  `cat-C2`, `cat-C4`, `cat-C13`, `cat-C16`, `cat-C17`, `mem-escape-checked`, `mem-ct-spaces`, `x-shellcheck`, `req-12`, `r9a2-plan-mut`, `cat-C3-resid`, `x-dev-deps`.
+  `cat-C2`, `cat-C4`, `cat-C13`, `cat-C16`, `cat-C17`, `sc-mutant-compile`, `sc-cf-shell-exceptions`, `sc-proof-uncalled`, `mem-escape-checked`, `mem-ct-spaces`, `x-shellcheck`, `req-12`, `r9a2-plan-mut`, `cat-C3-resid`, `x-dev-deps`.
 
 ### t1: toolchain upgrade procedure (design only)
 
 - Scope: a written procedure, not an upgrade (the toolchain stays pinned). It must settle: how `tools/rlimit-ceilings.txt`
   is reset when a new Verus or Z3 raises measured rlimits (the ratchet has no reset today, `docs/rca/README.md:45-47`),
-  and which functions are restructured first for headroom; how `docs/crypto-binary-digests.txt` is re-read when
+  and which functions are restructured first for headroom (`rl-9b2-drift`); how `docs/crypto-binary-digests.txt` is re-read when
   objdump or codegen changes (`docs/crypto-binary-audit.md`'s update protocol); how the MIR schema specs that mirror
   rustc 1.98.1 (TRUSTED.md `:45`) are re-checked; how vstd stays equal to vest_lib's pin; and how a dependency version
   bump is gated (deps-gate checks names only).
