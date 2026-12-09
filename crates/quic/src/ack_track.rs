@@ -134,6 +134,8 @@ pub struct RecvPns {
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     unacked_low: Option<u64>,
     seen: Ghost<Set<u64>>,
+    /// Every packet number ever processed in this space, kept across `reset` (ruling CACK-R1).
+    received: Ghost<Set<u64>>,
     /// The ack-eliciting packet numbers received since the last ACK was sent.
     unreported: Ghost<Set<u64>>,
     eliciting_rcvd: Ghost<nat>,
@@ -144,6 +146,12 @@ impl RecvPns {
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@
+    }
+
+    /// Every packet number processed in this space, ever: `seen` survives the space's discard here (`reset`), so a
+    /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
+    pub closed spec fn received(&self) -> Set<u64> {
+        self.received@
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -339,6 +347,7 @@ impl RecvPns {
             r.wf(),
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
+            r.received() == Set::<u64>::empty(),
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -358,10 +367,31 @@ impl RecvPns {
             new_since_ack: false,
             unacked_low: None,
             seen: Ghost(Set::empty()),
+            received: Ghost(Set::empty()),
             unreported: Ghost(Set::empty()),
             eliciting_rcvd: Ghost(0),
             ack_only_sent: Ghost(0),
         }
+    }
+
+    /// `new(kind)` for a discarded space, its history (`received`) kept.
+    pub fn reset(&mut self, kind: PacketKind)
+        ensures
+            final(self).wf(),
+            final(self).kind_spec() == kind,
+            final(self).seen() == Set::<u64>::empty(),
+            final(self).received() == old(self).received(),
+            final(self).largest_spec() is None,
+            final(self).eliciting_since_ack() == 0,
+            !final(self).has_new_spec(),
+            final(self).eliciting_rcvd() == 0,
+            final(self).ack_only_sent() == 0,
+            final(self).unreported() == Set::<u64>::empty(),
+            final(self).range_count() == 0,
+    {
+        let ghost h = self.received@;
+        *self = RecvPns::new(kind);
+        self.received = Ghost(h);
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -442,6 +472,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
+            final(self).received() == old(self).received().insert(pn),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == Some(
                 match old(self).largest_spec() {
@@ -514,6 +545,7 @@ impl RecvPns {
         }
         self.new_since_ack = true;
         self.seen = Ghost(s1);
+        self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
     }
 
@@ -783,6 +815,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen(),
+            final(self).received() == old(self).received(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,

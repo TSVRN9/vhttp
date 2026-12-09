@@ -25,5 +25,9 @@
   through `rx_rec_steps` (QC6-LIFT, CIMPL-R1): with `cnt == 0` acknowledged batches the recovery view must be unchanged
   (`n == o`); the sample, `rec_step_newly` and the loss pass appear only in `rec_ack_after`, behind `cnt > 0`. An
   implementation that resets the backoff on an ACK that moved no record fails that obligation.
-- **Fix**: the ACK lane (CONN-IMPL's helper, rec_ack.rs) gates the sample, the reset and the loss pass on a range
-  having moved a record, and proves `rec_ack_step` from `on_ack_range_b`'s `range_cut`.
+- **Fix** (CONN-ACK, branch phase-sc-connack): `RecSpaces::on_ack_range_b` returns whether its range moved a record
+  (`moved == (i < j)` beside its `range_cut`); `rs_ack_ranges` ORs them and ensures `rec_acked_batches` with
+  `moved <==> cnt > 0`; `rs_on_ack` returns right after the ranges when nothing moved, and only then runs the sample,
+  `on_ack_newly_b` and the loss pass (`rs_ack_after`, `rs_ack_loss`). `rs_on_ack` and `on_ack_frame_rs` now ensure
+  `rec_ack_step` (the catch above), proved from the stores' `range_cut`, `lost_cut` and `loss_time_of`. Mutant row
+  `rs-ack-gate` (tools/mutants) removes the gate and must be killed.

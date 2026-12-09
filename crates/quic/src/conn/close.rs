@@ -104,7 +104,7 @@ impl Connection {
                 proof {
                     work = work + c2;
                 }
-                self.recv_i = RecvPns::new(k);
+                self.recv_i.reset(k);
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
             },
             PacketKind::Handshake => {
@@ -121,7 +121,7 @@ impl Connection {
                 proof {
                     work = work + c2;
                 }
-                self.recv_h = RecvPns::new(k);
+                self.recv_h.reset(k);
             },
             PacketKind::OneRtt => {},
         }
@@ -186,6 +186,8 @@ impl Connection {
             final(self).streams is None,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK): the clock does not move.
+            final(self).now == old(self).now,
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -233,6 +235,7 @@ impl Connection {
         ensures
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
+            final(self).now == if now > old(self).now { now } else { old(self).now },
             final(self).paths_kept(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -556,6 +559,12 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == old(self).recv(j).received(),
+            final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
+            old(self).live(k) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
+                old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs->0.store(k).ents().len()),
+            !old(self).live(k) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }
         proof {
@@ -574,7 +583,7 @@ impl Connection {
                 self.crx_i.retire_b(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
-                self.recv_i = RecvPns::new(k);
+                self.recv_i.reset(k);
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
             },
             PacketKind::Handshake => {
@@ -585,7 +594,7 @@ impl Connection {
                 self.sent_h.drain_inflight(&mut lost);
                 self.crx_h.retire_b(Tracked(bud));
                 self.ctx_h.retire_b(Tracked(bud));
-                self.recv_h = RecvPns::new(k);
+                self.recv_h.reset(k);
             },
             PacketKind::OneRtt => {},
         }
