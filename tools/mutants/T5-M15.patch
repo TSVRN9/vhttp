@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index c4405e5..b164783 100644
+index 6471722..46e5a39 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2406,12 +2406,11 @@ impl Connection {
+@@ -2411,12 +2411,11 @@ impl Connection {
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -17,7 +17,7 @@ index c4405e5..b164783 100644
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2429,8 +2428,8 @@ impl Connection {
+@@ -2434,8 +2433,8 @@ impl Connection {
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)

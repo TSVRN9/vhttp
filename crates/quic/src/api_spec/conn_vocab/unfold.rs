@@ -927,6 +927,23 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 {
 }
 
+/// `v_rx_rec_req`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: PathId)
+    ensures
+        this.v_rx_rec_req(old, path) == ({
+            RxRecReq {
+                recorded: |x: (PacketKind, u64)| this.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
+                new_path: !old.v_has_path(path) && this.v_has_path(path),
+                discarded: old.v_live(PacketKind::Initial) && !this.v_live(PacketKind::Initial),
+                validated: |q: PathId|
+                    q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
+                        && this.paths.paths.state_spec(q) is Validated,
+            }
+        }),
+{
+}
+
 /// `v_send_room_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_send_room_spec(this: SpecConn, id: u64)

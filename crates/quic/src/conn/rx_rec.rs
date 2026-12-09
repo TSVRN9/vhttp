@@ -11,7 +11,7 @@
 //! Soundness (`rx_rec_ev_ok`): every change of `rs` is such an event, drawn from the datagram. Completeness
 //! (`rx_rec_complete`): the events the call owes are present, pinned by what the call leaves in the connection's view
 //! (`RxRecReq`): every packet it recorded as received (RFC 9000 §13.1: a packet is acknowledged only once processed, so
-//! a recorded packet is one whose frames were all handled; read from `RecvPns::received`, the history a space's discard
+//! a recorded packet is one whose frames were all handled; read from `RecvPns::received_pns`, the history a space's discard
 //! keeps, ruling CACK-R1) has an event for each of its ACK frames; a path it added has
 //! its slot; a discarded Initial space has its discard; a path it validated by PATH_RESPONSE has its reset. A packet the
 //! call stopped in (an error that closed the connection, or a frame that left it no longer Open) is not recorded, so its
@@ -52,7 +52,7 @@ pub enum RxRecEv {
 
 /// The events the call owes, read from the connection's view before (`old`) and after (`new`) the call.
 pub struct RxRecReq {
-    /// `(k, pn)`: packet `pn` of space `k` recorded as received by this call (`RecvPns::received`, which the Initial
+    /// `(k, pn)`: packet `pn` of space `k` recorded as received by this call (`RecvPns::received_pns`, which the Initial
     /// discard a Handshake packet triggers in the same call keeps; ruling CACK-R1).
     pub recorded: spec_fn((PacketKind, u64)) -> bool,
     /// The datagram's path was added.
@@ -289,27 +289,33 @@ pub proof fn lemma_rx_rec_steps_unfold(
     reveal(rx_rec_steps);
 }
 
-/// The call that owes nothing and does nothing to `rs` meets the relation (the empty chain): the relation is not
-/// vacuous at an unchanged recovery.
-pub proof fn lemma_rx_rec_steps_none(o: SpecRecovery, path: PathId, packets: Seq<SpecPlain>, now: u64, mad: u64)
+/// The call that owes no event and leaves `rs` as it was meets the relation (the empty chain): the relation is not
+/// vacuous at an unchanged recovery (ConnApi's witnesses, api_spec/conn_vocab/sat.rs).
+pub proof fn lemma_rx_rec_steps_quiet(
+    o: Option<SpecRecovery>,
+    path: PathId,
+    packets: Seq<SpecPlain>,
+    now: u64,
+    mad: u64,
+    req: RxRecReq,
+)
+    requires
+        !req.new_path,
+        !req.discarded,
+        forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
+        forall|q: PathId| !#[trigger] (req.validated)(q),
     ensures
-        rx_rec_steps(
-            Some(o),
-            Some(o),
-            path,
-            packets,
-            now,
-            mad,
-            RxRecReq { recorded: |x: (PacketKind, u64)| false, new_path: false, discarded: false, validated: |q: PathId| false },
-        ),
+        rx_rec_steps(o, o, path, packets, now, mad, req),
 {
-    let req = RxRecReq { recorded: |x: (PacketKind, u64)| false, new_path: false, discarded: false, validated: |q: PathId| false };
-    lemma_rx_rec_steps_unfold(Some(o), Some(o), path, packets, now, mad, req);
-    let evs = Seq::<RxRecEv>::empty();
-    let t = seq![o];
-    assert(t.last() == o);
-    assert(rx_evs_in_order(packets, evs));
-    assert(rx_rec_chain(o, o, evs, t, path, packets, now, mad, req));
+    lemma_rx_rec_steps_unfold(o, o, path, packets, now, mad, req);
+    if let Some(r) = o {
+        let evs = Seq::<RxRecEv>::empty();
+        let t = seq![r];
+        assert(t.last() == r);
+        assert(rx_evs_in_order(packets, evs));
+        assert(rx_rec_complete(evs, path, packets, req));
+        assert(rx_rec_chain(r, r, evs, t, path, packets, now, mad, req));
+    }
 }
 
 impl Connection {
@@ -317,7 +323,7 @@ impl Connection {
     /// the call on `path`.
     pub open(super) spec fn rx_rec_req(&self, old: Connection, path: PathId) -> RxRecReq {
         RxRecReq {
-            recorded: |x: (PacketKind, u64)| self.recv(x.0).received().contains(x.1) && !old.recv(x.0).received().contains(x.1),
+            recorded: |x: (PacketKind, u64)| self.recv(x.0).received_pns().contains(x.1) && !old.recv(x.0).received_pns().contains(x.1),
             new_path: !old.has_path(path) && self.has_path(path),
             discarded: old.live(PacketKind::Initial) && !self.live(PacketKind::Initial),
             validated: |q: PathId|
@@ -526,57 +532,66 @@ pub proof fn lemma_complete_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, path: PathId
     }
 }
 
-impl Connection {
-    /// `on_datagram`'s recovery work from `a` to `b` on the datagram `cx`: the events `evs` are sound, in datagram order,
-    /// and complete for what `b` owes against `a`.
-    pub(super) open(super) spec fn rx_work(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
-        &&& rx_sound(a.rs_view()->0, b.rs_view()->0, evs, cx)
-        &&& rx_evs_in_order(cx.packets, evs)
-        &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
-    }
+/// CACK-R1: in a datagram of an Initial packet carrying an ACK (frame 0) then a Handshake packet, a recorded Initial
+/// packet owes its ACK's event.
+pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, req: RxRecReq)
+    requires
+        packets.len() == 2,
+        packets[0].kind is Initial,
+        packets[0].frames.len() > 0,
+        packets[0].frames[0] is Ack,
+        packets[1].kind is Handshake,
+        (req.recorded)((PacketKind::Initial, packets[0].pn)),
+        rx_rec_complete(evs, path, packets, req),
+    ensures
+        evs.contains(RxRecEv::Ack(0, 0)),
+{
+    let pn = packets[0].pn;
+    let i = choose|i: int|
+        {
+            &&& 0 <= i < packets.len()
+            &&& #[trigger] packets[i].kind == PacketKind::Initial
+            &&& packets[i].pn == pn
+            &&& forall|j: int| 0 <= j < packets[i].frames.len() && #[trigger] packets[i].frames[j] is Ack
+                ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
+        };
+    assert(i == 0);
+    assert(packets[0].frames[0] is Ack);
+}
 
-    /// Nothing owed from `a` to `b`, and `rs` as it was.
-    pub(super) open(super) spec fn rx_still(a: Connection, b: Connection, path: PathId) -> bool {
-        &&& b.rs == a.rs
-        &&& forall|k: PacketKind| #[trigger] b.recv(k).received() == a.recv(k).received()
-        &&& b.paths.has(path) ==> a.paths.has(path)
-        &&& a.live(PacketKind::Initial) ==> b.live(PacketKind::Initial)
-        &&& forall|q: PathId| #[trigger] b.paths.state_spec(q) is Validated && a.paths.has(q) ==> a.paths.state_spec(q) is Validated
-    }
-
-    pub(super) proof fn lemma_work_still(a: Connection, b: Connection, cx: RxCx)
-        requires
-            Connection::rx_still(a, b, cx.path),
-        ensures
-            Connection::rx_work(a, b, Seq::<RxRecEv>::empty(), cx),
-    {
-        lemma_sound_nil(a.rs_view()->0, cx);
-        let req = b.rx_rec_req(a, cx.path);
-        assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
-            assert(b.recv(k).received() == a.recv(k).received());
+/// CACK-R1's non-vacuity witness (RCA docs/rca/2026-12-09-recorded-vacuous-after-discard.md): an Initial packet
+/// recorded, then its space reset as the Initial discard a coalesced Handshake packet triggers does (`RecvPns::restart`,
+/// conn/close.rs): `seen()` is empty, the history still holds the packet, so `rx_rec_req.recorded` holds for it and
+/// completeness demands its ACK's event.
+#[cfg(verus_keep_ghost)]
+pub fn sat_cack_r1() {
+    let mut r = crate::ack_track::RecvPns::new(PacketKind::Initial);
+    let ghost r0 = r;
+    r.on_packet(5, true, 0);
+    r.restart(PacketKind::Initial);
+    proof {
+        assert(r.seen() == Set::<u64>::empty());
+        assert(r.received_pns().contains(5u64));
+        let a = SpecAck { largest: 0, delay: 0, first_range: 0, ranges: Seq::empty(), ecn: None };
+        let packets = seq![
+            SpecPlain { kind: PacketKind::Initial, dcid: Seq::empty(), scid: Seq::empty(), token: Seq::empty(), pn: 5,
+                frames: seq![SpecFrame::Ack(a)] },
+            SpecPlain { kind: PacketKind::Handshake, dcid: Seq::empty(), scid: Seq::empty(), token: Seq::empty(), pn: 0,
+                frames: seq![SpecFrame::Ping] },
+        ];
+        // `rx_rec_req`'s `recorded` for space Initial, read from the space's state before and after.
+        let req = RxRecReq {
+            recorded: |x: (PacketKind, u64)| x.0 == PacketKind::Initial && r.received_pns().contains(x.1)
+                && !r0.received_pns().contains(x.1),
+            new_path: false,
+            discarded: true,
+            validated: |q: PathId| false,
+        };
+        assert((req.recorded)((PacketKind::Initial, packets[0].pn)));
+        assert forall|evs: Seq<RxRecEv>| #[trigger] rx_rec_complete(evs, 0, packets, req) implies evs.contains(
+            RxRecEv::Ack(0, 0)) by {
+            lemma_complete_initial_ack(evs, 0, packets, req);
         }
-        assert(rx_evs_in_order(cx.packets, Seq::<RxRecEv>::empty()));
-    }
-
-    /// The work composes across `b` (paths are never removed, and the handshake path stays).
-    pub(super) proof fn lemma_work_cat(a: Connection, b: Connection, c: Connection, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx)
-        requires
-            Connection::rx_work(a, b, e1, cx),
-            Connection::rx_work(b, c, e2, cx),
-            rx_evs_before(cx.packets, e1, e2),
-            forall|q: PathId| #[trigger] a.paths.has(q) ==> b.paths.has(q),
-            b.hs_path == a.hs_path,
-        ensures
-            Connection::rx_work(a, c, e1 + e2, cx),
-    {
-        lemma_sound_cat(a.rs_view()->0, b.rs_view()->0, c.rs_view()->0, e1, e2, cx);
-        lemma_order_cat(cx.packets, e1, e2);
-        let (r1, r2, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(b, cx.path), c.rx_rec_req(a, cx.path));
-        assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) implies (r1.recorded)(x) || (r2.recorded)(x) by {}
-        assert forall|q: PathId| #[trigger] (r.validated)(q) implies (r1.validated)(q) || (r2.validated)(q) by {
-            assert(b.paths.has(q));
-        }
-        lemma_complete_cat(e1, e2, cx.path, cx.packets, r1, r2, r);
     }
 }
 

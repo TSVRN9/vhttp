@@ -104,7 +104,7 @@ impl Connection {
                 proof {
                     work = work + c2;
                 }
-                self.recv_i.reset(k);
+                self.recv_i.restart(k);
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
             },
             PacketKind::Handshake => {
@@ -121,7 +121,7 @@ impl Connection {
                 proof {
                     work = work + c2;
                 }
-                self.recv_h.reset(k);
+                self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},
         }
@@ -321,7 +321,7 @@ impl Connection {
     }
 
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
-    pub(super) open(super) spec fn peer_mad_spec(&self) -> u64 {
+    pub open(super) spec fn peer_mad_spec(&self) -> u64 {
         spec_ms_to_us(
             match self.peer_tp {
                 Some(t) => t.max_ack_delay,
@@ -560,7 +560,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
-            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == old(self).recv(j).received(),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
             old(self).live(k) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs->0.store(k).ents().len()),
@@ -583,7 +583,7 @@ impl Connection {
                 self.crx_i.retire_b(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
-                self.recv_i.reset(k);
+                self.recv_i.restart(k);
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
             },
             PacketKind::Handshake => {
@@ -594,7 +594,7 @@ impl Connection {
                 self.sent_h.drain_inflight(&mut lost);
                 self.crx_h.retire_b(Tracked(bud));
                 self.ctx_h.retire_b(Tracked(bud));
-                self.recv_h.reset(k);
+                self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},
         }
