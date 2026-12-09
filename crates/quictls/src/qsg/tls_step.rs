@@ -32,7 +32,13 @@ verus! {
 
 /// `tls_step`'s charge: the completion getter, `superseded`, two feeds and the sync.
 pub open spec fn x_tls_step(max: nat) -> nat {
-    k_h3s() + (k_h3s() + k_bytes(0)) + 2 * x_feed(max) + 4 * k_h3s()
+    k_h3s() + (k_h3s() + k_bytes(0)) + x_feeds(max) + 4 * k_h3s()
+}
+
+/// The feeds of one TLS step: Initial's (the only one that may send a flight), then Handshake's; or 1-RTT's alone, which
+/// costs as Handshake's.
+pub open spec fn x_feeds(max: nat) -> nat {
+    x_feed(Level::Initial, max) + x_feed(Level::Handshake, max)
 }
 
 /// Every level holds at most `x` positions more than `v_crypto_held_ok` allows: what a datagram of `x` bytes adds.
@@ -218,13 +224,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             max <= MAX_FEED,
             old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             held_ok_plus(old(self).view().h3s.conn, max as nat),
-            old(b).n() >= 2 * x_feed(max as nat),
+            old(b).n() >= x_feeds(max as nat),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             levels_post(old(self).view(), final(self).view(), true),
-            old(b).n() - final(b).n() <= 2 * x_feed(max as nat),
+            old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
         hide(qs_ensures_feed);
         let ghost v0 = self.view();
@@ -251,13 +257,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             held_ok_plus(old(self).view().h3s.conn, max as nat),
             !(old(self).view().level is Initial) ==> v_crypto_drained(old(self).view().h3s.conn, PacketKind::Initial),
-            old(b).n() >= 2 * x_feed(max as nat),
+            old(b).n() >= x_feeds(max as nat),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             levels_post(old(self).view(), final(self).view(), false),
-            old(b).n() - final(b).n() <= 2 * x_feed(max as nat),
+            old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
         hide(qs_ensures_feed);
         let ghost v0 = self.view();
@@ -322,14 +328,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 PacketKind::Initial,
             ),
             !cont ==> !(old(self).view().h3s.conn.v_phase_spec() is Open),
-            old(b).n() >= 2 * x_feed(max as nat),
+            old(b).n() >= x_feeds(max as nat),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             levels_post(old(self).view(), final(self).view(), was),
             !cont ==> final(self).view() == old(self).view(),
-            old(b).n() - final(b).n() <= 2 * x_feed(max as nat),
+            old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
         if cont {
             if was {

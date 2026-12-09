@@ -59,18 +59,27 @@ pub open spec fn x_feed_read(max: nat) -> nat {
     0x10_0000 * (max + 1) + 2 * k_h3s()
 }
 
-/// `feed_tls`'s charge: TLS's step on `d` bytes, its events applied (at most `EV_CAP`, sending at most
-/// `TLS_SEND_MAX` bytes), and their free, one unit per allocation (ruling QSG-R7).
-pub open spec fn x_feed_tls(d: nat) -> nat {
-    x_tls_on_crypto(d) + x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) + EV_CAP as nat + 1
+/// What TLS's step at level `l` may send (`TlsApi::on_crypto`, ruling TLSI-R3b): the flight answers Initial data only.
+pub open spec fn send_max(l: Level) -> nat {
+    if l is Initial {
+        TLS_SEND_MAX as nat
+    } else {
+        0
+    }
+}
+
+/// `feed_tls`'s charge: TLS's step on `d` bytes of level `l`, its events applied (at most `EV_CAP`, sending at most
+/// `send_max(l)` bytes), and their free, one unit per allocation (ruling QSG-R7).
+pub open spec fn x_feed_tls(l: Level, d: nat) -> nat {
+    x_tls_on_crypto(d) + x_apply(EV_CAP as nat, send_max(l)) + EV_CAP as nat + 1
 }
 
 /// `x_feed_tls` is monotone.
-pub proof fn lemma_feed_tls_le(d: nat, m: nat)
+pub proof fn lemma_feed_tls_le(l: Level, d: nat, m: nat)
     requires
         d <= m,
     ensures
-        x_feed_tls(d) <= x_feed_tls(m),
+        x_feed_tls(l, d) <= x_feed_tls(l, m),
 {
     assert(tls::api::c_tls_byte() * (d + 1) <= tls::api::c_tls_byte() * (m + 1)) by (nonlinear_arith)
         requires d <= m;
@@ -209,8 +218,8 @@ pub proof fn lemma_feed_refusal_ok(
 }
 
 /// `feed`'s charge: the read, TLS's step and its events, and the read buffer's free.
-pub open spec fn x_feed(max: nat) -> nat {
-    x_feed_read(max) + x_feed_tls(max) + 1
+pub open spec fn x_feed(l: Level, max: nat) -> nat {
+    x_feed_read(max) + x_feed_tls(l, max) + 1
 }
 
 /// What `feed` reads of the CRYPTO read of level `k`, up to `max`: the fed bound, the drained level, the backlog's
@@ -390,7 +399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             }),
             res.1.wf(),
             res.1@.len() <= EV_CAP,
-            tls_send_bytes(tls_events(res.1@)) <= TLS_SEND_MAX,
+            tls_send_bytes(tls_events(res.1@)) <= send_max(l),
             match spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@,
                 r.tls@).1 {
                 Err(e) => res.0 == Err::<(), u64>(e),
@@ -499,7 +508,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(self).tls.wf(),
             ev.wf(),
             ev@.len() <= EV_CAP,
-            tls_send_bytes(tls_events(ev@)) <= TLS_SEND_MAX,
+            tls_send_bytes(tls_events(ev@)) <= send_max(l),
             qsg_core_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == (SpecTls {
@@ -514,17 +523,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !(v0.tls.hs.phase is Failed) ==> !(old(self).view().tls.hs.phase is Failed),
             events_ok(old(self).view(), tls_events(ev@)),
             v0.h3s.conn.v_phase_spec() is Open,
-            old(b).n() >= x_apply(EV_CAP as nat, TLS_SEND_MAX as nat),
+            old(b).n() >= x_apply(EV_CAP as nat, send_max(l)),
         ensures
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
             feed_tls_post(v0, final(self).view(), l, data, r.tls@, was, ok),
-            old(b).n() - final(b).n() <= x_apply(EV_CAP as nat, TLS_SEND_MAX as nat),
+            old(b).n() - final(b).n() <= x_apply(EV_CAP as nat, send_max(l)),
     {
         let ghost v1 = self.view();
         proof {
-            lemma_apply_le(ev@.len(), tls_send_bytes(tls_events(ev@)), EV_CAP as nat, TLS_SEND_MAX as nat);
+            lemma_apply_le(ev@.len(), tls_send_bytes(tls_events(ev@)), EV_CAP as nat, send_max(l));
         }
         let ok = self.apply(ev, now, r, Tracked(b));
         proof {
@@ -555,13 +564,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             was ==> l is OneRtt,
             0 < data@.len() <= MAX_FEED,
             old(self).view().h3s.conn.v_phase_spec() is Open,
-            old(b).n() >= x_feed_tls(data@.len() as nat),
+            old(b).n() >= x_feed_tls(l, data@.len() as nat),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
             feed_tls_post(old(self).view(), final(self).view(), l, data@, r.tls@, was, ok),
-            old(b).n() - final(b).n() <= x_feed_tls(data@.len() as nat),
+            old(b).n() - final(b).n() <= x_feed_tls(l, data@.len() as nat),
     {
         let ghost v0 = self.view();
         let (tr, ev) = self.tls_call(l, data, r, Tracked(b));
@@ -572,7 +581,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 proof {
                     lemma_cost_floor(0, 0, 0);
                     lemma_h3s_cost_values();
-                    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) >= k_bytes(0));
+                    assert(x_apply(EV_CAP as nat, send_max(l)) >= k_bytes(0));
                 }
                 self.feed_tls_err(code, was, now, Ghost(v0), Ghost(l), Ghost(data@), Ghost(r.tls@), Tracked(b));
                 false
@@ -593,7 +602,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             level_rank(l) >= level_rank(old(self).view().level),
             was ==> l is OneRtt,
             max <= MAX_FEED,
-            old(b).n() >= x_feed(max as nat),
+            old(b).n() >= x_feed(l, max as nat),
         ensures
             final(self).s.wf(),
             final(self).tls.wf(),
@@ -613,7 +622,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             }),
             qs_ensures_feed(old(self).view(), final(self).view(), l, now, qs_rand(*r), was, max as nat, res.0, res.1@.0,
                 res.1@.1),
-            old(b).n() - final(b).n() <= x_feed(max as nat),
+            old(b).n() - final(b).n() <= x_feed(l, max as nat),
     {
         hide(qs_ensures_feed);
         let ghost v0 = self.view();
@@ -636,7 +645,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             return (true, Ghost((w, data@)));
         }
         proof {
-            lemma_feed_tls_le(data@.len() as nat, max as nat);
+            lemma_feed_tls_le(l, data@.len() as nat, max as nat);
             lemma_read_elim(w.h3s.conn, v0.h3s.conn, Some(level_kind(l)));
         }
         let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
