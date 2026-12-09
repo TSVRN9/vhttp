@@ -149,16 +149,19 @@ proof fn bv_gf128_step(x: u128, z: u128, v: u128, s: u128) by (bit_vector)
 // 128 masked shift/xor steps per 16-byte block, about 0.16 µs/block (release). Carry-less multiply (PCLMULQDQ) needs an
 // equivalence lemma; 4-bit Shoup tables are faster but index by H, so they are not constant-time style.
 #[ct::secret(x, y)]
-fn gf128_mul_exec(x: u128, y: u128) -> (r: u128)
+fn gf128_mul_exec(x: u128, y: u128) -> (r: (u128, Ghost<nat>))
     ensures
-        r == gf128_mul(x, y),
+        r.0 == gf128_mul(x, y),
+        r.1@ == 128,
 {
+    let ghost mut work: nat = 0;
     let mut z: u128 = 0;
     let mut v: u128 = y;
     let mut i: usize = 0;
     while i < 128
         invariant
             i <= 128,
+            work == i,
             gf128_loop(x, z, v, i as nat) == gf128_mul(x, y),
         decreases 128 - i,
     {
@@ -169,8 +172,11 @@ fn gf128_mul_exec(x: u128, y: u128) -> (r: u128)
         z = z ^ (v & (((x >> s) & 1) * 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128));
         v = (v >> 1) ^ ((v & 1) * (0xE1u128 << 120u128));
         i += 1;
+        proof {
+            work = work + 1;
+        }
     }
-    z
+    (z, Ghost(work))
 }
 
 // SP 800-38D §6.1: one big-endian byte shifted into a 128-bit accumulator.
@@ -193,12 +199,14 @@ proof fn bv_shr_zero() by (bit_vector)
 
 // SP 800-38D §6.1: a 16-byte block as a 128-bit big-endian integer.
 #[ct::secret(src)] #[ct::public(off)]
-fn load_be128(src: &[u8], off: usize) -> (r: u128)
+fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
     requires
         off + 16 <= src@.len(),
     ensures
-        r as nat == os2ip(src@.subrange(off as int, off + 16)),
+        r.0 as nat == os2ip(src@.subrange(off as int, off + 16)),
+        r.1@ == 16,
 {
+    let ghost mut work: nat = 0;
     let ghost blk = src@.subrange(off as int, off + 16);
     let mut acc: u128 = 0;
     let mut i: usize = 0;
@@ -213,6 +221,7 @@ fn load_be128(src: &[u8], off: usize) -> (r: u128)
             i <= 16,
             acc as nat == os2ip(blk.take(i as int)),
             acc >> (8 * (i as u128)) == 0,
+            work == i,
         decreases 16 - i,
     {
         let b = src[off + i];
@@ -222,9 +231,12 @@ fn load_be128(src: &[u8], off: usize) -> (r: u128)
         }
         acc = (acc << 8) | (b as u128);
         i += 1;
+        proof {
+            work = work + 1;
+        }
     }
     assert(blk.take(16) =~= blk);
-    acc
+    (acc, Ghost(work))
 }
 
 proof fn bv_div256_u128(x: u128) by (bit_vector)
@@ -328,7 +340,7 @@ fn ghash_padded(
     data: &[u8],
     Ghost(s): Ghost<Seq<u8>>,
     Ghost(off): Ghost<int>,
-) -> (r: u128)
+) -> (r: (u128, Ghost<nat>))
     requires
         0 <= off,
         off % 16 == 0,
@@ -336,10 +348,13 @@ fn ghash_padded(
         s.subrange(off, off + (data@ + zero_pad16(data@)).len()) == data@ + zero_pad16(data@),
         y == ghash(h, s.take(off)),
     ensures
-        r == ghash(h, s.take(off + (data@ + zero_pad16(data@)).len())),
+        r.0 == ghash(h, s.take(off + (data@ + zero_pad16(data@)).len())),
+        // a full block's iteration, load and multiply (145), then the padded last block's copy, load and multiply
+        r.1@ <= 10 * data@.len() + 160,
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
+    let ghost mut work: nat = 0;
     let ghost p = data@ + zero_pad16(data@);
     let mut y = y;
     let mut i: usize = 0;
@@ -354,9 +369,10 @@ fn ghash_padded(
             i <= data.len(),
             i == 16 * nb,
             y == ghash(h, s.take(off + i)),
+            16 * work <= 145 * i,
         decreases data.len() - i,
     {
-        let blk = load_be128(data, i);
+        let (blk, Ghost(wl)) = load_be128(data, i);
         proof {
             let t = s.take(off + i + 16);
             let tb = t.subrange(off + i, off + i + 16);
@@ -371,10 +387,12 @@ fn ghash_padded(
                 data@.subrange(i as int, i + 16),
             ) as u128), h));
         }
-        y = gf128_mul_exec(y ^ blk, h);
+        let (y1, Ghost(wm)) = gf128_mul_exec(y ^ blk, h);
+        y = y1;
         i += 16;
         proof {
             nb = nb + 1;
+            work = work + 1 + wl + wm;
         }
     }
     // SP 800-38D §7.1 step 4: the last partial block, zero-padded to 16 bytes.
@@ -390,14 +408,18 @@ fn ghash_padded(
                 i + r == data.len(),
                 r < 16,
                 j <= r,
+                16 * work <= 145 * i + 16 * j,
                 forall|k: int| 0 <= k < j ==> buf@[k] == data@[i + k],
                 forall|k: int| j <= k < 16 ==> buf@[k] == 0u8,
             decreases r - j,
         {
             buf[j] = data[i + j];
             j += 1;
+            proof {
+                work = work + 1;
+            }
         }
-        let blk = load_be128(buf.as_slice(), 0);
+        let (blk, Ghost(wl)) = load_be128(buf.as_slice(), 0);
         proof {
             assert(p.len() == i + 16);
             let t = s.take(off + i + 16);
@@ -413,32 +435,42 @@ fn ghash_padded(
                 buf@.subrange(0, 16),
             ) as u128), h));
         }
-        y = gf128_mul_exec(y ^ blk, h);
+        let (y1, Ghost(wm)) = gf128_mul_exec(y ^ blk, h);
+        y = y1;
+        proof {
+            work = work + wl + wm;
+        }
     } else {
         assert(p.len() == i);
     }
-    y
+    (y, Ghost(work))
 }
 
 // SP 800-38D §6.5, §7.1 step 2: the counter block nonce || [c]_32.
 #[ct::secret(nonce)] #[ct::public(c)]
-fn ctr_block(nonce: &[u8], c: u32) -> (r: [u8; 16])
+fn ctr_block(nonce: &[u8], c: u32) -> (r: ([u8; 16], Ghost<nat>))
     requires
         nonce@.len() == 12,
     ensures
-        r@ == nonce@ + i2osp(c as nat, 4),
+        r.0@ == nonce@ + i2osp(c as nat, 4),
+        r.1@ == 12,
 {
+    let ghost mut work: nat = 0;
     let mut r = [0u8; 16];
     let mut i: usize = 0;
     while i < 12
         invariant
             nonce.len() == 12,
             i <= 12,
+            work == i,
             forall|k: int| 0 <= k < i ==> r@[k] == nonce@[k],
         decreases 12 - i,
     {
         r[i] = nonce[i];
         i += 1;
+        proof {
+            work = work + 1;
+        }
     }
     r[12] = (c >> 24) as u8;
     r[13] = (c >> 16) as u8;
@@ -448,7 +480,7 @@ fn ctr_block(nonce: &[u8], c: u32) -> (r: [u8; 16])
         crate::sha256::lemma_i2osp_be4(c);
     }
     assert(r@ =~= nonce@ + i2osp(c as nat, 4));
-    r
+    (r, Ghost(work))
 }
 
 proof fn bv_u32_bytes(c: u32) by (bit_vector)
@@ -578,17 +610,21 @@ pub(crate) fn gctr_write(
     c0: u32,
     x: &[u8],
     out: &mut Vec<u8>,
-)
+) -> (w: Ghost<nat>)
     requires
         rk_ok(rk@, key),
         nonce@.len() == 12,
         x@.len() <= old(out)@.len() <= usize::MAX,
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
+        // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
+        w@ <= 1228 * x@.len() + 18411,
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
     hide(key_word);
+    let ghost mut work: nat = 0;
+    let ghost mut nb: nat = 0;
     let ghost target = gctr(key, nonce@ + i2osp(c0 as nat, 4), x@);
     let mut c = c0;
     let mut off: usize = 0;
@@ -602,10 +638,13 @@ pub(crate) fn gctr_write(
             out@.len() == old(out)@.len(),
             out@.skip(off as int) == old(out)@.skip(off as int),
             out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) == target,
+            work <= 19638 * nb,
+            16 * nb <= off + 15,
+            off < x.len() ==> off == 16 * nb,
         decreases x.len() - off,
     {
-        let cb = ctr_block(nonce, c);
-        let ks = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let (cb, Ghost(wc)) = ctr_block(nonce, c);
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
         let n: usize = if x.len() - off >= 16 {
             16
         } else {
@@ -625,18 +664,23 @@ pub(crate) fn gctr_write(
             j += 1;
         }
         let ghost o = out@;
-        copy_at(out, off, vstd::slice::slice_subrange(blk.as_slice(), 0, n));
+        let Ghost(wk) = copy_at(out, off, vstd::slice::slice_subrange(blk.as_slice(), 0, n));
         proof {
             assert(blk@.subrange(0, n as int) =~= xor_bytes(x@.subrange(off as int, off + n), ks@.subrange(0, n as int)));
             lemma_gctr_write_step(key, nonce@, c, x@, off as int, n as int, ks@, o, out@, old(out)@, target);
         }
         c = c.wrapping_add(1);
         off += n;
+        proof {
+            work = work + 1 + wc + we + n + wk;
+            nb = nb + 1;
+        }
     }
     assert(out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) =~= out@.take(
         off as int,
     ));
     assert(out@ =~= out@.take(off as int) + out@.skip(off as int));
+    Ghost(work)
 }
 
 // SP 800-38D §7.1 step 4: a zero-padded string is a whole number of blocks.
@@ -764,14 +808,16 @@ pub(crate) fn gcm_tag_exec(
     nonce: &[u8],
     aad: &[u8],
     c: &[u8],
-) -> (t: [u8; 16])
+) -> (t: ([u8; 16], Ghost<nat>))
     requires
         rk_ok(rk@, key),
         nonce@.len() == 12,
         aad@.len() <= MAX_INPUT_LEN,
         c@.len() <= GCM_MAX_PT_LEN,
     ensures
-        t@ == gcm_tag(key, nonce@, aad@, c@),
+        t.0@ == gcm_tag(key, nonce@, aad@, c@),
+        // two AES blocks (H and the J0 block), two GHASH runs, the lengths block, the counter block, the xor
+        t.1@ <= 10 * (aad@.len() + c@.len()) + 39694,
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
@@ -781,8 +827,8 @@ pub(crate) fn gcm_tag_exec(
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let hb = encrypt_rk(rk, Ghost(key), zero.as_slice());
-    let h = load_be128(hb.as_slice(), 0);
+    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), zero.as_slice());
+    let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
     assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
     let ghost pc = c@ + zero_pad16(c@);
@@ -798,8 +844,8 @@ pub(crate) fn gcm_tag_exec(
         }
     }
     // SP 800-38D §7.1 step 5: GHASH over A || 0^v, then C || 0^u.
-    let y = ghash_padded(0, h, aad, Ghost(s), Ghost(0));
-    let y = ghash_padded(y, h, c, Ghost(s), Ghost(pa.len() as int));
+    let (y, Ghost(w3)) = ghash_padded(0, h, aad, Ghost(s), Ghost(0));
+    let (y, Ghost(w4)) = ghash_padded(y, h, c, Ghost(s), Ghost(pa.len() as int));
     // SP 800-38D §7.1 step 5: the last block, [len(A)]_64 || [len(C)]_64 in bits.
     let la: u64 = 8 * (aad.len() as u64);
     let lc: u64 = 8 * (c.len() as u64);
@@ -823,33 +869,38 @@ pub(crate) fn gcm_tag_exec(
     proof {
         lemma_len_block(lb@, la, lc);
     }
-    let lbv = load_be128(lb.as_slice(), 0);
+    let (lbv, Ghost(w5)) = load_be128(lb.as_slice(), 0);
     proof {
         let n = (pa.len() + pc.len()) as int;
         assert(lb@.subrange(0, 16) =~= lb@);
         assert(s.take(s.len() as int) =~= s);
         lemma_ghash_last(h, s, n);
     }
-    let y = gf128_mul_exec(y ^ lbv, h);
+    let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
-    let cb = ctr_block(nonce, 1);
-    let ks = encrypt_rk(rk, Ghost(key), cb.as_slice());
+    let (cb, Ghost(w7)) = ctr_block(nonce, 1);
+    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
     let yb = store_be128(y);
+    let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
     let mut t = [0u8; 16];
     let mut i: usize = 0;
     while i < 16
         invariant
             i <= 16,
+            work == w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + i,
             forall|k: int| 0 <= k < i ==> #[trigger] t@[k] == yb@[k] ^ ks@[k],
         decreases 16 - i,
     {
         t[i] = yb[i] ^ ks[i];
         i += 1;
+        proof {
+            work = work + 1;
+        }
     }
     proof {
         lemma_tag_gctr(key, nonce@, y, yb@, ks@, t@);
     }
-    t
+    (t, Ghost(work))
 }
 
 // The tag compare: one masked step, so diff stays 0 exactly while the bytes match.
@@ -862,18 +913,21 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 /// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
 /// exit. The one tag compare of every GCM open in this crate.
 #[ct::secret(t, ct)] #[ct::public(n)]
-pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: bool)
+pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
     requires
         n + 16 <= ct@.len(),
     ensures
-        r == (ct@.subrange(n as int, n + 16) != t@),
+        r.0 == (ct@.subrange(n as int, n + 16) != t@),
+        r.1@ == 16,
 {
+    let ghost mut work: nat = 0;
     let mut diff: u8 = 0;
     let mut i: usize = 0;
     while i < 16
         invariant
             n + 16 <= ct.len(),
             i <= 16,
+            work == i,
             (diff == 0) == (ct@.subrange(n as int, n + i) =~= t@.take(i as int)),
         decreases 16 - i,
     {
@@ -892,10 +946,13 @@ pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: bool)
         }
         diff = diff | (ct[n + i] ^ t[i]);
         i += 1;
+        proof {
+            work = work + 1;
+        }
     }
     assert(t@.take(16) =~= t@);
     // The only branch on tag bytes; it reveals only accept/reject, which the caller learns anyway.
-    crate::ct::declassify(diff != 0)
+    (crate::ct::declassify(diff != 0), Ghost(work))
 }
 
 // aes128_gcm_seal's buffer: C written over its first |C| octets, then T at |C|, makes exactly C || T.
@@ -932,7 +989,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(key_word);
     hide(gcm_tag);
     hide(gctr);
-    let rk = expand_key(key);
+    let (rk, _) = expand_key(key);
     // Made at its final length: C is pt.len() octets and T is 16.
     let mut out: Vec<u8> = vec![0u8; pt.len() + 16];
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
@@ -949,7 +1006,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     }
     // SP 800-38D §7.1 steps 4-7: the tag over A and C; the output is C || T.
     let cs = vstd::slice::slice_subrange(out.as_slice(), 0, pt.len());
-    let t = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, cs);
+    let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, cs);
     copy_at(&mut out, pt.len(), t.as_slice());
     proof {
         lemma_seal_layout(c, z, o1, t@, out@);
@@ -974,14 +1031,14 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     if ct.len() < 16 {
         return None;
     }
-    let rk = expand_key(key);
+    let (rk, _) = expand_key(key);
     let n = ct.len() - 16;
     let c = vstd::slice::slice_subrange(ct, 0, n);
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.
-    let t = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
+    let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
-    if tag_ne(&t, ct, n) {
+    if tag_ne(&t, ct, n).0 {
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
@@ -1002,7 +1059,7 @@ mod tests {
     #[test]
     fn ghash_tc2() {
         let h = 0x66e94bd4ef8a2c3b884cfa59ca342b2eu128;
-        assert_eq!(crate::aes::aes128_encrypt_block(&[0; 16], &[0; 16]), h.to_be_bytes());
+        assert_eq!(crate::aes::aes128_encrypt_block(&[0; 16], &[0; 16]).0, h.to_be_bytes());
         let c = 0x0388dace60b6a392f328c2b971b2fe78u128;
         let y = super::gf128_mul_exec(c, h);
         // the length block: len(A) = 0, len(C) = 128 bits
