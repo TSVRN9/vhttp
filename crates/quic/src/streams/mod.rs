@@ -3744,6 +3744,43 @@ proof fn lemma_stream_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, off: nat, da
     }
 }
 
+/// QS-G (G9): one `Deliver { max }` input pushes at most one `Data` event of at most `max` bytes: its load is at most
+/// `max + 1` (`deliver_some`'s queued events weigh at most the budget it ticks for them).
+pub(super) proof fn lemma_deliver_load(id: u64, w: u64, t: Seq<SpecRecvIn>, max: nat)
+    ensures
+        rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events),
+        h3s_events_load(
+            rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events.skip(rfc_recv(id, w, t).events.len() as int),
+        ) <= max + 1,
+{
+    let s = rfc_recv(id, w, t);
+    let d = SpecRecvIn::Deliver { max };
+    lemma_recv_push(id, w, t, d);
+    lemma_recv_inv(id, w, t);
+    let s3 = rfc_recv(id, w, t.push(d));
+    let e = s3.events.skip(s.events.len() as int);
+    if s3.events == s.events {
+        assert(e =~= Seq::<SpecStreamEvent>::empty());
+        assert(h3s_events_load(Seq::<SpecStreamEvent>::empty()) == 0);
+    } else {
+        assert(s.err is None);
+        lemma_deliver_fields(id, s, max);
+        assert(!terminal(s.state));
+        let m = rfc_received(s.ins);
+        let n = rfc_contiguous(m);
+        let k = if max < recv_avail(s) { max } else { recv_avail(s) };
+        assert(s.delivered <= n);
+        let x = SpecStreamEvent::Data {
+            id,
+            data: rfc_prefix(m, n).subrange(s.delivered as int, (s.delivered + k) as int),
+            fin: s.state is DataRecvd && s.final_size == Some((s.delivered + k) as nat),
+        };
+        assert(s3.events == s.events.push(x));
+        assert(e =~= seq![x]);
+        lemma_load_one(x);
+    }
+}
+
 proof fn lemma_reset_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, code: u64, fs: nat, f: SpecFrame)
     requires
         frame_recv_ins(f) == seq![SpecRecvIn::Reset { code, final_size: fs }],
@@ -6650,6 +6687,8 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         !r.1,
         r.1 == eready(*final(e)),
         final(e).queued == r.1,
+        // QS-G (G9): the events queued weigh at most the budget plus one.
+        h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
         old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -6673,6 +6712,11 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         lemma_deliver_wt(x, rs0.rfc(), budget as nat);
         assert(rs0.trace().push(d) =~= rs0.trace() + seq![d]);
         lemma_ins_keep(x, w, rs0.trace(), seq![d]);
+        // QS-G (G9).
+        lemma_deliver_load(x, w, rs0.trace(), budget as nat);
+        let ev0 = old(ev)@;
+        assert(event_views(ev0).len() == ev0.len());
+        assert(ev_pushed(ev0, ev@) =~= rs.rfc().events.skip(rs0.rfc().events.len() as int));
     }
     let t1 = rs.credited_exec();
     let ready = rs.has_ready();
