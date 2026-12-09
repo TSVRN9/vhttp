@@ -138,6 +138,18 @@ pub proof fn lemma_send_le(dv: Seq<SpecTlsEvent>, i: int)
     assert(dv.take(i) + dv.skip(i) =~= dv);
 }
 
+/// `x_apply` is monotone in the batch's size and bytes.
+pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
+    requires
+        n <= n2,
+        sb <= sb2,
+    ensures
+        x_apply(n, sb) <= x_apply(n2, sb2),
+{
+    assert(n * u_ev() <= n2 * u_ev()) by (nonlinear_arith)
+        requires n <= n2;
+}
+
 /// `v_fed_kept` composes.
 pub proof fn lemma_fed_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     requires
