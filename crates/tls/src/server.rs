@@ -910,6 +910,7 @@ pub proof fn theorem_peer_params(
     ensures
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> forall|i: int|
             0 <= i < evs.len() && #[trigger] evs[i] is PeerParams ==> s2.phase is WaitFinished
+                && rfc_client_hello(m.skip(4)) is Ok
                 && evs[i] == SpecTlsEvent::PeerParams(rfc_client_hello(m.skip(4))->Ok_0.transport_params),
 {
     hide(spec_step);

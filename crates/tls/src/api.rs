@@ -28,6 +28,12 @@ pub open spec fn tls_events(v: Seq<TlsEvent>) -> Seq<SpecTlsEvent> {
     v.map_values(|e: TlsEvent| e.deep_view())
 }
 
+/// Every `PeerParams` in `evs` is at most 0xffff bytes: the quic_transport_parameters extension's
+/// `extension_data<0..2^16-1>` (RFC 8446 §4.2), as the ClientHello carried it.
+pub open spec fn tls_params_fit(evs: Seq<SpecTlsEvent>) -> bool {
+    forall|i: int| 0 <= i < evs.len() && (#[trigger] evs[i]) is PeerParams ==> evs[i]->PeerParams_0.len() <= 0xffff
+}
+
 /// The bytes `evs` asks to send: its `Send` events' data, at every level.
 pub open spec fn tls_send_bytes(evs: Seq<SpecTlsEvent>) -> nat
     decreases evs.len(),
@@ -242,7 +248,7 @@ pub trait TlsApi<'a>: Sized {
                 TLS_SEND_MAX as nat
             } else {
                 0
-            },
+            },            tls_params_fit(tls_events(r.1@)),
     ;
 
     /// Drops the handshake in constant time: its buffers are fixed allocations, freed one call each, in any phase.
@@ -286,8 +292,10 @@ pub proof fn sat_TlsApi(
         } else {
             0
         },
+        tls_params_fit(r.3),
 {
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
+    crate::send_bound::theorem_params_fit(old.cfg, old.tp, old.hs, level, data, rand);
     if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {
         crate::send_bound::theorem_send_bound(old.cfg, old.tp, old.hs, level, data, rand);
     }
