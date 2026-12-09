@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/server.rs b/crates/tls/src/server.rs
-index 784e5833..bf5cee10 100644
+index cb290ae..6e7b220 100644
 --- a/crates/tls/src/server.rs
 +++ b/crates/tls/src/server.rs
 @@ -184,7 +184,7 @@ pub open spec fn spec_ch2_same(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecCl
