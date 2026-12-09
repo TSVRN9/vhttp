@@ -456,7 +456,7 @@ proof fn lemma_room2(spent: int, j: int, start: int, n: int)
 }
 
 /// A ClientHello accepted has QUIC's empty legacy_session_id (`ch_pick`'s protocol_violation).
-proof fn lemma_ch_sid(body: Seq<u8>)
+pub(crate) proof fn lemma_ch_sid(body: Seq<u8>)
     requires
         rfc_client_hello(body) is Ok,
     ensures
@@ -4112,6 +4112,13 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
                 e,
             ),
     {
+        proof {
+            self.cfg.lemma_caps();
+            assert forall|i: int| 0 <= i < self.cfg@.len() implies chain_wf(#[trigger] self.cfg@[i]) && chain_capped(
+                self.cfg@[i].der,
+            ) by {}
+            crate::send_bound::theorem_send_bound(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
+        }
         let r = self.on_crypto_cv_b(level, data, rand, Tracked(b));
         proof {
             assert(crate::api::tls_events(r.1@) =~= crate::flight_s::evs_view(r.1@));
@@ -4122,6 +4129,13 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 
     fn pending(&self, level: Level) -> (r: bool) {
         ServerHandshake::pending(self, level)
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            crate::api::lemma_tls_cost_values();
+        }
+        tick(Tracked(b), 0x100);
     }
 }
 
