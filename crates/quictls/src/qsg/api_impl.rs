@@ -115,6 +115,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> 
         QuicServerG::<'a, C, T, H, S>::is_established(self, Tracked(b))
     }
 
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::is_droppable(self, Tracked(b))
+    }
+
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::has_backlog(self, Tracked(b))
     }

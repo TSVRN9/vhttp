@@ -906,6 +906,14 @@ impl CryptoStream {
         self.contig - self.base
     }
 
+    /// The positions held (`held_spec`).
+    pub fn held(&self) -> (r: u64)
+        ensures
+            r == self.held_spec(),
+    {
+        self.st.held()
+    }
+
     /// The teardown slot holds a retired store.
     pub fn has_td(&self) -> (r: bool)
         ensures

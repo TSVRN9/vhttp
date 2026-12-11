@@ -239,6 +239,20 @@ impl ConnApi for Connection {
         Connection::phase(self)
     }
 
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_bridge_phase_spec();
+            lemma_bridge_closed_retired();
+            lemma_bridge_td_pending();
+            lemma_bridge_events_spec();
+            lemma_bridge_updates_spec();
+            lemma_bridge_registered();
+            lemma_bridge_sent();
+            lemma_bridge_recv();
+        }
+        Connection::droppable(self)
+    }
+
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_phase_spec(); }
         Connection::is_closed(self)

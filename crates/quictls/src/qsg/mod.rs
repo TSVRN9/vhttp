@@ -111,8 +111,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),
+            qs_events(self.view()) <= qs_events_cap(),
+            self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
     {
         self.s.lemma_wf();
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.s.view().conn);
+        let ev = self.s.view().conn.v_events_spec();
+        quic::streams::lemma_events_load_eq(quic::recv_stream::event_views(ev));
+        assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
         lemma_qs_mem_parts();
     }

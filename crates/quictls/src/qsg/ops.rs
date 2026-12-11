@@ -17,6 +17,8 @@ use crate::compose::*;
 use byteq::budget::{tick, Budget};
 use h3::message::Response;
 use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans;
 #[cfg(verus_keep_ghost)]
@@ -329,6 +331,30 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_ledger_getters(self.s.mem_len(), self.mem_len());
         }
         self.s.next_timeout(Tracked(b))
+    }
+
+    /// N3: nothing backlogged and the connection `conn_droppable`.
+    pub fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        // Cheaper than `has_backlog`: a droppable connection is Closed, so only the recovery's backlog and h3's tables
+        // can remain (`v_has_backlog_spec`); three getters in all.
+        if !self.s.conn_droppable(Tracked(b)) {
+            return false;
+        }
+        if self.s.has_backlog(Tracked(b)) {
+            return false;
+        }
+        self.s.h3_droppable(Tracked(b))
     }
 
     /// N1: the connection's phase is Closed.

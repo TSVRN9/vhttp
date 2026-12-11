@@ -97,6 +97,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
+    &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
+    // UNITS-C N5: the CID updates held between polls are within their reservation.
+    &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
@@ -580,6 +584,16 @@ pub trait ConnApi: Sized {
     ;
 
     // The getters (S8 [S8-4]): today's, each ensuring its value over the view.
+    /// UNITS-C N3: whether `drop_empty`'s requires (`conn_droppable`) holds, in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == conn_droppable(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
