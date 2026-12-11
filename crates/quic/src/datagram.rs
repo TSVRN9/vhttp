@@ -346,6 +346,7 @@ proof fn lemma_pad_one(p: SpecOutPacket, x: nat)
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacket)
     requires
         0 <= i < s.len(),
@@ -353,6 +354,7 @@ proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacke
         packets_len(s.update(i, q)) + out_packet_len(s[i]) == packets_len(s) + out_packet_len(q),
     decreases s.len(),
 {
+    hide(out_packet_len);
     let u = s.update(i, q);
     if i == s.len() - 1 {
         assert(u.drop_last() =~= s.drop_last());

@@ -413,6 +413,7 @@ pub(crate) proof fn lemma_varint_at(b: Seq<u8>, p: int, v: u64, tail: Seq<u8>)
     assert(b.skip(p + n) =~= tail);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_ranges_parse(b: Seq<u8>, p: int, r: Seq<(u64, u64)>, tail: Seq<u8>)
     requires
         0 <= p <= b.len(),
