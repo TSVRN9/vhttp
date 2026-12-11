@@ -124,6 +124,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& new.v_conn_spec().v_live(PacketKind::OneRtt) == old.v_conn_spec().v_live(PacketKind::OneRtt)
     // The recovery's weight does not rise (every connection call `pump` makes keeps it).
     &&& conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
+    // N9 (SCT-R10): no connection call it makes touches the CIDs.
+    &&& new.v_conn_spec().cids == old.v_conn_spec().cids
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -164,6 +166,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     // The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.
     &&& r is Ok ==> !h3s_resp_over(resp)
+    // N9 (SCT-R10): no connection call it makes touches the CIDs.
+    &&& new.v_conn_spec().cids == old.v_conn_spec().cids
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

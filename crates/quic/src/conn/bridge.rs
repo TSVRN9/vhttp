@@ -30,7 +30,7 @@ impl Connection {
             live: SpecLive { live_i: self.live_i, live_h: self.live_h, complete: self.complete },
             crypto: SpecCrypto { crx_i: self.crx_i, crx_h: self.crx_h, crx_1: self.crx_1, ctx_i: self.ctx_i, ctx_h: self.ctx_h },
             streams: SpecStreams { streams: self.streams, dead: self.dead, events: self.events@ },
-            cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@ },
+            cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@ },
             out_log: self.out_log@,
             polled: self.polled@,
             rs: match self.rs { Some(r) => Some(r.view()), None => None },
@@ -1300,6 +1300,7 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
         Connection::discard_closed_ensures(old, new, r),
         frame_discard_closed(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_issued_by(old.view_spec(), new.view_spec(), Seq::empty()),
     ensures
         conn_step_discard_closed(old.view_spec(), new.view_spec()),
 {
@@ -1356,6 +1357,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= plains_load(crate::protect::plains_view(packets@)),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
+        conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
 {
@@ -1380,6 +1382,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {
@@ -1448,6 +1451,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {

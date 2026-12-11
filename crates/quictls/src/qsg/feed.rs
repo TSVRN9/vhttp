@@ -1,6 +1,10 @@
 //! `feed` (legacy `QuicServer::feed_b`): a level's next in-order CRYPTO bytes to TLS. `feed_read` reads them through
 //! `H3ServerApi::crypto_read` and counts them; `feed_tls` hands them to `TlsApi::on_crypto` and applies its events.
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::cost::*;
 use super::inv::*;
@@ -281,6 +285,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
     requires
         feed_read_post(v0, w, l, max, data),
         data.len() == 0,
+        cids_kept(v0.h3s.conn, w.h3s.conn),
     ensures
         qs_ensures_feed(v0, w, l, now, r, was, max, true, w, data),
 {
@@ -293,6 +298,8 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
     requires
         feed_read_post(v0, w, l, max, data),
         feed_tls_post(w, v, l, data, r.tls, was, ok),
+        cids_kept(v0.h3s.conn, w.h3s.conn),
+        conn_cids_by(w.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
     ensures
         qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
         // `feed`'s frame (here so `feed` needs neither post's body: rlimit headroom, NEEDS-2).
@@ -314,6 +321,7 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
     reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
+    lemma_cids_by_trans(v0.h3s.conn, w.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
@@ -465,6 +473,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_core_ok(old(self).view()),
             old(b).n() >= k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -519,6 +529,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             was ==> l is OneRtt,
             old(b).n() >= k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -558,6 +570,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             v0.h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(EV_CAP as nat, send_max(l)),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -599,6 +613,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_feed_tls(l, data@.len() as nat),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,

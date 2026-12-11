@@ -1368,6 +1368,8 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
@@ -1382,8 +1384,9 @@ impl Connection {
         let mut i: usize = 0;
         while i < 4
             invariant
-                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, ..*old(self) }),
+                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
+                issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
                 self.wf(),
                 self.out_log() == old(self).out_log(),
                 self.frames_kept(*old(self)),
@@ -1394,11 +1397,23 @@ impl Connection {
         {
             proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
+            let ghost l0 = self.cid_updates@;
+            let ghost g0 = self.issued_g@;
             if self.local_cids.issue(s, limit) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
+                let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
+                self.issued_g = Ghost(self.issued_g@.push(x));
                 proof {
                     assert(cids_only(self.cid_updates@));
                     assert(self.cid_updates@.last()->Add_0@.len() == 8);
+                    assert(s@.subrange(0, 8) =~= x);
+                    assert(rand_cids(rand@).contains(x)) by {
+                        assert(rand_cids(rand@)[i as int] == x);
+                    }
+                    lemma_adds_push(l0, self.cid_updates@.last());
+                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                    assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
+                        =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                 }
             }
             i += 1;
@@ -1421,12 +1436,14 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            // N9: no CID issued.
+            conn_issued_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty()); }
         r_rk
     }
 
@@ -1538,6 +1555,8 @@ impl Connection {
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            // N9: the CIDs issued are `rand`'s.
+            conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -1547,7 +1566,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -2310,6 +2329,7 @@ impl Connection {
                 recv_i: final(self).recv_i,
                 recv_h: final(self).recv_h,
                 cid_updates: final(self).cid_updates,
+                issued_g: final(self).issued_g,
                 recovery: final(self).recovery,
                 rs: final(self).rs,
                 complete: final(self).complete,
@@ -2345,6 +2365,8 @@ impl Connection {
             }),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -2400,6 +2422,7 @@ impl Connection {
                 recv_i: final(self).recv_i,
                 recv_h: final(self).recv_h,
                 cid_updates: final(self).cid_updates,
+                issued_g: final(self).issued_g,
                 recovery: final(self).recovery,
                 rs: final(self).rs,
                 complete: final(self).complete,
@@ -2435,6 +2458,8 @@ impl Connection {
             }),
             final(self).budgeted() == o.budgeted(),
             Connection::rs_kept(o, *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
@@ -2482,6 +2507,7 @@ impl Connection {
                 recv_i: final(self).recv_i,
                 recv_h: final(self).recv_h,
                 cid_updates: final(self).cid_updates,
+                issued_g: final(self).issued_g,
                 recovery: final(self).recovery,
                 rs: final(self).rs,
                 complete: final(self).complete,
@@ -2506,6 +2532,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;

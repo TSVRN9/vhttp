@@ -3,6 +3,10 @@
 //! completed, then `settle`. Here: D13's measure argument over the steps' views (`lemma_pump_measure`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::cost::*;
@@ -452,6 +456,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crypto_post(v1, v2),
         refeed_post2(v2, v3, refed),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        conn_cids_by(v0.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
         h3_load_ok(v0.h3s.h3),
         h3_load_ok(v1.h3s.h3),
@@ -472,6 +477,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_progress(v0, va, v1, v2, v4, drained);
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
+    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
+    lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
@@ -518,6 +525,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_step(),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -574,6 +583,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_crypto(),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -678,6 +689,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_refeed(),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash matches Some((v, _)) ==> v.wf(),
@@ -722,6 +735,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                         refeed_post(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, w);
                     lemma_refeed_meas(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
                     super::paths::lemma_refeed_paths(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
+                    super::receive::lemma_refeed_post_cids(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
                     reveal(refeed_post);
                     super::paths::lemma_qs_paths_refeed(v0, vf, p);
                     self.s.lemma_wf();
@@ -762,6 +776,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         let ghost v3 = self.view();
         proof {
             lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+        }
+        proof {
+            let ks = qs_rand_cids(qs_rand(*r));
+            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
+            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
         }
         let ev = self.settle(Tracked(b));
         proof {

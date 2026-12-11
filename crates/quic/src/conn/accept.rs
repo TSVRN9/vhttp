@@ -58,6 +58,8 @@ impl Connection {
             r matches Some(c) ==> c.crypto_backlog() == 0,
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
+            r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 8)] && c.add_mark_spec() == 0
+                && c.od_add_spec() == seq![first.dcid@],
             r matches Some(c) ==> c.rs is None,
             r matches Some(c) ==> !c.budgeted(),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
@@ -68,6 +70,7 @@ impl Connection {
         }
         let mut l0 = [0u8; 8];
         l0.copy_from_slice(slice_subrange(rand.as_slice(), 0, 8));
+        assert(l0@ =~= rand@.subrange(0, 8));
         let mut token0 = [0u8; 16];
         token0.copy_from_slice(slice_subrange(rand.as_slice(), 8, 24));
         let ids = match from_first(first.kind, first.dcid.as_slice(), first.scid.as_slice(), l0) {
@@ -86,6 +89,15 @@ impl Connection {
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
+        let ghost od0 = cid_updates@[0]->Add_0@;
+        let ghost oa0 = seq![od0];
+        let ghost ig0 = seq![l0@];
+        proof {
+            lemma_adds_push(Seq::<CidUpdate>::empty(), cid_updates@[0]);
+            lemma_adds_push(seq![cid_updates@[0]], cid_updates@[1]);
+            assert(seq![cid_updates@[0]].push(cid_updates@[1]) =~= cid_updates@);
+            assert(Seq::<CidUpdate>::empty().push(cid_updates@[0]) =~= seq![cid_updates@[0]]);
+        }
         let peer_cids = PeerCids::new(first.scid.as_slice());
         let c = Connection {
             now,
@@ -119,6 +131,9 @@ impl Connection {
             peer_cids,
             cid_updates,
             tokens_registered: Vec::new(),
+            issued_g: Ghost(ig0),
+            add_mark: Ghost(0),
+            od_add: Ghost(oa0),
             hs_done: HsDone::No,
             probe_i: false,
             probe_h: false,
@@ -156,6 +171,7 @@ impl Connection {
                 assert(c.cid_updates@.len() == 2);
                 assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
                 assert(c.cid_updates@[1]->Add_0@.len() == 8);
+                assert(adds_of(c.cid_updates@) =~= c.od_add@ + c.issued_g@.subrange(0, 1));
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
             assert(c.wf_amp());
@@ -189,6 +205,8 @@ impl Connection {
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             r matches Some(c) ==> c.budgeted(),
+            // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
+            r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),

@@ -40,6 +40,7 @@ DOMAIN = {
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
+    'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids',
     'out_log': None, 'polled': None,
 }
 # A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
@@ -58,7 +59,7 @@ MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -205,7 +206,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -258,6 +259,11 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
 }
+# N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
+# keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
+CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
+                                                                           'on_handshake_complete')}
+CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 
 
 def conjuncts(body):
@@ -321,6 +327,9 @@ def step_of(name, text, frames):
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in CIDS_STEP:
+        kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
     return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
@@ -674,7 +683,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []):
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
@@ -809,7 +818,7 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(MAY_WRITE):
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(MAY_WRITE):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.

@@ -2,6 +2,10 @@
 //! applied if they give keys above a level with data TLS has not consumed.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::cost::*;
@@ -163,6 +167,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_core_ok(old(self).view()),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,

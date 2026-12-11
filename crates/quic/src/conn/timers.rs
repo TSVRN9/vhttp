@@ -631,6 +631,8 @@ impl Connection {
                 events: self.events,
                 cid_updates: self.cid_updates,
                 tokens_registered: self.tokens_registered,
+                add_mark: self.add_mark,
+                od_add: self.od_add,
                 ..o
             }),
             self.rx_measure() <= o.rx_measure(),
@@ -1569,6 +1571,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_phase(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1620,6 +1623,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -2584,13 +2588,15 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            // N9: the CIDs issued are `rand`'s.
+            conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 
@@ -2668,6 +2674,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
@@ -2707,6 +2715,8 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).paths.ids() == old(self).paths.ids(),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost o = *self;
         if now > self.now {

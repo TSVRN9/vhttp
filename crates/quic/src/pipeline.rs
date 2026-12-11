@@ -555,7 +555,7 @@ fn settled_later(
 }
 
 // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ, T17-template): twins of the pipeline above, on conn's
-// `_b` twins. The old fns stay for `crates/server`, which holds no Budget until the shell cutover.
+// `_b` twins. The old fns lost their last shipped caller (`crates/server`) at the shell cutover.
 
 /// `accept_datagram` on the budget. Its X is the old bound plus `Connection::accept_b`'s 2 (the two CRYPTO send
 /// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's, and its `x_rec_new()` (the
