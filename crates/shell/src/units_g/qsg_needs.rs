@@ -3,7 +3,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::shell_moved;
+use crate::theorem::{initial_od, shell_moved, shell_sent};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::needs::{issues_from, part_ranges, qlog, rand_ranges};
 #[allow(unused_imports)]
 use quic::datagram::PathId;
 #[allow(unused_imports)]
@@ -128,6 +130,40 @@ proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
             r: Result<usize, quic::h3_server_api::SendError>| #[trigger] send_body_step(old, id, data, fin, new, ev, r);
         lemma_paths_shell(old, new, Seq::empty(), id, arbitrary(), data, fin, ev, Ok(()), r);
     }
+}
+
+/// N9 at `QuicServerG`: `QsNeeds::lemma_issues`'s ensures, by quictls's proof (`quictls::cids::lemma_issues`).
+pub proof fn lemma_qsg_issues(
+    old: SpecQuicServer,
+    new: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    rand: Seq<u8>,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+    tp: quic::tp::TransportParams,
+    p: Option<PathId>,
+    o: Seq<u8>,
+)
+    ensures
+        receive_step(old, d, path, now, r, new, ev) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
+        timeout_step(old, now, rand, new, ev) ==> issues_from(qlog(old), qlog(new), part_ranges(rand)),
+        pump_step(old, now, r, new, ev, prog) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
+        quictls::api::qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        transmit_step(old, now, new, p, o) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        shell_sent(old, new) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        accepted_ok(d, path, now, r, tp, Some(new), ev) ==> initial_od(d) is Some && issues_from(
+            Seq::empty(),
+            qlog(new),
+            rand_ranges(r).push(initial_od(d)->Some_0),
+        ) && exists|i: int|
+            0 <= i < qlog(new).len() && (#[trigger] qlog(new)[i]) is Add && qlog(new)[i]->Add_0@ == initial_od(
+                d,
+            )->Some_0,
+{
+    quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
 }
 
 } // verus!
