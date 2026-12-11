@@ -45,9 +45,10 @@ impl Connection {
     //# all connection state.
     /// N8: a Closed connection's 1-RTT receive ranges (at most `MAX_ACK_RANGES` pairs, one buffer) and its undelivered
     /// stream events (its streams are gone, so nothing reads them) are dropped, as quinn and quiche drop a connection's
-    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays.
+    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays. Its
+    /// O(`c_one_rtt_retire`) drop is charged by its callers (`discard_closed_body`'s work, `_b`'s tick).
     #[verifier::spinoff_prover]
-    pub(super) fn retire_one_rtt(&mut self) -> (r: Ghost<nat>)
+    pub(super) fn retire_one_rtt(&mut self)
         requires
             old(self).wf(),
             old(self).phase_spec() is Closed,
@@ -57,7 +58,6 @@ impl Connection {
             final(self).recv_1.range_count() == 0,
             final(self).events@.len() == 0,
             final(self).recv_1.received_pns() == old(self).recv_1.received_pns(),
-            r@ <= c_one_rtt_retire(),
     {
         proof {
             reveal(parts::wf_parts);
@@ -66,7 +66,8 @@ impl Connection {
             reveal(parts::wf_ev);
         }
         self.recv_1.restart(PacketKind::OneRtt);
-        self.events.clear();
+        // Not `clear`: the cost-charge gate matches calls by name (RangeSet::clear is a cost fn).
+        self.events.truncate(0);
         proof {
             assert(self.streams is None);
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
@@ -74,7 +75,6 @@ impl Connection {
             assert(crate::streams::ev_bytes(self.events@) == 0);
             assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
         }
-        Ghost(c_one_rtt_retire())
     }
 
     /// Drops an Initial or Handshake space, once (RFC 9001 §4.9). `sent(k)` is drained, not

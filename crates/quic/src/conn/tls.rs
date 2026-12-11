@@ -68,10 +68,10 @@ impl Connection {
         let ghost s1 = *self;
         let Ghost(c2) = self.discard(PacketKind::Handshake);
         let ghost s2 = *self;
-        let Ghost(c3) = self.retire_one_rtt();
+        self.retire_one_rtt();
         let ghost mut work: nat = 0;
         proof {
-            work = work + c1 + c2 + c3;
+            work = work + c1 + c2 + c_one_rtt_retire();
             Connection::lemma_one_rtt_retired(s2, *self);
             Connection::lemma_crypto_kept_trans(s0, s1, s2);
             Connection::lemma_crypto_kept_trans(s0, s2, *self);

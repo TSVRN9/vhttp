@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api/conn.rs b/crates/quic/src/api/conn.rs
-index 58df064..d6f2f77 100644
+index f8db6990..9c864d2d 100644
 --- a/crates/quic/src/api/conn.rs
 +++ b/crates/quic/src/api/conn.rs
-@@ -218,7 +218,7 @@ pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {
+@@ -225,7 +225,7 @@ pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {
  /// write, finished (§4.5), or a new one beyond the peer's limit (§19.11).
  pub open spec fn allowed_stream_write_err(streams_live: bool, writable: bool) -> bool {
      ||| !streams_live  // rfc-quantity: streams_live: whether the connection has streams: none before the handshake completes (RFC 9001 §4.1.1: application data only in 1-RTT) or once closed (RFC 9000 §10.2), ConnApi::stream_write passes `streams is Some`
