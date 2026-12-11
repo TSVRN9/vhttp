@@ -972,6 +972,8 @@ pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
     &&& w.zs.streams.streams matches Some(s) && s.rx_live(0) && !s.is_released(0)
     &&& w.zr.streams.streams matches Some(s) && s.is_released(0)
     &&& conn_has_backlog(w.ze) && v_rec_backlog(w.ze)
+    // `is_droppable` (N3) returns false on an Open view: `conn_droppable` needs Closed.
+    &&& !conn_droppable(w.ze)
 }
 
 /// Every view of the trace meets `conn_inv` (each op's ensures has `wf`).
