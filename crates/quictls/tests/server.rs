@@ -311,7 +311,7 @@ fn initial_retransmit_after_switch_ok() {
     let mut s = flight();
     receive(&mut s, &ini(&qc::S1, 1, || vec![cr(0, &ch)]), 2);
     assert_eq!(s.conn().phase(), Phase::Open);
-    let ack = || vec![Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None })];
+    let ack = || vec![Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None })];
     receive(&mut s, &ini(&qc::S1, 2, ack), 3);
     assert_eq!(s.conn().phase(), Phase::Open);
 }

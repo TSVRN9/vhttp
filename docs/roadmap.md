@@ -162,7 +162,7 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
   `mem-labels`, `req-9t3`, `sc-ct-taint-sources`, `sc-ct-taint-addr`, `sc-ct-taint-tag`, `sc-ct-taint-len-pun`,
   `sc-ct-taint-sem`, `cth-cframe`, `cth-std-rows`. Scope also: the secret-reach taint model's open layers and the ctmir heap's
   CFrame and std rows (CT-H; SCT-R6).
-- 9t4, cost bounds for network-driven fns (8b's unmet DoS aim). Carryovers: `tr-51`.
+- 9t4, cost bounds for network-driven fns (8b's unmet DoS aim): ctmir's relative bound on the registered network entry roots, and retiring tools/cost_charge.py (ruling SCT-R9). Carryovers: `tr-51`, `sc-budget-roots`.
 - 9t5, `respond`'s stop-at-first-Busy ordering proved or moved into verified code. Carryovers: `mem-busy`.
 - 9t6, never-Stuck for bounded roots via their cost proofs. Carryovers: `tr-49-stuck`, `mem-signed-cast`.
 - 9t7, ct-front's 37-line `main` and the decisions in `scripts/ct-check.sh` (dump, run, coverage join) moved into verified

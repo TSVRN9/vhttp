@@ -1,6 +1,7 @@
 //! Received packet numbers, one `RecvPns` per packet number space (RFC 9000 §12.3, §13.2):
 //! duplicate suppression, the ranges an ACK frame reports, and when an ACK is due.
 use vstd::prelude::*;
+use byteq::capvec::CapVec;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -720,7 +721,8 @@ impl RecvPns {
             }
             return None;
         }
-        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        // An exact buffer (no growth): at most one pair per range past the first.
+        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
         let mut len = base;
         let mut i: usize = 1;
         let mut full = false;
@@ -733,6 +735,9 @@ impl RecvPns {
                 ranges_ok(r),
                 delay <= VARINT_MAX,
                 ranges@ == ack_pairs(r).take(i - 1),
+                ranges.wf(),
+                ranges.cap() == n,
+                ranges@.len() == i - 1,
                 len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
                 base <= len <= max_len,
                 full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
@@ -793,6 +798,7 @@ impl RecvPns {
         //# Network routing and path elements can
         //# change mid-connection; an endpoint MUST disable ECN if validation
         //# later fails.
+        let ranges = AckRanges::new(ranges);
         Some(AckFrame { largest: hi0, delay, first_range: first, ranges, ecn: None })
     }
 

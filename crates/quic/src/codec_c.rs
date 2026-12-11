@@ -76,7 +76,7 @@ pub(crate) fn put_u8(x: u8, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Bud
     assert(out@ =~= old(out)@ + seq![x]);
 }
 
-fn put_varints2_c(x: u64, y: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+pub(crate) fn put_varints2_c(x: u64, y: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         x <= VARINT_MAX,
         y <= VARINT_MAX,
@@ -304,7 +304,7 @@ fn serialize_body_b_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mu
 }
 
 /// The (Gap, ACK Range Length) pairs into `out`'s free slots.
-fn put_ranges_c(r: &Vec<(u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+fn put_ranges_c(r: &AckRanges, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0 <= VARINT_MAX && r@[i].1 <= VARINT_MAX,
         room(*old(out), spec_pairs_bytes(r@).len()),
@@ -333,7 +333,7 @@ fn put_ranges_c(r: &Vec<(u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): Tracked
             n0 - bud.n() <= 8 * spec_pairs_bytes(r@.take(i as int)).len(),
         decreases r@.len() - i,
     {
-        let (gap, len) = r[i];
+        let (gap, len) = r.index(i);
         proof {
             assert(r@.take(i + 1) =~= r@.take(i as int).push(r@[i as int]));
             lemma_pairs_bytes_snoc(r@.take(i as int), r@[i as int]);
@@ -391,8 +391,8 @@ proof fn lemma_pairs_cons(x: (u64, u64), s: Seq<(u64, u64)>)
 
 /// An ACK frame's type and the four varints before its ranges.
 pub open spec fn ack_head(ty: u64, a: SpecAck) -> Seq<u8> {
-    spec_varint(ty) + (spec_varint(a.largest) + (spec_varint(a.delay) + (spec_varint(a.ranges.len() as u64)
-        + spec_varint(a.first_range))))
+    spec_varint(ty) + ((spec_varint(a.largest) + spec_varint(a.delay)) + (spec_varint(a.ranges.len() as u64)
+        + spec_varint(a.first_range)))
 }
 
 #[verifier::spinoff_prover]
@@ -406,12 +406,19 @@ fn put_ack_head_c(ty: u64, a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tra
         wrote(*old(out), *final(out), ack_head(ty, a@)),
         old(bud).n() - final(bud).n() <= 8 * ack_head(ty, a@).len(),
 {
+    hide(ack_encodable);
+    hide(spec_varint);
+    proof {
+        reveal(ack_encodable);
+        assert(a.largest <= VARINT_MAX && a.delay <= VARINT_MAX && a.first_range <= VARINT_MAX && a.ranges@.len()
+            <= VARINT_MAX);
+    }
+    let ghost x0 = old(out)@;
+    let n = a.ranges.len() as u64;
     put_v(ty, out, Tracked(bud));
-    put_v(a.largest, out, Tracked(bud));
-    put_v(a.delay, out, Tracked(bud));
-    put_v(a.ranges.len() as u64, out, Tracked(bud));
-    put_v(a.first_range, out, Tracked(bud));
-    assert(out@ =~= old(out)@ + ack_head(ty, a@));
+    put_varints2_c(a.largest, a.delay, out, Tracked(bud));
+    put_varints2_c(n, a.first_range, out, Tracked(bud));
+    assert(out@ =~= x0 + ack_head(ty, a@));
 }
 
 fn put_ecn_c(ecn: Option<(u64, u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)

@@ -1,6 +1,7 @@
 //! QUIC packet payloads (RFC 9000 §12.4, §12.5): a payload is a sequence of whole frames,
 //! and each packet type admits only some frame types.
 use vstd::prelude::*;
+use byteq::capvec::CapVec;
 use vstd::slice::slice_subrange;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -495,7 +496,8 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
     if b.len() == 0 {
         return Err(PROTOCOL_VIOLATION);
     }
-    let mut out: Vec<Frame> = Vec::new();
+    // An exact buffer (no growth): every frame takes at least one byte.
+    let mut out: CapVec<Frame> = CapVec::new(b.len());
     let mut p: usize = 0;
     proof {
         if let Ok(fs) = rfc_frames(b@, 0, k) {
@@ -505,6 +507,8 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
     while p < b.len()
         invariant
             p <= b.len(),
+            out.wf(),
+            out.cap() == b.len(),
             out@.len() <= p,
             rfc_frames(b@, 0, k) == prepend(frames_view(out@), rfc_frames(b@, p as int, k)),
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
@@ -539,9 +543,13 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         };
         let ghost fv = f@;
         let ghost acc = frames_view(out@);
+        let ghost o0 = out@;
         match f {
             Frame::Padding => {},
-            _ => out.push(f),
+            _ => {
+                out.push(f);
+                assert(out@ =~= o0.push(f));
+            },
         }
         p = p + n + m;
         proof {
@@ -555,7 +563,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             }
         }
     }
-    Ok(out)
+    Ok(out.into_vec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
