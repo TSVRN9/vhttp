@@ -28,7 +28,7 @@ cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
-order="wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os"
+order="wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell server os"
 have=$(for d in crates/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tr '\n' ' ')
 want=$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$have" ] || fail "no crates under crates/"
@@ -48,7 +48,7 @@ for c in "$@"; do
     fi
     # shellcheck disable=SC2086
     (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
-    case $n in quic|quictls|byteq|shell) lim="--max $cap" ;; *) lim= ;; esac
+    case $n in quic|quictls|byteq|shell|loader) lim="--max $cap" ;; *) lim= ;; esac
     # shellcheck disable=SC2086
     line=$(python3 -I "$tools/rl.py" --gate "$n" --pin "$root/tools/verus-pin.txt" $lim "$out/$n.json") || exit 1
     echo "$line"

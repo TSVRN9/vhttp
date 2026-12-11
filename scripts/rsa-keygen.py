@@ -1,11 +1,11 @@
-"""Untrusted, offline helper: writes an RSA key the verified loader (crates/shell/src/load) accepts.
+"""Untrusted, offline helper: writes an RSA key the verified loader (crates/loader/src/load) accepts.
 Run: python3 -I scripts/rsa-keygen.py BITS > key.pem   (BITS 2048..4096; stdlib only)
 
 The loader proves rsa_key_wf itself, primality included, so it needs a key whose primes carry Pratt certificates:
 p - 1 and q - 1 fully factored into certified primes (Maurer-style construction: p = 2 k q1 q2 + 1 with q1, q2
 recursively certified and k factored by trial division). `openssl genrsa` primes have p - 1 unfactorable, so such keys
 cannot be certified. The output holds two PEM blocks: `PRIVATE KEY` (PKCS#8, RFC 5208, holding RFC 8017 A.1.2's
-RSAPrivateKey) and `RSA KEY CERTIFICATE` (the DER in crates/shell/src/load/pratt.rs: kp, kq and the Pratt nodes).
+RSAPrivateKey) and `RSA KEY CERTIFICATE` (the DER in crates/loader/src/load/pratt.rs: kp, kq and the Pratt nodes).
 Nothing here is trusted: the loader re-checks every node and every relation. `openssl req -x509 -key key.pem` reads the
 PRIVATE KEY block and skips the other one."""
 import base64, secrets, sys

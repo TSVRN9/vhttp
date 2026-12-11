@@ -5,7 +5,7 @@
 //! cost in the budget (T8's Verus half, with the shares of `x_turn` in `theorem`).
 //!
 //! The trait is sealed: only `shell` implements it, so the unverified adapter cannot instantiate `Server` with units
-//! of its own. `boot`'s loader clause is `load::config_of` (fills SH-6, SH-7 and SH-8): `None` from it gives no
+//! of its own. `boot`'s loader clause is `loader::load::config_of` (fills SH-6, SH-7 and SH-8): `None` from it gives no
 //! server, and a server runs with exactly its chains. Not stated here, by the plan's split:
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
@@ -15,7 +15,7 @@ use vstd::prelude::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::load::config_of;
+use loader::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -148,7 +148,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.tables_mem() <= mem_tables(),
     ;
 
-    /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `load::config_of`'s,
+    /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
     fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
