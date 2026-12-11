@@ -12,7 +12,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -301,14 +301,14 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.spaces.recv_1 == old.spaces.recv_1
     &&& new.spaces.sent_1 == old.spaces.sent_1
     &&& new.spaces.probe_i == old.spaces.probe_i
     &&& new.spaces.probe_h == old.spaces.probe_h
     &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.crypto.crx_1 == old.crypto.crx_1
-    &&& new.streams == old.streams
+    &&& new.streams.streams == old.streams.streams
+    &&& new.streams.dead == old.streams.dead
     &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
@@ -332,6 +332,10 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     )
     &&& old.v_phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.v_crypto_held(k) == 0)
         ==> new.v_closed_retired()
+    // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+    // received history kept (`retire_one_rtt`).
+    &&& old.v_phase_spec() is Closed ==> new.v_streams_view() is None && new.v_events_spec().len() == 0
+        && new.v_recv(PacketKind::OneRtt).range_count() == 0
     // The frame (design §9.10): every field the op never writes.
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).

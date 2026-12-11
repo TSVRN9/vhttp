@@ -583,13 +583,16 @@ impl Connection {
 
     /// What could hold a stream, store or tree outside a teardown slot is empty: no streams, no CRYPTO byte held at any
     /// level, both Initial and Handshake spaces discarded and so their send contexts' sets moved to their slots
-    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13).
+    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13). N8 (RFC
+    /// 9000 §10.2): the 1-RTT receive ranges and the undelivered stream events are gone too (`retire_one_rtt`).
     pub closed spec fn closed_retired(&self) -> bool {
         &&& self.streams is None
         &&& forall|k: PacketKind| #[trigger] self.crypto_held(k) == 0
         &&& !self.live_i && !self.live_h
         &&& self.ctx_i.ranges_held() == 0
         &&& self.ctx_h.ranges_held() == 0
+        &&& self.recv_1.range_count() == 0
+        &&& self.events@.len() == 0
     }
 
     /// A teardown slot holds something: a CRYPTO level's, a CRYPTO send context's, or a closed connection's streams.
@@ -808,6 +811,27 @@ impl Connection {
             c.crypto_kept(b),
         ensures
             c.crypto_kept(a),
+    {
+    }
+
+    /// N8: `retire_one_rtt`'s frame (only the 1-RTT receive ranges and the events move) keeps everything
+    /// `discard_closed`'s ensures read of the CRYPTO levels, the spaces, the phase, the measures and the log.
+    proof fn lemma_one_rtt_retired(o: Connection, c: Connection)
+        requires
+            c == (Connection { recv_1: c.recv_1, events: c.events, ..o }),
+        ensures
+            c.crypto_kept(o),
+            drained_kept(c, o),
+            c.rx_measure() == o.rx_measure(),
+            c.out_log() == o.out_log(),
+            c.phase_spec() == o.phase_spec(),
+            c.close_spec() == o.close_spec(),
+            c.td_pending() == o.td_pending(),
+            c.budgeted() == o.budgeted(),
+            Connection::rs_kept(o, c),
+            forall|k: PacketKind| #[trigger] c.live(k) == o.live(k),
+            forall|k: PacketKind| #[trigger] c.crypto_held(k) == o.crypto_held(k),
+            forall|k: PacketKind| #[trigger] c.crypto_end_spec(k) == o.crypto_end_spec(k),
     {
     }
 
@@ -1171,13 +1195,17 @@ impl Connection {
         self.tokens_registered@
     }
 
-    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()`, and within the cap.
+    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()` (none once Closed: N8, RFC 9000 §10.2, a Closed
+    /// connection's reset tokens leave the shell with its state), and within the cap.
     pub closed spec fn tokens_in_sync(&self) -> bool {
         &&& self.tokens_registered@.len() <= PEER_CID_CAP
         &&& forall|t: [u8; 16]|
             #![trigger self.tokens_registered@.contains(t)]
             #![trigger reset_match(self.peer_cids.entries(), t@)]
-            self.tokens_registered@.contains(t) <==> reset_match(self.peer_cids.entries(), t@)
+            self.tokens_registered@.contains(t) <==> !(self.lc.phase_spec() is Closed) && reset_match(
+                self.peer_cids.entries(),
+                t@,
+            )
     }
 
     /// `parts::wf_parts` of this state's fields.
@@ -2354,7 +2382,11 @@ impl Connection {
         )
         &&& old.phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.crypto_held(k) == 0)
             ==> new.closed_retired()
-        &&& r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+        // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+        // received history kept (`retire_one_rtt`).
+        &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
+            && new.recv(PacketKind::OneRtt).range_count() == 0
+        &&& r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()) + c_one_rtt_retire()
     }
 
     /// `backlog_step`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2687,6 +2719,10 @@ impl Connection {
         )
         &&& old.phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.crypto_held(k) == 0)
             ==> new.closed_retired()
+        // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+        // received history kept (`retire_one_rtt`).
+        &&& old.phase_spec() is Closed ==> new.streams_view() is None && new.events_spec().len() == 0
+            && new.recv(PacketKind::OneRtt).range_count() == 0
     }
 
 

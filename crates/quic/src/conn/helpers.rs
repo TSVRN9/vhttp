@@ -662,8 +662,20 @@ pub open spec fn c_tx_stream() -> nat {
 
 /// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights at most 126),
 /// the send context's (`c_sfree()`) and the recovery's (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
-pub open spec fn c_disc() -> nat {
+pub open spec fn c_disc_one() -> nat {
     crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
+}
+
+/// N8 (`retire_one_rtt`): a Closed connection's 1-RTT receive ranges and undelivered stream events dropped: a free
+/// per `Data` event's payload (at most `EV_CAP`) and one for the ranges' buffer.
+pub open spec fn c_one_rtt_retire() -> nat {
+    crate::streams::EV_CAP as nat + 1
+}
+
+/// A discard's budget as its callers state it: one level's (`c_disc_one`) and the Closed retire's 1-RTT part
+/// (`c_one_rtt_retire`), which `discard_closed_b` pays from its two levels' budgets (N8; ruling N8-R3).
+pub open spec fn c_disc() -> nat {
+    c_disc_one() + c_one_rtt_retire()
 }
 
 /// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.

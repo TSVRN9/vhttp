@@ -295,6 +295,21 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         feed_tls_post(w, v, l, data, r.tls, was, ok),
     ensures
         qs_ensures_feed(v0, v, l, now, r, was, max, ok, w, data),
+        // `feed`'s frame (here so `feed` needs neither post's body: rlimit headroom, NEEDS-2).
+        qsg_core_ok(v),
+        v.tls.cfg == v0.tls.cfg,
+        v == (SpecQuicServer {
+            h3s: v.h3s,
+            tls: v.tls,
+            keys: v.keys,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v0
+        }),
 {
     reveal(feed_read_post);
     reveal(feed_tls_post);
@@ -672,7 +687,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
         proof {
             lemma_feed_full(v0, w, self.view(), l, now, qs_rand(*r), was, max as nat, data@, ok);
-            reveal(feed_tls_post);
         }
         (ok, Ghost((w, data@)))
     }

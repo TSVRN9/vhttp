@@ -119,6 +119,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
     // QS-G (G10): the receive work left is within its cap (`Connection::lemma_rx_measure`).
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
+    // N8: the 1-RTT sent list is the budgeted chain's mirror and keeps no record (QC6-CUT5: the records are the
+    // recovery's, `rs`), so a drop never frees one.
+    &&& v.v_sent(PacketKind::OneRtt).inflight_spec().len() == 0
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown

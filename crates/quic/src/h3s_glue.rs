@@ -408,7 +408,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.retire(Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_discard_closed(c0, self.conn.view()); }
-            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            let c1 = self.conn.view();
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c1);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_streams_view(c1);
+            if c0.v_phase_spec() is Closed {
+                // N8: the held events dropped at Closed (`retire_one_rtt`), the streams long gone.
+                crate::h3s_pend::lemma_g_clear(c0, c1, self.h3.view(), self.es@, self.pend.view());
+            } else {
+                lemma_g_same(c0, c1, self.h3.view(), self.es@, self.pend.view());
+            }
         }
     }
 

@@ -81,6 +81,12 @@ use h3::conn::{fields_size, resp_fields};
 
 verus! {
 
+/// N6: one pump hands the application at most `7 * EV_CAP` events: it allocates exactly that many slots
+/// (`h3s_drive::pump_core`, `CapVec::new(7 * m)` with `m <= EV_CAP` held stream events, each yielding at most 7).
+pub open spec fn h3s_pump_ev_cap() -> nat {
+    7 * crate::streams::EV_CAP as nat
+}
+
 // `CapVec<AppEvent>`'s `SlotType` is `h3s_event`'s; `CapVec<CidUpdate>`'s is `api::conn`'s.
 
 /// 9b4 D12 / 9b3 N3: the response queue's capacity, a `wf` clause. One entry per stream (ruling H34-R3, keyed by id on
@@ -443,6 +449,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= h3s_pump_ev_cap(),
             h3s_step_on_datagram(
                 old(self).view(),
                 final(self).view(),
@@ -484,6 +491,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -516,6 +524,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= h3s_pump_ev_cap(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
