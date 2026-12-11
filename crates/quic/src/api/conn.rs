@@ -15,6 +15,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room};
 use crate::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::handshake::local_tp_ok;
@@ -97,6 +99,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
+    &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
+    // UNITS-C N5: the CID updates held between polls are within their reservation.
+    &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
@@ -108,7 +114,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     )
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
         + crate::crypto_stream::MAX_CRYPTO_BUFFER
-    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
     &&& forall|k: PacketKind|
         v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
@@ -298,6 +304,8 @@ pub trait ConnApi: Sized {
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
+            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
             final(self).wf(),
             conn_step_on_datagram(
@@ -580,6 +588,16 @@ pub trait ConnApi: Sized {
     ;
 
     // The getters (S8 [S8-4]): today's, each ensuring its value over the view.
+    /// UNITS-C N3: whether `drop_empty`'s requires (`conn_droppable`) holds, in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == conn_droppable(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -958,6 +976,8 @@ pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
     &&& w.zs.streams.streams matches Some(s) && s.rx_live(0) && !s.is_released(0)
     &&& w.zr.streams.streams matches Some(s) && s.is_released(0)
     &&& conn_has_backlog(w.ze) && v_rec_backlog(w.ze)
+    // `is_droppable` (N3) returns false on an Open view: `conn_droppable` needs Closed.
+    &&& !conn_droppable(w.ze)
 }
 
 /// Every view of the trace meets `conn_inv` (each op's ensures has `wf`).

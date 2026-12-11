@@ -485,11 +485,15 @@ impl Connection {
             old(self).live(k),
             offset + data@.len() <= VARINT_MAX,
             old(bud).n() >= c_crypto(data@.len()),
+            // FLOOR-R3: the room `on_datagram_b` requires.
+            old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_g(*old(self), data@.len()),
             r matches Err(c) ==> c <= VARINT_MAX,
+            // RFC 9000 §7.5's floor (FLOOR-R2): a refusal holds more than 4096 positions past the contiguous end.
+            r is Err ==> crate::crypto_stream::crypto_floor_exceeded(old(self).crx_spec(k), offset, data@),
             r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(
                 old(self).crx_spec(k),
                 offset,
@@ -515,6 +519,10 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
+        proof {
+            Connection::lemma_read_pre(*self, k, 0);
+            crate::crypto_stream::lemma_crypto_floor_held(self.crx_spec(k), offset, data@);
+        }
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
         if let Err(c) = r {

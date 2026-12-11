@@ -13,6 +13,8 @@ use crate::api::cost::*;
 use crate::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::lemma_v_room_fresh;
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;
@@ -554,6 +556,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.teardown_pending(Tracked(b))
     }
 
+    pub fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::api::conn::conn_droppable(self.view().conn),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.is_droppable(Tracked(b))
+    }
+
     pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -740,6 +756,7 @@ pub fn accept_conn<C: ConnApi>(
     }
     proof {
         lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
+        lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         assert(plains_load(plains_view(rx.packets@)) <= d@.len());
     }
     let conn0 = match C::accept(p, d.len(), path, now, rand, tp, Tracked(b)) {
@@ -758,6 +775,8 @@ pub fn accept_conn<C: ConnApi>(
                 plains_load(plains_view(packets@)) <= d@.len(),
                 x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@)) + 0x4_0000,
                 x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
+        // FLOOR-R3: a fresh connection holds nothing.
+        lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
     }
     conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
     proof {

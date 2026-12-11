@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ec00c374..b65476d8 100644
+index 900bc02c..49bd25b1 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -29,7 +29,7 @@ pub const MAX_CRYPTO_BUFFER: u64 = 16384;
+@@ -34,7 +34,7 @@ pub const MAX_CRYPTO_HELD: u64 = 81919;
  
  /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each. The least value §7.5
  /// allows (CMEM-R4): 4096 out-of-order bytes may lie in 4096 runs of one byte (`lemma_crypto_floor`).

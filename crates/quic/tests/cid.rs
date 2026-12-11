@@ -352,8 +352,8 @@ fn retire_backlog() {
     assert_eq!(p.on_new_cid(3, 0, &[3; 8], T(3), 2), Ok(()));
     assert_eq!(p.pending_retire(), None);
     p.retire_acked(0);
-    // Each list's length is at most 2 * PEER_CID_CAP, so each allocation is at most 16.
-    assert!(p.retire_capacity() <= 32);
+    // Each list's length is at most 2 * PEER_CID_CAP, so each allocation is at most 16 (the pending ring has 17 slots).
+    assert!(p.retire_capacity() <= 33);
 }
 
 #[test]

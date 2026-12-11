@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 use vstd::slice::slice_to_vec;
 
+use crate::smallq::SmallQ;
 use crate::amp::*;
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -52,7 +53,7 @@ pub struct Path {
     /// and CONNECTION_CLOSE may be sent on it.
     mtu_failed: bool,
     /// PATH_RESPONSE data owed, oldest first.
-    responses: Vec<[u8; 8]>,
+    responses: SmallQ<[u8; 8]>,
     /// The peer CID we send with on this path; None: nothing may be sent there (§9.5).
     dcid: Option<Vec<u8>>,
     /// Our CID the peer last used on this path.
@@ -228,7 +229,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
 }
 
 spec fn path_wf(p: Path) -> bool {
-    p.amp.wf() && path_ok(p@)
+    p.amp.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
 }
 
 spec fn tcount(s: Seq<Path>) -> nat
@@ -280,11 +281,11 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
 }
 
 /// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
-pub const PATH_BYTES: usize = 136;
+pub const PATH_BYTES: usize = 152;
 
-/// T7: a path's bytes past its slot: its queued PATH_RESPONSE data and its two CIDs.
+/// T7: a path's bytes past its slot: its PATH_RESPONSE ring (MAX_RESPONSES slots of 16 bytes, allocated at once) and its two CIDs.
 pub open spec fn path_heap(p: SpecPath) -> nat {
-    8 * p.responses.len() + match p.dcid {
+    16 * (MAX_RESPONSES as nat) + match p.dcid {
         Some(c) => c.len(),
         None => 0,
     } + match p.peer_used {
@@ -295,7 +296,7 @@ pub open spec fn path_heap(p: SpecPath) -> nat {
 
 /// T7: the most bytes the paths hold.
 pub open spec fn paths_mem() -> nat {
-    (MAX_PATHS as nat) * (PATH_BYTES as nat + 8 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat))
+    (MAX_PATHS as nat) * (PATH_BYTES as nat + 16 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat))
 }
 
 impl Paths {
@@ -310,7 +311,7 @@ impl Paths {
         ensures
             self.heap_bytes() <= paths_mem(),
     {
-        let m = 8 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat);
+        let m = 16 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat);
         assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| path_heap(p@))(
             #[trigger] self.paths@[i],
         ) <= m by {
@@ -631,7 +632,7 @@ impl Paths {
             challenge_owed: false,
             mtu_ok: false,
             mtu_failed: false,
-            responses: Vec::new(),
+            responses: SmallQ::new(MAX_RESPONSES),
             dcid: None,
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
@@ -988,8 +989,7 @@ impl Paths {
         }
         let ghost t = self.paths[i as int].responses_taken@;
         let ghost r0 = self.paths[i as int].responses@;
-        // A front shift of at most MAX_RESPONSES - 1 elements (carryover sc-cf-front-shifts).
-        let x = self.paths[i].responses.remove(0);
+        let x = self.paths[i].responses.pop_front();
         self.paths[i].responses_taken = Ghost(t.push(x));
         proof {
             assert(t.push(x) + r0.drop_first() =~= t + r0);
@@ -1683,7 +1683,7 @@ impl Paths {
         let mut r = 0;
         for p in &self.paths {
             if p.id == id {
-                r = p.responses.capacity();
+                r = p.responses.cap();
             }
         }
         (self.paths.capacity(), r)

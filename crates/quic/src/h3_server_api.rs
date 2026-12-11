@@ -24,6 +24,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room};
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
@@ -393,6 +395,8 @@ pub trait H3ServerApi: Sized {
     )
         requires
             old(self).wf(),
+            // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -412,6 +416,8 @@ pub trait H3ServerApi: Sized {
     )
         requires
             old(self).wf(),
+            // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -436,6 +442,7 @@ pub trait H3ServerApi: Sized {
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
                 old(self).mem_len(),
@@ -863,6 +870,16 @@ pub trait H3ServerApi: Sized {
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_stream_backlog(),
+    ;
+
+    /// UNITS-C N3: `drop_empty`'s `conn_droppable`, decided in O(1).
+    fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == conn_droppable(self.view().conn),
     ;
 
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)

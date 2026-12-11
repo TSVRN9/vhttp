@@ -36,6 +36,7 @@ use crate::hp::*;
 use crate::payload::*;
 use crate::pkt_ct::*;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 #[allow(unused_imports)]
 use crypto::gcm_sel::*;
 #[allow(unused_imports)]
@@ -1440,6 +1441,7 @@ fn unprotect_at(
     ensures
         r.1@ <= c_open_ct(pkt@.len()),
         r.0 matches Ok((_, n)) ==> n == pkt.len(),
+        r.0 matches Ok((Some(_), _)) ==> pkt.len() >= 21,
         unprotect_view(r.0) == rfc_unprotect_at(
             pkt@,
             kind,
@@ -1496,7 +1498,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
             let r = rw.0;
             &&& unprotect_view(r) == rfc_unprotect(b@, keys.deep_view(), largest@)
             &&& (r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()))
-            &&& (r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()))
+            &&& (r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21)
             &&& (r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
             &&& (b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b@, LOCAL_CID_LEN as nat) matches Some(
                 SpecHeader::Long { ty, packet_end, .. },
@@ -1612,7 +1614,8 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         return (r, Ghost(0));
     }
     let ghost mut work: nat = 0;
-    let mut packets: Vec<PlainPacket> = Vec::new();
+    // An exact buffer (no growth): a packet kept took at least 21 bytes (`unprotect`).
+    let mut packets: CapVec<PlainPacket> = CapVec::new(d.len() / 21 + 1);
     let mut first_dropped = false;
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
@@ -1620,6 +1623,9 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
     while off < d.len()
         invariant
             off <= d.len() <= MAX_UDP_PAYLOAD,
+            packets.wf(),
+            packets.cap() == d.len() / 21 + 1,
+            21 * packets@.len() <= off,
             kd == keys.deep_view(),
             lv == largest@,
             d@.skip(0) == d@,
@@ -1627,12 +1633,12 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
                 plains_view(packets@) + open_from(d@, off as nat, kd, lv).0,
                 open_from(d@, off as nat, kd, lv).1,
             ),
-            off == 0 ==> !first_dropped && packets.len() == 0,
+            off == 0 ==> !first_dropped && packets@.len() == 0,
             off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
-            forall|i: int| 0 <= i < packets.len() ==> plain_wf(#[trigger] packets@[i]@),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             forall|i: int|
-                0 <= i < packets.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
-                    == packets.len() - 1 && off == d.len(),
+                0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
+                    == packets@.len() - 1 && off == d.len(),
             work <= c_open_byte() * off,
         decreases d.len() - off,
     {
@@ -1645,6 +1651,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         match res {
             Err((c, h)) => {
                 let reset_tail = reset_candidate(d, first_dropped);
+                let packets = packets.into_vec();
                 let r = Rx { packets, error: Some((c, h)), reset_tail };
                 assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
                 proof {
@@ -1665,11 +1672,12 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
                     Some(q) => {
                         packets.push(q);
                         proof {
+                            assert(packets@ =~= prev.push(q));
                             assert(plains_view(packets@) =~= acc.push(q@));
-                            assert forall|i: int| 0 <= i < packets.len() implies plain_wf(
+                            assert forall|i: int| 0 <= i < packets@.len() implies plain_wf(
                                 #[trigger] packets@[i]@,
                             ) by {
-                                if i < packets.len() - 1 {
+                                if i < packets@.len() - 1 {
                                     assert(packets@[i] == prev[i]);
                                 }
                             }
@@ -1695,6 +1703,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         }
     }
     let reset_tail = reset_candidate(d, first_dropped);
+    let packets = packets.into_vec();
     let r = Rx { packets, error: None, reset_tail };
     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
     (r, Ghost(work))

@@ -221,6 +221,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::has_stream_backlog(self, Tracked(b))
     }
 
+    fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::conn_droppable(self, Tracked(b))
+    }
+
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::teardown_pending(self, Tracked(b))
     }

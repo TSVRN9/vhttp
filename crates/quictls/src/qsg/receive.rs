@@ -27,6 +27,8 @@ use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::lemma_v_room_held_ok;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::{h3s_step_receive, h3s_step_refeed};
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
@@ -291,6 +293,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_h3s_cost_values();
+            // FLOOR-R3: room for the datagram's CRYPTO bytes (vacuous unless open).
+            if c0.v_phase_spec() is Open {
+                lemma_v_room_held_ok(c0);
+            }
         }
         self.s.refeed(d, path, now, &r.refeed, &self.keys, Tracked(b));
         let ghost s2b = self.view();
@@ -355,6 +361,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_h3s_cost_values();
+            // FLOOR-R3: `qs_inv` holds each level within `MAX_CRYPTO_BUFFER`, so a datagram has room.
+            lemma_v_room_held_ok(v0.h3s.conn);
         }
         self.s.receive(d, path, now, &r.conn, &self.keys, Tracked(b));
         proof {

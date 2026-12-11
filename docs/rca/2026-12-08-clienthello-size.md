@@ -24,3 +24,12 @@
   buffers, `MEM_TOTAL` is recomputed from the new bound, and a ClientHello above the bound is refused with an acceptance
   clause that cites the RFC text that allows it.
 - **Evidence**: grep of crates/tls/src/codes.rs and crates/quic/src/crypto_stream.rs at the fix commit shows the cites.
+
+## Resolution (CONN-CF, ruling CCF-R5)
+
+The limits stay (64 KiB handshake body, 16 KiB CRYPTO bytes held, so the memory bound and `MEM_TOTAL` are unchanged), and
+their refusal is now stated in the RFC's measure: RFC 9000 §7.5 requires every endpoint to buffer 4096 bytes and says an
+endpoint that does not expand its buffer MUST close with CRYPTO_BUFFER_EXCEEDED, which is exactly the refusal made.
+`tls::handshake::theorem_hs_floor` proves a message whose encoding is within 4096 bytes is never refused, and
+`const _: () = assert!(MAX_HS_BODY + 4 >= 4096)` fails if the constant drops below the floor; `quic::lemma_crypto_floor` and
+`const _: () = assert!(MAX_CRYPTO_BUFFER >= 4096)` are the CRYPTO side. A stricter-than-RFC limit therefore fails the proof.

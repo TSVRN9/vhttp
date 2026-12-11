@@ -17,7 +17,7 @@ fn a2_packet() -> OutPacket {
 }
 
 fn a3_packet() -> OutPacket {
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     out(
         PacketKind::Initial,
         &[],
@@ -100,7 +100,7 @@ fn datagram_all_keyed() {
 // pins). The skip is shown with an ACK-only Initial; A.3's datagram is checked to write nothing.
 #[test]
 fn datagram_skip_unkeyed() {
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let ini = out(PacketKind::Initial, &[], &hex("f067a5502a4262b5"), 1, 2, vec![Frame::Ack(ack)], 0);
     let hs = || hs_packet(vec![Frame::Crypto { offset: 0, data: vec![7; 30] }]);
     let want = protected(&ini, &SERVER);

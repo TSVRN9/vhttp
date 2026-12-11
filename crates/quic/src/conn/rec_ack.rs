@@ -319,7 +319,7 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
                 requires i + 1 <= MAX_ACK_RANGES_IN, u >= 0;
             assert(c_rs_ranges() == (MAX_ACK_RANGES_IN + 1) * u);
         }
-        let (gap, len) = a.ranges[i];
+        let (gap, len) = a.ranges.index(i);
         let hi = s - gap - 2;
         let lo = hi - len;
         let ghost rp = *r;

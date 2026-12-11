@@ -192,6 +192,11 @@ pub open spec fn qs_events(v: SpecQuicServer) -> nat {
     h3s_pending_events(v.h3s)
 }
 
+/// N4's bound: one unit per queued stream event (`EV_CAP`) and their payload bytes (`EV_DATA_CAP`).
+pub open spec fn qs_events_cap() -> nat {
+    quic::streams::EV_CAP as nat + quic::streams::EV_DATA_CAP as nat
+}
+
 pub open spec fn x_qs_accept(d: nat) -> nat {
     x_qs_bytes(d, 0) + mem_qs()
 }
@@ -224,6 +229,9 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),
+            // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
+            qs_events(self.view()) <= qs_events_cap(),
+            self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
     ;
 
     /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).
@@ -403,6 +411,36 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             next_timeout_ok(self.view().v_conn_spec(), r),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
+    fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Closed),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
+    fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 

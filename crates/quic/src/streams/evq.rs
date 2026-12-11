@@ -521,6 +521,17 @@ pub open spec fn ev_bytes(q: Seq<StreamEvent>) -> nat {
 /// queued bytes still hold their credit (H34F-R15).
 pub const EV_DATA_CAP: usize = 0x10_0000;
 
+/// What h3 is fed for held events (`h3s_events_load`): one unit each and their payload bytes (N4).
+pub proof fn lemma_events_load_eq(q: Seq<SpecStreamEvent>)
+    ensures
+        crate::streams::h3s_events_load(q) == q.len() + sev_bytes(q),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_events_load_eq(q.drop_last());
+    }
+}
+
 /// `data_of`'s length is the payloads' bytes.
 pub proof fn lemma_data_of_len(q: Seq<SpecStreamEvent>)
     ensures

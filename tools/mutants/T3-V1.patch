@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ec00c374..ad13a16d 100644
+index 900bc02c..f2e0dc53 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -106,11 +106,7 @@ pub open spec fn held_after(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
+@@ -114,11 +114,7 @@ pub open spec fn held_after(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
  //# CRYPTO frames received in the future, or it MAY close the connection
  //# with a CRYPTO_BUFFER_EXCEEDED error code.
  pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u64) -> bool {
@@ -10,7 +10,7 @@ index ec00c374..ad13a16d 100644
 -    &&& c == CRYPTO_BUFFER_EXCEEDED
 -    &&& len > 0
 -    &&& ooo_held(s, offset, d) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, d) > MAX_CRYPTO_RANGES as nat
--        || held_after(s, offset, d) > MAX_CRYPTO_BUFFER
+-        || held_after(s, offset, d) > MAX_CRYPTO_HELD
 +    true
  }
  

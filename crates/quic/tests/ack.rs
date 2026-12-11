@@ -2,7 +2,7 @@ use quic::ack::*;
 use quic::codes::FRAME_ENCODING_ERROR;
 
 fn ack(largest: u64, delay: u64, first_range: u64, ranges: Vec<(u64, u64)>) -> AckFrame {
-    AckFrame { largest, delay, first_range, ranges, ecn: None }
+    AckFrame { largest, delay, first_range, ranges: ranges.into(), ecn: None }
 }
 
 /// Test-local mirror of `ack_contains`: walk the ranges from the largest down.
@@ -11,7 +11,7 @@ fn contains(a: &AckFrame, pn: u64) -> bool {
     if (smallest..=a.largest).contains(&pn) {
         return true;
     }
-    for &(gap, len) in &a.ranges {
+    for &(gap, len) in &a.ranges.to_vec() {
         let largest = smallest - gap - 2;
         smallest = largest - len;
         if (smallest..=largest).contains(&pn) {
@@ -41,7 +41,7 @@ fn ack_ranges() {
 
 #[test]
 fn ack_ecn() {
-    let want = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: Some((1, 2, 3)) };
+    let want = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: Some((1, 2, 3)) };
     assert_eq!(parse_ack(3, &[0, 0, 0, 0, 1, 2, 3]), Ok((want, 7)));
     // Type 0x02 stops before the ECN counts.
     assert_eq!(parse_ack(2, &[0, 0, 0, 0, 1, 2, 3]).unwrap().1, 4);
@@ -77,7 +77,7 @@ fn ack_roundtrip() {
         largest: 1000,
         delay: 25,
         first_range: 3,
-        ranges: vec![(0, 0), (10, 5)],
+        ranges: vec![(0, 0), (10, 5)].into(),
         ecn: Some((7, 0, 1)),
     };
     let mut bytes = vec![0xee];

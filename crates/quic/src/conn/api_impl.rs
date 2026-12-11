@@ -65,6 +65,7 @@ impl ConnApi for Connection {
         let ghost o = *self;
         let ghost pk = packets;
         let ghost er = error;
+        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
         proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); }
     }
@@ -237,6 +238,20 @@ impl ConnApi for Connection {
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         proof { lemma_bridge_phase_spec(); }
         Connection::phase(self)
+    }
+
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_bridge_phase_spec();
+            lemma_bridge_closed_retired();
+            lemma_bridge_td_pending();
+            lemma_bridge_events_spec();
+            lemma_bridge_updates_spec();
+            lemma_bridge_registered();
+            lemma_bridge_sent();
+            lemma_bridge_recv();
+        }
+        Connection::droppable(self)
     }
 
     fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

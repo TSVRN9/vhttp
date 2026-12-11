@@ -64,6 +64,24 @@ pub proof fn lemma_held_ok_of(c: SpecConn)
     }
 }
 
+/// Each level within `MAX_CRYPTO_BUFFER` or drained, from the three levels one by one.
+pub proof fn lemma_held_levels(c: SpecConn)
+    requires
+        v_crypto_drained(c, PacketKind::OneRtt),
+        c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial),
+        c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake),
+    ensures
+        forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k),
+{
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+}
+
 /// G7 over the feeds from `v0`: a stop is one feed's refusal, the feed from `v0` or the Handshake feed after an
 /// Initial feed from `v0` that went on.
 #[verifier::opaque]
@@ -368,13 +386,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 assert(v_crypto_drained(c, PacketKind::OneRtt));
                 assert(c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial));
                 assert(c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake));
-                assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
-                    match k {
-                        PacketKind::Initial => {},
-                        PacketKind::Handshake => {},
-                        PacketKind::OneRtt => {},
-                    }
-                }
+                lemma_held_levels(c);
             }
             reveal(levels_post);
         }
