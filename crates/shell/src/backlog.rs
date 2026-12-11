@@ -100,6 +100,17 @@ impl IdRing {
     }
 
     /// Nothing queued: `has_backlog`'s answer.
+    /// Each slot is on the ring at most once.
+    pub proof fn lemma_unique(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|i: int, j: int| 0 <= i < j < self.items().len() ==> self.items()[i] != self.items()[j],
+            forall|i: int| 0 <= i < self.items().len() ==> (#[trigger] self.items()[i]) < self.cap(),
+            self.items().len() <= self.cap(),
+    {
+    }
+
     pub fn is_empty(&self) -> (r: bool)
         requires
             self.wf(),

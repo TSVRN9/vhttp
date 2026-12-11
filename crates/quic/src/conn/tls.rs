@@ -1377,8 +1377,8 @@ impl Connection {
             Some(t) => t.active_connection_id_limit,
             None => return,
         };
-        // A fresh 64-bit CID equal to another connection's makes CidTable::apply(Add) return false with no feedback
-        // (probability ~n²/2^64 at n ≤ MAX_CONNS·PER_CONN): carryover sc-cf-rng-prob.
+        // The shell draws these CID ranges fresh against the route table before the call (SCT-R10, shell's
+        // units_g::draw), so the table never refuses one (shell's theorem::route_chain).
         let mut i: usize = 0;
         while i < 4
             invariant

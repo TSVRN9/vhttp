@@ -4,9 +4,12 @@
 use vstd::prelude::*;
 
 use byteq::budget::Budget;
-use h3::message::{RequestHead, Response};
+use h3::head::SecRequest;
+use h3::message::Response;
 use h3::qpack::field_section::FieldLine;
 use vstd::slice::slice_to_vec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::spec_responses::{fields_size, resp_fields};
 
 verus! {
 
@@ -16,13 +19,30 @@ pub closed spec fn c_resp() -> nat {
     0x1_0000
 }
 
+pub proof fn lemma_c_resp_value()
+    ensures
+        c_resp() == 0x1_0000,
+{
+}
+
+/// The largest response a handler returns, its field section's decoded size and its body (rule 7: `send_response`'s
+/// cost is in the response's bytes, so a unit's cost needs them bounded).
+pub const RESP_MAX: u64 = 0x400;
+
+/// A response's bytes, as `QuicServerApi::send_response`'s cost counts them.
+pub open spec fn resp_size(r: Response) -> int {
+    fields_size(resp_fields(r@)) + r.body@.len()
+}
+
 pub trait Handler {
-    /// The response to `req`; no functional ensures (a user handler is the user's program, §9.2).
-    fn respond(&mut self, req: &RequestHead, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
+    /// The response to `req` (the head h3 delivers, `Output::Request`'s); no functional ensures (a user handler is the
+    /// user's program, §9.2), only its cost and its size.
+    fn respond(&mut self, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
         requires
             old(b).n() >= c_resp(),
         ensures
             old(b).n() - final(b).n() <= c_resp(),
+            resp_size(r) <= RESP_MAX,
     ;
 }
 
@@ -37,7 +57,7 @@ pub const CT_VALUE: &'static [u8; 10] = b"text/plain";
 pub struct StaticHandler;
 
 impl Handler for StaticHandler {
-    fn respond(&mut self, req: &RequestHead, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
+    fn respond(&mut self, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
         ensures
             r.status == 200,
             r.headers@.len() == 1,
@@ -47,7 +67,15 @@ impl Handler for StaticHandler {
     {
         let mut headers = Vec::new();
         headers.push(FieldLine { name: slice_to_vec(CT_NAME.as_slice()), value: slice_to_vec(CT_VALUE.as_slice()) });
-        Response { status: 200, headers, body: slice_to_vec(RESPONSE_BODY.as_slice()) }
+        let r = Response { status: 200, headers, body: slice_to_vec(RESPONSE_BODY.as_slice()) };
+        proof {
+            let f = resp_fields(r@);
+            assert(f.len() == 2);
+            assert(f.drop_last().drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+            reveal_with_fuel(fields_size, 3);
+            assert(fields_size(f) == 42 + 54);
+        }
+        r
     }
 }
 
