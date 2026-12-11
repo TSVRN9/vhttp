@@ -68,7 +68,8 @@ pub const MAX_RECV: usize = 65535;
 
 pub const MAX_POLLS: usize = 1024;
 
-/// The handshakes in progress at which a client Initial without a valid token is answered with a Retry (§9.11).
+/// The handshakes in progress at which a new client Initial is refused (`allowed_refuse_err`, RFC 9000 §5.2.2; a Retry
+/// in its place is carryover bind-retry, 10a).
 pub const RETRY_THRESHOLD: usize = 64;
 
 // =====================================================================================================================
@@ -197,8 +198,9 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
 
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: a new slot accepted (`accepted_ok`), or nothing at all (no room, or Retry's stateless answer, which
-///   `sent_ok` records; T6 decides which).
+/// - NewInitial: a new slot accepted (`accepted_ok`), or refused with nothing sent: by the shell under
+///   `allowed_refuse_err`, or by the connection (`accepted_ok(.., None, ..)`, whose refusal outputs no datagram).
+///   Retry and CONNECTION_REFUSED under load are carryover bind-retry (10a).
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: nothing.
@@ -213,7 +215,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
-        // accepted; or refused (no room, or a Retry: at most one datagram back to `from`, its bytes SH-9's)
+        // accepted; or refused with nothing sent (COORD-R1: no datagram that is not the connection's output)
         SpecRoute::NewInitial => (new.hist == recv && exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c)
             && !old.slots.contains_key(c) && #[trigger] accepted_ok(
             d,
@@ -229,11 +231,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
             Some(c),
         )) || (units_frame(old, new, None) && new.slots == old.slots && (allowed_refuse_err(old) || exists|ev: Seq<
             AppEvent,
-        >| #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, None, ev)) && (new.hist == recv || (
-        new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
-            to,
-            ..
-        } && to == from)))),
+        >| #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, None, ev)) && new.hist == recv),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
             to,
@@ -903,7 +901,7 @@ pub open spec fn x_unit(n: nat) -> nat {
     c_unit_share() + c_level_share() * (log2(n) + 1)
 }
 
-/// `Units::on_datagram` for `d` received bytes (the answer it may send, Version Negotiation or Retry, is one
+/// `Units::on_datagram` for `d` received bytes (the answer it may send, Version Negotiation, is one
 /// datagram of bounded size, within the unit term).
 pub open spec fn x_datagram(d: nat, n: nat) -> nat {
     c_turn_byte() * (d + 1) + x_unit(n)

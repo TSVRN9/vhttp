@@ -1,0 +1,12 @@
+diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
+index 8edc72c1..de3d6619 100644
+--- a/crates/shell/src/theorem.rs
++++ b/crates/shell/src/theorem.rs
+@@ -266,7 +266,6 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+ /// provider's clause (`dispatch_ok`).
+ pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {
+     ||| old.slots.dom().len() >= MAX_CONNS  // rfc-quantity: old.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its capacity among them
+-    ||| handshakes(old).len() >= RETRY_THRESHOLD
+ }
+ 
+ /// Non-vacuity of (c): a server with no slot refuses nothing on its own account.

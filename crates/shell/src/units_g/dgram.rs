@@ -600,6 +600,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         };
         proof {
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
+            assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
             S::lemma_paths(q0, g.q.view(), 0);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);

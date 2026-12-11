@@ -329,6 +329,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
+                final(self).v@.slots[c as u64].q,
+            ),
             final(self).v@.hist == base0.hist,
             ({
                 let v0 = r.2@[0];
@@ -357,6 +360,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let mut kept = true;
         if pumped {
+            proof {
+                // N8: a drained connection is droppable, so the backlog unit drops it
+                if drained(g.q.view()) {
+                    quictls::api::lemma_drained_droppable(g.q.view());
+                }
+            }
             if g.q.is_droppable(Tracked(b)) {
                 kept = false;
             }
@@ -554,6 +563,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            r.0 == (if kept { Some(c as u64) } else { None }),
+            kept ==> final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.hist == base0.hist,
             ({
                 let v0 = r.2@[0];
@@ -574,6 +585,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(self.slots@ =~= a.slots@.update(c as int, xg));
             self.lemma_finish(a, c, xg, pumped, kept, base0, base, qs, ts, td, i1, gh0);
+            if kept {
+                assert(vs.len() == qs.len() && qs.len() > 0);
+                assert(vs.last() == kept_view(base, cc, qs.last(), ts.last()));
+            }
         }
         (if kept { Some(c as u64) } else { None }, Ghost(cc), Ghost(vs))
     }

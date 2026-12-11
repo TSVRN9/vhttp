@@ -37,6 +37,16 @@ pub open spec fn drop_view(base: SpecServer, c: ConnId, td: SpecTable) -> SpecSe
     SpecServer { slots: base.slots.remove(c), route: td, size: (base.size - 1) as nat, ..base }
 }
 
+/// N8's premise (`quictls::api::lemma_drained_droppable`, with `qs_inv` and `conn_inv` from `lemma_wf`): a Closed,
+/// retired connection with nothing backlogged, its CID updates polled and its reset tokens in sync, which is droppable.
+pub open spec fn drained(q: SpecQuicServer) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Closed
+    &&& q.v_conn_spec().v_closed_retired()
+    &&& !q.v_has_backlog_spec()
+    &&& q.v_conn_spec().v_updates_spec().len() == 0
+    &&& q.v_conn_spec().v_tokens_in_sync()
+}
+
 /// The unit's views from its main step on: one per call on slot `c`, then, with `drop`, the slot removed (table `td`).
 pub open spec fn tail_views(
     base: SpecServer,

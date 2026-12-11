@@ -174,7 +174,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
-    /// Negotiation or Retry answer goes out through `io` in this unit; then the shell's own calls on the slot it
+    /// Negotiation answer goes out through `io` in this unit; then the shell's own calls on the slot it
     /// touched (`tail_ok`). `r.0` is that slot, if it is still there.
     fn on_datagram<I: Io>(
         &mut self,

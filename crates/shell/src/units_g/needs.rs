@@ -6,11 +6,10 @@
 //! Items (each with the clause wanted; the report's batch cites the RFC or rule):
 //! - N1-N5 (`is_closed`, `is_established`, `is_droppable`, `lemma_wf`'s bounds on `qs_events` and on the CID update
 //!   log) are `QuicServerApi`'s since phase-sc 14049c99 and left this trait; the poll's bound follows from N11 (a poll
-//!   returns its log) and `lemma_wf`'s.
-//! - N6 `ev_cap`: the events one call returns are bounded (the handler's work per unit, rule 7).
+//!   returns its log) and `lemma_wf`'s. N6 (`ev.len() <= qs_ev_cap()` in each event-returning step relation) and N8
+//!   (`quictls::api::lemma_drained_droppable`) are `QuicServerApi`'s since phase-sc 287a2624 (NEEDS-2).
 //! - N7 `qs_paths`: a connection sends only on a path it has received on (RFC 9000 §9, aud-s6): `transmit_step`'s
 //!   path is one the shell holds an address for; a transmit that sends nothing adds none.
-//! - N8 `lemma_drained_droppable`: teardown ends: a Closed, retired, drained connection is droppable.
 //! - N9 `lemma_issues` (SCT-R10): the CIDs a call issues (the `Add`s it logs) come from its random input's CID ranges
 //!   (`rand_ranges`: the first 8 bytes of each of the four 24-byte slices opening a pool's first 96 bytes), `accept`'s
 //!   also from the client's DCID, which it always registers; distinct ranges give distinct CIDs; a call without random
@@ -49,9 +48,6 @@ pub const QS_EVENTS_CAP: u64 = 0x10_0264;
 
 /// The updates one poll returns: the log it takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
 pub const UPDATES_CAP: u64 = 34;
-
-/// N6's bound: the events one call returns.
-pub const EV_CALL_CAP: u64 = 612;
 
 /// The connection's CID update log (N5).
 pub open spec fn qlog(v: SpecQuicServer) -> Seq<CidUpdate> {
@@ -102,33 +98,6 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
     /// N7: the paths the connection has received on.
     spec fn qs_paths(v: SpecQuicServer) -> Set<PathId>;
 
-    /// N6 (each event-returning relation's clause, in the provider's text).
-    proof fn lemma_ev_cap(
-        old: SpecQuicServer,
-        new: SpecQuicServer,
-        d: Seq<u8>,
-        path: PathId,
-        now: u64,
-        r: SpecRand,
-        rand: Seq<u8>,
-        ev: Seq<AppEvent>,
-        prog: (nat, nat, nat),
-        tp: quic::tp::TransportParams,
-    )
-        requires
-            receive_step(old, d, path, now, r, new, ev) || timeout_step(old, now, rand, new, ev) || pump_step(
-                old,
-                now,
-                r,
-                new,
-                ev,
-                prog,
-            ) || quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, d, now, Seq::empty(), ev)
-                || accepted_ok(d, path, now, r, tp, Some(new), ev),
-        ensures
-            ev.len() <= EV_CALL_CAP,
-    ;
-
     /// N7: `accept` holds its path only; `receive` adds at most its path; `transmit` sends on a held path; every
     /// other relation the shell drives (`timeout_step`, `pump_step`, the reset candidate's, and `shell_moved`'s) adds
     /// none.
@@ -163,8 +132,7 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 ev,
                 p,
             )) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
-            (exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev))
+            (exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(old, tail, now, new, ev))
                 ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
             shell_moved(old, new) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
     ;
@@ -188,8 +156,7 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             receive_step(old, d, path, now, r, new, ev) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
             timeout_step(old, now, rand, new, ev) ==> issues_from(qlog(old), qlog(new), part_ranges(rand)),
             pump_step(old, now, r, new, ev, prog) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
-            quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, d, now, Seq::empty(), ev)
-                ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+            quictls::api::qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
             transmit_step(old, now, new, p, o) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
             shell_sent(old, new) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
             accepted_ok(d, path, now, r, tp, Some(new), ev) ==> initial_od(d) is Some && issues_from(
@@ -235,22 +202,8 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 new,
                 ev,
                 prog,
-            ) || quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, d, now, Seq::empty(), ev)
-                || transmit_step(old, now, new, p, o) || shell_sent(old, new) ==> Self::cid_routed(new)
+            ) || quictls::api::qs_reset_step(old, d, now, new, ev) || transmit_step(old, now, new, p, o) || shell_sent(old, new) ==> Self::cid_routed(new)
                 == Self::cid_routed(old),
-    ;
-
-    /// N8 (teardown ends, rule 7): a Closed, retired connection with nothing backlogged and its CID updates polled
-    /// is droppable, so the drain the backlog ring schedules ends in `drop_empty`.
-    proof fn lemma_drained_droppable(v: SpecQuicServer)
-        requires
-            qs_inv(v),
-            v.v_conn_spec().v_phase_spec() is Closed,
-            v.v_conn_spec().v_closed_retired(),
-            !v.v_has_backlog_spec(),
-            v.v_conn_spec().v_updates_spec().len() == 0,
-        ensures
-            slot_droppable(v),
     ;
 }
 

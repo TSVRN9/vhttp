@@ -262,7 +262,7 @@ pub proof fn lemma_unit_preserves_dropped(
     lemma_explained_push(v, run, units, Unit::Dropped { d, from, now, pool }, new);
 }
 
-/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation or Retry answer).
+/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer).
 pub open spec fn dispatch_hist(h0: Seq<Ev>, e: Ev, h1: Seq<Ev>) -> bool {
     &&& h1.len() == h0.len() + 1 || (h1.len() == h0.len() + 2 && h1.last() is Sent)
     &&& h1.take(h0.len() + 1int) == h0.push(e)

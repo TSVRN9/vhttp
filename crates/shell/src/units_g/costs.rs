@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::needs::{EV_CALL_CAP, QS_EVENTS_CAP, UPDATES_CAP};
+use super::needs::{QS_EVENTS_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
