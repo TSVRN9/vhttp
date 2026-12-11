@@ -1,7 +1,7 @@
-diff --git a/crates/shell/src/load/mod.rs b/crates/shell/src/load/mod.rs
+diff --git a/crates/loader/src/load/mod.rs b/crates/loader/src/load/mod.rs
 index 3af64699..85ff42e9 100644
---- a/crates/shell/src/load/mod.rs
-+++ b/crates/shell/src/load/mod.rs
+--- a/crates/loader/src/load/mod.rs
++++ b/crates/loader/src/load/mod.rs
 @@ -358,7 +358,7 @@ pub open spec fn config_of(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Option<Sp
  //# The sender's certificate MUST come in the first
  //# CertificateEntry in the list.

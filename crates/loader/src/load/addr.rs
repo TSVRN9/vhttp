@@ -1,10 +1,10 @@
 //! The listen address: `A.B.C.D:PORT` (each octet decimal 0..=255 without a leading zero, like Rust's
 //! `Ipv4Addr::from_str`) or `[V6]:PORT` with V6 in RFC 4291 §2.2 text forms 1 and 2 (eight groups of one to four hex
 //! digits, or `::` once for one or more zero groups; no embedded IPv4, no zone id). PORT is one to five decimal digits,
-//! at most 65535. The result is `crate::theorem::Addr`: b[0] the family (4 or 6), b[1..17] the IPv6 address (IPv4 as
+//! at most 65535. The result is `Addr`: b[0] the family (4 or 6), b[1..17] the IPv6 address (IPv4 as
 //! the v4-mapped `::ffff:a.b.c.d`), b[17..19] the port big-endian. Total, O(d): every octet is read a bounded number
 //! of times.
-use crate::theorem::Addr;
+use crate::Addr;
 use vstd::prelude::*;
 
 verus! {

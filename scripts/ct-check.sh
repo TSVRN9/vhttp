@@ -394,7 +394,7 @@ r=$(grep -c '^root ' "$cm")
 d=$(grep -c '^declassify ' "$report" || true)
 echo "ct-check: crypto ok ($f fns, $r roots, $d declassify)"
 
-# Glue (9t3): the CT roots of tls, quictls, quic and shell (manifest-parsers.txt; shell's RSA key checks since SH-CT),
+# Glue (9t3): the CT roots of tls, quictls, quic and loader (manifest-parsers.txt; shell's RSA key checks since SH-CT),
 # each crate's in a run of its own over its
 # shipped dump (roots_for keeps that crate's roots, which are the only ones ct-front checks there), with the label lines
 # of the crates it calls (ct_labels: a foreign fn has no items entry in the caller's dump, so its ct:: attributes reach
@@ -409,8 +409,8 @@ ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt
 awk '$1 == "declassify" { print $NF }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
 gr=0
 # every `root` of manifest-parsers.txt is one of these runs' (the taint run's `verdict` entries rest on it)
-glue_covered "$pm" tls quictls quic shell
-for c in tls quictls quic shell; do
+glue_covered "$pm" tls quictls quic loader
+for c in tls quictls quic loader; do
     case $c in quictls) l=$g/labels-crypto-tls.txt ;; *) l=$g/labels-crypto.txt ;; esac
     roots_for "$c" "$pm" > "$g/manifest-$c.txt"
     front $t check "$shp/mir-$c.json" "$g/report-$c.txt" "$cm" "$g/manifest-$c.txt" "$l"
@@ -422,11 +422,11 @@ for c in tls quictls quic shell; do
     awk '$1 == "root" && $3 == "ok" { print $2 }' "$g/report-$c.txt" >> "$g/ok-roots.txt"
     gr=$((gr + $(grep -c '^root ' "$g/manifest-$c.txt")))
 done
-echo "ct-check: glue ok ($gr roots: tls, quictls, quic, shell)"
+echo "ct-check: glue ok ($gr roots: tls, quictls, quic, loader)"
 
-# The glue selftests: tls's, quictls's and shell's vectors on their dumps (quic's run with the parsers' above), pinned
+# The glue selftests: tls's, quictls's and loader's vectors on their dumps (quic's run with the parsers' above), pinned
 # like the others.
-for c in tls quictls shell; do
+for c in tls quictls loader; do
     front $t "selftest=$st" "$shp/mir-$c.json" "$g/selftest-$c.txt" "$cm" "$pm"
     grep_hits -v '^pass ' "$g/selftest-$c.txt" >&2 && fail "selftest glue ($c): vectors failed (above)"
     budget $c "$ct/step-budget.txt" "$g/selftest-$c.txt"
@@ -467,9 +467,9 @@ grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unl
 # The reviewed entries (`exclude`, `public`, `length`, `fresh`, `verdict`) only fall: their counts equal tools/ct-driver/taint-ratchet.txt's pins.
 "$root/scripts/taint-ratchet.sh" "$root" || fail "taint: an exclude, public, length, fresh or verdict count is off its pin (above)"
 # The shipped dumps, all of them: a source in any crate, and a secret reaching any crate, are followed.
-tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-shell.json' | LC_ALL=C sort)
+tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-loader.json' | LC_ALL=C sort)
 # shellcheck disable=SC2086 # $tdumps is the list of dump paths (no spaces)
-taintrun "$CT_OUT/taint.txt" "$ct/taint.txt" "$cm,$pm" "$shp/mir-shell.json" $tdumps
+taintrun "$CT_OUT/taint.txt" "$ct/taint.txt" "$cm,$pm" "$shp/mir-loader.json" $tdumps
 [ "$trc" -eq 0 ] || { grep_hits -v '^reach ' "$CT_OUT/taint.txt" >&2; fail "taint: the secret reaches fns that are neither roots nor excluded, or taint.txt is stale (above)"; }
 echo "ct-check: taint ok ($(tail -n 1 "$CT_OUT/taint.txt" | sed 's/^taint: //'))"
 
@@ -502,7 +502,7 @@ a=$(cover "coverage crypto" "$CT_OUT/crypto/ok-roots.txt" "$CT_OUT/crypto/selfte
 b=$(cover "coverage parsers" "$CT_OUT/parsers/bounded-roots.txt" "$CT_OUT/parsers/selftest.txt") || exit 1
 G=$(wc -l < "$g/ok-roots.txt" | tr -d ' ')
 gc=$(cover "coverage glue" "$g/ok-roots.txt" "$g/selftest-tls.txt" "$g/selftest-quictls.txt" "$CT_OUT/parsers/selftest-quic.txt" \
-    "$g/selftest-shell.txt") || exit 1
+    "$g/selftest-loader.txt") || exit 1
 [ "$R" -gt 0 ] && [ "$B" -gt 0 ] && [ "$G" -gt 0 ] || fail "coverage: no root or bounded lines in the reports"
 [ "$a" -eq "$R" ] && [ "$b" -eq "$B" ] && [ "$gc" -eq "$G" ] || fail "coverage: $a of $R ok roots, $b of $B bounded roots, $gc of $G glue roots have a vector"
 echo "ct-check: done roots $a/$R, bounded $b/$B, glue $gc/$G"
