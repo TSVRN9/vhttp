@@ -685,12 +685,11 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 # the Budget with the same while (skipped), a
 # `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's, and
 # avl's split_b calling the unbudgeted `join` (its ghost cost unticked); 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
-# crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
-# refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
-# deleted, its cost a literal ghost 0), receive's returned cost
-# stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
-# 2, each passed by 58b6149's tool: retire returning a literal `Ghost(1)`, `work = 0;` in receive's proof block, a second
-# `let ghost mut work` in receive, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
+# crypto_stream.rs nor the per-fn files (conn/, and quictls's server/ until the cutover moved these onto conn/close.rs's
+# discard): crypto_stream.rs's retire dropping join2's cost, discard's retire cost stubbed to 0 behind `let _ =` (the
+# call kept), discard's returned cost stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
+# 2, each passed by 58b6149's tool: retire returning a literal `Ghost(1)`, `work = 0;` in discard's proof block, a second
+# `let ghost mut work` in discard, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
 # the tool before it (which allowed validate_hs_path's drop and did not read pipeline.rs): validate_hs_path dropping
 # discard's cost as a statement, refeed_one_rtt dropping on_datagram's cost (pipeline.rs, a per-fn file now), a stale
 # not-a-cost exemption (transmit's `out.clear()` gone), `pipeline::receive` imported as `receive_datagram` (the rename
@@ -699,16 +698,15 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 expect_pass "cost-charge: the real tree" "$root/scripts/cost-charge.sh" "$root"
 ccq=$tmp/cost/crates/quic/src
 ccb=$tmp/cost/crates/byteq/src
-cct=$tmp/cost/crates/quictls/src
 cfresh() {
-  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
+  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb"
   mkdir -p "$ccq/frags"; cp "$root"/crates/quic/src/frags/*.rs "$ccq/frags/"; cp "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
   mkdir -p "$ccq/conn"; cp "$root"/crates/quic/src/conn/*.rs "$ccq/conn/"
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   mkdir -p "$ccq/streams"; cp "$root"/crates/quic/src/streams/*.rs "$ccq/streams/"
   cp "$root/crates/quic/src/ack_track.rs" "$root/crates/quic/src/cid.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
-  cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
+  cp "$root"/crates/byteq/src/*.rs "$ccb/"
   # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
   # docs/rca/2026-12-08-cost-demo-twin-target.md).
   local f
@@ -791,17 +789,15 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-once '^        let \(_, Ghost\(w\), _\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
-sed -i 's/^        let (_, Ghost(w), _) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
-expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
+# (CUTOVER: the I6 demos on the deleted quictls::server retargeted to conn/close.rs's discard, a per-fn file)
+once '^                let Ghost\(c\) = self\.crx_i\.retire\(\);$' "$ccq/conn/close.rs"
+sed -i 's/^                let Ghost(c) = self\.crx_i\.retire();$/                let _ = self.crx_i.retire();\n                let ghost c: nat = 0;/' "$ccq/conn/close.rs"
+expect_fail "cost-charge: discard's retire cost dropped behind let _ (I6)" "Connection::discard does not bind the cost retire returns as Ghost(x)" cc
 cfresh
-patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"
-expect_fail "cost-charge: the T3b-F1 mutant itself (refeed's feed deleted, its cost a literal 0; I6)" "QuicServer::refeed binds the ghost w to a literal" cc
-cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
-rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server/receive.rs" | cut -d: -f1) + 2))
-sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server/receive.rs"
-expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server/receive.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
+rl=$(grep -n '^                    return Ghost(work);$' "$ccq/conn/close.rs" | head -1 | cut -d: -f1)
+[ -n "$rl" ] || die "cost-charge demo: discard's early return not found in the copy"
+sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/conn/close.rs"
+expect_fail "cost-charge: discard's cost returned as Ghost(0) (I6)" "crates/quic/src/conn/close.rs:$rl: Connection::discard builds the literal cost Ghost(0)" cc
 cfresh
 once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn/tls.rs"
 sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn/tls.rs"
@@ -819,8 +815,8 @@ once '^    out\.clear\(\);$' "$ccq/pipeline.rs"
 sed -i 's/^    out\.clear();$/    out.truncate(0);/' "$ccq/pipeline.rs"
 expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit matches no call" cc
 cfresh
-once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' "$cct/server/mod.rs"
-sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server/mod.rs"
+once '^use super::\*;$' "$ccq/conn/rx.rs"
+sed -i 's/^use super::\*;$/&\nuse crate::pipeline::receive as receive_datagram;/' "$ccq/conn/rx.rs"
 expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
 cfresh
 once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/cids.rs"
@@ -837,12 +833,13 @@ rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; ex
 sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
 cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
-sed -i 's/^            assert(refed ==> !keep);$/&\n            work = 0;/' "$cct/server/receive.rs"
-expect_fail "cost-charge: receive zeroes work in a proof block (per-fn file, fix round 2)" "QuicServer::receive assigns work other than as" cc
+rl=$(grep -n '^                    work = work + c2;$' "$ccq/conn/close.rs" | head -1 | cut -d: -f1)
+[ -n "$rl" ] || die "cost-charge demo: discard's first charge not found in the copy"
+sed -i "${rl}s/\$/\n                    work = 0;/" "$ccq/conn/close.rs"
+expect_fail "cost-charge: discard zeroes work in a proof block (per-fn file, fix round 2)" "Connection::discard assigns work other than as" cc
 cfresh
-sed -i 's/^            assert(refed ==> !keep);$/&\n        }\n        let ghost mut work: nat = 0;\n        proof {/' "$cct/server/receive.rs"
-expect_fail "cost-charge: receive rebinds work after its charges (fix round 2)" "QuicServer::receive binds work again" cc
+sed -i "${rl}s/\$/\n                }\n                let ghost mut work: nat = 0;\n                proof {/" "$ccq/conn/close.rs"
+expect_fail "cost-charge: discard rebinds work after its charges (fix round 2)" "Connection::discard binds work again" cc
 cfresh
 once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccb/avl.rs"
 sed -i 's/^        (mk(l, k, v, r), Ghost(1))$/        (mk(l, k, v, r), Ghost(1nat + 0))/' "$ccb/avl.rs"
@@ -1029,8 +1026,8 @@ vnc() { env PATH="$nocargo" "$tmp/v2/scripts/verify.sh"; }
 expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked failed" vnc
 
 # rlimit ceilings ratchet (scripts/rlimit-ceilings.sh, in throwaway git repos like the acceptance.sh ones): an unlisted fn above 8M;
-# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server or os with verus!.
-rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server and os src, one commit on main, then branch feat
+# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; os with verus! (crates/server went with the cutover).
+rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and os src, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
     cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/rlimit/ceilings/crates" "$fx/rlimit/ceilings/logs" "$tmp/$1/"; cp "$fx/rlimit/ceilings/tools/rlimit-ceilings.txt" "$tmp/$1/tools/"
@@ -1072,18 +1069,12 @@ expect_fail "rlimit-ceilings: stale line (fn dropped below 8M)" "stale ceiling l
 rcrepo rc8
 sed -i 's/tls::flight::build_flight/tls::flight::renamed/' "$tmp/rc8/logs/tls.json"
 expect_fail "rlimit-ceilings: stale line (fn gone)" "delete the line" rceil rc8
-rcrepo rc9
-printf 'verus! {\n}\n' >> "$tmp/rc9/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server containing verus!" "has proofs" rceil rc9
 rcrepo rc12
-printf '#[verifier::external_body]\npub fn f() {}\n' >> "$tmp/rc12/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server with #[verifier" "has proofs" rceil rc12
+printf '#[verifier::external_body]\npub fn f() {}\n' >> "$tmp/rc12/crates/os/src/lib.rs"
+expect_fail "rlimit-ceilings: os with #[verifier" "has proofs" rceil rc12
 rcrepo rc13
-printf '#![verifier::loop_isolation(false)]\n' >> "$tmp/rc13/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server with #![verifier" "has proofs" rceil rc13
-rcrepo rc14
-rm -r "$tmp/rc14/crates/server"
-expect_fail "rlimit-ceilings: no server src" "crates/server/src is missing" rceil rc14
+printf '#![verifier::loop_isolation(false)]\n' >> "$tmp/rc13/crates/os/src/lib.rs"
+expect_fail "rlimit-ceilings: os with #![verifier" "has proofs" rceil rc13
 rcrepo rc16
 printf 'verus! {\n}\n' >> "$tmp/rc16/crates/os/src/lib.rs"
 expect_fail "rlimit-ceilings: os (the adapter) containing verus!" "crates/os is exempt as unverified code but has proofs" rceil rc16
@@ -1664,7 +1655,7 @@ expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.jso
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
-# each fail on the flag. The fixture: rlimit-gate.sh's ten crate names, each but server one trivial proof fn; quic gets
+# each fail on the flag. The fixture: rlimit-gate.sh's crate names, each but os one trivial proof fn; quic gets
 # the assume.
 vh="${VERUS_HOME:-$HOME/.local/opt/verus/$pin_v/verus-x86-linux}"
 nc=$tmp/nc
@@ -1674,13 +1665,12 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os; do
+for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
 done
-printf 'use vstd::prelude::*;\n' > "$nc/crates/server/src/lib.rs"  # shell code: rlimit-gate.sh fails a server with proofs
-printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: likewise
+printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: rlimit-gate.sh fails an os with proofs
 git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
 export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
 ncq() { "$nc/scripts/quick.sh" quic; }
@@ -2143,12 +2133,12 @@ rm -rf "$tmp/tg"
 expect_fail "test-gate: missing dir" "no directory" tg
 # --workspace runs per member: a member with tests whose tests are all ignored fails although another member passes.
 tw() { "$root/scripts/test-gate.sh" "$tmp/tw" "$tmp/tw.log" --workspace; }
-rm -rf "${tmp:?}/tw"; mkdir -p "$tmp/tw/crates/a/src" "$tmp/tw/crates/b/src" "$tmp/tw/crates/server/src"
-printf '[workspace]\nmembers = ["crates/a", "crates/b", "crates/server"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
-for m in a b server; do printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$m" > "$tmp/tw/crates/$m/Cargo.toml"; done
+rm -rf "${tmp:?}/tw"; mkdir -p "$tmp/tw/crates/a/src" "$tmp/tw/crates/b/src" "$tmp/tw/crates/os/src"
+printf '[workspace]\nmembers = ["crates/a", "crates/b", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+for m in a b os; do printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$m" > "$tmp/tw/crates/$m/Cargo.toml"; done
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/a/src/lib.rs"
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
-printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/server/src/lib.rs"
+printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
 mkdir -p "$tmp/tw/tools"; printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_pass "test-gate: --workspace, every member passes a test" tw
@@ -2165,16 +2155,16 @@ expect_fail "test-gate: --workspace, no floor file" "is missing or empty" tw
 printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
 printf '#[test]\n#[ignore]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
 expect_fail "test-gate: --workspace, a member whose tests are all ignored" "crate b has tests but passed no test" tw
-# the required crate (server) with no tests at all
+# the required crate (os) with no tests at all
 rm -rf "${tmp:?}/tw/crates/b"
-printf 'pub fn f() {}\n' > "$tmp/tw/crates/server/src/lib.rs"
+printf 'pub fn f() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
 printf 'a 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
-printf '[workspace]\nmembers = ["crates/a", "crates/server"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+printf '[workspace]\nmembers = ["crates/a", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-expect_fail "test-gate: --workspace, the server crate with its tests deleted" "crate server has tests but passed no test" tw
-rm -rf "$tmp/tw/crates/server"; printf '[workspace]\nmembers = ["crates/a"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+expect_fail "test-gate: --workspace, the os crate with its tests deleted" "crate os has tests but passed no test" tw
+rm -rf "$tmp/tw/crates/os"; printf '[workspace]\nmembers = ["crates/a"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-expect_fail "test-gate: --workspace, the server crate missing" "required-tests crate server is missing" tw
+expect_fail "test-gate: --workspace, the os crate missing" "required-tests crate os is missing" tw
 
 # test floor ratchet (scripts/test-floor.sh, throwaway git repos): lowered or removed against the merge-base; growth then a drop on main.
 tfrepo() {  # tfrepo <dir> <floor text>: one commit on main with the floor file, then branch feat
@@ -2211,8 +2201,8 @@ expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
 
 # interop.sh with a fake curl and a fake cargo on PATH (no network, no client): a present client whose test fails; a cargo that
 # ran no test; curl without HTTP3 and no quiche; a present curl that passes; a root with no interop.rs.
-ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/server/tests"
-git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/server/tests/interop.rs"
+ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/os/tests"
+git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/os/tests/interop.rs"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
 # the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
 printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
@@ -2226,8 +2216,8 @@ out=$(iop fail 2>&1) || die "interop: curl without HTTP3 failed:
 $out"
 [ "$out" = "interop: curl skipped (no HTTP3), quiche skipped (no client)" ] || die "interop: unexpected skip line: $out"
 echo "gate-demos: interop: no HTTP3 and no quiche passes and says skipped"
-rm "$ifake/repo/crates/server/tests/interop.rs"
-expect_fail "interop: no interop.rs" "no crates/server/tests/interop.rs" iop ok
+rm "$ifake/repo/crates/os/tests/interop.rs"
+expect_fail "interop: no interop.rs" "no crates/os/tests/interop.rs" iop ok
 
 # carryovers.sh (C3; F3, F18, F19), on throwaway git repos of tools/gate-demos/carryovers: a bad row, owner, evidence or
 # TRUSTED removal cell, an untracked-evidence citation, a deleted row (main across two commits; a branch), missing inputs.
@@ -2454,7 +2444,7 @@ expect_fail "requirements: not a git checkout (git did not run)" "git ls-files -
 vf() { "$root/scripts/verus-features.sh" "$@"; }
 [ "$(vf byteq)" = "--features root" ] || die "verus-features: byteq is not verified with root"
 [ "$(vf wire)" = "--features byteq/root" ] || die "verus-features: a direct dependent of byteq does not get byteq/root"
-[ "$(vf server)" = "-p server -p byteq --features root" ] || die "verus-features: server (byteq only through other crates) does not get root"
+[ "$(vf os)" = "-p os -p byteq --features root" ] || die "verus-features: os (byteq only through other crates) does not get root"
 [ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
 expect_pass "verus runners all use the feature table" vf --check
 vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
@@ -2486,7 +2476,8 @@ expect_fail "conn view: a ConnApi relation with no Closing sat witness" "conn_st
 cvfresh; sed -i 's/!(old(self).view().v_phase_spec() is Open),/true,/' "$tmp/cv/api/conn.rs"
 expect_fail "conn view: an op whose requires allows Open needs an Open witness" "conn_step_crypto_drop has no Open-state witness" cv
 
-# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's four files are what the
+# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's two files (h3's; the
+# cutover deleted the old glue the other two were read from) are what the
 # generator writes, and a hand edit of one, or of a source ensures relation it reads, fails.
 srfresh() {
     rm -rf "${tmp:?}/sr"; mkdir -p "$tmp/sr/tools" "$tmp/sr/crates"
@@ -2496,9 +2487,9 @@ srfresh() {
 sr() { python3 -I "$tmp/sr/tools/sc_rel.py" --check; }
 srfresh
 expect_pass "sc_rel: the tree's generated relations" sr
-echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
+echo '    &&& true' >> "$tmp/sr/crates/h3/src/api_spec/h3_step.rs"
 expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
-srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
+srfresh; sed -i 's/^        &&& new.goaways() == old.goaways()$/        \&\&\& new.goaways() == new.goaways()/' "$tmp/sr/crates/h3/src/conn/mod.rs"
 expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
 # ... and every output-returning H3Api fn states its write-length bound in its ensures (docs/rca/2026-12-07-h3-write-len-comment.md)
 srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/crates/h3/src/api.rs"

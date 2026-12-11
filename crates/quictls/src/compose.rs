@@ -28,7 +28,7 @@ use quic::api_spec::h3s_ensures::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;

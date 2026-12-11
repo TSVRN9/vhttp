@@ -223,19 +223,6 @@ pub proof fn lemma_pipe_le(c: nat, load: nat, n: nat)
     ;
 }
 
-/// `c_pipe` grows with the bytes.
-pub proof fn lemma_pipe_mono(a: nat, b: nat)
-    requires
-        a <= b,
-    ensures
-        c_pipe(a) <= c_pipe(b),
-{
-    assert(c_unit() * a + 4 * a <= c_unit() * b + 4 * b) by (nonlinear_arith)
-        requires
-            a <= b,
-    ;
-}
-
 /// An ACK frame's stream removals (`Streams::gc` through `on_frame_acked`): no entry is added while one ACK is
 /// processed, so at most every entry once.
 pub open spec fn c_ack() -> nat {
@@ -765,16 +752,6 @@ impl Connection {
     {
     }
 
-    /// `crypto_held_ok` leaves room for a datagram (the legacy glue's calls).
-    pub proof fn lemma_room_held_ok(c: Connection)
-        requires
-            c.phase_spec() is Open ==> helpers::crypto_held_ok(c),
-        ensures
-            c.crypto_room(crate::aead::MAX_UDP_PAYLOAD as nat),
-    {
-        crate::crypto_stream::lemma_crx_store_bytes();
-    }
-
     /// Room for `g` is room for a level's frame of `g` bytes.
     pub proof fn lemma_room_level(c: Connection, k: PacketKind, g: nat)
         requires
@@ -1003,15 +980,6 @@ impl Connection {
         }
     }
 
-    /// The positions held and the slots' nodes, level by level.
-    pub proof fn lemma_backlog_split(c: Connection)
-        ensures
-            c.crypto_backlog() == c.crypto_held(PacketKind::Initial) + c.crypto_held(PacketKind::Handshake)
-                + c.crypto_held(PacketKind::OneRtt) + c.crypto_td_total(),
-    {
-        lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
-    }
-
     /// Each level holds at most what the levels hold with their slots.
     pub proof fn lemma_held_le_backlog(c: Connection)
         ensures
@@ -1063,74 +1031,6 @@ impl Connection {
         } else {
             0
         }) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
-    pub proof fn lemma_crypto_kept_to_base(c: Connection, o: Connection)
-        requires
-            c.crypto_kept(o),
-        ensures
-            c.crypto_kept_base(o),
-    {
-    }
-
-    pub proof fn lemma_crypto_kept_base_elim(c: Connection, o: Connection)
-        requires
-            c.crypto_kept_base(o),
-        ensures
-            forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k),
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= o.crypto_held(k),
-            c.crypto_backlog() <= o.crypto_backlog(),
-            c.crypto_base_spec(PacketKind::Initial) >= o.crypto_base_spec(PacketKind::Initial),
-            o.live(PacketKind::OneRtt) ==> c.live(PacketKind::OneRtt),
-            forall|p: nat| #[trigger] o.crypto_received(PacketKind::Initial, p) ==> c.crypto_received(PacketKind::Initial, p),
-            c.crypto_end_spec(PacketKind::Initial) >= o.crypto_end_spec(PacketKind::Initial),
-            c.phase_spec() is Open ==> o.phase_spec() is Open,
-            c.live(PacketKind::Initial) ==> o.live(PacketKind::Initial),
-            c.live(PacketKind::Handshake) ==> o.live(PacketKind::Handshake),
-            c.phase_spec() is Open && c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == o.crypto_base_spec(
-                PacketKind::Initial,
-            ),
-            c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(PacketKind::Handshake)
-                == o.crypto_base_spec(PacketKind::Handshake),
-    {
-        assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
-    /// What `crypto_kept_but` says, in terms quictls can read.
-    pub proof fn lemma_crypto_kept_but_elim(c: Connection, o: Connection, skip: Option<PacketKind>)
-        requires
-            c.crypto_kept_but(o, skip),
-        ensures
-            forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k),
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= o.crypto_held(k),
-            c.crypto_backlog() <= o.crypto_backlog(),
-            c.crypto_base_spec(PacketKind::Initial) >= o.crypto_base_spec(PacketKind::Initial),
-            c.crypto_end_spec(PacketKind::Initial) >= o.crypto_end_spec(PacketKind::Initial),
-            o.live(PacketKind::OneRtt) ==> c.live(PacketKind::OneRtt),
-            forall|p: nat| #[trigger] o.crypto_received(PacketKind::Initial, p) ==> c.crypto_received(PacketKind::Initial, p),
-            c.phase_spec() is Open ==> o.phase_spec() is Open,
-            c.live(PacketKind::Initial) ==> o.live(PacketKind::Initial),
-            c.live(PacketKind::Handshake) ==> o.live(PacketKind::Handshake),
-            skip != Some(PacketKind::Initial) && c.phase_spec() is Open && c.live(PacketKind::Initial) ==> c.crypto_base_spec(
-                PacketKind::Initial,
-            ) == o.crypto_base_spec(PacketKind::Initial),
-            skip != Some(PacketKind::Handshake) && c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(
-                PacketKind::Handshake,
-            ) == o.crypto_base_spec(PacketKind::Handshake),
-    {
-        assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},
@@ -1225,17 +1125,6 @@ impl Connection {
             forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
     {
         reveal(Connection::read_same);
-    }
-
-    /// `hs_known_same`'s consequences.
-    pub proof fn lemma_hs_known_same(c: Connection, o: Connection)
-        requires
-            c.hs_known_same(o),
-        ensures
-            c.client_scid_spec() == o.client_scid_spec(),
-            c.peer_tp_known_spec() == o.peer_tp_known_spec(),
-            c.streams_known_spec() == o.streams_known_spec(),
-    {
     }
 
     /// A completed, open connection has the peer's parameters and its stream table (`wf`).

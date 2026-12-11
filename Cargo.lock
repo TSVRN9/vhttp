@@ -644,21 +644,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "server"
-version = "0.1.0"
-dependencies = [
- "crypto",
- "h3",
- "libc",
- "quic",
- "quictls",
- "ring",
- "rustls",
- "tls",
- "vstd",
-]
-
-[[package]]
 name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

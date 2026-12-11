@@ -3,7 +3,9 @@
 //! the stash, so `qs_paths` never grows outside `receive` and `accept`.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::receive::refeed_post;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::pump::{crypto_post, drain_post, refeed_post2, step_post};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_view::*;
@@ -40,7 +42,7 @@ use quic::route::CidUpdate;
 #[allow(unused_imports)]
 use quic::datagram::SpecOutDatagram;
 #[allow(unused_imports)]
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]

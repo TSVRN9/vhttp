@@ -18,9 +18,9 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::{qs_events, qs_rand, x_qs_bytes, x_qs_pump};
-use crate::server::{Rand, MAX_FEED};
+use crate::glue::{Rand, MAX_FEED};
 #[cfg(verus_keep_ghost)]
-use crate::server::{level_kind, level_rank};
+use crate::glue::{level_kind, level_rank};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::aead::MAX_UDP_PAYLOAD;

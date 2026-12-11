@@ -2204,17 +2204,6 @@ impl RequestStream {
         self.buf.len()
     }
 
-    /// A stream still taking data holds fewer than REQ_BUF_CAP bytes: the cap of the entry points' `F` term (one
-    /// HEADERS frame at most).
-    pub proof fn lemma_buffered(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.buffered() < REQ_BUF_CAP,
-    {
-    }
-
     /// Feeds the next `data` (`fin`: the stream ends after it). Afterwards the cumulative events,
     /// with body chunks concatenated, and the error are exactly `rfc_request_stream` of every
     /// byte received, so they don't depend on how the bytes were chunked. A call returns at most

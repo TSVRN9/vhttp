@@ -1582,19 +1582,6 @@ impl SendStream {
         self.buf.len()
     }
 
-    pub proof fn lemma_buffered(&self)
-        requires
-            self.wf(),
-        ensures
-            self.buffered_spec() == if is_reset(self.state()) {
-                0
-            } else {
-                (self.all_written().len() - self.acked_base_spec()) as nat
-            },
-    {
-        self.lemma_wf();
-    }
-
     /// An application stream's part: its queue's capacity `STREAM_SEND_CAP`, made on the first write. Allocates
     /// nothing.
     pub fn new(max: u64) -> (r: SendStream)

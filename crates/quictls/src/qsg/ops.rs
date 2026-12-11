@@ -38,7 +38,7 @@ use quic::datagram::{OutDatagram, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;

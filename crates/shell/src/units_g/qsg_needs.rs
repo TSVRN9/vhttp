@@ -16,8 +16,19 @@ use quictls::api_spec::qs_view::qs_paths;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[allow(unused_imports)]
 use quictls::qsg::paths::*;
+use h3::conn::H3Conn;
+use quic::conn::Connection;
+use quic::h3s_glue::H3ServerG;
+use quictls::qsg::QuicServerG;
+use tls::hs_exec::ServerHandshake;
 
 verus! {
+
+/// The shipped connection: the generic glue at the real connection, TLS, HTTP/3 and h3-over-QUIC implementations.
+pub type Shipped<'a> = QuicServerG<'a, Connection, ServerHandshake<'a>, H3Conn, H3ServerG<Connection, H3Conn>>;
+
+/// The shipped units (`os`'s binary runs `Server<'a, ShippedUnits<'a>>`).
+pub type ShippedUnits<'a> = super::ShellUnits<'a, Shipped<'a>>;
 
 /// N7 at `QuicServerG`: `QsNeeds::lemma_paths`'s ensures with quictls's `qs_paths`.
 pub proof fn lemma_qsg_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId)
@@ -108,13 +119,13 @@ proof fn lemma_qsg_paths_moved(old: SpecQuicServer, new: SpecQuicServer)
     } else if quictls::api::qs_retire_step(old, new) {
         lemma_paths_shell(old, new, Seq::empty(), 0, arbitrary(), Seq::empty(), false, Seq::empty(), Ok(()), Ok(0));
     } else if exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>,
-        r: Result<(), quic::h3_server::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r) {
+        r: Result<(), quic::h3_server_api::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r) {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>,
-            r: Result<(), quic::h3_server::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r);
+            r: Result<(), quic::h3_server_api::SendError>| #[trigger] respond_step(old, id, resp, fin, new, ev, r);
         lemma_paths_shell(old, new, Seq::empty(), id, resp, Seq::empty(), fin, ev, r, Ok(0));
     } else {
         let (id, data, fin, ev, r) = choose|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>,
-            r: Result<usize, quic::h3_server::SendError>| #[trigger] send_body_step(old, id, data, fin, new, ev, r);
+            r: Result<usize, quic::h3_server_api::SendError>| #[trigger] send_body_step(old, id, data, fin, new, ev, r);
         lemma_paths_shell(old, new, Seq::empty(), id, arbitrary(), data, fin, ev, Ok(()), r);
     }
 }

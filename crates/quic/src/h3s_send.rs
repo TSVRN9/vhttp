@@ -21,7 +21,7 @@ use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::h3s_pending_bytes;
 use crate::conn::B_PUMP;
-use crate::h3_server::SendError;
+use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use crate::h3s_g1::*;

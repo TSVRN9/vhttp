@@ -285,21 +285,6 @@ impl UniTok {
         &&& !self.done ==> wf_live(*self)
     }
 
-    /// A stream still taking data holds fewer than UNI_BUF_CAP bytes (the spec's `held`, of which only the token queue
-    /// is stored).
-    pub proof fn lemma_buffered(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.buffered() < UNI_BUF_CAP,
-    {
-        reveal(wf_live);
-        reveal(ready);
-        reveal(live_s);
-        reveal(live);
-    }
-
     /// The stream's memory is a constant while it takes data (`uni_bytes_max()`).
     pub proof fn lemma_bytes(&self)
         requires

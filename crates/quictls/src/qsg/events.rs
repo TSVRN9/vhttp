@@ -10,7 +10,7 @@ use super::cost::*;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
-use crate::server::Rand;
+use crate::glue::Rand;
 use byteq::budget::Budget;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;

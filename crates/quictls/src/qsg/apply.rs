@@ -12,9 +12,9 @@ use crate::api_spec::qs_ensures::*;
 use crate::keys::packet_keys_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
-use crate::server::Rand;
+use crate::glue::Rand;
 #[cfg(verus_keep_ghost)]
-use crate::server::{level_kind, level_rank};
+use crate::glue::{level_kind, level_rank};
 use byteq::budget::Budget;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]

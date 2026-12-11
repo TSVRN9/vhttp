@@ -1851,8 +1851,8 @@ mod tests {
     use crate::load::dershape::der_shape;
     use crate::load::pemshape::pem_shape;
 
-    const CERT: &[u8] = include_bytes!("../../../server/tests/data/cert.pem");
-    const KEY: &[u8] = include_bytes!("../../../server/tests/data/key.pem");
+    const CERT: &[u8] = include_bytes!("../../../os/tests/data/cert.pem");
+    const KEY: &[u8] = include_bytes!("../../../os/tests/data/key.pem");
     // scripts/rsa-keygen.py 2048, then `openssl req -new -x509 -key rsa-key.pem -subj /CN=localhost`
     const RSA_CERT: &[u8] = include_bytes!("../../tests/data/rsa-cert.pem");
     const RSA_KEY: &[u8] = include_bytes!("../../tests/data/rsa-key.pem");

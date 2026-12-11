@@ -14,9 +14,9 @@ use super::*;
 use crate::api_spec::qs_ensures::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
-use crate::server::{Rand, MAX_FEED};
+use crate::glue::{Rand, MAX_FEED};
 #[cfg(verus_keep_ghost)]
-use crate::server::{level_kind, level_rank};
+use crate::glue::{level_kind, level_rank};
 use byteq::budget::Budget;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;

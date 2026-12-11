@@ -10,11 +10,11 @@ set -o pipefail
 dir=$1 log=$2
 shift 2
 fail() { echo "test-gate: $*" >&2; exit 1; }
-required="server"  # crates that must pass a test whatever they hold (crates/server's tests are its only guard)
+required="os"  # crates that must pass a test whatever they hold (the unverified adapter crates/os: its tests are its only guard)
 is_required() { for r in $required; do [ "$r" != "$1" ] || return 0; done; return 1; }
 [ -d "$dir" ] || fail "no directory $dir"
 # --workspace is run one member at a time, so each member's passed count is its own: a member with a tests/ dir or a
-# #[test], and every crate in $required, must pass at least one test (crates/server's tests are its only guard and cannot vanish behind the others').
+# #[test], and every crate in $required, must pass at least one test (crates/os's tests are its only guard and cannot vanish behind the others').
 if [ "${1-}" = --workspace ] && [ $# -eq 1 ] && [ -d "$dir/crates" ]; then
     : > "$log"
     total=0

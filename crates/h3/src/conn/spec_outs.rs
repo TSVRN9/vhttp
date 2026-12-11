@@ -88,18 +88,6 @@ pub open spec fn pairs_fs(p: Seq<(u64, u64)>, cur: Option<u64>) -> Option<u64>
     }
 }
 
-/// `apply_settings`' cost over a uni call's events is linear in the call: at most `d / 3 + 1` events (the capacity) and
-/// at most `(d + buffered) / 2` SETTINGS pairs (`UniStream::on_data`).
-pub(crate) proof fn lemma_settings_apply_cost(ca: nat, n: nat, pairs: nat, d: nat, b: nat)
-    requires
-        ca <= 1 + n + pairs,
-        n <= d / 3 + 1,
-        2 * pairs <= d + b,
-    ensures
-        ca <= 2 * d + b + 2,
-{
-}
-
 /// The peer's MAX_FIELD_SECTION_SIZE after its uni-stream events `e`, starting from `cur`.
 pub open spec fn events_fs(e: Seq<SpecUniEvent>, cur: Option<u64>) -> Option<u64>
     decreases e.len(),

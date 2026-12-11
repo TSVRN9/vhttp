@@ -18,7 +18,7 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
-use crate::server::{Rand, MAX_FEED};
+use crate::glue::{Rand, MAX_FEED};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::aead::MAX_UDP_PAYLOAD;

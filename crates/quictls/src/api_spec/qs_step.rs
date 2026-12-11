@@ -16,7 +16,7 @@ use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
@@ -26,10 +26,10 @@ verus! {
 
 /// The CRYPTO bytes one TLS step may take per level: the datagram's own (`receive`'s `max`).
 pub open spec fn feed_max(d: Seq<u8>) -> nat {
-    if d.len() <= crate::server::MAX_FEED {
+    if d.len() <= crate::glue::MAX_FEED {
         d.len()
     } else {
-        crate::server::MAX_FEED as nat
+        crate::glue::MAX_FEED as nat
     }
 }
 
@@ -142,7 +142,7 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_i == 0
     &&& s.fed_h == 0
     &&& s.stash is None
-    &&& s.log == Seq::<crate::server::TlsCall>::empty()
+    &&& s.log == Seq::<crate::glue::TlsCall>::empty()
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under

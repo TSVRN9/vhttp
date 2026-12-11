@@ -223,29 +223,6 @@ impl Connection {
             self.rs is None ==> !self.rec_pump_spec() && !self.rec_backlog_spec(),
     {
     }
-
-    /// A connection without the budgeted chain's recovery has no recovery backlog and a zero measure (QC6CUT2-R4: the
-    /// pre-cutover `pump_backlog` and `retire_closed` run on those only).
-    pub proof fn lemma_rec_none_c(&self)
-        requires
-            !self.budgeted(),
-        ensures
-            !self.rec_backlog_spec(),
-            self.rec_measure_spec() == 0,
-    {
-        self.lemma_rec_view();
-    }
-}
-
-/// `rs_kept` is the measure's: the budgeted chain stays and the recovery's measure does not rise (for specs outside
-/// conn: quictls's `backlog_measure`). A broadcast, so the sequence of calls composes without a lemma call per step.
-pub broadcast proof fn lemma_rs_kept_measure(a: Connection, c: Connection)
-    requires
-        #[trigger] Connection::rs_kept(a, c),
-    ensures
-        c.budgeted() == a.budgeted(),
-        c.rec_measure_spec() <= a.rec_measure_spec(),
-{
 }
 
 } // verus!

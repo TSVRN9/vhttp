@@ -3,7 +3,9 @@ name = "os"
 version = "0.1.0"
 edition = "2021"
 
-# The plain-Rust adapter (design §5.2, §5.5): built, never processed by Verus, not shipped until the cutover.
+# The plain-Rust adapter (design §5.2, §5.5): built, never processed by Verus. Its binary (src/main.rs) is the shipped
+# one (CUTOVER), named `os` like its lib so cargo's -p, the dumper's crate list and the dump names agree (lib `mir-os`,
+# bin `mir-os-bin`), as crates/server's lib and bin did.
 [dependencies]
 shell = { path = "../shell" }
 libc = "=0.2.191"

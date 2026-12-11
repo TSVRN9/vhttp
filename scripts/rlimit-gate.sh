@@ -18,7 +18,7 @@ verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "rlimit-gate: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
 PATH="$VERUS_HOME:$PATH"
-ungated="server os"
+ungated="os"
 cap=8000000
 out=${RL_OUT:-$root/target/rlimit}
 mkdir -p "$out"
@@ -28,7 +28,7 @@ cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
-order="wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os"
+order="wire byteq crypto ctcore ctmir h3 tls quic quictls shell os"
 have=$(for d in crates/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tr '\n' ' ')
 want=$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$have" ] || fail "no crates under crates/"

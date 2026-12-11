@@ -1587,17 +1587,6 @@ impl UniStream {
         self.buf.len()
     }
 
-    /// A stream still taking data holds fewer than UNI_BUF_CAP bytes: the cap of the entry points' `F` term (one
-    /// control frame or QPACK instruction at most).
-    pub proof fn lemma_buffered(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.buffered() < UNI_BUF_CAP,
-    {
-    }
-
     pub fn kind(&self) -> (k: UniKind)
         requires
             self.wf(),

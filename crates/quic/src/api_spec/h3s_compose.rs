@@ -10,7 +10,7 @@ use super::h3s_view::SpecH3Server;
 use super::pipe_step::*;
 use crate::aead::SpecKeyPair;
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
-use crate::h3_server::SendError;
+use crate::h3_server_api::SendError;
 use crate::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3_server_api::h3s_body_taken;

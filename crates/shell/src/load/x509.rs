@@ -1501,7 +1501,7 @@ pub fn cert(b: &[u8]) -> (r: (Option<CertInfo>, Ghost<nat>))
 mod tests {
     use super::*;
 
-    // crates/server/tests/data/cert.pem as DER (ecdsa-with-SHA256, P-256, v3, no keyUsage)
+    // crates/os/tests/data/cert.pem as DER (ecdsa-with-SHA256, P-256, v3, no keyUsage)
     const CERT: [u8; 412] = [
       0x30, 0x82, 0x01, 0x98, 0x30, 0x82, 0x01, 0x3f, 0xa0, 0x03, 0x02, 0x01,
       0x02, 0x02, 0x14, 0x09, 0x6e, 0x93, 0x35, 0x15, 0x5c, 0xcd, 0x30, 0x1f,

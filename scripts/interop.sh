@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 set -o pipefail
-# interop.sh ROOT: runs crates/server/tests/interop.rs's ignored tests for each external HTTP/3 client that is present, with
+# interop.sh ROOT: runs crates/os/tests/interop.rs's ignored tests (the shipped binary `os` against each client) for each external HTTP/3 client that is present, with
 # INTEROP_STRICT=1, and requires `test NAME ... ok`. The tests link the shipped build (scripts/ct-lib.sh `shipped`: the
 # release profile under .cargo/shipped.toml, ct-driver as the workspace wrapper; target dir ROOT/target/interop). curl is
 # present when `curl --version` lists HTTP3; quiche when $QUICHE_CLIENT is set, else
@@ -9,7 +9,7 @@ set -o pipefail
 root=${1:?root}
 die() { echo "interop: $*" >&2; exit 1; }
 fail() { die "$@"; }
-[ -f "$root/crates/server/tests/interop.rs" ] || die "no crates/server/tests/interop.rs under $root"
+[ -f "$root/crates/os/tests/interop.rs" ] || die "no crates/os/tests/interop.rs under $root"
 . "$(dirname "$0")/ct-lib.sh"
 T=$root/target/interop
 qs="skipped (no client)"
@@ -30,7 +30,7 @@ run() { # run NAME: the test must print `test NAME ... ok`
     fi
     rm -rf "$T/mir" # the dumper never overwrites a dump: a crate cargo recompiles writes a fresh one
     out=$(cd "$root" && INTEROP_STRICT=1 QUICHE_CLIENT=$q shipped "$drv" "$T/mir" "$shipped_crates" test --release --locked \
-        -p server --test interop --target-dir "$T" -- --ignored --exact "$1" 2>&1) || { printf '%s\n' "$out" >&2; die "$1 failed"; }
+        -p os --test interop --target-dir "$T" -- --ignored --exact "$1" 2>&1) || { printf '%s\n' "$out" >&2; die "$1 failed"; }
     printf '%s\n' "$out" | grep -q "^test $1 \.\.\. ok" || { printf '%s\n' "$out" >&2; die "$1 did not print ok"; }
 }
 [ "$cs" != ok ] || { run curl_fetches; run curl_two_requests; }

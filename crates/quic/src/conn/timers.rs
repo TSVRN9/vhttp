@@ -611,44 +611,6 @@ impl Connection {
         &&& self.rx_measure() <= o.rx_measure()
     }
 
-    pub proof fn lemma_keeps_crypto(&self, o: Connection)
-        requires
-            self.keeps_later(o),
-        ensures
-            self.rx_measure() <= o.rx_measure(),
-            self.crypto_kept(o),
-            drained_kept(*self, o),
-            self.phase_spec() is Open ==> o.phase_spec() is Open,
-            self.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
-    {
-    }
-
-    pub proof fn lemma_keeps_refl(&self)
-        ensures
-            self.keeps_later(*self),
-    {
-    }
-
-    pub proof fn lemma_keeps_trans(&self, m: Connection, o: Connection)
-        requires
-            self.keeps_later(m),
-            m.keeps_later(o),
-        ensures
-            self.keeps_later(o),
-    {
-        assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
-            assert(m.timers_later(t));
-        }
-    }
-
-    pub proof fn lemma_keeps_now(&self, o: Connection)
-        requires
-            self.keeps_later(o),
-        ensures
-            o.now_spec() <= self.now_spec(),
-    {
-    }
-
     pub proof fn lemma_keeps_elim(&self, o: Connection, t: u64)
         requires
             self.keeps_later(o),

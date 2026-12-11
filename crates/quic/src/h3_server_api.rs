@@ -36,7 +36,6 @@ use crate::conn::{B_PUMP, RAND_LEN};
 #[allow(unused_imports)]
 use crate::conn::*;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain, MAX_DATAGRAM};
-use crate::h3_server::SendError;
 use crate::h3s_event::AppEvent;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
@@ -82,6 +81,15 @@ use h3::api::{allowed_h3_body_err, allowed_h3_response_err, cost_log2, h3_fresh}
 use h3::conn::{fields_size, resp_fields};
 
 verus! {
+
+/// `send_response`'s and `send_body`'s refusals (CUTOVER: moved here from the deleted `quic::h3_server`).
+#[cfg_attr(feature = "test-support", derive(Clone, Copy, Debug, PartialEq, Eq))]
+pub enum SendError {
+    /// Earlier output is still waiting for send-buffer room; h3 was not called.
+    Busy,
+    /// h3 refused the response (a stream it can't answer, or an invalid response).
+    Rejected,
+}
 
 /// N6: one pump hands the application at most `7 * EV_CAP` events: it allocates exactly that many slots
 /// (`h3s_drive::pump_core`, `CapVec::new(7 * m)` with `m <= EV_CAP` held stream events, each yielding at most 7).

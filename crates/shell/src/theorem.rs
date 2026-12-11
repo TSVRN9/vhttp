@@ -18,7 +18,7 @@ use quictls::api::{qs_poll_cids_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 use quic::datagram::{PathId, MAX_DATAGRAM};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;

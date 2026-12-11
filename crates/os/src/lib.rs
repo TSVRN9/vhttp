@@ -1,8 +1,8 @@
 //! The plain-Rust adapter (design §5.2, §5.5): the syscalls, and no decision the verified shell could make. `OsIo`
 //! implements `shell::io::Io` by forwarding each method to one std call; `start` reads the operator's arguments and
 //! files, binds the socket with the DF request (the one `unsafe` item), and boots the verified `Server`, whose pub fns
-//! have no requires. The `server-sc` binary (`start` then `Server::run`) arrives with `run` (Task 23) and the first
-//! `Units` implementation (fills SH-*); until the cutover the shipped binary is `crates/server`.
+//! have no requires. The `os` binary (src/main.rs) is `start` then `Server::run` over
+//! `shell::units_g::qsg_needs::ShippedUnits`.
 #![deny(unsafe_code)]
 
 use shell::io::{Io, RAND_POOL};
@@ -125,7 +125,7 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
-/// `server-sc` binary runs before `Server::run`. `cfg` holds the loaded configuration the connections borrow.
+/// `os` binary runs before `Server::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
     let (args, files) = inputs();
     // the verified loader's address (`shell::load::listen`); `boot` refuses the same arguments when this is None
@@ -149,3 +149,37 @@ mod tests {
         assert_eq!(addr_of("[::1]:1".parse().unwrap()).b[17..19], [0, 1]);
     }
 }
+
+// Duvet exceptions the shell carried before the cutover (crates/server/src/lib.rs), kept with the adapter that binds the
+// socket: the shipped binary sets no flow label and reads no ICMP, and the bind requests DF with PMTUDISC_PROBE.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//= type=exception
+//= reason=Every datagram is at most MAX_DATAGRAM, and a path that fails the 1200-byte probe gets only probes and CONNECTION_CLOSE (3d2's P17 gate, Paths::mtu_failed in conn.rs).
+//# QUIC MUST NOT be used if the network path cannot support a
+//# maximum datagram size of at least 1200 bytes.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.7
+//= type=exception
+//= reason=The shell never sets a flow label; any label is the kernel's (the OS UDP stack; carryover sc-cf-shell-exceptions).
+//# The flow label generation MUST be designed to minimize the chances of
+//# linkability with a previously used flow label, as a stable flow label
+//# would enable correlating activity on multiple paths; see Section 9.5.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# An endpoint MUST ignore an ICMP message that claims the PMTU has
+//# decreased below QUIC's smallest allowed maximum datagram size.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# ICMP message validation MUST include matching IP addresses and UDP
+//# ports [RFC8085] and, when possible, connection IDs to an active QUIC
+//# session.
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
+//= type=exception
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
+//# An endpoint MUST NOT increase the PMTU based on ICMP messages; see
+//# Item 6 in Section 3 of [DPLPMTUD].

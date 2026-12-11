@@ -6,9 +6,9 @@
 //! fields, so its ensures read the same over the view.
 use vstd::prelude::*;
 
-use crate::server::TlsCall;
+use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::server::{level_rank, rx_bound};
+use crate::glue::{level_rank, rx_bound};
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]

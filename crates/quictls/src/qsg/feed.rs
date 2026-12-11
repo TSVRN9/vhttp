@@ -8,8 +8,8 @@ use super::*;
 use byteq::budget::{tick, Budget};
 use tls::api_spec::SpecTls;
 #[cfg(verus_keep_ghost)]
-use crate::server::{level_kind, level_rank};
-use crate::server::MAX_FEED;
+use crate::glue::{level_kind, level_rank};
+use crate::glue::MAX_FEED;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::conn_step_crypto_read;
 #[cfg(verus_keep_ghost)]
@@ -28,7 +28,7 @@ use super::events::*;
 use crate::api_spec::qs_ensures::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
-use crate::server::{Rand, TlsCall};
+use crate::glue::{Rand, TlsCall};
 use quic::codes::INTERNAL_ERROR;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use crate::api_spec::qs_view::SpecRand;

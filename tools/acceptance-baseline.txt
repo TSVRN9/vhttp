@@ -40,7 +40,6 @@ quic::Connection::stream_write
 quic::parse_frame
 quic::parse_frame_body
 quic::parse_frame_type
-quic::H3Server::send_response
 quic::HandshakeIds::check_peer_tp
 quic::check_alpn
 quic::parse_payload
@@ -61,7 +60,6 @@ quic::Streams::write_at
 quic::Streams::write_new
 quic::feed_recv
 quic::parse_transport_params
-quictls::QuicServer::send_response
 tls::parse_client_hello
 tls::check_ch_exts
 tls::build_flight

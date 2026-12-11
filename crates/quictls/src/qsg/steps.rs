@@ -9,7 +9,7 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quic::datagram::{SpecOutDatagram, MAX_DATAGRAM};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::conn_step_poll_transmit;

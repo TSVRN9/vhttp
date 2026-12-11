@@ -3,7 +3,7 @@
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
 # dump build is the shipped build's configuration (ct-lib.sh `shipped`, .cargo/shipped.toml), and the
-# crypto, parser and E9 real-tree dumps come from the shipped build itself (`-p server`, run `shipped`):
+# crypto, parser and E9 real-tree dumps come from the shipped build itself (`-p shell -p os`, run `shipped`):
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
 # the real tree's E9 report against tools/ct-driver/expected-e9.txt; the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
@@ -39,7 +39,7 @@ front_bin=$CT_TARGET_DIR/front/release/ct-front
 # dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
 # comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
 # $CT_OUT/<run>, fails unless each crate's mir-<crate>.json exists and passes ct-zarr.py. With $zarr set (a
-# comma-separated list), only those crates' dumps get the ct-zarr diagnostic: the shipped run's server dump is read by
+# comma-separated list), only those crates' dumps get the ct-zarr diagnostic: the shipped run's os dump is read by
 # E9 alone, which lowers no body, and the glue runs (tls, quictls) lower only their roots' bodies, where the translator's
 # own `ul_arr` rejects apply (ct-zarr is a diagnostic over every body; tls's ServerHandshake::proceed holds a `[T; 0]`
 # local that no root reaches).
@@ -90,9 +90,9 @@ cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target
 shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
     --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
 [ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
-# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server -p shell -p os) come from it.
+# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p shell -p os) come from it.
 zarr=crypto,wire,byteq,h3,quic
-dump shipped "$shipped_crates" -p server -p shell -p os
+dump shipped "$shipped_crates" -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
@@ -130,7 +130,7 @@ echo "ct-check: fixtures $n/$n"
 # one instance) equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Then the completeness witness: shell
 # alone (e9-shell.txt) exits 0. Every dump is the shipped build's configuration, Verus's Erase mode (Task 16 lane C), so
 # the Verus attributes and the spec stubs are in it: e9erase's witnesses under e9-crates-erase.txt give
-# tools/ct-fixtures/e9/expected-erase.txt, and the real tree's E9 (the shipped dumps of server and its 7 crates under
+# tools/ct-fixtures/e9/expected-erase.txt, and the real tree's E9 (the shipped dumps of os and its 8 crates under
 # tools/ct-driver/e9-crates.txt) gives tools/ct-driver/expected-e9.txt, both below.
 r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"
@@ -251,11 +251,11 @@ fe test-support test-support 1 '^ct-front: e9: DevFeature: the shipped compile e
 fe spaced x 1 '^ct-front: e9: CfgArg: the shipped compile passes a --cfg value not in canonical form .* in crate e9feat$'
 fe none argfile 1 '^ct-front: e9: CfgArg: a Verus-configuration record holds an @file argument or a --cfg value not in canonical form .*: e9feat$'
 echo "ct-check: e9 feature witnesses 10/10"
-# The real tree: E9 over the shipped build's dumps (server's lib and bin and its 7 workspace crates) under
+# The real tree: E9 over the shipped build's dumps (os's lib and bin and its 8 workspace crates) under
 # tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
 # carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
 # tools/ct-driver/expected-e9.txt, and every verified workspace crate has at least one `ok` root (E9 ran over each dump;
-# server, outside verus! until the cutover, has its lines and its e9-entry line).
+# os, the adapter and E9's one exception (design §5.5), has its lines and its e9-entry line).
 # Its run manifest is tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`):
 # every crate directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus
 # invocation in scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
@@ -267,15 +267,15 @@ r=$CT_OUT/shipped/e9.txt
 rm -f "$r"
 e9rc=0
 # shellcheck disable=SC2046 # the dump paths have no spaces
-hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-os-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
 awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
 diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
 for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
-    if [ "$c" = server ]; then # the unverified shell: none of its own defs is in verus! yet (cutover); E9 must still cover it
-        grep_hits '^e9 .*server::' "$r" > /dev/null && grep_hits '^e9-entry server::main ' "$r" > /dev/null \
-            || fail "e9 real tree: no server line or no e9-entry line for server::main"
+    if [ "$c" = os ]; then # the adapter (design §5.5): outside verus! by design, E9's one exception; E9 must still cover it
+        grep_hits '^e9 .*os::' "$r" > /dev/null && grep_hits '^e9-entry os::main ' "$r" > /dev/null \
+            || fail "e9 real tree: no os line or no e9-entry line for os::main"
         continue
     fi
     grep_hits "^e9 <?$c::.* ok\$" "$r" > /dev/null || fail "e9 real tree: no ok root in crate $c"
@@ -351,6 +351,15 @@ for w in rel-bad rel-nested; do
     diff -u "$fx/expected-cost-$w.txt" "$CT_OUT/$w/costrel-lines.txt" || fail "$w fixtures: lines differ from expected-cost-$w.txt"
 done
 echo "ct-check: wrong-marker fixtures $(cat "$fx/expected-cost-rel-bad.txt" "$fx/expected-cost-rel-nested.txt" | wc -l | tr -d ' ')"
+# The turn-root fixture (fd6-mint-turn): a crate named `shell` whose `server::Server::turn` mints once outside a cycle, in
+# its own workspace. The whole report against expected-cost-rel-turn.txt: it is a `cost-rel` line, not `MintOutsideTurn`.
+dump rel-turn shell --manifest-path "$fx/rel-turn/Cargo.toml"
+r=$CT_OUT/rel-turn/costrel-shell.txt
+front $t costrel "$CT_OUT/rel-turn/mir-shell.json" "$r" "$fx/rel-turn/manifest.txt"
+cost_no_missing "$fx/rel-turn/manifest.txt" "$r"
+LC_ALL=C sort "$r" > "$CT_OUT/rel-turn/costrel-lines.txt"
+diff -u "$fx/expected-cost-rel-turn.txt" "$CT_OUT/rel-turn/costrel-lines.txt" || fail "rel-turn fixture: lines differ from expected-cost-rel-turn.txt"
+echo "ct-check: turn-root fixture $(wc -l < "$fx/expected-cost-rel-turn.txt" | tr -d ' ')"
 
 # The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
 # header index moves with any edit to the function, so NotCounted payloads are stripped here (the
