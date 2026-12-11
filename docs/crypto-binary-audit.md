@@ -793,6 +793,7 @@ The `sext(i1)` select pattern is reachable here too: `select4`, `mont_mul`'s sub
 - RSA shim beyond F2, and all of crypto-bigint/rsa/sha2 (G1). `sha2::compress256` is only used by the shim.
 - Not dudect: no timing was measured. Nothing about data cache behaviour beyond the indices above, instruction cache, branch predictor state from public branches, speculation (Spectre, including bounds-check bypass), `mul` latency on old CPUs, or flag-dependent `cmov` behaviour on future microarchitectures. `cmov` was taken as data-independent as instructed.
 - No zeroisation check. Secrets on the stack and in freed `Vec`s were not examined.
+- **2026-12-11, COST on phase-sc-cost (base phase-sc c5412200), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed; byteq's `capvec.rs` gains `impl SlotType for (u64, u64)` and test-support helpers, and quic's codec builds its lists in `CapVec`s. All 222 function digests are equal to the base's (byte-identical normalised text); the only change is the LLVM hash suffix of the two imported `anon.57d5690d...{6,172}` constants (`I` lines), a name the import's defining unit derives from its module hash. No `U` line changed. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 
 ## Method notes
 
