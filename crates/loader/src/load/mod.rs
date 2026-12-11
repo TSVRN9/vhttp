@@ -29,7 +29,7 @@ use crate::load::pkcs8::*;
 use crate::load::pratt::*;
 use crate::load::rsakey::*;
 use crate::load::x509::*;
-use crate::theorem::Addr;
+use crate::Addr;
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[allow(unused_imports)]
@@ -888,6 +888,10 @@ fn certs_x(f: &[u8]) -> (r: (Option<Vec<Vec<u8>>>, Ghost<nat>))
         i += 1;
     }
     proof {
+        assert(out@.len() == sb.len());
+        assert forall|j: int| 0 <= j < sb.len() implies out.deep_view()[j] == sb.map_values(|b: SpecPemBlock| b.der)[j] by {
+            assert(out@[j]@ == sb[j].der);
+        }
         assert(out.deep_view() =~= sb.map_values(|b: SpecPemBlock| b.der));
         assert(sb.take(bs@.len() as int) =~= sb);
         lemma_tot_der(sb);

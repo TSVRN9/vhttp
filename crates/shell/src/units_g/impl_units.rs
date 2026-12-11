@@ -22,8 +22,8 @@ use crate::compose::slot_tail;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
-use crate::load::config_of;
-use crate::load::load;
+use loader::load::config_of;
+use loader::load::load;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::timers::TimerIndex;

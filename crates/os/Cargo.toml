@@ -6,4 +6,5 @@ edition = "2021"
 # The plain-Rust adapter (design §5.2, §5.5): built, never processed by Verus, not shipped until the cutover.
 [dependencies]
 shell = { path = "../shell" }
+loader = { path = "../loader" }
 libc = "=0.2.191"

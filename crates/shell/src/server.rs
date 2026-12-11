@@ -14,7 +14,7 @@ use crate::compose::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::load::config_of;
+use loader::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;

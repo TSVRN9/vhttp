@@ -2266,8 +2266,16 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
     let ghost nv = nodes_view(ns@, fs@, nf@)[i as int];
     let q = ns[i].q.as_slice();
     let a = ns[i].a.as_slice();
+    let nfs = fs.len();
     let f0 = nf[i].0 as usize;
     let f1 = nf[i].1 as usize;
+    proof {
+        // the casts are the identity: nf[i].1 <= fs.len() <= usize::MAX (stated, so no context has to find it)
+        let p = nf@[i as int];
+        assert(p.0 <= p.1 && p.1 <= nfs);
+        assert(p.1 <= usize::MAX);
+        assert(f0 == p.0 && f1 == p.1);
+    }
     proof {
         lemma_check_node_view(ns@, fs@, nf@, i as int);
     }
@@ -2331,6 +2339,29 @@ proof fn lemma_check_nodes_step(sh: PrattShape, i: nat, work: nat, w: nat)
 {
 }
 
+/// One iteration of `check_nodes`: the ANDed prefix and the work sum, together.
+proof fn lemma_check_nodes_iter(sv: Seq<SpecNode>, sh: PrattShape, i: int, ok: bool, c: bool, work: nat, w: nat)
+    requires
+        0 <= i < sv.len(),
+        ok == ok_upto(sv, i),
+        c == node_ok(sv.take(i), sv[i]),
+        work == c_check_nodes_upto(sh, i as nat),
+        w == c_check_node(sh, i),
+    ensures
+        (ok && c) == ok_upto(sv, i + 1),
+        c_check_nodes_upto(sh, (i + 1) as nat) == work + 1 + w,
+{
+    lemma_nodes_ok_step(sv, i, ok, c);
+    lemma_check_nodes_step(sh, i as nat, work, w);
+}
+
+/// The shape has one q per node.
+proof fn lemma_shape_q_len(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>)
+    ensures
+        shape(ns, fs, nf).q.len() == ns.len(),
+{
+}
+
 /// `nodes_ok`: every node checks against the ones before it. Constant time in the nodes' and factors' octets and
 /// exponents (a CT root, tools/ct-driver/manifest-parsers.txt): it branches only on the shape, the node count, each
 /// node's factor range `nf` and the octet lengths, and every node is checked, the verdicts ANDed.
@@ -2363,19 +2394,16 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
     {
         let (c, Ghost(w)) = check_node(ns, fs, nf, i);
         proof {
-            lemma_nodes_ok_step(sv, i as int, ok, c);
-        }
-        ok = ok & c;
-        proof {
-            lemma_check_nodes_step(sh, i as nat, work, w);
+            lemma_check_nodes_iter(sv, sh, i as int, ok, c, work, w);
             work = work + 1 + w;
         }
+        ok = ok & c;
         i += 1;
     }
     proof {
-        assert(sh.q.len() == ns@.len());
         assert(sv.len() == ns@.len());
         lemma_ok_upto_ends(sv);
+        lemma_shape_q_len(ns@, fs@, nf@);
     }
     (ok, Ghost(work))
 }
@@ -2539,17 +2567,31 @@ proof fn lemma_lucas_bound(s: PrattShape, i: nat, lq: nat, la: nat, f0: nat, k: 
     ensures
         c_lucas_factors(s, i, lq, lq, la, f0, k) <= ((k - f0) as nat) * (1400 * lq * lq * lq + 120 * (lq * lq)
             + c_listed_in(s.q, i, lq)),
+{
+    let m: nat = 1400 * lq * lq * lq + 120 * (lq * lq) + c_listed_in(s.q, i, lq);
+    assert forall|j: int| f0 <= j < k implies c_lucas_step(s, i, j, lq, lq, la) <= m by {
+        lemma_lucas_step_bound(s, i, j, lq, la);
+    }
+    lemma_lucas_bound_m(s, i, lq, la, f0, k, m);
+}
+
+/// `lemma_lucas_bound` with the per-step bound `m` an atom: the induction has no nonlinear terms in its queries.
+proof fn lemma_lucas_bound_m(s: PrattShape, i: nat, lq: nat, la: nat, f0: nat, k: nat, m: nat)
+    requires
+        f0 <= k,
+        forall|j: int| f0 <= j < k ==> c_lucas_step(s, i, j, lq, lq, la) <= m,
+    ensures
+        c_lucas_factors(s, i, lq, lq, la, f0, k) <= ((k - f0) as nat) * m,
     decreases k,
 {
     if k > f0 {
         let j = (k - 1) as nat;
-        lemma_lucas_bound(s, i, lq, la, f0, j);
-        lemma_lucas_step_bound(s, i, j as int, lq, la);
+        lemma_lucas_bound_m(s, i, lq, la, f0, j, m);
         lemma_bound_step(
             c_lucas_factors(s, i, lq, lq, la, f0, j),
             c_lucas_step(s, i, j as int, lq, lq, la),
             (j - f0) as nat,
-            1400 * lq * lq * lq + 120 * (lq * lq) + c_listed_in(s.q, i, lq),
+            m,
         );
     }
 }
