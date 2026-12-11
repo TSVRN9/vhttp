@@ -143,7 +143,23 @@ pub open spec fn units_frame(old: SpecServer, new: SpecServer, slot: Option<Conn
 
 /// Handshakes in progress: slots whose connection has not completed.
 pub open spec fn handshakes(s: SpecServer) -> Set<ConnId> {
-    s.slots.dom().filter(|c: ConnId| !s.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt))
+    s.slots.dom().filter(|c: ConnId| slot_in_handshake(s.slots, c))  // rfc-quantity: s.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its load among them
+}
+
+/// Slot `c`'s connection is in its handshake.
+pub open spec fn slot_in_handshake(m: Map<ConnId, SpecSlot>, c: ConnId) -> bool {
+    in_handshake(
+        m[  // rfc-quantity: m[ c] .q: connection c of the server's (RFC 9000 §5.2.2 lets a server refuse a new connection on any ground: its load is its own measure)
+        c]  // rfc-quantity: c: one of the server's connections (RFC 9000 §5.2.2: the load is the server's own measure)
+        .q,
+    )
+}
+
+/// The connection's handshake is not confirmed: its 1-RTT keys are not live (RFC 9001 §4.1.1).
+pub open spec fn in_handshake(q: SpecQuicServer) -> bool {
+    !SpecQuicServer::v_conn_spec(
+        &q,  // rfc-quantity: q: the connection's QUIC state (RFC 9001 §4.1.1: its 1-RTT keys mark the handshake's completion)
+    ).v_live(PacketKind::OneRtt)  // rfc-quantity: (..).v_live(PacketKind::OneRtt): 1-RTT keys installed, which RFC 9001 §4.1.1 ties to the handshake's completion
 }
 
 /// The path `from` takes on slot `c`: one it already has, or a free one now recorded (aud-s6: at most MAX_PATHS).
@@ -251,7 +267,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 /// server under load validate or refuse). The connection's own refusals are `accepted_ok(.., None, ..)`, the
 /// provider's clause (`dispatch_ok`).
 pub open spec fn allowed_refuse_err(old: SpecServer) -> bool {
-    ||| old.slots.dom().len() >= MAX_CONNS
+    ||| old.slots.dom().len() >= MAX_CONNS  // rfc-quantity: old.slots: the server's connections; RFC 9000 §5.2.2 lets a server refuse a new one on any ground, its capacity among them
     ||| handshakes(old).len() >= RETRY_THRESHOLD
 }
 

@@ -146,15 +146,6 @@ pub proof fn lemma_rt_mono(n: nat)
     ;
 }
 
-pub proof fn lemma_tm_mono(n: nat)
-    requires
-        n <= MAX_CONNS,
-    ensures
-        tcost(n) <= x_tm(),
-{
-    crate::timers::lemma_lg_mono(n + 1, MAX_CONNS as nat + 1);
-}
-
 /// Each unit's share covers its calls: a datagram unit (the main call on the datagram and the held events, the
 /// fixed calls), a timer or backlog unit, and one poll of a transmit.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
@@ -182,24 +173,6 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1127012 + u);
     assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
-}
-
-/// The backlog unit's calls at the state it runs on (a connection of `m` bytes, a route table of `rn` entries, `tn`
-/// timers): `pump_backlog`, two timer operations, a route operation and `finish`, within `x_pump`.
-pub proof fn lemma_pump_cost(n: nat, m: nat, rn: nat, tn: nat)
-    requires
-        m <= quictls::api::mem_qs(),
-        rn <= ROUTE_N,
-        tn <= MAX_CONNS,
-    ensures
-        quictls::api::x_qs_bytes(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat, m) + 2
-            * tcost(tn) + super::draw::x_draw() + x_finish() <= x_pump(n),
-        quic::api::cost::x_route_op(rn) <= x_rt(),
-{
-    lemma_unit_covers(0, n);
-    lemma_q_mono(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat, m);
-    lemma_rt_mono(rn);
-    lemma_tm_mono(tn);
 }
 
 /// A connection call on `d1 <= d2` bytes, at a connection within its reservation, costs at most `x_q(d2)`.
