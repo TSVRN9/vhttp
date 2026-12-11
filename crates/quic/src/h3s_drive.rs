@@ -525,6 +525,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     ) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(

@@ -119,8 +119,8 @@ fn crypto_empty_keeps_end() {
     assert_eq!(c.end(), 10);
 }
 
-/// The out-of-order bytes are counted wherever past the contiguous end they lie (RFC 9000 §7.5); CMEM-R2b: the
-/// unread in-order bytes count against the same limit until read.
+/// The out-of-order bytes are counted wherever past the contiguous end they lie (RFC 9000 §7.5); FLOOR-R2: the
+/// unread in-order bytes count against `MAX_CRYPTO_HELD`, not the out-of-order limit.
 #[test]
 fn crypto_window_from_contiguous() {
     let mut c = CryptoStream::new();
@@ -128,9 +128,9 @@ fn crypto_window_from_contiguous() {
     assert_eq!(c.on_crypto(16000, &[2; 500]), Ok(()));
     assert_eq!(c.end(), 16500);
     assert_eq!(c.on_crypto(20000, &[3; 2884]), Ok(()));
-    assert_eq!(c.on_crypto(40000, &[3]), Err(CRYPTO_BUFFER_EXCEEDED));
-    assert_eq!(read(&mut c).len(), 13000);
     assert_eq!(c.on_crypto(40000, &[3; 13000]), Ok(()));
+    assert_eq!(c.on_crypto(60000, &[3]), Err(CRYPTO_BUFFER_EXCEEDED));
+    assert_eq!(read(&mut c).len(), 13000);
     assert_eq!(c.on_crypto(60000, &[3]), Err(CRYPTO_BUFFER_EXCEEDED));
 }
 
@@ -190,8 +190,11 @@ fn crypto_held_bytes_limit() {
     assert_eq!(c.on_crypto(100_000, &[2; 8191]), Ok(()));
     assert_eq!(c.on_crypto(1 << 40, &[3]), Ok(()));
     assert_eq!(c.on_crypto((1 << 40) + 10, &[4]), Err(CRYPTO_BUFFER_EXCEEDED));
-    // CMEM-R2b: bytes that become in-order still count until read.
-    assert_eq!(c.on_crypto(0, &[0]), Err(CRYPTO_BUFFER_EXCEEDED));
+    // FLOOR-R2: bytes that become in-order count against `MAX_CRYPTO_HELD` until read.
+    assert_eq!(c.on_crypto(0, &[0]), Ok(()));
+    let mut h = CryptoStream::new();
+    assert_eq!(h.on_crypto(0, &[0; 81919]), Ok(()));
+    assert_eq!(h.on_crypto(81919, &[0]), Err(CRYPTO_BUFFER_EXCEEDED));
 }
 
 /// 4096 disjoint runs are held; a 4097th is refused, and a frame joining two runs frees one.

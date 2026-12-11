@@ -230,6 +230,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     )
         requires
             old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -245,8 +246,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost rxv = rx@;
         proof {
             lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt)), largest3(c0));
             reveal(rx_of);
             assert(plains_load(rxv.packets) <= d@.len());
+            lemma_v_room_mono(c0, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(rxv.packets));
         }
         let Rx { packets, error, reset_tail } = rx;
         proof {
@@ -319,6 +322,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     )
         requires
             old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -354,8 +358,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost rxv = rx@;
         proof {
             lemma_open_datagram_load(d@, rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            lemma_open_datagram_crypto(d@, rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt)), largest3(c0));
             reveal(rx_of);
             assert(plains_load(rxv.packets) <= d@.len());
+            lemma_v_room_mono(c0, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(rxv.packets));
         }
         if all_to_g(&rx, first.as_slice()) {
             let Rx { packets, error, reset_tail } = rx;

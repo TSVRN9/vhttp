@@ -727,6 +727,68 @@ impl Connection {
         &&& self.peer_tp is Some ==> o.peer_tp is Some
     }
 
+    /// Ruling FLOOR-R3: while open, every level has room for `g` more CRYPTO positions within `MAX_CRYPTO_HELD`
+    /// (`on_datagram_b` requires it for its packets' CRYPTO bytes, so a refusal is §7.5's: `lemma_crypto_floor_held`).
+    pub closed spec fn crypto_room(&self, g: nat) -> bool {
+        self.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.crypto_held(k) + g
+            <= crate::crypto_stream::MAX_CRYPTO_HELD
+    }
+
+    /// The room left after a step that held at most `g1` more: `g` less `g1`.
+    pub proof fn lemma_room_kept(o: Connection, c: Connection, g1: nat, g2: nat, g: nat)
+        requires
+            c.crypto_kept_g(o, g1),
+            o.crypto_room(g),
+            g1 + g2 <= g,
+        ensures
+            c.crypto_room(g2),
+    {
+        if c.phase_spec() is Open {
+            assert forall|k: PacketKind| #[trigger] c.crypto_held(k) + g2 <= crate::crypto_stream::MAX_CRYPTO_HELD by {
+                assert(o.crypto_held(k) + g <= crate::crypto_stream::MAX_CRYPTO_HELD);
+            }
+        }
+    }
+
+    /// Room from the positions held.
+    pub proof fn lemma_room_held(c: Connection, g: nat)
+        requires
+            forall|k: PacketKind| #[trigger] c.crypto_held(k) + g <= crate::crypto_stream::MAX_CRYPTO_HELD,
+        ensures
+            c.crypto_room(g),
+    {
+    }
+
+    /// `crypto_held_ok` leaves room for a datagram (the legacy glue's calls).
+    pub proof fn lemma_room_held_ok(c: Connection)
+        requires
+            c.phase_spec() is Open ==> helpers::crypto_held_ok(c),
+        ensures
+            c.crypto_room(crate::aead::MAX_UDP_PAYLOAD as nat),
+    {
+        crate::crypto_stream::lemma_crx_store_bytes();
+    }
+
+    /// Room for `g` is room for a level's frame of `g` bytes.
+    pub proof fn lemma_room_level(c: Connection, k: PacketKind, g: nat)
+        requires
+            c.crypto_room(g),
+            c.phase_spec() is Open,
+        ensures
+            c.crx_spec(k).held_spec() + g <= crate::crypto_stream::MAX_CRYPTO_HELD,
+    {
+        assert(c.crypto_held(k) + g <= crate::crypto_stream::MAX_CRYPTO_HELD);
+    }
+
+    /// The view's room is the connection's.
+    pub proof fn lemma_room_view(c: Connection, g: nat)
+        ensures
+            c.crypto_room(g) == crate::api_spec::conn_vocab::v_crypto_room(c.view_spec(), g),
+    {
+        bridge::lemma_bridge_crypto_held();
+        bridge::lemma_bridge_phase_spec();
+    }
+
     /// `crypto_kept` without the transport-parameters frame.
     pub closed spec fn crypto_kept_base(&self, o: Connection) -> bool {
         self.crypto_kept_but(o, None)
@@ -854,8 +916,8 @@ impl Connection {
             forall|k: PacketKind|
                 #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
             forall|k: PacketKind| crypto_drained(c, k) ==> #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
-            // CMEM-R2b: every level holds at most `MAX_CRYPTO_BUFFER` positions, unread in-order ones included.
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
+            // CMEM-R2b: every level holds at most `MAX_CRYPTO_HELD` positions, unread in-order ones included.
+            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD,
             // D6's slot rule: a level still taking frames has an empty slot; a non-empty slot, an empty store.
             forall|k: PacketKind| #[trigger] crypto_open_level(c, k) ==> c.crypto_td(k) == 0,
             forall|k: PacketKind| #[trigger] c.crypto_td(k) > 0 ==> c.crypto_held(k) == 0,
@@ -898,7 +960,7 @@ impl Connection {
                 PacketKind::OneRtt => {},
             }
         }
-        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER by {
+        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},

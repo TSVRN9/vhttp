@@ -622,6 +622,9 @@ pub fn accept_datagram_b(
     let ghost ld = plains_load(plains_view(rx.packets@));
     proof {
         lemma_pipe_le(c_dgram(ld), ld, d.len() as nat);
+        // FLOOR-R3: a fresh connection holds nothing, and the datagram's CRYPTO bytes fit a UDP payload.
+        Connection::lemma_held_le_backlog(c0);
+        Connection::lemma_room_held(c0, g);
     }
     c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
     proof {
@@ -647,6 +650,8 @@ pub fn receive_b(
         old(c).wf(),
         old(c).budgeted(),
         old(c).settled(),
+        // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+        old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
     ensures
         final(c).wf(),
@@ -690,6 +695,8 @@ pub fn receive_b(
             ],
         );
         lemma_pipe_le(c_dgram(ld), ld, d.len() as nat);
+        Connection::lemma_crypto_kept_g_refl(*c, 0);
+        Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
     }
     c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
     let ghost c1 = *c;
@@ -725,6 +732,8 @@ pub fn refeed_one_rtt_b(
         old(c).wf(),
         old(c).budgeted(),
         old(c).settled(),
+        // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+        old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
         old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
     ensures
         final(c).wf(),
@@ -790,6 +799,10 @@ pub fn refeed_one_rtt_b(
     }
     if all_to(&rx, first.as_slice()) {
         let ghost c0 = *c;
+        proof {
+            Connection::lemma_crypto_kept_g_refl(*c, 0);
+            Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
+        }
         c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);

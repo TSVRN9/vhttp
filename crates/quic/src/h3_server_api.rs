@@ -393,6 +393,8 @@ pub trait H3ServerApi: Sized {
     )
         requires
             old(self).wf(),
+            // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -412,6 +414,8 @@ pub trait H3ServerApi: Sized {
     )
         requires
             old(self).wf(),
+            // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
             old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
@@ -436,6 +440,7 @@ pub trait H3ServerApi: Sized {
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
                 old(self).mem_len(),

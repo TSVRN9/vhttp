@@ -23,9 +23,14 @@ broadcast use vstd::set_lib::range_set_properties;
 //# Implementations MUST support buffering at least 4096 bytes of data
 //# received in out-of-order CRYPTO frames.
 // A fixed 16 KiB of out-of-order bytes held (§7.5's floor is 4096), chosen from observed ClientHellos; carryover sc-cf-clienthello-size replaces it with a bound that holds every legal ClientHello.
-/// Out-of-order bytes held (positions received past `crypto_contiguous`) are at most this, and so are all the
-/// positions held, unread in-order ones included (CMEM-R2b), which bounds the store whether or not TLS reads (T7).
+/// Out-of-order bytes held (positions received past `crypto_contiguous`) are at most this.
 pub const MAX_CRYPTO_BUFFER: u64 = 16384;
+
+/// All the positions held, unread in-order ones included, are at most this (CMEM-R2b, ruling FLOOR-R2): the
+/// out-of-order allowance and one UDP datagram (`aead::MAX_UDP_PAYLOAD`) of in-order bytes, which TLS reads only after
+/// the datagram's frames are in. The store is bounded whether or not TLS reads (T7); quinn, quiche and ngtcp2 hand
+/// in-order CRYPTO data to TLS per frame, so it never counts against their reordering limit either.
+pub const MAX_CRYPTO_HELD: u64 = 81919;
 
 /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each. The least value §7.5
 /// allows (CMEM-R4): 4096 out-of-order bytes may lie in 4096 runs of one byte (`lemma_crypto_floor`).
@@ -33,13 +38,15 @@ pub const MAX_CRYPTO_RANGES: usize = 4096;
 
 /// T7: the most a store, or its teardown slot, takes: a node per run of the window (the in-order one and
 /// `MAX_CRYPTO_RANGES` more) and per `K` bytes of a follower chunk, and the bytes (`Frags::lemma_heap`).
-pub const CRX_STORE_BYTES: u64 = 286_784;
+pub const CRX_STORE_BYTES: u64 = 385_023;
 
-/// `CRX_STORE_BYTES` is `64 · (MAX_CRYPTO_RANGES + 1 + MAX_CRYPTO_BUFFER / K) + MAX_CRYPTO_BUFFER`.
+/// `CRX_STORE_BYTES` is `64 · (MAX_CRYPTO_RANGES + 1 + MAX_CRYPTO_HELD / K) + MAX_CRYPTO_HELD`, and
+/// `MAX_CRYPTO_HELD` is `MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD`.
 pub proof fn lemma_crx_store_bytes()
     ensures
         CRX_STORE_BYTES as nat == (crate::mem::CHUNK_NODE_BYTES as nat) * ((MAX_CRYPTO_RANGES as nat) + 1
-            + (MAX_CRYPTO_BUFFER as nat) / (K as nat)) + MAX_CRYPTO_BUFFER as nat,
+            + (MAX_CRYPTO_HELD as nat) / (K as nat)) + MAX_CRYPTO_HELD as nat,
+        MAX_CRYPTO_HELD as nat == MAX_CRYPTO_BUFFER as nat + crate::aead::MAX_UDP_PAYLOAD as nat,
 {
 }
 
@@ -93,8 +100,9 @@ pub open spec fn held_after(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
 
 /// The errors `on_crypto` may return: CRYPTO_BUFFER_EXCEEDED when a non-empty frame would take
 /// the out-of-order bytes held past `MAX_CRYPTO_BUFFER`, or their runs past `MAX_CRYPTO_RANGES`, or all the positions
-/// held, unread in-order ones included, past `MAX_CRYPTO_BUFFER` (CMEM-R2b: the buffer is not expanded for bytes TLS
-/// has not read, so the store is bounded whether or not TLS reads; out-of-order bytes count wherever they lie).
+/// held, unread in-order ones included, past `MAX_CRYPTO_HELD` (CMEM-R2b: the store is bounded whether or not TLS
+/// reads; out-of-order bytes count wherever they lie). The last never fires for a frame with room
+/// (`lemma_crypto_floor_held`), which `Connection::on_datagram_b` requires (ruling FLOOR-R3).
 /// Only the frame's positions count, not its bytes (`lemma_ooo_bytes_free`). During the
 /// handshake the close is required; after it, closing is the chosen one of two MAYs.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
@@ -110,7 +118,7 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
     &&& c == CRYPTO_BUFFER_EXCEEDED
     &&& len > 0
     &&& ooo_held(s, offset, d) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, d) > MAX_CRYPTO_RANGES as nat
-        || held_after(s, offset, d) > MAX_CRYPTO_BUFFER
+        || held_after(s, offset, d) > MAX_CRYPTO_HELD
 }
 
 /// The out-of-order positions depend on the frame's length, not its bytes.
@@ -172,37 +180,36 @@ proof fn lemma_crypto_allowed_err_16385(s: CryptoStream)
     assert(ooo_received(s, 16385, b) =~= Set::<nat>::range(1, 16386));
 }
 
-/// And it allows CMEM-R2b's refusal: with 16384 unread in-order bytes held, a frame adding a byte may close, though
-/// it holds no byte out of order.
+/// And it allows CMEM-R2b's refusal: with `MAX_CRYPTO_HELD` unread in-order bytes held, a frame adding a byte may
+/// close, though it holds no byte out of order (a caller with room never reaches it: `lemma_crypto_floor_held`).
 proof fn lemma_crypto_allowed_err_held(s: CryptoStream)
     requires
         s.base_spec() == 0,
-        s.inserted_frames() == Seq::<(nat, Seq<u8>)>::empty().push((0nat, Seq::new(16384, |_i: int| 0u8))),
+        s.inserted_frames() == Seq::<(nat, Seq<u8>)>::empty().push((0nat, Seq::new(81919, |_i: int| 0u8))),
     ensures
-        held_after(s, 16384, Seq::new(1, |_i: int| 0u8)) == 16385,
-        crypto_allowed_err(s, 16384, 1, CRYPTO_BUFFER_EXCEEDED),
+        held_after(s, 81919, Seq::new(1, |_i: int| 0u8)) == 81920,
+        crypto_allowed_err(s, 81919, 1, CRYPTO_BUFFER_EXCEEDED),
 {
     let e = Seq::<(nat, Seq<u8>)>::empty();
-    let a = Seq::new(16384, |_i: int| 0u8);
+    let a = Seq::new(81919, |_i: int| 0u8);
     let b = Seq::new(1, |_i: int| 0u8);
     lemma_received_push(e, 0, a);
-    lemma_received_push(s.inserted_frames(), 16384, b);
+    lemma_received_push(s.inserted_frames(), 81919, b);
     assert(rfc_received(e) =~= Map::<nat, u8>::empty());
-    let m = rfc_received(s.inserted_frames().push((16384nat, b)));
-    assert(m.dom().filter(|p: nat| p >= 0) =~= Set::<nat>::range(0, 16385));
+    let m = rfc_received(s.inserted_frames().push((81919nat, b)));
+    assert(m.dom().filter(|p: nat| p >= 0) =~= Set::<nat>::range(0, 81920));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
 //# Implementations MUST support buffering at least 4096 bytes of data
 //# received in out-of-order CRYPTO frames.
 /// The floor: a frame after which at most 4096 out-of-order bytes are held is never refused, however far past the
-/// contiguous end they lie, while the unread in-order bytes leave the 4096 room (CMEM-R2b: they count against the same
-/// buffer; quictls reads every call, `quictls::lemma_crypto_floor_composed`). Each run holds a byte, so the runs are
-/// at most 4096 too.
+/// contiguous end they lie, while the unread in-order bytes leave the 4096 room (CMEM-R2b: they count against
+/// `MAX_CRYPTO_HELD`). Each run holds a byte, so the runs are at most 4096 too.
 pub proof fn lemma_crypto_floor(s: CryptoStream, offset: u64, d: Seq<u8>)
     requires
         rfc_contiguous(rfc_received(s.inserted_frames().push((offset as nat, d)))) - s.base_spec() + 4096
-            <= MAX_CRYPTO_BUFFER,
+            <= MAX_CRYPTO_HELD,
         s.base_spec() <= rfc_contiguous(rfc_received(s.inserted_frames().push((offset as nat, d)))),
         // Stated over the RFC set itself, not through `ooo_held`, so that a redefinition of the
         // predicate's quantities cannot carry the floor with it (rule 1d).
@@ -236,43 +243,59 @@ pub proof fn lemma_crypto_floor(s: CryptoStream, offset: u64, d: Seq<u8>)
     vstd::set_lib::lemma_len_union(r, o);
 }
 
-/// The floor over a well-formed stream (CMEM-R2b): with the positions held plus the frame leaving 4096 room, a frame
-/// after which at most 4096 out-of-order bytes are held is never refused. The positions the frame makes in-order were
-/// held before or are the frame's.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+//# Implementations MUST support buffering at least 4096 bytes of data
+//# received in out-of-order CRYPTO frames.
+/// §7.5's floor passed: once `d` at `off` is in, more than 4096 positions lie past the contiguous end, counted in the
+/// RFC set itself (rule 1d).
+pub open spec fn crypto_floor_exceeded(s: CryptoStream, off: u64, d: Seq<u8>) -> bool {
+    rfc_received(s.inserted_frames().push((off as nat, d))).dom().filter(
+        |p: nat| p > rfc_contiguous(rfc_received(s.inserted_frames().push((off as nat, d)))),
+    ).len() > 4096
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+//# Implementations MUST support buffering at least 4096 bytes of data
+//# received in out-of-order CRYPTO frames.
+/// The floor over a well-formed stream with room for the frame (CMEM-R2b, ruling FLOOR-R2): the positions held plus
+/// the frame's are within `MAX_CRYPTO_HELD`, so a refusal holds more than 4096 positions past the contiguous end once
+/// the frame is in, in the RFC set itself (rule 1d), which is at most the bytes that arrived in out-of-order frames
+/// (ruling FLOOR-R1). `Connection::on_datagram_b` requires the room: a call starts within `MAX_CRYPTO_BUFFER` and adds
+/// at most a datagram.
 pub proof fn lemma_crypto_floor_held(s: CryptoStream, offset: u64, d: Seq<u8>)
     requires
         s.wf(),
-        s.held_spec() + d.len() + 4096 <= MAX_CRYPTO_BUFFER,
-        rfc_received(s.inserted_frames().push((offset as nat, d))).dom().filter(
-            |p: nat| p > rfc_contiguous(rfc_received(s.inserted_frames().push((offset as nat, d)))),
-        ).len() <= 4096,
+        s.held_spec() + d.len() <= MAX_CRYPTO_HELD,
     ensures
-        forall|c: u64| !#[trigger] crypto_allowed_err(s, offset, d.len(), c),
+        held_after(s, offset, Seq::new(d.len(), |_i: int| 0u8)) <= MAX_CRYPTO_HELD,
+        forall|c: u64| #[trigger] crypto_allowed_err(s, offset, d.len(), c) ==> ooo_held(
+            s,
+            offset,
+            Seq::new(d.len(), |_i: int| 0u8),
+        ) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, Seq::new(d.len(), |_i: int| 0u8)) > MAX_CRYPTO_RANGES as nat,
+        forall|c: u64| #[trigger] crypto_allowed_err(s, offset, d.len(), c) ==> crypto_floor_exceeded(s, offset, d),
 {
+    let z = Seq::new(d.len(), |_i: int| 0u8);
     let m = rfc_received(s.ins@);
+    let mz = rfc_received(s.ins@.push((offset as nat, z)));
     let m2 = rfc_received(s.ins@.push((offset as nat, d)));
     s.lemma_core();
     s.st.lemma_wf();
-    lemma_received_push(s.ins@, offset as nat, d);
-    lemma_contiguous_exists(m2);
-    let c2 = rfc_contiguous(m2);
-    // The contiguous end only grows.
-    if c2 < s.contig {
-        assert(m.contains_key(c2));
-    }
-    let r = Set::<nat>::range(s.base as nat, c2);
+    lemma_received_push(s.ins@, offset as nat, z);
     let f = Set::<nat>::range(offset as nat, offset as nat + d.len());
-    assert(r.subset_of(s.st.view().dom() + f)) by {
-        assert forall|p: nat| #[trigger] r.contains(p) implies (s.st.view().dom() + f).contains(p) by {
-            assert(m2.contains_key(p));
+    let h = mz.dom().filter(|p: nat| p >= s.base_spec());
+    assert(h.subset_of(s.st.view().dom() + f)) by {
+        assert forall|p: nat| #[trigger] h.contains(p) implies (s.st.view().dom() + f).contains(p) by {
             if !f.contains(p) {
                 assert(m.contains_key(p));
             }
         }
     }
-    vstd::set_lib::lemma_len_subset(r, s.st.view().dom() + f);
+    vstd::set_lib::lemma_len_subset(h, s.st.view().dom() + f);
     vstd::set_lib::lemma_len_union(s.st.view().dom(), f);
-    lemma_crypto_floor(s, offset, d);
+    lemma_ooo_bytes_free(s, offset, d);
+    assert(ooo_received(s, offset, d) =~= m2.dom().filter(|p: nat| p > rfc_contiguous(m2)));
+    lemma_runs_le_len(ooo_received(s, offset, z));
 }
 
 /// The positions of `s` past `c`.
@@ -403,8 +426,8 @@ impl CryptoStream {
         &&& runs(above(m.dom(), self.contig as nat)) <= MAX_CRYPTO_RANGES
         &&& crate::avl::keys_lt(self.td, self.base)
         &&& crate::avl::seq(self.td).len() <= self.base
-        // CMEM-R2b: at most `MAX_CRYPTO_BUFFER` positions held, and the slot at most a store's bytes (T7).
-        &&& self.st.held_spec() <= MAX_CRYPTO_BUFFER
+        // CMEM-R2b: at most `MAX_CRYPTO_HELD` positions held, and the slot at most a store's bytes (T7).
+        &&& self.st.held_spec() <= MAX_CRYPTO_HELD
         &&& crate::mem::chunk_bytes(crate::avl::seq(self.td)) <= CRX_STORE_BYTES
     }
 
@@ -430,7 +453,7 @@ impl CryptoStream {
             self.st.held_spec() == (self.contig - self.base) + above(rfc_received(self.ins@).dom(), self.contig as nat).len(),
             self.st.held_spec() <= (self.contig - self.base) + MAX_CRYPTO_BUFFER,
             self.hi <= self.base ==> self.st.held_spec() == 0,
-            self.st.held_spec() <= MAX_CRYPTO_BUFFER,
+            self.st.held_spec() <= MAX_CRYPTO_HELD,
             self.st.count_spec() <= MAX_CRYPTO_RANGES + 1,
     {
         let m = rfc_received(self.ins@);
@@ -459,7 +482,7 @@ impl CryptoStream {
             self.held_spec() <= (crypto_contiguous(*self) - self.base_spec()) + MAX_CRYPTO_BUFFER,
             self.drained() ==> self.held_spec() <= MAX_CRYPTO_BUFFER,
             // CMEM-R2b: every position held, unread in-order ones included.
-            self.held_spec() <= MAX_CRYPTO_BUFFER,
+            self.held_spec() <= MAX_CRYPTO_HELD,
             self.end_spec() <= self.base_spec() ==> self.held_spec() == 0,
     {
         self.lemma_core();
@@ -702,7 +725,7 @@ impl CryptoStream {
                 work = work + cw;
                 lemma_held_after(a, offset, data@);
             }
-            if h > MAX_CRYPTO_BUFFER {
+            if h > MAX_CRYPTO_HELD {
                 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
                 //# If an endpoint does not expand its buffer, it MUST close
                 //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -757,7 +780,9 @@ impl CryptoStream {
         proof {
             lemma_held_after(a, offset, data@);
         }
-        if h > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
+        // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
+        let io = self.contig - self.base;
+        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
             //# If an endpoint does not expand its buffer, it MUST close
             //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -790,7 +815,7 @@ impl CryptoStream {
             old(self).wf(),
             offset + data@.len() <= VARINT_MAX,
             offset <= old(self).contig < offset + data@.len(),
-            put(old(self).st.view(), old(self).contig as nat, offset as nat, data@).dom().len() <= MAX_CRYPTO_BUFFER,
+            put(old(self).st.view(), old(self).contig as nat, offset as nat, data@).dom().len() <= MAX_CRYPTO_HELD,
         ensures
             !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             stepped(*final(self), *old(self), offset, data@),
@@ -1075,8 +1100,8 @@ proof fn lemma_store_bytes(a: CryptoStream)
     a.st.lemma_heap();
     a.st.lemma_nodes_le_held();
     lemma_crx_store_bytes();
-    vstd::arithmetic::div_mod::lemma_div_is_ordered(a.st.held_spec() as int, MAX_CRYPTO_BUFFER as int, K as int);
-    assert(a.st.nodes() <= 4225);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(a.st.held_spec() as int, MAX_CRYPTO_HELD as int, K as int);
+    assert(a.st.nodes() <= 4736);
 }
 
 /// The store after `put` holds exactly the positions held once the frame is in (CMEM-R2b's quantity): the received
@@ -1197,6 +1222,7 @@ proof fn lemma_ooo_count(a: CryptoStream, off: u64, d: Seq<u8>)
 }
 
 /// `lemma_ooo_count`'s store after `put`: the received bytes at or past `base`, around the unchanged contiguous end.
+#[verifier::spinoff_prover]
 proof fn lemma_put_dom(a: CryptoStream, off: u64, d: Seq<u8>)
     requires
         a.wf(),
@@ -1225,7 +1251,7 @@ proof fn lemma_put_dom(a: CryptoStream, off: u64, d: Seq<u8>)
 proof fn lemma_ooo_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
     requires
         a.wf(),
-        put(a.st.view(), a.contig as nat, off as nat, d).dom().len() <= MAX_CRYPTO_BUFFER,
+        put(a.st.view(), a.contig as nat, off as nat, d).dom().len() <= MAX_CRYPTO_HELD,
         off > a.contig,
         d.len() > 0,
         off + d.len() <= VARINT_MAX,
@@ -1295,7 +1321,7 @@ proof fn lemma_ooo_views(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
 proof fn lemma_fill_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
     requires
         a.wf(),
-        put(a.st.view(), a.contig as nat, off as nat, d).dom().len() <= MAX_CRYPTO_BUFFER,
+        put(a.st.view(), a.contig as nat, off as nat, d).dom().len() <= MAX_CRYPTO_HELD,
         off <= a.contig < off + d.len(),
         off + d.len() <= VARINT_MAX,
         b.st.wf(),
@@ -1613,7 +1639,7 @@ impl CryptoStream {
             proof {
                 lemma_held_after(a, offset, data@);
             }
-            if h > MAX_CRYPTO_BUFFER {
+            if h > MAX_CRYPTO_HELD {
                 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
                 //# If an endpoint does not expand its buffer, it MUST close
                 //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -1660,7 +1686,9 @@ impl CryptoStream {
         proof {
             lemma_held_after(a, offset, data@);
         }
-        if h > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
+        // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
+        let io = self.contig - self.base;
+        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
             //# If an endpoint does not expand its buffer, it MUST close
             //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -1689,7 +1717,7 @@ impl CryptoStream {
             old(self).wf(),
             offset + data@.len() <= VARINT_MAX,
             offset <= old(self).contig < offset + data@.len(),
-            put(old(self).st.view(), old(self).contig as nat, offset as nat, data@).dom().len() <= MAX_CRYPTO_BUFFER,
+            put(old(self).st.view(), old(self).contig as nat, offset as nat, data@).dom().len() <= MAX_CRYPTO_HELD,
             old(bud).n() >= 12 * data@.len() + 16570,
         ensures
             !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
@@ -1882,3 +1910,4 @@ impl CryptoStream {
 }
 
 const _: () = assert!(MAX_CRYPTO_BUFFER >= 4096);
+const _: () = assert!(MAX_CRYPTO_HELD == MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD as u64);

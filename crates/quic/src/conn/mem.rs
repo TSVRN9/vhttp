@@ -348,7 +348,7 @@ pub proof fn lemma_conn_mem_sum()
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2161056 + 2469128 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2455773 + 2469128 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 
