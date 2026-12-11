@@ -359,6 +359,7 @@ impl<'a> QuicServer<'a> {
         let ghost c1 = self.h3.conn_spec();
         // The same datagram and path as the first pass, with its own randomness: the first
         // pass's `on_datagram` reset the challenge slices it drew.
+        proof { Connection::lemma_room_held_ok(c1); }
         refeed_one_rtt_b(self.h3.conn_mut(), d, path, now, &r.refeed, &self.keys, Tracked(bud));
         proof {
             if d.len() <= max {
@@ -451,6 +452,7 @@ impl<'a> QuicServer<'a> {
         let ghost b0 = bud.n();
         let was = self.h3.conn().handshake_complete();
         let ghost c0 = self.h3.conn_spec();
+        proof { Connection::lemma_room_held_ok(c0); }
         quic::pipeline::receive_b(self.h3.conn_mut(), d, path, now, &r.conn, &self.keys, Tracked(bud));
         // The datagram's own bytes, at most: a datagram past `MAX_FEED` opens no packet (`pipeline::receive`).
         let max = if d.len() <= MAX_FEED {

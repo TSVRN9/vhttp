@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ec00c374..0da665ef 100644
+index 900bc02c..628ea1f0 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -77,7 +77,13 @@ pub open spec fn ooo_received(s: CryptoStream, off: u64, d: Seq<u8>) -> Set<nat>
+@@ -84,7 +84,13 @@ pub open spec fn ooo_received(s: CryptoStream, off: u64, d: Seq<u8>) -> Set<nat>
  //# received in out-of-order CRYPTO frames.
  /// The number of out-of-order bytes held once `d` at `off` is in.
  pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {

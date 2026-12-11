@@ -1,22 +1,22 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index cdfc859..a02be26 100644
+index 900bc02c..f444326b 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -109,8 +109,7 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
+@@ -117,8 +117,7 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
      let d = Seq::new(len, |_i: int| 0u8);
      &&& c == CRYPTO_BUFFER_EXCEEDED
      &&& len > 0
 -    &&& ooo_held(s, offset, d) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, d) > MAX_CRYPTO_RANGES as nat
--        || held_after(s, offset, d) > MAX_CRYPTO_BUFFER
+-        || held_after(s, offset, d) > MAX_CRYPTO_HELD
 +    &&& offset + len > crypto_contiguous(s) + MAX_CRYPTO_BUFFER
  }
  
  /// The out-of-order positions depend on the frame's length, not its bytes.
-@@ -757,7 +756,7 @@ impl CryptoStream {
-         proof {
-             lemma_held_after(a, offset, data@);
+@@ -782,7 +781,7 @@ impl CryptoStream {
          }
--        if h > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
+         // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
+         let io = self.contig - self.base;
+-        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
 +        if offset + data.len() as u64 > self.contig + MAX_CRYPTO_BUFFER {
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
