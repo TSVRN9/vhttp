@@ -1,4 +1,4 @@
-//! A fixed-capacity FIFO ring over `cap` preallocated slots (carryover sc-cf-front-shifts): every pop of the front is
+//! A fixed-capacity FIFO ring over `cap` preallocated slots: every pop of the front is
 //! O(1) (the head index moves, no element does), a push is O(1), nothing is allocated after `new`. The queues that
 //! held a `Vec` with `remove(0)`, `split_off` or `insert(0, ..)` on the front (a `Paths` response list, the CID
 //! lists) use it. `insert` and `remove` at an inner position rotate the ring by pops and pushes, O(len) in the
