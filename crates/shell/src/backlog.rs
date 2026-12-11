@@ -83,16 +83,6 @@ impl IdRing {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    /// The memory and the count, by the capacity (T7, for callers).
-    pub proof fn lemma_mem(&self)
-        requires
-            self.wf(),
-        ensures
-            self.mem_len() == self.cap() * 5,
-            self.items().len() <= self.cap(),
-    {
-    }
-
     pub fn new(cap: usize) -> (r: IdRing)
         requires
             0 < cap < 0x1_0000_0000,

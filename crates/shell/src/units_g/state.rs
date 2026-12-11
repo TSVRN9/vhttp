@@ -122,9 +122,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.view_ok()
     }
 
-    /// T7: the route table, the timer index, the two rings and `recv`'s buffer (held by `Server`).
+    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
+    /// (held by `Server`).
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.mem_len() + self.backlog.mem_len() + self.free.mem_len() + MAX_RECV as nat
+        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
     }
 }
 

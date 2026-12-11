@@ -194,6 +194,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             dispatch_ok(old(self).view(), d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(old(self).view(), r.2@[0]),
             tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
     ;
@@ -208,6 +209,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             final(self).wf(),
             unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
             tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
@@ -223,6 +225,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             final(self).wf(),
             unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(rnd@) }, r.2@[0]),
             tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;

@@ -640,14 +640,4 @@ impl TimerIndex {
     }
 }
 
-/// The memory and the count of `t`, by its capacity (T7 and `tcost`'s bound, for callers).
-pub proof fn lemma_timers_mem(t: &TimerIndex)
-    requires
-        t.wf(),
-    ensures
-        t.mem_len() == t.cap() * 16,
-        t.count() <= t.cap(),
-{
-}
-
 } // verus!

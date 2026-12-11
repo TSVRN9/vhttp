@@ -8,4 +8,5 @@
 //! handler, and the view as ghost state, which `wf` ties to every exec part.
 pub mod needs;
 pub mod costs;
+pub mod pump_view;
 pub mod state;
