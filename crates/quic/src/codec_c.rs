@@ -434,6 +434,21 @@ fn put_ecn_c(ecn: Option<(u64, u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): T
     assert(out@ =~= old(out)@ + spec_ecn_bytes(ecn));
 }
 
+/// The ACK frame as its head, its ranges and its ECN counts.
+proof fn lemma_ack_split(a: SpecAck)
+    ensures
+        spec_ack_bytes(a) == ack_head(spec_ack_type(a), a) + (spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn)),
+{
+    assert(spec_ack_bytes(a) =~= ack_head(spec_ack_type(a), a) + (spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn)));
+}
+
+proof fn lemma_cat3(x: Seq<u8>, h: Seq<u8>, p: Seq<u8>, e: Seq<u8>)
+    ensures
+        ((x + h) + p) + e == x + (h + (p + e)),
+{
+    assert(((x + h) + p) + e =~= x + (h + (p + e)));
+}
+
 /// `serialize_ack` into `out`'s free slots.
 #[verifier::spinoff_prover]
 pub fn serialize_ack_c(a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
@@ -445,18 +460,26 @@ pub fn serialize_ack_c(a: &AckFrame, out: &mut CapVec<u8>, Tracked(bud): Tracked
         wrote(*old(out), *final(out), spec_ack_bytes(a@)),
         old(bud).n() - final(bud).n() <= 8 * spec_ack_bytes(a@).len(),
 {
+    hide(spec_ack_bytes);
+    hide(ack_head);
+    hide(spec_pairs_bytes);
+    hide(spec_ecn_bytes);
     let ty = match a.ecn {
         Some(_) => FRAME_ACK_ECN,
         None => FRAME_ACK,
     };
+    let ghost x0 = old(out)@;
     let ghost hd = ack_head(ty, a@);
     let ghost pr = spec_pairs_bytes(a.ranges@);
     let ghost e = spec_ecn_bytes(a.ecn);
-    assert(spec_ack_bytes(a@) =~= hd + (pr + e));
+    proof {
+        lemma_ack_split(a@);
+        assert(ty == spec_ack_type(a@));
+        lemma_cat3(x0, hd, pr, e);
+    }
     put_ack_head_c(ty, a, out, Tracked(bud));
     put_ranges_c(&a.ranges, out, Tracked(bud));
     put_ecn_c(a.ecn, out, Tracked(bud));
-    assert(out@ =~= old(out)@ + spec_ack_bytes(a@));
 }
 
 /// `serialize_frame` into `out`'s free slots: at most 8 units per byte.
