@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index cdfc859..75abdb2 100644
+index 900bc02c..d4d382c8 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -702,12 +702,6 @@ impl CryptoStream {
+@@ -725,12 +725,6 @@ impl CryptoStream {
                  work = work + cw;
                  lemma_held_after(a, offset, data@);
              }
--            if h > MAX_CRYPTO_BUFFER {
+-            if h > MAX_CRYPTO_HELD {
 -                //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
 -                //# If an endpoint does not expand its buffer, it MUST close
 -                //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.

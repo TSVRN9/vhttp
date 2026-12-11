@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ec00c374..974e6449 100644
+index 900bc02c..a318a7cf 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -110,7 +110,6 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
+@@ -118,7 +118,6 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
      &&& c == CRYPTO_BUFFER_EXCEEDED
      &&& len > 0
      &&& ooo_held(s, offset, d) > MAX_CRYPTO_BUFFER || ooo_runs(s, offset, d) > MAX_CRYPTO_RANGES as nat
--        || held_after(s, offset, d) > MAX_CRYPTO_BUFFER
+-        || held_after(s, offset, d) > MAX_CRYPTO_HELD
  }
  
  /// The out-of-order positions depend on the frame's length, not its bytes.
