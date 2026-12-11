@@ -1,0 +1,396 @@
+//! The shell's own calls on a slot after a unit's main step (`Unit::Slot` steps): the first request answered by the
+//! handler (`RESP_PER_UNIT`), the CID updates polled and applied to the table in order (T1's (a), RFC 9000 §5.1), and
+//! the connection retired once Closed (9b4 D9).
+use vstd::prelude::*;
+
+use super::costs::*;
+use super::needs::*;
+use super::state::SlotG;
+#[allow(unused_imports)]
+use super::routes::*;
+use crate::backlog::IdRing;
+use crate::timers::TimerIndex;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::route::MAX_CONNS;
+#[cfg(verus_keep_ghost)]
+use super::tail_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::handler::{c_resp, resp_size, RESP_MAX};
+use crate::handler::{Handler, StaticHandler};
+#[allow(unused_imports)]
+use crate::theorem::*;
+use byteq::budget::Budget;
+use byteq::capvec::CapVec;
+use h3::conn::Output;
+use quic::api::route::RouteApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::route::route_size;
+#[cfg(verus_keep_ghost)]
+use quic::conn::B_PUMP;
+use quic::h3s_event::AppEvent;
+use quic::route::{CidUpdate, ConnId};
+#[allow(unused_imports)]
+use quic::route::SpecTable;
+#[allow(unused_imports)]
+use quictls::api_spec::qs_view::SpecQuicServer;
+#[allow(unused_imports)]
+use quictls::api::QuicServerApi;
+#[cfg(verus_keep_ghost)]
+use quictls::api::{mem_qs, x_qs_bytes, x_qs_respond};
+
+#[cfg(verus_keep_ghost)]
+use quic::api::route::route_step_apply;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::respond_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api::qs_poll_cids_step;
+
+verus! {
+
+/// Applies connection `c`'s updates `out` to the table in order (`route_applied`), each CID update succeeding
+/// (`apply_pre`, SCT-R10): `c`'s keys become N11's `s1`, every other key kept.
+pub fn apply_all<R: RouteApi>(
+    route: &mut R,
+    c: ConnId,
+    out: &CapVec<CidUpdate>,
+    Ghost(s0): Ghost<Set<Seq<u8>>>,
+    Ghost(s1): Ghost<Set<Seq<u8>>>,
+    Ghost(ks): Ghost<Seq<Seq<u8>>>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        old(route).wf(),
+        out.wf(),
+        out@.len() <= UPDATES_CAP,
+        old(b).n() >= UPDATES_CAP as nat * x_rt(),
+        apply_pre(old(route).view(), c, s0, s1, ks, out@),
+    ensures
+        final(route).wf(),
+        route_applied(old(route).view(), c, out@, final(route).view()),
+        applied_ok(old(route).view(), c, s0, ks, out@, final(route).view()),
+        old(b).n() - final(b).n() <= UPDATES_CAP as nat * x_rt(),
+{
+    let ghost t0 = route.view();
+    let ghost b0 = b.n();
+    let ghost mut ts = seq![t0];
+    let ghost mut oks = Seq::<bool>::empty();
+    let n = out.len();
+    let mut j: usize = 0;
+    proof {
+        assert(out@.take(0) =~= Seq::<CidUpdate>::empty());
+        lemma_applied_start(t0, c, s0, s1, ks, out@);
+    }
+    while j < n
+        invariant
+            route.wf(),
+            out.wf(),
+            n == out@.len(),
+            n <= UPDATES_CAP,
+            j <= n,
+            route_chain(t0, c, out@.take(j as int), route.view(), ts, oks),
+            applied_ok(t0, c, s0, ks, out@.take(j as int), route.view()),
+            apply_pre(t0, c, s0, s1, ks, out@),
+            b0 >= UPDATES_CAP as nat * x_rt(),
+            b0 - b.n() <= j * x_rt(),
+        decreases n - j,
+    {
+        proof {
+            route.lemma_wf();
+            lemma_route_size(route.view());
+            lemma_rt_steps(j as nat);
+        }
+        let ghost t = route.view();
+        let ok = route.apply(c, out.index(j), Tracked(b));
+        proof {
+            route.lemma_wf();
+            lemma_apply_step(t0, c, s0, s1, ks, out@, j as int, t, route.view(), ok);
+            let ts2 = ts.push(route.view());
+            let oks2 = oks.push(ok);
+            let o2 = out@.take(j + 1);
+            assert(o2 =~= out@.take(j as int).push(out@[j as int]));
+            assert forall|i: int| 0 <= i < o2.len() implies #[trigger] route_step_apply(
+                ts2[i],
+                ts2[i + 1],
+                c,
+                o2[i],
+                oks2[i],
+            ) by {
+                if i < j {
+                    assert(route_step_apply(ts[i], ts[i + 1], c, out@.take(j as int)[i], oks[i]));
+                }
+            }
+            assert forall|i: int| 0 <= i < o2.len() && (o2[i] is Add || o2[i] is Remove) implies #[trigger] oks2[i] by {
+                if i < j {
+                    assert(o2[i] == out@.take(j as int)[i]);
+                }
+            }
+            assert(route_chain(t0, c, o2, route.view(), ts2, oks2));
+            ts = ts2;
+            oks = oks2;
+        }
+        j += 1;
+    }
+    proof {
+        assert(out@.take(n as int) =~= out@);
+        assert(route_chain(t0, c, out@, route.view(), ts, oks));
+        let x = x_rt();
+        assert(n * x <= UPDATES_CAP as nat * x) by (nonlinear_arith)
+            requires
+                n <= UPDATES_CAP,
+        ;
+    }
+}
+
+/// A field section's size is never negative.
+proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
+    ensures
+        h3::conn::spec_responses::fields_size(f) >= 0,
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        lemma_fields_nonneg(f.drop_last());
+    }
+}
+
+/// The first request among `ev`, if any (`RESP_PER_UNIT`): its index.
+fn first_request(ev: &CapVec<AppEvent>) -> (r: usize)
+    requires
+        ev.wf(),
+    ensures
+        r <= ev@.len(),
+{
+    let n = ev.len();
+    let mut k: usize = n;
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            ev.wf(),
+            n == ev@.len(),
+            i <= n,
+            k <= n,
+        decreases n - i,
+    {
+        if k == n {
+            match ev.index(i) {
+                AppEvent::H3(Output::Request { .. }) => {
+                    k = i;
+                },
+                _ => {},
+            }
+        }
+        i += 1;
+    }
+    k
+}
+
+/// The shell's own calls on connection `q` (slot `c`) after its main call returned `ev`: one `Unit::Slot` step each
+/// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
+/// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
+/// (`tail_post`).
+pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
+    q: &mut S,
+    route: &mut R,
+    handler: &mut StaticHandler,
+    c: ConnId,
+    ev: &CapVec<AppEvent>,
+    Ghost(ks): Ghost<Seq<Seq<u8>>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecQuicServer>>, Ghost<Seq<SpecTable>>))
+    requires
+        old(q).wf(),
+        old(route).wf(),
+        ev.wf(),
+        old(b).n() >= x_tail(),
+        tail_pre::<S>(old(route).view(), c, old(q).view(), ks),
+    ensures
+        final(q).wf(),
+        final(route).wf(),
+        tail_chain(r.0@, r.1@, c),
+        r.0@[0] == old(q).view(),
+        r.1@[0] == old(route).view(),
+        r.0@.last() == final(q).view(),
+        r.1@.last() == final(route).view(),
+        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
+        old(b).n() - final(b).n() <= x_tail(),
+{
+    let ghost b0 = b.n();
+    let ghost q0 = q.view();
+    let ghost t0 = route.view();
+    let ghost mut qs = seq![q.view()];
+    let ghost mut ts = seq![route.view()];
+    let ghost resp_part = c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
+    proof {
+        q.lemma_wf();
+        lemma_q_le(
+            q.view().v_conn_spec().v_updates_spec().len() * (quic::codes::MAX_CID_LEN as nat + 16),
+            poll_bytes(),
+            q.mem_len(),
+        );
+        route.lemma_wf();
+    }
+    let ghost a = q.view();
+    let out = q.poll_cid_updates(Tracked(b));
+    proof {
+        S::lemma_routed(a, q.view(), out@, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
+            arbitrary(), arbitrary(), arbitrary(), arbitrary());
+        assert(out@ == qlog(a));
+        lemma_tail_apply_pre::<S>(t0, c, a, q.view(), ks, out@);
+    }
+    apply_all(route, c, &out, Ghost(S::cid_routed(a)), Ghost(S::cid_routed(q.view())), Ghost(ks), Tracked(b));
+    proof {
+        lemma_tail_post_poll::<S>(t0, c, a, q.view(), ks, out@, route.view());
+        assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
+        assert(route_by_poll(a, q.view(), c, t0, route.view()));
+        lemma_chain_push(qs, ts, c, q.view(), route.view());
+        lemma_route_shell(a, q.view(), c, t0, route.view());
+        S::lemma_paths(a, q.view(), 0);
+        qs = qs.push(q.view());
+        ts = ts.push(route.view());
+    }
+    let ghost b1 = b.n();
+    let k = first_request(ev);
+    if k < ev.len() {
+        match ev.index(k) {
+            AppEvent::H3(Output::Request { stream_id, head }) => {
+                let resp = handler.respond(head, Tracked(b));
+                proof {
+                    q.lemma_wf();
+                    lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
+                    lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
+                }
+                let ghost a = q.view();
+                let (res, ev2) = q.send_response(*stream_id, &resp, true, Tracked(b));
+                proof {
+                    assert(respond_step(a, *stream_id, resp@, true, q.view(), ev2@, res));
+                    assert(shell_sent(a, q.view()));
+                    lemma_sent_routes::<S>(a, q.view());
+                    lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
+                    assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
+                    lemma_chain_push(qs, ts, c, q.view(), route.view());
+                    lemma_route_shell(a, q.view(), c, route.view(), route.view());
+                    S::lemma_paths(a, q.view(), 0);
+                    qs = qs.push(q.view());
+                    ts = ts.push(route.view());
+                }
+            },
+            _ => {},
+        }
+    }
+    proof {
+        assert(b1 - b.n() <= resp_part);
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    if q.is_closed(Tracked(b)) {
+        let ghost a = q.view();
+        q.retire(Tracked(b));
+        proof {
+            assert(shell_sent(a, q.view()));
+            lemma_sent_routes::<S>(a, q.view());
+            lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
+            assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
+            lemma_chain_push(qs, ts, c, q.view(), route.view());
+            lemma_route_shell(a, q.view(), c, route.view(), route.view());
+            S::lemma_paths(a, q.view(), 0);
+            qs = qs.push(q.view());
+            ts = ts.push(route.view());
+        }
+    }
+    (Ghost(qs), Ghost(ts))
+}
+
+/// A call of the shell's own other than the poll keeps the connection's routed CIDs and adds no `Add` (N9, N11).
+pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQuicServer)
+    requires
+        shell_sent(a, z),
+    ensures
+        S::cid_routed(z) == S::cid_routed(a),
+        no_adds(qlog(a)) ==> no_adds(qlog(z)),
+{
+    S::lemma_routed(a, z, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
+        arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    S::lemma_issues(a, z, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
+        arbitrary(), arbitrary(), arbitrary());
+    if no_adds(qlog(a)) {
+        assert forall|i: int| 0 <= i < qlog(z).len() implies !((#[trigger] qlog(z)[i]) is Add) by {
+            if qlog(z)[i] is Add {
+                assert(Seq::<Seq<u8>>::empty().contains(qlog(z)[i]->Add_0@));
+            }
+        }
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// After the shell's calls on slot `c`: the handshake flag and count (T6, N2), the timer from the connection's next
+/// timeout, and the slot queued on the backlog ring while it has backlog or is Closed (teardown's hook, `units_inv`).
+pub fn settle<'a, S: QsNeeds<'a>>(
+    g: &mut SlotG<S>,
+    timers: &mut TimerIndex,
+    backlog: &mut IdRing,
+    hs: &mut usize,
+    c: u32,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        old(g).q.wf(),
+        old(timers).wf(),
+        old(backlog).wf(),
+        old(timers).cap() == MAX_CONNS,
+        (c as nat) < old(backlog).cap(),
+        c < MAX_CONNS,
+        *old(hs) <= MAX_CONNS,
+        old(g).hshake ==> *old(hs) >= 1,
+        old(b).n() >= 4 * x_q(0) + x_tm(),
+    ensures
+        final(g).q == old(g).q,
+        final(g).addrs == old(g).addrs,
+        final(g).hshake == !final(g).q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+        *final(hs) as int == *old(hs) as int - (if old(g).hshake { 1int } else { 0int }) + (if final(g).hshake { 1int } else { 0int }),
+        final(timers).wf(),
+        final(timers).cap() == old(timers).cap(),
+        forall|s: u32| s != c ==> (#[trigger] final(timers).view().contains_key(s) <==> old(timers).view().contains_key(s)),
+        forall|s: u32|
+            s != c && #[trigger] old(timers).view().contains_key(s) ==> final(timers).view()[s] == old(timers).view()[s],
+        final(backlog).wf(),
+        final(backlog).cap() == old(backlog).cap(),
+        final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
+        final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm(),
+{
+    proof {
+        g.q.lemma_wf();
+        lemma_q_le(0, 0, g.q.mem_len());
+        timers.lemma_count_cap();
+        crate::timers::lemma_tcost_le_cap(timers.count(), timers.cap());
+    }
+    if g.hshake {
+        *hs = *hs - 1;
+    }
+    let est = g.q.is_established(Tracked(b));
+    g.hshake = !est;
+    if g.hshake {
+        *hs = *hs + 1;
+    }
+    match g.q.next_timeout(Tracked(b)) {
+        Some(t) => timers.set(c, t, Tracked(b)),
+        None => timers.remove(c, Tracked(b)),
+    }
+    let closed = g.q.is_closed(Tracked(b));
+    let held = g.q.has_backlog(Tracked(b));
+    if closed || held {
+        backlog.push(c);
+        proof {
+            if !backlog.items().contains(c) {
+                assert(backlog.items().last() == c);
+            }
+        }
+    }
+}
+
+} // verus!

@@ -246,16 +246,25 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
     if rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
         let s1 = le + ld + lkp + lp + 1;
         let s2 = le + ld + lkq + lq + 1;
-        lemma_c_mul(lp, lq);
-        lemma_mul_le2(lp + lq + 1, lq + 1, l, l);
-        lemma_mul_is_associative(8, (lp + lq + 1) as int, (lq + 1) as int);
-        lemma_c_rsa_cmp(ln, le, ld, lp, lq);
-        lemma_c_congruent(le, ld, lkp, lp);
-        lemma_mul_le2(s1, s1, l, l);
-        lemma_mul_is_associative(16, s1 as int, s1 as int);
-        lemma_c_congruent(le, ld, lkq, lq);
-        lemma_mul_le2(s2, s2, l, l);
-        lemma_mul_is_associative(16, s2 as int, s2 as int);
+        // each part in its own query: the nonlinear facts of one stay out of the others'
+        assert(c_mul(lp, lq) <= 8 * ll) by {
+            lemma_c_mul(lp, lq);
+            lemma_mul_le2(lp + lq + 1, lq + 1, l, l);
+            lemma_mul_is_associative(8, (lp + lq + 1) as int, (lq + 1) as int);
+        }
+        assert(c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * l + 15) by {
+            lemma_c_rsa_cmp(ln, le, ld, lp, lq);
+        }
+        assert(c_congruent(le, ld, lkp, lp) <= 16 * ll + 48 * l) by {
+            lemma_c_congruent(le, ld, lkp, lp);
+            lemma_mul_le2(s1, s1, l, l);
+            lemma_mul_is_associative(16, s1 as int, s1 as int);
+        }
+        assert(c_congruent(le, ld, lkq, lq) <= 16 * ll + 48 * l) by {
+            lemma_c_congruent(le, ld, lkq, lq);
+            lemma_mul_le2(s2, s2, l, l);
+            lemma_mul_is_associative(16, s2 as int, s2 as int);
+        }
         lemma_rsa_arith_sum(
             l,
             ll,

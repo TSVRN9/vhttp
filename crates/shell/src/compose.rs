@@ -226,7 +226,43 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
 }
 
-/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation or Retry answer).
+/// A deferred unit (SCT-R10): nothing moves.
+pub proof fn lemma_unit_preserves_deferred(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, pool: Seq<u8>, new: SpecServer)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Deferred { pool }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Deferred { pool })),
+        new.hist == v.hist,
+{
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Deferred { pool }, new);
+}
+
+/// A datagram dropped for a starved pool (SCT-R10): its receipt recorded, nothing else moves.
+pub proof fn lemma_unit_preserves_dropped(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    pool: Seq<u8>,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
+        dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
+{
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    assert(new.hist.take(v.hist.len() + 1int) =~= v.hist.push(Ev::Recv { now, from, bytes: d }));
+    lemma_explained_push(v, run, units, Unit::Dropped { d, from, now, pool }, new);
+}
+
+/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer).
 pub open spec fn dispatch_hist(h0: Seq<Ev>, e: Ev, h1: Seq<Ev>) -> bool {
     &&& h1.len() == h0.len() + 1 || (h1.len() == h0.len() + 2 && h1.last() is Sent)
     &&& h1.take(h0.len() + 1int) == h0.push(e)
@@ -255,7 +291,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
     }
     match route_spec(old.route, d) {
         SpecRoute::Existing(c) => {
-            if old.slots.contains_key(c) {
+            if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                     path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
                         old.slots[c].q,
@@ -370,6 +406,61 @@ pub proof fn lemma_unit_preserves_pump(
     lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
 }
 
+/// One of the shell's own calls on slot `c` (`Unit::Slot`): the history unchanged; the slot moved by a relation
+/// (`shell_moved` is one of `conn_moved`'s) or removed.
+pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, new: SpecServer)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Slot { c }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Slot { c })),
+        new.hist == v.hist,
+{
+    if new.slots.contains_key(c) {
+        assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    }
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Slot { c }, new);
+}
+
+/// A unit's tail (`Units`' `slot_tail`): `vs[0]` the view after the unit's main step, each next view one
+/// `Unit::Slot { c }` step.
+pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& vs.len() > 0
+    &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1])
+}
+
+/// A tail's run steps, one per `Unit::Slot`, ending at its last view; the history does not move.
+pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>) -> (r: (
+    Seq<SpecServer>,
+    Seq<Unit>,
+))
+    requires
+        slot_tail(c, vs),
+        explained(vs[0], run, units),
+    ensures
+        explained(vs.last(), r.0, r.1),
+        vs.last().hist == vs[0].hist,
+    decreases vs.len(),
+{
+    if vs.len() == 1 {
+        (run, units)
+    } else {
+        let n = vs.len() - 1;
+        let ws = vs.drop_last();
+        assert forall|i: int| 0 <= i < ws.len() - 1 implies #[trigger] unit_ok(ws[i], Unit::Slot { c }, ws[i + 1]) by {
+            assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        }
+        let (r0, u0) = lemma_unit_preserves_tail(run, units, c, ws);
+        let i = n - 1;
+        assert(0 <= i < vs.len() - 1);
+        assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
+        lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+        (r0.push(vs[n]), u0.push(Unit::Slot { c }))
+    }
+}
+
 /// The view after the first `i` sends of `transmit` on `slot`: the slot at `chain[i]`, the history through its `i`-th
 /// `Sent`; everything else as before.
 pub open spec fn send_view(old: SpecServer, slot: ConnId, new: SpecServer, chain: Seq<SpecQuicServer>, i: int) -> SpecServer {
@@ -395,7 +486,7 @@ proof fn lemma_send_step(
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
         0 <= i,
-        i + 1 < new.hist.len() - old.hist.len(),
+        i < new.hist.len() - old.hist.len(),
     ensures
         step_ok(
             send_view(old, slot, new, chain, i),
@@ -414,10 +505,13 @@ proof fn lemma_send_step(
         assert(new.hist.take(old.hist.len() as int) == old.hist);
     }
     assert(units_frame(a, b, Some(slot)));
-    let c2 = seq![chain[i], chain[i + 1]];
+    let c2 = seq![chain[i], chain[i + 1], chain[i + 1]];
     let p2 = seq![paths[i]];
     assert(b.hist[a.hist.len() as int] == new.hist[old.hist.len() + i]);
     assert(paths[i] == p2[0]);
+    assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i));
+    assert(a.slots[slot].addrs == old.slots[slot].addrs);
+    assert(sent_at(b.hist, a.hist.len() as int, a.slots[slot], now, p2, c2, 0));
     assert(sends_chain(a, slot, now, b, c2, p2));
     assert(sent_ok(a, slot, now, b));
     assert(admitted_ok(a, b));
@@ -428,6 +522,7 @@ proof fn lemma_send_step(
             b.slots[c].q,
         ) by {
             if c == slot {
+                assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i));
                 let e = new.hist[old.hist.len() + i];
                 assert(e matches Ev::Sent { bytes, .. } && transmit_step(
                     chain[i],
@@ -441,8 +536,8 @@ proof fn lemma_send_step(
     }
 }
 
-/// The last send: from the view after `k - 1` sends to `new` itself (the rest of the slot, its timer, the table and
-/// the size move here).
+/// The last step: from the view after the `k` sends to `new` itself (the call that found nothing to send; the rest
+/// of the slot, its timer and the size move here).
 proof fn lemma_send_last(
     old: SpecServer,
     slot: ConnId,
@@ -455,25 +550,22 @@ proof fn lemma_send_last(
         sent_ok(old, slot, now, new),
         sends_chain(old, slot, now, new, chain, paths),
         admitted_ok(old, new),
-        new.hist.len() > old.hist.len(),
     ensures
         step_ok(
-            send_view(old, slot, new, chain, new.hist.len() - old.hist.len() - 1),
+            send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
             Unit::Transmit { slot, now },
             new,
         ),
 {
     let k = new.hist.len() - old.hist.len();
-    let i = k - 1;
-    let a = send_view(old, slot, new, chain, i);
+    let a = send_view(old, slot, new, chain, k);
     assert(a.slots.dom() =~= old.slots.dom());
-    assert(a.hist.len() == old.hist.len() + i);
+    assert(a.hist.len() == old.hist.len() + k);
+    assert(a.hist =~= new.hist);
     assert(new.hist.take(a.hist.len() as int) =~= a.hist);
     assert(units_frame(a, new, Some(slot)));
-    let c2 = seq![chain[i], chain[i + 1]];
-    let p2 = seq![paths[i]];
-    assert(new.hist[a.hist.len() as int] == new.hist[old.hist.len() + i]);
-    assert(paths[i] == p2[0]);
+    let c2 = seq![chain[k], chain[k + 1]];
+    let p2 = Seq::<PathId>::empty();
     assert(sends_chain(a, slot, now, new, c2, p2));
     assert(sent_ok(a, slot, now, new));
     assert(admitted_ok(a, new));
@@ -482,15 +574,8 @@ proof fn lemma_send_last(
             a.slots[c].q,
             new.slots[c].q,
         ) by {
-            if c == slot {
-                let e = new.hist[old.hist.len() + i];
-                assert(e matches Ev::Sent { bytes, .. } && transmit_step(
-                    chain[i],
-                    now,
-                    chain[i + 1],
-                    Some(paths[i]),
-                    bytes,
-                ));
+            if c == slot && chain[k + 1] != chain[k] {
+                assert(transmit_step(chain[k], now, chain[k + 1], None, Seq::empty()));
             }
         }
     }
@@ -513,7 +598,7 @@ proof fn lemma_sends_prefix(
         sent_ok(v, slot, now, new),
         sends_chain(v, slot, now, new, chain, paths),
         v.slots.dom().len() <= MAX_CONNS,
-        0 <= i < new.hist.len() - v.hist.len(),
+        0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
     decreases i,
@@ -555,17 +640,10 @@ pub proof fn lemma_unit_preserves_transmit(
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
         sends_chain(v, slot, now, new, chain, paths);
     lemma_sent_ok_all_sent(v, slot, now, new);
-    if k == 0 {
-        assert(unit_ok(v, Unit::Transmit { slot, now }, new));
-        assert(slots_moved(v, new));
-        lemma_explained_push(v, run, units, Unit::Transmit { slot, now }, new);
-        (run.push(new), units.push(Unit::Transmit { slot, now }))
-    } else {
-        let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k - 1);
-        lemma_send_last(v, slot, now, new, chain, paths);
-        lemma_explained_push(send_view(v, slot, new, chain, k - 1), r0, u0, Unit::Transmit { slot, now }, new);
-        (r0.push(new), u0.push(Unit::Transmit { slot, now }))
-    }
+    let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k);
+    lemma_send_last(v, slot, now, new, chain, paths);
+    lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
+    (r0.push(new), u0.push(Unit::Transmit { slot, now }))
 }
 
 // =====================================================================================================================
@@ -653,6 +731,9 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
             assert(new.slots == old.slots);
             None
         },
+        Unit::Slot { c } => Some(c),
+        Unit::Deferred { .. } => None,
+        Unit::Dropped { .. } => None,
     }
 }
 
@@ -713,7 +794,7 @@ pub proof fn lemma_sent_ok_all_sent(old: SpecServer, slot: ConnId, now: u64, new
     assert forall|i: int| old.hist.len() <= i < new.hist.len() implies #[trigger] new.hist[i] is Sent by {
         let j = i - old.hist.len();
         assert(0 <= j < new.hist.len() - old.hist.len());
-        assert(old.slots[slot].addrs.contains_key(paths[j]));
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, j));
     }
 }
 
