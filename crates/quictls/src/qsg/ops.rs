@@ -331,6 +331,39 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         self.s.next_timeout(Tracked(b))
     }
 
+    /// N1: the connection's phase is Closed.
+    pub fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Closed),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        let ph = self.s.phase(Tracked(b));
+        matches!(ph, Phase::Closed)
+    }
+
+    /// N2: 1-RTT keys are live.
+    pub fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.is_live(PacketKind::OneRtt, Tracked(b))
+    }
+
     /// D13's backlog: the connection's (`H3ServerApi::has_backlog`), or, while open, unread CRYPTO bytes at a level at
     /// or above TLS's.
     #[verifier::spinoff_prover]

@@ -406,6 +406,26 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
+    fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Closed),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
+    fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
     /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
