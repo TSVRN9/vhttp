@@ -250,6 +250,7 @@ impl ConnApi for Connection {
             lemma_bridge_registered();
             lemma_bridge_sent();
             lemma_bridge_recv();
+            self.lemma_rec_view();
         }
         Connection::droppable(self)
     }

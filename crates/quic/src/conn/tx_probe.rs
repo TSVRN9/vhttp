@@ -199,7 +199,16 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(Connection::tx_frame); }
+        proof {
+            reveal(Connection::tx_frame);
+            // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            if self.rs is Some {
+                self.rs->0.lemma_wf();
+                assert(0 <= crate::api::recovery::sp(k) < 3);
+            }
+        }
         let may_elicit = self.may_elicit_b(k, can_pad, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
         let (mut fs, left, n) = self.ping_start(k, room, probe, now);

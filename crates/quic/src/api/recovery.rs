@@ -208,6 +208,8 @@ pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.records_total >= v.space_count[0] + v.space_count[1] + v.space_count[2] + stale_left(v) + v.teardown
     &&& v.records_total <= MAX_RECORDS
     &&& v.probe_first matches Some(k) ==> v.probes_owed[sp(k)] > 0
+    // N8 (RFC 9002 §6.4): a discarded space counts no record and owes no probe.
+    &&& forall|i: int| 0 <= i < 3 && #[trigger] v.space_gen[i] > 0 ==> v.space_count[i] == 0 && v.probes_owed[i] == 0
     &&& v.backlog.len() <= MAX_RECORDS
     &&& forall|i: int| 0 <= i < v.backlog.len() ==> {
         let b = #[trigger] v.backlog[i];
@@ -590,7 +592,7 @@ pub open spec fn rec_step_sent(
 //# resulting in the PTO period being set to twice its current value.
 /// D7: the PTO of space `k` fired: the backoff doubles (to saturation at 64), `k`'s probe is owed and goes first, and
 /// each other space with records in flight (`others`) owes one too. No record changes (§6.2: a PTO declares nothing
-/// lost).
+/// lost). A discarded space owes no probe (§6.4: its recovery state is gone).
 pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: PacketKind, others: Seq<bool>) -> bool {
     new == SpecRecovery {
         pto_count: if old.pto_count < MAX_PTO_SHIFT {
@@ -601,13 +603,17 @@ pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: Pac
         probes_owed: Seq::new(
             3,
             |j: int|
-                if j == sp(k) || others[j] {
+                if (j == sp(k) || others[j]) && old.space_gen[j] == 0 {
                     1nat
                 } else {
                     old.probes_owed[j]
                 },
         ),
-        probe_first: Some(k),
+        probe_first: if old.space_gen[sp(k)] == 0 {
+            Some(k)
+        } else {
+            old.probe_first
+        },
         ..old
     }
 }
@@ -995,6 +1001,7 @@ pub trait RecoveryApi: Sized {
             old(self).view().cc.contains_key(q),
             size <= MAX_DATAGRAM,
             in_flight ==> old(self).view().records_total < MAX_RECORDS,
+            in_flight ==> old(self).view().space_gen[sp(k)] == 0,
             in_flight && !probe ==> size <= send_room_spec(old(self).view(), q),
             old(b).n() >= x_rec(0),
         ensures
@@ -1174,11 +1181,11 @@ pub trait RecoveryApi: Sized {
             old(b).n() - final(b).n() <= x_rec(0),
     ;
 
-    /// D11: space `k` (Initial or Handshake) discarded; its store moves to the teardown in O(1).
+    /// D11: space `k` discarded (Initial or Handshake with its keys; 1-RTT at Closed, N8); its store moves to the
+    /// teardown in O(1).
     fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            !(k is OneRtt),
             old(self).view().space_gen[sp(k)] < u32::MAX,
             // R3: keys are discarded once per space (RFC 9001 §4.9); the store is a search tree of exact records, and
             // with the space's live backlog it is what `space_count[k]` counts.
@@ -1482,7 +1489,7 @@ proof fn lemma_sat_rec_steps()
                 probes_owed: Seq::new(
                     3,
                     |j: int|
-                        if j == sp(PacketKind::Initial) || seq![false, false, false][j] {
+                        if (j == sp(PacketKind::Initial) || seq![false, false, false][j]) && v0.space_gen[j] == 0 {
                             1nat
                         } else {
                             v0.probes_owed[j]

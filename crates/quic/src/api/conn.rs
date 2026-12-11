@@ -151,6 +151,8 @@ pub open spec fn conn_droppable(v: SpecConn) -> bool {
     &&& v.v_registered().len() == 0
     &&& v.v_sent(PacketKind::OneRtt).inflight_spec().len() == 0
     &&& v.v_recv(PacketKind::OneRtt).range_count() == 0
+    // N8 (C33): no recovery work left, so no 1-RTT record outside the teardown's freed nodes (rule 7).
+    &&& !v_rec_backlog(v)
 }
 
 /// `crypto_drop` writes none of these (from its body: `crx_i`, `crx_h`, `crx_1` each `retire`d, nothing else).

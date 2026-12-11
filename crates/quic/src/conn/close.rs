@@ -77,6 +77,115 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+    //# The sender MUST discard all recovery state
+    //# associated with those packets and MUST remove them from the count of
+    //# bytes in flight.
+    /// N8 (C33, RFC 9000 §10.2): at Closed, the budgeted chain's 1-RTT recovery space is discarded once it holds
+    /// records (`rec_one_rtt_left`): its store moves to the teardown in O(1) (`RecSpaces::discard_b`), freed a node per
+    /// later `backlog_step` (rule 7). `discard_b`'s once-only premise is the space's liveness (`space_live`); a
+    /// discarded space records nothing after (`RecSpaces::wf`, `rec_room_ok`).
+    #[verifier::spinoff_prover]
+    pub(super) fn retire_rs_one_rtt_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= crate::api::cost::x_rec(0),
+        ensures
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            final(self).wf(),
+            final(self).rec_w() <= old(self).rec_w(),
+            old(self).rec_left_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            !final(self).rec_left_spec(),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_streams);
+            reveal(parts::wf_pn);
+            reveal(Connection::phase_spec);
+            self.lemma_rec_parts();
+        }
+        let ghost c0 = *self;
+        let closed = matches!(self.lc.phase(), Phase::Closed);
+        if let Some(r) = &mut self.rs {
+            proof {
+                r.lemma_wf();
+            }
+            if closed && r.space_live(PacketKind::OneRtt) && r.space_count_core(PacketKind::OneRtt) > 0 {
+                r.discard_b(PacketKind::OneRtt, Tracked(bud));
+            }
+        }
+        proof {
+            self.lemma_rec_parts();
+            if let Some(a) = c0.rs {
+                let b = self.rs->0;
+                let k = PacketKind::OneRtt;
+                a.lemma_wf();
+                b.lemma_wf();
+                if c0.phase_spec() is Closed && a.view().space_gen[crate::api::recovery::sp(k)] == 0
+                    && a.view().space_count[crate::api::recovery::sp(k)] > 0 {
+                    Connection::lemma_retire_rs_step(c0, *self);
+                } else {
+                    assert(b == a);
+                }
+            }
+        }
+    }
+
+    /// `retire_rs_one_rtt_b`'s discard (split out for the rlimit): the connection stays well formed, and the
+    /// recovery's weight falls by the space's records.
+    #[verifier::spinoff_prover]
+    proof fn lemma_retire_rs_step(c0: Connection, c1: Connection)
+        requires
+            c0.wf(),
+            c0.settled(),
+            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c0.phase_spec() is Closed,
+            c0.rs is Some && c1.rs is Some,
+            c0.rs->0.wf(),
+            c0.rs->0.view().space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0,
+            c0.rs->0.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0,
+            ({
+                let (a, b, k) = (c0.rs->0, c1.rs->0, PacketKind::OneRtt);
+                &&& b.wf()
+                &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
+                &&& b.clock() == a.clock()
+                &&& b.others_same(a, k)
+                &&& crate::api::recovery::rec_step_discard(a.view(), b.view(), k, a.store(k).ents().len())
+                &&& b.store(k).ents().len() == 0
+                &&& b.store(k).next_pn_spec() == a.store(k).next_pn_spec()
+                &&& b.store(k).issued() == a.store(k).issued()
+                &&& b.store(k).largest_acked_spec() == a.store(k).largest_acked_spec()
+                &&& b.pieces(k) == Multiset::<PieceKey>::empty()
+                &&& forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] b.pieces(k2) == a.pieces(k2)
+            }),
+        ensures
+            c1.wf(),
+            c1.rec_w() < c0.rec_w(),
+            !c1.rec_left_spec(),
+            Connection::rs_kept(c0, c1),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_streams);
+        reveal(parts::wf_pn);
+        reveal(Connection::phase_spec);
+        c0.lemma_rec_parts();
+        c1.lemma_rec_parts();
+        let (a, b, k) = (c0.rs->0, c1.rs->0, PacketKind::OneRtt);
+        a.lemma_wf();
+        b.lemma_wf();
+        assert(c0.streams is None);
+        assert(crate::sent_store::recs_view(a.store(k).ents()).len() == a.store(k).ents().len());
+        crate::api::recovery_inv::lemma_weight_discard(a.view(), b.view(), k, a.store(k).ents().len());
+        super::timers::lemma_discard_tie(a, b, k);
+        assert(rs_dropped(c0.rs, c1.rs, k));
+        Connection::lemma_drop_one_rtt(c0, c1);
+        Connection::lemma_epoch_kept(c0, c1);
+    }
+
     /// Drops an Initial or Handshake space, once (RFC 9001 §4.9). `sent(k)` is drained, not
     /// replaced: a fresh `SentPackets` would reset `next_pn` and break `wf_pn`.
     #[verifier::spinoff_prover]

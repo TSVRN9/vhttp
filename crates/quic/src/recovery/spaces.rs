@@ -942,6 +942,7 @@ fn sent_w(
         old(rec).v().cc.contains_key(p.path),
         p.epoch <= old(rec).v().cc[p.path].epoch,
         old(rec).v().records_total < MAX_RECORDS,
+        old(rec).v().space_gen[sp(k)] == 0,
         !probe ==> p.size <= send_room_spec(old(rec).v(), p.path),
         old(bud).n() >= c_st_sent() + x_rec(0),
     ensures
@@ -1299,7 +1300,6 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
         backlog_by(old(rec).v(), clock),
-        !(k is OneRtt),
         old(rec).v().space_gen[sp(k)] == 0,
     ensures
         final(rec).wf_r(),
@@ -1503,6 +1503,7 @@ impl RecSpaces {
             forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())),
             forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
             backlog_by(self.view(), self.clock()),
+            forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();
         assert forall|k: PacketKind| #[trigger] self.store(k).wf() by {
@@ -1525,6 +1526,11 @@ impl RecSpaces {
                 PacketKind::Handshake => {},
                 PacketKind::OneRtt => {},
             }
+        }
+        // N8: a discarded space counts nothing (`rec_inv`), so its store is empty.
+        assert forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 implies (#[trigger] self.store(k)).ents().len() == 0 by {
+            assert(store_link(self.view(), k, recs_view(self.store(k).ents())));
+            assert(0 <= sp(k) < 3);
         }
     }
 
@@ -1751,6 +1757,7 @@ impl RecSpaces {
     pub fn on_sent_b(&mut self, k: PacketKind, p: SentRecord, probe: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).view().space_gen[sp(k)] == 0,
             old(self).clock() <= p.time,
             p.pn + 1 == old(self).store(k).next_pn_spec(),
             forall|i: int| 0 <= i < old(self).store(k).ents().len() ==> (#[trigger] old(self).store(k).ents()[i]).0 < p.pn,
@@ -2026,13 +2033,32 @@ impl RecSpaces {
         }
     }
 
+    /// The records space `k` holds (`space_count`: its store's and its live batches'), on no budget.
+    pub fn space_count_core(&self, k: PacketKind) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r as nat == self.view().space_count[sp(k)],
+    {
+        self.rec.space_count_of(k)
+    }
+
+    /// Whether space `k` was never discarded (`discard_b`'s once-only premise; the 1-RTT space's discard at Closed, N8).
+    pub fn space_live(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().space_gen[sp(k)] == 0),
+    {
+        self.rec.space_live(k)
+    }
+
     /// D11 (RFC 9002 §6.4): space `k`'s keys discarded, once: its store moves to the teardown in O(1), and the space
     /// holds no piece after (`pieces`: its store is empty and its batches are stale), the others the same.
     pub fn discard_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            !(k is OneRtt),
-            old(self).view().space_gen[sp(k)] == 0,
+                old(self).view().space_gen[sp(k)] == 0,
             old(bud).n() >= x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -2062,8 +2088,7 @@ impl RecSpaces {
     pub fn discard_core(&mut self, k: PacketKind)
         requires
             old(self).wf(),
-            !(k is OneRtt),
-            old(self).view().space_gen[sp(k)] == 0,
+                old(self).view().space_gen[sp(k)] == 0,
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
@@ -2086,11 +2111,7 @@ impl RecSpaces {
         match k {
             PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c)),
             PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c)),
-            PacketKind::OneRtt => {
-                proof {
-                    assert(false);
-                }
-            },
+            PacketKind::OneRtt => discard_w(&mut self.rec, &mut self.st_1, k, Ghost(c)),
         }
         proof {
             o.lemma_wf();
@@ -2106,8 +2127,7 @@ impl RecSpaces {
     proof fn lemma_discard_pieces(&self, o: RecSpaces, k: PacketKind)
         requires
             o.wf(),
-            !(k is OneRtt),
-            o.view().space_gen[sp(k)] == 0,
+                o.view().space_gen[sp(k)] == 0,
             rec_step_discard(o.view(), self.view(), k, o.store(k).ents().len()),
             self.store(k).ents().len() == 0,
             self.others_same(o, k),

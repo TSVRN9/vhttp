@@ -156,16 +156,18 @@ impl Recovery {
             self.pto_count = self.pto_count + 1;
         }
         let i = Self::idx(k);
-        if i == 0 || others[0] {
+        if (i == 0 || others[0]) && self.space_gen[0] == 0 {
             self.probes_owed[0] = 1;
         }
-        if i == 1 || others[1] {
+        if (i == 1 || others[1]) && self.space_gen[1] == 0 {
             self.probes_owed[1] = 1;
         }
-        if i == 2 || others[2] {
+        if (i == 2 || others[2]) && self.space_gen[2] == 0 {
             self.probes_owed[2] = 1;
         }
-        self.probe_first = Some(k);
+        if self.space_gen[i] == 0 {
+            self.probe_first = Some(k);
+        }
         proof {
             Self::lemma_v_frame(old(self), self);
             Self::lemma_parts_frame(old(self), self);
@@ -173,7 +175,7 @@ impl Recovery {
             assert(self.v().probes_owed =~= Seq::new(
                 3,
                 |j: int|
-                    if j == sp(k) || others@[j] {
+                    if (j == sp(k) || others@[j]) && o.space_gen[j] == 0 {
                         1nat
                     } else {
                         o.probes_owed[j]
@@ -461,6 +463,7 @@ impl Recovery {
             old(self).v().cc.contains_key(q),
             size <= MAX_DATAGRAM,
             in_flight ==> old(self).v().records_total < MAX_RECORDS,
+            in_flight ==> old(self).v().space_gen[sp(k)] == 0,
             in_flight && !probe ==> size <= send_room_spec(old(self).v(), q),
             old(b).n() >= x_rec(0),
         ensures

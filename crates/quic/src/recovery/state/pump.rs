@@ -29,7 +29,7 @@ impl Recovery {
     pub(in crate::recovery::state) fn pump_td(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
-            old(self).td0 is Some || old(self).td1 is Some,
+            old(self).td0 is Some || old(self).td1 is Some || old(self).td2 is Some,
             old(b).n() >= c_pop() * 22 + 1,
         ensures
             final(self).wf_r(),
@@ -37,11 +37,19 @@ impl Recovery {
             old(b).n() - final(b).n() <= c_pop() * 22 + 1,
     {
         tick(Tracked(b), 1);
-        let first = self.td0.is_some();
-        let t = if first {
-            self.td0.take()
+        let which: u8 = if self.td0.is_some() {
+            0
+        } else if self.td1.is_some() {
+            1
         } else {
+            2
+        };
+        let t = if which == 0 {
+            self.td0.take()
+        } else if which == 1 {
             self.td1.take()
+        } else {
+            self.td2.take()
         };
         proof {
             lemma_height21(t);
@@ -55,14 +63,17 @@ impl Recovery {
                 assert(seq(t2)[j] == seq(t)[j + 1]);
             }
         }
-        if first {
+        if which == 0 {
             self.td0 = t2;
-        } else {
+        } else if which == 1 {
             self.td1 = t2;
+        } else {
+            self.td2 = t2;
         }
         proof {
             lemma_tree_len(old(self).td0);
             lemma_tree_len(old(self).td1);
+            lemma_tree_len(old(self).td2);
             old(self).lemma_wf_r();
             assert(old(self).v().teardown > 0);
         }
@@ -332,6 +343,7 @@ impl Recovery {
         &&& new.records_total as nat == mid.records_total
         &&& new.td0 is None
         &&& new.td1 is None
+        &&& new.td2 is None
         &&& new.fifo.wf()
         &&& new.fifo.cap() == FIFO_CAP
     }
@@ -353,6 +365,7 @@ impl Recovery {
             old.wf_r(),
             old.td0 is None,
             old.td1 is None,
+            old.td2 is None,
             old.len > 0,
             bv == bview(old.at(0)),
             r == bv.records[bv.next as int],
@@ -434,6 +447,7 @@ impl Recovery {
             old.wf_r(),
             old.td0 is None,
             old.td1 is None,
+            old.td2 is None,
             old.len > 0,
             bv == bview(old.at(0)),
             r == bv.records[bv.next as int],
@@ -551,6 +565,7 @@ impl Recovery {
             old(self).wf_r(),
             old(self).td0 is None,
             old(self).td1 is None,
+            old(self).td2 is None,
             old(self).len > 0,
             old(b).n() >= c_pop() * 22 + 20,
         ensures
@@ -668,10 +683,11 @@ impl Recovery {
             lemma_rec_cost_values();
             lemma_tree_len(self.td0);
             lemma_tree_len(self.td1);
+            lemma_tree_len(self.td2);
             assert(c_pop() == 6);
         }
         tick(Tracked(b), 1);
-        let r = if self.td0.is_some() || self.td1.is_some() {
+        let r = if self.td0.is_some() || self.td1.is_some() || self.td2.is_some() {
             self.pump_td(Tracked(b));
             None
         } else if self.len == 0 {
@@ -811,6 +827,7 @@ impl Recovery {
             final(self).len == old(self).len,
             final(self).td0 == old(self).td0,
             final(self).td1 == old(self).td1,
+            final(self).td2 == old(self).td2,
             old(b).n() - final(b).n() <= 5,
     {
         let ghost os0 = self.slots@;
