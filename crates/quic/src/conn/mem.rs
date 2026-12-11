@@ -344,11 +344,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 4736) by (compute_only);
+    assert(small_mem() == 4928) by (compute_only);
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2161056 + 2469128 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2161248 + 2469128 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

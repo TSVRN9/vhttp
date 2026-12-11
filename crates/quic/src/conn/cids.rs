@@ -351,15 +351,16 @@ impl Connection {
         }
     }
 
-    // One spin bit per connection, so a redraw for a new path's CID also flips the active path's bit (§17.4 is
-    // RECOMMENDED); per-path spin values are carryover sc-cf-spin-path.
+    // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
+    // (`rewrite_all`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
+    // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
     /// Gives `q`, if it has none, the active path's DCID if the peer used one CID on both (§9.5
     /// MAY, NAT rebinding), else an unused CID. With neither it stays None: nothing is sent to `q`.
     #[verifier::spinoff_prover]
-    pub(super) fn assign_dcid(&mut self, q: PathId, rand: &[u8; RAND_LEN])
+    pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
             old(self).paths.has(q),
@@ -392,8 +393,8 @@ impl Connection {
             proof {
                 assert(s0.not_stale(a));
             }
-        } else if self.fresh_dcid(q) {
-            self.spin = rand[128] & 1 == 1;
+        } else {
+            self.fresh_dcid(q);
         }
         proof {
             assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
@@ -667,6 +668,7 @@ impl Connection {
     pub(super) fn is_stale(&self, q: PathId) -> (r: bool)
         requires
             self.paths.wf(),
+            self.peer_cids.wf(),
             self.paths.has(q),
         ensures
             r == !self.not_stale(q),
@@ -1074,20 +1076,21 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // §9.3.3: a probe never takes the two slices `migrate` needs.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
         if let Some(q) = v {
-            // Every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three
-            // sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the
-            // peer can build it, and that challenge has no retry): carryover sc-cf-probe-slices.
+            // A probe takes one of the datagram's 4 challenge slices only while `chal_used < 2`, so the last two stay for
+            // `migrate`'s §9.3.3 challenges (new path, then the old one, which has no retry).
             let ghost s1 = *self;
             proof {
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             }
-            if self.paths.needs_mtu_probe(q) {
+            if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
                 self.challenge_path(q, now, rand);
             }
             proof {
@@ -1113,6 +1116,7 @@ impl Connection {
             r.1 is Some ==> r.0 == r.1,
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(q) ==> final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated,
+            final(self).chal_used == old(self).chal_used,
             final(self).rs == old(self).rs,
             final(self).amp_grew(*old(self)),
             final(self).wf(),

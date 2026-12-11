@@ -1,9 +1,2 @@
 # Findings of tools/comment_gate.py that stay for now: kind<TAB>path<TAB>snippet<TAB>open carryover id (the row owns the fix; a line whose finding is gone fails as stale).
-shift	crates/quic/src/cid.rs	self.pending.remove(0)	sc-cf-front-shifts
-shift	crates/quic/src/cid.rs	self.active.split_off(k)	sc-cf-front-shifts
-shift	crates/quic/src/cid.rs	self.active.remove(0)	sc-cf-front-shifts
-shift	crates/quic/src/cid.rs	self.active.insert(0,	sc-cf-front-shifts
-shift	crates/quic/src/cid.rs	self.retire_pending.remove(0)	sc-cf-front-shifts
-shift	crates/quic/src/path.rs	responses.remove(0)	sc-cf-front-shifts
-shift	crates/server/src/lib.rs	self.owed.remove(0)	sc-cf-front-shifts
 shift	crates/quic/src/h3_server.rs	self.pending.remove(0);	sc-h3-legacy

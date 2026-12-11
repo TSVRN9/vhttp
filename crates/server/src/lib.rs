@@ -171,7 +171,7 @@ struct Conn<'a> {
     /// `PathId` is an index here; an address is kept only once `q` accepts its path.
     addrs: Vec<SocketAddr>,
     /// Request streams not yet answered.
-    owed: Vec<u64>,
+    owed: std::collections::VecDeque<u64>,
     /// Closed and retired (`QuicServer::retire_closed`), its routes removed: kept only until its backlog is freed.
     closed: bool,
 }
@@ -181,7 +181,7 @@ impl Conn<'_> {
     fn take_requests(&mut self, app: &mut Vec<AppEvent>) {
         for e in app.drain(..) {
             if let AppEvent::H3(Output::Request { stream_id, .. }) = e {
-                self.owed.push(stream_id);
+                self.owed.push_back(stream_id);
             }
         }
     }
@@ -190,13 +190,13 @@ impl Conn<'_> {
     fn respond(&mut self) {
         let resp = response();
         let mut app = Vec::new();
-        while let Some(&id) = self.owed.first() {
+        while let Some(&id) = self.owed.front() {
             let r = self.q.send_response(id, &resp, &mut app);
             self.take_requests(&mut app);
             if matches!(r, Err(SendError::Busy)) {
                 break;
             }
-            self.owed.remove(0);
+            self.owed.pop_front();
         }
     }
 }
@@ -281,7 +281,7 @@ impl<'a> Server<'a> {
             Route::NewInitial => {
                 let r = rand(self.rng)?;
                 if let (Some(q), _) = QuicServer::accept(self.cfg, d, 0, now, &r, &local_params(), &mut app) {
-                    let mut c = Conn { id: self.next_id, q, addrs: vec![from], owed: Vec::new(), closed: false };
+                    let mut c = Conn { id: self.next_id, q, addrs: vec![from], owed: Default::default(), closed: false };
                     c.take_requests(&mut app);
                     self.conns.push(c);
                     self.next_id += 1;

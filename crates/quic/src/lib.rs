@@ -55,6 +55,7 @@ pub mod handshake;
 pub mod header;
 pub mod hp;
 pub mod idq;
+pub mod smallq;
 pub mod lifecycle;
 pub mod mem;
 pub mod path;
