@@ -21,6 +21,11 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 
+#[cfg(verus_keep_ghost)]
+use super::needs::QsNeeds;
+#[cfg(verus_keep_ghost)]
+use quictls::api::qs_inv;
+
 verus! {
 
 /// The views of the backlog unit: `base` after the pump (the slot at `qs[0]`, the timers and ring final), one view
@@ -239,7 +244,7 @@ proof fn lemma_pump_last(
 }
 
 /// The backlog unit's views meet `Units::pump`'s relations and keep `units_inv`.
-pub proof fn lemma_pump_unit(
+pub proof fn lemma_pump_unit<'a, S: QsNeeds<'a>>(
     v: SpecServer,
     c: ConnId,
     now: u64,
@@ -261,9 +266,19 @@ pub proof fn lemma_pump_unit(
         pump_step(v.slots[c].q, now, rnd, qs[0], ev, prog),
         forall|i: int| 0 <= i < qs.len() - 1 ==> #[trigger] shell_moved(qs[i], qs[i + 1]),
         mem <= mem_conn(),
-        drop ==> slot_droppable(qs.last()) && t is None && !requeue,
+        // N8's premises: the drop is decided by what the shell can see (Closed, retired, drained, polled)
+        drop ==> qs_inv(qs.last()) && qs.last().v_conn_spec().v_phase_spec() is Closed
+            && qs.last().v_conn_spec().v_closed_retired() && !qs.last().v_has_backlog_spec()
+            && qs.last().v_conn_spec().v_updates_spec().len() == 0 && t is None && !requeue,
         !drop && qs.last().v_conn_spec().v_phase_spec() is Closed ==> requeue,
     ensures
+        // the pump adds no path (N7): every path the connection may send on keeps the shell's address
+        S::qs_paths(qs[0]).subset_of(S::qs_paths(v.slots[c].q)),
+        // the unit's calls fit its share (`costs::lemma_pump_cost`, rule 7)
+        quictls::api::x_qs_bytes(
+            3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + crate::units_g::needs::QS_EVENTS_CAP as nat,
+            v.slots[c].mem,
+        ) + crate::units_g::costs::x_finish() <= x_pump(v.size),
         vs == pump_views(pump_base(v, c, t, requeue), c, qs, mem, drop),
         unit_ok(v, Unit::Pump { now, rnd }, vs[0]),
         slot_tail(c, vs),
@@ -275,9 +290,19 @@ pub proof fn lemma_pump_unit(
             handshakes(v).remove(c)
         },
 {
+    if drop {
+        S::lemma_drained_droppable(qs.last());
+    }
+    assert(pump_step(v.slots[c].q, now, rnd, qs[0], ev, prog));
+    S::lemma_paths(v.slots[c].q, qs[0], 0);
     lemma_pump_first(v, c, now, rnd, ev, prog, qs, mem, drop, t, requeue);
     lemma_pump_tail(v, c, now, rnd, ev, prog, qs, mem, drop, t, requeue);
     lemma_pump_last(v, c, now, rnd, ev, prog, qs, mem, drop, t, requeue);
+    lemma_theorem_mem_values();
+    assert(v.slots.contains_key(c)) by {
+        assert(v.backlog.contains(c));
+    }
+    crate::units_g::costs::lemma_pump_cost(v.size, v.slots[c].mem, 0, 0);
     pump_views(pump_base(v, c, t, requeue), c, qs, mem, drop)
 }
 

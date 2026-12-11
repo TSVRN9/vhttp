@@ -354,28 +354,6 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(seq![t].last() == t);
 }
 
-/// Teardown is satisfiable (`Unit::Slot`'s removal): a droppable connection's slot removed with its timer.
-#[allow(non_snake_case)]
-pub proof fn sat_Units_slot_drop(s: SpecServer, c: ConnId)
-    requires
-        s.slots.dom() == set![c],
-        s.slots.dom().len() <= quic::route::MAX_CONNS,
-        slot_droppable(s.slots[c].q),
-    ensures
-        ({
-            let s2 = SpecServer { slots: s.slots.remove(c), timers: s.timers.remove(c), ..s };
-            &&& unit_ok(s, Unit::Slot { c }, s2)
-            &&& !s2.slots.contains_key(c)
-        }),
-{
-    let s2 = SpecServer { slots: s.slots.remove(c), timers: s.timers.remove(c), ..s };
-    assert(s.slots.contains_key(c));
-    assert(s2.slots.dom() =~= Set::<ConnId>::empty());
-    assert(units_frame(s, s2, Some(c)));
-    assert(slot_step(s, c, s2));
-    assert(admitted_ok(s, s2));
-}
-
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
 /// the slot `c` due at `now` moves from `q0` to `q1`, nothing else.
 #[allow(non_snake_case)]

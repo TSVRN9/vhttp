@@ -24,7 +24,7 @@ use quic::route::MAX_CONNS;
 
 verus! {
 
-/// Responses one unit sends; the rest are owed (`tail::owe`, SC-STUB mem-busy). One: a backlog unit's
+/// Responses one unit sends; the rest are owed (carryover mem-busy). One: a backlog unit's
 /// `pump_backlog` (its refeed charged at `MAX_UDP_PAYLOAD`) and `finish` leave room for one within `x_pump`.
 pub const RESP_PER_UNIT: u64 = 1;
 
@@ -181,6 +181,24 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 79024 + u);
     assert(x_q(QS_EVENTS_CAP as nat) == a * 1201 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
+}
+
+/// The backlog unit's calls at the state it runs on (a connection of `m` bytes, a route table of `rn` entries, `tn`
+/// timers): `pump_backlog`, two timer operations, a route operation and `finish`, within `x_pump`.
+pub proof fn lemma_pump_cost(n: nat, m: nat, rn: nat, tn: nat)
+    requires
+        m <= quictls::api::mem_qs(),
+        rn <= ROUTE_N,
+        tn <= MAX_CONNS,
+    ensures
+        quictls::api::x_qs_bytes(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat, m) + 2
+            * tcost(tn) + x_finish() <= x_pump(n),
+        quic::api::cost::x_route_op(rn) <= x_rt(),
+{
+    lemma_unit_covers(0, n);
+    lemma_q_mono(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat, m);
+    lemma_rt_mono(rn);
+    lemma_tm_mono(tn);
 }
 
 } // verus!

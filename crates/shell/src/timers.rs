@@ -536,6 +536,20 @@ impl TimerIndex {
             }
             if d < od {
                 proof {
+                    // the key at `i` only fell: its children's order holds by transitivity (seed-stable, C11)
+                    assert forall|c: int| 1 <= c < self.n && c != i implies kle(
+                        #[trigger] self.key((c - 1) / 2),
+                        self.key(c),
+                    ) by {
+                        assert(kle(h0.key((c - 1) / 2), h0.key(c)));
+                        assert(self.key(c) == h0.key(c));
+                        if (c - 1) / 2 == i {
+                            assert(h0.key(i as int) == (od, s));
+                            assert(self.key(i as int) == (d, s));
+                        } else {
+                            assert(self.key((c - 1) / 2) == h0.key((c - 1) / 2));
+                        }
+                    }
                     assert(self.ord_ex(i as int));
                     assert(self.up_extra(i as int));
                 }
