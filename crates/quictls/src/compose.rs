@@ -111,6 +111,7 @@ pub proof fn lemma_accept_composes(
             &&& accept_fresh(s1, cc)
             &&& s1.keys == k
             &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
+            &&& s2.stash == s1.stash
             &&& res matches Some(q) && qs_ensures_settle(s2, q, Seq::empty(), ev)
         },
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
@@ -243,10 +244,14 @@ pub proof fn lemma_pump_composes(
         qs_ensures_settle(m, new, Seq::empty(), ev),
         pump_progress(old, new, prog),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        // N7 (COORD-R3b): the steps before `settle` admitted at most the stash's path.
+        qs_paths(m).subset_of(qs_paths(old)),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {
     reveal(pump_step);
+    crate::qsg::paths::lemma_settle_paths(m, new, Seq::empty(), ev);
+    crate::qsg::paths::lemma_qs_paths_same(m, new);
 }
 
 } // verus!

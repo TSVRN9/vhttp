@@ -16,6 +16,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{v_rec_backlog, v_rec_measure};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
@@ -154,6 +156,17 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& v_rec_measure(c) <= v_rec_measure(o)
     // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).
     &&& c.streams.events == o.streams.events
+    // N7 (COORD-R3): nor move a path in or out.
+    &&& conn_paths_kept(o, c)
+}
+
+/// N7 (COORD-R3, COORD-R3b): the paths the connection has received on: those it holds, and the stashed datagram's
+/// (D13: a datagram whose 1-RTT packet waited for keys was received on its path, which its refeed may admit later).
+pub open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
+    conn_paths(v.v_conn_spec()) + match v.stash {
+        Some((_, p)) => set![p],
+        None => Set::<PathId>::empty(),
+    }
 }
 
 /// quictls's `loads_ok`, over the view.

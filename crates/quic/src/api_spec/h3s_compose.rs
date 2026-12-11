@@ -23,6 +23,8 @@ use h3::conn::SpecOutput;
 use h3::conn::{body_piece_outs, writes_on};
 use h3::message::SpecResponse;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::conn_paths::conn_paths_kept;
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -38,6 +40,8 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
     &&& h3s_ensures_pump(old, new, a0, a1)
     &&& new.reset_ids == old.reset_ids
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.
@@ -113,6 +117,8 @@ pub open spec fn h3s_step_send_response(
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
 }
 
 /// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.
@@ -149,6 +155,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
 }
 
 #[verifier::opaque]

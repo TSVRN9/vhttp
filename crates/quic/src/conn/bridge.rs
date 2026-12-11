@@ -1178,6 +1178,7 @@ pub(super) proof fn lemma_bridge_updates_spec()
 pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, path: PathId, now: u64, rand: &[u8; RAND_LEN], local_tp: &TransportParams, r: Option<Connection>)
     requires
         Connection::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+        conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
 {
@@ -1354,6 +1355,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_limits_kept(old.view_spec(), new.view_spec()),
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= plains_load(crate::protect::plains_view(packets@)),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_paths_within(old.view_spec(), new.view_spec(), path),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
 {
@@ -1445,6 +1447,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         frame_on_timeout(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        conn_paths_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {
@@ -1515,6 +1518,8 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_paths_kept(old.view_spec(), new.view_spec()),
+        conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

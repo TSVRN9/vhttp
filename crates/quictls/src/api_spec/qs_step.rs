@@ -182,6 +182,8 @@ pub open spec fn accept_mid(
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
     &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
+    // N7 (COORD-R3b): TLS's step keeps the stash (empty here).
+    &&& s2.stash == s1.stash
     &&& qs_ensures_settle(s2, q, Seq::empty(), ev)
 }
 
@@ -215,6 +217,8 @@ pub open spec fn pump_step(
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
+    // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
+    &&& qs_paths(new).subset_of(qs_paths(old))
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.

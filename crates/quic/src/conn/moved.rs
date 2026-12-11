@@ -100,6 +100,8 @@ impl Connection {
         &&& c.events == o.events
         &&& c.cid_updates == o.cid_updates
         &&& c.tokens_registered == o.tokens_registered
+        // N7 (COORD-R3): a send moves no path in or out.
+        &&& c.paths.ids() == o.paths.ids()
     }
 
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
@@ -134,6 +136,24 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+    }
+
+    /// N7 (COORD-R3): from `o`, the paths held grow by at most `p` (a datagram's own path, `ensure_path`).
+    pub(super) open(super) spec fn paths_within(o: Connection, c: Connection, p: PathId) -> bool {
+        forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q) || q == p
+    }
+
+    /// `paths_within` past a step that kept the path ids.
+    pub(super) proof fn lemma_paths_within_ids(a: Connection, b: Connection, c: Connection, p: PathId)
+        requires
+            Connection::paths_within(a, b, p),
+            c.paths.ids() == b.paths.ids(),
+        ensures
+            Connection::paths_within(a, c, p),
+    {
+        assert forall|q: PathId| #[trigger] c.paths.has(q) implies a.paths.has(q) || q == p by {
+            assert(b.paths.has(q));
+        }
     }
 
     pub(super) proof fn lemma_dgram_frame_refl(a: Connection)

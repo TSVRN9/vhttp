@@ -471,6 +471,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
             assert(qs_ensures_retire_closed(v0, self.view()));
+            assert(self.view().h3s.conn.paths == v0.h3s.conn.paths);
         }
     }
 

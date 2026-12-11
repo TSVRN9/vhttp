@@ -6,6 +6,8 @@ use super::conn_view::*;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
 #[allow(unused_imports)]
+use super::conn_paths::*;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
@@ -103,6 +105,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_accept_paths(r, path)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -435,6 +439,8 @@ pub open spec fn conn_step_on_datagram(
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_within(old, new, path)
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -610,6 +616,8 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_peer_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -801,6 +809,9 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
+    &&& conn_sent_held(old, r)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

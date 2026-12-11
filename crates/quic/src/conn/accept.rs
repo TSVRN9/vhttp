@@ -190,6 +190,8 @@ impl Connection {
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             r matches Some(c) ==> c.budgeted(),
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
+            // N7 (COORD-R3): the first path only.
+            conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp);
         match r {
@@ -200,7 +202,16 @@ impl Connection {
                 proof {
                     assert(rs.view().space_gen == seq![0u32, 0, 0]);
                 }
-                Some(Self::with_rs(c, rs, path))
+                let r = Self::with_rs(c, rs, path);
+                proof {
+                    assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
+                        assert(r.paths.ids() == seq![path]);
+                        if q == path {
+                            assert(r.paths.ids()[0] == q);
+                        }
+                    }
+                }
+                Some(r)
             },
             None => None,
         }

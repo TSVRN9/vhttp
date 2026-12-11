@@ -36,6 +36,8 @@ pub mod inv;
 pub mod keychg;
 pub mod keys;
 pub mod ops;
+/// N7 (COORD-R3).
+pub mod paths;
 pub mod pipe;
 pub mod pump;
 pub mod receive;

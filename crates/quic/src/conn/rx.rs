@@ -607,6 +607,7 @@ impl Connection {
             !old(self).paths.has(path),
             cx.path == path,
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -661,6 +662,7 @@ impl Connection {
             code <= VARINT_MAX,
             plain_wf(h@),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -715,6 +717,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -757,6 +760,7 @@ impl Connection {
             old(self).settled(),
             !old(self).paths.has(path),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -784,6 +788,14 @@ impl Connection {
         }
         // QC6A2-R4: the recovery's slot for the new path (`wf_pn`'s path tie).
         let ghost s1 = *self;
+        proof {
+            assert forall|q: PathId| #[trigger] s1.paths.has(q) implies s0.paths.has(q) || q == path by {
+                let i = choose|i: int| 0 <= i < s1.paths.ids().len() && s1.paths.ids()[i] == q;
+                if i < s0.paths.ids().len() {
+                    assert(s0.paths.ids()[i] == q);
+                }
+            }
+        }
         if let Some(r) = &mut self.rs {
             let ghost r0 = *r;
             proof {
@@ -933,6 +945,7 @@ impl Connection {
             old(self).settled(),
             old(self).paths.has(path),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1590,6 +1603,8 @@ impl Connection {
                 <= plains_load(crate::protect::plains_view(packets@)),
             // The frame (G2).
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
+            // N7 (COORD-R3): at most the datagram's path added.
+            conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -1623,6 +1638,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1708,6 +1724,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1805,6 +1822,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1902,6 +1920,7 @@ impl Connection {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -2021,6 +2040,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
+            Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -2064,6 +2084,7 @@ impl Connection {
                 cx.now == now,
                 cx.mad == s1.peer_mad_spec(),
                 Connection::dgram_frame(s1, *self),
+                Connection::paths_within(s1, *self, path),
                 self.now == s1.now,
                 now == s1.now,
                 Connection::streams_rx(s1, *self),
@@ -2168,6 +2189,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path),
+            Connection::paths_within(*old(self), *final(self), path),
             // The packet's (`on_packet`).
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
             final(self).budgeted() == old(self).budgeted(),
@@ -2222,6 +2244,7 @@ impl Connection {
             let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
             proof {
+                Connection::lemma_paths_within_ids(*old(self), b2, *self, path);
                 Connection::lemma_one_cat(*old(self), b2, *self, e_add, e1, cx, i);
                 Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
                 self.lemma_grew_trans(b2, *old(self));
@@ -2234,6 +2257,7 @@ impl Connection {
                 self.close_internal(c);
                 proof {
                     assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
+                    Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
                     Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
                     Connection::lemma_rx_cut(b3, *self);
                     Connection::lemma_rx_trans(*old(self), b3, *self);
@@ -2340,6 +2364,7 @@ impl Connection {
             r is Err ==> final(self).recv(p.kind).seen() == old(self).recv(p.kind).seen(),
             r is Ok && final(self).phase_spec() is Open ==> final(self).paths.path(path).peer_used
                 == Some(p.dcid@),
+            final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
             final(self).budgeted() == old(self).budgeted(),
@@ -2424,6 +2449,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
             final(self).paths.path(path).peer_used == Some(dcid@),
+            final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),

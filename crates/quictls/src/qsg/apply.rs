@@ -57,6 +57,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         conn_rec_kept(o, c),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -72,6 +73,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         v_drained_kept(c, o),
         conn_rec_kept(o, c),
         c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {

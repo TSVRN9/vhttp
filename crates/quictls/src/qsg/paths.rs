@@ -1,0 +1,329 @@
+//! N7 (rulings COORD-R3, COORD-R3b): `qs_paths` across the glue's steps. Every step keeps the connection's paths
+//! (`conn_paths_kept`) and the stash, but the stash's refeed, which holds at most the stash's path more and empties
+//! the stash, so `qs_paths` never grows outside `receive` and `accept`.
+use vstd::prelude::*;
+
+use super::receive::refeed_post;
+use super::pump::{crypto_post, drain_post, refeed_post2, step_post};
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_view::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_view::SpecRand;
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_paths::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::{h3s_step_pump, h3s_step_refeed};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::refeed_step;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout};
+use quic::datagram::PathId;
+use tls::flight::Level;
+#[allow(unused_imports)]
+use crate::api_spec::qs_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::{h3s_step_on_timeout, h3s_step_receive, h3s_step_send_body, h3s_step_send_response,
+    h3s_step_transmit};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid, pipe_receive_step, rx_of};
+#[allow(unused_imports)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
+#[allow(unused_imports)]
+use quic::tp::TransportParams;
+#[allow(unused_imports)]
+use quic::route::CidUpdate;
+#[allow(unused_imports)]
+use quic::datagram::SpecOutDatagram;
+#[allow(unused_imports)]
+use quic::h3_server::SendError;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use h3::message::SpecResponse;
+
+verus! {
+
+pub proof fn lemma_kept_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        conn_paths_kept(a, b),
+        conn_paths_kept(b, c),
+    ensures
+        conn_paths_kept(a, c),
+{
+    assert forall|q: PathId| #[trigger] c.paths.paths.has(q) == a.paths.paths.has(q) by {
+        assert(b.paths.paths.has(q) == a.paths.paths.has(q));
+    }
+}
+
+/// `qs_paths` of a step that kept the connection's paths and the stash.
+pub proof fn lemma_qs_paths_same(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        conn_paths_kept(o.h3s.conn, n.h3s.conn),
+        n.stash == o.stash,
+    ensures
+        qs_paths(n) == qs_paths(o),
+{
+    lemma_conn_paths(o.h3s.conn);
+    lemma_conn_paths(n.h3s.conn);
+    assert(conn_paths(n.v_conn_spec()) =~= conn_paths(o.v_conn_spec()));
+}
+
+/// `qs_paths` of the stash's refeed: at most the stash's path more, and the stash emptied.
+pub proof fn lemma_qs_paths_refeed(o: SpecQuicServer, n: SpecQuicServer, p: PathId)
+    requires
+        o.stash is Some,
+        o.stash->Some_0.1 == p,
+        n.stash is None,
+        forall|q: PathId| #[trigger] n.h3s.conn.paths.paths.has(q) ==> o.h3s.conn.paths.paths.has(q) || q == p,
+    ensures
+        qs_paths(n).subset_of(qs_paths(o)),
+{
+    lemma_conn_paths(o.h3s.conn);
+    lemma_conn_paths(n.h3s.conn);
+    assert forall|q: PathId| #[trigger] qs_paths(n).contains(q) implies qs_paths(o).contains(q) by {
+        assert(conn_paths(n.v_conn_spec()).contains(q));
+        if q == p {
+            assert(set![p].contains(q));
+        } else {
+            assert(conn_paths(o.v_conn_spec()).contains(q));
+        }
+    }
+}
+
+/// `qs_paths` of a step that only took the stash away.
+pub proof fn lemma_qs_paths_unstash(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        n.h3s.conn == o.h3s.conn,
+        n.stash is None || n.stash == o.stash,
+    ensures
+        qs_paths(n).subset_of(qs_paths(o)),
+{
+}
+
+/// `refeed`'s pipeline pass holds at most the refed datagram's path more; its 1-RTT feed keeps the paths.
+pub proof fn lemma_refeed_paths(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
+    r: SpecRand, max: nat, s2b: SpecQuicServer)
+    requires
+        refeed_post(v0, v, d, path, now, r, max, s2b),
+    ensures
+        forall|q: PathId| #[trigger] v.h3s.conn.paths.paths.has(q) ==> v0.h3s.conn.paths.paths.has(q) || q == path,
+{
+    reveal(refeed_post);
+    reveal(h3s_step_refeed);
+    reveal(refeed_step);
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb);
+    assert(v_fed_kept(v.h3s.conn, s2b.h3s.conn));
+}
+
+/// `settle` keeps the connection's paths and the stash: h3's pump, then at most `crypto_drop`.
+pub proof fn lemma_settle_paths(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<quic::h3s_event::AppEvent>,
+    a1: Seq<quic::h3s_event::AppEvent>)
+    requires
+        qs_ensures_settle(o, n, a0, a1),
+    ensures
+        conn_paths_kept(o.h3s.conn, n.h3s.conn),
+        n.stash == o.stash,
+{
+    reveal(h3s_step_pump);
+    let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1)
+        && quic::h3_server_api::h3s_start_ok(o.h3s, m) && (n.h3s == m || !(m.conn.v_phase_spec() is Open)
+        && quic::api::conn::conn_step_crypto_drop(m.conn, n.h3s.conn) && quic::api_spec::h3s_compose::h3s_conn_only(
+        m, n.h3s));
+    if n.h3s != m {
+        assert(n.h3s.conn.paths == m.conn.paths);
+    }
+    lemma_kept_trans(o.h3s.conn, m.conn, n.h3s.conn);
+}
+
+/// `pump_backlog`'s steps (drain, `backlog_step`, the CRYPTO feed, the refeed, `settle`): only the refeed moves
+/// `qs_paths`, and never outside it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_paths(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, ev: Seq<quic::h3s_event::AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        refeed_post2(v2, v3, refed),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+    ensures
+        qs_paths(v4).subset_of(qs_paths(v0)),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
+    reveal(refeed_post2);
+    assert(va.h3s.conn == v0.h3s.conn && va.stash == v0.stash);
+    lemma_qs_paths_same(v0, va);
+    assert(v1.h3s.conn.paths == va.h3s.conn.paths);
+    lemma_qs_paths_same(va, v1);
+    lemma_qs_paths_same(v1, v2);
+    lemma_settle_paths(v3, v4, Seq::empty(), ev);
+    lemma_qs_paths_same(v3, v4);
+}
+
+
+// N7's clauses (`shell::units_g::needs::QsNeeds::lemma_paths`), one per `QuicServerApi` relation the shell drives.
+
+/// `accept`: the client Initial's path only.
+pub proof fn lemma_paths_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
+    q: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        qs_paths(q).subset_of(set![path]),
+{
+    reveal(accepted_ok);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+    lemma_settle_paths(s2, q, Seq::empty(), ev);
+    lemma_conn_paths(q.h3s.conn);
+    assert forall|x: PathId| #[trigger] qs_paths(q).contains(x) implies set![path].contains(x) by {
+        assert(conn_paths(q.v_conn_spec()).contains(x));
+        assert(s2.h3s.conn.paths.paths.has(x));
+        assert(c.paths.paths.has(x));
+        assert(c0.paths.paths.has(x) || x == path);
+    }
+}
+
+/// `receive`: at most its path more.
+#[verifier::spinoff_prover]
+pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+    new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        qs_paths(new).subset_of(qs_paths(old).insert(path)),
+{
+    reveal(receive_step);
+    let (s1, s2, s2b, s3) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer|
+        #[trigger] receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3);
+    reveal(h3s_step_receive);
+    reveal(pipe_receive_step);
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of(old.h3s.conn, old.keys, d), d, path, now,
+        r.conn, c1, s1.h3s.conn);
+    assert(v_fed_kept(s2.h3s.conn, s1.h3s.conn));
+    // `s1`'s paths: at most `path` more than `old`'s.
+    assert forall|x: PathId| #[trigger] s2.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+        || x == path by {
+        assert(s1.h3s.conn.paths.paths.has(x));
+        assert(c1.paths.paths.has(x));
+    }
+    if !old.v_conn_spec().v_live(quic::payload::PacketKind::OneRtt) && s2.v_conn_spec().v_live(
+        quic::payload::PacketKind::OneRtt) {
+        reveal(h3s_step_refeed);
+        reveal(refeed_step);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3,
+            Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        assert(v_fed_kept(s3.h3s.conn, s2b.h3s.conn));
+        assert forall|x: PathId| #[trigger] s3.h3s.conn.paths.paths.has(x) implies old.h3s.conn.paths.paths.has(x)
+            || x == path by {
+            assert(s2b.h3s.conn.paths.paths.has(x));
+        }
+    }
+    let m = SpecQuicServer { stash: new.stash, ..s3 };
+    lemma_settle_paths(m, new, Seq::empty(), ev);
+    lemma_conn_paths(old.h3s.conn);
+    lemma_conn_paths(new.h3s.conn);
+    assert forall|x: PathId| #[trigger] qs_paths(new).contains(x) implies qs_paths(old).insert(path).contains(x) by {
+        if conn_paths(new.v_conn_spec()).contains(x) {
+            assert(m.h3s.conn.paths.paths.has(x));
+            assert(s3.h3s.conn.paths.paths.has(x));
+            if x != path {
+                assert(conn_paths(old.v_conn_spec()).contains(x));
+            }
+        }
+    }
+}
+
+/// `transmit`: on a path received on; none moves.
+pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>,
+    out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        p matches Some(q) ==> qs_paths(old).contains(q),
+        qs_paths(new) == qs_paths(old),
+{
+    reveal(transmit_step);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(old.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    lemma_qs_paths_same(old, new);
+    lemma_conn_paths(old.h3s.conn);
+}
+
+/// `on_timeout`: none added.
+pub proof fn lemma_paths_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        qs_paths(new) == qs_paths(old),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && quic::api_spec::h3s_compose::h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
+    lemma_qs_paths_same(old, new);
+}
+
+/// `pump_backlog`: none added but the stash's.
+pub proof fn lemma_paths_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old, now, r, new, ev, prog),
+    ensures
+        qs_paths(new).subset_of(qs_paths(old)),
+{
+    reveal(pump_step);
+}
+
+/// `on_reset_candidate`: none moves.
+pub proof fn lemma_paths_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+    ensures
+        qs_paths(new) == qs_paths(old),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && quic::api_spec::h3s_compose::h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
+    lemma_qs_paths_same(old, new);
+}
+
+/// The shell's own calls (`poll_cid_updates`, `retire`, `send_response`, `send_body`): none moves.
+pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, id: u64,
+    resp: SpecResponse, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, rr: Result<(), SendError>,
+    rb: Result<usize, SendError>)
+    ensures
+        qs_poll_cids_step(old, new, out) ==> qs_paths(new) == qs_paths(old),
+        qs_retire_step(old, new) ==> qs_paths(new) == qs_paths(old),
+        respond_step(old, id, resp, fin, new, ev, rr) ==> qs_paths(new) == qs_paths(old),
+        send_body_step(old, id, data, fin, new, ev, rb) ==> qs_paths(new) == qs_paths(old),
+{
+    reveal(respond_step);
+    reveal(send_body_step);
+    reveal(h3s_step_send_response);
+    reveal(h3s_step_send_body);
+    if qs_poll_cids_step(old, new, out) || qs_retire_step(old, new) || respond_step(old, id, resp, fin, new, ev, rr)
+        || send_body_step(old, id, data, fin, new, ev, rb) {
+        lemma_qs_paths_same(old, new);
+    }
+}
+
+} // verus!

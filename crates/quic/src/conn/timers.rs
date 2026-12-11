@@ -2620,6 +2620,8 @@ impl Connection {
             // The frame (G2) and the streams' step (G1): kept, or closed with no event.
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
+            conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -2742,6 +2744,7 @@ impl Connection {
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
     {
         let ghost o = *self;
         if now > self.now {

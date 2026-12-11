@@ -285,6 +285,23 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
     lemma_sat_crypto(zc);
 }
 
+/// `accept`'s N7 clause: a connection whose only path id is 0 holds exactly path 0.
+proof fn lemma_sat_only_path0(z: SpecConn)
+    requires
+        z.paths.paths.ids() == seq![0u64],
+    ensures
+        forall|q: u64| #[trigger] z.paths.paths.has(q) == (q == 0),
+{
+    assert forall|q: u64| #[trigger] z.paths.paths.has(q) == (q == 0) by {
+        if q == 0 {
+            assert(z.paths.paths.ids()[0] == 0);
+        }
+        if z.paths.paths.has(q) {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
+}
+
 /// `accept`'s relation: a client Initial with `z`'s DCID accepted into `z`.
 proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
@@ -293,6 +310,7 @@ proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         plain_wf(sat_first(z.v_odcid_spec())),
         conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z)),
 {
+    lemma_sat_only_path0(z);
     lemma_sat_crypto(z);
     assert(z.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(z.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
@@ -896,6 +914,7 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()),
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    lemma_sat_only_path0(w.zp);
     crate::conn::lemma_rec_kept_same(w.zp, w.zq);
     crate::conn::lemma_rec_kept_same(w.zq, w.zo);
     crate::conn::lemma_rec_kept_same(w.zq, w.zx);

@@ -516,6 +516,22 @@ impl Connection {
     }
 
     /// `self`'s paths are `o`'s with `q` charged for a datagram: its budget and trace, nothing else.
+    /// N7 (COORD-R3): a datagram logged by a send that kept the paths goes out on one held before it.
+    pub(super) proof fn lemma_sent_held(o: Connection, n: Connection, d: SpecOutDatagram)
+        requires
+            n.wf(),
+            n.out_log() == o.out_log().push(d),
+            n.paths.ids() == o.paths.ids(),
+        ensures
+            o.paths.has(d.path),
+    {
+        reveal(parts::wf_log_paths);
+        assert(n.wf_log_paths());
+        let i = n.out_log@.len() - 1;
+        assert(n.out_log@[i] == d);
+        assert(n.paths.index_spec(d.path) is Some);
+    }
+
     pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId) -> bool {
         &&& kept(o.paths, self.paths, q)
         &&& self.paths.path(q).dcid == o.paths.path(q).dcid

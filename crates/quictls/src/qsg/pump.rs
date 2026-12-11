@@ -395,6 +395,8 @@ pub open spec fn crypto_post(v1: SpecQuicServer, v2: SpecQuicServer) -> bool {
 pub open spec fn refeed_post2(v2: SpecQuicServer, v3: SpecQuicServer, refed: bool) -> bool {
     &&& refed ==> refeed_kept(v2, v3)
     &&& !refed ==> m_kept(v2, v3) && v3 == (SpecQuicServer { stash: v3.stash, ..v2 })
+    // N7 (COORD-R3b): at most the stash's path more, the stash then gone.
+    &&& qs_paths(v3).subset_of(qs_paths(v2))
 }
 
 /// `pump_backlog`'s progress `(delivered, freed, popped)`: the CRYPTO backlog the feed took, the teardown nodes
@@ -469,6 +471,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
     lemma_pump_progress(v0, va, v1, v2, v4, drained);
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
+    super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
@@ -694,9 +697,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let live = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         if was || !live {
+            proof { super::paths::lemma_qs_paths_unstash(v0, self.view()); }
             return false;
         }
         let st = self.stash.take();
+        proof { super::paths::lemma_qs_paths_unstash(v0, self.view()); }
         // The stash's datagram drops at the end of this call: one allocation (ruling QSG-R7).
         tick(Tracked(b), 1);
         match st {
@@ -716,7 +721,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                     let s2b = choose|w: SpecQuicServer| #[trigger]
                         refeed_post(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, w);
                     lemma_refeed_meas(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
+                    super::paths::lemma_refeed_paths(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
                     reveal(refeed_post);
+                    super::paths::lemma_qs_paths_refeed(v0, vf, p);
                     self.s.lemma_wf();
                 }
                 true
