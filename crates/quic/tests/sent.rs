@@ -9,7 +9,7 @@ use quic::sent::*;
 
 #[allow(non_snake_case)]
 fn A(largest: u64, delay: u64, first_range: u64, ranges: Vec<(u64, u64)>) -> AckFrame {
-    AckFrame { largest, delay, first_range, ranges, ecn: None }
+    AckFrame { largest, delay, first_range, ranges: ranges.into(), ecn: None }
 }
 
 fn rec(pn: u64) -> SentPacket {

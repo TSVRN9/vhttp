@@ -578,7 +578,7 @@ fn capped_contains(a: &AckFrame, pn: u64) -> (r: bool)
                 0 <= j < i ==> !((#[trigger] ack_range(a@, j)).0 <= pn <= ack_range(a@, j).1),
         decreases n - i,
     {
-        let (g, l) = a.ranges[i];
+        let (g, l) = a.ranges.index(i);
         proof {
             let t = a.ranges@.take(i + 1);
             assert(t + a.ranges@.skip(i + 1) =~= a.ranges@);

@@ -19,6 +19,8 @@ set -o pipefail
 #           line naming the pinned Verus; a run of some ids only prints. Last step on a branch before merging. It refuses
 #           a MUTANTS_JOBS that is not a positive integer and an output dir whose .lock another run (or the orphaned
 #           workers of a killed one) holds.
+#   rekey   regenerate every patch that applies only with an offset or fuzz, keeping it only when its +/- lines are
+#           unchanged (a patch whose change itself moved is refused and named: re-review it by hand); then `check`.
 #   verify  what verify.sh runs: `check`, and at main's tip (every commit there, merge or not) the gate
 #           (tools/mutants.py gate): the committed run file names this commit's crates/ + root Cargo.toml, Cargo.lock,
 #           rust-toolchain.toml and the pinned Verus with every id passing; then a full `run --out` and `mutants.py same`
@@ -279,6 +281,28 @@ verify() {
     fi
 }
 
+rekey() {
+    bad=0 n=0
+    for p in "$root"/tools/mutants/*.patch; do
+        e=$(git -C "$root" apply --check -v "$p" 2>&1) || { echo "mutants.sh rekey: $(basename "$p") does not apply; regenerate it by hand" >&2; bad=1; continue; }
+        printf '%s\n' "$e" | grep -qiE 'offset|fuzz' || continue
+        f=$(sed -n 's|^+++ b/||p' "$p" | head -1)
+        [ "$(grep -c '^+++ b/' "$p")" = 1 ] || { echo "mutants.sh rekey: $(basename "$p") spans several files; by hand" >&2; bad=1; continue; }
+        cp "$root/$f" "$root/$f.rekey"
+        # diff against the file as it was before the patch (a temporary index holding it), not against HEAD's copy
+        idx=$(mktemp) && cp "$(git -C "$root" rev-parse --git-path index)" "$idx"
+        GIT_INDEX_FILE=$idx git -C "$root" add -- "$f"
+        git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- "$f" > "$p.new"
+        rm -f "$idx"
+        mv "$root/$f.rekey" "$root/$f"
+        if [ "$(grep '^[-+][^-+]' "$p")" = "$(grep '^[-+][^-+]' "$p.new")" ]; then mv "$p.new" "$p"; n=$((n + 1))
+        else rm -f "$p.new"; echo "mutants.sh rekey: $(basename "$p")'s changed lines differ after regeneration; by hand" >&2; bad=1; fi
+    done
+    echo "mutants.sh rekey: $n patch(es) re-offset"
+    [ $bad = 0 ] || exit 1
+    check
+}
+
 # One braced block, parsed whole before it runs: sh reads a script as it goes, so an edit to this file during a long
 # run would otherwise be executed from the middle (seen in the first full run).
 {
@@ -287,7 +311,8 @@ verify() {
     run) shift; run "$@" ;;
     worker) [ $# -eq 4 ] || fail "usage: mutants.sh worker WT ROWS RES (run's own)"; shift; worker "$@" ;;
     verify) verify ;;
-    *) fail "usage: mutants.sh check | run [--out FILE] [id..] | verify" ;;
+    rekey) rekey ;;
+    *) fail "usage: mutants.sh check | rekey | run [--out FILE] [id..] | verify" ;;
     esac
     exit
 }

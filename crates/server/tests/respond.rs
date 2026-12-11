@@ -233,7 +233,7 @@ fn busy_server(open: u64, answered: u64, from: SocketAddr) -> (Server<'static>, 
     exchange(&mut s, &mut c, from, 30, ds, &mut got);
     let l = c.largest_one_rtt().expect("1-RTT packets");
     let top = l - l % 2;
-    let ack = quic::ack::AckFrame { largest: top, delay: 0, first_range: 0, ranges: vec![(0, 0); (top / 2) as usize], ecn: None };
+    let ack = quic::ack::AckFrame { largest: top, delay: 0, first_range: 0, ranges: vec![(0, 0); (top / 2) as usize].into(), ecn: None };
     let ds = c.datagrams(Some(vec![Frame::Ack(ack)]));
     exchange(&mut s, &mut c, from, 31, ds, &mut got);
     (s, c)

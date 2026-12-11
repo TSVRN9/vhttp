@@ -86,7 +86,7 @@ fn client_open(out: &[u8]) -> Vec<Frame> {
 }
 
 fn ack(largest: u64) -> Frame {
-    Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![], ecn: None })
+    Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None })
 }
 
 #[test]

@@ -71,7 +71,7 @@ fn a2_unprotect() {
 
 #[test]
 fn a3_unprotect_coalesced() {
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let want = plain(
         PacketKind::Initial,
         &[],

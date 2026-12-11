@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
-index d90dafcb..5eb2219a 100644
+index f0a7256d..d2ae1b50 100644
 --- a/crates/quic/src/h3_server_api.rs
 +++ b/crates/quic/src/h3_server_api.rs
-@@ -174,7 +174,7 @@ pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
+@@ -176,7 +176,7 @@ pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
  /// of our unidirectional streams (RFC 9114 §6.2), and with H3_GENERAL_PROTOCOL_ERROR (§8.1: a peer violation with no
  /// more specific code).
  pub open spec fn allowed_h3s_start_err(limit: u64, code: u64) -> bool {

@@ -65,6 +65,7 @@ impl ConnApi for Connection {
         let ghost o = *self;
         let ghost pk = packets;
         let ghost er = error;
+        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
         proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); }
     }

@@ -123,9 +123,8 @@ stays `never`.
 
 - Scope: the owner's rule 14 (2026-11-21): every remaining interface is specified and stubbed top-down from the
   end-to-end theorem, and the bodies are filled against the frozen interfaces. It supersedes 9b4's Tasks 4-16 and 9b5's
-  Tasks 8-fix to 19. It owns the unverified gate being replaced by a Verus-enforced check, `tools/cost_charge.py` (by a cost
-  interface Verus enforces), with the item 9b2 Task 11 left to it when it was rescoped (2026-11-21): the cost-charge
-  demos for byteq and the ring (`sc-budget-unticked`). Coordinator ruling SCT-R2, 2026-12-09: `tools/rfc_quantity.py`'s
+  Tasks 8-fix to 19. Its cost work is the Budget on every network-driven `_b` chain; retiring `tools/cost_charge.py`
+  and the every-loop-pays class (`sc-budget-unticked`) moved to 9t4 (rulings SCT-R9, SCT-R11, 2026-12-11). Coordinator ruling SCT-R2, 2026-12-09: `tools/rfc_quantity.py`'s
   replacement and its resolver gaps moved to 9c; the mutant compile-check catch to 12.
 - Sources: the scaffold design spec of 2026-11-21 (drafting); 9b2 Task 11's rescoped brief (controller, 2026-11-21).
 - Carryovers: `sc-9b2-cost-demos`, `sc-9b2-mutants`.
@@ -162,7 +161,7 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
   `mem-labels`, `req-9t3`, `sc-ct-taint-sources`, `sc-ct-taint-addr`, `sc-ct-taint-tag`, `sc-ct-taint-len-pun`,
   `sc-ct-taint-sem`, `cth-cframe`, `cth-std-rows`. Scope also: the secret-reach taint model's open layers and the ctmir heap's
   CFrame and std rows (CT-H; SCT-R6).
-- 9t4, cost bounds for network-driven fns (8b's unmet DoS aim). Carryovers: `tr-51`.
+- 9t4, cost bounds for network-driven fns (8b's unmet DoS aim): ctmir's relative bound on the registered network entry roots, and retiring tools/cost_charge.py (rulings SCT-R9, SCT-R11: the every-loop-pays class with it). Carryovers: `tr-51`, `sc-budget-unticked`, `sc-budget-roots`.
 - 9t5, `respond`'s stop-at-first-Busy ordering proved or moved into verified code. Carryovers: `mem-busy`.
 - 9t6, never-Stuck for bounded roots via their cost proofs. Carryovers: `tr-49-stuck`, `mem-signed-cast`.
 - 9t7, ct-front's 37-line `main` and the decisions in `scripts/ct-check.sh` (dump, run, coverage join) moved into verified

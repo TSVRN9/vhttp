@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index cdfc859..9735708 100644
+index 900bc02c..6ea189c8 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -82,7 +82,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
+@@ -89,7 +89,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
  
  /// The number of maximal runs they form.
  pub open spec fn ooo_runs(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -17,7 +17,7 @@ index cdfc859..9735708 100644
  }
  
  /// The positions held once `d` at `off` is in (CMEM-R2b): those received at or past the read offset, the unread
-@@ -308,6 +314,7 @@ pub struct CryptoStream {
+@@ -331,6 +337,7 @@ pub struct CryptoStream {
      ins: Ghost<Seq<(nat, Seq<u8>)>>,
      /// Every insertion `on_crypto` made, kept across `retire`: what was really received.
      hist: Ghost<Seq<(nat, Seq<u8>)>>,
@@ -25,7 +25,7 @@ index cdfc859..9735708 100644
  }
  
  impl CryptoStream {
-@@ -483,6 +490,7 @@ impl CryptoStream {
+@@ -506,6 +513,7 @@ impl CryptoStream {
              td: None,
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
@@ -33,12 +33,12 @@ index cdfc859..9735708 100644
          };
          proof {
              let m = rfc_received(r.ins@);
-@@ -757,12 +765,15 @@ impl CryptoStream {
-         proof {
-             lemma_held_after(a, offset, data@);
+@@ -782,12 +790,15 @@ impl CryptoStream {
          }
--        if h > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
-+        if h > MAX_CRYPTO_BUFFER || self.frames >= MAX_CRYPTO_RANGES as u64 {
+         // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
+         let io = self.contig - self.base;
+-        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
++        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || self.frames >= MAX_CRYPTO_RANGES as u64 {
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
              //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.

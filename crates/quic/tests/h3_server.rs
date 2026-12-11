@@ -31,7 +31,7 @@ fn D(x: u8) -> [u8; 8] {
 }
 
 fn A(l: u64, d: u64, f: u64, r: Vec<(u64, u64)>) -> AckFrame {
-    AckFrame { largest: l, delay: d, first_range: f, ranges: r, ecn: None }
+    AckFrame { largest: l, delay: d, first_range: f, ranges: r.into(), ecn: None }
 }
 
 fn CC(app: bool, c: u64, r: &[u8]) -> Frame {
@@ -157,7 +157,7 @@ fn ack_of(pns: &[u64]) -> AckFrame {
         None => first = Some(top - low),
         Some(_) => ranges.push((pending_gap, top - low)),
     }
-    AckFrame { largest, delay: 0, first_range: first.unwrap(), ranges, ecn: None }
+    AckFrame { largest, delay: 0, first_range: first.unwrap(), ranges: ranges.into(), ecn: None }
 }
 
 fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {

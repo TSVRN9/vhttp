@@ -31,7 +31,7 @@ const A2: &str = "060040f1010000ed0303ebf8fa56f129 39b9584a3896472ec40bb863cfd3e
 fn rfc9001_a3_payload() {
     let b = hex(A3);
     assert_eq!(b.len(), 99);
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let want = vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: b[9..].to_vec() }];
     assert_eq!(want.len(), 2);
     assert_eq!(b[9..].len(), 90);
@@ -110,7 +110,7 @@ fn first_error_wins() {
 #[test]
 fn ack_eliciting() {
     let ack =
-        || Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None });
+        || Frame::Ack(AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let close = Frame::ConnectionClose { app: false, error_code: 0, frame_type: 0, reason: vec![] };
     assert!(!is_ack_eliciting(&[ack()]));
     assert!(is_ack_eliciting(&[ack(), Frame::Ping]));

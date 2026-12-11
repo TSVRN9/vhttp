@@ -1569,6 +1569,7 @@ impl Connection {
         requires
             old(self).budgeted(),
             old(self).wf(),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
@@ -1616,6 +1617,7 @@ impl Connection {
         requires
             old(self).budgeted(),
             old(self).wf(),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
@@ -1700,6 +1702,7 @@ impl Connection {
         requires
             old(self).budgeted(),
             old(self).wf(),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
@@ -1757,6 +1760,7 @@ impl Connection {
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         proof {
             assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
+            Connection::lemma_room_kept(*old(self), sc, 0, g, g);
         }
         let ghost cx = RxCx { path, packets: pv, now: sc.now, mad: sc.peer_mad_spec() };
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
@@ -1793,6 +1797,7 @@ impl Connection {
             cx.mad == old(self).peer_mad_spec(),
             old(self).budgeted(),
             old(self).wf(),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             !(old(self).phase_spec() is Draining) && !(old(self).phase_spec() is Closed),
             known == old(self).paths.has(path),
@@ -1885,6 +1890,7 @@ impl Connection {
             cx.mad == old(self).peer_mad_spec(),
             old(self).budgeted(),
             old(self).wf(),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             old(self).phase_spec() is Open,
             packets@.len() > 0 || error is Some,
@@ -2012,6 +2018,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
         ensures
             final(self).wf(),
@@ -2078,6 +2085,7 @@ impl Connection {
                 b0 - bud.n() <= c_unit() * plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
                 s1 == *old(self),
                 forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
+                s1.crypto_room(g),
         {
             let ghost i = it.index() as int;
             let ghost b = *self;
@@ -2094,6 +2102,7 @@ impl Connection {
             let ghost u0 = bud.n();
             proof {
                 lemma_unit_room(b0, u0, plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps)), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+                Connection::lemma_room_kept(s1, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames), g);
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
@@ -2150,6 +2159,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
             plain_wf(p@),
+            old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_unit() * plain_load(p@),
         ensures
             final(self).wf(),
@@ -2205,6 +2215,10 @@ impl Connection {
             //# of these packets prior to discovering an error, or fully revert any
             //# changes made during that processing.
             proof { Connection::lemma_dgram_frame_keys(*old(self), b2); }
+            proof {
+                Connection::lemma_crypto_kept_g_refl(*old(self), 0);
+                Connection::lemma_room_kept(*old(self), b2, 0, g, g);
+            }
             let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
             proof {
@@ -2314,6 +2328,7 @@ impl Connection {
             !old(self).recv(p.kind).is_duplicate_spec(p.pn),
             p.kind is OneRtt ==> old(self).complete,
             old(self).live(p.kind),
+            old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_unit() * plain_load(p@),
         ensures
             final(self).amp_grew(*old(self)),
@@ -2491,6 +2506,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
+            old(self).crypto_room(frames_crypto(frames_view(frames@))),
             frames_received(frames_view(frames@), k),
             dcid@.len() <= MAX_CID_LEN,
             k is OneRtt ==> old(self).complete,
@@ -2546,6 +2562,7 @@ impl Connection {
                 self.wf(),
                 self.settled(),
                 self.frames_kept_g(*old(self), frames_crypto(frames_view(fs).take(it.index() as int))),
+                old(self).crypto_room(frames_crypto(frames_view(fs))),
                 b0 == old(bud).n(),
                 b0 >= c_unit() * frames_load(frames_view(fs)),
                 b0 - bud.n() <= c_unit() * frames_load(frames_view(fs).take(it.index() as int)),
@@ -2570,6 +2587,7 @@ impl Connection {
             let ghost u0 = bud.n();
             proof {
                 lemma_unit_room(b0, u0, frames_load(frames_view(fs).take(x)), frame_load(f@), frames_load(frames_view(fs)), frames_load(frames_view(fs).take(x + 1)));
+                Connection::lemma_room_kept(*old(self), *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@), frames_crypto(frames_view(fs)));
             }
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
@@ -2616,6 +2634,7 @@ impl Connection {
         Ghost(j): Ghost<int>,
     ) -> (r: Result<(), u64>)
         requires
+            old(self).crypto_room(frame_crypto(f@)),
             old(self).budgeted(),
             old(self).wf(),
             old(self).phase_spec() is Open,
@@ -2693,6 +2712,7 @@ impl Connection {
                 r
             },
             Frame::Crypto { offset, data } => {
+                proof { Connection::lemma_room_level(*self, k, data@.len()); }
                 let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r

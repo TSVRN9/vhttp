@@ -15,6 +15,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room};
 use crate::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::handshake::local_tp_ok;
@@ -112,7 +114,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     )
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
         + crate::crypto_stream::MAX_CRYPTO_BUFFER
-    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
     &&& forall|k: PacketKind|
         v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
@@ -305,6 +307,8 @@ pub trait ConnApi: Sized {
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
+            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
             final(self).wf(),
             conn_step_on_datagram(
