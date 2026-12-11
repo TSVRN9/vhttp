@@ -13,8 +13,9 @@ use tls::codes::TLS_RAND_LEN;
 
 verus! {
 
-/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`.
-pub const RAND_POOL: usize = 3 * RAND_LEN + TLS_RAND_LEN;
+/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
+/// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
+pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
 
 pub trait Io {
     /// One datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
@@ -42,7 +43,7 @@ pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
         conn: p.subrange(0, RAND_LEN as int),
         refeed: p.subrange(RAND_LEN as int, 2 * RAND_LEN as int),
         complete: p.subrange(2 * RAND_LEN as int, 3 * RAND_LEN as int),
-        tls: p.subrange(3 * RAND_LEN as int, RAND_POOL as int),
+        tls: p.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int),
     }
 }
 

@@ -181,7 +181,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &mut [u8; RAND_POOL],
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -191,7 +191,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
             final(self).wf(),
-            dispatch_ok(old(self).view(), d@, from, now, rand_of(rnd@), r.2@[0]),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
             admitted_ok(old(self).view(), r.2@[0]),
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
@@ -200,14 +205,19 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
-    fn on_timer(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
             old(b).n() >= x_timer(old(self).size()),
         ensures
             final(self).wf(),
-            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Deferred { pool: old(rnd)@ },
+                r.2@[0],
+            ),
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
@@ -216,14 +226,19 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
     /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there.
-    fn pump(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn pump(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             old(self).view().backlog.len() > 0,
             old(b).n() >= x_pump(old(self).size()),
         ensures
             final(self).wf(),
-            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Deferred { pool: old(rnd)@ },
+                r.2@[0],
+            ),
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
@@ -295,6 +310,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             };
             &&& units_inv(s0) && booted(s0)
             &&& observable(e, s0.last_now) && observe_ok(s0, e, s1) && units_inv(s1)
+            &&& drawn_pool(rnd, rnd)
             &&& dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2) && admitted_ok(s0, s2) && unit_frame(
                 s0,
                 s2,
@@ -334,6 +350,8 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(s1.slots.dom() =~= Set::<ConnId>::empty());
     assert(units_inv(s1));
     assert(dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2));
+    crate::units_g::draw::lemma_drawn_refl(rnd);
+    assert(drawn_pool(rnd, rnd));
     assert(admitted_ok(s0, s2));
     assert(unit_frame(s0, s2, None));
     assert(units_inv(s2));
@@ -341,7 +359,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
     assert(units_inv(t));
-    assert(sends_chain(t, c, 9, t, seq![q], Seq::empty()));
+    assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
     assert(sent_ok(t, c, 9, t));
     assert(admitted_ok(t, t));

@@ -175,6 +175,15 @@ impl TimerIndex {
         r
     }
 
+    /// The timers held are at most the capacity (each timer operation's cost bound, `tcost(cap)`).
+    pub proof fn lemma_count_cap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.count() <= self.cap(),
+    {
+    }
+
     /// The earliest `(deadline, slot)`: O(1).
     pub fn earliest(&self) -> (r: Option<(u64, u32)>)
         requires

@@ -2545,8 +2545,24 @@ proof fn lemma_lucas_bound(s: PrattShape, i: nat, lq: nat, la: nat, f0: nat, k: 
         let j = (k - 1) as nat;
         lemma_lucas_bound(s, i, lq, la, f0, j);
         lemma_lucas_step_bound(s, i, j as int, lq, la);
-        lemma_cost_step((j - f0) as nat, 1400 * lq * lq * lq + 120 * (lq * lq) + c_listed_in(s.q, i, lq));
+        lemma_bound_step(
+            c_lucas_factors(s, i, lq, lq, la, f0, j),
+            c_lucas_step(s, i, j as int, lq, lq, la),
+            (j - f0) as nat,
+            1400 * lq * lq * lq + 120 * (lq * lq) + c_listed_in(s.q, i, lq),
+        );
     }
+}
+
+/// One more step of at most `m` on a sum of `n` such steps (`m` an atom: no nonlinear terms in the caller's query).
+proof fn lemma_bound_step(a: nat, st: nat, n: nat, m: nat)
+    requires
+        a <= n * m,
+        st <= m,
+    ensures
+        a + st <= (n + 1) * m,
+{
+    lemma_cost_step(n, m);
 }
 
 /// One factor of `prod_eq` (r no longer than w): quadratic in w.

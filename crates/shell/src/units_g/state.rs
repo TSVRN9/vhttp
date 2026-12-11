@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 use super::needs::QsNeeds;
+#[cfg(verus_keep_ghost)]
+use super::routes::routes_ok;
 use crate::backlog::IdRing;
 use crate::handler::StaticHandler;
 #[allow(unused_imports)]
@@ -52,15 +54,166 @@ pub open spec fn addrs_ok(a: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>) ->
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> a@[p as int] == Some(m[p])
 }
 
-/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, every path the
-/// connection has received on held (N7), and the handshake flag.
-pub open spec fn slot_ok<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
+/// A slot and its view: the connection well formed with that view and memory, the paths' addresses, and every path
+/// the connection has received on held (N7).
+pub open spec fn slot_base<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
     &&& g.q.wf()
     &&& g.q.view() == s.q
     &&& g.q.mem_len() == s.mem
     &&& addrs_ok(g.addrs, s.addrs)
     &&& S::qs_paths(s.q).subset_of(s.addrs.dom())
+}
+
+/// `slot_base` and the handshake flag.
+pub open spec fn slot_ok<'a, S: QsNeeds<'a>>(g: SlotG<S>, s: SpecSlot) -> bool {
+    &&& slot_base(g, s)
     &&& g.hshake == !s.q.v_conn_spec().v_live(PacketKind::OneRtt)
+}
+
+/// The timer index and the view's timers: the same deadlines, by slot.
+pub open spec fn timers_match(idx: Map<u32, u64>, m: Map<ConnId, u64>) -> bool {
+    &&& forall|c: ConnId| #[trigger] m.contains_key(c) ==> c < MAX_CONNS && idx.contains_key(c as u32) && idx[c as u32]
+        == m[c]
+    &&& forall|s: u32| #[trigger] idx.contains_key(s) ==> m.contains_key(s as u64)
+}
+
+/// The view's timers after the index moved at slot `c` alone.
+pub open spec fn timers_at(m: Map<ConnId, u64>, idx: Map<u32, u64>, c: ConnId) -> Map<ConnId, u64> {
+    if idx.contains_key(c as u32) {
+        m.insert(c, idx[c as u32])
+    } else {
+        m.remove(c)
+    }
+}
+
+/// The backlog ring as the view's sequence.
+pub open spec fn ring_view(r: Seq<u32>) -> Seq<ConnId> {
+    r.map_values(|s: u32| s as u64)
+}
+
+pub proof fn lemma_timers_at(i0: Map<u32, u64>, m0: Map<ConnId, u64>, i1: Map<u32, u64>, c: ConnId)
+    requires
+        timers_match(i0, m0),
+        c < MAX_CONNS,
+        forall|s: u32| s != c as u32 ==> (#[trigger] i1.contains_key(s) <==> i0.contains_key(s)),
+        forall|s: u32| s != c as u32 && #[trigger] i0.contains_key(s) ==> i1[s] == i0[s],
+    ensures
+        timers_match(i1, timers_at(m0, i1, c)),
+        forall|d: ConnId| d != c ==> (#[trigger] timers_at(m0, i1, c).contains_key(d) <==> m0.contains_key(d)),
+        forall|d: ConnId| d != c && #[trigger] m0.contains_key(d) ==> timers_at(m0, i1, c)[d] == m0[d],
+{
+    let m1 = timers_at(m0, i1, c);
+    assert forall|d: ConnId| #[trigger] m1.contains_key(d) implies d < MAX_CONNS && i1.contains_key(d as u32)
+        && i1[d as u32] == m1[d] by {
+        if d != c {
+            assert(m0.contains_key(d));
+            assert(d as u32 != c as u32);
+        }
+    }
+    assert forall|s: u32| #[trigger] i1.contains_key(s) implies m1.contains_key(s as u64) by {
+        if s != c as u32 {
+            assert(i0.contains_key(s));
+            assert(s as u64 != c);
+        }
+    }
+}
+
+/// The ring after a unit on slot `c`: popped at its head (the backlog unit) or not, then `c` queued or not. Every
+/// entry names a slot of `base`; the entries of `v0` stay but for a popped `c`; a popped `c` is gone unless queued
+
+/// A pushed ring holds what it held and the new slot.
+pub proof fn lemma_push_contains(s: Seq<u32>, x: u32)
+    ensures
+        forall|y: u32| #[trigger] s.push(x).contains(y) == (s.contains(y) || y == x),
+{
+    assert forall|y: u32| #[trigger] s.push(x).contains(y) == (s.contains(y) || y == x) by {
+        if s.contains(y) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == y;
+            assert(s.push(x)[i] == y);
+        }
+        if y == x {
+            assert(s.push(x)[s.len() as int] == y);
+        }
+        if s.push(x).contains(y) {
+            let i = choose|i: int| 0 <= i < s.len() + 1 && s.push(x)[i] == y;
+            if i < s.len() {
+                assert(s[i] == y);
+            }
+        }
+    }
+}
+
+/// A ring rotated by one (its head popped and pushed back) holds the same slots.
+pub proof fn lemma_rotate_contains(s: Seq<u32>)
+    requires
+        s.len() > 0,
+    ensures
+        forall|y: u32| #[trigger] s.drop_first().push(s[0]).contains(y) == s.contains(y),
+{
+    let r = s.drop_first().push(s[0]);
+    assert forall|y: u32| #[trigger] r.contains(y) == s.contains(y) by {
+        if s.contains(y) {
+            let i = choose|i: int| 0 <= i < s.len() && s[i] == y;
+            if i == 0 {
+                assert(r[s.len() - 1] == y);
+            } else {
+                assert(r[i - 1] == y);
+            }
+        }
+        if r.contains(y) {
+            let i = choose|i: int| 0 <= i < r.len() && r[i] == y;
+            if i == s.len() - 1 {
+                assert(s[0] == y);
+            } else {
+                assert(s[i + 1] == y);
+            }
+        }
+    }
+}
+
+/// again.
+pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, popped: bool, base: Map<ConnId, SpecSlot>)
+    requires
+        v0 == ring_view(i0),
+        forall|i: int, j: int| 0 <= i < j < i0.len() ==> i0[i] != i0[j],
+        forall|i: int| 0 <= i < v0.len() ==> base.contains_key(#[trigger] v0[i]),
+        base.contains_key(c as u64),
+        popped ==> i0.len() > 0 && i0[0] == c,
+        i1 == (if popped { i0.drop_first() } else { i0 }) || i1 == (if popped { i0.drop_first() } else { i0 }).push(c),
+    ensures
+        forall|i: int| 0 <= i < ring_view(i1).len() ==> base.contains_key(#[trigger] ring_view(i1)[i]),
+        forall|d: ConnId| d != c as u64 && #[trigger] v0.contains(d) ==> ring_view(i1).contains(d),
+        i1.contains(c) ==> ring_view(i1).contains(c as u64),
+        popped && i1 == i0.drop_first() ==> !ring_view(i1).contains(c as u64),
+{
+    let mid = if popped { i0.drop_first() } else { i0 };
+    assert forall|i: int| 0 <= i < ring_view(i1).len() implies base.contains_key(#[trigger] ring_view(i1)[i]) by {
+        if i < mid.len() {
+            let k = if popped { i + 1 } else { i };
+            assert(i1[i] == i0[k]);
+            assert(v0[k] == i0[k] as u64);
+        } else {
+            assert(i1[i] == c);
+        }
+    }
+    assert forall|d: ConnId| d != c as u64 && #[trigger] v0.contains(d) implies ring_view(i1).contains(d) by {
+        let k = choose|k: int| 0 <= k < v0.len() && v0[k] == d;
+        if popped {
+            assert(k > 0);
+            assert(ring_view(i1)[k - 1] == d);
+        } else {
+            assert(ring_view(i1)[k] == d);
+        }
+    }
+    if i1.contains(c) {
+        let k = choose|k: int| 0 <= k < i1.len() && i1[k] == c;
+        assert(ring_view(i1)[k] == c as u64);
+    }
+    if popped && i1 == i0.drop_first() && ring_view(i1).contains(c as u64) {
+        let k = choose|k: int| 0 <= k < ring_view(i1).len() && ring_view(i1)[k] == c as u64;
+        assert(i0[k + 1] == c);
+        assert(i0[0] == c);
+    }
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
@@ -80,10 +233,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& hole matches Some(h) ==> h < MAX_CONNS && self.slots@[h as int] is None && self.v@.slots.contains_key(h)
     }
 
-    /// The free ring holds exactly the slots the view has not.
+    /// The free ring holds exactly the slots the view has not (so it is empty exactly when every slot is taken).
     pub open spec fn free_ok(&self) -> bool {
         &&& self.free.wf()
         &&& self.free.cap() == MAX_CONNS
+        &&& self.free.items().len() + self.v@.slots.dom().len() == MAX_CONNS
         &&& forall|c: ConnId|
             c < MAX_CONNS ==> (#[trigger] self.free.items().contains(c as u32) <==> !self.v@.slots.contains_key(c))
     }
@@ -94,13 +248,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.route.view() == self.v@.route
         &&& self.timers.wf()
         &&& self.timers.cap() == MAX_CONNS
-        &&& forall|c: ConnId| #[trigger]
-            self.v@.timers.contains_key(c) ==> c < MAX_CONNS && self.timers.view().contains_key(c as u32)
-                && self.timers.view()[c as u32] == self.v@.timers[c]
-        &&& forall|s: u32| #[trigger] self.timers.view().contains_key(s) ==> self.v@.timers.contains_key(s as u64)
+        &&& timers_match(self.timers.view(), self.v@.timers)
         &&& self.backlog.wf()
         &&& self.backlog.cap() == MAX_CONNS
-        &&& self.v@.backlog == self.backlog.items().map_values(|s: u32| s as u64)
+        &&& self.v@.backlog == ring_view(self.backlog.items())
     }
 
     /// The configuration, the parameters, the handshake count and the size are the view's; the view meets
@@ -120,12 +271,60 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.free_ok()
         &&& self.tables_ok()
         &&& self.view_ok()
+        &&& routes_ok::<S>(self.v@.slots, self.v@.route)
     }
 
     /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
     /// (held by `Server`).
     pub open spec fn tables_mem_spec(&self) -> nat {
         self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+    }
+
+    /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
+    /// other slot framed, and the rest of the invariant established at the call site.
+    pub proof fn lemma_inv_after(a: Self, z: Self, c: ConnId, x: Option<SlotG<S>>)
+        requires
+            a.inv(),
+            c < MAX_CONNS,
+            z.slots@ == a.slots@.update(c as int, x),
+            x is Some <==> z.v@.slots.contains_key(c),
+            x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
+            units_frame(a.v@, z.v@, Some(c)),
+            z.cfg == a.cfg,
+            z.tp == a.tp,
+            z.v@.cfg == a.v@.cfg,
+            z.v@.slots.dom().finite(),
+            z.v@.size == z.v@.slots.dom().len(),
+            units_inv(z.v@),
+            z.hs == handshakes(z.v@).len(),
+            z.free_ok(),
+            z.tables_ok(),
+            routes_ok::<S>(z.v@.slots, z.v@.route),
+        ensures
+            z.inv(),
+    {
+        assert forall|d: ConnId| #[trigger] z.v@.slots.contains_key(d) implies d < MAX_CONNS by {
+            if d != c {
+                assert(a.v@.slots.contains_key(d));
+            }
+        }
+        assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] z.slots@[d as int] is Some
+            <==> z.v@.slots.contains_key(d)) by {
+            if d != c {
+                assert(z.slots@[d as int] == a.slots@[d as int]);
+            }
+        }
+        assert forall|d: ConnId| #[trigger] z.v@.slots.contains_key(d) implies slot_ok(
+            z.slots@[d as int]->Some_0,
+            z.v@.slots[d],
+        ) by {
+            if d != c {
+                assert(a.v@.slots.contains_key(d));
+                assert(z.slots@[d as int] == a.slots@[d as int]);
+            }
+        }
+        assert(z.slots_ok(None));
+        assert(z.view_ok());
     }
 }
 

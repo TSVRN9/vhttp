@@ -8,5 +8,17 @@
 //! handler, and the view as ghost state, which `wf` ties to every exec part.
 pub mod needs;
 pub mod costs;
-pub mod pump_view;
+pub mod draw;
+pub mod routes;
+pub mod tail_view;
+pub mod tail;
+pub mod impl_units;
+pub mod dgram;
+pub mod transmit;
 pub mod state;
+
+/// The shipped server's units: the generic consumer over the route table (`quic::route::table::RouteTable`, fill QR-*)
+/// and the connection `S` (`quictls::qsg::QuicServerG`, once `QuicServerApi` carries the `needs` batch, task NEEDS).
+/// `Server<'a, ShellUnits<'a, S>>`'s `boot`, `turn` and `run` are the end-to-end statement (`theorem::server_ok`,
+/// T1-T8), proved generic over `Units` and here instantiated by `UnitsG`.
+pub type ShellUnits<'a, S> = state::UnitsG<'a, S, quic::route::table::RouteTable>;

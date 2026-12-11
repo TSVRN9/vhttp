@@ -181,12 +181,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
         let held = wait(&u, last_now, held, &mut rx, io);
-        let (now, pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
+        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
         let ghost v2 = u.view();
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
             &mut u,
             now,
-            &pool,
+            &mut pool,
             &rx,
             held,
             io,
@@ -344,7 +344,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
 fn one_unit<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     now: u64,
-    pool: &[u8; RAND_POOL],
+    pool: &mut [u8; RAND_POOL],
     rx: &[u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     io: &mut I,
@@ -379,13 +379,23 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     let dl = u.deadline();
     if let Some(t) = dl {
         if t <= now {
+            let ghost p0 = pool@;
             let (c, Ghost(tc), Ghost(vs)) = u.on_timer(now, pool, Tracked(b));
             let ghost v3 = u.view();
-            let ghost u3 = Unit::Timer { now, rnd: rand_of(pool@) };
+            let ghost ran = unit_ok(v2, Unit::Timer { now, rnd: rand_of(pool@) }, vs[0]);
+            let ghost u3 = if ran {
+                Unit::Timer { now, rnd: rand_of(pool@) }
+            } else {
+                Unit::Deferred { pool: p0 }
+            };
             let ghost mut rt = Seq::<SpecServer>::empty();
             let ghost mut ut = Seq::<Unit>::empty();
             proof {
-                lemma_unit_preserves_timer(v2, run@, units@, now, rand_of(pool@), vs[0]);
+                if ran {
+                    lemma_unit_preserves_timer(v2, run@, units@, now, rand_of(pool@), vs[0]);
+                } else {
+                    lemma_unit_preserves_deferred(v2, run@, units@, p0, vs[0]);
+                }
                 let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
                 rt = a;
                 ut = z;
@@ -394,13 +404,23 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         }
     }
     if u.has_backlog() {
+        let ghost p0 = pool@;
         let (c, Ghost(tc), Ghost(vs)) = u.pump(now, pool, Tracked(b));
         let ghost v3 = u.view();
-        let ghost u3 = Unit::Pump { now, rnd: rand_of(pool@) };
+        let ghost ran = unit_ok(v2, Unit::Pump { now, rnd: rand_of(pool@) }, vs[0]);
+        let ghost u3 = if ran {
+            Unit::Pump { now, rnd: rand_of(pool@) }
+        } else {
+            Unit::Deferred { pool: p0 }
+        };
         let ghost mut rt = Seq::<SpecServer>::empty();
         let ghost mut ut = Seq::<Unit>::empty();
         proof {
-            lemma_unit_preserves_pump(v2, run@, units@, now, rand_of(pool@), vs[0]);
+            if ran {
+                lemma_unit_preserves_pump(v2, run@, units@, now, rand_of(pool@), vs[0]);
+            } else {
+                lemma_unit_preserves_deferred(v2, run@, units@, p0, vs[0]);
+            }
             let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
             rt = a;
             ut = z;
@@ -414,13 +434,23 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
                 lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
             }
+            let ghost p0 = pool@;
             let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
             let ghost v3 = u.view();
-            let ghost u3 = Unit::Datagram { d: d@, from, now, rnd: rand_of(pool@) };
+            let ghost ran = dispatch_ok(v2, d@, from, now, rand_of(pool@), vs[0]);
+            let ghost u3 = if ran {
+                Unit::Datagram { d: d@, from, now, rnd: rand_of(pool@) }
+            } else {
+                Unit::Dropped { d: d@, from, now, pool: p0 }
+            };
             let ghost mut rt = Seq::<SpecServer>::empty();
             let ghost mut ut = Seq::<Unit>::empty();
             proof {
-                lemma_unit_preserves_datagram(v2, run@, units@, d@, from, now, rand_of(pool@), vs[0]);
+                if ran {
+                    lemma_unit_preserves_datagram(v2, run@, units@, d@, from, now, rand_of(pool@), vs[0]);
+                } else {
+                    lemma_unit_preserves_dropped(v2, run@, units@, d@, from, now, p0, vs[0]);
+                }
                 let (a, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(u3), tc, vs);
                 rt = a;
                 ut = z;

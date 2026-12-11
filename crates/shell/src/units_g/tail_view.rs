@@ -1,0 +1,250 @@
+//! A unit's views at the view level (UNITS-C, UNITS-2): the main step on slot `c`, then the shell's own calls on it
+//! (`Unit::Slot`), then its removal when droppable. `tail_views` builds them from what the exec saw: `base` holds
+//! everything final but the connection and the table (`qs`, `ts`: one entry per call, the main call's first), so the
+//! timer, the backlog ring, the slot's memory and the history are final from the main step's view on (`units_frame`
+//! lets slot `c`'s timer and the ring move in any step).
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::compose::slot_tail;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::units::units_inv;
+#[cfg(verus_keep_ghost)]
+use quic::api::route::route_step_remove_conn;
+#[cfg(verus_keep_ghost)]
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::route::{ConnId, SpecTable, MAX_CONNS};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecQuicServer;
+
+verus! {
+
+/// The shell's calls after the main step: each moves the connection by one of the shell's relations and the table by
+/// its CID poll only (`route_by_poll`, T1's (a)).
+pub open spec fn tail_chain(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId) -> bool {
+    &&& qs.len() > 0 && qs.len() == ts.len()
+    &&& forall|i: int| 0 <= i < qs.len() - 1 ==> #[trigger] route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1])
+}
+
+pub open spec fn kept_view(base: SpecServer, c: ConnId, q: SpecQuicServer, t: SpecTable) -> SpecServer {
+    SpecServer { slots: base.slots.insert(c, SpecSlot { q, ..base.slots[c] }), route: t, ..base }
+}
+
+pub open spec fn drop_view(base: SpecServer, c: ConnId, td: SpecTable) -> SpecServer {
+    SpecServer { slots: base.slots.remove(c), route: td, size: (base.size - 1) as nat, ..base }
+}
+
+/// The unit's views from its main step on: one per call on slot `c`, then, with `drop`, the slot removed (table `td`).
+pub open spec fn tail_views(
+    base: SpecServer,
+    c: ConnId,
+    qs: Seq<SpecQuicServer>,
+    ts: Seq<SpecTable>,
+    drop: bool,
+    td: SpecTable,
+) -> Seq<SpecServer> {
+    let kept = Seq::new(qs.len(), |i: int| kept_view(base, c, qs[i], ts[i]));
+    if drop {
+        kept.push(drop_view(base, c, td))
+    } else {
+        kept
+    }
+}
+
+/// `base` against the view `old` before the unit: every other slot and timer and the settings unchanged, slot `c`
+/// present (new or not), its size the slot count.
+pub open spec fn base_ok(old: SpecServer, base: SpecServer, c: ConnId) -> bool {
+    &&& base.cfg == old.cfg && base.last_now == old.last_now
+    &&& base.slots.contains_key(c)
+    &&& base.slots.dom() == old.slots.dom().insert(c)
+    &&& base.slots.dom().len() <= MAX_CONNS
+    &&& base.size == base.slots.dom().len()
+    &&& forall|d: ConnId| d != c && #[trigger] old.slots.contains_key(d) ==> base.slots[d] == old.slots[d]
+    &&& forall|d: ConnId| d != c ==> (#[trigger] base.timers.contains_key(d) <==> old.timers.contains_key(d))
+    &&& forall|d: ConnId| d != c && #[trigger] old.timers.contains_key(d) ==> base.timers[d] == old.timers[d]
+}
+
+/// The removal's premises: droppable, its timer gone, its table entries dropped, and the ring not naming it.
+pub open spec fn drop_ok(base: SpecServer, c: ConnId, q: SpecQuicServer, t: SpecTable, td: SpecTable) -> bool {
+    &&& slot_droppable(q)
+    &&& !base.timers.contains_key(c)
+    &&& !base.backlog.contains(c)
+    &&& route_step_remove_conn(t, td, c)
+}
+
+pub proof fn lemma_route_shell(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, t0: SpecTable, t1: SpecTable)
+    requires
+        route_by_poll(a, b, c, t0, t1),
+    ensures
+        shell_moved(a, b),
+{
+}
+
+/// One more call in the chain.
+pub proof fn lemma_chain_push(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
+    requires
+        tail_chain(qs, ts, c),
+        route_by_poll(qs.last(), q, c, ts.last(), t),
+    ensures
+        tail_chain(qs.push(q), ts.push(t), c),
+        qs.push(q)[0] == qs[0],
+        ts.push(t)[0] == ts[0],
+{
+    let q2 = qs.push(q);
+    let t2 = ts.push(t);
+    assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1]) by {
+        if i < qs.len() - 1 {
+            assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+        }
+    }
+}
+
+/// Every view after the main step is one `Unit::Slot { c }` step from the one before.
+pub proof fn lemma_tail_slot(
+    base: SpecServer,
+    c: ConnId,
+    qs: Seq<SpecQuicServer>,
+    ts: Seq<SpecTable>,
+    drop: bool,
+    td: SpecTable,
+)
+    requires
+        base.slots.contains_key(c),
+        base.slots.dom().finite(),
+        base.slots.dom().len() <= MAX_CONNS,
+        tail_chain(qs, ts, c),
+        drop ==> drop_ok(base, c, qs.last(), ts.last(), td),
+    ensures
+        slot_tail(c, tail_views(base, c, qs, ts, drop, td)),
+{
+    let vs = tail_views(base, c, qs, ts, drop, td);
+    let n = qs.len() as int;
+    assert forall|i: int| 0 <= i < vs.len() - 1 implies #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]) by {
+        assert(vs[i] == kept_view(base, c, qs[i], ts[i]));
+        assert(vs[i].slots.dom() =~= base.slots.dom());
+        if i < n - 1 {
+            assert(vs[i + 1] == kept_view(base, c, qs[i + 1], ts[i + 1]));
+            assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
+            lemma_route_shell(qs[i], qs[i + 1], c, ts[i], ts[i + 1]);
+            assert(vs[i + 1].slots.dom() =~= base.slots.dom());
+            assert(slot_step(vs[i], c, vs[i + 1]));
+        } else {
+            assert(vs[i + 1] == drop_view(base, c, td));
+            assert(vs[i].slots[c].q == qs.last());
+            assert(vs[i + 1].slots.dom() =~= base.slots.dom().remove(c));
+            assert(slot_step(vs[i], c, vs[i + 1]));
+            vstd::set_lib::lemma_len_subset(vs[i + 1].slots.dom(), base.slots.dom());
+        }
+        assert(admitted_ok(vs[i], vs[i + 1]));
+    }
+}
+
+/// T6's handshake set after slot `c` alone moved: `c` in or out by its connection's state.
+pub proof fn lemma_handshakes_one(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        forall|d: ConnId| d != c ==> (#[trigger] new.slots.contains_key(d) <==> old.slots.contains_key(d)),
+        forall|d: ConnId| d != c && #[trigger] old.slots.contains_key(d) ==> new.slots[d].q == old.slots[d].q,
+    ensures
+        handshakes(new) == if new.slots.contains_key(c) && !new.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) {
+            handshakes(old).insert(c)
+        } else {
+            handshakes(old).remove(c)
+        },
+{
+    let h = if new.slots.contains_key(c) && !new.slots[c].q.v_conn_spec().v_live(PacketKind::OneRtt) {
+        handshakes(old).insert(c)
+    } else {
+        handshakes(old).remove(c)
+    };
+    assert(handshakes(new) =~= h);
+}
+
+/// The unit's last view keeps `units_inv` (the teardown hook included), frames every other slot, and moves T6's set by
+/// slot `c` alone.
+pub proof fn lemma_tail_end(
+    old: SpecServer,
+    base: SpecServer,
+    c: ConnId,
+    qs: Seq<SpecQuicServer>,
+    ts: Seq<SpecTable>,
+    drop: bool,
+    td: SpecTable,
+)
+    requires
+        units_inv(old),
+        old.slots.dom().finite(),
+        base_ok(old, base, c),
+        qs.len() > 0 && qs.len() == ts.len(),
+        base.slots[c].mem <= mem_conn(),
+        forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
+        forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && old.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+            ==> base.backlog.contains(d),
+        !drop && qs.last().v_conn_spec().v_phase_spec() is Closed ==> base.backlog.contains(c),
+        drop ==> !base.timers.contains_key(c) && !base.backlog.contains(c),
+    ensures
+        ({
+            let w = tail_views(base, c, qs, ts, drop, td).last();
+            &&& units_inv(w)
+            &&& w.slots.dom().finite()
+            &&& w.size == w.slots.dom().len()
+            &&& w.slots.contains_key(c) == !drop
+            &&& units_frame(old, w, Some(c))
+            &&& units_frame(old, tail_views(base, c, qs, ts, drop, td)[0], Some(c))
+            &&& handshakes(w) == if !drop && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt) {
+                handshakes(old).insert(c)
+            } else {
+                handshakes(old).remove(c)
+            }
+        }),
+{
+    let vs = tail_views(base, c, qs, ts, drop, td);
+    let w = vs.last();
+    let k = kept_view(base, c, qs.last(), ts.last());
+    assert(vs[0] == kept_view(base, c, qs[0], ts[0]));
+    assert(vs[0].slots.dom() =~= base.slots.dom());
+    assert(k.slots.dom() =~= base.slots.dom());
+    if drop {
+        assert(w == drop_view(base, c, td));
+        assert(w.slots.dom() =~= base.slots.dom().remove(c));
+    } else {
+        assert(w == k);
+    }
+    assert(base.slots.dom().finite());
+    assert(w.slots.dom().finite());
+    assert(w.size == w.slots.dom().len());
+    vstd::set_lib::lemma_len_subset(w.slots.dom(), base.slots.dom());
+    assert(mem_ok(w)) by {
+        assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) implies w.slots[d].mem <= mem_conn() by {
+            if d != c {
+                assert(old.slots.contains_key(d));
+            }
+        }
+    }
+    lemma_theorem_mem_values();
+    assert(w.slots.dom().len() <= base.slots.dom().len());
+    assert(w.size <= n_max());
+    assert forall|d: ConnId| #[trigger] w.timers.contains_key(d) implies w.slots.contains_key(d) by {
+        if d != c {
+            assert(old.timers.contains_key(d));
+        }
+    }
+    assert forall|i: int| 0 <= i < w.backlog.len() implies w.slots.contains_key(#[trigger] w.backlog[i]) by {
+        assert(base.slots.contains_key(base.backlog[i]));
+        if drop {
+            assert(base.backlog.contains(base.backlog[i]));
+        }
+    }
+    assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) && w.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+        implies w.backlog.contains(d) by {
+        if d != c {
+            assert(old.slots.contains_key(d));
+        }
+    }
+    assert(units_inv(w));
+    lemma_handshakes_one(old, w, c);
+}
+
+} // verus!

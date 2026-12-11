@@ -121,6 +121,9 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     (args.into_iter().map(|a| a.into_encoded_bytes()).collect(), files)
 }
 
+/// The shipped server: `shell::units_g::UnitsG` over the route table, with connection `S` (UNITS-2).
+pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
+
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
 /// `server-sc` binary runs before `Server::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
