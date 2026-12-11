@@ -668,6 +668,7 @@ impl Connection {
     pub(super) fn is_stale(&self, q: PathId) -> (r: bool)
         requires
             self.paths.wf(),
+            self.peer_cids.wf(),
             self.paths.has(q),
         ensures
             r == !self.not_stale(q),

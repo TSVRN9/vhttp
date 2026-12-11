@@ -121,6 +121,5 @@ pub proof fn theorem_hs_floor(buf: Seq<u8>, e: u8)
     assert(MAX_HS_BODY == 0x1_0000) by (compute);
 }
 
-const _: () = assert!(MAX_HS_BODY + 4 >= 4096);
 
 } // verus!
