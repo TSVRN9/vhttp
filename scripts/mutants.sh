@@ -286,15 +286,14 @@ rekey() {
     for p in "$root"/tools/mutants/*.patch; do
         e=$(git -C "$root" apply --check -v "$p" 2>&1) || { echo "mutants.sh rekey: $(basename "$p") does not apply; regenerate it by hand" >&2; bad=1; continue; }
         printf '%s\n' "$e" | grep -qiE 'offset|fuzz' || continue
-        f=$(sed -n 's|^+++ b/||p' "$p" | head -1)
-        [ "$(grep -c '^+++ b/' "$p")" = 1 ] || { echo "mutants.sh rekey: $(basename "$p") spans several files; by hand" >&2; bad=1; continue; }
-        cp "$root/$f" "$root/$f.rekey"
-        # diff against the file as it was before the patch (a temporary index holding it), not against HEAD's copy
+        fs=$(sed -n 's|^+++ b/||p' "$p")  # every file the patch touches (paths carry no spaces)
+        for f in $fs; do cp "$root/$f" "$root/$f.rekey"; done
+        # diff against the files as they were before the patch (a temporary index holding them), not against HEAD's copy
         idx=$(mktemp) && cp "$(git -C "$root" rev-parse --git-path index)" "$idx"
-        GIT_INDEX_FILE=$idx git -C "$root" add -- "$f"
-        git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- "$f" > "$p.new"
+        GIT_INDEX_FILE=$idx git -C "$root" add -- $fs
+        git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- $fs > "$p.new"
         rm -f "$idx"
-        mv "$root/$f.rekey" "$root/$f"
+        for f in $fs; do mv "$root/$f.rekey" "$root/$f"; done
         if [ "$(grep '^[-+][^-+]' "$p")" = "$(grep '^[-+][^-+]' "$p.new")" ]; then mv "$p.new" "$p"; n=$((n + 1))
         else rm -f "$p.new"; echo "mutants.sh rekey: $(basename "$p")'s changed lines differ after regeneration; by hand" >&2; bad=1; fi
     done
