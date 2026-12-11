@@ -257,3 +257,5 @@ root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5
 root	quictls::complete_allowed_err	1bb289be6659c759697aeb5c3578d400266da8fca6af210c87e7b1021d3c071e
 root	quictls::apply_allowed_err	7828d5f589dade9e1d647cc80b1f4017d402f0b79588dd6a537a6a9e3167bf0a
 root	quictls::feed_allowed_err	e6e7b3e23d22a53a5900ac8fa5454f75af535419af7eb4d53279cff52ad366bd
+call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
+root	shell::allowed_refuse_err	ee447d9c1cbf87d859915f56111ff6fa5598268774f54eebae5ec3a971d7acd0
