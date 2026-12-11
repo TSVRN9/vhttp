@@ -556,6 +556,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.teardown_pending(Tracked(b))
     }
 
+    pub fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::api::conn::conn_droppable(self.view().conn),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.is_droppable(Tracked(b))
+    }
+
     pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),

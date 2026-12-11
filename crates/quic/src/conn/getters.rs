@@ -26,6 +26,60 @@ impl Connection {
         self.lc.phase()
     }
 
+    /// `conn_droppable`'s parts on the connection (UNITS-C N3): Closed, retired, no teardown, nothing queued.
+    pub fn droppable(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.phase_spec() is Closed && self.closed_retired() && !self.td_pending()
+                && self.events_spec().len() == 0 && self.updates_spec().len() == 0 && self.registered().len() == 0
+                && self.sent(PacketKind::OneRtt).inflight_spec().len() == 0
+                && self.recv(PacketKind::OneRtt).range_count() == 0),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(Connection::closed_retired);
+            reveal(Connection::td_pending);
+            reveal(Connection::crypto_td_total);
+            reveal(Connection::crypto_held);
+            reveal(Connection::crx_spec);
+            reveal(Connection::phase_spec);
+            reveal(Connection::events_spec);
+            reveal(Connection::updates_spec);
+            reveal(Connection::registered);
+            reveal(Connection::sent);
+            reveal(Connection::recv);
+            assert forall|k: PacketKind| #[trigger] self.crypto_held(k) == (match k {
+                PacketKind::Initial => self.crx_i.held_spec(),
+                PacketKind::Handshake => self.crx_h.held_spec(),
+                PacketKind::OneRtt => self.crx_1.held_spec(),
+            }) by {}
+        }
+        if !matches!(self.lc.phase(), Phase::Closed) {
+            return false;
+        }
+        proof {
+            self.ctx_i.lemma_weight_max();
+            self.ctx_h.lemma_weight_max();
+        }
+        let (a1, l1, f1) = self.ctx_i.range_counts();
+        let (a2, l2, f2) = self.ctx_h.range_counts();
+        let cr = self.streams.is_none() && self.crx_i.held() == 0 && self.crx_h.held() == 0
+            && self.crx_1.held() == 0 && !self.live_i && !self.live_h && a1 + l1 + f1 == 0 && a2 + l2 + f2 == 0;
+        let td = !self.dead.is_none() || self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td()
+            || self.ctx_i.has_td() || self.ctx_h.has_td();
+        proof {
+            let i = self.crypto_held(PacketKind::Initial);
+            let h = self.crypto_held(PacketKind::Handshake);
+            let o = self.crypto_held(PacketKind::OneRtt);
+            assert(i == self.crx_i.held_spec() && h == self.crx_h.held_spec() && o == self.crx_1.held_spec());
+            assert(cr == self.closed_retired());
+            assert(td == self.td_pending());
+        }
+        cr && !td && self.events.len() == 0 && self.cid_updates.len() == 0
+            && self.tokens_registered.len() == 0 && self.sent_1.inflight_len() == 0 && self.recv_1.range_len() == 0
+    }
+
     pub fn is_closed(&self) -> (r: bool)
         ensures
             r == (self.phase_spec() is Closed),

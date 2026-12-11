@@ -613,6 +613,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
             && s.peer_limit(false) == tp.initial_max_streams_uni,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
+        crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP,
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.hs.peer_tp is Some,
@@ -634,6 +636,27 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
 }
 
+/// N4's data bytes for the trace's two event queues: each weighs at most the pump's budget plus one (`h3s_events_load`),
+/// which counts its payload bytes.
+proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
+    requires
+        sat_open_streams_of(tp, p),
+    ensures
+        crate::streams::ev_bytes(p.ev1) <= crate::streams::EV_DATA_CAP as nat,
+        crate::streams::ev_bytes(p.evb) <= crate::streams::EV_DATA_CAP as nat,
+        crate::streams::ev_bytes(Seq::<StreamEvent>::empty()) == 0,
+{
+    let e = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
+    assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.ev1) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.ev1));
+    assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.evb) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.evb));
+    crate::streams::lemma_events_load_eq(event_views(p.ev1));
+    crate::streams::lemma_events_load_eq(event_views(p.evb));
+    assert(crate::crypto_count::frame_load(sat_frame()) == 2);
+    assert(crate::streams::EV_DATA_CAP == 0x10_0000);
+    assert(crate::conn::B_PUMP == 4096);
+}
+
 proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -641,6 +664,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
         conn_sat_open_inv(w),
 {
     lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
     lemma_sat_open_inv1(w.zp, tp);
     lemma_sat_open_inv1(w.zq, tp);

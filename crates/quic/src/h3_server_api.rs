@@ -872,6 +872,16 @@ pub trait H3ServerApi: Sized {
             r == self.view().conn.v_stream_backlog(),
     ;
 
+    /// UNITS-C N3: `drop_empty`'s `conn_droppable`, decided in O(1).
+    fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == conn_droppable(self.view().conn),
+    ;
+
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
