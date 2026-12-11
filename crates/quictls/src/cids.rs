@@ -28,7 +28,7 @@ use quic::api_spec::pipe_step::{accept_datagram_step, pipe_mid, pipe_receive_ste
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
     adds_of, cids_kept, conn_cids_by, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
-    lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids,
+    lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids, v_cids_inv,
 };
 use quic::datagram::PathId;
 use quic::h3_server::SendError;
@@ -309,19 +309,22 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
-/// `accept`: the client's original DCID's `Add` and the draw's first (`r.conn`), then the datagram, TLS's step and
-/// `settle`, which issue from `r` only.
+/// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
 #[verifier::spinoff_prover]
-pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
+pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
     new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
     ensures
-        initial_od(d) is Some && issues_from(Seq::empty(), qlog(new), rand_ranges(r).push(initial_od(d)->Some_0))
-            && exists|i: int|
-            0 <= i < qlog(new).len() && (#[trigger] qlog(new)[i]) is Add && qlog(new)[i]->Add_0@ == initial_od(
-                d,
-            )->Some_0,
+        initial_od(d) is Some,
+        v_cids_inv(new.h3s.conn),
+        new.h3s.conn.cids.add_mark == 0,
+        new.h3s.conn.cids.od_add == seq![initial_od(d)->Some_0],
+        forall|a: int| 0 <= a < new.h3s.conn.cids.issued_g.len() ==> qs_rand_cids(r).contains(
+            #[trigger] new.h3s.conn.cids.issued_g[a],
+        ),
+        qlog(new) == new.h3s.conn.cids.cid_updates,
+        qs_rand_cids(r) == rand_ranges(r),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
@@ -330,9 +333,6 @@ pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
     let ks = qs_rand_cids(r);
     lemma_rand_cids_in(r);
-    assert(initial_od(d) is Some);
-    let od = initial_od(d)->Some_0;
-    let kz = ks.push(od);
     // The datagram (`r.conn`), then TLS's step and `settle`.
     lemma_cids_by_rand(c0, c, r.conn, r);
     lemma_cids_by_trans(c0, c, s2.h3s.conn, ks);
@@ -340,20 +340,31 @@ pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
     lemma_cids_by_trans(c0, s2.h3s.conn, new.h3s.conn, ks);
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
-    let l = cn.cids.cid_updates;
     let g = cn.cids.issued_g;
     assert(conn_issued_by(c0, cn, ks));
     assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
-    assert(g.subrange(0, g.len() as int) =~= g);
-    // The `Add`s: the original DCID's, then the issued CIDs, each one of the draws' ranges.
-    let t = adds_of(l);
-    assert(t =~= seq![od] + g);
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
         if a == 0 {
             assert(ks[0] == g[0]);
         }
     }
+}
+
+/// A log whose `Add`s are `od` then distinct CIDs of `ks`: N9's clause for `ks.push(od)`, and `od`'s `Add` in it.
+pub proof fn lemma_accept_log(l: Seq<CidUpdate>, g: Seq<Seq<u8>>, od: Seq<u8>, ks: Seq<Seq<u8>>)
+    requires
+        adds_of(l) == seq![od] + g.subrange(0, g.len() as int),
+        g.no_duplicates(),
+        forall|a: int| 0 <= a < g.len() ==> ks.contains(#[trigger] g[a]),
+    ensures
+        issues_from(Seq::empty(), l, ks.push(od)),
+        exists|i: int| 0 <= i < l.len() && (#[trigger] l[i]) is Add && l[i]->Add_0@ == od,
+{
+    let kz = ks.push(od);
+    let t = adds_of(l);
+    assert(g.subrange(0, g.len() as int) =~= g);
+    assert(t =~= seq![od] + g);
     assert(kz[ks.len() as int] == od);
     assert forall|a: int| 0 <= a < t.len() implies kz.contains(#[trigger] t[a]) by {
         if a > 0 {
@@ -384,7 +395,27 @@ pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand
     }
     assert(t[0] == od);
     lemma_adds_exists(l, 0);
-    assert(kz =~= rand_ranges(r).push(od));
+}
+
+/// `accept`: the client's original DCID's `Add` and the draw's first (`r.conn`), then the datagram, TLS's step and
+/// `settle`, which issue from `r` only.
+pub proof fn lemma_issues_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
+    new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        initial_od(d) is Some && issues_from(Seq::empty(), qlog(new), rand_ranges(r).push(initial_od(d)->Some_0))
+            && exists|i: int|
+            0 <= i < qlog(new).len() && (#[trigger] qlog(new)[i]) is Add && qlog(new)[i]->Add_0@ == initial_od(
+                d,
+            )->Some_0,
+{
+    lemma_accept_state(d, path, now, r, tp, new, ev);
+    let cn = new.h3s.conn;
+    let od = initial_od(d)->Some_0;
+    assert(cn.cids.od_add + cn.cids.issued_g.subrange(0, cn.cids.issued_g.len() as int) == seq![od]
+        + cn.cids.issued_g.subrange(0, cn.cids.issued_g.len() as int));
+    lemma_accept_log(cn.cids.cid_updates, cn.cids.issued_g, od, qs_rand_cids(r));
 }
 
 /// N9 in the shell's form (`QsNeeds::lemma_issues`): the CIDs a call issues come from its random input's CID ranges,

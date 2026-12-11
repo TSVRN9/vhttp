@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/keychg.rs b/crates/quictls/src/qsg/keychg.rs
-index fa3afd76..88d05d63 100644
+index 89a1f0dc..f8719888 100644
 --- a/crates/quictls/src/qsg/keychg.rs
 +++ b/crates/quictls/src/qsg/keychg.rs
-@@ -197,7 +197,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
+@@ -203,7 +203,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
          let ghost v0 = self.view();
          let (to_hs, done) = key_events(ev);
          if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
-index 75622269..8372a4a3 100644
+index 1cd3a212..abf98b3a 100644
 --- a/crates/quic/src/conn/close.rs
 +++ b/crates/quic/src/conn/close.rs
-@@ -259,10 +259,6 @@ impl Connection {
+@@ -265,10 +265,6 @@ impl Connection {
                  }
                  self.live_h = false;
                  self.sent_h.drain_inflight(&mut lost);

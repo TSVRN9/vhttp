@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
-index 75622269..d0f940b6 100644
+index 1cd3a212..552ed08b 100644
 --- a/crates/quic/src/conn/close.rs
 +++ b/crates/quic/src/conn/close.rs
-@@ -246,10 +246,6 @@ impl Connection {
+@@ -247,10 +247,6 @@ impl Connection {
                      work = work + c;
                  }
                  // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
@@ -11,5 +11,5 @@ index 75622269..d0f940b6 100644
 -                    work = work + c2;
 -                }
                  self.recv_i.restart(k);
+                 let ghost l0 = self.cid_updates@;
                  self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
-             },
