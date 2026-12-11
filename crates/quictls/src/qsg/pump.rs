@@ -450,6 +450,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crypto_post(v1, v2),
         refeed_post2(v2, v3, refed),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
         h3_load_ok(v0.h3s.h3),
         h3_load_ok(v1.h3s.h3),
         h3_load_ok(v2.h3s.h3),

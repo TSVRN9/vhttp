@@ -52,7 +52,11 @@ impl Connection {
             ),
             old(self).phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old(self).crypto_held(k) == 0)
                 ==> final(self).closed_retired(),
-            r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+            // received history kept (`retire_one_rtt`).
+            old(self).phase_spec() is Closed ==> final(self).streams_view() is None && final(self).events_spec().len() == 0
+                && final(self).recv(PacketKind::OneRtt).range_count() == 0,
+            r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()) + c_one_rtt_retire(),
             final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -63,12 +67,17 @@ impl Connection {
         let Ghost(c1) = self.discard(PacketKind::Initial);
         let ghost s1 = *self;
         let Ghost(c2) = self.discard(PacketKind::Handshake);
+        let ghost s2 = *self;
+        self.retire_one_rtt();
         let ghost mut work: nat = 0;
         proof {
-            work = work + c1 + c2;
-            Connection::lemma_crypto_kept_trans(s0, s1, *self);
+            work = work + c1 + c2 + c_one_rtt_retire();
+            Connection::lemma_one_rtt_retired(s2, *self);
+            Connection::lemma_crypto_kept_trans(s0, s1, s2);
+            Connection::lemma_crypto_kept_trans(s0, s2, *self);
             assert forall|k: PacketKind| #[trigger] crypto_drained(s0, k) implies crypto_drained(*self, k) by {
                 assert(crypto_drained(s1, k));
+                assert(crypto_drained(s2, k));
             }
             Connection::lemma_crypto_kept_elim(*self, s0);
             lemma_ctx_both(*self);
@@ -1561,6 +1570,8 @@ impl Connection {
                 ctx_h: final(self).ctx_h,
                 recv_i: final(self).recv_i,
                 recv_h: final(self).recv_h,
+                recv_1: final(self).recv_1,
+                events: final(self).events,
                 cid_updates: final(self).cid_updates,
                 recovery: final(self).recovery,
                 rs: final(self).rs,
@@ -1581,6 +1592,10 @@ impl Connection {
             ),
             old(self).phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old(self).crypto_held(k) == 0)
                 ==> final(self).closed_retired(),
+            // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+            // received history kept (`retire_one_rtt`).
+            old(self).phase_spec() is Closed ==> final(self).streams_view() is None && final(self).events_spec().len() == 0
+                && final(self).recv(PacketKind::OneRtt).range_count() == 0,
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1593,10 +1608,16 @@ impl Connection {
         self.discard_b(PacketKind::Initial, Tracked(bud));
         let ghost s1 = *self;
         self.discard_b(PacketKind::Handshake, Tracked(bud));
+        let ghost s2 = *self;
+        tick(Tracked(bud), (crate::streams::EV_CAP + 1) as u64);
+        self.retire_one_rtt();
         proof {
-            Connection::lemma_crypto_kept_trans(s0, s1, *self);
+            Connection::lemma_one_rtt_retired(s2, *self);
+            Connection::lemma_crypto_kept_trans(s0, s1, s2);
+            Connection::lemma_crypto_kept_trans(s0, s2, *self);
             assert forall|k: PacketKind| #[trigger] crypto_drained(s0, k) implies crypto_drained(*self, k) by {
                 assert(crypto_drained(s1, k));
+                assert(crypto_drained(s2, k));
             }
             Connection::lemma_crypto_kept_elim(*self, s0);
             lemma_ctx_both(*self);

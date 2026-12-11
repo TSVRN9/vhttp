@@ -79,6 +79,7 @@ pub proof fn lemma_receive_composes(
         !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)) ==> s2b == s2
             && s3 == s2,
         qs_ensures_settle(SpecQuicServer { stash: stash_after(s3, d, path), ..s3 }, new, Seq::empty(), ev),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         receive_step(old, d, path, now, r, new, ev),
 {
@@ -112,6 +113,7 @@ pub proof fn lemma_accept_composes(
             &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
             &&& res matches Some(q) && qs_ensures_settle(s2, q, Seq::empty(), ev)
         },
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         accepted_ok(d, path, now, r, tp, res, ev),
 {
@@ -160,6 +162,7 @@ pub proof fn lemma_timeout_composes(
         h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev),
         qs_h3s_only(old, new),
         keys_synced(new),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         timeout_step(old, now, rand, new, ev),
 {
@@ -239,6 +242,7 @@ pub proof fn lemma_pump_composes(
     requires
         qs_ensures_settle(m, new, Seq::empty(), ev),
         pump_progress(old, new, prog),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {

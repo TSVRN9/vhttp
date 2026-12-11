@@ -164,6 +164,8 @@ pub proof fn lemma_unfold_v_closed_retired(this: SpecConn)
             &&& !this.live.live_i && !this.live.live_h
             &&& this.crypto.ctx_i.ranges_held() == 0
             &&& this.crypto.ctx_h.ranges_held() == 0
+            &&& this.spaces.recv_1.range_count() == 0
+            &&& this.streams.events.len() == 0
         }),
 {
 }
@@ -1116,7 +1118,10 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
             &&& forall|t: [u8; 16]|
                 #![trigger this.cids.tokens_registered.contains(t)]
                 #![trigger reset_match(this.cids.peer_cids.entries(), t@)]
-                this.cids.tokens_registered.contains(t) <==> reset_match(this.cids.peer_cids.entries(), t@)
+                this.cids.tokens_registered.contains(t) <==> !(this.lc.lc.phase_spec() is Closed) && reset_match(
+                    this.cids.peer_cids.entries(),
+                    t@,
+                )
         }),
 {
 }

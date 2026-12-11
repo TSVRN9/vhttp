@@ -39,6 +39,7 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
 pub proof fn lemma_conn_inv(c: Connection)
     requires
         c.wf(),
+        c.budgeted(),
     ensures
         conn_inv(c.view_spec()),
 {
@@ -84,6 +85,12 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_rx_measure();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
         assert(!c.live(k));
+    }
+    // N8: the budgeted chain's 1-RTT mirror keeps no record (`wf_pn`, QC6-CUT5).
+    lemma_bridge_sent();
+    assert(c.sent(PacketKind::OneRtt).inflight_spec().len() == 0) by {
+        reveal(parts::wf_pn);
+        reveal(Connection::sent);
     }
     assert forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k) by {
         assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
