@@ -38,6 +38,98 @@ pub enum Frame {
     HandshakeDone,
 }
 
+/// A deep copy. `CapVec<Frame>` needs it for its blank (`Padding`), the only value it clones (R8: one unit per slot).
+impl Clone for Frame {
+    fn clone(&self) -> (r: Frame) {
+        match self {
+            Frame::Padding => Frame::Padding,
+            Frame::Ping => Frame::Ping,
+            Frame::Ack(a) => Frame::Ack(a.clone()),
+            Frame::ResetStream { stream_id, error_code, final_size } => Frame::ResetStream {
+                stream_id: *stream_id,
+                error_code: *error_code,
+                final_size: *final_size,
+            },
+            Frame::StopSending { stream_id, error_code } => Frame::StopSending {
+                stream_id: *stream_id,
+                error_code: *error_code,
+            },
+            Frame::Crypto { offset, data } => Frame::Crypto { offset: *offset, data: data.clone() },
+            Frame::Stream { stream_id, offset, data, fin } => Frame::Stream {
+                stream_id: *stream_id,
+                offset: *offset,
+                data: data.clone(),
+                fin: *fin,
+            },
+            Frame::MaxData(v) => Frame::MaxData(*v),
+            Frame::MaxStreamData { stream_id, max } => Frame::MaxStreamData { stream_id: *stream_id, max: *max },
+            Frame::MaxStreams { bidi, max } => Frame::MaxStreams { bidi: *bidi, max: *max },
+            Frame::DataBlocked(v) => Frame::DataBlocked(*v),
+            Frame::StreamDataBlocked { stream_id, max } => Frame::StreamDataBlocked {
+                stream_id: *stream_id,
+                max: *max,
+            },
+            Frame::StreamsBlocked { bidi, max } => Frame::StreamsBlocked { bidi: *bidi, max: *max },
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => Frame::NewConnectionId {
+                seq: *seq,
+                retire_prior_to: *retire_prior_to,
+                cid: cid.clone(),
+                reset_token: *reset_token,
+            },
+            Frame::RetireConnectionId(v) => Frame::RetireConnectionId(*v),
+            Frame::PathChallenge(d) => Frame::PathChallenge(*d),
+            Frame::PathResponse(d) => Frame::PathResponse(*d),
+            Frame::ConnectionClose { app, error_code, frame_type, reason } => Frame::ConnectionClose {
+                app: *app,
+                error_code: *error_code,
+                frame_type: *frame_type,
+                reason: reason.clone(),
+            },
+            Frame::HandshakeDone => Frame::HandshakeDone,
+        }
+    }
+}
+
+/// A frame is its own `CapVec` slot (a `Plain` type), so a frame list built in an exact buffer leaves it as a `Vec`
+/// with no copy (`into_vec`).
+impl byteq::capvec::Elem for Frame {
+    type S = Frame;
+
+    open spec fn get(s: Frame) -> Option<Frame> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: Frame) -> bool {
+        true
+    }
+
+    fn blank() -> (s: Frame) {
+        Frame::Padding
+    }
+
+    proof fn lemma_cloned(a: Frame, b: Frame) {
+    }
+
+    fn put(x: Frame) -> (s: Frame) {
+        x
+    }
+
+    fn peek(s: &Frame) -> (r: &Frame) {
+        s
+    }
+
+    fn take(s: &mut Frame) -> (r: Frame) {
+        let mut r = Frame::Padding;
+        core::mem::swap(s, &mut r);
+        r
+    }
+}
+
+impl byteq::capvec::Plain for Frame {
+    proof fn lemma_get(s: Frame) {
+    }
+}
+
 pub enum SpecFrame {
     Padding,
     Ping,

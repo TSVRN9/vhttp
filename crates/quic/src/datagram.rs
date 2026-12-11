@@ -49,6 +49,65 @@ pub struct PlainPacket {
     pub frames: Vec<Frame>,
 }
 
+impl Clone for PlainPacket {
+    fn clone(&self) -> (r: PlainPacket) {
+        PlainPacket {
+            kind: self.kind,
+            dcid: self.dcid.clone(),
+            scid: self.scid.clone(),
+            token: self.token.clone(),
+            pn: self.pn,
+            frames: self.frames.clone(),
+        }
+    }
+}
+
+/// A packet is its own `CapVec` slot (a `Plain` type): `Rx`'s packet list is built in an exact buffer.
+impl byteq::capvec::Elem for PlainPacket {
+    type S = PlainPacket;
+
+    open spec fn get(s: PlainPacket) -> Option<PlainPacket> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: PlainPacket) -> bool {
+        true
+    }
+
+    fn blank() -> (s: PlainPacket) {
+        PlainPacket {
+            kind: PacketKind::Initial,
+            dcid: Vec::new(),
+            scid: Vec::new(),
+            token: Vec::new(),
+            pn: 0,
+            frames: Vec::new(),
+        }
+    }
+
+    proof fn lemma_cloned(a: PlainPacket, b: PlainPacket) {
+    }
+
+    fn put(x: PlainPacket) -> (s: PlainPacket) {
+        x
+    }
+
+    fn peek(s: &PlainPacket) -> (r: &PlainPacket) {
+        s
+    }
+
+    fn take(s: &mut PlainPacket) -> (r: PlainPacket) {
+        let mut r = <PlainPacket as byteq::capvec::Elem>::blank();
+        core::mem::swap(s, &mut r);
+        r
+    }
+}
+
+impl byteq::capvec::Plain for PlainPacket {
+    proof fn lemma_get(s: PlainPacket) {
+    }
+}
+
 pub struct SpecPlain {
     pub kind: PacketKind,
     pub dcid: Seq<u8>,

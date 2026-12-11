@@ -7,6 +7,7 @@ use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 use wire::varint::*;
+use byteq::capvec::CapVec;
 
 use crate::codes::*;
 
@@ -18,9 +19,112 @@ pub struct AckFrame {
     pub delay: u64,
     pub first_range: u64,
     /// (Gap, ACK Range Length) pairs in wire order.
-    pub ranges: Vec<(u64, u64)>,
+    pub ranges: AckRanges,
     /// (ECT0, ECT1, ECN-CE) counts; present iff the type is 0x03.
     pub ecn: Option<(u64, u64, u64)>,
+}
+
+/// An ACK frame's (Gap, ACK Range Length) pairs, in an exact buffer (no growth: cat-C15-9b4's Q15).
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+pub struct AckRanges {
+    v: CapVec<(u64, u64)>,
+}
+
+impl View for AckRanges {
+    type V = Seq<(u64, u64)>;
+
+    closed spec fn view(&self) -> Seq<(u64, u64)> {
+        self.v@
+    }
+}
+
+impl AckRanges {
+    #[verifier::type_invariant]
+    closed spec fn inv(&self) -> bool {
+        self.v.wf()
+    }
+
+    pub fn new(v: CapVec<(u64, u64)>) -> (r: AckRanges)
+        requires
+            v.wf(),
+        ensures
+            r@ == v@,
+    {
+        AckRanges { v }
+    }
+
+    pub fn len(&self) -> (r: usize)
+        ensures
+            r == self@.len(),
+    {
+        self.v.len()
+    }
+
+    pub fn index(&self, i: usize) -> (r: (u64, u64))
+        requires
+            i < self@.len(),
+        ensures
+            r == self@[i as int],
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        *self.v.index(i)
+    }
+}
+
+impl Clone for AckRanges {
+    fn clone(&self) -> (r: AckRanges)
+        ensures
+            r@ == self@,
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        AckRanges { v: clone_ranges(&self.v) }
+    }
+}
+
+/// A copy of `r` in an exact buffer.
+pub fn clone_ranges(r: &CapVec<(u64, u64)>) -> (c: CapVec<(u64, u64)>)
+    requires
+        r.wf(),
+    ensures
+        c.wf(),
+        c@ == r@,
+{
+    let n = r.len();
+    let mut c: CapVec<(u64, u64)> = CapVec::new(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            n == r@.len(),
+            r.wf(),
+            c.wf(),
+            c.cap() == n,
+            i <= n,
+            c@ == r@.take(i as int),
+        decreases n - i,
+    {
+        let x = *r.index(i);
+        c.push(x);
+        assert(c@ =~= r@.take(i + 1));
+        i += 1;
+    }
+    assert(r@.take(n as int) =~= r@);
+    c
+}
+
+impl Clone for AckFrame {
+    fn clone(&self) -> (r: AckFrame) {
+        AckFrame {
+            largest: self.largest,
+            delay: self.delay,
+            first_range: self.first_range,
+            ranges: self.ranges.clone(),
+            ecn: self.ecn,
+        }
+    }
 }
 
 pub struct SpecAck {
@@ -606,8 +710,15 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
     }
     let ghost s0: int = largest - first_range;
     let mut smallest: u64 = largest - first_range;
-    // One push per range read: nothing is reserved from the untrusted count.
-    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    // An exact buffer (no growth): at most the count, and at most one range per 2 bytes left, so a forged count
+    // reserves nothing the frame's bytes do not hold.
+    let room = (b.len() - p) / 2;
+    let cap = if count < room as u64 {
+        count as usize
+    } else {
+        room
+    };
+    let mut ranges: CapVec<(u64, u64)> = CapVec::new(cap);
     let mut off: usize = p;
     let mut i: u64 = 0;
     proof {
@@ -619,6 +730,12 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
         invariant
             p <= off <= b.len(),
             i <= count,
+            ranges.wf(),
+            ranges.cap() == cap,
+            cap == count || cap == (b.len() - p) / 2,
+            cap <= count,
+            ranges@.len() == i,
+            2 * i <= off - p,
             s0 == largest - first_range,
             first_range <= largest,
             ty == FRAME_ACK || ty == FRAME_ACK_ECN,
@@ -678,6 +795,7 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
             return Err(FRAME_ENCODING_ERROR);
         }
         ranges.push((gap, len));
+        assert(ranges@ =~= next);
         smallest = smallest - gap - 2 - len;
         off = off + m1 + m2;
         i = i + 1;
@@ -697,14 +815,16 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
             None => return Err(FRAME_ENCODING_ERROR),
         };
         off = off + k1 + k2 + k3;
+        let ranges = AckRanges::new(ranges);
         Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some((e0, e1, ce)) }, off))
     } else {
+        let ranges = AckRanges::new(ranges);
         Ok((AckFrame { largest, delay, first_range, ranges, ecn: None }, off))
     }
 }
 
 /// Writes the (Gap, ACK Range Length) pairs back to back.
-fn put_ranges(r: &Vec<(u64, u64)>, out: &mut Vec<u8>)
+fn put_ranges(r: &AckRanges, out: &mut Vec<u8>)
     requires
         forall|i: int|
             0 <= i < r@.len() ==> (#[trigger] r@[i]).0 <= VARINT_MAX && r@[i].1 <= VARINT_MAX,
@@ -725,7 +845,7 @@ fn put_ranges(r: &Vec<(u64, u64)>, out: &mut Vec<u8>)
             out@ == head + spec_pairs_bytes(r@.take(i as int)),
         decreases r@.len() - i,
     {
-        let (gap, len) = r[i];
+        let (gap, len) = r.index(i);
         proof {
             assert(r@.take(i + 1) =~= r@.take(i as int).push(r@[i as int]));
             lemma_pairs_bytes_snoc(r@.take(i as int), r@[i as int]);
@@ -803,3 +923,19 @@ pub fn serialize_ack(a: &AckFrame, out: &mut Vec<u8>)
 }
 
 } // verus!
+
+#[cfg(feature = "test-support")]
+impl From<Vec<(u64, u64)>> for AckRanges {
+    fn from(v: Vec<(u64, u64)>) -> Self {
+        AckRanges { v: CapVec::from_vec(v) }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl AckRanges {
+    /// Test support: the pairs, in order.
+    #[doc(hidden)]
+    pub fn to_vec(&self) -> Vec<(u64, u64)> {
+        self.v.to_refs().into_iter().copied().collect()
+    }
+}

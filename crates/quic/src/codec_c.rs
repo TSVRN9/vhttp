@@ -304,7 +304,7 @@ fn serialize_body_b_c(f: &Frame, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mu
 }
 
 /// The (Gap, ACK Range Length) pairs into `out`'s free slots.
-fn put_ranges_c(r: &Vec<(u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+fn put_ranges_c(r: &AckRanges, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i]).0 <= VARINT_MAX && r@[i].1 <= VARINT_MAX,
         room(*old(out), spec_pairs_bytes(r@).len()),
@@ -333,7 +333,7 @@ fn put_ranges_c(r: &Vec<(u64, u64)>, out: &mut CapVec<u8>, Tracked(bud): Tracked
             n0 - bud.n() <= 8 * spec_pairs_bytes(r@.take(i as int)).len(),
         decreases r@.len() - i,
     {
-        let (gap, len) = r[i];
+        let (gap, len) = r.index(i);
         proof {
             assert(r@.take(i + 1) =~= r@.take(i as int).push(r@[i as int]));
             lemma_pairs_bytes_snoc(r@.take(i as int), r@[i as int]);
