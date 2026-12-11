@@ -40,6 +40,43 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+    //# Once its closing or draining state ends, an endpoint SHOULD discard
+    //# all connection state.
+    /// N8: a Closed connection's 1-RTT receive ranges (at most `MAX_ACK_RANGES` pairs, one buffer) and its undelivered
+    /// stream events (its streams are gone, so nothing reads them) are dropped, as quinn and quiche drop a connection's
+    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays. Its
+    /// O(`c_one_rtt_retire`) drop is charged by its callers (`discard_closed_body`'s work, `_b`'s tick).
+    #[verifier::spinoff_prover]
+    pub(super) fn retire_one_rtt(&mut self)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Closed,
+        ensures
+            *final(self) == (Connection { recv_1: final(self).recv_1, events: final(self).events, ..*old(self) }),
+            final(self).wf(),
+            final(self).recv_1.range_count() == 0,
+            final(self).events@.len() == 0,
+            final(self).recv_1.received_pns() == old(self).recv_1.received_pns(),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_streams);
+            reveal(Connection::phase_spec);
+            reveal(parts::wf_ev);
+        }
+        self.recv_1.restart(PacketKind::OneRtt);
+        // Not `clear`: the cost-charge gate matches calls by name (RangeSet::clear is a cost fn).
+        self.events.truncate(0);
+        proof {
+            assert(self.streams is None);
+            assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
+            assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
+            assert(crate::streams::ev_bytes(self.events@) == 0);
+            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+        }
+    }
+
     /// Drops an Initial or Handshake space, once (RFC 9001 §4.9). `sent(k)` is drained, not
     /// replaced: a fresh `SentPackets` would reset `next_pn` and break `wf_pn`.
     #[verifier::spinoff_prover]
@@ -523,7 +560,7 @@ impl Connection {
             old(self).wf(),
             !(k is OneRtt),
             old(self).settled(),
-            old(bud).n() >= c_disc(),
+            old(bud).n() >= c_disc_one(),
         ensures
             // The frame (G2).
             Connection::moved_discard(*old(self), *final(self)),
@@ -555,7 +592,7 @@ impl Connection {
             // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
-            old(bud).n() - final(bud).n() <= c_disc(),
+            old(bud).n() - final(bud).n() <= c_disc_one(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,

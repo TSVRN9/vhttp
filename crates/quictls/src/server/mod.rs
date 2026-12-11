@@ -855,7 +855,7 @@ impl<'a> QuicServer<'a> {
         // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
         // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
         // state's drop and the CID update's push (Q27), the cost sweep's other sites (owner 9b4).
-        &&& cost@ <= 5 * c_retire()
+        &&& cost@ <= 5 * c_retire() + quic::conn::c_one_rtt_retire()
     }
 
     // The budgeted twins' relations (FD-7 lane quictls, L-PQ): each the parent's without its cost conjunct, which the

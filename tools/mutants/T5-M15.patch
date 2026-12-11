@@ -1,8 +1,6 @@
-diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 02bc2f63..58d97685 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2483,12 +2483,11 @@ impl Connection {
+@@ -2515,12 +2515,11 @@
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -17,7 +15,7 @@ index 02bc2f63..58d97685 100644
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2506,8 +2505,8 @@ impl Connection {
+@@ -2538,8 +2537,8 @@
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)
@@ -28,11 +26,10 @@ index 02bc2f63..58d97685 100644
          // The cost: linear in the bytes it may take (`CryptoStream::read`).
          &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
      }
-diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 2131ffbb..6d37e5bc 100644
+Only in b/crates/quic/src/conn: mod.rs.orig
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -164,12 +164,11 @@ impl Connection {
+@@ -173,12 +173,11 @@
              final(self).wf(),
              final(self).settled(),
              final(out).wf(),
@@ -47,7 +44,7 @@ index 2131ffbb..6d37e5bc 100644
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -185,8 +184,8 @@ impl Connection {
+@@ -194,8 +193,8 @@
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -58,7 +55,7 @@ index 2131ffbb..6d37e5bc 100644
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
              final(self).budgeted() == old(self).budgeted(),
-@@ -201,6 +200,12 @@ impl Connection {
+@@ -210,6 +209,12 @@
              }
              return Ghost(0);
          }

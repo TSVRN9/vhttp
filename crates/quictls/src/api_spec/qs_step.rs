@@ -50,6 +50,18 @@ pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Opt
     }
 }
 
+/// N6 (UNITS-C): the most events one `QuicServerApi` call returns. h3's glue sizes a pump's batch at 7 events per
+/// stream event it feeds (`h3s_pump_ev_cap`: `7 * EV_CAP`, `h3s_drive::pump_core`), and each event-returning call runs
+/// one pump: `settle`'s (`accept`, `receive`, `pump_backlog`), `H3ServerApi::on_timeout`'s or `on_reset_candidate`'s.
+pub open spec fn qs_ev_cap() -> nat {
+    qs_pumps_per_call() * quic::h3_server_api::h3s_pump_ev_cap()
+}
+
+/// The h3 pumps one event-returning `QuicServerApi` call composes (N6).
+pub open spec fn qs_pumps_per_call() -> nat {
+    1
+}
+
 /// `receive`'s intermediate states: `s1` after the pipeline, `s2` after TLS's step, `s2b` after the refeed's pipeline
 /// pass and `s3` after its 1-RTT feed (both `s2` when there is no refeed).
 pub open spec fn receive_mid(
@@ -100,6 +112,8 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
+    // N6: one pump's events (`settle`).
+    &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
         receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
 }
@@ -144,6 +158,8 @@ pub open spec fn accepted_ok(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, res)
+    // N6: one pump's events (`settle`), none when refused.
+    &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
 }
@@ -179,6 +195,8 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
+    // N6: one pump's events (`H3ServerApi::on_timeout`).
+    &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
 }
@@ -194,7 +212,9 @@ pub open spec fn pump_step(
     ev: Seq<AppEvent>,
     prog: (nat, nat, nat),
 ) -> bool {
-    qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    // N6: one pump's events (`settle`).
+    &&& ev.len() <= qs_ev_cap()
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.

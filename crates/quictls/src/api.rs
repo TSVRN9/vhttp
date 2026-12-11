@@ -89,6 +89,8 @@ pub open spec fn qs_reset_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev)
+    // N6: one pump's events.
+    &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
@@ -232,6 +234,8 @@ pub trait QuicServerApi<'a>: Sized {
             // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
             qs_events(self.view()) <= qs_events_cap(),
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
+            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads.
+            quic::api::conn::conn_inv(self.view().v_conn_spec()),
     ;
 
     /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).
@@ -473,6 +477,35 @@ pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
         init_rx: h.conn,
         stash: None,
         log: Seq::<TlsCall>::empty(),
+    }
+}
+
+/// N8 (UNITS-C; teardown ends, rule 7): a Closed connection the shell has retired (`retire`), whose backlog it has
+/// drained (`pump_backlog`) and whose CID updates it has polled since it closed (no update left, the reset tokens in
+/// step: none once Closed, RFC 9000 §10.2) is droppable: `drop_empty`'s requires hold. `conn_inv` is `lemma_wf`'s.
+pub proof fn lemma_drained_droppable(v: SpecQuicServer)
+    requires
+        qs_inv(v),
+        quic::api::conn::conn_inv(v.v_conn_spec()),
+        v.v_conn_spec().v_phase_spec() is Closed,
+        v.v_conn_spec().v_closed_retired(),
+        !v.v_has_backlog_spec(),
+        v.v_conn_spec().v_updates_spec().len() == 0,
+        v.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        !v.v_has_backlog_spec(),
+        conn_droppable(v.v_conn_spec()),
+{
+    let c = v.v_conn_spec();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_registered(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::OneRtt);
+    let reg = c.cids.tokens_registered;
+    if reg.len() > 0 {
+        assert(reg.contains(reg[0]));
     }
 }
 

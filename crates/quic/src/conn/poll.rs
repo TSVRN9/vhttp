@@ -123,7 +123,7 @@ impl Connection {
         // Moved out in place, so the reservation stays (`accept`).
         out.append(&mut self.cid_updates);
         let ghost s0 = out@;
-        let used = self.peer_cids.used_tokens();
+        let used = self.sync_tokens();
         push_removes(&self.tokens_registered, &used, out);
         proof {
             self.peer_cids.lemma_wf();
@@ -136,22 +136,6 @@ impl Connection {
         self.tokens_registered = used;
         proof {
             self.peer_cids.lemma_wf();
-            assert forall|t: [u8; 16]| #[trigger]
-                reset_match(self.peer_cids.entries(), t@) implies used@.contains(t) by {
-                let e = self.peer_cids.entries();
-                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t@);
-                let x = e[i].2->0;
-                assert(x@ == t@);
-                assert(x =~= t);
-                assert(used@.contains(x));
-            }
-            assert forall|t: [u8; 16]| #[trigger] used@.contains(t) implies reset_match(
-                self.peer_cids.entries(),
-                t@,
-            ) by {
-                let j = choose|j: int| 0 <= j < used@.len() && used@[j] == t;
-                assert(reset_match(self.peer_cids.entries(), used@[j]@));
-            }
             let s = s2.skip(n0);
             assert forall|i: int, j: int|
                 0 <= i < j < s.len() && #[trigger] s[i] is AddToken implies !(
@@ -214,6 +198,47 @@ impl Connection {
             }
             self.lemma_keeps_streams(o);
         }
+    }
+}
+
+impl Connection {
+    /// The reset tokens the shell is to hold for this connection: the used tokens of the peer's active CIDs while not
+    /// Closed, none once Closed (N8: RFC 9000 §10.2, a Closed connection's state is discarded, its reset tokens with
+    /// it; quinn and quiche drop them with the connection).
+    fn sync_tokens(&self) -> (r: Vec<[u8; 16]>)
+        requires
+            self.peer_cids.wf(),
+        ensures
+            r@.len() <= self.peer_cids.entries().len(),
+            forall|t: [u8; 16]|
+                #![trigger r@.contains(t)]
+                #![trigger reset_match(self.peer_cids.entries(), t@)]
+                r@.contains(t) <==> !(self.lc.phase_spec() is Closed) && reset_match(self.peer_cids.entries(), t@),
+    {
+        if matches!(self.lc.phase(), Phase::Closed) {
+            return Vec::new();
+        }
+        let used = self.peer_cids.used_tokens();
+        proof {
+            self.peer_cids.lemma_wf();
+            assert forall|t: [u8; 16]| #[trigger]
+                reset_match(self.peer_cids.entries(), t@) implies used@.contains(t) by {
+                let e = self.peer_cids.entries();
+                let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && tok_is(e[i].2, t@);
+                let x = e[i].2->0;
+                assert(x@ == t@);
+                assert(x =~= t);
+                assert(used@.contains(x));
+            }
+            assert forall|t: [u8; 16]| #[trigger] used@.contains(t) implies reset_match(
+                self.peer_cids.entries(),
+                t@,
+            ) by {
+                let j = choose|j: int| 0 <= j < used@.len() && used@[j] == t;
+                assert(reset_match(self.peer_cids.entries(), used@[j]@));
+            }
+        }
+        used
     }
 }
 

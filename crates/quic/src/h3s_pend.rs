@@ -547,6 +547,50 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
     }
 }
 
+/// N8: a retire that drops an ended connection's held events (`Connection::retire_one_rtt`) keeps the glue's
+/// invariants: with no streams nothing is owed (`h3s_owed`), and with no event held every stream is drained.
+pub proof fn lemma_g_clear(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_ended(c0),
+        conn_ended(c1),
+        c1.streams.streams == c0.streams.streams,
+        c1.streams.events.len() == 0,
+        h3s_pend_ok(c0, h, es, p),
+        h3s_fin_ok(c0, h, es),
+    ensures
+        h3s_es_inv(c1, h, es),
+        h3s_pend_ok(c1, h, es, p),
+        h3s_fin_ok(c1, h, es),
+        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
+{
+    let e = event_views(c1.streams.events);
+    assert(e =~= Seq::<SpecStreamEvent>::empty());
+    assert forall|x: u64| #[trigger] rx_of(e, x) == Seq::<SpecStreamEvent>::empty() by {}
+    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>| #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
+        reveal(h3s_rel_all);
+    }
+    if let Some(s) = es {
+        assert forall|x: u64| #[trigger] h3s_suf_one(s, e, x) by {
+            let hx = s.rx_spec(x).events;
+            assert(hx.subrange(hx.len() as int, hx.len() as int) =~= Seq::<SpecStreamEvent>::empty());
+        }
+    }
+    assert forall|x: u64| es is Some && es->0.rx_ended(x) implies #[trigger] h3s_drained(c1, es, x) by {}
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len()) by {
+        assert(h3s_entry_ok(c0, h, es, p[i].id, p[i].data.len()));
+        if h3s_drained(c0, es, p[i].id) {
+            assert(h3s_drained(c1, es, p[i].id));
+        }
+    }
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c1, es, x) by {
+            assert(h3s_drained(c0, es, x));
+        }
+    }
+}
+
 /// A release of stream `id`, which no entry is on, keeps the link: only `id` joins the released set, and no history
 /// changes.
 pub proof fn lemma_pend_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, id: u64)

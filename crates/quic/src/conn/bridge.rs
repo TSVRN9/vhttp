@@ -1311,6 +1311,9 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
     lemma_bridge_live();
     lemma_bridge_crypto_held();
     lemma_bridge_closed_retired();
+    lemma_bridge_streams_view();
+    lemma_bridge_events_spec();
+    lemma_bridge_recv();
 }
 
 /// `free_teardown_ensures`'s ensures over the views is `conn_step_free_teardown`.

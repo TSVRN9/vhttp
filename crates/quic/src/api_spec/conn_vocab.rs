@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -163,13 +163,16 @@ impl SpecConn {
 
     /// What could hold a stream, store or tree outside a teardown slot is empty: no streams, no CRYPTO byte held at any
     /// level, both Initial and Handshake spaces discarded and so their send contexts' sets moved to their slots
-    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13).
+    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13). N8 (RFC
+    /// 9000 §10.2): the 1-RTT receive ranges and the undelivered stream events are gone too (`retire_one_rtt`).
     pub closed spec fn v_closed_retired(&self) -> bool {
         &&& self.streams.streams is None
         &&& forall|k: PacketKind| #[trigger] self.v_crypto_held(k) == 0
         &&& !self.live.live_i && !self.live.live_h
         &&& self.crypto.ctx_i.ranges_held() == 0
         &&& self.crypto.ctx_h.ranges_held() == 0
+        &&& self.spaces.recv_1.range_count() == 0
+        &&& self.streams.events.len() == 0
     }
 
     /// Level `k`'s CRYPTO stream.
@@ -823,13 +826,17 @@ impl SpecConn {
         }
     }
 
-    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()`, and within the cap.
+    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()` (none once Closed: N8, RFC 9000 §10.2, a Closed
+    /// connection's reset tokens leave the shell with its state), and within the cap.
     pub closed spec fn v_tokens_in_sync(&self) -> bool {
         &&& self.cids.tokens_registered.len() <= PEER_CID_CAP
         &&& forall|t: [u8; 16]|
             #![trigger self.cids.tokens_registered.contains(t)]
             #![trigger reset_match(self.cids.peer_cids.entries(), t@)]
-            self.cids.tokens_registered.contains(t) <==> reset_match(self.cids.peer_cids.entries(), t@)
+            self.cids.tokens_registered.contains(t) <==> !(self.lc.lc.phase_spec() is Closed) && reset_match(
+                self.cids.peer_cids.entries(),
+                t@,
+            )
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {

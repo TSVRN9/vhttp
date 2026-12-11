@@ -237,6 +237,7 @@ pub proof fn lemma_accepted_ok(
     requires
         qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
         crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
@@ -367,6 +368,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             res.0.wf(),
             res.0.view().tls.cfg == cfg@,
             res.1.wf(),
+            res.1@.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
             qs_ensures_accept(d@, path, now, qs_rand(*r), tp, Seq::empty(), res.1@, Some(res.0.view())),
             crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, res.0.view(), res.1@,
                 keys.deep_view(), c, res.2@.0, res.2@.1),

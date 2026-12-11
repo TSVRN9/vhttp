@@ -622,10 +622,13 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.streams.dead is None,
         sat_ctx(z.crypto.ctx_i),
         sat_ctx(z.crypto.ctx_h),
+        // N8.
+        z.spaces.sent_1.inflight_spec().len() == 0,
     ensures
         conn_inv(z),
 {
     lemma_sat_crypto(z);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
     if let Some(s) = z.streams.streams {
         s.lemma_removed_released();
         // QS-G (G10): the streams' measure is within `rx_cap` (as `Connection::lemma_rx_measure`).

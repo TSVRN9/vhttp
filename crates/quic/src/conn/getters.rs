@@ -65,7 +65,8 @@ impl Connection {
         let (a1, l1, f1) = self.ctx_i.range_counts();
         let (a2, l2, f2) = self.ctx_h.range_counts();
         let cr = self.streams.is_none() && self.crx_i.held() == 0 && self.crx_h.held() == 0
-            && self.crx_1.held() == 0 && !self.live_i && !self.live_h && a1 + l1 + f1 == 0 && a2 + l2 + f2 == 0;
+            && self.crx_1.held() == 0 && !self.live_i && !self.live_h && a1 + l1 + f1 == 0 && a2 + l2 + f2 == 0
+            && self.recv_1.range_len() == 0 && self.events.len() == 0;
         let td = !self.dead.is_none() || self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td()
             || self.ctx_i.has_td() || self.ctx_h.has_td();
         proof {
