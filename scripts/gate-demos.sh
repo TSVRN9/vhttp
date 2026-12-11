@@ -794,8 +794,8 @@ once '^                let Ghost\(c\) = self\.crx_i\.retire\(\);$' "$ccq/conn/cl
 sed -i 's/^                let Ghost(c) = self\.crx_i\.retire();$/                let _ = self.crx_i.retire();\n                let ghost c: nat = 0;/' "$ccq/conn/close.rs"
 expect_fail "cost-charge: discard's retire cost dropped behind let _ (I6)" "Connection::discard does not bind the cost retire returns as Ghost(x)" cc
 cfresh
-rl=$(grep -n '^                    return Ghost(work);$' "$ccq/conn/close.rs" | head -1 | cut -d: -f1)
-[ -n "$rl" ] || die "cost-charge demo: discard's early return not found in the copy"
+rl=$(awk '/fn discard\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/conn/close.rs")
+[ -n "$rl" ] || die "cost-charge demo: discard's returned cost not found in the copy"
 sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/conn/close.rs"
 expect_fail "cost-charge: discard's cost returned as Ghost(0) (I6)" "crates/quic/src/conn/close.rs:$rl: Connection::discard builds the literal cost Ghost(0)" cc
 cfresh
