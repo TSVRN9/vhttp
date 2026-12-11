@@ -1961,6 +1961,63 @@ impl Connection {
 
 /// `discard` of space `k` at a settled point: its records and its context's flight both empty.
     #[verifier::spinoff_prover]
+    /// N8: a Closed connection's 1-RTT recovery pieces dropped (`rs_dropped`): its streams are gone, so the 1-RTT
+    /// pieces need only be no more than before.
+    proof fn lemma_drop_one_rtt(c0: Connection, c1: Connection)
+        requires
+            c0.wf_pieces(),
+            c0.settled(),
+            c0.streams is None,
+            c1 == (Connection { rs: c1.rs, ..c0 }),
+            rs_dropped(c0.rs, c1.rs, PacketKind::OneRtt),
+        ensures
+            c1.wf_pieces(),
+    {
+        reveal(parts::wf_pieces);
+        reveal(pieces_ok);
+        reveal(rs_pend_of);
+        let e = Multiset::<PieceKey>::empty();
+        let (x0, x1, p) = (c0.rs_pend(), c1.rs_pend(), c0.pend@);
+        assert(p == pend_empty());
+        if let Some(a) = c0.rs {
+            let b = c1.rs->0;
+            assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(crate::api::recovery::sp(PacketKind::Handshake) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(b.pieces(PacketKind::Initial) == a.pieces(PacketKind::Initial));
+            assert(b.pieces(PacketKind::Handshake) == a.pieces(PacketKind::Handshake));
+            assert(b.pieces(PacketKind::OneRtt) == e);
+            assert(x1.i == x0.i && x1.h == x0.h && x1.o == e);
+        } else {
+            assert(x1.i == x0.i && x1.h == x0.h && x1.o == e);
+        }
+        broadcast use vstd::multiset::group_multiset_axioms;
+        lemma_padd(p, x0, PacketKind::Initial, e);
+        lemma_padd(p, x1, PacketKind::Initial, e);
+        lemma_padd(p, x0, PacketKind::Handshake, e);
+        lemma_padd(p, x1, PacketKind::Handshake, e);
+        lemma_padd(p, x1, PacketKind::OneRtt, e);
+        assert(msum(e, e) =~= e);
+        let r1 = c0.sent_1.inflight_spec();
+        let m0 = rec_pieces(r1).add(padd(p, x0).o);
+        let m1 = rec_pieces(r1).add(padd(p, x1).o);
+        assert(padd(p, x1).o =~= e);
+        assert forall|x: PieceKey| #[trigger] m1.count(x) <= m0.count(x) by {}
+        assert(tx_view_of(c0.streams) is None);
+        assert(stream_exact(m1, tx_view_of(c1.streams), c1.peer_tp is None)) by {
+            assert(stream_exact(m0, tx_view_of(c0.streams), c0.peer_tp is None));
+            assert forall|k: Option<u64>| #[trigger] m1.count((k, bad_piece())) == 0 by {
+                assert(m1.count((k, bad_piece())) <= m0.count((k, bad_piece())));
+            }
+            if c1.peer_tp is None {
+                assert forall|id: u64, q: (u64, u64)| #[trigger] m1.count((Some(id), q)) == 0 by {
+                    assert(m1.count((Some(id), q)) <= m0.count((Some(id), q)));
+                }
+            }
+        }
+        assert(padd(p, x1).i == padd(p, x0).i);
+        assert(padd(p, x1).h == padd(p, x0).h);
+    }
+
     proof fn lemma_drop_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf_pieces(),

@@ -570,7 +570,7 @@ impl Connection {
     /// `c_bstep()`: the streams' delivery and teardown, then the recovery pump's step.
     pub(super) proof fn lemma_bstep_split()
         ensures
-            c_bstep() == B_PUMP + c_dsome() + c_pump_rec(),
+            c_bstep() == B_PUMP + c_dsome() + c_pump_rec() + crate::api::cost::x_rec(0),
     {
     }
 
@@ -1901,11 +1901,23 @@ impl Connection {
             Connection::lemma_bstep_split();
         }
         self.pump_rec_b(Tracked(bud));
+        let ghost c3 = *self;
+        // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
+        self.retire_rs_one_rtt_b(Tracked(bud));
         proof {
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);
             Connection::lemma_delivered_quiet(c0, c1, *self);
+            // The step's progress: the pump frees a record when it has work, else leaves the recovery as it was, so
+            // the 1-RTT records left are still there for the move, which lowers the weight.
+            c0.lemma_rec_parts();
+            c2.lemma_rec_parts();
+            c3.lemma_rec_parts();
+            if c2.rs is Some && !c2.rec_pump_spec() {
+                assert(c3.rs->0.view() == c2.rs->0.view());
+                assert(c3.rec_left_spec() == c2.rec_left_spec());
+            }
         }
     }
 

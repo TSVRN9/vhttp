@@ -1,6 +1,8 @@
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
+index bedc9204..a5a2330d 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2515,12 +2515,11 @@
+@@ -2572,12 +2572,11 @@ impl Connection {
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -15,7 +17,7 @@
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2538,8 +2537,8 @@
+@@ -2595,8 +2594,8 @@ impl Connection {
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)
@@ -26,10 +28,11 @@
          // The cost: linear in the bytes it may take (`CryptoStream::read`).
          &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
      }
-Only in b/crates/quic/src/conn: mod.rs.orig
+diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+index 112f76b9..4549be0d 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -173,12 +173,11 @@
+@@ -173,12 +173,11 @@ impl Connection {
              final(self).wf(),
              final(self).settled(),
              final(out).wf(),
@@ -44,7 +47,7 @@ Only in b/crates/quic/src/conn: mod.rs.orig
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -194,8 +193,8 @@
+@@ -194,8 +193,8 @@ impl Connection {
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -55,7 +58,7 @@ Only in b/crates/quic/src/conn: mod.rs.orig
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
              final(self).budgeted() == old(self).budgeted(),
-@@ -210,6 +209,12 @@
+@@ -210,6 +209,12 @@ impl Connection {
              }
              return Ghost(0);
          }

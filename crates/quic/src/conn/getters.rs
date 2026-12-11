@@ -34,7 +34,7 @@ impl Connection {
             r == (self.phase_spec() is Closed && self.closed_retired() && !self.td_pending()
                 && self.events_spec().len() == 0 && self.updates_spec().len() == 0 && self.registered().len() == 0
                 && self.sent(PacketKind::OneRtt).inflight_spec().len() == 0
-                && self.recv(PacketKind::OneRtt).range_count() == 0),
+                && self.recv(PacketKind::OneRtt).range_count() == 0 && !self.rec_backlog_spec()),
     {
         proof {
             reveal(parts::wf_parts);
@@ -79,6 +79,7 @@ impl Connection {
         }
         cr && !td && self.events.len() == 0 && self.cid_updates.len() == 0
             && self.tokens_registered.len() == 0 && self.sent_1.inflight_len() == 0 && self.recv_1.range_len() == 0
+            && !self.has_rec_backlog()
     }
 
     pub fn is_closed(&self) -> (r: bool)

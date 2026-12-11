@@ -1102,6 +1102,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         p@.pn + 1 == old(rs).store(k).next_pn_spec(),
         forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
+        old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(old(rs).view(), q)
             >= MAX_DATAGRAM,
         old(bud).n() >= c_tx_com(),
