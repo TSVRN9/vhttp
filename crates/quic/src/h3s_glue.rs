@@ -13,6 +13,8 @@ use crate::api::cost::*;
 use crate::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::lemma_v_room_fresh;
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;

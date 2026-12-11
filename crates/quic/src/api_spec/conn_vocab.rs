@@ -888,56 +888,6 @@ pub open spec fn v_crypto_held_ok(c: SpecConn) -> bool {
             && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
-//# Implementations MUST support buffering at least 4096 bytes of data
-//# received in out-of-order CRYPTO frames.
-/// Ruling FLOOR-R3: while open, every level has room for `g` more CRYPTO positions within `MAX_CRYPTO_HELD`, so a
-/// CRYPTO frame among them is refused only past §7.5's floor (`crypto_stream::lemma_crypto_floor_held`).
-/// `ConnApi::on_datagram` requires it for its packets' CRYPTO bytes; `v_crypto_held_ok` gives it for a datagram.
-pub open spec fn v_crypto_room(c: SpecConn, g: nat) -> bool {
-    c.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] c.v_crypto_held(k) + g
-        <= crate::crypto_stream::MAX_CRYPTO_HELD
-}
-
-/// Less room needed is room.
-pub proof fn lemma_v_room_mono(c: SpecConn, g1: nat, g2: nat)
-    requires
-        v_crypto_room(c, g1),
-        g2 <= g1,
-    ensures
-        v_crypto_room(c, g2),
-{
-}
-
-/// `v_crypto_held_ok` leaves room for a datagram: `MAX_CRYPTO_HELD` is `MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD`.
-pub proof fn lemma_v_room_held_ok(c: SpecConn)
-    requires
-        v_crypto_held_ok(c),
-    ensures
-        v_crypto_room(c, crate::aead::MAX_UDP_PAYLOAD as nat),
-{
-    crate::crypto_stream::lemma_crx_store_bytes();
-}
-
-/// A connection holding nothing has room for a datagram.
-pub proof fn lemma_v_room_fresh(c: SpecConn, g: nat)
-    requires
-        c.v_crypto_backlog() == 0,
-        g <= crate::aead::MAX_UDP_PAYLOAD,
-    ensures
-        v_crypto_room(c, g),
-{
-    crate::crypto_stream::lemma_backlog3(c.crypto.crx_i, c.crypto.crx_h, c.crypto.crx_1);
-    crate::crypto_stream::lemma_crx_store_bytes();
-    assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) + g <= crate::crypto_stream::MAX_CRYPTO_HELD by {
-        match k {
-            PacketKind::Initial => {},
-            PacketKind::Handshake => {},
-            PacketKind::OneRtt => {},
-        }
-    }
-}
-
 /// The `n` bytes `crypto_read(k, ..)` hands over: level `k`'s received bytes (RFC 9000 §19.6: the CRYPTO frames' data
 /// at their offsets) from its read offset on (QS-G, QSG-G2).
 pub open spec fn v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat) -> Seq<u8> {

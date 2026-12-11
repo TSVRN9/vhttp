@@ -10,6 +10,8 @@ use crate::api::cost::*;
 use crate::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room, lemma_v_room_mono};
 use crate::api_spec::h3s_compose::*;
 use crate::cid::{eq_bytes, LOCAL_CID_LEN};
 use crate::aead::SpecKeyPair;

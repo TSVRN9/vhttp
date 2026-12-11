@@ -783,7 +783,7 @@ impl Connection {
     /// The view's room is the connection's.
     pub proof fn lemma_room_view(c: Connection, g: nat)
         ensures
-            c.crypto_room(g) == crate::api_spec::conn_vocab::v_crypto_room(c.view_spec(), g),
+            c.crypto_room(g) == crate::api_spec::conn_vocab::trans::v_crypto_room(c.view_spec(), g),
     {
         bridge::lemma_bridge_crypto_held();
         bridge::lemma_bridge_phase_spec();

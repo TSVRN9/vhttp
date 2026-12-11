@@ -15,6 +15,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room};
 use crate::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::handshake::local_tp_ok;

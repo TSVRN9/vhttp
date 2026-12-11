@@ -27,6 +27,8 @@ use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::lemma_v_room_held_ok;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::{h3s_step_receive, h3s_step_refeed};
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
