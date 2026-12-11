@@ -802,7 +802,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
-            g.q.lemma_caps();
+            g.q.lemma_wf();
             lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
         }
         let ev = g.q.on_timeout(now, &rr, Tracked(b));
@@ -889,7 +889,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
-            g.q.lemma_caps();
+            g.q.lemma_wf();
             lemma_q_le(
                 3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + quictls::api::qs_events(q0),
                 3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat,

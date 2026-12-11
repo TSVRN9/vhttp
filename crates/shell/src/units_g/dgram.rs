@@ -241,7 +241,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let ghost q0 = g.q.view();
                 proof {
                     g.q.lemma_wf();
-                    g.q.lemma_caps();
+                    g.q.lemma_wf();
                     lemma_q_le(
                         d@.len() + quictls::api::qs_events(q0),
                         d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
@@ -538,7 +538,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost q0 = g.q.view();
         proof {
             g.q.lemma_wf();
-            g.q.lemma_caps();
+            g.q.lemma_wf();
             lemma_q_le(
                 quictls::api::qs_events(q0) + quic::conn::B_PUMP as nat,
                 d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,

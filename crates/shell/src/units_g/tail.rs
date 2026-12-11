@@ -224,7 +224,6 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost resp_part = c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
     proof {
         q.lemma_wf();
-        q.lemma_caps();
         lemma_q_le(
             q.view().v_conn_spec().v_updates_spec().len() * (quic::codes::MAX_CID_LEN as nat + 16),
             poll_bytes(),
@@ -235,7 +234,6 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost a = q.view();
     let out = q.poll_cid_updates(Tracked(b));
     proof {
-        S::lemma_poll_cap(a, q.view(), out@);
         S::lemma_routed(a, q.view(), out@, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
             arbitrary(), arbitrary(), arbitrary(), arbitrary());
         assert(out@ == qlog(a));
