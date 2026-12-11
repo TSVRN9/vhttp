@@ -164,7 +164,7 @@ pub open spec fn rfc_protect_datagram(d: SpecOutDatagram, keys: Seq<Option<SpecK
 // =============================================================================
 
 /// The header's length, and so the packet's, from 3b's header layout.
-proof fn lemma_header_len(p: SpecOutPacket)
+pub(crate) proof fn lemma_header_len(p: SpecOutPacket)
     requires
         out_packet_sized(p),
     ensures
@@ -259,11 +259,13 @@ proof fn bv_first_bytes(t: u8, kp: bool, spin: bool, n: u8)
 
 /// A long header serialized for a 1-byte packet number 0 and the Length an `n`-byte one gives, its last byte
 /// dropped and its packet number length bits set, then the `n`-byte packet number: the header itself.
-proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, n: u8, pl: nat)
+pub(crate) proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, n: u8, pl: nat)
     requires
         ty != LongType::ZeroRtt,
         1 <= n <= 4,
     ensures
+        spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last() == spec_long_head(ty, dcid, scid, 1)
+            + (spec_token_field(ty) + spec_varint((n + pl) as u64)),
         spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last()[0] & 3 == 0,
         hdr_pn_len(spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last(), n as nat) + pn_be(
             pn,
@@ -280,10 +282,11 @@ proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, 
 }
 
 /// `lemma_long_prefix` for a short header.
-proof fn lemma_short_prefix(dcid: Seq<u8>, spin: bool, pn: u64, n: u8)
+pub(crate) proof fn lemma_short_prefix(dcid: Seq<u8>, spin: bool, pn: u64, n: u8)
     requires
         1 <= n <= 4,
     ensures
+        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last() == seq![spec_short_first_byte(false, spin, 1)] + dcid,
         spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last()[0] & 3 == 0,
         hdr_pn_len(spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last(), n as nat) + pn_be(pn, n as nat)
             == spec_short_header_bytes(dcid, false, spin, pn, n),
