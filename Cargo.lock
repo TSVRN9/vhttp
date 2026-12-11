@@ -393,6 +393,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "loader"
+version = "0.1.0"
+dependencies = [
+ "crypto",
+ "tls",
+ "vstd",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -412,6 +421,7 @@ name = "os"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "loader",
  "shell",
 ]
 
@@ -661,6 +671,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "loader",
  "quic",
  "quictls",
  "tls",

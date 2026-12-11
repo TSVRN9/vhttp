@@ -1665,7 +1665,7 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell os; do
+for c in wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
@@ -2140,25 +2140,25 @@ printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/a/src/lib.rs"
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-mkdir -p "$tmp/tw/tools"; printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+mkdir -p "$tmp/tw/tools"; printf 'a 1\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_pass "test-gate: --workspace, every member passes a test" tw
-printf 'a 2\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 2\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a crate below its floor" "crate a passed 1 tests, below its floor 2" tw
-printf 'a 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a crate with tests and no floor line" "crate b has tests but no line in tools/test-floor.txt" tw
-printf 'a 1\nb 1\nserver 1\nz 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nb 1\nos 1\nz 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a floor line naming no crate" "names z, which is not a crate" tw
 : > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, an empty floor file" "is missing or empty" tw
 rm "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, no floor file" "is missing or empty" tw
-printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 printf '#[test]\n#[ignore]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
 expect_fail "test-gate: --workspace, a member whose tests are all ignored" "crate b has tests but passed no test" tw
 # the required crate (os) with no tests at all
 rm -rf "${tmp:?}/tw/crates/b"
 printf 'pub fn f() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
-printf 'a 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 printf '[workspace]\nmembers = ["crates/a", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
 expect_fail "test-gate: --workspace, the os crate with its tests deleted" "crate os has tests but passed no test" tw
@@ -2680,9 +2680,9 @@ fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass
 expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
+expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic loader
 cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
-expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic shell
+expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic loader
 # taint-ratchet.sh over a copy of the tree's taint file and pins
 tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
 trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }

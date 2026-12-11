@@ -44,7 +44,7 @@ verus() {
     # shellcheck disable=SC2086
     (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
-        case $1 in quic|quictls|byteq|shell) lim="--max 8000000" ;; *) lim= ;; esac
+        case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else

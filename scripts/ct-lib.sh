@@ -151,7 +151,7 @@ cost_no_missing() {
 # with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
 # rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
 # The workspace crates of `-p shell -p os` (os's bin is the shipped binary since the cutover; shell's byteq `root` is in the shipped build), each dumped:
-shipped_crates=byteq,crypto,h3,os,quic,quictls,shell,tls,wire
+shipped_crates=byteq,crypto,h3,loader,os,quic,quictls,shell,tls,wire
 
 # ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
 # prints the directory that holds the `ct-driver` binary. Needs $root.

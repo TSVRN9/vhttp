@@ -39,11 +39,7 @@ verus! {
 // The history (§5.3)
 // =====================================================================================================================
 
-/// A peer address: family (1), address (16, v4 mapped), port (2); compared by bytes. Task 22's `Io` uses it.
-#[derive(Clone, Copy)]
-pub struct Addr {
-    pub b: [u8; 19],
-}
+pub use loader::Addr;
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
 /// accepted connection gets), and their encoding (what TLS sends; `SpecTls::cfg`/`tp`).

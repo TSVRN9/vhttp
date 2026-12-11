@@ -1200,6 +1200,40 @@ proof fn lemma_int_adv(b: Seq<u8>, i: int)
 {
 }
 
+/// `lemma_ints_ord`'s step on plain sequences: the tail's ranges (after `acc.push((m, e))`) extend to `acc`'s.
+proof fn lemma_ints_ord_step(acc: Seq<(int, int)>, i: int, m: int, e: int, k: int, r: Seq<(int, int)>, end: int)
+    requires
+        k > 0,
+        i < m <= e,
+        r.len() == acc.len() + 1 + (k - 1),
+        e <= end,
+        forall|j: int| 0 <= j < acc.len() + 1 ==> r[j] == acc.push((m, e))[j],
+        forall|j: int| acc.len() + 1 <= j < r.len() ==> e <= (#[trigger] r[j]).0 <= r[j].1 <= end,
+        forall|j: int| acc.len() + 1 <= j < r.len() - 1 ==> (#[trigger] r[j]).1 <= r[j + 1].0,
+    ensures
+        r.len() == acc.len() + k,
+        i <= end,
+        forall|j: int| 0 <= j < acc.len() ==> r[j] == acc[j],
+        forall|j: int| acc.len() <= j < r.len() ==> i <= (#[trigger] r[j]).0 <= r[j].1 <= end,
+        forall|j: int| acc.len() <= j < r.len() - 1 ==> (#[trigger] r[j]).1 <= r[j + 1].0,
+{
+    let n = acc.len() as int;
+    assert(r[n] == (m, e));
+    assert forall|j: int| 0 <= j < n implies r[j] == acc[j] by {
+        assert(r[j] == acc.push((m, e))[j]);
+    }
+    assert forall|j: int| n <= j < r.len() implies i <= (#[trigger] r[j]).0 <= r[j].1 <= end by {
+        if j > n {
+            assert(e <= r[j].0);
+        }
+    }
+    assert forall|j: int| n <= j < r.len() - 1 implies (#[trigger] r[j]).1 <= r[j + 1].0 by {
+        if j == n {
+            assert(r[j + 1].0 >= e);
+        }
+    }
+}
+
 /// `k` INTEGERs from `i` on: the ranges after `acc` lie in order in `[i, end]`.
 #[verifier::spinoff_prover]
 proof fn lemma_ints_ord(b: Seq<u8>, i: int, k: int, acc: Seq<(int, int)>)
@@ -1228,24 +1262,7 @@ proof fn lemma_ints_ord(b: Seq<u8>, i: int, k: int, acc: Seq<(int, int)>)
                 lemma_ints_ord(b, e, k - 1, a2);
                 assert(spec_ints(b, i, k, acc) == spec_ints(b, e, k - 1, a2));
                 match spec_ints(b, e, k - 1, a2) {
-                    Some((r, end)) => {
-                        assert(r[acc.len() as int] == a2[acc.len() as int]);
-                        assert forall|j: int| 0 <= j < acc.len() implies r[j] == acc[j] by {
-                            assert(r[j] == a2[j]);
-                        }
-                        assert forall|j: int| acc.len() <= j < r.len() implies i <= (#[trigger] r[j]).0 <= r[j].1 <= end by {
-                            if j == acc.len() {
-                                assert(r[j] == a2[j]);
-                            } else {
-                                assert(e <= r[j].0);
-                            }
-                        }
-                        assert forall|j: int| acc.len() <= j < r.len() - 1 implies (#[trigger] r[j]).1 <= r[j + 1].0 by {
-                            if j == acc.len() {
-                                assert(r[j + 1].0 >= e);
-                            }
-                        }
-                    },
+                    Some((r, end)) => lemma_ints_ord_step(acc, i, m, e, k, r, end),
                     None => {},
                 }
             },

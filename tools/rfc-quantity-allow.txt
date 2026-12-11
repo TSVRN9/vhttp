@@ -145,12 +145,12 @@ root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e57
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
 root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
 root	tls::allowed_finished_err	61f46bb399ffe07491ca78a7e87f41bdb8c32cab149537bbbba59f5b64968dce
-call	shell::allowed_key_err	shell::allowed_key_err	shell::spec_key	the operator's key file read as RFC 5208 §5's PrivateKeyInfo holding RFC 5915 §3's ECPrivateKey on P-256 (RFC 5480 §2.1.1.1) or RFC 8017 A.1.2's RSAPrivateKey, whose clauses RFC 8017 §3.1-3.2 state, primality certified (load::pratt); the key RFC 8446 §4.4.2.2 requires the end-entity certificate to carry, each refusal the clause it misses
-name	shell::allowed_key_err	shell::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
-call	shell::allowed_chain_err	shell::allowed_chain_err	shell::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
-name	shell::allowed_chain_err	shell::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
-call	shell::allowed_load_err	shell::allowed_load_err	shell::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
-name	shell::allowed_load_err	shell::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+call	loader::load::allowed_key_err	loader::load::allowed_key_err	loader::load::spec_key	the operator's key file read as RFC 5208 §5's PrivateKeyInfo holding RFC 5915 §3's ECPrivateKey on P-256 (RFC 5480 §2.1.1.1) or RFC 8017 A.1.2's RSAPrivateKey, whose clauses RFC 8017 §3.1-3.2 state, primality certified (load::pratt); the key RFC 8446 §4.4.2.2 requires the end-entity certificate to carry, each refusal the clause it misses
+name	loader::load::allowed_key_err	loader::load::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
+call	loader::load::allowed_chain_err	loader::load::allowed_chain_err	loader::load::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
+name	loader::load::allowed_chain_err	loader::load::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
+name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	id	the request stream the body is sent on, send_body's stream_id (RFC 9114 §4.1: DATA on the stream of the response's HEADERS)
 name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a HEAD response carries content (RFC 9110 §9.3.2)
 name	h3::allowed_h3_body_err	h3::h3_body_too_long	d	the body piece, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16); with its frame header it must fit in memory to be sent
@@ -164,9 +164,9 @@ name	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	v.h3s	the h3-over
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame the glue holds
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
-root	shell::allowed_key_err	b7af0d03e2412707e31fdb09e6318c607264a8beb2fae2b9c1b712655632a3db
-root	shell::allowed_chain_err	99f8ec838d327a1597f77afcdface9c1287d6e61530d04cc86e7f6dcace50b4a
-root	shell::allowed_load_err	74450b7c7599eaf9fae0dada57649d7783ba618faf9cc9f175f04804e45aebf4
+root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
+root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
+root	loader::load::allowed_load_err	2b77eba3b6047bddf2c1cb77e3f04f2508cb3c8f9b75092cdcf704d1ad408d9c
 root	h3::allowed_h3_response_err	11af7d82f97d7f9dc57c746ce62310f58d6e476d387ebaaf9a1d887be7c09c60
 root	quic::allowed_h3s_send_err	fe53295f7084a7b0b91dabb653723c81b9a5aae25d9dd14d5a459bc06c0f6499
 root	quictls::allowed_qs_send_err	d1e55c3d98bf7e1241dac8f609b121b47b7c8963d3f07a11edd6ef54a81ca027

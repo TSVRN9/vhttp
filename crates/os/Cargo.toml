@@ -8,4 +8,5 @@ edition = "2021"
 # bin `mir-os-bin`), as crates/server's lib and bin did.
 [dependencies]
 shell = { path = "../shell" }
+loader = { path = "../loader" }
 libc = "=0.2.191"

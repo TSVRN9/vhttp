@@ -224,6 +224,7 @@ ef474e501546d2f468790fd5f14cd3f1116fff9fe965bdb0fef4cd01ad8c990d crypto::siphash
 cf066f6e494901c2a7b9bbcee4003b4e6a763c24933da007bc742e47e01fa372 verus_builtin::is_variant::<&crypto::p256::SpecPoint>
 ab0c2eefc27312bf0ca30e760e3c6c27f21a7602d2ee3bec3a13b52d0de9952a verus_builtin::recommends::<[bool; 1]>
 ffb8bbccb1233005ada76e71b9c97fd34c74cb912a4ebb6d62972b61f6780b1c vstd::slice::slice_subrange::<u8>
+U loader crypto::rsa::rsasp1
 U quic crypto::aes::aes128_encrypt_block_work
 U quic crypto::bytes::copy_at
 U quic crypto::gcm::aes128_gcm_open
@@ -232,7 +233,6 @@ U quic crypto::gcm_sel::aes128_gcm_open_sel
 U quic crypto::gcm_sel::aes128_gcm_seal_sel
 U quic crypto::siphash::token_key
 U quictls crypto::hkdf::hkdf_extract_work
-U shell crypto::rsa::rsasp1
 U tls crypto::bytes::copy_at
 U tls crypto::ecdsa::ecdsa_der_len
 U tls crypto::ecdsa::p256_ecdsa_sign

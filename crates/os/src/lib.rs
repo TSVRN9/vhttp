@@ -128,8 +128,8 @@ pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 /// `os` binary runs before `Server::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
     let (args, files) = inputs();
-    // the verified loader's address (`shell::load::listen`); `boot` refuses the same arguments when this is None
-    let addr = socket_of(&shell::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
+    // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None
+    let addr = socket_of(&loader::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
     let s = Server::<U>::boot(&args, &files, df, &mut io, cfg).ok_or_else(|| "configuration refused".to_string())?;
     Ok((s, io))
