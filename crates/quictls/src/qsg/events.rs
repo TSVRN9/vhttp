@@ -3,6 +3,10 @@
 //! `v_apply_refusal` names on `s`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::keychg::*;
@@ -207,6 +211,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i]),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -246,6 +252,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -282,6 +290,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -340,6 +350,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -392,6 +404,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             apply_inv(s, old(self).view(), dv, i as int),
             old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -432,6 +446,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -492,6 +508,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 i <= ev@.len(),
                 events_ok(s1, dv),
                 apply_inv(s1, self.view(), dv, i as int),
+                conn_cids_by(s0.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 s1 == (SpecQuicServer { log: s1.log, ..s0 }),
                 s0 == old(self).view(),
                 b0 == old(b).n(),
@@ -506,7 +523,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
                     requires i + 1 <= ev@.len();
             }
-            if !self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b)) {
+            let ghost cp = self.view().h3s.conn;
+            let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
+            proof {
+                lemma_cids_by_trans(s0.h3s.conn, cp, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
+            }
+            if !ok1 {
                 proof {
                     reveal(apply_inv);
                     let code = self.view().h3s.conn.v_close_spec().unwrap().1;

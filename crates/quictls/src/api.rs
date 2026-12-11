@@ -18,6 +18,8 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use crate::server::{Rand, TlsCall};
+#[cfg(verus_keep_ghost)]  // N9 (SCT-R10): the shell's `QsNeeds::lemma_issues`, in one call
+pub use crate::cids::lemma_issues;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};

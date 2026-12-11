@@ -16,6 +16,7 @@ impl Connection {
         requires
             old(self).streams matches Some(s) ==> s.wf() && old(self).dead is None,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             *final(self) == (Connection { streams: None, dead: final(self).dead, ..*old(self) }),
             old(self).streams is None ==> final(self).dead == old(self).dead,
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
@@ -251,7 +252,12 @@ impl Connection {
                     work = work + c2;
                 }
                 self.recv_i.restart(k);
+                let ghost l0 = self.cid_updates@;
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                proof {
+                    lemma_adds_push(l0, self.cid_updates@.last());
+                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                }
             },
             PacketKind::Handshake => {
                 if !self.live_h {
@@ -730,7 +736,12 @@ impl Connection {
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
                 self.recv_i.restart(k);
+                let ghost l0 = self.cid_updates@;
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+                proof {
+                    lemma_adds_push(l0, self.cid_updates@.last());
+                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                }
             },
             PacketKind::Handshake => {
                 if !self.live_h {

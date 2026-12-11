@@ -15,7 +15,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{v_rec_backlog, v_rec_measure};
+use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
@@ -47,6 +47,11 @@ pub struct SpecRand {
     pub refeed: Seq<u8>,
     pub complete: Seq<u8>,
     pub tls: Seq<u8>,
+}
+
+/// N9 (SCT-R10): the CIDs a call given `r` may issue: the four ranges of each of the connection's draws.
+pub open spec fn qs_rand_cids(r: SpecRand) -> Seq<Seq<u8>> {
+    rand_cids(r.conn) + rand_cids(r.refeed) + rand_cids(r.complete)
 }
 
 impl SpecQuicServer {

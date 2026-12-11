@@ -71,6 +71,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_ev_bytes();
     lemma_bridge_updates_spec();
     c.lemma_cid_upd_len();
+    c.lemma_cids_inv();
     // QS-G (QSG-G1).
     lemma_bridge_crypto_drained();
     lemma_bridge_crypto_held();

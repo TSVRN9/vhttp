@@ -77,7 +77,8 @@
    ],
    "doc": "`H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`\n(H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `pump_ensures`; `h3s_step_pump` (h3s_compose.rs) composes it.",
    "extra": [
-    "// The recovery's weight does not rise (every connection call `pump` makes keeps it).\nconn_rec_kept(old.v_conn_spec(), new.v_conn_spec())"
+    "// The recovery's weight does not rise (every connection call `pump` makes keeps it).\nconn_rec_kept(old.v_conn_spec(), new.v_conn_spec())",
+    "// N9 (SCT-R10): no connection call it makes touches the CIDs.\nnew.v_conn_spec().cids == old.v_conn_spec().cids"
    ]
   },
   {
@@ -187,7 +188,8 @@
    ],
    "doc": "`H3Server::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`\n(H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `send_response_ensures`; `h3s_step_send_response` (h3s_compose.rs) composes it.",
    "extra": [
-    "// The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.\nr is Ok ==> !h3s_resp_over(resp)"
+    "// The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.\nr is Ok ==> !h3s_resp_over(resp)",
+    "// N9 (SCT-R10): no connection call it makes touches the CIDs.\nnew.v_conn_spec().cids == old.v_conn_spec().cids"
    ]
   },
   {

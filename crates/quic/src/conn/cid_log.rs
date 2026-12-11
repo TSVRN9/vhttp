@@ -1,0 +1,385 @@
+//! N9 (SCT-R10): the CIDs a call issues come from its random draws. `issued_g` mirrors `local_cids.issued()` (a ghost
+//! field only `issue_cids` writes, so every other op's frame keeps it); `add_mark` counts the issued CIDs whose `Add`
+//! a poll has taken and `od_add` holds the client's original DCID until its `Add` is polled. `wf` ties the log to
+//! them (`v_cids_inv`): its `Add`s are `od_add` then the issued CIDs from `add_mark` on. So after a poll the log
+//! holds no `Add`, and a call that grows `issued_g` only by its draws (`issued_from`) leaves `Add`s of those only,
+//! no two alike (quinn's `new_cid`: each CID is a fresh random draw).
+use vstd::prelude::*;
+use super::*;
+use crate::api_spec::conn_view::SpecConn;
+
+verus! {
+
+/// The CIDs of the `Add`s of `l`, in order.
+pub open spec fn adds_of(l: Seq<CidUpdate>) -> Seq<Seq<u8>>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        Seq::empty()
+    } else {
+        match l.last() {
+            CidUpdate::Add(v) => adds_of(l.drop_last()).push(v@),
+            _ => adds_of(l.drop_last()),
+        }
+    }
+}
+
+/// The CIDs `issue_cids` can draw from `rand`: the first 8 bytes of each of its four 24-byte slices.
+pub open spec fn rand_cids(rand: Seq<u8>) -> Seq<Seq<u8>> {
+    Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 8))
+}
+
+/// `i1` extends `i0` by CIDs of `ks` only.
+pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
+    &&& i0.len() <= i1.len()
+    &&& forall|j: int| 0 <= j < i0.len() ==> #[trigger] i1[j] == i0[j]
+    &&& forall|j: int| i0.len() <= j < i1.len() ==> ks.contains(#[trigger] i1[j])
+}
+
+/// N9's step clause over the views: the CIDs issued grow by `ks`'s only.
+/// Both ends keep N9's invariant, and no poll intervenes (the mark and the original DCID's entry are kept).
+pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
+    &&& v_cids_inv(o)
+    &&& v_cids_inv(n)
+    &&& issued_from(o.cids.issued_g, n.cids.issued_g, ks)
+    &&& n.cids.add_mark == o.cids.add_mark
+    &&& n.cids.od_add == o.cids.od_add
+}
+
+/// N9's invariant over the view (`ConnApi::lemma_wf`'s `conn_inv`): the log's `Add`s are the original DCID's while
+/// unpolled, then the issued CIDs a poll has not taken; the issued CIDs are distinct.
+pub open spec fn v_cids_inv(v: SpecConn) -> bool {
+    &&& v.cids.add_mark <= v.cids.issued_g.len()
+    &&& adds_of(v.cids.cid_updates) == v.cids.od_add + v.cids.issued_g.subrange(
+        v.cids.add_mark as int,
+        v.cids.issued_g.len() as int,
+    )
+    &&& v.cids.issued_g.no_duplicates()
+}
+
+/// `issued_from` composes.
+pub proof fn lemma_issued_trans(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, i2: Seq<Seq<u8>>, ks: Seq<Seq<u8>>)
+    requires
+        issued_from(i0, i1, ks),
+        issued_from(i1, i2, ks),
+    ensures
+        issued_from(i0, i2, ks),
+{
+    assert forall|j: int| i0.len() <= j < i2.len() implies ks.contains(#[trigger] i2[j]) by {
+        if j < i1.len() {
+            assert(i2[j] == i1[j]);
+        }
+    }
+    assert forall|j: int| 0 <= j < i0.len() implies #[trigger] i2[j] == i0[j] by {
+        assert(i2[j] == i1[j]);
+    }
+}
+
+pub proof fn lemma_adds_push(l: Seq<CidUpdate>, u: CidUpdate)
+    ensures
+        adds_of(l.push(u)) == match u {
+            CidUpdate::Add(v) => adds_of(l).push(v@),
+            _ => adds_of(l),
+        },
+{
+    assert(l.push(u).drop_last() =~= l);
+}
+
+/// The `Add`s of a prefix are a prefix of the `Add`s.
+pub proof fn lemma_adds_prefix(l: Seq<CidUpdate>, m: int)
+    requires
+        0 <= m <= l.len(),
+    ensures
+        adds_of(l.take(m)).len() <= adds_of(l).len(),
+        forall|a: int| 0 <= a < adds_of(l.take(m)).len() ==> #[trigger] adds_of(l.take(m))[a] == adds_of(l)[a],
+    decreases l.len(),
+{
+    if m < l.len() {
+        let p = l.drop_last();
+        assert(l.take(m) =~= p.take(m));
+        lemma_adds_prefix(p, m);
+        assert(l.take(l.len() - 1) =~= p);
+        lemma_adds_push(p, l.last());
+        assert(p.push(l.last()) =~= l);
+    } else {
+        assert(l.take(m) =~= l);
+    }
+}
+
+/// The `Add` at `i` is `adds_of`'s entry at the count of `Add`s before it.
+pub proof fn lemma_adds_at(l: Seq<CidUpdate>, i: int)
+    requires
+        0 <= i < l.len(),
+        l[i] is Add,
+    ensures
+        adds_of(l.take(i)).len() < adds_of(l.take(i + 1)).len(),
+        adds_of(l.take(i + 1)).len() <= adds_of(l).len(),
+        adds_of(l)[adds_of(l.take(i)).len() as int] == l[i]->Add_0@,
+{
+    let t = l.take(i + 1);
+    assert(t.drop_last() =~= l.take(i));
+    assert(t.last() == l[i]);
+    lemma_adds_push(l.take(i), l[i]);
+    assert(l.take(i).push(l[i]) =~= t);
+    lemma_adds_prefix(l, i + 1);
+    let a = adds_of(l.take(i)).len() as int;
+    assert(adds_of(t)[a] == l[i]->Add_0@);
+    assert(adds_of(l.take(i + 1))[a] == adds_of(l)[a]);
+}
+
+/// What the invariant gives the consumer: a log with no `Add`s has none in `adds_of`, and the `Add`s of a log
+/// whose `adds_of` lies in `ks` without repeats are `ks`'s, no two alike.
+pub proof fn lemma_adds_none(l: Seq<CidUpdate>)
+    requires
+        forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is Add),
+    ensures
+        adds_of(l).len() == 0,
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let p = l.drop_last();
+        assert forall|i: int| 0 <= i < p.len() implies !((#[trigger] p[i]) is Add) by {
+            assert(p[i] == l[i]);
+        }
+        lemma_adds_none(p);
+        assert(!(l[l.len() - 1] is Add));
+    }
+}
+
+pub proof fn lemma_adds_in(l: Seq<CidUpdate>, ks: Seq<Seq<u8>>)
+    requires
+        forall|a: int| 0 <= a < adds_of(l).len() ==> ks.contains(#[trigger] adds_of(l)[a]),
+        adds_of(l).no_duplicates(),
+    ensures
+        forall|i: int| 0 <= i < l.len() && (#[trigger] l[i]) is Add ==> ks.contains(l[i]->Add_0@),
+        forall|i: int, j: int|
+            0 <= i < j < l.len() && (#[trigger] l[i]) is Add && (#[trigger] l[j]) is Add ==> l[i]->Add_0@
+                != l[j]->Add_0@,
+{
+    assert forall|i: int| 0 <= i < l.len() && (#[trigger] l[i]) is Add implies ks.contains(l[i]->Add_0@) by {
+        lemma_adds_at(l, i);
+    }
+    assert forall|i: int, j: int|
+        0 <= i < j < l.len() && (#[trigger] l[i]) is Add && (#[trigger] l[j]) is Add implies l[i]->Add_0@
+        != l[j]->Add_0@ by {
+        lemma_adds_at(l, i);
+        lemma_adds_at(l, j);
+        lemma_adds_prefix(l.take(j), i + 1);
+        assert(l.take(j).take(i + 1) =~= l.take(i + 1));
+        assert(adds_of(l.take(i + 1)).len() <= adds_of(l.take(j)).len());
+    }
+}
+
+/// The `Add` at `a` of `adds_of(l)` is an entry of `l`.
+pub proof fn lemma_adds_exists(l: Seq<CidUpdate>, a: int)
+    requires
+        0 <= a < adds_of(l).len(),
+    ensures
+        exists|i: int| 0 <= i < l.len() && (#[trigger] l[i]) is Add && l[i]->Add_0@ == adds_of(l)[a],
+    decreases l.len(),
+{
+    let p = l.drop_last();
+    lemma_adds_push(p, l.last());
+    assert(p.push(l.last()) =~= l);
+    if a < adds_of(p).len() {
+        lemma_adds_exists(p, a);
+        let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]) is Add && p[i]->Add_0@ == adds_of(p)[a];
+        assert(l[i] == p[i]);
+    } else {
+        assert(l[l.len() - 1] is Add);
+    }
+}
+
+/// N9 at `accept` (ConnApi::accept, apart from `conn_step_accept`, whose witness keeps no log): the one CID issued is
+/// the draw's first; none polled; the client's original DCID's `Add` waits.
+pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) -> bool {
+    &&& c.cids.issued_g == seq![rand.subrange(0, 8)]
+    &&& c.cids.add_mark == 0
+    &&& c.cids.od_add == seq![first.dcid]
+}
+
+/// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
+pub open spec fn n9_empty(v: SpecConn) -> bool {
+    &&& v.cids.issued_g.len() == 0
+    &&& v.cids.add_mark == 0
+    &&& v.cids.od_add.len() == 0
+}
+
+/// N9's invariant on a view holding no update and no N9 state.
+pub proof fn lemma_cids_inv_empty(v: SpecConn)
+    requires
+        v.cids.cid_updates.len() == 0,
+        n9_empty(v),
+    ensures
+        v_cids_inv(v),
+{
+    assert(v.cids.od_add + v.cids.issued_g.subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(adds_of(v.cids.cid_updates) =~= Seq::<Seq<u8>>::empty());
+}
+
+/// N9's fields as an op that issues nothing and polls nothing leaves them.
+pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
+    &&& n.cids.cid_updates == o.cids.cid_updates
+    &&& n.cids.issued_g == o.cids.issued_g
+    &&& n.cids.add_mark == o.cids.add_mark
+    &&& n.cids.od_add == o.cids.od_add
+}
+
+/// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
+/// `ks`'s only (`conn_issued_by`). Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
+pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
+    cids_kept(o, n) || conn_issued_by(o, n, ks)
+}
+
+/// The consumer's form (the shell's `issues_from`): from a log without `Add`s, every `Add` left is one of `ks`, no two
+/// alike when `ks` has no repeats.
+pub open spec fn log_issues(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq<u8>>) -> bool {
+    (forall|i: int| 0 <= i < l0.len() ==> !((#[trigger] l0[i]) is Add)) ==> {
+        &&& forall|i: int| 0 <= i < l1.len() && (#[trigger] l1[i]) is Add ==> ks.contains(l1[i]->Add_0@)
+        &&& ks.no_duplicates() ==> forall|i: int, j: int|
+            0 <= i < j < l1.len() && (#[trigger] l1[i]) is Add && (#[trigger] l1[j]) is Add ==> l1[i]->Add_0@
+                != l1[j]->Add_0@
+    }
+}
+
+pub proof fn lemma_cids_by_refl(c: SpecConn, ks: Seq<Seq<u8>>)
+    ensures
+        conn_cids_by(c, c, ks),
+{
+}
+
+/// `conn_cids_by` composes.
+pub proof fn lemma_cids_by_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_by(a, b, ks),
+        conn_cids_by(b, c, ks),
+    ensures
+        conn_cids_by(a, c, ks),
+{
+    if conn_issued_by(a, b, ks) && conn_issued_by(b, c, ks) {
+        lemma_issued_trans(a.cids.issued_g, b.cids.issued_g, c.cids.issued_g, ks);
+    }
+}
+
+/// `conn_cids_by` for `ks` holds for any `ks2` holding `ks`'s CIDs.
+pub proof fn lemma_cids_by_mono(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>, ks2: Seq<Seq<u8>>)
+    requires
+        conn_cids_by(a, b, ks),
+        forall|x: Seq<u8>| ks.contains(x) ==> ks2.contains(x),
+    ensures
+        conn_cids_by(a, b, ks2),
+{
+}
+
+/// What `conn_cids_by` gives the consumer, over the logs.
+pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_by(a, b, ks),
+    ensures
+        log_issues(a.cids.cid_updates, b.cids.cid_updates, ks),
+{
+    let l0 = a.cids.cid_updates;
+    let l1 = b.cids.cid_updates;
+    if forall|i: int| 0 <= i < l0.len() ==> !((#[trigger] l0[i]) is Add) {
+        if conn_issued_by(a, b, ks) {
+            lemma_adds_none(l0);
+            let g0 = a.cids.issued_g;
+            let g1 = b.cids.issued_g;
+            let m = a.cids.add_mark as int;
+            assert(a.cids.od_add.len() == 0 && g0.subrange(m, g0.len() as int).len() == 0);
+            assert(a.cids.od_add + g1.subrange(m, g1.len() as int) =~= g1.subrange(m, g1.len() as int));
+            let t = adds_of(l1);
+            assert(t =~= g1.subrange(m, g1.len() as int));
+            assert forall|x: int| 0 <= x < t.len() implies ks.contains(#[trigger] t[x]) by {
+                assert(t[x] == g1[m + x]);
+            }
+            assert forall|x: int, y: int| 0 <= x < t.len() && 0 <= y < t.len() && x != y implies t[x] != t[y] by {
+                assert(t[x] == g1[m + x] && t[y] == g1[m + y]);
+            }
+            lemma_adds_in(l1, ks);
+        }
+    }
+}
+
+impl Connection {
+    /// N9: the CIDs issued, in order.
+    pub open(super) spec fn issued_g_spec(&self) -> Seq<Seq<u8>> {
+        self.issued_g@
+    }
+
+    /// N9: how many issued CIDs a poll has taken.
+    pub open(super) spec fn add_mark_spec(&self) -> nat {
+        self.add_mark@
+    }
+
+    /// N9: the original DCID while its `Add` is unpolled.
+    pub open(super) spec fn od_add_spec(&self) -> Seq<Seq<u8>> {
+        self.od_add@
+    }
+
+    /// N9's ghost fields kept: no CID issued, none polled.
+    pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
+        &&& c.issued_g == o.issued_g
+        &&& c.add_mark == o.add_mark
+        &&& c.od_add == o.od_add
+    }
+
+    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>) -> bool {
+        &&& issued_from(o.issued_g@, c.issued_g@, ks)
+        &&& c.add_mark == o.add_mark
+        &&& c.od_add == o.od_add
+    }
+
+    /// `n9_from` composes (either step may be `n9_kept`).
+    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>)
+        requires
+            Connection::n9_from(a, b, ks) || Connection::n9_kept(a, b),
+            Connection::n9_from(b, c, ks) || Connection::n9_kept(b, c),
+        ensures
+            Connection::n9_from(a, c, ks),
+    {
+        if Connection::n9_kept(a, b) {
+            assert(issued_from(a.issued_g@, b.issued_g@, ks));
+        }
+        if Connection::n9_kept(b, c) {
+            assert(issued_from(b.issued_g@, c.issued_g@, ks));
+        }
+        lemma_issued_trans(a.issued_g@, b.issued_g@, c.issued_g@, ks);
+    }
+
+    /// `conn_issued_by` from the fields, for an op that keeps `wf` and the poll marks.
+    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>)
+        requires
+            c0.wf(),
+            c1.wf(),
+            Connection::n9_from(c0, c1, ks),
+        ensures
+            conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
+    {
+        c0.lemma_cids_inv();
+        c1.lemma_cids_inv();
+    }
+
+    /// `wf` gives N9's view invariant.
+    pub proof fn lemma_cids_inv(&self)
+        requires
+            self.wf(),
+        ensures
+            v_cids_inv(self.view_spec()),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        self.local_cids.lemma_wf();
+        let g = self.issued_g@;
+        assert forall|i: int, j: int| 0 <= i < g.len() && 0 <= j < g.len() && i != j implies g[i] != g[j] by {
+            if i < j {
+                assert(self.local_cids.issued()[i] != self.local_cids.issued()[j]);
+            } else {
+                assert(self.local_cids.issued()[j] != self.local_cids.issued()[i]);
+            }
+        }
+    }
+}
+
+} // verus!

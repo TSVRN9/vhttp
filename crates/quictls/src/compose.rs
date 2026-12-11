@@ -243,10 +243,14 @@ pub proof fn lemma_pump_composes(
         qs_ensures_settle(m, new, Seq::empty(), ev),
         pump_progress(old, new, prog),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        // N9 (SCT-R10): the backlog step issued from the draws only.
+        quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {
     reveal(pump_step);
+    crate::cids::lemma_settle_cids(m, new, Seq::empty(), ev);
+    quic::conn::lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, crate::api_spec::qs_view::qs_rand_cids(r));
 }
 
 } // verus!

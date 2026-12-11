@@ -134,6 +134,8 @@ pub open spec fn accept_mid(
     &&& rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && p.dcid == dcid
     &&& rx.packets.len() > 0 || rx.error is Some
     &&& conn_step_accept(p, d.len() as usize, path, now, rand, local_tp, Some(c0))
+    // N9 (SCT-R10): the accepted connection's CID state (`ConnApi::accept`).
+    &&& crate::conn::conn_accept_cids(p, rand, c0)
     &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
 }
 

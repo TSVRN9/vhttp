@@ -74,6 +74,8 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.v_out_log() == c0.v_out_log()
     &&& (c1.rs is Some) == (c0.rs is Some)
     &&& conn_rec_kept(c0, c1)
+    // N9 (SCT-R10): no call the pump makes touches the CIDs.
+    &&& c1.cids == c0.cids
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -108,6 +110,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.v_out_log() == c0.v_out_log(),
         (c1.rs is Some) == (c0.rs is Some),
         conn_rec_kept(c0, c1),
+        c1.cids == c0.cids,
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);

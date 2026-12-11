@@ -90,8 +90,12 @@ impl Connection {
             *final(self) == (Connection {
                 cid_updates: final(self).cid_updates,
                 tokens_registered: final(self).tokens_registered,
+                add_mark: final(self).add_mark,
+                od_add: final(self).od_add,
                 ..*old(self)
             }),
+            // N9: every issued CID's `Add` taken.
+            final(self).add_mark@ == final(self).issued_g@.len() && final(self).od_add@ == Seq::<Seq<u8>>::empty(),
             final(out)@.len() <= old(out)@.len() + old(self).updates_spec().len() + 2 * PEER_CID_CAP,
             final(self).wf(),
             final(self).settled(),
@@ -122,6 +126,8 @@ impl Connection {
         let ghost updates = self.cid_updates@;
         // Moved out in place, so the reservation stays (`accept`).
         out.append(&mut self.cid_updates);
+        self.add_mark = Ghost(self.issued_g@.len());
+        self.od_add = Ghost(Seq::empty());
         let ghost s0 = out@;
         let used = self.sync_tokens();
         push_removes(&self.tokens_registered, &used, out);

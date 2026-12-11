@@ -148,6 +148,8 @@ pub open spec fn h3s_step_send_body(
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
+    // N9 (SCT-R10): no connection call it makes touches the CIDs.
+    &&& new.v_conn_spec().cids == old.v_conn_spec().cids
     &&& new.reset_ids == old.reset_ids
 }
 

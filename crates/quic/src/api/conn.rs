@@ -103,6 +103,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
     // UNITS-C N5: the CID updates held between polls are within their reservation.
     &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
+    // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
+    &&& crate::conn::v_cids_inv(v)
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
@@ -289,6 +291,8 @@ pub trait ConnApi: Sized {
                 ),
                 None => conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, None),
             },
+            // N9 (SCT-R10, conn/cid_log.rs).
+            r matches Some(c) ==> crate::conn::conn_accept_cids(first@, rand@, c.view()),
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
@@ -903,6 +907,9 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
+            issued_g: Seq::empty(),
+            add_mark: 0,
+            od_add: Seq::empty(),
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
@@ -1253,6 +1260,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
+            issued_g: Seq::empty(),
+            add_mark: 0,
+            od_add: Seq::empty(),
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),

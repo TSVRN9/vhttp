@@ -66,6 +66,9 @@ use wire::varint::*;
 
 mod parts;
 mod log;
+mod cid_log;
+#[allow(unused_imports)]
+pub use cid_log::*;
 mod pieces;
 #[allow(unused_imports)]
 pub use log::*;
@@ -406,6 +409,11 @@ pub struct Connection {
     peer_cids: PeerCids,
     cid_updates: Vec<CidUpdate>,
     tokens_registered: Vec<[u8; 16]>,
+    /// N9 (cid_log.rs): the CIDs issued (`local_cids.issued()`), written by `issue_cids` only; how many of them a
+    /// poll has taken; the original DCID while its `Add` is unpolled.
+    issued_g: Ghost<Seq<Seq<u8>>>,
+    add_mark: Ghost<nat>,
+    od_add: Ghost<Seq<Seq<u8>>>,
     hs_done: HsDone,
     probe_i: bool,
     probe_h: bool,
@@ -1299,6 +1307,7 @@ impl Connection {
             self.chal_used,
             self.hs_path,
             self.cid_updates@,
+            self.issued_g@,
         )
     }
 
@@ -1311,7 +1320,7 @@ impl Connection {
     }
 
     closed spec fn wf_cidq(&self) -> bool {
-        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.
         &&& self.tokens_registered@.len() <= PEER_CID_CAP

@@ -79,6 +79,10 @@ use tls::flight::Level;
 #[allow(unused_imports)]
 use tls::server::SpecPhase;
 
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::conn_cids_by;
+
 verus! {
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-16
@@ -278,6 +282,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
         old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s
         && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
         Level::Initial, now, r, false, max, true, wi, bi))
+    // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
+    &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
 }
 
 /// `QuicServer::refeed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -334,6 +340,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& w.v_fed_spec(l) == old.v_fed_spec(l) + (if l is OneRtt { 0 } else { wb.len() })
     // QSG-G2: the bytes read are the level's received stream from its read offset on (`conn_step_crypto_read`).
     &&& wb == v_crypto_read_bytes(old.v_conn_spec(), level_kind(l), wb.len())
+    // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
+    &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -368,6 +376,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
             })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
+    // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
+    &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
 }
 
 /// `QuicServer::transmit`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -399,6 +409,8 @@ pub open spec fn qs_ensures_retire_closed(old: SpecQuicServer, new: SpecQuicServ
     &&& new.v_backlog_measure() <= old.v_backlog_measure()
     &&& new.v_conn_spec().v_phase_spec() == old.v_conn_spec().v_phase_spec()
     &&& new.v_conn_spec().v_phase_spec() is Closed ==> new.v_conn_spec().v_closed_retired()
+    // N9 (SCT-R10): no CID issued, none polled.
+    &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
 }
 
 /// `QuicServer::on_timeout`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

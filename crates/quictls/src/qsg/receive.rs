@@ -2,6 +2,10 @@
 //! step on the CRYPTO bytes it added, the refeed once TLS completed on this datagram, the stash (D13), then `settle`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::cost::*;
@@ -78,6 +82,22 @@ pub open spec fn refeed_post(
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb)
     &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
+}
+
+/// N9 (SCT-R10): the refeed issues from its draws only: the pipeline's (`r.refeed`), then the feed's.
+pub proof fn lemma_refeed_post_cids(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
+    r: SpecRand, max: nat, s2b: SpecQuicServer)
+    requires
+        refeed_post(v0, v, d, path, now, r, max, s2b),
+    ensures
+        conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+{
+    reveal(refeed_post);
+    crate::cids::lemma_refeed_cids(v0.h3s, v0.keys, d, path, now, r.refeed, s2b.h3s);
+    crate::cids::lemma_cids_by_rand(v0.h3s.conn, s2b.h3s.conn, r.refeed, r);
+    let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb);
+    lemma_cids_by_trans(v0.h3s.conn, s2b.h3s.conn, v.h3s.conn, qs_rand_cids(r));
 }
 
 /// `receive`'s steps before the stash (`receive_mid` up to `s3 = v`), and what `settle` needs of `v`.

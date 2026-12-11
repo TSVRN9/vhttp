@@ -2,6 +2,10 @@
 //! (`superseded`), then the CRYPTO bytes of each level TLS still reads, to TLS (`feed`), then the key sync.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::cost::*;
@@ -172,6 +176,8 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> va.h3s.conn.v_phase_spec() is Closing
             && va.h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
         feed_stop_ok(va, vb, now, r, max, was),
+        cids_kept(v0.h3s.conn, va.h3s.conn),
+        conn_cids_by(va.h3s.conn, vb.h3s.conn, qs_rand_cids(r)),
         conn_inv(vb.h3s.conn),
         v.h3s == vb.h3s,
         v == (SpecQuicServer { keys: v.keys, ..vb }),
@@ -198,6 +204,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     reveal(feed_stop_ok);
     let c = v.h3s.conn;
     lemma_fed_kept_trans(c, va.h3s.conn, v0.h3s.conn);
+    lemma_cids_by_trans(v0.h3s.conn, va.h3s.conn, vb.h3s.conn, qs_rand_cids(r));
     assert(v_loads_ok(c)) by {
         assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
             assert(v0.h3s.conn.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
@@ -224,6 +231,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_core_ok(old(self).view()),
             old(b).n() >= k_h3s() + k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -287,6 +296,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             held_ok_plus(old(self).view().h3s.conn, max as nat),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -327,6 +338,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !(old(self).view().level is Initial) ==> v_crypto_drained(old(self).view().h3s.conn, PacketKind::Initial),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -365,12 +378,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.s.lemma_wf();
             reveal(qsg_init_ok);
             lemma_kept_refl(c0);
+            assert(conn_cids_by(c0, c1, qs_rand_cids(qs_rand(*r))));
         }
         if ok && !matches!(self.level, Level::OneRtt) {
             let (o, Ghost(wx2)) = self.feed(Level::Handshake, now, r, false, max, Tracked(b));
             proof {
                 reveal(qs_ensures_feed);
                 lemma_fed_kept_trans(self.view().h3s.conn, c1, c0);
+                lemma_cids_by_trans(c0, c1, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
                 o2 = o;
                 w2 = wx2;
                 fed_h = true;
@@ -409,6 +424,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !cont ==> !(old(self).view().h3s.conn.v_phase_spec() is Open),
             old(b).n() >= x_feeds(max as nat),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,

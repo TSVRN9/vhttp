@@ -591,6 +591,7 @@ impl<'a> QuicServer<'a> {
         self.stash = st;
     }
 
+    #[verifier::spinoff_prover]
     pub fn pump_backlog_b(&mut self, now: u64, r: &Rand, app: &mut Vec<AppEvent>, Tracked(bud): Tracked<&mut Budget>) -> (res: Ghost<(nat, nat, nat)>)
         requires
             old(self).conn_spec().budgeted(),
@@ -629,25 +630,8 @@ impl<'a> QuicServer<'a> {
         self.h3.conn_mut().backlog_step_b(Tracked(bud));
         let ghost c1 = self.h3.conn_spec();
         proof {
-            // The step's relation opened here once, as the facts used below (split for the rlimit).
-            assert({
-                &&& c1.wf()
-                &&& c1.settled()
-                &&& c0.crypto_td_total() > 0 ==> c1.crypto_backlog() < c0.crypto_backlog()
-                &&& c0.crypto_td_total() > 0 ==> c1.crypto_td_total() < c0.crypto_td_total()
-                &&& c1.crypto_td_total() <= c0.crypto_td_total()
-                &&& c1.crypto_kept(c0)
-                &&& c1.phase_spec() == c0.phase_spec()
-                &&& forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k)
-                &&& forall|k: PacketKind| #[trigger] c1.crypto_base_spec(k) == c0.crypto_base_spec(k)
-                &&& forall|k: PacketKind| #[trigger] c1.live(k) == c0.live(k)
-                &&& c1.peer_tp_known_spec() == c0.peer_tp_known_spec()
-                &&& c1.rx_measure() <= c0.rx_measure()
-                &&& c0.stream_backlog() ==> c1.rx_measure() < c0.rx_measure()
-                &&& c0.crypto_td_total() == 0 && c0.td_pending() ==> c1.rx_measure() < c0.rx_measure()
-            }) by {
-                reveal(Connection::backlog_step_ensures_b);
-            }
+            // The step's relation opened once, as the facts used below (a lemma for the rlimit).
+            lemma_bstep_facts(c0, c1);
         }
         let ghost freed: nat = (c0.crypto_td_total() - c1.crypto_td_total()) as nat;
         let ghost popped: nat = ((c0.rx_measure() - c1.rx_measure()) + (c0.rec_measure_spec() - c1.rec_measure_spec())) as nat;
@@ -713,6 +697,30 @@ impl<'a> QuicServer<'a> {
         }
         Ghost((delivered, freed, popped))
     }
+}
+
+/// `backlog_step_b`'s relation, as the facts `pump_backlog_b` uses (out of its query for the rlimit).
+proof fn lemma_bstep_facts(c0: Connection, c1: Connection)
+    requires
+        Connection::backlog_step_ensures_b(c0, c1),
+    ensures
+        ({
+            &&& c1.wf()
+            &&& c1.settled()
+            &&& c0.crypto_td_total() > 0 ==> c1.crypto_backlog() < c0.crypto_backlog()
+            &&& c0.crypto_td_total() > 0 ==> c1.crypto_td_total() < c0.crypto_td_total()
+            &&& c1.crypto_td_total() <= c0.crypto_td_total()
+            &&& c1.crypto_kept(c0)
+            &&& c1.phase_spec() == c0.phase_spec()
+            &&& forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k)
+            &&& forall|k: PacketKind| #[trigger] c1.crypto_base_spec(k) == c0.crypto_base_spec(k)
+            &&& forall|k: PacketKind| #[trigger] c1.live(k) == c0.live(k)
+            &&& c1.peer_tp_known_spec() == c0.peer_tp_known_spec()
+            &&& c1.rx_measure() <= c0.rx_measure()
+            &&& c0.stream_backlog() ==> c1.rx_measure() < c0.rx_measure()
+            &&& c0.crypto_td_total() == 0 && c0.td_pending() ==> c1.rx_measure() < c0.rx_measure()
+        }),
+{
 }
 
 /// `pump_crypto_b`'s fed test: unread bytes at a level TLS reads (`crypto_pending_spec`) mean one of the three

@@ -70,6 +70,9 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        // N9: an rx op polls nothing.
+        &&& c.add_mark == o.add_mark
+        &&& c.od_add == o.od_add
     }
 
     /// `rx_fixed` gives the datagram's frame.
@@ -624,6 +627,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the path's slot on `rs`.
             ok && old(self).budgeted() ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         let ghost b0 = *self;
         let ok = self.ensure_path(path);
@@ -677,6 +682,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): at most the path's admission.
             old(self).budgeted() ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof {
             reveal(Connection::dgram_frame);
@@ -735,6 +742,8 @@ impl Connection {
             old(self).rs is None ==> final(self).rs is None,
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.index(path).is_some() {
@@ -951,6 +960,8 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             forall|q: PathId| #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
             Connection::dgram_frame(*old(self), *final(self)),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         let ghost s0 = *self;
@@ -1215,6 +1226,8 @@ impl Connection {
                 old(self).recv(j).received_pns()
             },
             Connection::dgram_frame(*old(self), *final(self)),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         match k {
@@ -1590,6 +1603,8 @@ impl Connection {
                 <= plains_load(crate::protect::plains_view(packets@)),
             // The frame (G2).
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
+            // N9: the CIDs issued are `rand`'s.
+            conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -1599,6 +1614,7 @@ impl Connection {
         proof {
             lemma_rs_kept_view(o_rk, *self);
             reveal(Connection::dgram_frame);
+            Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
         }
         r_rk
     }
@@ -1665,6 +1681,8 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1739,6 +1757,8 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
             rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_mad_spec(), final(self).rx_rec_req(*old(self), path)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         let known = match self.arrive(path, datagram_len, now) {
@@ -1827,6 +1847,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the datagram's recovery events.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof {
             reveal(parts::wf_streams);
@@ -1924,6 +1946,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the datagram's recovery events.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(*old(self), *final(self), e, cx),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         let mut known = known;
@@ -2037,6 +2061,8 @@ impl Connection {
             r matches Some(kn) ==> kn == final(self).paths.has(path) && final(self).phase_spec() is Open,
             r is Some ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_dgram_upto(*old(self), *final(self), e, cx,
                 packets@.len() as int),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost s1 = *self;
         let ghost b0 = bud.n();
@@ -2086,6 +2112,7 @@ impl Connection {
                 s1 == *old(self),
                 forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
                 s1.crypto_room(g),
+                Connection::n9_from(s1, *self, rand_cids(rand@)),
         {
             let ghost i = it.index() as int;
             let ghost b = *self;
@@ -2106,6 +2133,7 @@ impl Connection {
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
+                Connection::lemma_n9_trans(s1, b, *self, rand_cids(rand@));
                 Connection::lemma_dgram_frame_trans(s1, b, *self);
                 Connection::lemma_dgram_frame_keys(b, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
@@ -2180,6 +2208,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the packet's recovery events, after its path's admission.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
@@ -2285,6 +2315,8 @@ impl Connection {
             old(self).live(PacketKind::Initial) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs->0.store(PacketKind::Initial).ents().len()),
             !old(self).live(PacketKind::Initial) ==> final(self).rs == old(self).rs,
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -2352,6 +2384,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the packet's recovery events.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(*old(self), *final(self), e, cx, i),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
@@ -2434,6 +2468,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the record's events (the Initial discard).
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         self.record_packet(k, pn, eliciting, now);
@@ -2529,6 +2565,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the frames' recovery events; all of them when every frame ran.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), *final(self), e, cx, i, r is Ok),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -2573,6 +2611,7 @@ impl Connection {
                 dcid@.len() <= MAX_CID_LEN,
                 k is OneRtt ==> self.complete,
                 self.live(k),
+                Connection::n9_from(*old(self), *self, rand_cids(rand@)),
         {
             let ghost x = it.index() as int;
             let ghost s0 = *self;
@@ -2591,6 +2630,7 @@ impl Connection {
             }
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
+                Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
                 Connection::lemma_dgram_frame_trans(*old(self), s0, *self);
                 Connection::lemma_dgram_frame_keys(s0, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(s0, *self, e, cx, i, x, r is Ok);
@@ -2674,6 +2714,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the frame's recovery event.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *final(self), e, cx, i, j, r is Ok),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
@@ -2818,6 +2860,8 @@ impl Connection {
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the frame's recovery event.
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *final(self), e, cx, i, j, r is Ok),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {

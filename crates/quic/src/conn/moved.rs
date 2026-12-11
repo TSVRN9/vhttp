@@ -30,7 +30,7 @@ impl Connection {
     /// `issue_cids`: the local CID table and its update queue.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_cids(o: Connection, c: Connection) -> bool {
-        c == (Connection { local_cids: c.local_cids, cid_updates: c.cid_updates, ..o })
+        c == (Connection { local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, ..o })
     }
 
     /// `hold_dcid`, `fresh_dcid`: the paths and the peer's CIDs.
@@ -60,7 +60,7 @@ impl Connection {
     /// `timeout_open_b`: the timers on `rs` and `issue_cids`.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_open(o: Connection, c: Connection) -> bool {
-        c == (Connection { rs: c.rs, local_cids: c.local_cids, cid_updates: c.cid_updates, ..o })
+        c == (Connection { rs: c.rs, local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, ..o })
     }
 
     /// `on_timeout_body_b`: every step's fields, and the stamp.
@@ -76,6 +76,7 @@ impl Connection {
             rs: c.rs,
             local_cids: c.local_cids,
             cid_updates: c.cid_updates,
+            issued_g: c.issued_g,
             ..o
         })
     }
@@ -100,6 +101,7 @@ impl Connection {
         &&& c.events == o.events
         &&& c.cid_updates == o.cid_updates
         &&& c.tokens_registered == o.tokens_registered
+        &&& Connection::n9_kept(o, c)
     }
 
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
@@ -134,6 +136,9 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        // N9: a datagram polls nothing.
+        &&& c.add_mark == o.add_mark
+        &&& c.od_add == o.od_add
     }
 
     pub(super) proof fn lemma_dgram_frame_refl(a: Connection)

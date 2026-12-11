@@ -144,6 +144,7 @@ impl Connection {
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -194,6 +195,7 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -305,6 +307,7 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -365,6 +368,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -413,6 +417,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -428,6 +433,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
@@ -502,6 +508,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -527,6 +534,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
@@ -590,6 +598,7 @@ impl Connection {
             old(self).paths.ids()[i] == q,
             0 <= i < old(self).paths.ids().len(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).frames_kept(*old(self)),
@@ -688,6 +697,7 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -795,6 +805,7 @@ impl Connection {
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -880,6 +891,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -925,6 +937,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -948,6 +961,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
@@ -1012,6 +1026,7 @@ impl Connection {
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
             f@ is PathResponse ==> !old(self).budgeted(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1062,6 +1077,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
             final(self).rs == old(self).rs,
@@ -1112,6 +1128,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
             r.1 is Some ==> r.0 == r.1,
             r.0 is None ==> *final(self) == *old(self),
@@ -1198,6 +1215,7 @@ impl Connection {
             old(self).budgeted(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1308,6 +1326,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1349,6 +1368,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1398,6 +1418,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1434,6 +1455,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1533,6 +1555,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1585,6 +1608,7 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
             !old(self).paths.path(path).mtu_failed,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2264,6 +2288,7 @@ impl Connection {
             c.cid_updates == o.cid_updates,
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
+            Connection::n9_kept(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
         ensures
