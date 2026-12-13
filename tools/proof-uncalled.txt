@@ -304,3 +304,4 @@ ctasm::lemma_base_align16	entry fact (CT-ASM B1b, seed.rs): derived from entry_o
 ctasm::lemma_image_low	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
 ctasm::lemma_cert_ct_steps	ct_asm from a certificate given opnd_ok ==> steps_all (CT-ASM B3a, sound_opnd.rs); theorem_cert_ct calls it once B3b-e prove the four group lemmas; no caller until then
 ctasm::lemma_step_alu_mov	CT-ASM B3b group step lemma; its caller is the steps_all assembly that lands with the last of B3c-e (coordinator, 2026-12-13); delete this line then
+ctasm::lemma_step_ctl	frozen B3c group obligation (sound::steps_all): its caller is theorem_cert_ct (via sound_opnd::lemma_cert_ct_steps), written once B3b, B3d and B3e land

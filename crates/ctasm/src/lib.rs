@@ -62,5 +62,7 @@ pub mod sound_opnd;
 pub mod sound_alu_mov_dec;
 pub mod sound_alu_mov_val;
 pub mod sound_alu_mov;
+pub mod sound_ctl;
+pub mod sound_ctl_ref;
 pub mod infer;
 pub mod pipeline;
