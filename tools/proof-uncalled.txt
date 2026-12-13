@@ -271,3 +271,4 @@ ctasm::witness_cond	spec sanity witness (sem_core, no requires): checks what a s
 ctasm::witness_flags	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_operands	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_doit	spec sanity witness (CT-ASM A6): pins the DOIT table rows (DIV, IDIV, RCL, rep movsq off; MUL, ADD on), no caller by design
