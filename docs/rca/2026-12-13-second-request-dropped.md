@@ -15,6 +15,15 @@
 - **Fix** (open, row units-live, which now names it): the tail answers every `Request` in `ev` or queues it in a per-connection
   owed-request queue with a proved capacity (h3's request-stream limit bounds it) that later units drain within
   their cost bound (rule 7: one response per unit stays the per-call cost; the queue keeps the rest).
+- **REQ2 finding (2026-12-13)**: a shell-side FIFO of owed requests cannot be given a proved capacity under the frozen
+  interfaces. (1) `QuicServerApi` exports no bound on h3's tracked request streams (`v_req_count <= H3_MAX_PEER_STREAMS`
+  holds inside quic, `h3s_in_room` with `lemma_g1_pigeonhole`, but `h3s_inv` does not carry it). (2) An owed request
+  goes stale without the shell seeing it: a peer STOP_SENDING makes it unanswerable, its FIN then makes h3 forget it, and
+  no `AppEvent` says so (`Aborted(id)` is emitted only on RESET_STREAM). The forgotten stream's credit is re-issued, so a
+  peer that opens, stops and finishes requests in each round grows the FIFO by up to `H3_MAX_PEER_STREAMS - 1` per
+  round while units pop one: no capacity holds. quiche (`h3::Connection::poll`), hyper's h3 (`accept`) and nghttp3 keep
+  the not-yet-handled requests in the stack's per-stream state, bounded by the concurrent-stream limit, and the
+  application pulls them; the proposals (interface change) are in the REQ2 report.
 - **Catch**: a `server_ok` clause over the history: every `Request` a connection call returns is answered in that
   turn or held in the owed queue, and a held request is answered before its connection is dropped (or its stream is
   reset/stopped by the peer). Verus checks it at every unit body, so a dropped event fails the proof.
