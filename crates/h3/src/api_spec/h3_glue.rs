@@ -766,18 +766,6 @@ pub proof fn lemma_an_stop(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq
     }
 }
 
-/// `start` and `shutdown` (the frame of every stream) make no request answerable.
-pub proof fn lemma_an_frame(old: SpecH3, new: SpecH3)
-    requires
-        v_frame(old, new, None::<u64>),
-    ensures
-        h3_ans_none(old, new),
-{
-    assert forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() implies old.v_req_answerable(y) by {
-        assert(new.v_req_state(y) == old.v_req_state(y));
-    }
-}
-
 /// `send_response` and `send_body` make no request answerable.
 pub proof fn lemma_an_send(old: SpecH3, new: SpecH3, id: u64)
     requires
