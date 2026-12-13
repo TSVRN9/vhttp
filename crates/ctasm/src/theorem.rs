@@ -3,7 +3,7 @@
 //! trace in lockstep, ending the same way, unless their traces first differ at two different declassified values
 //! (ctmir's `diverge`). `cert_ok ==> ct_asm` is `judge`'s soundness obligation (the judgement task).
 #[cfg(verus_keep_ghost)]
-use crate::elf::Image;
+use crate::elf::{v0_path, Image, Rel, Sym};
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
@@ -33,8 +33,15 @@ pub open spec fn terminal_paths() -> Set<Seq<Seq<u8>>> {
 pub open spec fn is_declassify(p: Seq<Seq<u8>>) -> bool { p.len() == 3 && p[1] == b"ct"@ && p[2] == b"declassify"@ }
 
 /// The run context at base `b`: the addresses of terminal and declassify symbols, and the import slots.
-// SC-STUB: sc-ct-asm
-pub open spec fn ctx_of(img: Image, b: u64) -> Ctx { Ctx { term: Set::empty(), declass: Set::empty(), import_slots: Set::empty() } }
+pub open spec fn ctx_of(img: Image, b: u64) -> Ctx {
+    let at = |s: Sym| wrap(b as int + s.value as int);
+    Ctx {
+        term: img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p)).map_values(at).to_set(),
+        declass: img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && is_declassify(p)).map_values(at).to_set(),
+        import_slots: img.rels@.filter(|r: Rel| r.kind is GlobDat || r.kind is JumpSlot)
+            .map_values(|r: Rel| wrap(b as int + r.off as int)).to_set(),
+    }
+}
 
 /// The traces first differ at two different declassified values.
 pub open spec fn parts_at_declass(t1: Seq<Leak>, t2: Seq<Leak>) -> bool {

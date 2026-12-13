@@ -3,7 +3,7 @@
 //! entry hypotheses H1-H6 (`entry_ok`) and public agreement (`pub_eq`) the theorem quantifies over. Only the public
 //! parts of a seed carry soundness; everything a seed does not name is secret.
 #[cfg(verus_keep_ghost)]
-use crate::elf::loaded;
+use crate::elf::{covers, loaded};
 #[cfg(verus_keep_ghost)]
 use crate::elf::Image;
 use crate::isa::*;
@@ -94,8 +94,7 @@ pub open spec fn in_stack(s: MState, seed: Seed, d: nat, a: u64) -> bool {
 }
 
 /// `a` is one of the image's addresses at base `b`, the ones `loaded` fixes.
-// SC-STUB: sc-ct-asm
-pub open spec fn in_image(img: Image, b: u64, a: u64) -> bool { false }
+pub open spec fn in_image(img: Image, b: u64, a: u64) -> bool { covers(img, b, a as int) }
 
 /// H1-H6 (§10) for an entry state `s` of the root at symbol value `sym`, load base `b`, return address `ret`,
 /// stack depth `d`.
