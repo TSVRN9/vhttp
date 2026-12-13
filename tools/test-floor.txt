@@ -3,11 +3,11 @@ byteq 9
 crypto 85
 ctcore 73
 ctmir 51
-h3 111
-quic 504
-quictls 35
+h3 122
+quic 501
+quictls 42
 loader 6
 os 1
-server 36
+shell 15
 tls 129
 wire 5

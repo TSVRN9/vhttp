@@ -674,6 +674,8 @@ dependencies = [
  "loader",
  "quic",
  "quictls",
+ "ring",
+ "rustls",
  "tls",
  "vstd",
 ]
