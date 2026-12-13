@@ -7,24 +7,6 @@ verus! {
 broadcast use crate::crx::lemma_crx_ok_closed;
 
 impl Connection {
-    /// A connection for this client's first Initial. Nothing is processed or counted: the
-    /// shell next calls `on_datagram` with the whole datagram.
-    pub fn accept(
-        first: &PlainPacket,
-        datagram_len: usize,
-        path: PathId,
-        now: u64,
-        rand: &[u8; RAND_LEN],
-        local_tp: &TransportParams,
-    ) -> (r: Option<Connection>)
-        requires
-            plain_wf(first@),
-        ensures
-            Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
-            r matches Some(c) ==> !c.budgeted(),
-    {
-        Self::accept_body(first, datagram_len, path, now, rand, local_tp)
-    }
 
     #[verifier::spinoff_prover]
     pub(super) fn accept_body(

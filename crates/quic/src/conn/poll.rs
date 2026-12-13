@@ -7,30 +7,6 @@ verus! {
 broadcast use crate::crx::lemma_crx_ok_closed;
 
 impl Connection {
-    /// Moves the stream events into `out`, in order, with no data copies.
-    pub fn poll_stream_events(&mut self, out: &mut Vec<StreamEvent>)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            Self::poll_stream_events_ensures(*old(self), *final(self), *old(out), *final(out)),
-            // H34F-R15: the streams take a `poll_steps` over the events handed over.
-            conn_poll_step(old(self).view_spec(), final(self).view_spec()),
-    {
-        let ghost o_rk = *self;
-        let r_rk = {
-            let ghost o = *self;
-            self.poll_stream_events_body(out);
-            proof {
-                Connection::lemma_conn_polled(o, *self);
-            }
-        };
-        proof { lemma_rs_kept_view(o_rk, *self); }
-        r_rk
-    }
 
     pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
         requires
@@ -66,30 +42,6 @@ impl Connection {
         };
         proof { lemma_rs_kept_view(o_rk, *self); }
         r_rk
-    }
-
-    /// Moves `cid_updates` into `out`, then brings the registered reset tokens in line with
-    /// `peer_cids.used_tokens()`, every `RemoveToken` before any `AddToken`.
-    pub fn poll_cid_updates(&mut self, out: &mut Vec<CidUpdate>)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            Self::poll_cid_updates_ensures(*old(self), *final(self), *old(out), *final(out)),
-            final(self).budgeted() == old(self).budgeted(),
-            // N11 over the views (`conn_step_poll_cid_updates`).
-            final(self).view_spec().cids.routed_g == route_fold(old(self).view_spec().cids.routed_g,
-                old(self).view_spec().cids.cid_updates),
-            final(self).view_spec().cids.dirty_g == old(self).view_spec().cids.dirty_g + (if log_fresh(
-                old(self).view_spec().cids.routed_g, old(self).view_spec().cids.cid_updates) { 0nat } else { 1nat }),
-            old(self).view_spec().cids.dirty_g == 0 && log_fresh(old(self).view_spec().cids.routed_g,
-                old(self).view_spec().cids.cid_updates) ==> route_valid(old(self).view_spec().cids.routed_g,
-                old(self).view_spec().cids.cid_updates),
-            forall|i: int| old(out)@.len() + old(self).view_spec().cids.cid_updates.len() <= i < final(out)@.len()
-                ==> (#[trigger] final(out)@[i]) is AddToken || final(out)@[i] is RemoveToken,
-            final(out)@.len() <= old(out)@.len() + old(self).view_spec().cids.cid_updates.len() + 2 * PEER_CID_CAP,
-    {
-        self.poll_cid_updates_body(out)
     }
 
     #[verifier::spinoff_prover]

@@ -51,11 +51,32 @@ VIEW_EXPR = {'rec': 'self.recovery'}
 # transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
 # every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
 EXTRA_VIEW = {'rs': 'match self.rs { Some(r) => Some(r.view()), None => None }'}
-# Fields an op's budgeted body may write beyond what the old body's text shows (a frame may only be weaker than the
-# truth). CONN-IF (QC6A2-R10, accepted): `backlog_step` pumps the recovery backlog, whose acknowledged and lost
-# HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update `hs_done`, `local_cids` and `peer_cids`
-# (RFC 9000 §13.3).
-MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
+# Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
+# the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
+# recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
+# `hs_done`, `local_cids` and `peer_cids`, RFC 9000 §13.3). Each frame is a public promise the fill proves on the
+# budgeted twin: a set here only shrinks by a proof, and an op not listed takes `writes` of its `_b` body (or its own).
+FRAME_WRITES = {
+    'backlog_step': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'local_cids', 'peer_cids', 'streams'},
+    'close': {'dead', 'lc', 'now', 'streams'},
+    'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
+    'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
+    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
+    'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recovery', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
+    'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'probe_1', 'probe_h', 'probe_i', 'recovery', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
+    'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
+    'poll_stream_events': {'events', 'streams'},
+    'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'probe_1', 'probe_h', 'probe_i', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'stream_release': {'streams'},
+    'stream_reset': {'streams'},
+    'stream_stop_sending': {'streams'},
+    'stream_write': {'streams'},
+}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
@@ -829,11 +850,16 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(MAY_WRITE):
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.
-    frames = {op: frame_of(op, writes(fns, op, set()) | MAY_WRITE.get(op, set())) for op in ops if op in fns and op != 'accept'}
+    def write_set(op):
+        if op in FRAME_WRITES:
+            return FRAME_WRITES[op]
+        return writes(fns, op + '_b' if op + '_b' in fns else op, set())
+    frames = {op: frame_of(op, write_set(op)) for op in ops
+              if (op in FRAME_WRITES or op in fns or op + '_b' in fns) and op != 'accept'}
     free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
     o = header(lines, "`ConnApi`'s step relations: `Connection::<op>_ensures` over `SpecConn`, with\n"
                "//! each op's frame (design §9.10).", free_names, [n for n in conn_names if n not in free_names])
