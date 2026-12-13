@@ -15,6 +15,8 @@ use crate::sem::MState;
 #[cfg(verus_keep_ghost)]
 use crate::sound::*;
 #[cfg(verus_keep_ghost)]
+use crate::judge_mem::Env;
+#[cfg(verus_keep_ghost)]
 use crate::sound_lane::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
@@ -375,15 +377,29 @@ pub proof fn lemma_slot_view(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
     }),
 {
     let f = frame_of(seed, b, ret, s1);
+    let a = addr(f, Region::Stack, o as int);
+    let sl = (o as i128, if len { view_len(k) } else { view_ptr(k) });
     lemma_ent_basic(img, b, sym, ret, seed, d, s1, s2);
     lemma_views_len(seed);
     lemma_view_word(img, b, sym, ret, seed, d, s1, s2, k, o, len);
-    lemma_rd64(s1, addr(f, Region::Stack, o as int));
-    lemma_rd64(s2, addr(f, Region::Stack, o as int));
-    let x = read64(s1, addr(f, Region::Stack, o as int))->Some_0;
+    let x = rd64(s1, a)->Some_0;
     if !len {
         assert(ptr_off(f, Region::View(k as u64), 0, x));
     }
+    lemma_slot_word(env(img, seed, d), f, sl, s1, s2);
+}
+
+/// A slot whose word is the same in both runs and described by its value.
+pub proof fn lemma_slot_word(e: Env, f: Frame, sl: (i128, AbsVal), s1: MState, s2: MState)
+    requires ({
+        let a = addr(f, Region::Stack, sl.0 as int);
+        rd64(s1, a) is Some && rd64(s1, a) == rd64(s2, a) && val_ok(f, sl.1, rd64(s1, a)->Some_0)
+    }),
+    ensures slot_ok(e, f, sl, s1) && slot_ok(e, f, sl, s2) && slot_eq(e, f, sl, s1, s2),
+{
+    let a = addr(f, Region::Stack, sl.0 as int);
+    lemma_rd64(s1, a);
+    lemma_rd64(s2, a);
 }
 
 /// Each seeded slot holds what it says in both runs, with equal public lanes.
