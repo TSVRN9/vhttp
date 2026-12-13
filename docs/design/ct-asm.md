@@ -275,8 +275,8 @@ order) free to change without touching a proof.
 - **ABI.** The pass mode per parameter (`Ignore`, `Direct`, `Pair`, `Indirect`) and the return's (`Ignore`,
   `Direct`, `Pair`, `Indirect`, the last meaning sret in `rdi`) come from rustc's own `FnAbi` of the instance. The
   symbol comes from rustc's mangled name of the instance. Both are delivered through ct-dump, the MIR channel
-  (premise iv). Today's dump has neither. Extending `tools/ct-driver/src/dump.rs` to emit `fn_abi` and `mangled_name`
-  per root instance changes the content of TRUSTED rows "CT front end: the MIR dump" and "CT front end: the JSON and
+  (premise iv). `tools/ct-driver/src/dump.rs` emits `fn_abi` and `mangled` per instance (Task A8; `ctasm::seed_abi`
+  maps them to these modes), which changes the content of TRUSTED rows "CT front end: the MIR dump" and "CT front end: the JSON and
   schema specs". That is proposal P1 to the coordinator (§13): the premise list does not grow, but those rows' text
   does. The rejected alternative is transcribing rustc's Rust-ABI rule from the dumped layouts: that would make the
   rule our trusted statement about an unspecified ABI, where the FnAbi is rustc's own.

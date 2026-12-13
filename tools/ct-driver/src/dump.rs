@@ -18,6 +18,7 @@
 //! the output; the file gets its final name only if no id dangles.
 
 use crate::ct_key;
+use rustc_public::abi::ArgAbi;
 use rustc_public::mir::alloc::{AllocId, GlobalAlloc};
 use rustc_public::mir::mono::Instance;
 use rustc_public::mir::visit::Location;
@@ -514,7 +515,18 @@ impl Dump {
         let (id, def, name, key) = (js!(i.def), js!(i.def.def_id()), js!(i.name()), js!(ct_key(&i)));
         let (krate, kind, body, sig) = (js!(i.def.krate().name), js!(i.kind), js!(body), js!(sig));
         let row = format!(r#"{{"id":{id},"def":{def},"name":{name},"key":{key},"krate":{krate},"kind":{kind},"#);
-        self.insts.push(format!(r#"{row}"body":{body},"fn_sig":{sig}}}"#));
+        // rustc's FnAbi (`fn_abi_of_instance`; `null` on `Err`), each argument's and the return's pass mode with its
+        // layout's size and `ValueAbi`, and the instance's symbol (`symbol_name`, upstream instances included)
+        let arg = |a: &ArgAbi| {
+            let s = a.layout.shape();
+            format!(r#"{{"mode":{},"size":{},"abi":{}}}"#, js!(a.mode), js!(s.size), js!(s.abi))
+        };
+        let abi = i.fn_abi().ok().map_or("null".to_string(), |f| {
+            let args: Vec<String> = f.args.iter().map(arg).collect();
+            format!(r#"{{"args":[{}],"ret":{},"c_variadic":{},"conv":{}}}"#, args.join(","), arg(&f.ret), js!(f.c_variadic), js!(f.conv))
+        });
+        let mangled = js!(i.mangled_name());
+        self.insts.push(format!(r#"{row}"body":{body},"fn_sig":{sig},"fn_abi":{abi},"mangled":{mangled}}}"#));
         self.inst_defs.push(i.def.def_id());
         Ok(())
     }
