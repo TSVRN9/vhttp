@@ -471,7 +471,8 @@ def header(lines, what, frees=(), conn_names=()):
     for ln in lines[:200]:
         if ln.startswith('verus!'):
             break
-        if re.match(r'use (crate|byteq|wire)::', ln):
+        # conn_view's names come in through the glob above (a copied `use` would drop its `#[cfg]`)
+        if re.match(r'use (crate|byteq|wire)::', ln) and not ln.startswith('use crate::api_spec::conn_view::'):
             o += ['#[allow(unused_imports)]', ln]
     if 'step' in what:
         o += ['#[allow(unused_imports)]', 'use crate::datagram::SpecPlain;']

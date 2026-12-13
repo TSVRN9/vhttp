@@ -97,9 +97,7 @@ LITERAL_OK = {
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
 # (cat-C15-semantic-cost). An entry no call matches fails.
 NOT_COSTS = {
-    ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
     ('crates/quic/src/pipeline.rs', 'transmit_b', 'clear'): ('std', 'Vec::clear'),
-    ('crates/quic/src/conn/rx.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
 }
 
 # Budgeted fns that still call an unbudgeted cost fn, by (file, fn, callee): the P1 rule's only exemption (coordinator
@@ -113,7 +111,6 @@ UNTICKED_OK: set = set()
 TWIN_STD = {'push', 'contains'}
 
 TWIN_OTHER = {
-    ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
     ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_rec_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
     ('crates/quic/src/conn/tx_collect.rs', 'Connection::rec_room', 'send_room'): ('crates/quic/src/recovery/state/mod.rs', 'Recovery::send_room'),
 }
