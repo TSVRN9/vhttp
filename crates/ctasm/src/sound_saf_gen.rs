@@ -62,7 +62,7 @@ pub open spec fn flags_pub6(nf: Seq<FlagT>, f1: Flags, f2: Flags) -> bool {
 /// One run: no fault, the same `rip`, the new abstract state describes the new state.
 pub open spec fn core1_ok(e: Env, f: Frame, c: Ctx, i: Instr, a0: AbsSt, s1: MState, nx: u64) -> bool {
     (opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx)
-        && post_data(e, i, nx, a0) is Some) ==> {
+        && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx)) ==> {
         &&& exec_instr(c, i, s1) is Some
         &&& exec_instr(c, i, s1)->Some_0.0.rip == s1.rip
         &&& desc(e, f, post_data(e, i, nx, a0)->Some_0, exec_instr(c, i, s1)->Some_0.0)

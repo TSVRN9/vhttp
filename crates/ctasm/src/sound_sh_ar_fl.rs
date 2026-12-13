@@ -21,7 +21,7 @@ use crate::sem::{exec_instr, Leak, Ctx, data_operands};
 #[cfg(verus_keep_ghost)]
 use crate::doit::doit;
 #[cfg(verus_keep_ghost)]
-use crate::sound_saf_gen::{core1_ok, core2_ok};
+use crate::sound_saf_core::{lemma_core1_saf, lemma_core2_saf};
 #[cfg(verus_keep_ghost)]
 use crate::sound_saf_gen::{lemma_agree_adv, lemma_desc_adv, lemma_next_rip, lemma_vt_cmp};
 #[cfg(verus_keep_ghost)]
@@ -67,7 +67,7 @@ pub proof fn lemma_step_next(c: Ctx, i: Instr, n: nat, s: MState)
 /// One run, one step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
-    requires opnd_ok(e), forall|c: Ctx, i: Instr, a0: AbsSt, s1: MState, nx: u64| #[trigger] core1_ok(e, f, c, i, a0, s1, nx),
+    requires opnd_ok(e),
     ensures one_ok(e, Grp::ShArFl, f, pc, a, s),
 {
     if let Some((i, n)) = insn_at(e.img, pc) {
@@ -82,7 +82,8 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 assert(decoded(s) == Some((i, n)));
                 assert(post_data(e, i, next, a0) is Some);
                 lemma_desc_adv(e, f, a, s, s1);
-                assert(core1_ok(e, f, c, i, a0, s1, next));
+                lemma_vt_cmp(e, a, i, next);
+                lemma_core1_saf(e, f, c, i, a0, s1, next);
                 lemma_step_next(c, i, n, s);
                 let t = exec_instr(c, i, s1)->Some_0.0;
                 assert(at_succ(e, f, succ, 0, t));
@@ -94,7 +95,7 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 /// Two runs, one step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState)
-    requires opnd_ok(e), forall|c: Ctx, i: Instr, a0: AbsSt, s1: MState, s2: MState, nx: u64| #[trigger] core2_ok(e, f, c, i, a0, s1, s2, nx),
+    requires opnd_ok(e),
     ensures two_ok(e, Grp::ShArFl, f, pc, a, s1, s2),
 {
     if let Some((i, n)) = insn_at(e.img, pc) {
@@ -115,7 +116,7 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
                 lemma_desc_adv(e, f, a, s1, u1);
                 lemma_desc_adv(e, f, a, s2, u2);
                 lemma_agree_adv(e, f, a, s1, s2, u1, u2);
-                assert(core2_ok(e, f, c, i, a0, u1, u2, next));
+                lemma_core2_saf(e, f, c, i, a0, u1, u2, next);
                 lemma_step_next(c, i, n, s1);
                 lemma_step_next(c, i, n, s2);
                 let (t1, l1) = exec_instr(c, i, u1)->Some_0;
