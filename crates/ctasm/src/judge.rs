@@ -133,7 +133,9 @@ pub open spec fn seed_stack(seed: Seed) -> Seq<(i128, i128, bool)> {
 
 /// The abstract state at a root's entry (§7): what `seed` declares public is public with its kind (views' pointers
 /// and lengths, scalars' low bytes, public views' bytes), `rsp` is stack offset 0 holding the return address, every
-/// flag undefined, everything else secret.
+/// flag undefined, everything else secret. Each fact holds of any `Seed` on its own (`seed::pub_eq`, `entry_ok`), so
+/// later views override earlier ones soundly; for a seed `seed_core::seed_is` gives, `seed_wf` (distinct pointer words,
+/// no length word a pointer, no location `rsp`) makes the order immaterial.
 pub open spec fn seed_state(seed: Seed) -> AbsSt {
     let vs = seed.views@;
     AbsSt {
