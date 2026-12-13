@@ -1,0 +1,236 @@
+//! The judgement's operands (docs/design/ct-asm.md §6.2 item 2, CTASM-R3): abstract addresses, the memory rule (a
+//! public pointer whose bytes lie inside its region, writes only to the stack and writable views), and abstract
+//! operand reads and writes mirroring `sem_core::read_opnd`/`write_opnd`.
+use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::seed::*;
+use crate::seed::Seed;
+#[cfg(verus_keep_ghost)]
+use crate::sem_core::wmod;
+#[cfg(verus_keep_ghost)]
+use crate::taint::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// What every rule reads besides the state: the image (offsets from the load base), the root's seed and the stack
+/// depth `d` its report line claims.
+pub struct Env { pub img: Image, pub seed: Seed, pub depth: nat }
+
+pub open spec fn gpr(a: AbsSt, r: Gpr) -> AbsVal { a.gpr[gpr_index(r) as int] }
+
+pub open spec fn set_gpr(a: AbsSt, r: Gpr, v: AbsVal) -> AbsSt {
+    AbsSt { gpr: a.gpr.update(gpr_index(r) as int, v), ..a }
+}
+
+// ---- arithmetic on abstract values ----
+
+/// `p + q` at width `w` (both `w`-wide). A pointer plus a number stays a pointer (64-bit only); the bound `lt`
+/// moves by an exact addend, or comes from the number's bound when the pointer is exact.
+pub open spec fn add_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
+    let sec = pfx8(p.sec | q.sec) & wmask(w);
+    match (p.kind, q.kind) {
+        (Kind::Ptr(r), Kind::Num) if w == Width::W8 => AbsVal { sec, kind: Kind::Ptr(r), range: add_range(Width::W8, p.range, q.range, true) },
+        (Kind::Num, Kind::Ptr(r)) if w == Width::W8 => AbsVal { sec, kind: Kind::Ptr(r), range: add_range(Width::W8, q.range, p.range, true) },
+        (Kind::Num, Kind::Num) => num(sec, add_range(w, p.range, q.range, false)),
+        _ => num(sec, full_w(w)),
+    }
+}
+
+/// The range of `x + y`, `y` a number: its unsigned range when it carries a bound, else its signed delta. A pointer
+/// offset (`ptr`) needs no wrap check: offsets are modulo 2^64.
+pub open spec fn add_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
+    let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
+    let lt = if dl == dh { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
+    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else { num_w(w, x.lo + dl, x.hi + dh, lt) }
+}
+
+/// `p - q` at width `w`: a pointer minus a number stays a pointer; two pointers into one region give a number.
+pub open spec fn sub_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
+    let sec = pfx8(p.sec | q.sec) & wmask(w);
+    match (p.kind, q.kind) {
+        (Kind::Ptr(r), Kind::Num) if w == Width::W8 => AbsVal { sec, kind: Kind::Ptr(r), range: sub_range(Width::W8, p.range, q.range, true) },
+        (Kind::Ptr(r1), Kind::Ptr(r2)) if w == Width::W8 && r1 == r2 => num(sec, num_w(Width::W8, p.range.lo - q.range.hi,
+            p.range.hi - q.range.lo, if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None })),
+        (Kind::Num, Kind::Num) => num(sec, sub_range(w, p.range, q.range, false)),
+        _ => num(sec, full_w(w)),
+    }
+}
+
+pub open spec fn sub_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
+    let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
+    let lt = lt_add(x.lt, -dl);
+    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else { num_w(w, x.lo - dh, x.hi - dl, lt) }
+}
+
+/// `v * s` (an index register scaled): a carry moves data up only.
+pub open spec fn scale_val(v: AbsVal, s: u8) -> AbsVal {
+    if s == 1 {
+        v
+    } else {
+        num(pfx8(v.sec), if v.kind is Num && 0 <= v.range.lo { num_w(Width::W8, v.range.lo * s, v.range.hi * s, None) }
+            else { full_w(Width::W8) })
+    }
+}
+
+/// The 64-bit value of `m`'s effective address (`sem_core::ea`): a RIP-relative operand is an exact image offset.
+pub open spec fn abs_ea(a: AbsSt, m: Mem, next: u64) -> AbsVal {
+    if m.rip {
+        ptr_at(Region::Image, next + m.disp)
+    } else {
+        let b = match m.base { Some(r) => gpr(a, r), None => cst(Width::W8, 0) };
+        let x = match m.index { Some(r) => scale_val(gpr(a, r), m.scale), None => cst(Width::W8, 0) };
+        add_val(Width::W8, add_val(Width::W8, b, x), cst(Width::W8, m.disp as int % two64()))
+    }
+}
+
+// ---- the memory rule ----
+
+/// The bytes `[x, e)` with `x >= xlo` and `e <= ehi` (or `e < len_k + c` for `elt = (ViewLen(k), c)`, `c <= 1`) lie
+/// inside region `r`, writable if `wr`: a view's `[0, len)`, the stack's `[-d, 8 + 8 * stack_args)`, or one image
+/// segment (never written).
+pub open spec fn span_ok(e: Env, r: Region, xlo: int, ehi: int, elt: Option<(Sym, i64)>, wr: bool) -> bool {
+    &&& ehi <= i128_max()
+    &&& match r {
+        Region::Stack => -(e.depth as int) <= xlo && ehi <= 8 + 8 * e.seed.stack_args as int,
+        Region::View(k) => k < e.seed.views@.len() && (wr ==> e.seed.views@[k as int].writable) && 0 <= xlo && (
+            (e.seed.views@[k as int].len matches ViewLen::Fixed(n) && ehi <= n as int)
+            || (elt matches Some((Sym::ViewLen(j), c)) && j == k && c <= 1)),
+        Region::Image => !wr && exists|s: int| #![trigger e.img.segs@[s]] 0 <= s < e.img.segs@.len()
+            && e.img.segs@[s].vaddr as int <= xlo && ehi <= e.img.segs@[s].vaddr as int + e.img.segs@[s].memsz as int,
+    }
+}
+
+/// An `n`-byte access at `m`: its address is public and a pointer whose every possible span is inside its region.
+/// Gives the region and the offset range.
+#[verifier::opaque]
+pub open spec fn acc(e: Env, a: AbsSt, m: Mem, next: u64, n: nat, wr: bool) -> Option<(Region, Range)> {
+    let v = abs_ea(a, m, next);
+    match v.kind {
+        Kind::Ptr(r) => if v.sec == 0 && span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), wr) {
+            Some((r, v.range))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The RELATIVE relocation at image offset `o`, inside RELRO, that no other relocation overlaps: its 8 bytes hold
+/// `b + addend` (`elf::loaded`, P-OS 2).
+pub open spec fn rel_slot(img: Image, o: int) -> Option<i64> {
+    if exists|k: int| 0 <= k < img.rels@.len() && #[trigger] img.rels@[k].off == o && rel_alone(img, k) {
+        Some(img.rels@[choose|k: int| 0 <= k < img.rels@.len() && #[trigger] img.rels@[k].off == o && rel_alone(img, k)].addend)
+    } else {
+        None
+    }
+}
+
+pub open spec fn rel_alone(img: Image, k: int) -> bool {
+    let o = img.rels@[k].off as int;
+    &&& img.rels@[k].kind is Relative
+    &&& img.relro_lo as int <= o && o + 8 <= img.relro_hi as int
+    &&& forall|j: int| 0 <= j < img.rels@.len() && j != k ==> #[trigger] img.rels@[j].off as int + 8 <= o
+        || o + 8 <= img.rels@[j].off as int
+}
+
+/// Lane `j` of an access over offsets `[rg.lo, rg.hi]` of `r` is secret.
+pub open spec fn mem_sec(a: AbsSt, r: Region, rg: Range, j: int) -> bool { !all_pub(a, r, rg.lo + j, rg.hi + j) }
+
+/// The `w`-wide value an access at offsets `rg` of `r` reads: an exact stack slot's value, a pointer from an image
+/// RELATIVE slot, else a number whose lanes are the claims'.
+pub open spec fn load(e: Env, a: AbsSt, r: Region, rg: Range, w: Width) -> AbsVal {
+    if w == Width::W8 && exact(rg) && r is Stack && slot_at(a.stk, rg.lo as int) is Some {
+        slot_at(a.stk, rg.lo as int)->Some_0
+    } else if w == Width::W8 && exact(rg) && r is Image && rel_slot(e.img, rg.lo as int) is Some {
+        ptr_at(Region::Image, rel_slot(e.img, rg.lo as int)->Some_0 as int)
+    } else {
+        num(mk8(|j: int| j < width_bytes(w) && mem_sec(a, r, rg, j)), full_w(w))
+    }
+}
+
+/// `read_opnd` abstracted: `None` where the read may fault or the memory rule fails.
+pub open spec fn rd(e: Env, a: AbsSt, o: Opnd, w: Width, next: u64) -> Option<AbsVal> {
+    if w == Width::W16 {
+        None
+    } else {
+        match o {
+            Opnd::Reg(r) => Some(trunc(w, gpr(a, r))),
+            Opnd::Imm(i) => Some(cst(w, i as int % wmod(w) as int)),
+            Opnd::Xmm(x) => if x < 16 { Some(num((a.xmm[x as int] as u8) & wmask(w), full_w(w))) } else { None },
+            Opnd::Mem(m) => match acc(e, a, m, next, width_bytes(w), false) {
+                Some((r, rg)) => Some(load(e, a, r, rg, w)),
+                None => None,
+            },
+        }
+    }
+}
+
+/// `merge_gpr` abstracted: a 32-bit write zero-extends, an 8- or 16-bit one keeps the upper lanes.
+pub open spec fn merge(w: Width, old: AbsVal, v: AbsVal) -> AbsVal {
+    match w {
+        Width::W8 => v,
+        Width::W4 => trunc(Width::W4, v),
+        _ => num((old.sec & !wmask(w)) | (v.sec & wmask(w)),
+            if old.kind is Num && 0 <= old.range.lo && old.range.hi < wmod(w) { trunc(w, v).range } else { full_w(Width::W8) }),
+    }
+}
+
+/// An `n`-byte store at offsets `rg` of `r` whose lane `j` is secret iff `sec(j)`: an exact store replaces the claims
+/// on its bytes; an inexact one keeps them if every lane is public (both runs write equal bytes at equal addresses),
+/// else drops them. Stack slots it overlaps go; an exact 8-byte stack store of `v` (if `slot`) becomes one.
+#[verifier::opaque]
+pub open spec fn store(a: AbsSt, r: Region, rg: Range, n: nat, sec: spec_fn(int) -> bool, v: AbsVal, slot: bool) -> AbsSt {
+    let h = (rg.hi + n) as i128;
+    let allpub = forall|j: int| 0 <= j < n ==> !#[trigger] sec(j);
+    let mem1 = if exact(rg) || !allpub { cut_region(a.mem, r, rg.lo, h) } else { a.mem };
+    let mem2 = if exact(rg) {
+        mem1.push(RegT { region: r, ivs: Seq::new(n, |j: int| ((rg.lo + j) as i128, (rg.lo + j + 1) as i128, sec(j))) })
+    } else {
+        mem1
+    };
+    let stk1 = if r is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && rg.lo < s.0 + 8)) } else { a.stk };
+    let stk2 = if r is Stack && exact(rg) && slot { stk1.push((rg.lo, v)) } else { stk1 };
+    AbsSt { mem: mem2, stk: stk2, ..a }
+}
+
+/// `write_opnd` abstracted, `v` the value written (its `w`-wide reading).
+pub open spec fn wr(e: Env, a: AbsSt, o: Opnd, w: Width, v: AbsVal, next: u64) -> Option<AbsSt> {
+    if w == Width::W16 {
+        None
+    } else {
+        match o {
+            Opnd::Reg(r) => Some(set_gpr(a, r, merge(w, gpr(a, r), v))),
+            Opnd::Mem(m) => match acc(e, a, m, next, width_bytes(w), true) {
+                Some((r, rg)) => Some(store(a, r, rg, width_bytes(w), |j: int| bit8(v.sec, j), v, w == Width::W8)),
+                None => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// `[rsp + d]` as an operand.
+pub open spec fn at_rsp(d: i64) -> Opnd { Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: d, rip: false }) }
+
+/// `push64` abstracted: store at `rsp - 8`, then `rsp -= 8`.
+pub open spec fn push(e: Env, a: AbsSt, v: AbsVal, next: u64) -> Option<AbsSt> {
+    match wr(e, a, at_rsp(-8i64), Width::W8, v, next) {
+        Some(a1) => Some(set_gpr(a1, Gpr::Rsp, sub_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8)))),
+        None => None,
+    }
+}
+
+/// `pop64` abstracted: the value at `rsp` and the state with `rsp += 8`.
+pub open spec fn pop(e: Env, a: AbsSt, next: u64) -> Option<(AbsVal, AbsSt)> {
+    match rd(e, a, at_rsp(0i64), Width::W8, next) {
+        Some(v) => Some((v, set_gpr(a, Gpr::Rsp, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8))))),
+        None => None,
+    }
+}
+
+} // verus!

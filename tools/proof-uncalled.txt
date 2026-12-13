@@ -299,3 +299,5 @@ ctasm::lemma_seed_wf	CT-ASM A9: the seed has the shape lemma_entry_sat_witness n
 ctasm::lemma_seed_secret	CT-ASM A9: a declared-secret argument is in no pub_bytes entry and its view is secret; B3/B5 cite it for H5; first caller is B5
 ctasm::lemma_entry_sat_witness	CT-ASM A9: builds an MState meeting entry_ok from loaded and an image below 2^62; first caller is B5 (root_ok entry_sat)
 ctasm::witness_seed_core	spec sanity witness (CT-ASM A9): pins seed_core on the plan example (psABI words, sret first, public scalar width, refusals), no caller by design
+ctasm::witness_judge_bound	spec sanity witness (CT-ASM B1, judge_wit, no requires): a slice-indexed byte load is accepted with the length bound and refused without, no caller by design
+ctasm::witness_judge_bt	spec sanity witness (CT-ASM B1, judge_wit, no requires): the fixture bt on a secret register makes CF secret and the jae reading it is refused, no caller by design

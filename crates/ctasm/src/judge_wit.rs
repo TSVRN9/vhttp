@@ -1,0 +1,89 @@
+//! Spec sanity witnesses for the judgement (plan Task B1 Step 1; no `requires`, so none verifies vacuously): the
+//! fixture's secret `bt` feeds a `jae` that is refused, and a byte load indexed by a counter is accepted exactly when
+//! the counter carries the slice-length bound.
+#[cfg(verus_keep_ghost)]
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_ctl::post_ctl;
+#[cfg(verus_keep_ghost)]
+use crate::judge_post::*;
+#[cfg(verus_keep_ghost)]
+use crate::seed::{Loc, ViewLen};
+#[cfg(verus_keep_ghost)]
+use crate::taint::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub open spec fn fixture_bt() -> Instr { Instr::Bit { op: BitOp::Bt, w: Width::W8, dst: Opnd::Reg(Gpr::R12), bit: Opnd::Reg(Gpr::Rax) } }
+
+/// `movzbl (%rdi,%rcx,1), %eax`.
+pub open spec fn movzbl() -> Instr {
+    Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: Gpr::Rax,
+        src: Opnd::Mem(Mem { base: Some(Gpr::Rdi), index: Some(Gpr::Rcx), scale: 1, disp: 0, rip: false }) }
+}
+
+/// The fixture (38e02b07, `bt %rax,%r12; setb; ..; jae`): `bt` on a secret `r12` makes CF secret, and the `jae`
+/// reading it has no successors.
+proof fn witness_judge_bt(e: Env, a: AbsSt, pc: u64, t: u64)
+    ensures
+        wf(a) && gpr(a, Gpr::R12).sec == 0xff ==> (post(e, fixture_bt(), pc, 4, a) matches Some(s) && s.len() == 1
+            && s[0].1.flags[0] == FlagT::Sec && post(e, Instr::Jcc { c: Cond::Ae, t }, s[0].0, 6, s[0].1) is None),
+{
+    if wf(a) && gpr(a, Gpr::R12).sec == 0xff {
+        lemma_bt_post(e, a, pc);
+        lemma_jae_none(e, bt_after(a), (pc + 4) as u64, t);
+    }
+}
+
+/// The state after the fixture's `bt` from `a`.
+spec fn bt_after(a: AbsSt) -> AbsSt {
+    with_flags(AbsSt { cmp: None, ..a }, fl6(FlagT::Sec, FlagT::Undef, FlagT::Undef, a.flags[3], FlagT::Undef, FlagT::Undef))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bt_post(e: Env, a: AbsSt, pc: u64)
+    requires wf(a), gpr(a, Gpr::R12).sec == 0xff,
+    ensures post(e, fixture_bt(), pc, 4, a) == Some(seq![((pc + 4) as u64, bt_after(a))]), wf(bt_after(a)),
+{
+    assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
+    reveal(post_bit);
+    let next = (pc + 4) as u64;
+    let a0 = AbsSt { cmp: None, ..a };
+    assert(rd(e, a0, Opnd::Reg(Gpr::R12), Width::W8, next) == Some(gpr(a, Gpr::R12)));
+    assert(post_bit(e, a0, BitOp::Bt, Width::W8, Opnd::Reg(Gpr::R12), Opnd::Reg(Gpr::Rax), next) == Some(bt_after(a)));
+    assert(post_data(e, fixture_bt(), next, a0) == Some(bt_after(a)));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_jae_none(e: Env, a1: AbsSt, pc: u64, t: u64)
+    requires wf(a1), a1.flags[0] == FlagT::Sec,
+    ensures post(e, Instr::Jcc { c: Cond::Ae, t }, pc, 6, a1) is None,
+{
+    reveal(post_ctl);
+    assert(cond_t(a1.flags, Cond::Ae) == FlagT::Sec);
+    assert(post_ctl(e, Instr::Jcc { c: Cond::Ae, t }, (pc + 6) as u64, a1) is None);
+}
+
+/// A byte load at `rdi + rcx`, `rdi` view 0's pointer (a slice: length in `rsi`) and `rcx` public: accepted when
+/// `rcx < len_0` (the bound a `cmp rcx, rsi; jae` leaves), refused with no bound.
+proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
+    ensures
+        ({
+            &&& wf(a) && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi))
+            &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0)
+            &&& gpr(a, Gpr::Rcx) == num(0, Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt })
+        }) ==> {
+            &&& lt == Some((Sym::ViewLen(0), 0i64)) ==> post(e, movzbl(), pc, 4, a) is Some
+            &&& lt is None ==> post(e, movzbl(), pc, 4, a) is None
+        },
+{
+    assert(pfx8(0u8 | 0u8) & 0xffu8 == 0u8) by (compute_only);
+    reveal(acc);
+}
+
+} // verus!
