@@ -5,9 +5,9 @@
 use vstd::prelude::*;
 
 use crate::api_spec::qs_view::*;
-use crate::server::TlsCall;
+use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
-use crate::server::level_rank;
+use crate::glue::level_rank;
 use quic::aead::MAX_UDP_PAYLOAD;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
@@ -335,11 +335,11 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
         v1 == (SpecQuicServer { h3s: v1.h3s, fed_i: v1.fed_i, fed_h: v1.fed_h, ..v0 }),
         v1.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { n } else { 0 }),
         v1.v_fed_spec(Level::Handshake) == v0.v_fed_spec(Level::Handshake) + (if l is Handshake { n } else { 0 }),
-        v1.h3s.conn.v_crypto_kept_but(v0.h3s.conn, Some(crate::server::level_kind(l))),
+        v1.h3s.conn.v_crypto_kept_but(v0.h3s.conn, Some(crate::glue::level_kind(l))),
         v1.h3s.conn.v_read_same(v0.h3s.conn),
         v1.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec(),
-        v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_crypto_base_spec(crate::server::level_kind(l))
-            == v0.h3s.conn.v_crypto_base_spec(crate::server::level_kind(l)) + n,
+        v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_crypto_base_spec(crate::glue::level_kind(l))
+            == v0.h3s.conn.v_crypto_base_spec(crate::glue::level_kind(l)) + n,
         !(v0.h3s.conn.v_phase_spec() is Open) ==> n == 0,
         conn_inv(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
@@ -348,7 +348,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
-    lemma_read_elim(c, o, Some(crate::server::level_kind(l)));
+    lemma_read_elim(c, o, Some(crate::glue::level_kind(l)));
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

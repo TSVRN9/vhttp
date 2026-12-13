@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::needs::{QS_EVENTS_CAP, UPDATES_CAP};
+use super::needs::{POLL_OUT_CAP, QS_EVENTS_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
@@ -51,7 +51,7 @@ pub open spec fn x_tm() -> nat {
 /// The tail's calls (`tail::tail_calls`): `RESP_PER_UNIT` responses, the CID poll and its route operations, the
 /// Closed check and the retire.
 pub open spec fn x_tail() -> nat {
-    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + UPDATES_CAP as nat
+    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 2 * x_q(0)
 }
 
@@ -88,7 +88,7 @@ pub proof fn lemma_envelope_values()
     assert(quictls::api::x_qs_call(quictls::api::mem_qs()) == u);
     assert(x_q(0) == a + u);
     assert(x_q(RESP_MAX as nat + B_PUMP as nat) == a * 5121 + u);
-    assert(UPDATES_CAP == 34 && MAX_CID_LEN == 20 && B_PUMP == 4096);
+    assert(UPDATES_CAP == 34 && POLL_OUT_CAP == 50 && MAX_CID_LEN == 20 && B_PUMP == 4096);
     assert(poll_bytes() == 1224) by (compute);
     assert(x_q(poll_bytes()) == a * 1225 + u);
     assert(x_rt() == 0x400 * 20 * 34 + 0x1_0000);
@@ -207,19 +207,19 @@ pub proof fn lemma_route_size(t: quic::route::SpecTable)
     lemma_rt_mono(quic::api::route::route_size(t));
 }
 
-/// `j + 1` applies of at most `x_rt()` each fit `UPDATES_CAP` of them.
+/// `j + 1` applies of at most `x_rt()` each fit `POLL_OUT_CAP` of them.
 pub proof fn lemma_rt_steps(j: nat)
     requires
-        j < UPDATES_CAP,
+        j < POLL_OUT_CAP,
     ensures
         j * x_rt() + x_rt() == (j + 1) * x_rt(),
-        (j + 1) * x_rt() <= UPDATES_CAP as nat * x_rt(),
+        (j + 1) * x_rt() <= POLL_OUT_CAP as nat * x_rt(),
 {
     let x = x_rt();
     assert(j * x + x == (j + 1) * x) by (nonlinear_arith);
-    assert((j + 1) * x <= UPDATES_CAP as nat * x) by (nonlinear_arith)
+    assert((j + 1) * x <= POLL_OUT_CAP as nat * x) by (nonlinear_arith)
         requires
-            j + 1 <= UPDATES_CAP,
+            j + 1 <= POLL_OUT_CAP,
     ;
 }
 

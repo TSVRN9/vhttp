@@ -98,10 +98,10 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 "$root/scripts/lint-scripts.sh" || exit 1
 # Gate demos: each cheap gate rejects its canned bad input.
 "$root/scripts/gate-demos.sh" || exit 1
-# Tests: the unverified shell (crates/server) has no proofs, so its tests are its only guard.
+# Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.
 "$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
-# The test floor only grows (a deleted test cannot hide behind the others), and every present external client fetches (F13).
-"$root/scripts/test-floor.sh" "$root" || exit 1
+# Every present external client fetches (F13). (The test-floor history ratchet is retired, owner 2026-12-13: tests carry
+# no guarantee, rule 10; test-gate.sh still holds each crate to tools/test-floor.txt's current counts.)
 "$root/scripts/interop.sh" "$root" || exit 1
 # The tree must still be the one the run started on: an edit or a commit made mid-run leaves the clean line unearned.
 "$root/scripts/clean-tree.sh" "$root" "$head" || {

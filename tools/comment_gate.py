@@ -10,7 +10,7 @@ end a block) of a .rs file, or, in any other file, the line with the two lines e
   exception  a `//= reason=` of a duvet exception that mentions Phase, TRUSTED, until or kernel and cites neither an open
              carryover id nor `TRUSTED.md "<text>"` with that text in TRUSTED.md;
   shift      `.remove(0)`, `.insert(0, ..)`, `.split_off(` or `.drain(..k)` on a statement of exec code (not an assert,
-             comparison or spec) in crates/{quic,h3,tls,quictls,server}/src, outside api/ and api_spec/;
+             comparison or spec) in crates/{quic,h3,tls,quictls}/src, outside api/ and api_spec/;
   unproved   a block with `not proved`, `checked by test` or `by review` that has neither `TRUSTED.md` nor an open id;
   accepted   a block saying `accepted` in a tools or scripts file whose name TRUSTED.md mentions on a line saying
              `Open work` (a citation does not help: the two texts contradicted each other: cost_charge.py, 2026-12-07).
@@ -28,7 +28,7 @@ BAN = re.compile(r"ponytail:|shortcut:|raise if|if profiling|accepted until|sani
 UNPROVED = re.compile(r"not proved|checked by test|by review")
 EXC = re.compile(r"\bPhase\b|TRUSTED|\buntil\b|kernel")
 SHIFT = re.compile(r"^\s*(let (?!ghost)[\w(), ]+ = )?[\w.\[\]]+\.(remove\(0\)|insert\(0,|split_off\(|drain\(\.\.[^)])")
-SHIFT_DIRS = tuple("crates/%s/src/" % c for c in ("quic", "h3", "tls", "quictls", "server"))
+SHIFT_DIRS = tuple("crates/%s/src/" % c for c in ("quic", "h3", "tls", "quictls"))
 SHIFT_SKIP = ("/api/", "/api_spec/")
 SELF = {"tools/comment_gate.py", "tools/comment-allow.txt", "scripts/gate-demos.sh"}
 

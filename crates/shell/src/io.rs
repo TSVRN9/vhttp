@@ -36,7 +36,7 @@ pub trait Io {
     fn log(&mut self, line: &[u8]);
 }
 
-/// The pool `random` filled, split the way `quictls::server::Rand` is (today's `crates/server` layout): the
+/// The pool `random` filled, split the way `quictls::glue::Rand` is (today's `crates/server` layout): the
 /// connection's, the refeed's, the completion's, then TLS's.
 pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
     SpecRand {

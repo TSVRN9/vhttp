@@ -55,7 +55,7 @@ use quic::tp::{default_transport_params, TransportParams};
 use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
 use quictls::api::{mem_qs, qs_rand, x_qs_bytes, x_qs_call};
-use quictls::server::Rand;
+use quictls::glue::Rand;
 use tls::codes::TLS_RAND_LEN;
 use tls::config::ServerConfig;
 

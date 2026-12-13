@@ -3,6 +3,10 @@
 //! the glue's transport close. Each over `H3ServerApi`, carrying `qsg_core_ok`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::cost::*;
 use super::feed::kind;
@@ -12,9 +16,9 @@ use crate::api_spec::qs_ensures::*;
 use crate::keys::packet_keys_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
-use crate::server::Rand;
+use crate::glue::Rand;
 #[cfg(verus_keep_ghost)]
-use crate::server::{level_kind, level_rank};
+use crate::glue::{level_kind, level_rank};
 use byteq::budget::Budget;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
@@ -57,6 +61,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         conn_rec_kept(o, c),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -72,6 +77,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         v_drained_kept(c, o),
         conn_rec_kept(o, c),
         c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -113,6 +119,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -152,6 +160,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !(l is OneRtt),
             old(b).n() >= k_bytes(data@.len() as nat),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -203,6 +213,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             tp@.len() <= 0xffff,
             old(b).n() >= 2 * k_bytes(0) + x_tp_parse(0xffff),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -274,6 +286,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(b).n() >= k_h3s() + 2 * x_packet_keys(),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -323,6 +337,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(b).n() >= k_h3s(),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -371,6 +387,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(b).n() >= k_bytes(2) + 2 * k_h3s(),
         ensures
+            // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
+            conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -415,6 +433,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_core_kept(v0, self.view());
+            crate::cids::lemma_cids_by_rand(v0.h3s.conn, self.view().h3s.conn, r.complete@, qs_rand(*r));
         }
         let ph = self.s.phase(Tracked(b));
         if !matches!(ph, Phase::Open) {

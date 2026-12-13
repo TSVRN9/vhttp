@@ -688,6 +688,7 @@ impl Connection {
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
             old(bud).n() >= c_rs_ack(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),

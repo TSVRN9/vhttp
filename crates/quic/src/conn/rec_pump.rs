@@ -16,9 +16,10 @@ pub open spec fn c_pump_rec() -> nat {
     crate::api::cost::x_rec(2) + (max_entries() + 1) * c_gc() + (crate::sent::MAX_REC_FRAMES as nat) * c_ack_part()
 }
 
-/// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), and the recovery pump's.
+/// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), the recovery pump's, and a Closed
+/// connection's 1-RTT store's move to the teardown (`x_rec(0)`, N8).
 pub open spec fn c_bstep() -> nat {
-    B_PUMP as nat + c_dsome() + c_pump_rec()
+    B_PUMP as nat + c_dsome() + c_pump_rec() + crate::api::cost::x_rec(0)
 }
 
 /// `c_bstep()` is within `ConnApi::backlog_step`'s bound.
@@ -304,7 +305,7 @@ impl Connection {
             *final(self) == (Connection { rs: final(self).rs, pend: final(self).pend, ..*old(self) }),
             final(self).budgeted() == old(self).budgeted(),
             final(self).rec_w() <= old(self).rec_w(),
-            old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             match r {
                 None => final(self).pend@ == old(self).pend@,
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
@@ -445,7 +446,7 @@ impl Connection {
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).budgeted() == old(self).budgeted(),
             final(self).rec_w() <= old(self).rec_w(),
-            old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).rs is Some ==> final(self).rs is Some && super::rec_room::pump_round(old(self).rs->0, final(self).rs->0),
             old(bud).n() - final(bud).n() <= c_pump_rec(),

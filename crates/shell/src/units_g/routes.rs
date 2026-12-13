@@ -21,6 +21,10 @@ use quic::route::lemma_drop_find;
 use quic::header::rfc_long_header;
 #[cfg(verus_keep_ghost)]
 use quic::conn::RAND_LEN;
+#[cfg(verus_keep_ghost)]  // N11 (quic::conn::cid_route)
+use quic::conn::{lemma_fold_empty, lemma_fold_push, lemma_fresh_intro, lemma_valid_at, log_fresh, route_fold};
+#[cfg(verus_keep_ghost)]
+use quictls::api::polled_out;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 #[allow(unused_imports)]
@@ -158,7 +162,7 @@ pub open spec fn applied_ok(
     &&& table_wf(t)
     &&& forall|k: Seq<u8>|
         #![trigger find_key(t.cids, k)]
-        (find_key(t.cids, k) == Some(c)) == ((s0.contains(k) && !removed(out, k)) || added(out, k))
+        (find_key(t.cids, k) == Some(c)) == route_fold(s0, out).contains(k)
     &&& forall|k: Seq<u8>| #![trigger find_key(t.cids, k)] moved_by(t0, t, c, k)
     &&& forall|k: Seq<u8>| #![trigger find_key(t.cids, k)] ks.contains(k) && find_key(t.cids, k) is Some ==> added(out, k)
     &&& forall|x: ConnId| #[trigger] member(t.conns, x) == (member(t0.conns, x) || (x == c && has_add(out)))
@@ -252,7 +256,8 @@ pub proof fn lemma_applied_start(t0: SpecTable, c: ConnId, s0: Set<Seq<u8>>, s1:
         applied_ok(t0, c, s0, ks, out.take(0), t0),
 {
     let e = out.take(0);
-    assert(e.len() == 0);
+    assert(e =~= Seq::<CidUpdate>::empty());
+    lemma_fold_empty(s0);
     assert forall|k: Seq<u8>| !removed(e, k) && !added(e, k) by {}
     assert(!has_add(e));
 }
@@ -283,6 +288,10 @@ pub proof fn lemma_apply_step(
     let a = out.take(j);
     let b = out.take(j + 1);
     lemma_take_step(out, j);
+    assert(b =~= a.push(out[j]));
+    lemma_fold_push(s0, a, out[j]);
+    lemma_valid_at(s0, out, j);
+    lemma_valid_at(s0, out, j + 1);
     match out[j] {
         CidUpdate::Add(kv) => {
             let k = kv@;
@@ -293,29 +302,15 @@ pub proof fn lemma_apply_step(
                 let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Add && a[i]->Add_0@ == k;
                 assert(a[i] == out[i]);
             }
-            // room: `c`'s keys lie in `s1`, and `k` is one of `s1`'s not yet there
+            // room: `c`'s keys are the fold so far, and with `k` they stay within `PER_CONN` (`route_valid`)
             lemma_owned(t.cids, c);
             let o = owned(t.cids, c);
-            assert forall|x: Seq<u8>| #[trigger] o.insert(k).contains(x) implies s1.contains(x) by {
-                if x != k {
-                    assert(find_key(t.cids, x) == Some(c));
-                    if removed(out, x) && !removed(a, x) {
-                        let i = choose|i: int| 0 <= i < out.len() && (#[trigger] out[i]) is Remove && out[i]->Remove_0@ == x;
-                        if i < j {
-                            assert(a[i] == out[i]);
-                        } else {
-                            assert(out[j] is Add);
-                        }
-                    }
-                    if added(a, x) {
-                        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Add && a[i]->Add_0@ == x;
-                        assert(out[i] == a[i]);
-                    }
-                } else {
-                    assert(out[j] is Add);
+            assert(o =~= route_fold(s0, a)) by {
+                assert forall|x: Seq<u8>| #[trigger] o.contains(x) == route_fold(s0, a).contains(x) by {
+                    assert((find_key(t.cids, x) == Some(c)) == route_fold(s0, a).contains(x));
                 }
             }
-            vstd::set_lib::lemma_len_subset(o.insert(k), s1);
+            assert(!o.contains(k));
             vstd::set::lemma_set_insert_len(o, k);
             if !member(t.conns, c) {
                 assert(!has_add(a));
@@ -340,15 +335,8 @@ pub proof fn lemma_apply_step(
         },
         CidUpdate::Remove(kv) => {
             let k = kv@;
-            assert(s0.contains(k));
-            if removed(a, k) {
-                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Remove && a[i]->Remove_0@ == k;
-                assert(a[i] == out[i]);
-            }
-            if added(a, k) {
-                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Add && a[i]->Add_0@ == k;
-                assert(a[i] == out[i]);
-            }
+            // `route_valid`: the CID is routed at this point, so the table holds it for `c`
+            assert(route_fold(s0, a).contains(k));
             assert(find_key(t.cids, k) == Some(c));
             assert(ok);
             assert forall|x: Seq<u8>| #[trigger] added(b, x) == added(a, x) by {}
@@ -475,7 +463,7 @@ pub proof fn lemma_applied_post(
         forall|x: ConnId| #[trigger] member(t.conns, x) ==> member(t0.conns, x) || x == c,
 {
     assert forall|k: Seq<u8>| #![trigger find_key(t.cids, k)] (find_key(t.cids, k) == Some(c)) == s1.contains(k) by {
-        assert(s1.contains(k) == ((s0.contains(k) && !removed(out, k)) || added(out, k)));
+        assert(s1 == route_fold(s0, out));
     }
 }
 
@@ -499,6 +487,7 @@ pub open spec fn tail_pre<'a, S: QsNeeds<'a>>(t: SpecTable, c: ConnId, q: SpecQu
     &&& forall|k: Seq<u8>|
         #![trigger find_key(t.cids, k)]
         (find_key(t.cids, k) == Some(c)) == S::cid_routed(q).contains(k)
+    &&& S::cid_clean(q)
     &&& adds_in(qlog(q), ks)
     &&& ks_fresh(t, ks)
     &&& member(t.conns, c) || t.conns.len() < MAX_CONNS
@@ -514,6 +503,7 @@ pub open spec fn tail_post<'a, S: QsNeeds<'a>>(t0: SpecTable, c: ConnId, q: Spec
         #![trigger S::cid_routed(q).contains(k)]
         (find_key(t.cids, k) == Some(c)) == S::cid_routed(q).contains(k)
     &&& no_adds(qlog(q))
+    &&& S::cid_clean(q)
     &&& forall|k: Seq<u8>| #![trigger find_key(t.cids, k)] moved_by(t0, t, c, k)
     &&& forall|x: ConnId| #[trigger] member(t.conns, x) ==> member(t0.conns, x) || x == c
     &&& t0.conns.no_duplicates() ==> t.conns.no_duplicates()
@@ -532,7 +522,9 @@ pub open spec fn routes_ok<'a, S: QsNeeds<'a>>(slots: Map<ConnId, SpecSlot>, rou
     &&& forall|x: ConnId, k: Seq<u8>|
         #![trigger S::cid_routed(v.slots[x].q).contains(k)]
         v.slots.contains_key(x) && S::cid_routed(v.slots[x].q).contains(k) ==> find_key(v.route.cids, k) == Some(x)
-    &&& forall|x: ConnId| #![trigger v.slots[x]] v.slots.contains_key(x) ==> no_adds(qlog(v.slots[x].q))
+    &&& forall|x: ConnId| #![trigger v.slots[x]] v.slots.contains_key(x) ==> no_adds(qlog(v.slots[x].q)) && S::cid_clean(
+        v.slots[x].q,
+    )
     &&& forall|x: ConnId| #[trigger] member(v.route.conns, x) ==> v.slots.contains_key(x)
     &&& v.route.conns.no_duplicates()
 }
@@ -569,6 +561,7 @@ pub proof fn lemma_pre_slot<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: Spe
         v.slots.dom().len() <= MAX_CONNS,
         v.slots.contains_key(c),
         S::cid_routed(q) == S::cid_routed(v.slots[c].q),
+        S::cid_clean(q) == S::cid_clean(v.slots[c].q),
         issues_from(qlog(v.slots[c].q), qlog(q), ks),
         ks_fresh(v.route, ks),
     ensures
@@ -593,6 +586,7 @@ pub proof fn lemma_pre_new<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: Spec
         routes_ok::<S>(v.slots, v.route),
         !v.slots.contains_key(c),
         S::cid_routed(q) == Set::<Seq<u8>>::empty(),
+        S::cid_clean(q),
         issues_from(Seq::empty(), qlog(q), ks),
         ks_fresh(v.route, ks),
         quic::route::table_room(v.route),
@@ -649,9 +643,10 @@ pub proof fn lemma_routes_after<'a, S: QsNeeds<'a>>(
                 assert(moved_by(t0, t, c, k));
             }
         }
-        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q)) by {
+        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+            && S::cid_clean(w.slots[x].q) by {
             if x != c {
-                assert(no_adds(qlog(v.slots[x].q)));
+                assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
             }
         }
         assert forall|x: ConnId| #[trigger] member(u.conns, x) implies w.slots.contains_key(x) by {
@@ -675,8 +670,9 @@ pub proof fn lemma_routes_after<'a, S: QsNeeds<'a>>(
             assert(moved_by(t0, t, c, k));
             lemma_drop_find(t.cids, c, k);
         }
-        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q)) by {
-            assert(no_adds(qlog(v.slots[x].q)));
+        assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+            && S::cid_clean(w.slots[x].q) by {
+            assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
         }
         assert forall|x: ConnId| #[trigger] member(u.conns, x) implies w.slots.contains_key(x) by {
             lemma_member_drop(t.conns, c, x);
@@ -805,6 +801,7 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
         forall|x: ConnId| x != c ==> (#[trigger] w.slots.contains_key(x) <==> v.slots.contains_key(x)),
         forall|x: ConnId| x != c && #[trigger] v.slots.contains_key(x) ==> w.slots[x] == v.slots[x],
         S::cid_routed(w.slots[c].q) == S::cid_routed(v.slots[c].q),
+        S::cid_clean(w.slots[c].q) == S::cid_clean(v.slots[c].q),
         no_adds(qlog(w.slots[c].q)),
     ensures
         routes_ok::<S>(w.slots, w.route),
@@ -820,9 +817,12 @@ pub proof fn lemma_routes_q<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, w: Spe
         && S::cid_routed(w.slots[x].q).contains(k) implies find_key(t.cids, k) == Some(x) by {
         assert(S::cid_routed(v.slots[x].q).contains(k));
     }
-    assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q)) by {
+    assert forall|x: ConnId| #![trigger w.slots[x]] w.slots.contains_key(x) implies no_adds(qlog(w.slots[x].q))
+        && S::cid_clean(w.slots[x].q) by {
         if x != c {
-            assert(no_adds(qlog(v.slots[x].q)));
+            assert(no_adds(qlog(v.slots[x].q)) && S::cid_clean(v.slots[x].q));
+        } else {
+            assert(S::cid_clean(v.slots[c].q));
         }
     }
 }
@@ -850,12 +850,72 @@ pub proof fn lemma_tail_apply_pre<'a, S: QsNeeds<'a>>(
     requires
         tail_pre::<S>(t0, c, a, ks),
         table_wf(t0),
-        out == qlog(a),
+        polled_out(qlog(a), out),
         polled(S::cid_routed(a), out, S::cid_routed(z)),
     ensures
         apply_pre(t0, c, S::cid_routed(a), S::cid_routed(z), ks, out),
 {
     reveal(tail_pre);
+    let l = qlog(a);
+    // the updates past the log are token updates: every `Add` is the log's
+    assert forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]) is Add implies i < l.len() && out[i] == l[i] by {}
+    assert forall|i: int, j: int| 0 <= i < j < out.len() && (#[trigger] out[i]) is Add && (#[trigger] out[j]) is Add
+        implies out[i]->Add_0@ != out[j]->Add_0@ by {
+        assert(out[i] == l[i] && out[j] == l[j]);
+    }
+}
+
+/// `tail_pre`'s log is fresh over the routed CIDs: its `Add`s are distinct draws the table lacks, so none is routed
+/// at its point (the fold so far is the routed CIDs and the earlier `Add`s).
+pub proof fn lemma_tail_fresh<'a, S: QsNeeds<'a>>(t: SpecTable, c: ConnId, q: SpecQuicServer, ks: Seq<Seq<u8>>)
+    requires
+        tail_pre::<S>(t, c, q, ks),
+    ensures
+        log_fresh(S::cid_routed(q), qlog(q)),
+        S::cid_clean(q),
+{
+    reveal(tail_pre);
+    let s0 = S::cid_routed(q);
+    let l = qlog(q);
+    assert forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]) is Add implies !route_fold(s0, l.take(j)).contains(
+        l[j]->Add_0@,
+    ) by {
+        let k = l[j]->Add_0@;
+        lemma_fold_in(s0, l.take(j), k);
+        assert(find_key(t.cids, k) is None);
+        if exists|i: int| 0 <= i < l.take(j).len() && (#[trigger] l.take(j)[i]) is Add && l.take(j)[i]->Add_0@ == k {
+            let i = choose|i: int| 0 <= i < l.take(j).len() && (#[trigger] l.take(j)[i]) is Add && l.take(j)[i]->Add_0@
+                == k;
+            assert(l[i] == l.take(j)[i]);
+        }
+    }
+    lemma_fresh_intro(s0, l);
+}
+
+/// A CID the fold routes was routed before or added by one of the updates.
+pub proof fn lemma_fold_in(s: Set<Seq<u8>>, l: Seq<CidUpdate>, k: Seq<u8>)
+    ensures
+        route_fold(s, l).contains(k) ==> s.contains(k) || exists|i: int|
+            0 <= i < l.len() && (#[trigger] l[i]) is Add && l[i]->Add_0@ == k,
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        assert(l =~= Seq::<CidUpdate>::empty());
+        lemma_fold_empty(s);
+    } else {
+        let p = l.drop_last();
+        lemma_fold_in(s, p, k);
+        assert(p.push(l.last()) =~= l);
+        lemma_fold_push(s, p, l.last());
+        if route_fold(s, l).contains(k) && !s.contains(k) {
+            if exists|i: int| 0 <= i < p.len() && (#[trigger] p[i]) is Add && p[i]->Add_0@ == k {
+                let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]) is Add && p[i]->Add_0@ == k;
+                assert(l[i] == p[i]);
+            } else {
+                assert(l[l.len() - 1] is Add);
+            }
+        }
+    }
 }
 
 /// `tail`'s poll applied: `tail_post`.
@@ -872,6 +932,7 @@ pub proof fn lemma_tail_post_poll<'a, S: QsNeeds<'a>>(
         applied_ok(t0, c, S::cid_routed(a), ks, out, t),
         polled(S::cid_routed(a), out, S::cid_routed(z)),
         no_adds(qlog(z)),
+        S::cid_clean(z),
     ensures
         tail_post::<S>(t0, c, z, t),
 {
@@ -884,6 +945,7 @@ pub proof fn lemma_tail_post_sent<'a, S: QsNeeds<'a>>(t0: SpecTable, c: ConnId, 
     requires
         tail_post::<S>(t0, c, a, t),
         S::cid_routed(z) == S::cid_routed(a),
+        S::cid_clean(z) == S::cid_clean(a),
         no_adds(qlog(a)) ==> no_adds(qlog(z)),
     ensures
         tail_post::<S>(t0, c, z, t),

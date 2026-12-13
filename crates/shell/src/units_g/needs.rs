@@ -14,9 +14,12 @@
 //!   (`rand_ranges`: the first 8 bytes of each of the four 24-byte slices opening a pool's first 96 bytes), `accept`'s
 //!   also from the client's DCID, which it always registers; distinct ranges give distinct CIDs; a call without random
 //!   input issues none.
-//! - N11 `cid_routed`, `lemma_routed` (SCT-R10): the CIDs the table holds for the connection once its polled updates
-//!   are applied: a poll returns its log exactly and leaves no `Add` logged, removes only routed CIDs, each once,
-//!   before any add, and leaves at most `PER_CONN` routed; `accept` starts with none; no other call moves them.
+//! - N11 `cid_routed`, `cid_clean`, `lemma_routed` (SCT-R10, ruling COORD-R5): the CIDs the table holds for the
+//!   connection once its polled updates are applied in order. A poll returns its log then token updates only and
+//!   leaves no `Add` logged; the routed CIDs become the updates' in-order fold (`quic::conn::route_fold`). While every
+//!   poll took a fresh log (each `Add` of a CID not routed at its point: `cid_clean`, which the shell's fresh draws
+//!   keep), the updates are valid: each `Remove` unroutes a routed CID and at most `PER_CONN` are routed after every
+//!   update (`route_valid`). `accept` starts with none, clean; no other call moves them.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -31,7 +34,9 @@ use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_events, qs_poll_cids_step, x_qs_call};
+use quictls::api::{qs_events, qs_poll_cids_step, x_qs_call, polled_out};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::{log_fresh, route_fold, route_valid};
 #[allow(unused_imports)]
 use quic::route::CidUpdate;
 use quictls::api::QuicServerApi;
@@ -46,8 +51,11 @@ verus! {
 /// (`EV_CAP`, 612) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
 pub const QS_EVENTS_CAP: u64 = 0x10_0264;
 
-/// The updates one poll returns: the log it takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
+/// The CID log one poll takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
 pub const UPDATES_CAP: u64 = 34;
+
+/// The updates one poll returns: the log and at most `2 * PEER_CID_CAP` token updates (`polled_out`).
+pub const POLL_OUT_CAP: u64 = UPDATES_CAP + 2 * quic::cid::PEER_CID_CAP;
 
 /// The connection's CID update log (N5).
 pub open spec fn qlog(v: SpecQuicServer) -> Seq<CidUpdate> {
@@ -79,19 +87,11 @@ pub open spec fn issues_from(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq
     }
 }
 
-/// N11's clause for one poll returning `out`, from routed CIDs `s0` to `s1`: every `Remove` before every `Add`, each
-/// removed CID routed and removed once, `s1` is `s0` less the removed plus the added, at most `PER_CONN` of them.
+/// N11's clause for one poll returning `out`, from routed CIDs `s0` to `s1`: `s1` is the updates' in-order fold over
+/// `s0`, each `Remove` unrouting a CID routed at its point and at most `PER_CONN` routed after every update.
 pub open spec fn polled(s0: Set<Seq<u8>>, out: Seq<CidUpdate>, s1: Set<Seq<u8>>) -> bool {
-    &&& forall|i: int, j: int| 0 <= i < j < out.len() && (#[trigger] out[i]) is Add ==> !((#[trigger] out[j]) is Remove)
-    &&& forall|i: int| 0 <= i < out.len() && (#[trigger] out[i]) is Remove ==> s0.contains(out[i]->Remove_0@)
-    &&& forall|i: int, j: int|
-        0 <= i < j < out.len() && (#[trigger] out[i]) is Remove && (#[trigger] out[j]) is Remove ==> out[i]->Remove_0@
-            != out[j]->Remove_0@
-    &&& forall|x: Seq<u8>|
-        #[trigger] s1.contains(x) == ((s0.contains(x) && !(exists|i: int|
-            0 <= i < out.len() && (#[trigger] out[i]) is Remove && out[i]->Remove_0@ == x)) || (exists|i: int|
-            0 <= i < out.len() && (#[trigger] out[i]) is Add && out[i]->Add_0@ == x))
-    &&& s1.len() <= quic::route::PER_CONN
+    &&& s1 == route_fold(s0, out)
+    &&& route_valid(s0, out)
 }
 
 pub trait QsNeeds<'a>: QuicServerApi<'a> {
@@ -172,6 +172,9 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
     /// N11: the CIDs the table holds for this connection once its polled updates are applied.
     spec fn cid_routed(v: SpecQuicServer) -> Set<Seq<u8>>;
 
+    /// N11: every poll so far took a fresh log.
+    spec fn cid_clean(v: SpecQuicServer) -> bool;
+
     /// N11.
     proof fn lemma_routed(
         old: SpecQuicServer,
@@ -189,12 +192,16 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
         o: Seq<u8>,
     )
         ensures
-            qs_poll_cids_step(old, new, out) ==> out == qlog(old) && no_adds(qlog(new)) && polled(
+            qs_poll_cids_step(old, new, out) ==> polled_out(qlog(old), out) && no_adds(qlog(new)) && Self::cid_routed(
+                new,
+            ) == route_fold(Self::cid_routed(old), out) && Self::cid_clean(new) == (Self::cid_clean(old) && log_fresh(
                 Self::cid_routed(old),
-                out,
-                Self::cid_routed(new),
-            ),
-            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> Self::cid_routed(new) == Set::<Seq<u8>>::empty(),
+                qlog(old),
+            )),
+            qs_poll_cids_step(old, new, out) && Self::cid_clean(old) && log_fresh(Self::cid_routed(old), qlog(old))
+                ==> route_valid(Self::cid_routed(old), out),
+            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> Self::cid_routed(new) == Set::<Seq<u8>>::empty()
+                && Self::cid_clean(new),
             receive_step(old, d, path, now, r, new, ev) || timeout_step(old, now, rand, new, ev) || pump_step(
                 old,
                 now,
@@ -203,7 +210,7 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
                 ev,
                 prog,
             ) || quictls::api::qs_reset_step(old, d, now, new, ev) || transmit_step(old, now, new, p, o) || shell_sent(old, new) ==> Self::cid_routed(new)
-                == Self::cid_routed(old),
+                == Self::cid_routed(old) && Self::cid_clean(new) == Self::cid_clean(old),
     ;
 }
 

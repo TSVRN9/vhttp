@@ -8,7 +8,7 @@ use crate::api::conn::ConnApi;
 use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket};
-use crate::h3_server::SendError;
+use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
 use crate::h3s_event::AppEvent;
 use crate::h3s_glue::H3ServerG;

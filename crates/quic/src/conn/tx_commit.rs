@@ -516,6 +516,22 @@ impl Connection {
     }
 
     /// `self`'s paths are `o`'s with `q` charged for a datagram: its budget and trace, nothing else.
+    /// N7 (COORD-R3): a datagram logged by a send that kept the paths goes out on one held before it.
+    pub(super) proof fn lemma_sent_held(o: Connection, n: Connection, d: SpecOutDatagram)
+        requires
+            n.wf(),
+            n.out_log() == o.out_log().push(d),
+            n.paths.ids() == o.paths.ids(),
+        ensures
+            o.paths.has(d.path),
+    {
+        reveal(parts::wf_log_paths);
+        assert(n.wf_log_paths());
+        let i = n.out_log@.len() - 1;
+        assert(n.out_log@[i] == d);
+        assert(n.paths.index_spec(d.path) is Some);
+    }
+
     pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId) -> bool {
         &&& kept(o.paths, self.paths, q)
         &&& self.paths.path(q).dcid == o.paths.path(q).dcid
@@ -1086,6 +1102,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         p@.pn + 1 == old(rs).store(k).next_pn_spec(),
         forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
+        old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(old(rs).view(), q)
             >= MAX_DATAGRAM,
         old(bud).n() >= c_tx_com(),

@@ -21,13 +21,13 @@ tools/acceptance.py's parser):
     returns a cost itself;
   - no `loop`, `for .. in` or `exec_allows_no_decreases_clause` (loops and recursion this gate does not see);
   - no `use .. NAME as ALIAS` of a cost fn's NAME (its calls would go unmatched; 9b2 Task 10d).
-In the per-fn files ROOT/crates/quic/src/conn/mod.rs, ROOT/crates/quictls/src/server/*.rs (9b2 fix round 1, I6) and
+In the per-fn files ROOT/crates/quic/src/conn/mod.rs (9b2 fix round 1, I6) and
 ROOT/crates/quic/src/pipeline.rs (9b2 Task 10d: the receive pipeline's costs), their exec fns returning a Ghost<nat> are
 callees too, and every fn there is held to the callee-cost rule above, with no public wrappers and no allowed drop
 (9b2 Task 10d charged the last one, validate_hs_path's discard, and removed the allowance); their whiles and loops are
 not this gate's. NOT_COSTS keys, by (file, fn, callee), the calls in those fns that only share a cost fn's name (a call
 matched by name, the class 9b4's path/type resolution ends: carryover cat-C15-semantic-cost): pipeline.rs's
-`Connection::accept(` (QuicServer::accept is the cost fn) and `out.clear()` on a Vec (RangeSet::clear is), and conn.rs's
+`out.clear()` on a Vec (RangeSet::clear is), and conn.rs's
 `RecvPns::on_packet` calls inside `Connection::record_packet` (split out of `Connection::on_packet`, a cost fn of the
 same name, in scaffold Task 4); an entry no call matches fails, and so does one whose target fn (named per entry) returns a Ghost<nat>.
 ROOT/crates/quic/src/streams/*.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
@@ -54,7 +54,7 @@ shape) and builds no literal `Ghost(N)` after its first callee cost call or char
 LITERAL_OK's keyed fns (avl::bal, frags::walk, frags::walk_run: match arms returning literals after a recursive arm's
 text; an entry that no longer fires fails).
 Fails naming file:line; fails closed on a missing file (frags/*.rs, crypto_stream.rs, ranges.rs, send_stream.rs,
-ring.rs, conn.rs, pipeline.rs, server.rs, or no byteq src/*.rs), no verus! block, or no looping or recursive fn or bound cost.
+ring.rs, conn.rs, pipeline.rs, or no byteq src/*.rs), no verus! block, or no looping or recursive fn or bound cost.
 Limit: a stubbed literal cost arm in avl::bal, frags::walk or frags::walk_run is not seen (LITERAL_OK; owned by
 carryover cat-C15-semantic-cost, 9b4). Limit: a stub helper cost fn (a fn returning a literal Ghost(N) before any call,
 bound and charged by its caller) is not seen (cat-C15-semantic-cost). Limit: a structural check, not a proof that the amount charged is right (the cost ensures are upper bounds, so an
@@ -78,8 +78,7 @@ BUDGET_PARAM = 'Tracked<&mut Budget>'
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
 PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'api_impl', 'app', 'cids', 'close', 'getters', 'helpers', 'log', 'pieces', 'poll', 'rx',
                                                        'rx_frames', 'timers', 'tls', 'tx_build', 'tx_close', 'tx_collect', 'tx_commit', 'tx_spec')]
-         + ['crates/quic/src/pipeline.rs']
-         + ['crates/quictls/src/server/%s.rs' % m for m in ('mod', 'accept', 'receive', 'backlog', 'app', 'glue', 'parts', 'test_support')])
+         + ['crates/quic/src/pipeline.rs'])
 # Callee-only files (9b2 Task 10d fix round 1): their exec fns returning a Ghost<nat> are cost fns for every gated file
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
@@ -98,7 +97,6 @@ LITERAL_OK = {
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
 # (cat-C15-semantic-cost). An entry no call matches fails.
 NOT_COSTS = {
-    ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/accept.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
     ('crates/quic/src/pipeline.rs', 'transmit_b', 'clear'): ('std', 'Vec::clear'),
     ('crates/quic/src/conn/rx.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),

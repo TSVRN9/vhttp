@@ -16,9 +16,21 @@ verus! {
 /// connection without the budgeted chain's recovery.
 pub open spec fn v_rec_backlog(v: SpecConn) -> bool {
     match v.rs {
-        Some(r) => rec_has_backlog(r),
+        Some(r) => rec_has_backlog(r) || rec_one_rtt_left(v.v_phase_spec() is Closed, r),
         None => false,
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
+/// N8 (C33): a Closed connection's 1-RTT recovery space still holds records (its store, or its live batches) that no
+/// discard has moved to the teardown yet: work for the pump (`retire_rs_one_rtt_b`, one O(1) move), so a connection
+/// is droppable only once its records are in the teardown and freed a node per step (rule 7).
+pub open spec fn rec_one_rtt_left(closed: bool, r: crate::api_spec::conn_api::SpecRecovery) -> bool {
+    &&& closed
+    &&& r.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+    &&& r.space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0
 }
 
 /// The pump's progress measure over the view (D18's `rec_measure`: records left in the backlog's batches, teardown
@@ -93,8 +105,21 @@ impl Connection {
 
     /// `v_rec_backlog` of the view, for specs outside conn (quictls's `has_backlog_spec`).
     pub closed spec fn rec_backlog_spec(&self) -> bool {
+        self.rec_pump_spec() || self.rec_left_spec()
+    }
+
+    /// The recovery pump's own work (D18's `rec_has_backlog`).
+    pub closed spec fn rec_pump_spec(&self) -> bool {
         match self.rs {
             Some(r) => rec_has_backlog(r.view()),
+            None => false,
+        }
+    }
+
+    /// N8: a Closed connection's 1-RTT records not yet moved to the teardown (`rec_one_rtt_left`).
+    pub closed spec fn rec_left_spec(&self) -> bool {
+        match self.rs {
+            Some(r) => rec_one_rtt_left(self.phase_spec() is Closed, r.view()),
             None => false,
         }
     }
@@ -113,6 +138,8 @@ impl Connection {
             v_rec_backlog(self.view_spec()) == self.rec_backlog_spec(),
             v_rec_measure(self.view_spec()) == self.rec_measure_spec(),
     {
+        super::bridge::lemma_bridge_phase_spec();
+        assert(self.view_spec().v_phase_spec() == self.phase_spec());
     }
 
     /// D18: the recovery pump has work (`rec_backlog_spec`, O(1)).
@@ -125,9 +152,13 @@ impl Connection {
         proof {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
+            reveal(Connection::phase_spec);
         }
+        let closed = matches!(self.lc.phase(), Phase::Closed);
         match &self.rs {
-            Some(r) => r.has_backlog_core(),
+            Some(r) => r.has_backlog_core() || (closed && r.space_live(PacketKind::OneRtt) && r.space_count_core(
+                PacketKind::OneRtt,
+            ) > 0),
             None => false,
         }
     }
@@ -168,42 +199,30 @@ impl Connection {
     pub(super) proof fn lemma_rec_same(a: Connection, b: Connection)
         requires
             a.rs == b.rs,
+            a.phase_spec() == b.phase_spec(),
         ensures
             a.rec_backlog_spec() == b.rec_backlog_spec(),
             a.rec_w() == b.rec_w(),
     {
     }
 
+    /// The recovery's work, by part: the pump's and a Closed connection's 1-RTT records left (N8).
+    pub(super) proof fn lemma_rec_parts(&self)
+        ensures
+            self.rec_backlog_spec() == (self.rec_pump_spec() || self.rec_left_spec()),
+            self.rs matches Some(r) ==> self.rec_pump_spec() == rec_has_backlog(r.view()),
+            self.rs matches Some(r) ==> self.rec_left_spec() == rec_one_rtt_left(self.phase_spec() is Closed, r.view()),
+            self.rs is None ==> !self.rec_pump_spec() && !self.rec_left_spec(),
+    {
+    }
+
     /// `rec_backlog_spec` is `rec_has_backlog` of the recovery's view.
     pub(super) proof fn lemma_rec_backlog_rs(&self)
         ensures
-            self.rs matches Some(r) ==> self.rec_backlog_spec() == rec_has_backlog(r.view()),
-            self.rs is None ==> !self.rec_backlog_spec(),
+            self.rs matches Some(r) ==> self.rec_pump_spec() == rec_has_backlog(r.view()),
+            self.rs is None ==> !self.rec_pump_spec() && !self.rec_backlog_spec(),
     {
     }
-
-    /// A connection without the budgeted chain's recovery has no recovery backlog and a zero measure (QC6CUT2-R4: the
-    /// pre-cutover `pump_backlog` and `retire_closed` run on those only).
-    pub proof fn lemma_rec_none_c(&self)
-        requires
-            !self.budgeted(),
-        ensures
-            !self.rec_backlog_spec(),
-            self.rec_measure_spec() == 0,
-    {
-        self.lemma_rec_view();
-    }
-}
-
-/// `rs_kept` is the measure's: the budgeted chain stays and the recovery's measure does not rise (for specs outside
-/// conn: quictls's `backlog_measure`). A broadcast, so the sequence of calls composes without a lemma call per step.
-pub broadcast proof fn lemma_rs_kept_measure(a: Connection, c: Connection)
-    requires
-        #[trigger] Connection::rs_kept(a, c),
-    ensures
-        c.budgeted() == a.budgeted(),
-        c.rec_measure_spec() <= a.rec_measure_spec(),
-{
 }
 
 } // verus!

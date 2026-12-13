@@ -1,2 +1,1 @@
 # Findings of tools/comment_gate.py that stay for now: kind<TAB>path<TAB>snippet<TAB>open carryover id (the row owns the fix; a line whose finding is gone fails as stale).
-shift	crates/quic/src/h3_server.rs	self.pending.remove(0);	sc-h3-legacy

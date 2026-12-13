@@ -384,6 +384,8 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -407,20 +409,31 @@ impl Connection {
                 self.assign_owed(rand);
                 Ok(())
             },
-            Frame::RetireConnectionId(s) => match self.local_cids.on_retire(*s, dcid) {
+            Frame::RetireConnectionId(s) => {
+                let ghost a0 = self.local_cids.active_spec();
+                match self.local_cids.on_retire(*s, dcid) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
                 Ok(Some(c)) => {
+                    let ghost l0 = self.cid_updates@;
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         reveal(parts::wf_cidq);
+                        lemma_adds_push(l0, self.cid_updates@.last());
+                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
                         assert(cids_only(self.cid_updates@));
                         assert(self.cid_updates@.last()->Remove_0@.len() == 8);
+                        // N11: the retired CID put out of use.
+                        let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == *s && a0[i].1 == c
+                            && self.local_cids.active_spec() == a0.remove(i);
+                        super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                            self.ids@.odcid, a0, i, self.cid_updates@.last());
                     }
                     // §5.1.1 SHOULD replace.
                     self.issue_cids(rand);
                     Ok(())
                 },
+                }
             },
             _ => Ok(()),
         }
@@ -442,6 +455,8 @@ impl Connection {
             self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
             self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
             self.tokens_registered == o.tokens_registered,
+            self.ids == o.ids,
+            Connection::n9_kept(o, *self),
         ensures
             self.wf_rest(),
             self.dcids_weak(),
@@ -488,6 +503,7 @@ impl Connection {
             // FLOOR-R3: the room `on_datagram_b` requires.
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_g(*old(self), data@.len()),
@@ -580,6 +596,7 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),

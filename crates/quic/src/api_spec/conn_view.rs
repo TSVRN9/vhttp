@@ -90,6 +90,13 @@ pub struct SpecCids {
     pub peer_cids: PeerCids,
     pub cid_updates: Seq<CidUpdate>,
     pub tokens_registered: Seq<[u8; 16]>,
+    /// N9 (conn/cid_log.rs): the CIDs issued, how many a poll has taken, the unpolled original DCID.
+    pub issued_g: Seq<Seq<u8>>,
+    pub add_mark: nat,
+    pub od_add: Seq<Seq<u8>>,
+    /// N11 (conn/cid_route.rs): the CIDs the last poll left routed; how many polls took a log that was not fresh.
+    pub routed_g: Set<Seq<u8>>,
+    pub dirty_g: nat,
 }
 
 /// A connection's view.

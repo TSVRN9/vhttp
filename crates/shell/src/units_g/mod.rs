@@ -7,6 +7,7 @@
 //! table, the timer index and the backlog ring (each slot at most once), the handshake count (T6), the shipped
 //! handler, and the view as ghost state, which `wf` ties to every exec part.
 pub mod needs;
+pub mod qsg_needs;
 pub mod costs;
 pub mod draw;
 pub mod routes;

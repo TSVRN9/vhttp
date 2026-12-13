@@ -1180,6 +1180,8 @@ impl Connection {
         match self.rs_view() {
             Some(v) => {
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                // N8: a discarded space records nothing (the 1-RTT one at Closed).
+                &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                     v,
                     self.paths.active_spec(),
@@ -1211,7 +1213,7 @@ impl Connection {
                     assert(r.view().cc.contains_key(q));
                 }
                 let (owed, slot) = r.probe_state_core(k);
-                if !slot {
+                if !slot || !r.space_live(k) {
                     return false;
                 }
                 owed || r.rec().send_room(q, Tracked(bud)) >= MAX_DATAGRAM as u64

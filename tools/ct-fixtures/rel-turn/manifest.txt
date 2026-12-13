@@ -1,0 +1,5 @@
+# The turn-root fixture's root (TRUSTED grammar: crates/ctmir/src/policy.rs), read by scripts/ct-check.sh's costrel run
+# over mir-shell.json. byteq (its budget API) and verus_builtin are translated.
+translate-crate byteq
+translate-crate verus_builtin
+cost-root shell::server::Server::turn

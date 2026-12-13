@@ -79,6 +79,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.streams.dead is None
     &&& z.streams.events.len() == 0
     &&& z.cids.cid_updates.len() == 0
+    &&& crate::conn::n9_empty(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -174,6 +175,8 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_inv(z),
         conn_inv(zc),
 {
+    crate::conn::lemma_cids_inv_empty(zc);
+    crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
 }
@@ -217,6 +220,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
     assert(!z.paths.paths.has(1));
@@ -242,6 +246,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
         conn_step_on_tls_alert(z, z, 0, 0),
 {
+    crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     reveal(SpecConn::v_read_same);
@@ -261,6 +266,9 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_close(z, z, 0, false, Seq::empty(), 0),
 {
     crate::conn::lemma_rec_kept_refl(z);
+    super::unfold::lemma_unfold_v_updates_spec(z);
+    assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
+    crate::conn::lemma_fold_empty(z.cids.routed_g);
     assert(Seq::<crate::recv_stream::StreamEvent>::empty() + z.v_events_spec() =~= Seq::empty());
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
@@ -280,9 +288,27 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_step_discard_closed(z, z),
         conn_droppable(zc),
 {
+    crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
+}
+
+/// `accept`'s N7 clause: a connection whose only path id is 0 holds exactly path 0.
+proof fn lemma_sat_only_path0(z: SpecConn)
+    requires
+        z.paths.paths.ids() == seq![0u64],
+    ensures
+        forall|q: u64| #[trigger] z.paths.paths.has(q) == (q == 0),
+{
+    assert forall|q: u64| #[trigger] z.paths.paths.has(q) == (q == 0) by {
+        if q == 0 {
+            assert(z.paths.paths.ids()[0] == 0);
+        }
+        if z.paths.paths.has(q) {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
 }
 
 /// `accept`'s relation: a client Initial with `z`'s DCID accepted into `z`.
@@ -293,6 +319,7 @@ proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         plain_wf(sat_first(z.v_odcid_spec())),
         conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z)),
 {
+    lemma_sat_only_path0(z);
     lemma_sat_crypto(z);
     assert(z.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(z.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
@@ -368,6 +395,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
+    &&& crate::conn::n9_empty(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -624,9 +652,12 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         sat_ctx(z.crypto.ctx_h),
         // N8.
         z.spaces.sent_1.inflight_spec().len() == 0,
+        z.cids.cid_updates.len() == 0,
+        crate::conn::n9_empty(z),
     ensures
         conn_inv(z),
 {
+    crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
     if let Some(s) = z.streams.streams {
@@ -733,6 +764,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0).challenge is None
     &&& z.cids.cid_updates.len() == 0
+    &&& crate::conn::n9_empty(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -863,6 +895,10 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    crate::conn::lemma_cids_inv_empty(z);
+    super::unfold::lemma_unfold_v_updates_spec(z);
+    assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
+    crate::conn::lemma_fold_empty(z.cids.routed_g);
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
@@ -896,6 +932,8 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()),
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    lemma_sat_only_path0(w.zp);
+    crate::conn::lemma_cids_inv_empty(w.zq);
     crate::conn::lemma_rec_kept_same(w.zp, w.zq);
     crate::conn::lemma_rec_kept_same(w.zq, w.zo);
     crate::conn::lemma_rec_kept_same(w.zq, w.zx);
@@ -920,6 +958,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
         conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
         conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
+    crate::conn::lemma_cids_inv_empty(w.zy);
     let (zo, zs) = (w.zy, w.zs);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);

@@ -6,6 +6,8 @@ use super::conn_view::*;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
 #[allow(unused_imports)]
+use super::conn_paths::*;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
@@ -103,6 +105,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_accept_paths(r, path)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -119,6 +123,11 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.live == old.live
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -309,9 +318,13 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.streams == old.streams.streams
     &&& new.streams.dead == old.streams.dead
-    &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -340,6 +353,8 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, Seq::empty())
 }
 
 /// `free_teardown` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -394,6 +409,10 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -435,6 +454,10 @@ pub open spec fn conn_step_on_datagram(
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_within(old, new, path)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -452,6 +475,10 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.streams.events == old.streams.events
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -486,6 +513,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -550,6 +579,11 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -591,6 +625,10 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.events == old.streams.events
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -610,6 +648,10 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_peer_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -658,6 +700,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto == old.crypto
     &&& new.streams == old.streams
     &&& new.cids.local_cids == old.cids.local_cids
+    &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -693,6 +736,12 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& frame_poll_cid_updates(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)
+    &&& new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })
+    &&& old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, old.cids.cid_updates)
+    &&& forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) is AddToken || new_out[i] is RemoveToken
+    &&& new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP
 }
 
 /// `poll_stream_events` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -746,6 +795,11 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -801,6 +855,9 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
+    &&& conn_sent_held(old, r)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

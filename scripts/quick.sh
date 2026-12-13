@@ -60,7 +60,7 @@ if [ $# -gt 0 ]; then
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
-        case $1 in server | os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
+        case $1 in os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
         step "verus $t" verus "$@"
     done
     echo "quick: ok ($(($(date +%s) - t0)) s; Verus only) - not a verify.sh run, vouches for no commit"
@@ -81,7 +81,7 @@ has() { case " $extra " in *" $1 "*) return 0 ;; esac; return 1; }
 # From here a failing gate is recorded and the run goes on; the summary and the exit status say what failed or was not reached.
 cont=1
 for c in $crates; do
-    case $c in server | os) ;; *) step "verus $c" verus "$c" ;; esac
+    case $c in os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
     pk=$(printf ' -p %s' $crates)

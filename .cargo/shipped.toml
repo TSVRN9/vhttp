@@ -1,5 +1,5 @@
 # The shipped build, which is also the analysed build (design §6.9; ct-check, ct-binary and interop build with it):
-#   RUSTC_BOOTSTRAP=1 cargo --config .cargo/shipped.toml build --release --locked -p server -p shell -p os
+#   RUSTC_BOOTSTRAP=1 cargo --config .cargo/shipped.toml build --release --locked -p shell -p os
 # under tools/ct-driver as the workspace wrapper (scripts/ct-lib.sh `shipped`), so one rustc invocation per crate writes
 # both the object code and the MIR ctmir reads. It is Verus's Erase-mode compile: `verus!` keeps ghost code as erased
 # stubs and keeps the verifier attributes E9 reads. Profile rustflags are a nightly cargo feature, so this file is only

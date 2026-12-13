@@ -1,6 +1,6 @@
 //! `H3Conn`'s outputs (F-H3 cutover, ruling R1): the request's head, content and trailers leave by move in their lazy
 //! forms (`SecRequest`, the content's exact `CapVec`, a `Section`), each viewing as the eager form did, so `SpecOutput`
-//! and every spec over it are unchanged. `LegacyH3Conn` keeps the eager `Output` (legacy_conn/outs.rs).
+//! and every spec over it are unchanged.
 use super::*;
 use crate::head::SecRequest;
 use crate::qpack::section::Section;

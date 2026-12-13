@@ -23,7 +23,7 @@ use crate::api::{qs_rand, x_qs_accept, x_qs_bytes};
 use crate::keys::initial_keys_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_initial_keys;
-use crate::server::{Rand, TlsCall, MAX_FEED};
+use crate::glue::{Rand, TlsCall, MAX_FEED};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use core::marker::PhantomData;

@@ -53,7 +53,7 @@ non-vacuity witnesses' proofs, whose presence this checks by name).
 import os, re, subprocess, sys
 
 ANALYSERS = ('ctcore', 'ctmir')
-MAX_BASELINE = 73  # lower this in the commit that deletes baseline lines
+MAX_BASELINE = 71  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')
 CLAUSE = re.compile(r'\b(requires|ensures|recommends|decreases|opens_invariants|no_unwind|returns)\b')

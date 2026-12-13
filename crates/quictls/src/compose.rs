@@ -28,7 +28,7 @@ use quic::api_spec::h3s_ensures::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
@@ -111,6 +111,7 @@ pub proof fn lemma_accept_composes(
             &&& accept_fresh(s1, cc)
             &&& s1.keys == k
             &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
+            &&& s2.stash == s1.stash
             &&& res matches Some(q) && qs_ensures_settle(s2, q, Seq::empty(), ev)
         },
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
@@ -243,10 +244,18 @@ pub proof fn lemma_pump_composes(
         qs_ensures_settle(m, new, Seq::empty(), ev),
         pump_progress(old, new, prog),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        // N7 (COORD-R3b): the steps before `settle` admitted at most the stash's path.
+        qs_paths(m).subset_of(qs_paths(old)),
+        // N9 (SCT-R10): the backlog step issued from the draws only.
+        quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {
     reveal(pump_step);
+    crate::qsg::paths::lemma_settle_paths(m, new, Seq::empty(), ev);
+    crate::qsg::paths::lemma_qs_paths_same(m, new);
+    crate::cids::lemma_settle_cids(m, new, Seq::empty(), ev);
+    quic::conn::lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, crate::api_spec::qs_view::qs_rand_cids(r));
 }
 
 } // verus!

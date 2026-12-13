@@ -1,6 +1,6 @@
 //! What `H3ServerApi` tells the application (ruling H34-R8): `AppEvent`, by move (`CapVec<AppEvent>`, 9b4 D6), the
 //! slot type its output buffers hold, and `app_ok`/`app_grew`, which make the same claims over it as the old
-//! `h3_server::{app_ok, app_grew}` (the old `H3Server`/`QuicServer` and `crates/server` keep that `AppEvent`).
+//! `h3_server::{app_ok, app_grew}` (deleted with `H3Server`/`QuicServer` at the shell cutover).
 use vstd::prelude::*;
 
 use byteq::capvec::SlotType;

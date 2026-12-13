@@ -238,6 +238,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::qs_paths(g.q.view()).subset_of(S::qs_paths(s0.q)),
                 S::qs_paths(s0.q).subset_of(s0.addrs.dom()),
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
+                S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
                 no_adds(qlog(g.q.view())),
                 k <= MAX_POLLS,
                 chain.len() == k + 1,
@@ -396,6 +397,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.backlog.items() == i1 || self.backlog.items() == i1.push(slot as u32),
             chain.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(slot as u32),
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
+            S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
             gh0 == handshakes(a.v@).contains(slot),
             self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(

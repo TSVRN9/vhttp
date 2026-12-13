@@ -37,6 +37,13 @@
   holds its in-flight records at Closed. `conn_droppable` does not name it, so `drop_empty` frees at most `N` = 1024
   records whose cost no budget charges. The fix is a 1-RTT discard in `RecSpaces` (today `discard_b` requires
   `!(k is OneRtt)`), moving the store to the recovery's teardown, plus a `conn_droppable` conjunct.
+- **Closed (NEEDS-3)**: the rs gap is closed. `Recovery` has a third teardown slot (`td2`), so `on_discard` and
+  `RecSpaces::discard_b` take the 1-RTT space too (their `!(k is OneRtt)` premise existed only for want of the slot).
+  At Closed, 1-RTT records left in `rs` count as recovery backlog (`rec_one_rtt_left`, part of `v_rec_backlog`), and
+  `backlog_step` discards the store in O(1) (`Connection::retire_rs_one_rtt_b`, charged `x_rec(0)` there), whose
+  nodes the following steps free one at a time. `conn_droppable` gains `!v_rec_backlog`. A discarded space records
+  nothing more: `rec_inv` states that it counts no record and owes no probe, `on_sent` requires a live space, and the
+  PTO relation owes no probe in a discarded space.
 - **Evidence**: before the fix, `lemma_drained_droppable`'s proof fails at `conn_droppable`'s
   `v_recv(OneRtt).range_count() == 0`, its `v_events_spec().len() == 0` and its `v_registered().len() == 0`
   conjuncts. The earlier pass (NEEDS) recorded this as unprovable.

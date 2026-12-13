@@ -236,7 +236,6 @@ pub proof fn lemma_discard_req(v: SpecRecovery, k: PacketKind, r: Seq<SpecRecord
 pub proof fn lemma_discard_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, nodes: nat)
     requires
         rec_inv(v),
-        !(k is OneRtt),
         v.space_gen[sp(k)] < u32::MAX,
         rec_step_discard(v, w, k, nodes),
     ensures

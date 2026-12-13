@@ -17,7 +17,9 @@ use vstd::prelude::*;
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
-use crate::server::{Rand, TlsCall};
+use crate::glue::{Rand, TlsCall};
+#[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
+pub use crate::cids::{lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};
@@ -30,7 +32,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::codes::MAX_CID_LEN;
 use quic::conn::{B_PUMP, RAND_LEN};
 use quic::datagram::{PathId, MAX_DATAGRAM};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::*;
 use quic::payload::PacketKind;
@@ -101,6 +103,8 @@ pub open spec fn qs_reset_step(
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
+    // N7 (COORD-R3): the paths kept.
+    &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1

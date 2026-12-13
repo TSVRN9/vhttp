@@ -144,6 +144,7 @@ impl Connection {
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -194,6 +195,7 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -305,6 +307,7 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
@@ -365,6 +368,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -413,6 +417,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -428,6 +433,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
@@ -502,6 +508,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -527,6 +534,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
@@ -590,6 +598,7 @@ impl Connection {
             old(self).paths.ids()[i] == q,
             0 <= i < old(self).paths.ids().len(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).frames_kept(*old(self)),
@@ -688,6 +697,7 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -795,6 +805,7 @@ impl Connection {
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -880,6 +891,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -925,6 +937,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -948,6 +961,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
@@ -1012,6 +1026,7 @@ impl Connection {
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
             f@ is PathResponse ==> !old(self).budgeted(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1062,6 +1077,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
             final(self).rs == old(self).rs,
@@ -1112,6 +1128,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
             r.1 is Some ==> r.0 == r.1,
             r.0 is None ==> *final(self) == *old(self),
@@ -1198,6 +1215,7 @@ impl Connection {
             old(self).budgeted(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1308,6 +1326,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1349,6 +1368,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1398,6 +1418,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1434,6 +1455,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1533,6 +1555,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1585,6 +1608,7 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
             !old(self).paths.path(path).mtu_failed,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2264,6 +2288,8 @@ impl Connection {
             c.cid_updates == o.cid_updates,
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
+            c.ids == o.ids,
+            Connection::n9_kept(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
         ensures
@@ -3204,6 +3230,9 @@ impl Connection {
         if let RecFrame::Crypto { .. } = d {
             return self.acked_crypto_rec_b(k, d, Tracked(bud));
         }
+        if let RecFrame::RetireConnectionId(_) = d {
+            return self.acked_retire_rec_b(k, d, Tracked(bud));
+        }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
@@ -3211,19 +3240,60 @@ impl Connection {
             assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
-        match d {
-            RecFrame::ResetStream { .. }
-            | RecFrame::StopSending { .. }
-            | RecFrame::Stream { .. }
-            | RecFrame::MaxData(_)
-            | RecFrame::MaxStreamData { .. }
-            | RecFrame::MaxStreams { .. }
-            | RecFrame::DataBlocked(_)
-            | RecFrame::StreamDataBlocked { .. }
-            | RecFrame::StreamsBlocked { .. } => {},
-            RecFrame::HandshakeDone => self.hs_done = HsDone::Acked,
-            RecFrame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
-            _ => {},
+        if let RecFrame::HandshakeDone = d {
+            self.hs_done = HsDone::Acked;
+        }
+        self.pend = Ghost(np);
+        proof {
+            Connection::lemma_acked_other_wf(*old(self), *self, k, frame_of_desc(*d));
+        }
+    }
+
+    /// `on_acked_other_rec_b` on a RETIRE_CONNECTION_ID frame (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn acked_retire_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(frame_of_desc(*d)),
+            frame_of_desc(*d) is RetireConnectionId,
+            piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_ack_part(),
+        ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d))))),
+            final(self).hs_done == (if frame_of_desc(*d) is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).streams == old(self).streams,
+            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        proof { reveal(Connection::rec_kept); }
+        proof { crate::rec_frames::lemma_fd_tags(*d); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
+        }
+        proof {
+            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
+        if let RecFrame::RetireConnectionId(s) = d {
+            self.peer_cids.retire_acked(*s);
         }
         self.pend = Ghost(np);
         proof {

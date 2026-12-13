@@ -1437,6 +1437,9 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
+            // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
+            conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
@@ -1446,6 +1449,10 @@ impl Connection {
             reveal(Connection::tx_frame);
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
+            assert(self.paths.ids() == old(self).paths.ids());
+            if r is Some {
+                Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
+            }
         }
         r
     }

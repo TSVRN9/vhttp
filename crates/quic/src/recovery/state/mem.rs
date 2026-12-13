@@ -105,7 +105,7 @@ impl Recovery {
     pub closed spec fn mem_r(&self) -> nat {
         (FIFO_CAP as nat) * fifo_slot_bytes() + bseq_mem(Seq::new(self.len as nat, |j: int| self.at(j))) + entries_mem(
             seq(self.td0),
-        ) + entries_mem(seq(self.td1))
+        ) + entries_mem(seq(self.td1)) + entries_mem(seq(self.td2))
     }
 
     /// T7, finer (`RecSpaces::lemma_heap`): the FIFO and `rec_bytes_max` per record the batches and the teardown
@@ -124,12 +124,14 @@ impl Recovery {
         assert(bviews(rs) =~= self.backlog_v());
         lemma_entries_mem(seq(self.td0));
         lemma_entries_mem(seq(self.td1));
+        lemma_entries_mem(seq(self.td2));
         self.lemma_wf_r();
         let h = backlog_left(self.backlog_v());
         let a0 = seq(self.td0).len();
         let a1 = seq(self.td1).len();
-        assert(rec_measure(self.v()) == h + a0 + a1);
-        assert(rec_bytes_max() * h + rec_bytes_max() * a0 + rec_bytes_max() * a1 == rec_bytes_max() * (h + a0 + a1))
+        let a2 = seq(self.td2).len();
+        assert(rec_measure(self.v()) == h + a0 + a1 + a2);
+        assert(rec_bytes_max() * h + rec_bytes_max() * a0 + rec_bytes_max() * a1 + rec_bytes_max() * a2 == rec_bytes_max() * (h + a0 + a1 + a2))
             by (nonlinear_arith);
     }
 
@@ -151,22 +153,26 @@ impl Recovery {
         assert(bviews(rs) =~= self.backlog_v());
         lemma_entries_mem(seq(self.td0));
         lemma_entries_mem(seq(self.td1));
+        lemma_entries_mem(seq(self.td2));
         lemma_held_bound(self.v());
         crate::api::cost::lemma_rec_mem_value();
         let h = backlog_left(self.backlog_v());
-        let t = seq(self.td0).len() + seq(self.td1).len();
+        let t = seq(self.td0).len() + seq(self.td1).len() + seq(self.td2).len();
         assert(rec_bytes_max() == 616);
         let a0 = seq(self.td0).len();
         let a1 = seq(self.td1).len();
-        assert(rec_measure(self.v()) == h + a0 + a1);
+        let a2 = seq(self.td2).len();
+        assert(rec_measure(self.v()) == h + a0 + a1 + a2);
         assert(bseq_mem(rs) <= 616 * h);
         assert(entries_mem(seq(self.td0)) <= 616 * a0);
         assert(entries_mem(seq(self.td1)) <= 616 * a1);
-        assert(616 * h + 616 * a0 + 616 * a1 <= 616 * (3 * 1024)) by (nonlinear_arith)
+        assert(entries_mem(seq(self.td2)) <= 616 * a2);
+        assert(616 * h + 616 * a0 + 616 * a1 + 616 * a2 <= 616 * (3 * 1024)) by (nonlinear_arith)
             requires
-                h + a0 + a1 <= 3 * 1024,
+                h + a0 + a1 + a2 <= 3 * 1024,
         ;
-        assert(self.mem_r() == 1024 * 24 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1)));
+        assert(self.mem_r() == 1024 * 24 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1))
+            + entries_mem(seq(self.td2)));
         assert(rec_mem_cap() == 1916928);
         assert(616 * (3 * 1024) + 1024 * 24 == 1916928);
         assert((FIFO_CAP as nat) * fifo_slot_bytes() == 1024 * 24);

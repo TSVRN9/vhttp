@@ -1453,10 +1453,10 @@ fn calls_mint(p: &c::Program, t: &c::Term) -> bool {
 
 /// E6's early part (Task 16 F4, a refusal only): why root fn 0 may not mint, in this order: a fn other than the root
 /// mints or calls the root (`MintOutsideRoot`); a mint call on a cycle of the root (`MintInCycle`); two mint calls on
-/// one path (`MintTwice`); any mint, since no root is fixed as the shell's `turn` yet (`MintOutsideTurn`). `None` when
-/// no fn is mint-marked.
+/// one path (`MintTwice`); a mint when the root is not the shell's `turn` (`turn` false: `MintOutsideTurn`). `None` when
+/// no fn is mint-marked, or the root is the turn root and the refusals above pass.
 #[verifier::loop_isolation(false)]
-fn mint_why(p: &c::Program) -> Option<&'static [u8]> {
+fn mint_why(p: &c::Program, turn: bool) -> Option<&'static [u8]> {
     let n = p.fns.len();
     if n == 0 { return None; }
     let mut any = false;
@@ -1507,7 +1507,135 @@ fn mint_why(p: &c::Program) -> Option<&'static [u8]> {
         }
         b += 1;
     }
-    Some(b"MintOutsideTurn")
+    if turn { None } else { Some(b"MintOutsideTurn") }
+}
+
+/// `r[j..]` is `turn`, ending the path or followed by its own `::<..>` generics.
+fn turn_at(r: &Vec<u8>, j: usize) -> bool {
+    if j > r.len() || r.len() - j < 4 { return false; }
+    if !(r[j] == 116 && r[j + 1] == 117 && r[j + 2] == 114 && r[j + 3] == 110) { return false; }
+    let e = j + 4;
+    e == r.len() || (r.len() - e >= 3 && r[e] == 58 && r[e + 1] == 58 && r[e + 2] == 60)
+}
+
+/// The shell's turn root (E6, §5.2 rule 4): `shell::server::Server::turn` (the item's key when its impl has no type
+/// parameter), or `shell::server::Server::<..>::turn` with or without a `::<..>` of its own. The path is the root's key as
+/// the lowering names it; a looser match only widens which root may mint, and `mint_potential` validates every program it
+/// passes (the name carries no soundness).
+fn is_turn_root(r: &Vec<u8>) -> bool {
+    if !crate::policy::starts_pub(r, b"shell::server::Server::") { return false; }
+    if turn_at(r, 23) { return true; }
+    let mut j: usize = 23;
+    while j < r.len()
+        decreases r.len() - j,
+    {
+        // ">::" then `turn`
+        if r[j] == 62 && r.len() - j >= 3 && r[j + 1] == 58 && r[j + 2] == 58 && turn_at(r, j + 3) { return true; }
+        j += 1;
+    }
+    false
+}
+
+/// A mint potential's flags as the spec reads them.
+spec fn mp_seq(mp: &Vec<usize>) -> Seq<nat> { mp@.map_values(|x: usize| x as nat) }
+
+fn mpa(mp: &Vec<usize>, b: usize) -> (r: usize)
+    ensures r as nat == ctcore::mints::mp_at(mp_seq(mp), b as nat),
+{
+    if b < mp.len() { mp[b] } else { 0 }
+}
+
+/// `mint_block_ok` of fn 0's block `b`, exec.
+fn mint_block(p: &c::Program, mp: &Vec<usize>, b: usize) -> (r: bool)
+    requires p.fns@.len() > 0, b < p.fns@[0].blocks@.len(),
+    ensures r ==> ctcore::mints::mint_block_ok(*p, 0, mp_seq(mp), b as nat),
+{
+    let t = mpa(mp, b);
+    if t > 1 { return false; }
+    match &p.fns[0].blocks[b].term {
+        c::Term::Goto(b2) => mpa(mp, *b2) <= t,
+        c::Term::Assert(_, _, b2) => mpa(mp, *b2) <= t,
+        c::Term::Switch(_, ts, o) => {
+            if mpa(mp, *o) > t { return false; }
+            let mut k: usize = 0;
+            while k < ts.len()
+                invariant k <= ts@.len(),
+                    t as nat == ctcore::mints::mp_at(mp_seq(mp), b as nat),
+                    forall|j: int| 0 <= j < k ==> ctcore::mints::mp_at(mp_seq(mp), (#[trigger] ts@[j]).1 as nat) <= t as nat,
+                decreases ts.len() - k,
+            {
+                if mpa(mp, ts[k].1) > t { return false; }
+                k += 1;
+            }
+            true
+        },
+        c::Term::Call(c::Callee::Intr(_), _, _, next) => mpa(mp, *next) <= t,
+        c::Term::Call(c::Callee::Fn(h), _, _, next) => {
+            if *h >= p.fns.len() || *h == 0 { return false; }
+            if matches!(p.fns[*h].mark, c::Mark::Mint) { mpa(mp, *next) < t } else { mpa(mp, *next) <= t }
+        },
+        c::Term::Return => true,
+        c::Term::Abort => true,
+    }
+}
+
+/// The exec validator of `mints::mint_ok` for root fn 0 (E6): the candidate flag of block `b` is 1 iff a mint call block
+/// is reachable from `b` (itself included), then every `clean_fn` and `mint_block_ok` conjunct is checked. `None` when the
+/// candidate does not satisfy them (the root recurses, a call target is out of range, ...).
+#[verifier::loop_isolation(false)]
+fn mint_potential(p: &c::Program) -> (r: Option<Vec<usize>>)
+    ensures r matches Some(v) ==> ctcore::mints::mint_ok(*p, 0, mp_seq(&v)),
+{
+    if p.fns.len() == 0 { return None; }
+    let body = &p.fns[0];
+    let n = body.blocks.len();
+    let mut mp: Vec<usize> = Vec::new();
+    let mut b: usize = 0;
+    while b < n
+        invariant n == p.fns@[0].blocks@.len(), mp@.len() == b, b <= n,
+        decreases n - b,
+    {
+        let rs = reach(body, b);
+        let mut hit = false;
+        let mut x: usize = 0;
+        while x < n
+            decreases n - x,
+        {
+            if x < rs.len() && rs[x] && calls_mint(p, &body.blocks[x].term) { hit = true; }
+            x += 1;
+        }
+        mp.push(if hit { 1 } else { 0 });
+        b += 1;
+    }
+    let mut g: usize = 1;
+    while g < p.fns.len()
+        invariant 1 <= g, forall|h: nat| 1 <= h < g ==> #[trigger] ctcore::mints::clean_fn(*p, 0, h),
+        decreases p.fns.len() - g,
+    {
+        let mut c: usize = 0;
+        while c < p.fns[g].blocks.len()
+            invariant c <= p.fns@[g as int].blocks@.len(), g < p.fns@.len(),
+                forall|k: int| 0 <= k < c ==> (#[trigger] p.fns@[g as int].blocks@[k].term matches c::Term::Call(c::Callee::Fn(h), _, _, _) ==>
+                    (h as nat) < p.fns@.len() && h as nat != 0 && !(p.fns@[h as int].mark is Mint)),
+            decreases p.fns@[g as int].blocks@.len() - c,
+        {
+            if let c::Term::Call(c::Callee::Fn(h), _, _, _) = &p.fns[g].blocks[c].term {
+                if *h >= p.fns.len() || *h == 0 || matches!(p.fns[*h].mark, c::Mark::Mint) { return None; }
+            }
+            c += 1;
+        }
+        g += 1;
+    }
+    let mut b: usize = 0;
+    while b < mp.len()
+        invariant mp@.len() == p.fns@[0].blocks@.len(), b <= mp@.len(), p.fns@.len() > 0,
+            forall|k: nat| k < b ==> #[trigger] ctcore::mints::mint_block_ok(*p, 0, mp_seq(&mp), k),
+        decreases mp.len() - b,
+    {
+        if !mint_block(p, &mp, b) { return None; }
+        b += 1;
+    }
+    Some(mp)
 }
 
 /// A constant polynomial's value: `None` if it reads an atom or overflows.
@@ -1560,8 +1688,18 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
         f += 1;
     }
     if !ctcore::check::check_prog(&p, &ls) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"NotTyped"); }
-    if let Some(why) = mint_why(&p) { return none_line(Ghost(*m), Ghost(*pol), acc, r, why); }
-    if !no_mints(&p) { return Err(cat(b"mint_why passed a minting program: ", r.as_slice())); }
+    let turn = is_turn_root(r);
+    if let Some(why) = mint_why(&p, turn) { return none_line(Ghost(*m), Ghost(*pol), acc, r, why); }
+    // the turn root may mint (once per run): the validated potential; every other passing program has no mint
+    let nm = no_mints(&p);
+    let mut mp: Vec<usize> = Vec::new();
+    if !nm {
+        if !turn { return Err(cat(b"mint_why passed a minting program: ", r.as_slice())); }
+        match mint_potential(&p) {
+            Some(v) => { mp = v; },
+            None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MintNotOnce"),
+        }
+    }
     let (k1, sums, _certs) = match ctcore::infer_rel::analyze_rel(&p) {
         Ok(x) => x,
         Err(ctcore::infer_rel::RelWhy::NotConstant) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidLinear"),
@@ -1574,7 +1712,7 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
     let k0 = match const_value(poly) { Some(v) => v, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"RootNotConstant") };
     proof {
         lemma_root_claim(*m, *pol, r@, p, _infos@, ls@);
-        theorem_cost_rel_mir(*m, *pol, r@, p, _infos@, ls@, _certs@, sums@, k1 as nat, *poly, Seq::<nat>::empty());
+        theorem_cost_rel_mir(*m, *pol, r@, p, _infos@, ls@, _certs@, sums@, k1 as nat, *poly, if nm { Seq::<nat>::empty() } else { mp_seq(&mp) });
     }
     let mut l = Vec::new();
     put(&mut l, b"cost-rel ");

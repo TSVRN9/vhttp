@@ -2,13 +2,17 @@
 //! applied if they give keys above a level with data TLS has not consumed.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::apply::*;
 use super::cost::*;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
-use crate::server::TlsCall;
+use crate::glue::TlsCall;
 use byteq::budget::Budget;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
@@ -21,7 +25,7 @@ use tls::flight::{SpecTlsEvent, TlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_reader, spec_secrets_level};
 #[cfg(verus_keep_ghost)]
-use crate::server::level_rank;
+use crate::glue::level_rank;
 
 verus! {
 
@@ -119,7 +123,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.s.wf(),
             self.tls.wf(),
             !(l is OneRtt),
-            k == crate::server::level_kind(l),
+            k == crate::glue::level_kind(l),
             old(b).n() >= k_h3s(),
         ensures
             r == v_tls_unconsumed(self.view(), l, k),
@@ -163,6 +167,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_core_ok(old(self).view()),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
+            // N9 (SCT-R10): no CID issued, none polled.
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,

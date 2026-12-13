@@ -36,6 +36,7 @@ pub(crate) open spec fn wf_parts(
     chal_used: usize,
     hs_path: PathId,
     cid_updates: Seq<CidUpdate>,
+    issued_g: Seq<Seq<u8>>,
 ) -> bool {
     &&& ids.wf()
     &&& paths.wf()
@@ -62,14 +63,31 @@ pub(crate) open spec fn wf_parts(
     &&& sent_i.inflight_spec().len() + sent_h.inflight_spec().len() + sent_1.inflight_spec().len() <= MAX_INFLIGHT
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
+    // N9: the ghost mirror of the CIDs issued.
+    &&& local_cids.issued() == issued_g
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
 /// within `MAX_CID_LEN`. Its own part (rlimit): only the ops that push to the queue or move its room reveal it.
 #[verifier::opaque]
-pub(crate) open spec fn wf_cidq(cid_updates: Seq<CidUpdate>, live_i: bool, local_cids: LocalCids) -> bool {
+pub(crate) open spec fn wf_cidq(
+    cid_updates: Seq<CidUpdate>,
+    live_i: bool,
+    local_cids: LocalCids,
+    issued_g: Seq<Seq<u8>>,
+    add_mark: nat,
+    od_add: Seq<Seq<u8>>,
+    routed_g: Set<Seq<u8>>,
+    dirty_g: nat,
+    ids: HandshakeIds,
+) -> bool {
     &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
+    // N11: the log applied to the routed CIDs gives those in use (cid_route.rs).
+    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, local_cids.active_spec()))
     &&& cid_payloads_ok(cid_updates)
+    // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
+    &&& add_mark <= issued_g.len()
+    &&& adds_of(cid_updates) == od_add + issued_g.subrange(add_mark as int, issued_g.len() as int)
 }
 
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
