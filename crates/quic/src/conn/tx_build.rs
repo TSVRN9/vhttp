@@ -593,12 +593,6 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
     //# A PATH_RESPONSE frame MUST be sent on the network path where the
     //# PATH_CHALLENGE frame was received.
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
-    //= type=exception
-    //= reason=Congestion half holds (recovery cc_on_acked grows a window only for a record of the slot's current epoch); the RTT half, that a sample is taken only from a record of the sampled path's current epoch, is not yet proved at the connection. carryover tr-37 closes it.
-    //# Packets sent on the old path MUST NOT contribute to
-    //# congestion control or RTT estimation for the new path.
-    // One shared Recovery, so old-path records acked after on_path_validated still raise cwnd (carryover tr-37).
     // One datagram per owed response, outside congestion control (E2): on a validated path 62 bytes in draws 4800 out
     // (77:1), attacker-paced; every owed response in one 1200-byte packet gives 19:1 (carryover bind-path-amp).
     /// PATH_RESPONSE and PATH_CHALLENGE datagrams, ahead of data: one 1-RTT packet, not recorded (E2).
