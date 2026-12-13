@@ -16,9 +16,11 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod ack;
+pub mod codec_c;
 pub mod ack_track;
 pub mod aead;
 pub mod amp;
+pub mod bits;
 pub mod api;
 pub mod api_spec;
 pub use byteq::avl;
@@ -33,14 +35,15 @@ mod export_check;
 pub mod flow;
 pub mod frags;
 pub mod frame;
-pub mod h3_server;
 pub mod h3_server_api;
 pub mod h3_server_compose;
+pub mod h3s_drain;
 pub mod h3s_drive;
 pub mod h3s_event;
 pub mod h3s_g1;
 pub mod h3s_impl;
 pub mod h3s_glue;
+pub mod h3s_held;
 pub mod h3s_pend;
 pub mod h3s_rr;
 pub mod h3s_pump;
@@ -52,13 +55,16 @@ pub mod handshake;
 pub mod header;
 pub mod hp;
 pub mod idq;
+pub mod smallq;
 pub mod lifecycle;
+pub mod mem;
 pub mod path;
 pub mod payload;
 pub mod pipeline;
 pub mod pkt_ct;
 pub mod pn;
 pub mod protect;
+pub mod protect_b;
 pub mod ranges;
 pub mod reassembly;
 pub mod recovery;
@@ -75,6 +81,7 @@ pub mod stateless;
 pub mod stream_id;
 pub mod streams;
 pub mod tp;
+pub mod tp_parse_b;
 pub mod tp_machine;
 
 /// quictls builds its CRYPTO reads in exact buffers through this re-export (no byteq dependency of its own).

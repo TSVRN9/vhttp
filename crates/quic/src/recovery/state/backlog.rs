@@ -174,6 +174,7 @@ impl Recovery {
             new.records_total == old.records_total,
             new.td0 == old.td0,
             new.td1 == old.td1,
+            new.td2 == old.td2,
         ensures
             new.wf_r(),
             rec_step_push(old.v(), new.v(), k, lost, recs),
@@ -237,6 +238,7 @@ impl Recovery {
             new.n == old.n,
             new.td0 == old.td0,
             new.td1 == old.td1,
+            new.td2 == old.td2,
         ensures
             new.v().rtt == old.v().rtt,
             new.v().cc == old.v().cc,
@@ -264,10 +266,29 @@ impl Recovery {
         &&& x.bytes@ == o.bytes@.update(i, 0)
     }
 
+    /// The records space `k` holds.
+    pub fn space_count_of(&self, k: PacketKind) -> (r: u64)
+        requires
+            self.wf_r(),
+        ensures
+            r as nat == self.v().space_count[sp(k)],
+    {
+        self.space_count[Self::idx(k)]
+    }
+
+    /// Whether space `k` was never discarded.
+    pub fn space_live(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf_r(),
+        ensures
+            r == (self.v().space_gen[sp(k)] == 0),
+    {
+        self.space_gen[Self::idx(k)] == 0
+    }
+
     pub fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),
-            !(k is OneRtt),
             old(self).v().space_gen[sp(k)] < u32::MAX,
             old(self).v().space_gen[sp(k)] == 0,
             avl_wf(store),
@@ -292,7 +313,6 @@ impl Recovery {
     pub fn discard_core(&mut self, k: PacketKind, store: Tree<SentRecord>)
         requires
             old(self).wf_r(),
-            !(k is OneRtt),
             old(self).v().space_gen[sp(k)] < u32::MAX,
             old(self).v().space_gen[sp(k)] == 0,
             avl_wf(store),
@@ -332,6 +352,7 @@ impl Recovery {
                 self.len == old(self).len,
                 self.td0 == old(self).td0,
                 self.td1 == old(self).td1,
+                self.td2 == old(self).td2,
             decreases self.n - j,
         {
             let mut x = self.slots[j];
@@ -366,8 +387,10 @@ impl Recovery {
         let ghost nodes = seq(store).len();
         if i == 0 {
             self.td0 = store;
-        } else {
+        } else if i == 1 {
             self.td1 = store;
+        } else {
+            self.td2 = store;
         }
         proof {
             Self::lemma_discard_done(old(self), self, k, nodes);
@@ -378,7 +401,6 @@ impl Recovery {
     pub(in crate::recovery::state) proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
         requires
             old.wf_r(),
-            !(k is OneRtt),
             old.v().space_gen[sp(k)] == 0,
             nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
             new.n == old.n,
@@ -402,8 +424,9 @@ impl Recovery {
             new.fifo == old.fifo,
             new.head == old.head,
             new.len == old.len,
-            sp(k) == 0 ==> new.td1 == old.td1 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
-            sp(k) == 1 ==> new.td0 == old.td0 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
+            sp(k) == 0 ==> new.td1 == old.td1 && new.td2 == old.td2 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
+            sp(k) == 1 ==> new.td0 == old.td0 && new.td2 == old.td2 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
+            sp(k) == 2 ==> new.td0 == old.td0 && new.td1 == old.td1 && tree_ok(new.td2) && seq(new.td2).len() == nodes,
         ensures
             new.wf_r(),
             rec_step_discard(old.v(), new.v(), k, nodes),
@@ -414,6 +437,7 @@ impl Recovery {
         let n = old.n as nat;
         assert(old.td0 is None || i != 0);
         assert(old.td1 is None || i != 1);
+        assert(old.td2 is None || i != 2);
         assert(seq::<SentRecord>(None) =~= Seq::empty());
         // The slots' maps.
         assert(distinct(new.slots@, n)) by {

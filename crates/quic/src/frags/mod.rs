@@ -261,6 +261,56 @@ impl Frags {
     }
 }
 
+impl Frags {
+    /// T7: the store's bytes, each chunk's node and buffer.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        crate::mem::chunk_bytes(seq(self.t))
+    }
+
+    /// The chunks are exact (`cwf`), so the store's bytes are a node per chunk and the bytes held; a follower holds at
+    /// least `K` (`lemma_followers`), so at most `held / K` chunks beyond one per run.
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() == (crate::mem::CHUNK_NODE_BYTES as nat) * self.nodes() + self.held_spec() as nat,
+            self.nodes() <= self.count_spec() as nat + (self.held_spec() as nat) / (K as nat),
+    {
+        lemma_chunk_bytes_exact(seq(self.t));
+        self.lemma_followers();
+        self.lemma_size();
+        let n = self.nodes() as int;
+        let c = self.count_spec() as int;
+        let h = self.held_spec() as int;
+        if n > c {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered((K as int) * (n - c), h, K as int);
+            vstd::arithmetic::div_mod::lemma_div_multiples_vanish(n - c, K as int);
+        }
+    }
+}
+
+/// Exact chunks: a node each and their lengths.
+proof fn lemma_chunk_bytes_exact(s: Seq<(u64, CapVec<u8>)>)
+    requires
+        cwf(s),
+    ensures
+        crate::mem::chunk_bytes(s) == (crate::mem::CHUNK_NODE_BYTES as nat) * s.len() + sum_len(mp(s)),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert(cwf(d)) by {
+            assert forall|j: int| 0 <= j < d.len() implies (#[trigger] d[j]).1.wf() && d[j].1.cap() == d[j].1@.len() by {
+                assert(d[j] == s[j]);
+            }
+        }
+        lemma_chunk_bytes_exact(d);
+        assert(mp(s).drop_last() =~= mp(d));
+        assert(s.last() == s[s.len() - 1]);
+        vstd::arithmetic::mul::lemma_mul_is_distributive_add(crate::mem::CHUNK_NODE_BYTES as int, d.len() as int, 1);
+    }
+}
+
 } // verus!
 
 

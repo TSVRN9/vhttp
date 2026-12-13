@@ -397,3 +397,83 @@ pub fn root_tag_in(f: &[u8; 8]) -> u64 {
         None => 0,
     }
 }
+
+/// A pair whose fields part a public byte from a secret one (the deep tables' field separation, CT-PROVE9).
+pub struct Pair {
+    pub open: u64,
+    pub sec: u64,
+}
+
+/// Reads the public field behind a reference: followed per call site, so its result carries only that field's facts.
+#[inline(never)]
+fn open_of(p: &Pair) -> u64 {
+    p.open
+}
+
+/// A branch on a public field read behind a reference beside a secret field (a demo's source): the shallow test takes
+/// the referent's taint for the read and fails; the deep test (`dflow_ok`) parts the fields and passes.
+#[inline(never)]
+pub fn deep_field(x: u64) -> u64 {
+    let p = Pair { open: 3, sec: x };
+    if open_of(&p) == 0 { p.sec } else { 0 }
+}
+
+/// Hands back a pointer into its argument's memory through a local of its own (`q`): the exit link names `q`'s place,
+/// not the parameter's (docs/rca/2026-12-09-taint-deep-exit-links.md, CTP9-R11).
+#[inline(never)]
+fn open_mut(p: &mut Pair) -> &mut u64 {
+    let q = &mut *p;
+    &mut q.open
+}
+
+/// A secret written through the pointer `open_mut` returns, then a branch on the field it lands in (a demo's source):
+/// not clean, by either test.
+#[inline(never)]
+pub fn exit_link(x: u64) -> u64 {
+    let mut p = Pair { open: 0, sec: 1 };
+    *open_mut(&mut p) = x;
+    if p.open == 0 { 1 } else { 2 }
+}
+
+/// Hands its argument back (a demo excludes it, so its result carries every kind at its root path, `[]`).
+#[inline(never)]
+pub fn ext_ref(x: &u64) -> &u64 {
+    x
+}
+
+/// Copies the memory `p` points at into a local: in an instance whose context holds `p`'s facts only at `[]` (cut above
+/// the pointer), the copy must still take them (docs/rca/2026-12-09-taint-deep-exit-links.md, CTP9-R12).
+#[inline(never)]
+fn copy_from(p: &u64) -> u64 {
+    let mut y = 0u64;
+    unsafe { core::ptr::copy_nonoverlapping(p as *const u64, &mut y as *mut u64, 1) };
+    y
+}
+
+/// A branch on a copy of memory an excluded fn's result points at (a demo's source, with `ext_ref` excluded): not clean,
+/// by either test.
+#[inline(never)]
+pub fn cut_copy(x: u64) -> u64 {
+    let r = ext_ref(&x);
+    if copy_from(r) == 0 { 1 } else { 2 }
+}
+
+/// Branches on its argument; reached only through `pass_on`.
+#[inline(never)]
+fn branchy(x: u64) -> u64 {
+    if x == 0 { 1 } else { 2 }
+}
+
+/// Hands its argument to `branchy` (a demo excludes it).
+#[inline(never)]
+pub fn pass_on(x: u64) -> u64 {
+    branchy(x) ^ 1
+}
+
+/// A secret handed through an excluded fn to one that branches on it (a demo's source, with `pass_on` excluded): `branchy`
+/// is not clean; the excluded fn's instance takes the secret it is handed
+/// (docs/rca/2026-12-09-taint-deep-excluded-context.md).
+#[inline(never)]
+pub fn via_excl(x: u64) -> u64 {
+    pass_on(x)
+}

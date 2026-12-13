@@ -95,6 +95,7 @@ pub(super) fn fill(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64
         forall|k: nat| q <= k < q + n && !#[trigger] pos(mp(cl@)).contains(k) ==> off <= k < off + data@.len(),
     ensures
         r.0.wf(),
+        r.0.cap() == r.0@.len(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
         r.2@ <= 2 * n + 1,
@@ -2151,6 +2152,7 @@ impl Frags {
             crate::avl::wf(r),
             seq(r).len() == self.nodes(),
             forall|i: int| 0 <= i < seq(r).len() ==> #[trigger] self.view().contains_key(seq(r)[i].0 as nat),
+            crate::mem::chunk_bytes(seq(r)) == self.heap_bytes(),
     {
         proof {
             let f = self.fs();
@@ -2341,6 +2343,7 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         old(bud).n() >= 2 * n + 1,
     ensures
         r.0.wf(),
+        r.0.cap() == r.0@.len(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
         old(bud).n() - final(bud).n() <= 2 * n + 1,

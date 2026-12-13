@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -163,17 +163,20 @@ impl SpecConn {
 
     /// What could hold a stream, store or tree outside a teardown slot is empty: no streams, no CRYPTO byte held at any
     /// level, both Initial and Handshake spaces discarded and so their send contexts' sets moved to their slots
-    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13).
+    /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13). N8 (RFC
+    /// 9000 §10.2): the 1-RTT receive ranges and the undelivered stream events are gone too (`retire_one_rtt`).
     pub closed spec fn v_closed_retired(&self) -> bool {
         &&& self.streams.streams is None
         &&& forall|k: PacketKind| #[trigger] self.v_crypto_held(k) == 0
         &&& !self.live.live_i && !self.live.live_h
         &&& self.crypto.ctx_i.ranges_held() == 0
         &&& self.crypto.ctx_h.ranges_held() == 0
+        &&& self.spaces.recv_1.range_count() == 0
+        &&& self.streams.events.len() == 0
     }
 
     /// Level `k`'s CRYPTO stream.
-    pub open spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
+    pub closed spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
         match k {
             PacketKind::Initial => self.crypto.crx_i,
             PacketKind::Handshake => self.crypto.crx_h,
@@ -544,32 +547,13 @@ impl SpecConn {
         self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
-    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
-    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
-    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
-    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
+    /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
+    /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
+    /// fall back).
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        match self.rs {
-            Some(v) => pto_max(v, self.paths.paths.ids(), self.v_peer_mad_spec()),
-            None => self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec()),
-        }
-    }
-
-    /// When space `k`'s PTO fires: never for a dead space, with nothing in flight, or while §8.1
-    /// blocks sending (RFC 9002 §6.2.2.1).
-    pub closed spec fn v_pto_term(&self, k: PacketKind) -> Option<u64> {
-        let s = self.v_sent(k).inflight_spec();
-        if !self.v_live(k) || s.len() == 0 || self.v_amp_blocked_spec() {
-            None
-        } else {
-            Some(
-                crate::recovery::sat_add(
-                    s.last().time,
-                    self.rec.pto_us_spec(k, self.v_peer_mad_spec()),
-                ),
-            )
-        }
+        pto_max(self.rs->0, self.paths.paths.ids(), self.v_peer_mad_spec())
     }
 
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
@@ -694,6 +678,19 @@ impl SpecConn {
         self.v_streams_measure() + self.v_dead_measure() + self.v_open_weight() + self.v_ctx_weight()
     }
 
+    /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
+    /// the call on `path`.
+    pub closed spec fn v_rx_rec_req(&self, old: SpecConn, path: PathId) -> RxRecReq {
+        RxRecReq {
+            recorded: |x: (PacketKind, u64)| self.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
+            new_path: !old.v_has_path(path) && self.v_has_path(path),
+            discarded: old.v_live(PacketKind::Initial) && !self.v_live(PacketKind::Initial),
+            validated: |q: PathId|
+                q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
+                    && self.paths.paths.state_spec(q) is Validated,
+        }
+    }
+
     /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).
     pub closed spec fn v_send_room_spec(&self, id: u64) -> int {
         match self.streams.streams {
@@ -702,7 +699,8 @@ impl SpecConn {
         }
     }
 
-    pub closed spec fn v_sent(&self, k: PacketKind) -> SentPackets {
+    /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
+    pub closed spec fn v_sent(&self, k: PacketKind) -> SpecPns {
         match k {
             PacketKind::Initial => self.spaces.sent_i,
             PacketKind::Handshake => self.spaces.sent_h,
@@ -765,7 +763,6 @@ impl SpecConn {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
-                &&& forall|k: PacketKind| covers(r, #[trigger] self.v_pto_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
@@ -790,7 +787,6 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
-                &&& forall|k: PacketKind| later(#[trigger] self.v_pto_term(k), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
@@ -810,13 +806,17 @@ impl SpecConn {
         }
     }
 
-    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()`, and within the cap.
+    /// `tokens_registered`, as a set, is `peer_cids.used_tokens()` (none once Closed: N8, RFC 9000 §10.2, a Closed
+    /// connection's reset tokens leave the shell with its state), and within the cap.
     pub closed spec fn v_tokens_in_sync(&self) -> bool {
         &&& self.cids.tokens_registered.len() <= PEER_CID_CAP
         &&& forall|t: [u8; 16]|
             #![trigger self.cids.tokens_registered.contains(t)]
             #![trigger reset_match(self.cids.peer_cids.entries(), t@)]
-            self.cids.tokens_registered.contains(t) <==> reset_match(self.cids.peer_cids.entries(), t@)
+            self.cids.tokens_registered.contains(t) <==> !(self.lc.lc.phase_spec() is Closed) && reset_match(
+                self.cids.peer_cids.entries(),
+                t@,
+            )
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {
@@ -873,6 +873,15 @@ pub open spec fn v_crypto_held_ok(c: SpecConn) -> bool {
             // Each level's positions held plus its teardown slot's nodes: one store retired from at most a
             // datagram past `MAX_CRYPTO_BUFFER` (D6's slot bound).
             && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
+}
+
+/// The `n` bytes `crypto_read(k, ..)` hands over: level `k`'s received bytes (RFC 9000 §19.6: the CRYPTO frames' data
+/// at their offsets) from its read offset on (QS-G, QSG-G2).
+pub open spec fn v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat) -> Seq<u8> {
+    crate::reassembly::rfc_prefix(
+        crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+        c.v_crx_spec(k).base_spec() + n,
+    ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
 }
 
 /// How many bytes `crypto_read(k, max)` takes on an open connection: `max`, or every unread in-order byte if fewer.

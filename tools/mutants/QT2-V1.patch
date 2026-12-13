@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
-index a3d1f55a..bb1830f9 100644
+index 08f40ee8..b330f062 100644
 --- a/crates/quic/src/streams/mod.rs
 +++ b/crates/quic/src/streams/mod.rs
-@@ -269,7 +269,7 @@ pub open spec fn rfc_stream_frame_check(ids: StreamIds, f: SpecFrame) -> Option<
+@@ -272,7 +272,7 @@ pub open spec fn rfc_stream_frame_check(ids: StreamIds, f: SpecFrame) -> Option<
  /// gives the stream frame `f`, under the stream IDs `ids` (what we opened, the limits we sent). A stricter refusal
  /// than the table's fails `Streams::check`'s proof.
  pub open spec fn stream_check_allowed_err(ids: StreamIds, f: SpecFrame, c: u64) -> bool {

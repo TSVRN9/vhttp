@@ -7,21 +7,21 @@ use quic::pkt_ct::*;
 
 #[test]
 fn seal_open_ct_vectors() {
-    let pkt = seal_ct(&CLIENT, 2, 2, &[0x40, 0xaa], &[0x01], 22);
+    let pkt = seal_ct(&CLIENT, 2, 2, &[0x40, 0xaa], &[0x01], 22).0;
     assert_eq!(pkt, hex("47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d"));
-    let (pn, b0, pt) = open_ct(&pkt, 2, &CLIENT, Some(1)).unwrap();
+    let (pn, b0, pt) = open_ct(&pkt, 2, &CLIENT, Some(1)).0.unwrap();
     assert_eq!((pn, b0, pt), (2, 0x41, vec![1, 0, 0]));
     let mut bad = pkt.clone();
     bad[21] ^= 1;
-    assert!(open_ct(&bad, 2, &CLIENT, Some(1)).is_none());
+    assert!(open_ct(&bad, 2, &CLIENT, Some(1)).0.is_none());
 }
 
 #[test]
 fn seal_open_ct_every_pn_len() {
     for n in 1..=4u8 {
-        let pkt = seal_ct(&SERVER, 0x1234_5678, n, &[0x40, 1, 2, 3], &[0x01, 0x02], 40);
+        let pkt = seal_ct(&SERVER, 0x1234_5678, n, &[0x40, 1, 2, 3], &[0x01, 0x02], 40).0;
         assert_eq!(pkt.len(), 40);
-        let (pn, b0, pt) = open_ct(&pkt, 4, &SERVER, Some(0x1234_5677)).unwrap();
+        let (pn, b0, pt) = open_ct(&pkt, 4, &SERVER, Some(0x1234_5677)).0.unwrap();
         assert_eq!((pn, b0 & 3), (0x1234_5678, n - 1));
         let mut want = vec![1, 2];
         want.resize(40 - 4 - n as usize - 16, 0);

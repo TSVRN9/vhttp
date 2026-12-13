@@ -14,11 +14,10 @@ use crate::lifecycle::{IdleTimer, Lifecycle};
 use crate::path::Paths;
 use crate::ack_track::RecvPns;
 use super::conn_api::SpecRecovery;
-use crate::recovery::Recovery;
 use crate::recv_stream::StreamEvent;
 use crate::route::CidUpdate;
 use crate::send_stream::SendStream;
-use crate::sent::SentPackets;
+use crate::sent_store::SentStore;
 use crate::streams::{DeadStreams, Streams};
 use crate::tp::TransportParams;
 
@@ -48,17 +47,36 @@ pub struct SpecLifecycle {
     pub idle: IdleTimer,
 }
 
-/// The packet number spaces: received packet numbers (ACK state), sent-packet records, owed probes.
+/// A space's sent packet numbers (RFC 9000 §12.3, §13.1): the next to send and the largest the peer acknowledged. The
+/// recovery's store of the space holds them (`pns_of`; QC-6b: the connection's one packet number allocator).
+pub struct SpecPns {
+    pub next_pn: u64,
+    pub largest_acked: Option<u64>,
+}
+
+impl SpecPns {
+    pub open spec fn next_pn_spec(&self) -> u64 {
+        self.next_pn
+    }
+
+    pub open spec fn largest_acked_spec(&self) -> Option<u64> {
+        self.largest_acked
+    }
+}
+
+/// A store's packet numbers.
+pub open spec fn pns_of(s: SentStore) -> SpecPns {
+    SpecPns { next_pn: s.next_pn_spec(), largest_acked: s.largest_acked_spec() }
+}
+
+/// The packet number spaces: received packet numbers (ACK state) and sent packet numbers.
 pub struct SpecSpaces {
     pub recv_i: RecvPns,
     pub recv_h: RecvPns,
     pub recv_1: RecvPns,
-    pub sent_i: SentPackets,
-    pub sent_h: SentPackets,
-    pub sent_1: SentPackets,
-    pub probe_i: bool,
-    pub probe_h: bool,
-    pub probe_1: bool,
+    pub sent_i: SpecPns,
+    pub sent_h: SpecPns,
+    pub sent_1: SpecPns,
 }
 
 /// Which spaces are live; `complete` is the 1-RTT space's (the handshake completed).
@@ -90,6 +108,13 @@ pub struct SpecCids {
     pub peer_cids: PeerCids,
     pub cid_updates: Seq<CidUpdate>,
     pub tokens_registered: Seq<[u8; 16]>,
+    /// N9 (conn/cid_log.rs): the CIDs issued, how many a poll has taken, the unpolled original DCID.
+    pub issued_g: Seq<Seq<u8>>,
+    pub add_mark: nat,
+    pub od_add: Seq<Seq<u8>>,
+    /// N11 (conn/cid_route.rs): the CIDs the last poll left routed; how many polls took a log that was not fresh.
+    pub routed_g: Set<Seq<u8>>,
+    pub dirty_g: nat,
 }
 
 /// A connection's view.
@@ -98,8 +123,6 @@ pub struct SpecConn {
     pub hs: SpecHs,
     pub paths: SpecPaths,
     pub lc: SpecLifecycle,
-    /// Today's placeholder `Recovery`; becomes `SpecRecovery` (wt-6 D1/D5) with fill QREC-1, by an interface ruling.
-    pub rec: Recovery,
     pub spaces: SpecSpaces,
     pub live: SpecLive,
     pub crypto: SpecCrypto,
@@ -109,8 +132,8 @@ pub struct SpecConn {
     pub out_log: Seq<SpecOutDatagram>,
     /// The frames polled for the datagram being built (`polled_placed`).
     pub polled: Seq<SpecFrame>,
-    /// The budgeted chain's recovery by its D18 view (`RecSpaces::view`), on a connection `accept_b` built (CONN-IF,
-    /// ruling QC6A2-R10: `conn_has_backlog` and `backlog_step`'s progress read its backlog). No frame names it.
+    /// The recovery by its D18 view (`RecSpaces::view`; CONN-IF, ruling QC6A2-R10: `conn_has_backlog` and
+    /// `backlog_step`'s progress read its backlog). No frame names it. `Some` on every connection (QC-6b).
     pub rs: Option<SpecRecovery>,
 }
 

@@ -35,6 +35,24 @@ proof fn lemma_level(c: H3Conn, id: u64)
     }
 }
 
+/// A drain step's charge on either table fits the trait's call cost.
+proof fn lemma_drain_cost(c: H3Conn)
+    requires
+        c.wf(),
+    ensures
+        c_h3_drain(ht(c.reqs)) <= x_h3_call(c.mem_len()),
+        c_h3_drain(ht(c.unis)) <= x_h3_call(c.mem_len()),
+{
+    c.lemma_mem();
+    lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
+    lemma_ht_cost(c.unis, c_map(), c.mem_len());
+    lemma_ht_cost(c.reqs, c_map(), c.mem_len());
+    lemma_h3_cost_values();
+    assert(c_req_drop() + uni_tok::c_uni_drop() + 1 <= c_h3_unit()) by {
+        reveal_with_fuel(c_req_drop, 1);
+    }
+}
+
 /// An input call's cost on `d` bytes, with its output buffer, fits the trait's.
 proof fn lemma_in_cost(c: H3Conn, id: u64, d: nat)
     requires
@@ -145,6 +163,31 @@ impl H3Api for H3Conn {
     proof fn lemma_wf(&self) {
         self.lemma_mem();
         lemma_h3_inv(*self);
+        lemma_load_ok(*self);
+        lemma_view_eq(*self);
+    }
+
+    fn drain_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            lemma_drain_cost(*self);
+        }
+        self.drain_step_b(Tracked(b));
+    }
+
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_view_eq(*self);
+            lemma_h3_cost_values();
+        }
+        self.is_droppable_b(Tracked(b))
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            lemma_view_eq(self);
+            lemma_h3_cost_values();
+        }
+        self.drop_empty_b(Tracked(b));
     }
 
     fn new(Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
@@ -249,6 +292,29 @@ impl H3Api for H3Conn {
             lemma_kept_stop(*old(self), *self, stream_id, code, o0, out);
         }
         out
+    }
+
+    fn answerable(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            self.lemma_mem();
+            lemma_tables_open(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
+            lemma_ht_log(self.reqs);
+            lemma_cost_log2_mono(seq(self.reqs).len(), self.mem_len());
+            lemma_h3_cost_values();
+            lemma_view_acc(*self);
+            lemma_req_get(tv(self.reqs), self.rhist@, self.rstate@, stream_id);
+            let l = cost_log2(self.mem_len());
+            assert(1 * (ht(self.reqs) + 1) + 1 <= x_h3_call(self.mem_len())) by (nonlinear_arith)
+                requires
+                    ht(self.reqs) <= 2 * cost_log2(seq(self.reqs).len()) + 3,
+                    cost_log2(seq(self.reqs).len()) <= l,
+                    x_h3_call(self.mem_len()) == 0x4000 + 0x100 * (l + 1),
+            ;
+        }
+        match tbl_get_b(&self.reqs, stream_id, Tracked(b)) {
+            Some(e) => e.head && e.send_open && !e.resp_open,
+            None => false,
+        }
     }
 
     fn tracked(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

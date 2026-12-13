@@ -124,9 +124,10 @@ pub struct Recovery {
     fifo: CapVec<Batch>,
     head: usize,
     len: usize,
-    /// The discarded Initial and Handshake stores (D11), freed a node per `pump_step`.
+    /// The discarded stores (D11; the 1-RTT one at Closed, N8), freed a node per `pump_step`.
     td0: Tree<SentRecord>,
     td1: Tree<SentRecord>,
+    td2: Tree<SentRecord>,
 }
 
 impl Recovery {
@@ -156,7 +157,7 @@ impl Recovery {
             space_gen: self.space_gen@,
             records_total: self.records_total as nat,
             backlog: self.backlog_v(),
-            teardown: seq(self.td0).len() + seq(self.td1).len(),
+            teardown: seq(self.td0).len() + seq(self.td1).len() + seq(self.td2).len(),
         }
     }
 
@@ -183,8 +184,10 @@ impl Recovery {
             0 <= j < FIFO_CAP && (j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
         &&& tree_ok(self.td0)
         &&& tree_ok(self.td1)
+        &&& tree_ok(self.td2)
         &&& self.space_gen[0] == 0 ==> self.td0 is None
         &&& self.space_gen[1] == 0 ==> self.td1 is None
+        &&& self.space_gen[2] == 0 ==> self.td2 is None
         &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix())
         &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), self.space_gen@, i as nat)
     }
@@ -240,6 +243,7 @@ impl Recovery {
             self.len == 0,
             self.td0 is None,
             self.td1 is None,
+            self.td2 is None,
         ensures
             self.v() == rec_init(first),
     {
@@ -324,6 +328,7 @@ impl Recovery {
             len: 0,
             td0: None,
             td1: None,
+            td2: None,
         };
         proof {
             assert(r.loss_time@ =~= seq![None::<u64>, None, None]);
@@ -382,9 +387,10 @@ impl Recovery {
             lemma_rec_cost_values();
             lemma_tree_len(self.td0);
             lemma_tree_len(self.td1);
+            lemma_tree_len(self.td2);
         }
         tick(Tracked(b), 1);
-        self.len > 0 || self.td0.is_some() || self.td1.is_some()
+        self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
     /// `has_backlog` on no budget, for the connection's budget-free getter (CONN-IF; ruling QC6A2-R2's pattern: the
@@ -398,8 +404,9 @@ impl Recovery {
         proof {
             lemma_tree_len(self.td0);
             lemma_tree_len(self.td1);
+            lemma_tree_len(self.td2);
         }
-        self.len > 0 || self.td0.is_some() || self.td1.is_some()
+        self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
     pub fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
@@ -694,6 +701,7 @@ impl Recovery {
             new.len == old.len,
             new.td0 == old.td0,
             new.td1 == old.td1,
+            new.td2 == old.td2,
         ensures
             new.v().rtt == old.v().rtt,
             new.v().cc == old.v().cc,
@@ -717,6 +725,7 @@ impl Recovery {
             new.len == old.len,
             new.td0 == old.td0,
             new.td1 == old.td1,
+            new.td2 == old.td2,
             new.space_gen == old.space_gen,
             new.lost_n == old.lost_n,
         ensures
@@ -745,6 +754,7 @@ impl Recovery {
             new.len == old.len,
             new.td0 == old.td0,
             new.td1 == old.td1,
+            new.td2 == old.td2,
             new.space_gen == old.space_gen,
             new.lost_n == old.lost_n,
             x.run@ == slot_fold(x, old.prefix()),

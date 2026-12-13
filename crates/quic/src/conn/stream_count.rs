@@ -570,33 +570,6 @@ impl Connection {
         }
     }
 
-    /// `streams_quiet` with nothing appended is `streams_rx`.
-    pub(super) proof fn lemma_rx_quiet(o: Connection, c: Connection)
-        requires
-            o.wf(),
-            Connection::streams_quiet(o, c),
-            c.events == o.events,
-            Connection::no_revival(o, c),
-        ensures
-            Connection::streams_rx(o, c),
-            Connection::ev_load(o, c) == 0,
-    {
-        reveal(parts::wf_streams);
-        assert(o.wf_streams());
-        let e = o.events@;
-        lemma_ev_load_none(e);
-        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
-        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
-        if let Some(s0) = o.streams {
-            let s1 = c.streams->0;
-            if s1 == s0 {
-                lemma_peer_step_refl(s0, ev_pushed(e, e));
-            } else {
-                lemma_peer_quiet(s0, s1);
-            }
-        }
-    }
-
     /// `streams_rx` composes.
     pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection)
         requires

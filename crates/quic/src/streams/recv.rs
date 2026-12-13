@@ -159,6 +159,8 @@ impl Streams {
         &&& new.measure() <= old.measure()
         &&& old.stream_backlog_spec() ==> new.measure() < old.measure()
         &&& !old.stream_backlog_spec() ==> new == old && new_ev == old_ev
+        // QS-G (G9): the events queued weigh at most the budget plus one (one `Data` event).
+        &&& h3s_events_load(ev_pushed(old_ev, new_ev)) <= budget as nat + 1
         &&& r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap() + c_rempty()
             + c_sfree()
     }
@@ -191,6 +193,7 @@ impl Streams {
         let ghost ev0 = ev@;
         proof {
             lemma_deliver_none(s0, ev0);
+            lemma_ev_load_none(ev0);
         }
         proof {
             lemma_queue_ok(self.entries@, self.q);
@@ -256,6 +259,7 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
             head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
+            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
             r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -325,6 +329,9 @@ impl Streams {
         }
         proof {
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
+            if !has_recv {
+                lemma_ev_load_none(ev0);
+            }
         }
         Ghost(c + c2 + cw1 + cw2)
     }
@@ -836,6 +843,8 @@ impl Streams {
         &&& new.measure() <= old.measure()
         &&& old.stream_backlog_spec() ==> new.measure() < old.measure()
         &&& !old.stream_backlog_spec() ==> new == old && new_ev == old_ev
+        // QS-G (G9): the events queued weigh at most the budget ticked for them plus one (one `Data` event).
+        &&& h3s_events_load(ev_pushed(old_ev, new_ev)) <= budget as nat + 1
     }
 
     /// `on_frame_b`'s postcondition but its cost: `on_frame_ensures` without the cost.
@@ -989,6 +998,7 @@ impl Streams {
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
             head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
+            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -1056,6 +1066,9 @@ impl Streams {
         }
         proof {
             lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
+            if !has_recv {
+                lemma_ev_load_none(ev0);
+            }
         }
     }
 
@@ -1473,6 +1486,7 @@ impl Streams {
         let ghost ev0 = ev@;
         proof {
             lemma_deliver_none(s0, ev0);
+            lemma_ev_load_none(ev0);
         }
         proof {
             lemma_queue_ok(self.entries@, self.q);

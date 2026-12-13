@@ -16,9 +16,10 @@ pub open spec fn c_pump_rec() -> nat {
     crate::api::cost::x_rec(2) + (max_entries() + 1) * c_gc() + (crate::sent::MAX_REC_FRAMES as nat) * c_ack_part()
 }
 
-/// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), and the recovery pump's.
+/// One `backlog_step`: the streams' delivery and the teardown (`B_PUMP + c_dsome()`), the recovery pump's, and a Closed
+/// connection's 1-RTT store's move to the teardown (`x_rec(0)`, N8).
 pub open spec fn c_bstep() -> nat {
-    B_PUMP as nat + c_dsome() + c_pump_rec()
+    B_PUMP as nat + c_dsome() + c_pump_rec() + crate::api::cost::x_rec(0)
 }
 
 /// `c_bstep()` is within `ConnApi::backlog_step`'s bound.
@@ -102,7 +103,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).pend@ == pend_with(old(self).pend@, k, Multiset::empty()),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
@@ -130,7 +130,6 @@ impl Connection {
                 Connection::rec_kept(pre, *self),
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
-                self.budgeted() == pre.budgeted(),
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
                 pend_kept_but(pre.pend@, self.pend@, k),
                 self.rx_measure() <= pre.rx_measure(),
@@ -183,7 +182,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).pend@ == pend_with(old(self).pend@, k, Multiset::empty()),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_ack_part() * p.frames@.len(),
@@ -209,7 +207,6 @@ impl Connection {
                 Connection::rec_kept(pre, *self),
                 Connection::streams_quiet(pre, *self),
                 self.events == pre.events,
-                self.budgeted() == pre.budgeted(),
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
                 pend_kept_but(pre.pend@, self.pend@, k),
                 self.rx_measure() <= pre.rx_measure(),
@@ -252,12 +249,12 @@ proof fn lemma_pop_pieces(r0: RecSpaces, r1: RecSpaces, k0: PacketKind, ds: Seq<
         r1.pieces(k0).add(desc_pieces(ds)) == r0.pieces(k0),
         forall|k: PacketKind| crate::api::recovery::sp(k) != crate::api::recovery::sp(k0) ==> #[trigger] r1.pieces(k) == r0.pieces(k),
     ensures
-        padd(pend_with(pend_empty(), k0, desc_pieces(ds)), rs_pend_of(Some(r1))) == padd(pend_empty(), rs_pend_of(Some(r0))),
+        padd(pend_with(pend_empty(), k0, desc_pieces(ds)), rs_pend_of(r1)) == padd(pend_empty(), rs_pend_of(r0)),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
     reveal(rs_pend_of);
     reveal(padd);
-    let (x0, x1) = (rs_pend_of(Some(r0)), rs_pend_of(Some(r1)));
+    let (x0, x1) = (rs_pend_of(r0), rs_pend_of(r1));
     let e = pend_empty();
     let np = pend_with(e, k0, desc_pieces(ds));
     assert(x0.i == r0.pieces(PacketKind::Initial) && x0.h == r0.pieces(PacketKind::Handshake) && x0.o == r0.pieces(PacketKind::OneRtt));
@@ -285,7 +282,7 @@ proof fn lemma_pop_none(r0: RecSpaces, r1: RecSpaces)
     requires
         forall|k: PacketKind| #[trigger] r1.pieces(k) == r0.pieces(k),
     ensures
-        rs_pend_of(Some(r1)) == rs_pend_of(Some(r0)),
+        rs_pend_of(r1) == rs_pend_of(r0),
 {
     reveal(rs_pend_of);
 }
@@ -302,37 +299,28 @@ impl Connection {
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, pend: final(self).pend, ..*old(self) }),
-            final(self).budgeted() == old(self).budgeted(),
             final(self).rec_w() <= old(self).rec_w(),
-            old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             match r {
                 None => final(self).pend@ == old(self).pend@,
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
-            old(self).rs is Some ==> final(self).rs is Some && super::rec_room::pump_round(old(self).rs->0, final(self).rs->0),
+            super::rec_room::pump_round(old(self).rs, final(self).rs),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
         proof { reveal(parts::wf_pn); }
         let mad = self.peer_mad();
         let ghost o = *self;
-        let mut res: Option<(bool, PacketKind, SentRecord)> = None;
-        if let Some(r) = &mut self.rs {
-            let now = r.clock_val();
-            let ghost r0 = *r;
-            res = r.pump_b(mad, now, Tracked(bud));
-            proof {
-                super::rec_room::lemma_pump_timer(r0.view(), r.view(), mad, now);
-            }
-        }
+        let now = self.rs.clock_val();
+        let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
+            super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);
             o.lemma_rec_backlog_rs();
             Connection::lemma_epoch_kept(o, *self);
-            if o.rs is Some {
-                let (r0, r1) = (o.rs->0, self.rs->0);
-                match &res {
-                    None => lemma_pop_none(r0, r1),
-                    Some((l, k0, p)) => lemma_pop_pieces(r0, r1, *k0, p.frames@),
-                }
+            let (r0, r1) = (o.rs, self.rs);
+            match &res {
+                None => lemma_pop_none(r0, r1),
+                Some((l, k0, p)) => lemma_pop_pieces(r0, r1, *k0, p.frames@),
             }
         }
         if let Some((_, k, p)) = &res {
@@ -384,7 +372,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).pend@ == pend_empty(),
-            final(self).budgeted() == old(self).budgeted(),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
     {
@@ -443,11 +430,11 @@ impl Connection {
                 ..*old(self)
             }),
             Connection::streams_quiet(*old(self), *final(self)),
-            final(self).budgeted() == old(self).budgeted(),
             final(self).rec_w() <= old(self).rec_w(),
-            old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
+            old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
-            old(self).rs is Some ==> final(self).rs is Some && super::rec_room::pump_round(old(self).rs->0, final(self).rs->0),
+            super::rec_room::pump_round(old(self).rs, final(self).rs),
+            Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_pump_rec(),
     {
         let ghost o = *self;

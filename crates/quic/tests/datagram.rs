@@ -52,7 +52,7 @@ fn short29() -> OutPacket {
 fn a3_server_initial_len() {
     let crypto90 = hex(A3)[9..].to_vec();
     assert_eq!(crypto90.len(), 90);
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let p = pkt(
         PacketKind::Initial,
         &[],

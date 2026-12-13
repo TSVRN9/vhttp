@@ -32,33 +32,55 @@ DOMAIN = {
     'hs_path': 'hs', 'ids': 'hs', 'local_tp': 'hs', 'peer_tp': 'hs', 'hs_done': 'hs',
     'paths': 'paths', 'chal_used': 'paths', 'spin': 'paths',
     'lc': 'lc', 'idle': 'lc',
-    'recovery': 'rec',
     'recv_i': 'spaces', 'recv_h': 'spaces', 'recv_1': 'spaces',
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
-    'probe_i': 'spaces', 'probe_h': 'spaces', 'probe_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
+    'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
     'out_log': None, 'polled': None,
 }
-# A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
-# record stores here, with SpecConn's type, and reruns the tool.
-VIEW_EXPR = {'rec': 'self.recovery'}
+# View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
+# (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
+VIRTUAL = {'sent_i': 'pns_of(self.rs.store(PacketKind::Initial))',
+           'sent_h': 'pns_of(self.rs.store(PacketKind::Handshake))',
+           'sent_1': 'pns_of(self.rs.store(PacketKind::OneRtt))'}
 # View fields outside DOMAIN (CONN-IF, ruling QC6A2-R10): the budgeted chain's recovery `rs`, by its D18 view, so
 # `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
 # transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
 # every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
-EXTRA_VIEW = {'rs': 'match self.rs { Some(r) => Some(r.view()), None => None }'}
-# Fields an op's budgeted body may write beyond what the old body's text shows (a frame may only be weaker than the
-# truth). CONN-IF (QC6A2-R10, accepted): `backlog_step` pumps the recovery backlog, whose acknowledged and lost
-# HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update `hs_done`, `local_cids` and `peer_cids`
-# (RFC 9000 §13.3).
-MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
+EXTRA_VIEW = {'rs': 'Some(self.rs.view())'}
+# Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
+# the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
+# recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
+# `hs_done`, `local_cids` and `peer_cids`, RFC 9000 §13.3). Each frame is a public promise the fill proves on the
+# budgeted twin: a set here only shrinks by a proof, and an op not listed takes `writes` of its `_b` body (or its own).
+FRAME_WRITES = {
+    'backlog_step': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'local_cids', 'peer_cids', 'streams'},
+    'close': {'dead', 'lc', 'now', 'streams'},
+    'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
+    'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
+    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
+    'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
+    'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
+    'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
+    'poll_stream_events': {'events', 'streams'},
+    'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'stream_release': {'streams'},
+    'stream_reset': {'streams'},
+    'stream_stop_sending': {'streams'},
+    'stream_write': {'streams'},
+}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -148,18 +170,19 @@ def rewrite(name, method, text):
     out = []
     for ln in text:
         for r in recv:
+            for f, e in VIRTUAL.items():
+                ln = ln.replace(e.replace('self.', r + '.'), '%s.%s.%s' % (r, DOMAIN[f], f))
+        for r in recv:
             for m in re.finditer(r'\b%s\.(\w+)\b(?!\s*\()' % re.escape(r), ln.split('//')[0]):
                 if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) != 'pend':
                     sys.exit('sc_conn_view: %s reads Connection.%s, which has no SpecConn domain (add it to DOMAIN and '
-                             'SpecConn, or to VIEW_EXPR)' % (name, m.group(1)))
+                             'SpecConn, or to VIRTUAL)' % (name, m.group(1)))
         for r in recv:
             def sub(m):
                 f = m.group(1)
                 dom = DOMAIN[f]
                 if dom is None:
                     path = '%s.%s' % (r, f)  # a top-level field of the view
-                elif f == 'recovery':
-                    path = '%s.rec' % r
                 elif f == 'now':
                     path = '%s.now' % r
                 else:
@@ -205,7 +228,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -233,6 +256,10 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limit
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
+# its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
+STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
+    'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
@@ -247,6 +274,29 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
+PATHS_STEP = {
+    'accept': ['conn_accept_paths(r, path)'],
+    'on_datagram': ['conn_paths_within(old, new, path)'],
+    'on_timeout': ['conn_paths_kept(old, new)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
+}
+# N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
+# keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
+CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
+                                                                           'on_handshake_complete')}
+CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
+# for a fresh log (then the log was valid), and appends token updates only after the log.
+CIDS_STEP['poll_cid_updates'] = [
+    'new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)',
+    'new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })',
+    'old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, '
+    'old.cids.cid_updates)',
+    'forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) '
+    'is AddToken || new_out[i] is RemoveToken',
+    'new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP',
+]
 
 
 def conjuncts(body):
@@ -307,6 +357,12 @@ def step_of(name, text, frames):
     if op in REC_STEP:
         kept.append('    // CONN-IF (QC6A2-R10): the recovery pump\'s progress (conn/rec_view.rs).\n' +
                     '\n'.join('    &&& ' + c for c in REC_STEP[op]))
+    if op in PATHS_STEP:
+        kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in CIDS_STEP:
+        kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
     return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
@@ -317,7 +373,7 @@ def step_of(name, text, frames):
 # over-approximated (a `&mut self` fn that assigns a field, calls a method on it, indexes it, or borrows it `&mut`), so
 # the frame can only be weaker than the truth; the fill that implements ConnApi proves it.
 # ---------------------------------------------------------------------------------------------------------------------
-FIELDS = list(DOMAIN) + ['pend']
+FIELDS = list(DOMAIN) + ['pend', 'rs']
 
 
 def exec_fns(src_):
@@ -379,10 +435,6 @@ def frame_of(op, w):
             if d not in w:
                 cl.append('    &&& new.%s == old.%s' % (d, d))
             continue
-        if d == 'rec':
-            if 'recovery' not in w:
-                cl.append('    &&& new.rec == old.rec')
-            continue
         if not any(f in w for f in fs):
             cl.append('    &&& new.%s == old.%s' % (d, d))
         else:
@@ -408,7 +460,7 @@ def header(lines, what, frees=(), conn_names=()):
     o = ['//! GENERATED by tools/sc_conn_view.py from quic::conn (do not edit by hand; rerun the tool): ' + what,
          'use vstd::prelude::*;', '', 'use super::conn_view::*;']
     if 'step' in what:
-        o += ['#[allow(unused_imports)]', 'use super::conn_vocab::*;']
+        o += ['#[allow(unused_imports)]', 'use super::conn_vocab::*;', '#[allow(unused_imports)]', 'use super::conn_paths::*;']
         # the transcribed free fns by name, so they win over `crate::conn::*`'s `Connection` versions
         o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use super::conn_vocab::{%s};' % ', '.join(frees)]
     o += ['#[allow(unused_imports)]', 'use crate::conn::*;']
@@ -419,7 +471,8 @@ def header(lines, what, frees=(), conn_names=()):
     for ln in lines[:200]:
         if ln.startswith('verus!'):
             break
-        if re.match(r'use (crate|byteq|wire)::', ln):
+        # conn_view's names come in through the glob above (a copied `use` would drop its `#[cfg]`)
+        if re.match(r'use (crate|byteq|wire)::', ln) and not ln.startswith('use crate::api_spec::conn_view::'):
             o += ['#[allow(unused_imports)]', ln]
     if 'step' in what:
         o += ['#[allow(unused_imports)]', 'use crate::datagram::SpecPlain;']
@@ -567,11 +620,9 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
     for f, dm in DOMAIN.items():
         doms.setdefault(dm if dm is not None else f, []).append(f)
     for dm, fs in doms.items():
-        val = lambda f: 'self.%s%s' % (f, '@' if f in VIEWED else '')
+        val = lambda f: VIRTUAL[f] if f in VIRTUAL else 'self.%s%s' % (f, '@' if f in VIEWED else '')
         if dm in STRUCT:
             o.append('            %s: %s { %s },' % (dm, STRUCT[dm], ', '.join('%s: %s' % (f, val(f)) for f in fs)))
-        elif dm == 'rec':
-            o.append('            rec: %s,' % VIEW_EXPR['rec'])
         else:
             o.append('            %s: %s,' % (dm, val(fs[0])))
     o += ['            %s: %s,' % (f, e) for f, e in EXTRA_VIEW.items()]
@@ -614,7 +665,11 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
         if n in OPAQUE:
             # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
             o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
-        o += ['        %s;' % unf, '    }', '}', '']
+        o.append('        %s;' % unf)
+        # a value holding closures (`rx_rec_req`): each closure field equal by extensionality
+        for f in re.findall(r'(\w+): \|\w+: [^|]+\|', '\n'.join(body) if isinstance(body, list) else body):
+            o.append('        assert(%s.%s =~= %s.%s);' % (lhs, f, rhs, f))
+        o += ['    }', '}', '']
     o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
@@ -656,7 +711,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []):
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
@@ -791,11 +846,18 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(MAY_WRITE):
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.
-    frames = {op: frame_of(op, writes(fns, op, set()) | MAY_WRITE.get(op, set())) for op in ops if op in fns and op != 'accept'}
+    def write_set(op):
+        if op in FRAME_WRITES:
+            return FRAME_WRITES[op]
+        w = writes(fns, op + '_b' if op + '_b' in fns else op, set())
+        # VIRTUAL: a body that writes `rs` may move its stores' packet numbers.
+        return w | set(VIRTUAL) if 'rs' in w else w
+    frames = {op: frame_of(op, write_set(op)) for op in ops
+              if (op in FRAME_WRITES or op in fns or op + '_b' in fns) and op != 'accept'}
     free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
     o = header(lines, "`ConnApi`'s step relations: `Connection::<op>_ensures` over `SpecConn`, with\n"
                "//! each op's frame (design §9.10).", free_names, [n for n in conn_names if n not in free_names])

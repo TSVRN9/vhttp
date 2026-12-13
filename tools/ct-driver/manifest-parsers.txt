@@ -33,20 +33,20 @@ root quic::route::ct_eq_token
 # shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq
 # secret, the certificate's shape (node count, octet lengths, each node's factor range) public. shell is the dumped
 # crate of its run; it calls crypto::rsa::rsasp1 (crypto's labels, ct-lib.sh ct_labels).
-root shell::load::pratt::check_nodes
-root shell::load::pratt::prime_listed
-root shell::load::rsakey::rsa_arith_ok
+root loader::load::pratt::check_nodes
+root loader::load::pratt::prime_listed
+root loader::load::rsakey::rsa_arith_ok
 # shell's key-file parse (SH-LOAD): the DER shape pass (`der_shape`: b secret, its output the shape, which the parse on
 # it, pkcs8_lay and key_cert_lay, reads as public) and the copies at the shape's ranges (`pkcs8_fill`, `key_cert_fill`:
 # b secret, the layout public; pkcs8_fill also returns the ECPrivateKey version check, the accept bit).
-root shell::load::dershape::der_shape
-root shell::load::pkcs8::pkcs8_fill
-root shell::load::pratt::key_cert_fill
+root loader::load::dershape::der_shape
+root loader::load::pkcs8::pkcs8_fill
+root loader::load::pratt::key_cert_fill
 # shell's PEM decode (SH-COST-PEM): the PEM shape pass (`pem_shape`: b secret, its output the shape, which the line scan
 # `pem::pem_step` reads as public), the block text at the text lines' ranges (`pem_text`: b secret, the ranges public),
 # the pad count (`b64_pads`: the characters secret, its result declared public, the decoded length mod 3) and the decode
 # (`b64_dec`: the characters secret, the pad count public; the alphabet and pad-bit checks masked into the returned bit).
-root shell::load::pemshape::pem_shape
-root shell::load::pem::pem_text
-root shell::load::b64::b64_pads
-root shell::load::b64::b64_dec
+root loader::load::pemshape::pem_shape
+root loader::load::pem::pem_text
+root loader::load::b64::b64_pads
+root loader::load::b64::b64_dec

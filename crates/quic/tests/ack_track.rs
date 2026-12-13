@@ -6,7 +6,7 @@ use quic::payload::PacketKind;
 
 #[allow(non_snake_case)]
 fn A(largest: u64, delay: u64, first_range: u64, ranges: Vec<(u64, u64)>) -> AckFrame {
-    AckFrame { largest, delay, first_range, ranges, ecn: None }
+    AckFrame { largest, delay, first_range, ranges: ranges.into(), ecn: None }
 }
 
 fn with(kind: PacketKind, pns: &[u64]) -> RecvPns {
@@ -20,7 +20,7 @@ fn with(kind: PacketKind, pns: &[u64]) -> RecvPns {
 /// The smallest packet number the frame acknowledges.
 fn smallest(a: &AckFrame) -> u64 {
     let mut s = a.largest - a.first_range;
-    for &(gap, len) in &a.ranges {
+    for &(gap, len) in &a.ranges.to_vec() {
         s = s - gap - 2 - len;
     }
     s

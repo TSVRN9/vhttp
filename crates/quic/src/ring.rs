@@ -24,7 +24,7 @@ pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
 
 /// The connection receive window our transport parameters advertise at most (`initial_max_data`): 1 MiB, ngtcp2's
 /// server-example default (quinn leaves it unbounded and quiche leaves it to the embedder; a ring's per-stream window
-/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `lemma_conn_mem_parts` bounds the receive rings by it.
+/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `Connection::lemma_mem` (T7) bounds the receive rings by it.
 pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
 
 
@@ -383,21 +383,19 @@ proof fn lemma_take_step(m: Map<nat, u8>, base: nat, pos: nat, nxt: nat, o: Seq<
     assert(o + run(from(m, pos), pos, (nxt - pos) as nat) =~= run(m, base, (nxt - base) as nat));
 }
 
-/// `PAGE` positions: `bytes` and their `have` flags; `held` counts the flags set.
+/// `PAGE` positions: `bytes` and their `have` flags (an inline bitmap, CMEM-R3); `held` counts the flags set.
 pub struct Page {
     bytes: CapVec<u8>,
-    have: CapVec<bool>,
+    have: crate::bits::Bits256,
     held: u16,
 }
 
 impl Page {
     spec fn ok(&self) -> bool {
         &&& self.bytes.wf()
-        &&& self.have.wf()
         &&& self.bytes@.len() == 256
         &&& self.have@.len() == 256
         &&& self.bytes.cap() == 256
-        &&& self.have.cap() == 256
         &&& self.held as nat == count(self.have@)
     }
 
@@ -442,7 +440,7 @@ impl Page {
                 work <= 3 * (i - lo),
             decreases hi - i,
         {
-            if !*self.have.index(i) {
+            if !self.have.get(i) {
                 self.bytes.set(i, src[j + (i - lo)]);
                 proof {
                     lemma_count_set(self.have@, i as int, true);
@@ -527,8 +525,8 @@ impl Page {
     }
 }
 
-/// A page of zeros with no flag set: two buffers (each an allocation and its 256 zero-filled slots, ruling R8),
-/// 512 pushes and the box.
+/// A page of zeros with no flag set: its buffer (an allocation and its 256 zero-filled slots, ruling R8), 256 pushes,
+/// the flag words and the box; charged at the bound set when the flags were a second buffer (CMEM-R3 kept it).
 fn new_page() -> (r: (Box<Page>, Ghost<nat>))
     ensures
         r.0.ok(),
@@ -537,25 +535,19 @@ fn new_page() -> (r: (Box<Page>, Ghost<nat>))
 {
     let ghost mut work: nat = 514;
     let mut bytes: CapVec<u8> = CapVec::new(256);
-    let mut have: CapVec<bool> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
         invariant
             bytes.wf(),
-            have.wf(),
             bytes.cap() == 256,
-            have.cap() == 256,
             i <= 256,
             bytes@.len() == i,
-            have@ == Seq::new(i as nat, |_x: int| false),
+            have@ == Seq::new(256, |_x: int| false),
             work == 514 + 2 * i,
         decreases 256 - i,
     {
         bytes.push(0);
-        have.push(false);
-        proof {
-            assert(have@ =~= Seq::new((i + 1) as nat, |_x: int| false));
-        }
         i = i + 1;
         proof {
             work = work + 2;
@@ -1290,7 +1282,7 @@ impl Ring {
                             lemma_dm(p as nat);
                             assert(self.pg(self.rel(p as nat)) is Some);
                         }
-                        *g.have.index((p % PAGE) as usize)
+                        g.have.get((p % PAGE) as usize)
                     },
                     None => false,
                 }
@@ -1816,6 +1808,170 @@ pub open spec fn c_rempty() -> nat {
     NP_MAX as nat + 1
 }
 
+// ---- T7: the ring's bytes ----
+
+/// A page's box (`size_of::<Page>()`, checked by rustc below); its byte buffer is counted at its capacity.
+pub const PAGE_BOX_BYTES: usize = 72;
+
+/// One slot of a ring's slot vector (`Option<Box<Page>>`, checked by rustc below).
+pub const SLOT_BYTES: usize = 8;
+
+/// The most bytes one allocated page takes: its box and its `PAGE`-byte buffer.
+pub open spec fn page_bytes() -> nat {
+    PAGE_BOX_BYTES as nat + PAGE as nat
+}
+
+/// The allocated pages of slots `s`.
+spec fn nsome(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        nsome(s.drop_last()) + if s.last() is Some {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// T7: an allocated page's bytes: its box and its byte buffer's capacity (CMEM-R1: every field named, so a field
+/// added later needs a term here).
+spec fn page_heap(p: Page) -> nat {
+    let Page { bytes, have: _, held: _ } = p;
+    PAGE_BOX_BYTES as nat + bytes.cap()
+}
+
+/// The bytes the allocated pages of slots `s` take: each one's box and its buffer's capacity.
+spec fn slots_bytes(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        slots_bytes(s.drop_last()) + match s.last() {
+            Some(b) => page_heap(*b),
+            None => 0,
+        }
+    }
+}
+
+proof fn lemma_nsome_cat(a: Seq<Option<Box<Page>>>, b: Seq<Option<Box<Page>>>)
+    ensures
+        nsome(a + b) == nsome(a) + nsome(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_nsome_cat(a, b.drop_last());
+    }
+}
+
+/// Every allocated page's buffer has `PAGE` bytes, so the pages take `page_bytes()` each.
+proof fn lemma_slots_bytes(s: Seq<Option<Box<Page>>>)
+    requires
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]) is Some ==> s[i]->0.bytes.cap() == 256,
+    ensures
+        slots_bytes(s) == nsome(s) * page_bytes(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() && (#[trigger] d[i]) is Some implies d[i]->0.bytes.cap() == 256 by {
+            assert(d[i] == s[i]);
+        }
+        lemma_slots_bytes(d);
+        assert(s.last() == s[s.len() - 1]);
+        assert(page_bytes() == 328);
+        assert(s.drop_last() == d);
+        if s.last() is Some {
+            assert(s.last()->0.bytes.cap() == 256);
+            assert(nsome(s) == nsome(d) + 1);
+            assert(slots_bytes(s) == slots_bytes(d) + 328);
+            assert(nsome(d) * 328 + 328 == (nsome(d) + 1) * 328) by (nonlinear_arith);
+        } else {
+            assert(nsome(s) == nsome(d));
+            assert(slots_bytes(s) == slots_bytes(d));
+        }
+    } else {
+        assert(slots_bytes(s) == 0);
+        assert(nsome(s) == 0);
+    }
+}
+
+impl Ring {
+    /// T7: the bytes the ring holds: its slot vector at its capacity, and each allocated page's box and buffer.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let Ring { base: _, first: _, np: _, w: _, slots } = *self;
+        match slots {
+            Some(v) => v.cap() * (SLOT_BYTES as nat) + slots_bytes(v@),
+            None => 0,
+        }
+    }
+
+    /// The pages of relative pages `[0, k)` are the allocated slots of the vector read from `first` on.
+    proof fn lemma_npages_rot(&self, v: CapVec<Option<Box<Page>>>, k: nat)
+        requires
+            self.inv(),
+            self.slots == Some(v),
+            k <= self.np,
+        ensures
+            self.npages(k) == nsome((v@.skip(self.first as int) + v@.take(self.first as int)).take(k as int)),
+        decreases k,
+    {
+        let rot = v@.skip(self.first as int) + v@.take(self.first as int);
+        if k > 0 {
+            self.lemma_npages_rot(v, (k - 1) as nat);
+            let j = (k - 1) as nat;
+            assert(rot.take(k as int).drop_last() =~= rot.take(j as int));
+            assert(rot.take(k as int).last() == rot[j as int]);
+            assert(rot[j as int] == v@[self.sl(j) as int]);
+        }
+    }
+
+    /// The ring's bytes: at most a full slot vector and `page_bytes()` per allocated page.
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= (NP_MAX * SLOT_BYTES) as nat + self.pages() * page_bytes(),
+    {
+        if let Some(v) = self.slots {
+            let f = self.first as int;
+            let n = self.np as int;
+            let rot = v@.skip(f) + v@.take(f);
+            assert(rot.len() == n);
+            assert forall|i: int| 0 <= i < v@.len() && (#[trigger] v@[i]) is Some implies v@[i]->0.bytes.cap() == 256 by {
+                let j: nat = if i >= f { (i - f) as nat } else { (i + n - f) as nat };
+                assert(self.sl(j) == i);
+                assert(self.pg(j) is Some);
+            }
+            lemma_slots_bytes(v@);
+            self.lemma_npages_rot(v, self.np as nat);
+            assert(rot.take(n) =~= rot);
+            assert(v@ =~= v@.take(f) + v@.skip(f));
+            lemma_nsome_cat(v@.take(f), v@.skip(f));
+            lemma_nsome_cat(v@.skip(f), v@.take(f));
+            assert(self.np as nat <= NP_MAX) by {
+                assert(self.w <= MAX_RECV_WINDOW);
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(self.w as int + 255, 0x1_0000int + 255, 256);
+                assert((0x1_0000int + 255) / 256 == 256) by (compute_only);
+            }
+            assert(nsome(v@) == nsome(rot));
+            assert(self.pages() == nsome(rot));
+            assert(slots_bytes(v@) == self.pages() * page_bytes());
+            assert(v.cap() * (SLOT_BYTES as nat) <= (NP_MAX * SLOT_BYTES) as nat) by (nonlinear_arith)
+                requires
+                    v.cap() <= NP_MAX,
+            ;
+        }
+    }
+}
+
 // ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
 // `bud`; the old fns above stay for the callers that have not converted.
 
@@ -1830,27 +1986,21 @@ fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
     let ghost b0 = bud.n();
     tick(Tracked(bud), 514);
     let mut bytes: CapVec<u8> = CapVec::new(256);
-    let mut have: CapVec<bool> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
         invariant
             bytes.wf(),
-            have.wf(),
             bytes.cap() == 256,
-            have.cap() == 256,
             i <= 256,
             bytes@.len() == i,
-            have@ == Seq::new(i as nat, |_x: int| false),
+            have@ == Seq::new(256, |_x: int| false),
             b0 >= 1027,
             b0 - bud.n() == 514 + 2 * i,
         decreases 256 - i,
     {
         tick(Tracked(bud), 2);
         bytes.push(0);
-        have.push(false);
-        proof {
-            assert(have@ =~= Seq::new((i + 1) as nat, |_x: int| false));
-        }
         i = i + 1;
     }
     proof {
@@ -1904,7 +2054,7 @@ impl Page {
             decreases hi - i,
         {
             tick(Tracked(bud), 3);
-            if !*self.have.index(i) {
+            if !self.have.get(i) {
                 self.bytes.set(i, src[j + (i - lo)]);
                 proof {
                     lemma_count_set(self.have@, i as int, true);
@@ -2448,6 +2598,10 @@ impl Ring {
 }
 
 } // verus!
+
+// T7: the sizes `Ring::heap_bytes` counts.
+const _: () = assert!(core::mem::size_of::<Page>() <= PAGE_BOX_BYTES);
+const _: () = assert!(core::mem::size_of::<Option<Box<Page>>>() <= SLOT_BYTES);
 
 #[cfg(feature = "test-support")]
 impl Ring {

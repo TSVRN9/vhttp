@@ -16,7 +16,9 @@ use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
@@ -26,10 +28,10 @@ verus! {
 
 /// The CRYPTO bytes one TLS step may take per level: the datagram's own (`receive`'s `max`).
 pub open spec fn feed_max(d: Seq<u8>) -> nat {
-    if d.len() <= crate::server::MAX_FEED {
+    if d.len() <= crate::glue::MAX_FEED {
         d.len()
     } else {
-        crate::server::MAX_FEED as nat
+        crate::glue::MAX_FEED as nat
     }
 }
 
@@ -48,6 +50,18 @@ pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Opt
     } else {
         None
     }
+}
+
+/// N6 (UNITS-C): the most events one `QuicServerApi` call returns. h3's glue sizes a pump's batch at 7 events per
+/// stream event it feeds (`h3s_pump_ev_cap`: `7 * EV_CAP`, `h3s_drive::pump_core`), and each event-returning call runs
+/// one pump: `settle`'s (`accept`, `receive`, `pump_backlog`), `H3ServerApi::on_timeout`'s or `on_reset_candidate`'s.
+pub open spec fn qs_ev_cap() -> nat {
+    qs_pumps_per_call() * quic::h3_server_api::h3s_pump_ev_cap()
+}
+
+/// The h3 pumps one event-returning `QuicServerApi` call composes (N6).
+pub open spec fn qs_pumps_per_call() -> nat {
+    1
 }
 
 /// `receive`'s intermediate states: `s1` after the pipeline, `s2` after TLS's step, `s2b` after the refeed's pipeline
@@ -100,8 +114,12 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
+    // N6: one pump's events (`settle`).
+    &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
         receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
@@ -128,7 +146,7 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_i == 0
     &&& s.fed_h == 0
     &&& s.stash is None
-    &&& s.log == Seq::<crate::server::TlsCall>::empty()
+    &&& s.log == Seq::<crate::glue::TlsCall>::empty()
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -144,8 +162,12 @@ pub open spec fn accepted_ok(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, res)
+    // N6: one pump's events (`settle`), none when refused.
+    &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // C34 (ruling COORD-R6): nothing owed yet is lost.
+    &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
 
 pub open spec fn accept_mid(
@@ -166,6 +188,8 @@ pub open spec fn accept_mid(
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
     &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
+    // N7 (COORD-R3b): TLS's step keeps the stash (empty here).
+    &&& s2.stash == s1.stash
     &&& qs_ensures_settle(s2, q, Seq::empty(), ev)
 }
 
@@ -179,8 +203,12 @@ pub open spec fn timeout_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_timeout(old, new, now, rand, Seq::empty(), ev)
+    // N6: one pump's events (`H3ServerApi::on_timeout`).
+    &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure). The composition of the
@@ -194,7 +222,13 @@ pub open spec fn pump_step(
     ev: Seq<AppEvent>,
     prog: (nat, nat, nat),
 ) -> bool {
-    qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    // N6: one pump's events (`settle`).
+    &&& ev.len() <= qs_ev_cap()
+    // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
+    &&& qs_paths(new).subset_of(qs_paths(old))
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.
@@ -211,6 +245,8 @@ pub open spec fn respond_step(
     &&& qs_ensures_send_response(old, new, id, resp, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `send_body(id, data, fin) -> (r, ev)`: through `H3ServerApi::send_body`, the key slots synced.
@@ -227,6 +263,8 @@ pub open spec fn send_body_step(
     &&& qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 

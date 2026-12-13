@@ -1,6 +1,6 @@
 //! QC-6: the connection-side tie between a space's sent store (`sent_store`) and the recovery view (`RecoveryApi`),
-//! and the lemmas that meet `push_batch`'s, `on_discard`'s and `on_ack_sample`'s requires from it (carryover
-//! `qrec-conn`; R7's catch, RCA 2026-12-06-recovery-backlog-bound).
+//! and the lemmas that meet `push_batch`'s, `on_discard`'s and `on_ack_sample`'s requires from it (R7's catch, RCA
+//! 2026-12-06-recovery-backlog-bound).
 //!
 //! A live space `k`'s records are either in its store (`r`: the store's records, as `recs_view`) or in the backlog's
 //! live batches; `space_count[k]` and `space_bytes[k]` count exactly those two parts.
@@ -236,7 +236,6 @@ pub proof fn lemma_discard_req(v: SpecRecovery, k: PacketKind, r: Seq<SpecRecord
 pub proof fn lemma_discard_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, nodes: nat)
     requires
         rec_inv(v),
-        !(k is OneRtt),
         v.space_gen[sp(k)] < u32::MAX,
         rec_step_discard(v, w, k, nodes),
     ensures

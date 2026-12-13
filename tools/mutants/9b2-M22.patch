@@ -1,14 +1,14 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index f7fecbf1..5f37c29c 100644
+index 5b4948c6..ef2c437d 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
-@@ -442,8 +442,9 @@ impl Page {
+@@ -440,8 +440,9 @@ impl Page {
                  work <= 3 * (i - lo),
              decreases hi - i,
          {
 +            // Mutant 9b2-M22: a later writer overwrites a held byte.
 +            self.bytes.set(i, src[j + (i - lo)]);
-             if !*self.have.index(i) {
+             if !self.have.get(i) {
 -                self.bytes.set(i, src[j + (i - lo)]);
                  proof {
                      lemma_count_set(self.have@, i as int, true);

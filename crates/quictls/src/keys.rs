@@ -3,6 +3,7 @@ use tls::hkdf_label::*;
 use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -48,13 +49,14 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
 }
 
 #[ct::secret(secret)] #[ct::public(label)]
-fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 16])
+fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         label_ok(label@),
     ensures
-        r@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
+        r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
+        r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
 {
-    let v = hkdf_expand_label(secret, label, &[], 16);
+    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 16);
     let vs = v.as_slice();
     let mut r = [0u8; 16];
     let mut i: usize = 0;
@@ -70,17 +72,18 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 16])
         i += 1;
     }
     assert(r@ =~= v@);
-    r
+    (r, Ghost(we + 16))
 }
 
 #[ct::secret(secret)] #[ct::public(label)]
-fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 12])
+fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
     requires
         label_ok(label@),
     ensures
-        r@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
+        r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
+        r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
 {
-    let v = hkdf_expand_label(secret, label, &[], 12);
+    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 12);
     let vs = v.as_slice();
     let mut r = [0u8; 12];
     let mut i: usize = 0;
@@ -96,7 +99,7 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 12])
         i += 1;
     }
     assert(r@ =~= v@);
-    r
+    (r, Ghost(we + 12))
 }
 
 #[ct::secret(secret)]
@@ -104,11 +107,7 @@ pub fn packet_keys(secret: &[u8; 32]) -> (r: PacketKeys)
     ensures
         r@ == rfc_packet_keys(secret@),
 {
-    hide(spec_hkdf_expand_label);
-    let key = expand_16(secret, &LABEL_QUIC_KEY);
-    let iv = expand_12(secret, &LABEL_QUIC_IV);
-    let hp = expand_16(secret, &LABEL_QUIC_HP);
-    PacketKeys { key, iv, hp }
+    packet_keys_w(secret).0
 }
 
 #[ct::secret(dcid)]
@@ -118,13 +117,103 @@ pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
     ensures
         r@ == rfc_initial_keys(dcid@),
 {
+    initial_keys_w(dcid).0
+}
+
+/// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each and their copies.
+pub open spec fn x_packet_keys() -> nat {
+    0x1000
+}
+
+/// `initial_keys`' work for a `d`-octet connection ID: HKDF-Extract over it, two HKDF-Expand-Label to 32 octets and
+/// two `packet_keys`.
+pub open spec fn x_initial_keys(d: nat) -> nat {
+    3 * d + 0x4000
+}
+
+proof fn lemma_expand_consts()
+    ensures
+        c_expand_label(8, 0, 16) + 16 <= 1300,
+        c_expand_label(7, 0, 12) + 12 <= 1300,
+        c_expand_label(7, 0, 16) + 16 <= 1300,
+        c_expand_label(9, 0, 32) + 32 <= 1300,
+{
+    assert(c_expand_label(8, 0, 16) == 1243) by (compute);
+    assert(c_expand_label(7, 0, 12) == 1232) by (compute);
+    assert(c_expand_label(7, 0, 16) == 1236) by (compute);
+    assert(c_expand_label(9, 0, 32) == 1266) by (compute);
+}
+
+/// `packet_keys`, with its work.
+#[ct::secret(secret)]
+pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
+    ensures
+        r.0@ == rfc_packet_keys(secret@),
+        r.1@ <= x_packet_keys(),
+{
     hide(spec_hkdf_expand_label);
-    let init = hkdf_extract(&INITIAL_SALT, dcid);
+    hide(c_expand_label);
+    proof {
+        lemma_expand_consts();
+    }
+    let (key, Ghost(w1)) = expand_16(secret, &LABEL_QUIC_KEY);
+    let (iv, Ghost(w2)) = expand_12(secret, &LABEL_QUIC_IV);
+    let (hp, Ghost(w3)) = expand_16(secret, &LABEL_QUIC_HP);
+    (PacketKeys { key, iv, hp }, Ghost(w1 + w2 + w3))
+}
+
+/// `initial_keys`, with its work.
+#[ct::secret(dcid)]
+pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
+    requires
+        dcid@.len() <= quic::codes::MAX_CID_LEN,
+    ensures
+        r.0@ == rfc_initial_keys(dcid@),
+        r.1@ <= x_initial_keys(dcid@.len()),
+{
+    hide(spec_hkdf_expand_label);
+    hide(c_expand_label);
+    proof {
+        lemma_expand_consts();
+    }
+    let (init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
     let e: Vec<u8> = Vec::new();
     assert(e@ =~= Seq::<u8>::empty());
-    let c = hkdf_expand_label_32(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let s = hkdf_expand_label_32(&init, &LABEL_SERVER_IN, e.as_slice());
-    KeyPair { rx: packet_keys(&c), tx: packet_keys(&s) }
+    let (c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
+    let (s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (rx, Ghost(wr)) = packet_keys_w(&c);
+    let (tx, Ghost(wt)) = packet_keys_w(&s);
+    (KeyPair { rx, tx }, Ghost(wx + wc + ws + wr + wt))
+}
+
+/// `packet_keys` on the budget (AEAD-COST).
+pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: PacketKeys)
+    requires
+        old(bud).n() >= x_packet_keys(),
+    ensures
+        r@ == rfc_packet_keys(secret@),
+        old(bud).n() - final(bud).n() <= x_packet_keys(),
+{
+    let (r, Ghost(w)) = packet_keys_w(secret);
+    tick(Tracked(bud), 0x1000);
+    assert(w <= 0x1000);
+    r
+}
+
+/// `initial_keys` on the budget (AEAD-COST).
+pub fn initial_keys_b(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: KeyPair)
+    requires
+        dcid@.len() <= quic::codes::MAX_CID_LEN,
+        old(bud).n() >= x_initial_keys(dcid@.len()),
+    ensures
+        r@ == rfc_initial_keys(dcid@),
+        old(bud).n() - final(bud).n() <= x_initial_keys(dcid@.len()),
+{
+    let (r, Ghost(w)) = initial_keys_w(dcid);
+    // dcid is at most MAX_CID_LEN (20) octets
+    tick(Tracked(bud), 3 * (dcid.len() as u64) + 0x4000);
+    assert(w <= 3 * dcid@.len() + 0x4000);
+    r
 }
 
 } // verus!

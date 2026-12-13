@@ -41,6 +41,9 @@
     A capacity or term is checked to occur, not to be what `wf` proves or what the sum counts.
   - Carryover `sc-mem-parts-fields` replaces the script with a Verus obligation: a `heap_bytes(c)` summed over every
     heap-owning field from its own `wf` capacity, with `conn_inv` proving `heap_bytes(c) <= conn_mem_cap()`.
+  - Closed by CONN-MEM (2026-12-09): `Connection::mem_len` (crates/quic/src/conn/mem.rs) destructures every field,
+    so a new field fails to compile until it has a term, and `Connection::lemma_mem` proves the sum within
+    `conn_mem_cap()` from `wf` (ruling CMEM-R1). tools/heap_fields.py and its table are retired.
 - **Found by the catch on its first run**:
   - Second instance: `Connection.cid_updates` (`Vec<CidUpdate>`) had no capacity in `wf` and no memory term.
     - It grew by an `Add` per CID we issue and a `Remove` per CID the peer retires (RFC 9000 §5.1.1, §19.16) until

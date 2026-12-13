@@ -6,16 +6,22 @@
 //! fields, so its ensures read the same over the view.
 use vstd::prelude::*;
 
-use crate::server::TlsCall;
+use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::server::{level_rank, rx_bound};
+use crate::glue::{level_rank, rx_bound};
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{v_rec_backlog, v_rec_measure};
+use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
+#[cfg(verus_keep_ghost)]
+use h3::api::{h3_droppable, h3_load};
+#[cfg(verus_keep_ghost)]
+use h3::limits::H3_MAX_PEER_STREAMS;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
@@ -45,6 +51,11 @@ pub struct SpecRand {
     pub tls: Seq<u8>,
 }
 
+/// N9 (SCT-R10): the CIDs a call given `r` may issue: the four ranges of each of the connection's draws.
+pub open spec fn qs_rand_cids(r: SpecRand) -> Seq<Seq<u8>> {
+    rand_cids(r.conn) + rand_cids(r.refeed) + rand_cids(r.complete)
+}
+
 impl SpecQuicServer {
     pub open spec fn v_conn_spec(&self) -> SpecConn {
         self.h3s.conn
@@ -68,13 +79,25 @@ impl SpecQuicServer {
     }
 
     /// D13's backlog: unread CRYPTO bytes at a level TLS expects while open, a stream with bytes or its FIN left to
-    /// deliver while open, or a non-empty teardown slot.
+    /// deliver while open, a non-empty teardown slot, or h3 still tracking a stream once the connection has left Open
+    /// (ruling QSG-R3: h3's tables drain through `H3ServerApi::drain_h3`).
     pub open spec fn v_has_backlog_spec(&self) -> bool {
         let c = self.h3s.conn;
         ||| c.v_phase_spec() is Open && self.v_crypto_pending_spec()
         ||| c.v_phase_spec() is Open && c.v_stream_backlog()
         ||| c.v_td_pending()
         ||| v_rec_backlog(c)
+        ||| !(c.v_phase_spec() is Open) && !h3_droppable(self.h3s.h3)
+    }
+
+    /// h3's part of the measure (ruling QSG-R3): its whole stream credit until the connection has left Open and h3 is
+    /// closed, then the streams it still tracks, one fewer per `drain_h3`.
+    pub open spec fn v_h3_measure(&self) -> nat {
+        if self.h3s.conn.v_phase_spec() is Open || !self.h3s.h3.closed {
+            2 * H3_MAX_PEER_STREAMS as nat
+        } else {
+            h3_load(self.h3s.h3)
+        }
     }
 
     /// Unread CRYPTO bytes at a level at or above TLS's.
@@ -99,7 +122,7 @@ impl SpecQuicServer {
             (2 * (MAX_UDP_PAYLOAD + 1) + rx_bound()) as nat
         } else {
             0nat
-        })
+        }) + self.v_h3_measure()
     }
 
     pub open spec fn v_pending_unread(&self) -> nat {
@@ -134,6 +157,21 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k)
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
+    // Recovery's weight does not rise (QSG-R10: `pump_backlog`'s measure, D13).
+    &&& v_rec_measure(c) <= v_rec_measure(o)
+    // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).
+    &&& c.streams.events == o.streams.events
+    // N7 (COORD-R3): nor move a path in or out.
+    &&& conn_paths_kept(o, c)
+}
+
+/// N7 (COORD-R3, COORD-R3b): the paths the connection has received on: those it holds, and the stashed datagram's
+/// (D13: a datagram whose 1-RTT packet waited for keys was received on its path, which its refeed may admit later).
+pub open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
+    conn_paths(v.v_conn_spec()) + match v.stash {
+        Some((_, p)) => set![p],
+        None => Set::<PathId>::empty(),
+    }
 }
 
 /// quictls's `loads_ok`, over the view.

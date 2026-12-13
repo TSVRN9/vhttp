@@ -5,7 +5,7 @@
 //! cost in the budget (T8's Verus half, with the shares of `x_turn` in `theorem`).
 //!
 //! The trait is sealed: only `shell` implements it, so the unverified adapter cannot instantiate `Server` with units
-//! of its own. `boot`'s loader clause is `load::config_of` (fills SH-6, SH-7 and SH-8): `None` from it gives no
+//! of its own. `boot`'s loader clause is `loader::load::config_of` (fills SH-6, SH-7 and SH-8): `None` from it gives no
 //! server, and a server runs with exactly its chains. Not stated here, by the plan's split:
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
@@ -15,9 +15,12 @@ use vstd::prelude::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::load::config_of;
+use loader::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::compose::slot_tail;
+use tls::config::ServerConfig;
 use byteq::budget::Budget;
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
@@ -34,13 +37,16 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// The invariants every `wf` implies, over the view: T7's per-slot bound (`mem_ok`), the size
-/// within `n_max()` (so `X_TURN` bounds every turn), and every timer and backlog entry naming a slot (so a due timer or
-/// a backlog entry always has a slot step to take).
+/// within `n_max()` (so `X_TURN` bounds every turn), every timer and backlog entry naming a slot (so a due timer or
+/// a backlog entry always has a slot step to take), and teardown's hook (rule 7): a Closed connection's slot is in the
+/// backlog ring until it is removed, so its drain steps are scheduled.
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+        ==> s.backlog.contains(c)
 }
 
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
@@ -64,11 +70,12 @@ pub open spec fn observable(e: Ev, last_now: u64) -> bool {
     }
 }
 
-/// A unit's frame (Review Focus 2) and what `turn` needs of it: every slot but `touched` is unchanged with its timer
-/// (`units_frame`), the touched slot exists afterwards (so `transmit` may run on it), the clock is the turn's, and the
-/// size grows by at most `size_step()` (so `transmit`'s cost fits `x_turn`, `lemma_units_fit_turn`).
+/// What `turn` needs of a unit: the slot `transmit` is to run on exists afterwards (`touched`; `None` when the unit
+/// touched no slot or removed it), the clock is the turn's, and the size grows by at most `size_step()` (so
+/// `transmit`'s cost fits `x_turn`, `lemma_units_fit_turn`). The frames (Review Focus 2) are each run step's
+/// (`unit_ok`'s `units_frame`).
 pub open spec fn unit_frame(old: SpecServer, new: SpecServer, touched: Option<ConnId>) -> bool {
-    &&& units_frame(old, new, touched)
+    &&& new.cfg == old.cfg
     &&& touched matches Some(c) ==> new.slots.contains_key(c)
     &&& new.last_now == old.last_now
     &&& new.size <= old.size + size_step()
@@ -93,14 +100,24 @@ pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
     sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
 }
 
-mod private {
+pub(crate) mod private {
     pub trait Sealed {
 
     }
 
 }
 
-pub trait Units: Sized + private::Sealed {
+/// A unit's result: the slot `transmit` runs on, and its tail's slot and views (`slot_tail`: the shell's own calls
+/// after the main step, `Unit::Slot` steps from the view after the main step, `vs[0]`, to the unit's last view).
+pub type UnitOut = (Option<ConnId>, Ghost<ConnId>, Ghost<Seq<SpecServer>>);
+
+/// The tail of a unit's result `r` ends at `new`.
+pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
+    &&& slot_tail(r.1@, r.2@)
+    &&& r.2@.last() == new
+}
+
+pub trait Units<'a>: Sized + private::Sealed {
     spec fn view(&self) -> SpecServer;
 
     spec fn wf(&self) -> bool;
@@ -131,10 +148,12 @@ pub trait Units: Sized + private::Sealed {
             self.tables_mem() <= mem_tables(),
     ;
 
-    /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `load::config_of`'s,
-    /// fills SH-6..8). `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from
-    /// `Io::random`.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16]) -> (r: Option<Self>)
+    /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
+    /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
+    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
+        Self,
+    >)
         ensures
             r matches Some(u) ==> u.wf() && booted(u.view()),
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
@@ -155,51 +174,74 @@ pub trait Units: Sized + private::Sealed {
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
-    /// Negotiation or Retry answer goes out through `io` in this unit. `r` is the slot it touched.
+    /// Negotiation answer goes out through `io` in this unit; then the shell's own calls on the slot it
+    /// touched (`tail_ok`). `r.0` is that slot, if it is still there.
     fn on_datagram<I: Io>(
         &mut self,
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &mut [u8; RAND_POOL],
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: Option<ConnId>)
+    ) -> (r: UnitOut)
         requires
             old(self).wf(),
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
             final(self).wf(),
-            dispatch_ok(old(self).view(), d@, from, now, rand_of(rnd@), final(self).view()),
-            admitted_ok(old(self).view(), final(self).view()),
-            unit_frame(old(self).view(), final(self).view(), r),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            admitted_ok(old(self).view(), r.2@[0]),
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
     ;
 
-    /// One due timer's slot step (`timeout_step`); `r` is that slot.
-    fn on_timer(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: ConnId)
+    /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
+    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
             old(b).n() >= x_timer(old(self).size()),
         ensures
             final(self).wf(),
-            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(rnd@) }, final(self).view()),
-            unit_frame(old(self).view(), final(self).view(), Some(r)),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            unit_ok(old(self).view(), Unit::Timer { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Deferred { pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
-    /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog); `r` is that slot.
-    fn pump(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: ConnId)
+    /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
+    /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there.
+    fn pump(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             old(self).view().backlog.len() > 0,
             old(b).n() >= x_pump(old(self).size()),
         ensures
             final(self).wf(),
-            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(rnd@) }, final(self).view()),
-            unit_frame(old(self).view(), final(self).view(), Some(r)),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) || unit_ok(
+                old(self).view(),
+                Unit::Deferred { pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            tail_ok(r, final(self).view()),
+            units_frame(old(self).view(), final(self).view(), Some(r.1@)),
+            unit_frame(old(self).view(), final(self).view(), r.0),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;
 
@@ -268,6 +310,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             };
             &&& units_inv(s0) && booted(s0)
             &&& observable(e, s0.last_now) && observe_ok(s0, e, s1) && units_inv(s1)
+            &&& drawn_pool(rnd, rnd)
             &&& dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2) && admitted_ok(s0, s2) && unit_frame(
                 s0,
                 s2,
@@ -276,6 +319,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             &&& units_inv(t) && sent_ok(t, c, 9, t) && admitted_ok(t, t) && unit_frame(t, t, Some(c))
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
+            &&& slot_tail(c, seq![t]) && seq![t].last() == t
         }),
 {
     let s0 = sat_boot_view(cfg, route);
@@ -306,12 +350,16 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(s1.slots.dom() =~= Set::<ConnId>::empty());
     assert(units_inv(s1));
     assert(dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2));
+    crate::units_g::draw::lemma_drawn_refl(rnd);
+    assert(drawn_pool(rnd, rnd));
     assert(admitted_ok(s0, s2));
     assert(unit_frame(s0, s2, None));
     assert(units_inv(s2));
     assert(mem_ok(t));
+    assert(t.backlog[0] == c);
+    assert(t.backlog.contains(c));
     assert(units_inv(t));
-    assert(sends_chain(t, c, 9, t, seq![q], Seq::empty()));
+    assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
     assert(sent_ok(t, c, 9, t));
     assert(admitted_ok(t, t));
@@ -321,6 +369,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(deadline_ok(t, Some(5)));
     assert(timer_due(t, 5));
     assert(t.backlog[0] == c);
+    assert(seq![t].last() == t);
 }
 
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
@@ -340,6 +389,7 @@ pub proof fn sat_Units_timer(
         s.timers.contains_key(c),
         s.timers[c] <= now,
         timeout_step(s.slots[c].q, now, rand_of(rnd).conn, q1, ev),
+        q1.v_conn_spec().v_phase_spec() is Closed ==> s.backlog.contains(c),
     ensures
         ({
             let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };

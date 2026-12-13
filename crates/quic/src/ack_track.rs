@@ -1,6 +1,7 @@
 //! Received packet numbers, one `RecvPns` per packet number space (RFC 9000 §12.3, §13.2):
 //! duplicate suppression, the ranges an ACK frame reports, and when an ACK is due.
 use vstd::prelude::*;
+use byteq::capvec::CapVec;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -134,6 +135,8 @@ pub struct RecvPns {
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     unacked_low: Option<u64>,
     seen: Ghost<Set<u64>>,
+    /// Every packet number ever processed in this space, kept across `restart` (ruling CACK-R1).
+    received: Ghost<Set<u64>>,
     /// The ack-eliciting packet numbers received since the last ACK was sent.
     unreported: Ghost<Set<u64>>,
     eliciting_rcvd: Ghost<nat>,
@@ -144,6 +147,12 @@ impl RecvPns {
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@
+    }
+
+    /// Every packet number processed in this space, ever: `seen` survives the space's discard here (`reset`), so a
+    /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
+    pub closed spec fn received_pns(&self) -> Set<u64> {
+        self.received@
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -339,6 +348,7 @@ impl RecvPns {
             r.wf(),
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
+            r.received_pns() == Set::<u64>::empty(),
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
@@ -346,6 +356,8 @@ impl RecvPns {
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
             r.range_count() == 0,
+            // CACK-R1's witness (conn/rx_rec.rs `sat_cack_r1`): a fresh space takes any packet number.
+            forall|pn: u64| !#[trigger] r.is_duplicate_spec(pn),
     {
         RecvPns {
             kind,
@@ -358,10 +370,36 @@ impl RecvPns {
             new_since_ack: false,
             unacked_low: None,
             seen: Ghost(Set::empty()),
+            received: Ghost(Set::empty()),
             unreported: Ghost(Set::empty()),
             eliciting_rcvd: Ghost(0),
             ack_only_sent: Ghost(0),
         }
+    }
+
+    /// `new(kind)` for a discarded space, its history (`received_pns`) kept. Constant cost (rule 7): the one value dropped is
+    /// the range list, a `Vec` of at most `MAX_ACK_RANGES` `Copy` pairs (`wf`), freed in one deallocation.
+    pub fn restart(&mut self, kind: PacketKind)
+        requires
+            old(self).wf(),
+        ensures
+            // The cost: the list freed holds at most `MAX_ACK_RANGES` pairs.
+            old(self).range_count() <= MAX_ACK_RANGES,
+            final(self).wf(),
+            final(self).kind_spec() == kind,
+            final(self).seen() == Set::<u64>::empty(),
+            final(self).received_pns() == old(self).received_pns(),
+            final(self).largest_spec() is None,
+            final(self).eliciting_since_ack() == 0,
+            !final(self).has_new_spec(),
+            final(self).eliciting_rcvd() == 0,
+            final(self).ack_only_sent() == 0,
+            final(self).unreported() == Set::<u64>::empty(),
+            final(self).range_count() == 0,
+    {
+        let ghost h = self.received@;
+        *self = RecvPns::new(kind);
+        self.received = Ghost(h);
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -442,6 +480,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
+            final(self).received_pns() == old(self).received_pns().insert(pn),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == Some(
                 match old(self).largest_spec() {
@@ -514,6 +553,7 @@ impl RecvPns {
         }
         self.new_since_ack = true;
         self.seen = Ghost(s1);
+        self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
     }
 
@@ -681,7 +721,8 @@ impl RecvPns {
             }
             return None;
         }
-        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        // An exact buffer (no growth): at most one pair per range past the first.
+        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
         let mut len = base;
         let mut i: usize = 1;
         let mut full = false;
@@ -694,6 +735,9 @@ impl RecvPns {
                 ranges_ok(r),
                 delay <= VARINT_MAX,
                 ranges@ == ack_pairs(r).take(i - 1),
+                ranges.wf(),
+                ranges.cap() == n,
+                ranges@.len() == i - 1,
                 len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
                 base <= len <= max_len,
                 full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
@@ -754,6 +798,7 @@ impl RecvPns {
         //# Network routing and path elements can
         //# change mid-connection; an endpoint MUST disable ECN if validation
         //# later fails.
+        let ranges = AckRanges::new(ranges);
         Some(AckFrame { largest: hi0, delay, first_range: first, ranges, ecn: None })
     }
 
@@ -783,6 +828,7 @@ impl RecvPns {
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen(),
+            final(self).received_pns() == old(self).received_pns(),
             final(self).kind_spec() == old(self).kind_spec(),
             final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,

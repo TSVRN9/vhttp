@@ -595,4 +595,221 @@ pub proof fn lemma_resp_size(r: SpecResponse)
     lemma_resp_fields_size(r);
 }
 
+// =============================================================================
+// C34 (ruling COORD-R6): a request becomes answerable only with its `Request` output, so the glue, which holds every
+// `Request` head h3 hands it, holds every request h3 lets the application answer.
+// =============================================================================
+
+/// Every `Request` among `o` is of stream `id`.
+pub open spec fn h3_reqs_only(o: Seq<SpecOutput>, id: u64) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is Request ==> o[i]->Request_stream_id == id
+}
+
+/// `o` has a `Request` of stream `y`.
+pub open spec fn h3_req_out(o: Seq<SpecOutput>, y: u64) -> bool {
+    exists|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is Request && o[i]->Request_stream_id == y
+}
+
+/// The call left no request answerable (h3 open) that was not answerable before.
+pub open spec fn h3_ans_none(old: SpecH3, new: SpecH3) -> bool {
+    forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() ==> old.v_req_answerable(y)
+}
+
+/// A request the call made answerable (h3 open) has its `Request` among `o`.
+pub open spec fn h3_ans_new(old: SpecH3, new: SpecH3, o: Seq<SpecOutput>) -> bool {
+    forall|y: u64|
+        #[trigger] new.v_req_answerable(y) && !new.v_closed() && !old.v_req_answerable(y) ==> h3_req_out(o, y)
+}
+
+/// No `Request` among `answered_outs` (h3 answers those requests itself).
+proof fn lemma_rq_answered(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        answered_outs(id, status, cx, o),
+    ensures
+        h3_reqs_only(o, id),
+{
+    let stop = stop_outs(id, H3_NO_ERROR, cx.fin);
+    let rej = rejected_outs(id, cx.fin);
+    assert forall|i: int| 0 <= i < o.len() implies !((#[trigger] o[i]) is Request) by {
+        if !cx.send_open {
+        } else if fits_peer(cx.peer, fields_size(resp_fields(empty_response(status)))) {
+            if i == 0 {
+                assert(o[0] == o.take(1)[0]);
+            } else {
+                assert(o[i] == o.skip(1)[i - 1]);
+            }
+        } else {
+            let s = stop_outs(id, H3_REQUEST_REJECTED, cx.fin);
+            if i > 0 {
+                assert(o[i] == s[i - 1]);
+            }
+        }
+    }
+}
+
+/// A first output that is not some other stream's `Request`, then outputs whose `Request`s are `id`'s.
+proof fn lemma_rq_tail(o: Seq<SpecOutput>, id: u64)
+    requires
+        o.len() > 0,
+        o[0] is Request ==> o[0]->Request_stream_id == id,
+        h3_reqs_only(o.skip(1), id),
+    ensures
+        h3_reqs_only(o, id),
+{
+    assert forall|i: int| 0 <= i < o.len() && i > 0 && (#[trigger] o[i]) is Request implies o[i]->Request_stream_id
+        == id by {
+        assert(o[i] == o.skip(1)[i - 1]);
+    }
+}
+
+/// Every `Request` of `req_outs(id, ..)` is `id`'s.
+pub proof fn lemma_rq_req_outs(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Seq<u8>)>, err: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
+    requires
+        req_outs(id, evs, tr, err, cx, o),
+    ensures
+        h3_reqs_only(o, id),
+    decreases evs.len(),
+{
+    if evs.len() == 0 {
+        lemma_err_no_req(id, err, cx);
+    } else {
+        match evs[0] {
+            SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {
+                lemma_rq_answered(id, 501, cx, o);
+            },
+            SpecReqEvent::Head(SpecRequestHead::Request(r)) => {
+                if !http_scheme(r.scheme) {
+                    lemma_rq_answered(id, 421, cx, o);
+                } else {
+                    lemma_rq_req_outs(id, evs.skip(1), tr, err, cx, o.skip(1));
+                    lemma_rq_tail(o, id);
+                }
+            },
+            SpecReqEvent::BodyBytes(d) => {
+                lemma_rq_req_outs(id, evs.skip(1), tr, err, cx, o.skip(1));
+                lemma_rq_tail(o, id);
+            },
+            SpecReqEvent::Trailers(t) => {
+                lemma_rq_req_outs(id, evs.skip(1), t, err, cx, o);
+            },
+            SpecReqEvent::End => {
+                lemma_rq_req_outs(id, evs.skip(1), Seq::empty(), err, cx, o.skip(1));
+                lemma_rq_tail(o, id);
+            },
+        }
+    }
+}
+
+/// `on_stream_data`: a request the call made answerable has its `Request` among the outputs.
+pub proof fn lemma_an_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
+        h3_inv(new),
+    ensures
+        h3_ans_new(old, new, outs_view(o1)),
+{
+    lemma_added_empty(o1);
+    let a = outs_view(o1);
+    assert forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() && !old.v_req_answerable(y) implies h3_req_out(a, y) by {
+        lemma_inv_at(new, y);
+        assert(!old.v_closed());
+        if y != id {
+            assert(new.v_req_state(y) == old.v_req_state(y));
+        } else {
+            assert(v_req_call(old, new, id, data, fin, a));
+            if !old.v_req_known(id) && v_rejected_id(old, id) {
+            } else if old.v_req_known(id) && !old.v_req_receiving(id) {
+            } else {
+                assert(v_req_fed(old, new, id, data, fin, a));
+                let s0 = v_state_before(old, id);
+                assert(has_request(a));
+                let hh = new.v_req_hist(id);
+                let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
+                let cx = Ctx { fin, peer: old.v_peer_max_field_section(), send_open: s0.send_open };
+                lemma_rq_req_outs(id, fed_ne(old, new, id), t0, req_err(hh.0, fin), cx, a);
+                let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Request;
+                assert(a[i]->Request_stream_id == id);
+            }
+        }
+    }
+}
+
+/// `on_stream_reset` makes no request answerable.
+pub proof fn lemma_an_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_inv(new),
+    ensures
+        h3_ans_none(old, new),
+{
+    assert forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() implies old.v_req_answerable(y) by {
+        lemma_inv_at(new, y);
+        assert(!old.v_closed());
+        if y != id {
+            assert(new.v_req_state(y) == old.v_req_state(y));
+        }
+    }
+}
+
+/// `on_stop_sending` makes no request answerable.
+pub proof fn lemma_an_stop(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stop_sending(old, new, id, code, Seq::empty(), o1),
+    ensures
+        h3_ans_none(old, new),
+{
+    assert forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() implies old.v_req_answerable(y) by {
+        assert(!old.v_closed());
+        if y != id {
+            assert(new.v_req_state(y) == old.v_req_state(y));
+        }
+    }
+}
+
+/// `send_response` and `send_body` make no request answerable.
+pub proof fn lemma_an_send(old: SpecH3, new: SpecH3, id: u64)
+    requires
+        h3_send_step(old, new, id),
+    ensures
+        h3_ans_none(old, new),
+{
+    assert forall|y: u64| #[trigger] new.v_req_answerable(y) && !new.v_closed() implies old.v_req_answerable(y) by {
+        if y != id {
+            assert(new.v_req_state(y) == old.v_req_state(y));
+        }
+    }
+}
+
+/// No request newly answerable: none needs a `Request` output.
+pub proof fn lemma_an_none_new(old: SpecH3, new: SpecH3, o: Seq<SpecOutput>)
+    requires
+        h3_ans_none(old, new),
+    ensures
+        h3_ans_new(old, new, o),
+{
+}
+
+/// Every stream but `x` keeps whether it is answerable (`v_frame`).
+pub proof fn lemma_an_kept(old: SpecH3, new: SpecH3, x: Option<u64>)
+    requires
+        v_frame(old, new, x),
+    ensures
+        forall|y: u64| x != Some(y) ==> #[trigger] new.v_req_answerable(y) == old.v_req_answerable(y),
+{
+    assert forall|y: u64| x != Some(y) implies #[trigger] new.v_req_answerable(y) == old.v_req_answerable(y) by {
+        assert(new.v_req_state(y) == old.v_req_state(y));
+    }
+}
+
+/// `send_body` changes no stream's answerability: it moves only a stream whose response head was sent.
+pub proof fn lemma_an_body(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, r: Result<(), ()>)
+    requires
+        h3_step_send_body(old, new, id, data, fin, Seq::empty(), o1, r),
+    ensures
+        forall|y: u64| #[trigger] new.v_req_answerable(y) == old.v_req_answerable(y),
+{
+    lemma_an_kept(old, new, Some(id));
+    assert(new.v_req_answerable(id) == old.v_req_answerable(id));
+}
+
 } // verus!

@@ -270,6 +270,40 @@ printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result
 expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
 mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
 expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
+# CIMPL-R6: a trait impl's fn carries the clause through its trait declaration's ensures (Verus holds the impl to it),
+# and only then: an impl of a declaration without the clause still fails.
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Err ==> allowed_demo_err(n, r->Err_0),
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_pass "acceptance: a trait impl carries its declaration's clause" acc
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Ok ==> n <= 10,
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_fail "acceptance: a trait impl whose declaration lacks the clause" "the baseline only shrinks): demo::DemoS as DemoApi::go" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc
@@ -547,6 +581,28 @@ printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
 expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
 mkdir -p "$tmp/cm-norepo"
 expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
+# stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main
+# and fails on main or under --strict (verify.sh); a malformed marker fails in every mode. The marked files are made
+# here at run time, so no tracked file under crates/ carries a marker.
+stg() { "$root/scripts/stub-gate.sh" "$@" "$tmp/stg"; }
+rm -rf "$tmp/stg"; mkdir -p "$tmp/stg/crates/d/src" "$tmp/stg/docs"; git -C "$tmp/stg" init -q -b main
+printf '#id\towner\tstatus\tevidence\tsource\ttext\nsc-demo\tsc\topen\t-\t-\ta demo row\nsc-shut\tsc\tclosed\t-\t-\ta closed row\n' > "$tmp/stg/docs/carryovers.tsv"
+printf 'pub fn f() -> u64 {\n    1\n}\n' > "$tmp/stg/crates/d/src/lib.rs"
+git -C "$tmp/stg" add -A; gitc stg commit -qm base
+expect_pass "stub-gate: no marker, on main" stg
+gitc stg checkout -qb phase
+printf '// SC-STUB: sc-demo\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam stub
+expect_pass "stub-gate: a marked placeholder on a phase branch (listed as a warning)" stg
+expect_fail "stub-gate: the same under --strict (verify.sh)" "main and verify.sh carry none" stg --strict
+gitc stg checkout -q main; gitc stg merge -q --ff-only phase
+expect_fail "stub-gate: the same on main" "main and verify.sh carry none" stg
+gitc stg checkout -qb phase2
+printf '// SC-STUB: sc-shut\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam closed
+expect_fail "stub-gate: a marker citing a closed row" "sc-shut is no open row" stg
+printf '// SC-STUB: sc-demo\n\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam gap
+expect_fail "stub-gate: a marker not on the line before its fn" "the next line is no fn" stg
+printf '// SC-STUB sc-demo\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam typo
+expect_fail "stub-gate: a malformed marker (no colon)" "not \`// SC-STUB: <carryover id>\`" stg
 # proof-callers (C30, docs/rca/2026-12-08-lemma-stale-premise.md): a proof fn no one calls fails unless listed with a
 # reason (H34F6: lemma_pend_poll's premise went unsatisfiable while it had no caller).
 pck() { python3 -I "$root/tools/proof_callers.py" "$tmp/pc"; }
@@ -629,12 +685,11 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 # the Budget with the same while (skipped), a
 # `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's, and
 # avl's split_b calling the unbudgeted `join` (its ghost cost unticked); 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
-# crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
-# refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
-# deleted, its cost a literal ghost 0), receive's returned cost
-# stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
-# 2, each passed by 58b6149's tool: retire returning a literal `Ghost(1)`, `work = 0;` in receive's proof block, a second
-# `let ghost mut work` in receive, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
+# crypto_stream.rs nor the per-fn files (conn/, and quictls's server/ until the cutover moved these onto conn/close.rs's
+# discard): crypto_stream.rs's retire dropping join2's cost, discard's retire cost stubbed to 0 behind `let _ =` (the
+# call kept), discard's returned cost stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
+# 2, each passed by 58b6149's tool: retire returning a literal `Ghost(1)`, `work = 0;` in discard's proof block, a second
+# `let ghost mut work` in discard, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
 # the tool before it (which allowed validate_hs_path's drop and did not read pipeline.rs): validate_hs_path dropping
 # discard's cost as a statement, refeed_one_rtt dropping on_datagram's cost (pipeline.rs, a per-fn file now), a stale
 # not-a-cost exemption (transmit's `out.clear()` gone), `pipeline::receive` imported as `receive_datagram` (the rename
@@ -643,16 +698,15 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 expect_pass "cost-charge: the real tree" "$root/scripts/cost-charge.sh" "$root"
 ccq=$tmp/cost/crates/quic/src
 ccb=$tmp/cost/crates/byteq/src
-cct=$tmp/cost/crates/quictls/src
 cfresh() {
-  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
+  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb"
   mkdir -p "$ccq/frags"; cp "$root"/crates/quic/src/frags/*.rs "$ccq/frags/"; cp "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
   mkdir -p "$ccq/conn"; cp "$root"/crates/quic/src/conn/*.rs "$ccq/conn/"
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   mkdir -p "$ccq/streams"; cp "$root"/crates/quic/src/streams/*.rs "$ccq/streams/"
   cp "$root/crates/quic/src/ack_track.rs" "$root/crates/quic/src/cid.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
-  cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
+  cp "$root"/crates/byteq/src/*.rs "$ccb/"
   # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
   # docs/rca/2026-12-08-cost-demo-twin-target.md).
   local f
@@ -735,58 +789,52 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-once '^        let \(_, Ghost\(w\), _\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
-sed -i 's/^        let (_, Ghost(w), _) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
-expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
+# (CUTOVER: the I6 demos on the deleted quictls::server retargeted to conn/close.rs's discard; QC-6b deleted discard, so
+# they target ring.rs's Ring::insert_bytes, a checked fn binding a callee's cost and returning Ghost(work))
+once '^            let Ghost\(c\) = self\.alloc_slots\(\);$' "$ccq/ring.rs"
+sed -i 's/^            let Ghost(c) = self\.alloc_slots();$/            let _ = self.alloc_slots();\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes's alloc_slots cost dropped behind let _ (I6)" "Ring::insert_bytes does not bind the cost alloc_slots returns as Ghost(x)" cc
 cfresh
-patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"
-expect_fail "cost-charge: the T3b-F1 mutant itself (refeed's feed deleted, its cost a literal 0; I6)" "QuicServer::refeed binds the ghost w to a literal" cc
+rl=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$rl" ] || die "cost-charge demo: insert_bytes's returned cost not found in the copy"
+sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes's cost returned as Ghost(0) (I6)" "crates/quic/src/ring.rs:$rl: Ring::insert_bytes builds the literal cost Ghost(0)" cc
 cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
-rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server/receive.rs" | cut -d: -f1) + 2))
-sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server/receive.rs"
-expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server/receive.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
+# (QC-6b: the Ghost-cost conn fns and pipeline's unbudgeted chain are deleted, so these demos target ring.rs's
+# Ring::insert_bytes and pipeline.rs's transmit_b; refeed_one_rtt's and on_acked_stream's dropped-cost demos
+# went with their class: no conn or pipeline fn calls a Ghost-cost fn now)
+il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$il" ] || die "cost-charge demo: insert_bytes's alloc_slots charge not found in the copy"
+sed -i "${il}s/work = work + c;/assert(c >= 0);/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes drops alloc_slots's bound cost (per-fn, I6)" "Ring::insert_bytes drops the cost c binds from alloc_slots" cc
 cfresh
-once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn/tls.rs"
-sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn/tls.rs"
-expect_fail "cost-charge: crypto_drop drops a retire's cost (conn.rs per-fn, I6)" "Connection::crypto_drop drops the cost c3 binds from retire" cc
+once '^            let Ghost\(c\) = self\.fill_page\(pos, nxt, off, data\);$' "$ccq/ring.rs"
+sed -i 's/^            let Ghost(c) = self\.fill_page(pos, nxt, off, data);$/            self.fill_page(pos, nxt, off, data);\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes drops fill_page's cost (Task 10d item 2)" "Ring::insert_bytes drops the cost fill_page returns" cc
 cfresh
-once '^        let Ghost\(c\) = self\.discard\(PacketKind::Initial\);$' "$ccq/conn/rx.rs"
-sed -i 's/^        let Ghost(c) = self\.discard(PacketKind::Initial);$/        self.discard(PacketKind::Initial);/' "$ccq/conn/rx.rs"
-expect_fail "cost-charge: validate_hs_path drops discard's cost, no allowance left (Task 10d item 2)" "Connection::validate_hs_path drops the cost discard returns" cc
+once '^    out\.clear\(\);  // std' "$ccq/pipeline.rs"
+sed -i 's/^    out\.clear();  \/\/ std.*$/    out.truncate(0);/' "$ccq/pipeline.rs"
+expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit_b matches no call" cc
 cfresh
-once '^        let Ghost\(cd\) = c\.on_datagram\(path, 0, rx\.packets, rx\.error, now, rand\);$' "$ccq/pipeline.rs"
-sed -i 's/^        let Ghost(cd) = c\.on_datagram(path, 0, rx\.packets, rx\.error, now, rand);$/        c.on_datagram(path, 0, rx.packets, rx.error, now, rand);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: refeed_one_rtt drops on_datagram's cost (pipeline.rs, Task 10d item 3)" "refeed_one_rtt drops the cost on_datagram returns" cc
+once '^use super::\*;$' "$ccq/conn/rx.rs"
+sed -i 's/^use super::\*;$/&\nuse byteq::avl::join as join_any;/' "$ccq/conn/rx.rs"
+expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn join" cc
 cfresh
-once '^    out\.clear\(\);$' "$ccq/pipeline.rs"
-sed -i 's/^    out\.clear();$/    out.truncate(0);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit matches no call" cc
-cfresh
-once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' "$cct/server/mod.rs"
-sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server/mod.rs"
-expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
-cfresh
-once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/cids.rs"
-sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn/cids.rs"
-expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams/ callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
-cfresh
-once '^    pub fn on_packet\(&mut self, pn: u64, ack_eliciting: bool, now: u64\)$' "$ccq/ack_track.rs"
-sed -i 's/^    pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)$/    pub fn on_packet(\&mut self, pn: u64, ack_eliciting: bool, now: u64) -> (r: Ghost<nat>)/' "$ccq/ack_track.rs"
-expect_fail "cost-charge: a not-a-cost exemption whose target returns a cost (fail-closed, Task 10d fix round 1)" "its target RecvPns::on_packet returns a Ghost<nat> cost" cc
-cfresh
+# (QC-6b: the fail-closed demo of a not-a-cost exemption whose target returns a cost has no target left: NOT_COSTS
+# keeps only std's Vec::clear; it returns when a file-targeted entry does)
 # retire's return (9b2 Task 10d: on_fill and on_crypto_c return Ghost(work) too, so the line is found inside retire)
 rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/crypto_stream.rs")
 [ -n "$rtl" ] || die "cost-charge demo: retire's Ghost(work) not found in the copy"
 sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
 cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
-sed -i 's/^            assert(refed ==> !keep);$/&\n            work = 0;/' "$cct/server/receive.rs"
-expect_fail "cost-charge: receive zeroes work in a proof block (per-fn file, fix round 2)" "QuicServer::receive assigns work other than as" cc
+il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$il" ] || die "cost-charge demo: insert_bytes's first charge not found in the copy"
+sed -i "${il}s/\$/\n                work = 0;/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes zeroes work in a proof block (per-fn, fix round 2)" "Ring::insert_bytes assigns work other than as" cc
 cfresh
-sed -i 's/^            assert(refed ==> !keep);$/&\n        }\n        let ghost mut work: nat = 0;\n        proof {/' "$cct/server/receive.rs"
-expect_fail "cost-charge: receive rebinds work after its charges (fix round 2)" "QuicServer::receive binds work again" cc
+sed -i "${il}s/\$/\n            }\n            let ghost mut work: nat = 0;\n            proof {/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes rebinds work after its charges (fix round 2)" "Ring::insert_bytes binds work again" cc
 cfresh
 once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccb/avl.rs"
 sed -i 's/^        (mk(l, k, v, r), Ghost(1))$/        (mk(l, k, v, r), Ghost(1nat + 0))/' "$ccb/avl.rs"
@@ -973,8 +1021,8 @@ vnc() { env PATH="$nocargo" "$tmp/v2/scripts/verify.sh"; }
 expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked failed" vnc
 
 # rlimit ceilings ratchet (scripts/rlimit-ceilings.sh, in throwaway git repos like the acceptance.sh ones): an unlisted fn above 8M;
-# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server or os with verus!.
-rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server and os src, one commit on main, then branch feat
+# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; os with verus! (crates/server went with the cutover).
+rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and os src, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
     cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/rlimit/ceilings/crates" "$fx/rlimit/ceilings/logs" "$tmp/$1/"; cp "$fx/rlimit/ceilings/tools/rlimit-ceilings.txt" "$tmp/$1/tools/"
@@ -1016,18 +1064,12 @@ expect_fail "rlimit-ceilings: stale line (fn dropped below 8M)" "stale ceiling l
 rcrepo rc8
 sed -i 's/tls::flight::build_flight/tls::flight::renamed/' "$tmp/rc8/logs/tls.json"
 expect_fail "rlimit-ceilings: stale line (fn gone)" "delete the line" rceil rc8
-rcrepo rc9
-printf 'verus! {\n}\n' >> "$tmp/rc9/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server containing verus!" "has proofs" rceil rc9
 rcrepo rc12
-printf '#[verifier::external_body]\npub fn f() {}\n' >> "$tmp/rc12/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server with #[verifier" "has proofs" rceil rc12
+printf '#[verifier::external_body]\npub fn f() {}\n' >> "$tmp/rc12/crates/os/src/lib.rs"
+expect_fail "rlimit-ceilings: os with #[verifier" "has proofs" rceil rc12
 rcrepo rc13
-printf '#![verifier::loop_isolation(false)]\n' >> "$tmp/rc13/crates/server/src/lib.rs"
-expect_fail "rlimit-ceilings: server with #![verifier" "has proofs" rceil rc13
-rcrepo rc14
-rm -r "$tmp/rc14/crates/server"
-expect_fail "rlimit-ceilings: no server src" "crates/server/src is missing" rceil rc14
+printf '#![verifier::loop_isolation(false)]\n' >> "$tmp/rc13/crates/os/src/lib.rs"
+expect_fail "rlimit-ceilings: os with #![verifier" "has proofs" rceil rc13
 rcrepo rc16
 printf 'verus! {\n}\n' >> "$tmp/rc16/crates/os/src/lib.rs"
 expect_fail "rlimit-ceilings: os (the adapter) containing verus!" "crates/os is exempt as unverified code but has proofs" rceil rc16
@@ -1608,7 +1650,7 @@ expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.jso
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
-# each fail on the flag. The fixture: rlimit-gate.sh's ten crate names, each but server one trivial proof fn; quic gets
+# each fail on the flag. The fixture: rlimit-gate.sh's crate names, each but os one trivial proof fn; quic gets
 # the assume.
 vh="${VERUS_HOME:-$HOME/.local/opt/verus/$pin_v/verus-x86-linux}"
 nc=$tmp/nc
@@ -1618,13 +1660,12 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os; do
+for c in wire byteq crypto ctcore ctmir h3 tls loader quic quictls shell os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
 done
-printf 'use vstd::prelude::*;\n' > "$nc/crates/server/src/lib.rs"  # shell code: rlimit-gate.sh fails a server with proofs
-printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: likewise
+printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: rlimit-gate.sh fails an os with proofs
 git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
 export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
 ncq() { "$nc/scripts/quick.sh" quic; }
@@ -1951,13 +1992,33 @@ rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
 
+# ct-binary's shape record (--shape, --prev-shape, --audit FILE: canned files; the build is the real one): a hand-edited shape
+# file; the audit record with a retyped count, with the new header line, and without a changed fn's new listing line.
+cbs() { "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt" "$@"; }
+shp=$root/tools/ct-binary-shape.txt
+mkdir -p "$tmp/cbs"
+# the audit without its shape lines, so the lines a change needs are absent unless a case adds them
+grep -v -e '^F ' -e ' | j[a-z]*$' "$root/docs/crypto-binary-audit.md" > "$tmp/cbs/audit" || [ $? -eq 1 ] || die "ct-binary: grep of the audit failed"
+sed '1s/insns=[0-9]*/insns=0/' "$shp" > "$tmp/cbs/edited"
+expect_fail "ct-binary: a hand-edited shape file" "the shape of the object code differs from $tmp/cbs/edited" cbs --shape "$tmp/cbs/edited" --prev-shape "$shp"
+sed 's/^\(F crypto::p256::scalar_mult_ct insns=\)[0-9]*/\11/' "$shp" > "$tmp/cbs/prev"
+hdr=$(grep '^F crypto::p256::scalar_mult_ct ' "$shp")
+[ -n "$hdr" ] || die "ct-binary: the tracked shape file has no scalar_mult_ct header"
+{ cat "$tmp/cbs/audit"; echo "$hdr"; } > "$tmp/cbs/audit-ok"
+expect_pass "ct-binary: the changed fn's header in the record" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-ok"
+{ cat "$tmp/cbs/audit"; echo "$hdr" | sed 's/jcc=[0-9]*/jcc=99/'; } > "$tmp/cbs/audit-bad"
+expect_fail "ct-binary: a retyped count in the record" "are not in $tmp/cbs/audit-bad" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-bad"
+awk '!d && $1 != "F" { d = 1; next } 1' "$shp" > "$tmp/cbs/prev2"
+expect_fail "ct-binary: a listing line missing from the record" "are not in $tmp/cbs/audit" cbs --prev-shape "$tmp/cbs/prev2" --audit "$tmp/cbs/audit"
+
 # ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
 # dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch, cmov, setcc, loop and indirect jmp in
 # pow_step_ct (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller and a second
 # pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in rsasp1, the exponent loop's fn (calls eq); scalar_in_range inlined
 # into p256_ecdh (calls ge); a jcc between rsasp1's pow_step_ct calls, one between the byte load and the first call,
 # no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
-# (out); an unknown rule kind; no dump dir.
+# (out); the scalar bit's branch in scalar_mult_ct (nojcc-between), a branch in sel_pt (straight) and ct_mask inlined into
+# sel_pt (calls); an unknown rule kind; no dump dir.
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
 csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
 csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
@@ -1995,6 +2056,15 @@ csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
 csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
+# the base's own defect (docs/rca/2026-12-09-scalar-bit-branch.md): the select on the scalar bit lowered to a branch
+csfresh; f=$(csfn crypto::p256::scalar_mult_ct)
+l=$(grep -n -E -m1 "$(csre crypto::p256::sel_pt)" "$f" | cut -d: -f1)
+sed -i "${l}a bt %rax,%r12\nsetb %al\njae a0 <crypto::p256::scalar_mult_ct+0xa0>" "$f"
+expect_fail "ct-structure: a branch on the scalar bit in scalar_mult_ct" "crypto::p256::scalar_mult_ct has a branch between its byte load and its last call to crypto::p256::sel_pt (first: jae" cs
+csfresh; sed -i '1a test %rdi,%rdi\njne 20 <crypto::p256::sel_pt+0x20>' "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: a branch on the bit in sel_pt" "crypto::p256::sel_pt is not straight-line (first: jne" cs
+csfresh; csdel crypto::bignum::ct_mask "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: ct_mask inlined into sel_pt" "crypto::p256::sel_pt has 0 PLT32 calls to crypto::bignum::ct_mask" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
 csget crypto::rsa::pow_step_ct "$f" 1 >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
@@ -2058,76 +2128,43 @@ rm -rf "$tmp/tg"
 expect_fail "test-gate: missing dir" "no directory" tg
 # --workspace runs per member: a member with tests whose tests are all ignored fails although another member passes.
 tw() { "$root/scripts/test-gate.sh" "$tmp/tw" "$tmp/tw.log" --workspace; }
-rm -rf "${tmp:?}/tw"; mkdir -p "$tmp/tw/crates/a/src" "$tmp/tw/crates/b/src" "$tmp/tw/crates/server/src"
-printf '[workspace]\nmembers = ["crates/a", "crates/b", "crates/server"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
-for m in a b server; do printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$m" > "$tmp/tw/crates/$m/Cargo.toml"; done
+rm -rf "${tmp:?}/tw"; mkdir -p "$tmp/tw/crates/a/src" "$tmp/tw/crates/b/src" "$tmp/tw/crates/os/src"
+printf '[workspace]\nmembers = ["crates/a", "crates/b", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+for m in a b os; do printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$m" > "$tmp/tw/crates/$m/Cargo.toml"; done
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/a/src/lib.rs"
 printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
-printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/server/src/lib.rs"
+printf '#[test]\nfn t() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-mkdir -p "$tmp/tw/tools"; printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+mkdir -p "$tmp/tw/tools"; printf 'a 1\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_pass "test-gate: --workspace, every member passes a test" tw
-printf 'a 2\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 2\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a crate below its floor" "crate a passed 1 tests, below its floor 2" tw
-printf 'a 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a crate with tests and no floor line" "crate b has tests but no line in tools/test-floor.txt" tw
-printf 'a 1\nb 1\nserver 1\nz 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nb 1\nos 1\nz 1\n' > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, a floor line naming no crate" "names z, which is not a crate" tw
 : > "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, an empty floor file" "is missing or empty" tw
 rm "$tmp/tw/tools/test-floor.txt"
 expect_fail "test-gate: --workspace, no floor file" "is missing or empty" tw
-printf 'a 1\nb 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf 'a 1\nb 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
 printf '#[test]\n#[ignore]\nfn t() {}\n' > "$tmp/tw/crates/b/src/lib.rs"
 expect_fail "test-gate: --workspace, a member whose tests are all ignored" "crate b has tests but passed no test" tw
-# the required crate (server) with no tests at all
+# the required crate (os) with no tests at all
 rm -rf "${tmp:?}/tw/crates/b"
-printf 'pub fn f() {}\n' > "$tmp/tw/crates/server/src/lib.rs"
-printf 'a 1\nserver 1\n' > "$tmp/tw/tools/test-floor.txt"
-printf '[workspace]\nmembers = ["crates/a", "crates/server"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+printf 'pub fn f() {}\n' > "$tmp/tw/crates/os/src/lib.rs"
+printf 'a 1\nos 1\n' > "$tmp/tw/tools/test-floor.txt"
+printf '[workspace]\nmembers = ["crates/a", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-expect_fail "test-gate: --workspace, the server crate with its tests deleted" "crate server has tests but passed no test" tw
-rm -rf "$tmp/tw/crates/server"; printf '[workspace]\nmembers = ["crates/a"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
+expect_fail "test-gate: --workspace, the os crate with its tests deleted" "crate os has tests but passed no test" tw
+rm -rf "$tmp/tw/crates/os"; printf '[workspace]\nmembers = ["crates/a"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
-expect_fail "test-gate: --workspace, the server crate missing" "required-tests crate server is missing" tw
-
-# test floor ratchet (scripts/test-floor.sh, throwaway git repos): lowered or removed against the merge-base; growth then a drop on main.
-tfrepo() {  # tfrepo <dir> <floor text>: one commit on main with the floor file, then branch feat
-    rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
-    printf '%s\n' "$2" > "$tmp/$1/tools/test-floor.txt"
-    git -C "$tmp/$1" init -q -b main
-    git -C "$tmp/$1" add -A
-    gitc "$1" commit -qm base
-}
-tfloor() { "$tmp/$1/scripts/test-floor.sh" "$tmp/$1"; }
-tfrepo tf1 "a 5
-b 3"
-gitc tf1 checkout -qb feat
-gitc tf1 commit -q --allow-empty -m feat
-expect_pass "test-floor: unchanged on a branch" tfloor tf1
-printf 'a 6\nb 3\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_pass "test-floor: a raised value on a branch" tfloor tf1
-printf 'a 4\nb 3\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a lowered value against the merge-base" "a at 4, below its highest earlier value 5" tfloor tf1
-printf 'a 5\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a removed line against the merge-base" "b was removed" tfloor tf1
-rm "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a missing file against the merge-base" "cannot read tools/test-floor.txt" tfloor tf1
-tfrepo tf2 "a 5"
-expect_pass "test-floor: main, one commit" tfloor tf2
-printf 'a 6\n' > "$tmp/tf2/tools/test-floor.txt"; gitc tf2 commit -qam grow
-expect_pass "test-floor: main, growth" tfloor tf2
-printf 'a 4\n' > "$tmp/tf2/tools/test-floor.txt"; gitc tf2 commit -qam drop
-expect_fail "test-floor: main, growth then a drop" "a at 4, below its highest earlier value 6" tfloor tf2
-tfrepo tf3 "a 5"
-rm -rf "$tmp/tf3/.git"
-expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
+expect_fail "test-gate: --workspace, the os crate missing" "required-tests crate os is missing" tw
 
 # interop.sh with a fake curl and a fake cargo on PATH (no network, no client): a present client whose test fails; a cargo that
 # ran no test; curl without HTTP3 and no quiche; a present curl that passes; a root with no interop.rs.
-ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/server/tests"
-git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/server/tests/interop.rs"
+ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/os/tests"
+git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/os/tests/interop.rs"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
 # the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
 printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
@@ -2141,8 +2178,8 @@ out=$(iop fail 2>&1) || die "interop: curl without HTTP3 failed:
 $out"
 [ "$out" = "interop: curl skipped (no HTTP3), quiche skipped (no client)" ] || die "interop: unexpected skip line: $out"
 echo "gate-demos: interop: no HTTP3 and no quiche passes and says skipped"
-rm "$ifake/repo/crates/server/tests/interop.rs"
-expect_fail "interop: no interop.rs" "no crates/server/tests/interop.rs" iop ok
+rm "$ifake/repo/crates/os/tests/interop.rs"
+expect_fail "interop: no interop.rs" "no crates/os/tests/interop.rs" iop ok
 
 # carryovers.sh (C3; F3, F18, F19), on throwaway git repos of tools/gate-demos/carryovers: a bad row, owner, evidence or
 # TRUSTED removal cell, an untracked-evidence citation, a deleted row (main across two commits; a branch), missing inputs.
@@ -2369,7 +2406,7 @@ expect_fail "requirements: not a git checkout (git did not run)" "git ls-files -
 vf() { "$root/scripts/verus-features.sh" "$@"; }
 [ "$(vf byteq)" = "--features root" ] || die "verus-features: byteq is not verified with root"
 [ "$(vf wire)" = "--features byteq/root" ] || die "verus-features: a direct dependent of byteq does not get byteq/root"
-[ "$(vf server)" = "-p server -p byteq --features root" ] || die "verus-features: server (byteq only through other crates) does not get root"
+[ "$(vf os)" = "-p os -p byteq --features root" ] || die "verus-features: os (byteq only through other crates) does not get root"
 [ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
 expect_pass "verus runners all use the feature table" vf --check
 vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
@@ -2401,7 +2438,8 @@ expect_fail "conn view: a ConnApi relation with no Closing sat witness" "conn_st
 cvfresh; sed -i 's/!(old(self).view().v_phase_spec() is Open),/true,/' "$tmp/cv/api/conn.rs"
 expect_fail "conn view: an op whose requires allows Open needs an Open witness" "conn_step_crypto_drop has no Open-state witness" cv
 
-# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's four files are what the
+# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's two files (h3's; the
+# cutover deleted the old glue the other two were read from) are what the
 # generator writes, and a hand edit of one, or of a source ensures relation it reads, fails.
 srfresh() {
     rm -rf "${tmp:?}/sr"; mkdir -p "$tmp/sr/tools" "$tmp/sr/crates"
@@ -2411,9 +2449,9 @@ srfresh() {
 sr() { python3 -I "$tmp/sr/tools/sc_rel.py" --check; }
 srfresh
 expect_pass "sc_rel: the tree's generated relations" sr
-echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
+echo '    &&& true' >> "$tmp/sr/crates/h3/src/api_spec/h3_step.rs"
 expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
-srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
+srfresh; sed -i 's/^        &&& new.goaways() == old.goaways()$/        \&\&\& new.goaways() == new.goaways()/' "$tmp/sr/crates/h3/src/conn/mod.rs"
 expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
 # ... and every output-returning H3Api fn states its write-length bound in its ensures (docs/rca/2026-12-07-h3-write-len-comment.md)
 srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/crates/h3/src/api.rs"
@@ -2592,11 +2630,21 @@ fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
+# the shapes the CT-PROVE9 deep tables' holes missed (the tables are gone; the shipped test fails each, and a later rule must):
+# a secret written through the pointer a callee returns via its own local, and a copy of memory an excluded fn's result
+# points at (docs/rca/2026-12-09-taint-deep-exit-links.md); a fn reached only through an excluded fn that branches on the
+# secret (docs/rca/2026-12-09-taint-deep-excluded-context.md)
+fresh taint; echo 'source ct_taint::exit_link x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through the pointer a callee returns via its own local, then branched on" "fail unlisted ct_taint ct_taint::exit_link" tf
+fresh taint; printf 'source ct_taint::cut_copy x  # demo\nexclude ct_taint::ext_ref  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a copy of memory an excluded fn's result points at" "fail unlisted ct_taint ct_taint::cut_copy" tf
+fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass_on  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
+expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic loader
 cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
-expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic shell
+expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic loader
 # taint-ratchet.sh over a copy of the tree's taint file and pins
 tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
 trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
@@ -2614,29 +2662,5 @@ tr_fresh; echo 'verdict demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.
 expect_fail "taint-ratchet: a verdict line added (6 above the pin 5)" "6 verdict lines in taint.txt, above the pin 5" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
-
-# heap-field gate (tools/heap_fields.py, CONN-EVCAP2, class C10), on copies of quic's src/, the table and docs/carryovers.tsv:
-# a Vec field added to Connection with no row (the class: conn.events had no capacity and no memory term), the event
-# queue's phrase dropped from lemma_conn_mem_parts' doc comment, a row whose capacity names nothing, a row citing a
-# closed carryover, a stale row; the unchanged copy passes first.
-hf_fresh() {
-    rm -rf "${tmp:?}/heap"; mkdir -p "$tmp/heap/crates/quic" "$tmp/heap/tools" "$tmp/heap/docs"
-    cp -r "$root/crates/quic/src" "$tmp/heap/crates/quic/"; cp "$root/tools/heap-fields.tsv" "$tmp/heap/tools/"
-    cp "$root/docs/carryovers.tsv" "$tmp/heap/docs/"
-}
-hf() { python3 -I "$root/tools/heap_fields.py" "$tmp/heap"; }
-hf_fresh
-expect_pass "heap-fields: an unchanged copy" hf
-sed -i 's/^    events: Vec<StreamEvent>,$/&\n    backlog: Vec<StreamEvent>,/' "$tmp/heap/crates/quic/src/conn/mod.rs"
-grep -q '^    backlog: Vec<StreamEvent>,$' "$tmp/heap/crates/quic/src/conn/mod.rs" || die "heap-fields demo: the events field not found"
-expect_fail "heap-fields: a new Vec field with no row" "Connection.backlog (crates/quic/src/conn/mod.rs) has no row" hf
-hf_fresh; sed -i 's/stream event queue/event list/' "$tmp/heap/crates/quic/src/api/cost.rs"
-expect_fail "heap-fields: the event queue's term dropped from the memory theorem" "Connection.events: term \`stream event queue\` is not in" hf
-hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1EV_CAPACITY/' "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a capacity naming nothing" "capacity \`EV_CAPACITY\` does not occur" hf
-hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1carryover:aud-F3/' "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a closed carryover as the capacity" "cites carryover:aud-F3, not an open carryover row" hf
-hf_fresh; printf 'Streams\tpending\t-\t-\n' >> "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a stale row" "Streams.pending names no field" hf
 
 echo "gate-demos: $n demos, all fail as expected"

@@ -51,40 +51,40 @@
 # (scripts/taint-ratchet.sh, in ct-check.sh).
 
 # ---- sources
-source shell::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
+source loader::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
 
 # ---- public nodes: where a value derived from the key file is public by review (TRUSTED.md, the taint-file row)
-public shell::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOAD: tags, lengths, OID/NULL contents and INTEGER class bits, spec_shape); the parse reads it as public
-public shell::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
-public shell::load::key_x n  # the RSA modulus: the public key, also in the certificate
-public shell::load::key_x e  # the RSA public exponent: the public key, also in the certificate
-public shell::load::load_back pk  # the public key key_x returns beside the signing key: the certificate holds it
-public shell::load::pratt::check_nodes nf  # the factor table's layout, from the key certificate's DER shape (#[ct::public(nf)], SH-CT)
+public loader::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOAD: tags, lengths, OID/NULL contents and INTEGER class bits, spec_shape); the parse reads it as public
+public loader::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
+public loader::load::key_x n  # the RSA modulus: the public key, also in the certificate
+public loader::load::key_x e  # the RSA public exponent: the public key, also in the certificate
+public loader::load::load_back pk  # the public key key_x returns beside the signing key: the certificate holds it
+public loader::load::pratt::check_nodes nf  # the factor table's layout, from the key certificate's DER shape (#[ct::public(nf)], SH-CT)
 public tls::server_msgs::cert_chain_fits chain  # the certificate chain's DER, sent in clear in Certificate
 public tls::server_msgs::cert_entries_len chain  # the certificate chain's DER, sent in clear in Certificate
 public tls::server_msgs::serialize_certificate chain  # the certificate chain's DER, sent in clear in Certificate
 
-public shell::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
-public shell::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
+public loader::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
+public loader::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
 
 # ---- lengths: struct fields that hold a buffer's length or capacity (spec D7: public)
 length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buffer's length (D7)
 length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): the allocation's capacity in elements, a buffer's capacity (D7: allocation sizes are public)
 
 # ---- verdicts: roots whose bool results the load branches on
-verdict shell::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_front
-verdict shell::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
-verdict shell::load::pratt::prime_listed  # p or q among the certified primes (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
-verdict shell::load::b64::b64_dec  # the base64 decode (SH-CT root): its accept bit (every group well formed, spec_ok_upto) beside the decoded bytes (secret) and the ghost work; b64 branches on the bit, and a PEM block that is not base64 fails the load
-verdict shell::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): its accept bit (the ECPrivateKey's version octet is 1, RFC 5915 §3) beside the key's octets (secret) and the ghost work; pkcs8 branches on the bit, and a key whose version is not 1 fails the load
+verdict loader::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_front
+verdict loader::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
+verdict loader::load::pratt::prime_listed  # p or q among the certified primes (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
+verdict loader::load::b64::b64_dec  # the base64 decode (SH-CT root): its accept bit (every group well formed, spec_ok_upto) beside the decoded bytes (secret) and the ghost work; b64 branches on the bit, and a PEM block that is not base64 fails the load
+verdict loader::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): its accept bit (the ECPrivateKey's version octet is 1, RFC 5915 §3) beside the key's octets (secret) and the ghost work; pkcs8 branches on the bit, and a key whose version is not 1 fails the load
 
 # ---- exclusions: shell's key load outside its roots
-exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
-exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
+exclude loader::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
+exclude loader::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
 
-exclude shell::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
-exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
-exclude shell::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
+exclude loader::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude loader::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude loader::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
 
 # ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
@@ -118,7 +118,7 @@ exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # copy_nonoverlapping
 exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view of the element: the index is a scheme from tls::config's SchemeTable::mask_add (public: the certificates' schemes), tainted beside the key
 exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view of the element: the index is a scheme code from tls::config::mark_schemes's CertChain (public: the certificates' schemes), tainted beside the key
 # (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the reach cannot part from the secret payload beside it (glue whose value only roots and analysed fns build is followed: a root's result tag is public when its arguments' tags are)
-exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<loader::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<loader::load::Loaded, loader::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)

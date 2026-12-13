@@ -6,13 +6,15 @@ use super::conn_view::*;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
 #[allow(unused_imports)]
+use super::conn_paths::*;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -103,6 +105,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_accept_paths(r, path)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -114,11 +118,15 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -150,6 +158,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
 }
@@ -159,7 +168,6 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -203,7 +211,6 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto.ctx_i == old.crypto.ctx_i
@@ -238,6 +245,8 @@ pub open spec fn conn_step_crypto_read(
         level,
     ) ==> v_crypto_drained(new, level)
     &&& old.v_crypto_end_spec(level) <= old.v_crypto_base_spec(level) ==> new_out.len() == 0
+    // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+    &&& new_out == v_crypto_read_bytes(old, level, new_out.len())
     // The read hands over exactly the bytes its offset passes; no other level's moves.
     &&& new.v_crypto_kept_but(old, Some(level))
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
@@ -259,7 +268,6 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto.crx_i == old.crypto.crx_i
@@ -298,17 +306,18 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.spaces.recv_1 == old.spaces.recv_1
     &&& new.spaces.sent_1 == old.spaces.sent_1
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.crypto.crx_1 == old.crypto.crx_1
-    &&& new.streams == old.streams
-    &&& new.cids.local_cids == old.cids.local_cids
+    &&& new.streams.streams == old.streams.streams
+    &&& new.streams.dead == old.streams.dead
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -329,10 +338,16 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     )
     &&& old.v_phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.v_crypto_held(k) == 0)
         ==> new.v_closed_retired()
+    // N8 (RFC 9000 §10.2): a Closed connection's 1-RTT receive ranges and undelivered events are dropped, its
+    // received history kept (`retire_one_rtt`).
+    &&& old.v_phase_spec() is Closed ==> new.v_streams_view() is None && new.v_events_spec().len() == 0
+        && new.v_recv(PacketKind::OneRtt).range_count() == 0
     // The frame (design §9.10): every field the op never writes.
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, Seq::empty())
 }
 
 /// `free_teardown` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -341,7 +356,6 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.streams.streams == old.streams.streams
@@ -382,11 +396,12 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -417,6 +432,9 @@ pub open spec fn conn_step_on_datagram(
     &&& (packets.len() == 0 && old.v_phase_spec() is Open ==> (error matches Some((_, h)) && old.v_gate_spec(path, datagram_len, h) && old.v_has_path(path) ==> new.v_phase_spec() is Closing))
     &&& packets.len() == 0 && old.v_phase_spec() is Open ==> (!(error matches Some((_, h))
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
+    // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+    &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
+        old.v_peer_mad_spec(), new.v_rx_rec_req(old, path))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -425,6 +443,10 @@ pub open spec fn conn_step_on_datagram(
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_within(old, new, path)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -435,13 +457,14 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.recv_1 == old.spaces.recv_1
     &&& new.spaces.sent_1 == old.spaces.sent_1
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.events == old.streams.events
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -476,6 +499,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -485,7 +510,6 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -532,7 +556,6 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -540,6 +563,11 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -581,6 +609,10 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.events == old.streams.events
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -600,6 +632,10 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_peer_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& conn_issued_by(old, new, rand_cids(rand))
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -607,7 +643,6 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -642,12 +677,12 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
     &&& new.streams == old.streams
     &&& new.cids.local_cids == old.cids.local_cids
+    &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -683,6 +718,12 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& frame_poll_cid_updates(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)
+    &&& new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })
+    &&& old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, old.cids.cid_updates)
+    &&& forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) is AddToken || new_out[i] is RemoveToken
+    &&& new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP
 }
 
 /// `poll_stream_events` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -691,7 +732,6 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -736,6 +776,11 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
+    &&& new.cids.issued_g == old.cids.issued_g
+    &&& new.cids.add_mark == old.cids.add_mark
+    &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -748,10 +793,6 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> v_transmit_ok(old, new, d)
     &&& new.v_polled().len() > 0 ==> r is Some
     &&& r matches Some(d) ==> polled_placed(new.v_polled(), d)
-    &&& new.v_sent(PacketKind::Initial).inflight_spec().len() + new.v_sent(
-        PacketKind::Handshake,
-    ).inflight_spec().len() + new.v_sent(PacketKind::OneRtt).inflight_spec().len()
-        <= MAX_INFLIGHT
     // P2.
     &&& r matches Some(d) ==> initial_padded(d)
     // P3.
@@ -791,6 +832,9 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_paths_kept(old, new)
+    &&& conn_sent_held(old, r)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -799,7 +843,6 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -831,7 +874,6 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -863,7 +905,6 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -895,7 +936,6 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto

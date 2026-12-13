@@ -144,6 +144,8 @@ impl Connection {
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -156,12 +158,13 @@ impl Connection {
             }),
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
         self.paths.set_dcid(q, d);
         proof {
@@ -191,6 +194,8 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -205,11 +210,13 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
+        proof { reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
         self.put_dcid(q, d);
         proof {
@@ -298,6 +305,8 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -321,11 +330,13 @@ impl Connection {
             !r ==> forall|i: int|
                 0 <= i < old(self).peer_cids.entries().len() ==> (
                 #[trigger] old(self).peer_cids.entries()[i]).3,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
+        proof { reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         match self.peer_cids.use_next() {
@@ -340,28 +351,31 @@ impl Connection {
         }
     }
 
-    // One spin bit per connection, so a redraw for a new path's CID also flips the active path's bit (§17.4 is
-    // RECOMMENDED); per-path spin values are carryover sc-cf-spin-path.
+    // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
+    // (`rewrite_all`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
+    // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
     /// Gives `q`, if it has none, the active path's DCID if the peer used one CID on both (§9.5
     /// MAY, NAT rebinding), else an unused CID. With neither it stays None: nothing is sent to `q`.
     #[verifier::spinoff_prover]
-    pub(super) fn assign_dcid(&mut self, q: PathId, rand: &[u8; RAND_LEN])
+    pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).peer_used_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -379,8 +393,8 @@ impl Connection {
             proof {
                 assert(s0.not_stale(a));
             }
-        } else if self.fresh_dcid(q) {
-            self.spin = rand[128] & 1 == 1;
+        } else {
+            self.fresh_dcid(q);
         }
         proof {
             assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
@@ -399,34 +413,39 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
-                self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.frames_kept(*old(self)),
                 n == self.paths.ids().len(),
                 i <= n,
+                Connection::rx_quiet(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             if self.paths.dcid(q).is_none() && (self.paths.has_response(q) || self.paths.challenge_owed(q)) {
+                let ghost sq = *self;
                 self.assign_dcid(q, rand);
+                proof { Connection::lemma_rx_quiet_trans(*old(self), sq, *self); }
             }
             i += 1;
         }
@@ -483,6 +502,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -495,10 +515,11 @@ impl Connection {
             ).paths.path(path).dcid,
             forall|q: PathId| #[trigger]
                 old(self).not_stale(q) && old(self).paths.has(q) ==> final(self).not_stale(q),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
@@ -506,9 +527,9 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
-                self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 n == ids.len(),
@@ -529,12 +550,15 @@ impl Connection {
                 forall|k: int| 0 <= k < i ==> self.pair_ok(#[trigger] ids[k], path),
                 forall|q: PathId| #[trigger]
                     old(self).not_stale(q) && old(self).paths.has(q) ==> self.not_stale(q),
+                Connection::rx_quiet(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             if self.pair_conflict(q, path) {
+                let ghost sq = *self;
                 self.split_pair(q, path, Ghost(i as int));
+                proof { Connection::lemma_rx_quiet_trans(*old(self), sq, *self); }
             }
             i += 1;
         }
@@ -566,6 +590,7 @@ impl Connection {
             old(self).paths.ids()[i] == q,
             0 <= i < old(self).paths.ids().len(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).frames_kept(*old(self)),
@@ -583,10 +608,11 @@ impl Connection {
                 old(self).pair_ok(r, path) ==> final(self).pair_ok(r, path),
             forall|r: PathId| #[trigger]
                 old(self).not_stale(r) ==> final(self).not_stale(r),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let x = if path == self.paths.active() {
@@ -642,6 +668,7 @@ impl Connection {
     pub(super) fn is_stale(&self, q: PathId) -> (r: bool)
         requires
             self.paths.wf(),
+            self.peer_cids.wf(),
             self.paths.has(q),
         ensures
             r == !self.not_stale(q),
@@ -661,14 +688,16 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.path(path).peer_used == Some(dcid@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -766,6 +795,7 @@ impl Connection {
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -780,9 +810,10 @@ impl Connection {
                 a,
             ),
             !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -849,6 +880,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
             final(self).dcids_weak(),
@@ -860,10 +892,11 @@ impl Connection {
                     old(self).peer_cids.entries(),
                     x,
                 ),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if !self.is_stale(q) {
@@ -892,12 +925,14 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -913,7 +948,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
-                self.budgeted() == old(self).budgeted(),
+                Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
                 n == ids.len(),
@@ -926,6 +961,7 @@ impl Connection {
                 a == self.paths.active_spec(),
                 self.not_stale(a),
                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
+                Connection::rx_quiet(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
@@ -933,6 +969,7 @@ impl Connection {
             let ghost s1 = *self;
             self.rewrite_path(q, a);
             proof {
+                Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
                 assert forall|k: int| 0 <= k < i + 1 implies self.not_stale(#[trigger] ids[k]) by {
                     if k < i && ids[k] != q {
                         assert(s1.not_stale(ids[k]));
@@ -973,16 +1010,17 @@ impl Connection {
             f@ is PathChallenge || f@ is PathResponse,
             // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
-            f@ is PathResponse ==> !old(self).budgeted(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1023,32 +1061,31 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
             final(self).rs == old(self).rs,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).recovery != old(self).recovery ==> exists|q: PathId|
-                #[trigger] old(self).paths.has(q) && answers(old(self).paths.path(q), data) && !(old(
-                    self,
-                ).paths.state_spec(q) is Validated),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // §9.3.3: a probe never takes the two slices `migrate` needs.
+            old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
         if let Some(q) = v {
-            // Every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three
-            // sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the
-            // peer can build it, and that challenge has no retry): carryover sc-cf-probe-slices.
+            // A probe takes one of the datagram's 4 challenge slices only while `chal_used < 2`, so the last two stay for
+            // `migrate`'s §9.3.3 challenges (new path, then the old one, which has no retry).
             let ghost s1 = *self;
             proof {
                 assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             }
-            if self.paths.needs_mtu_probe(q) {
+            if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
                 self.challenge_path(q, now, rand);
             }
             proof {
@@ -1070,22 +1107,21 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
             r.1 is Some ==> r.0 == r.1,
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(q) ==> final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated,
+            final(self).chal_used == old(self).chal_used,
             final(self).rs == old(self).rs,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).recovery != old(self).recovery ==> exists|q: PathId|
-                #[trigger] old(self).paths.has(q) && answers(old(self).paths.path(q), data) && !(old(
-                    self,
-                ).paths.state_spec(q) is Validated),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_fixed(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -1104,8 +1140,7 @@ impl Connection {
                     //# estimator for the new path to initial values (see Appendices A.3 and
                     //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
                     //# is its port number.
-                    // The pre-cutover recovery here; `rs`'s slot in `on_path_response_rec_b` (QC6CUT6-R7).
-                    self.recovery.on_path_validated();
+                    // `rs`'s slot in `on_path_response_rec_b` (QC6CUT6-R7).
                     proof {
                         assert(s0.paths.ids()[i as int] == q);
                         assert(s0.paths.has(q));
@@ -1150,13 +1185,12 @@ impl Connection {
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).budgeted(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1165,7 +1199,12 @@ impl Connection {
                 ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
             (forall|q: PathId| !#[trigger] Connection::newly_validated(*old(self), *final(self), q)) ==> final(self).rs
                 == old(self).rs,
+            // At most one path validated (QC6-LIFT: one event per frame).
+            forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
+                && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
@@ -1177,19 +1216,13 @@ impl Connection {
                 reveal(parts::wf_epoch);
                 assert(s0.wf_pn() && s0.wf_epoch());
                 assert(s0.paths.ids().contains(q));
-                assert(s0.rs->0.view().cc.contains_key(q));
-                assert(s0.rs->0.view().cc[q].epoch == 0);
+                assert(s0.rs.view().cc.contains_key(q));
+                assert(s0.rs.view().cc[q].epoch == 0);
             }
-            let mut tmp: Option<RecSpaces> = None;
-            core::mem::swap(&mut self.rs, &mut tmp);
-            if let Some(mut r) = tmp {
-                proof {
-                    assert(r == s1.rs->0);
-                    assert(r.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
-                }
-                r.on_path_validated_b(q, Tracked(bud));
-                self.rs = Some(r);
+            proof {
+                assert(self.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
             }
+            self.rs.on_path_validated_b(q, Tracked(bud));
             proof {
                 Connection::lemma_validated_conn(s1, *self, q);
                 assert(Connection::rs_kept(s1, *self));
@@ -1199,6 +1232,11 @@ impl Connection {
                     assert(Connection::newly_validated(s0, s1, p));
                 }
                 assert(Connection::newly_validated(s0, *self, q));
+                assert forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(s0, *self, q1)
+                    && #[trigger] Connection::newly_validated(s0, *self, q2) implies q1 == q2 by {
+                    assert(Connection::newly_validated(s0, s1, q1));
+                    assert(Connection::newly_validated(s0, s1, q2));
+                }
             }
         } else {
             proof {
@@ -1253,12 +1291,12 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,
-            final(self).recovery == old(self).recovery,
             final(self).rs == old(self).rs,
             r is None <==> old(self).chal_used == 4,
             r is None ==> final(self).chal_used == old(self).chal_used,
@@ -1269,10 +1307,11 @@ impl Connection {
                     104 + 8 * old(self).chal_used as int,
                 )
             },
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.chal_used == 4 {
@@ -1292,11 +1331,11 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
-            final(self).recovery == old(self).recovery,
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
@@ -1309,10 +1348,11 @@ impl Connection {
             },
             old(self).chal_used < 4 ==> final(self).paths.path(q).owed,
             final(self).chal_used <= old(self).chal_used + 1,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
@@ -1339,6 +1379,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1346,10 +1387,11 @@ impl Connection {
             final(self).paths.active_spec() != old(self).paths.active_spec() ==> non_probing
                 && old(self).recv_1.largest_spec() == Some(pn) && final(self).paths.active_spec()
                 == path,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         if path == self.paths.active() {
             return;
@@ -1373,6 +1415,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1382,10 +1425,11 @@ impl Connection {
                     == final(self).paths.path(path).peer_used,
             final(self).peer_used_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1470,6 +1514,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1492,10 +1537,11 @@ impl Connection {
                     self,
                 ).chal_used < 3 ==> final(self).paths.path(old(self).paths.active_spec()).owed
             },
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1520,6 +1566,7 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
             !old(self).paths.path(path).mtu_failed,
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1532,11 +1579,14 @@ impl Connection {
             old(self).paths.path(path).state is Unvalidated && old(self).chal_used < 4 ==> final(self).paths.path(path).owed,
             old(self).paths.path(old(self).paths.active_spec()).state is Validated && old(self).chal_used < 3
                 ==> final(self).paths.path(old(self).paths.active_spec()).owed,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
+        // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
+        hide(Connection::rx_quiet);
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
@@ -1544,13 +1594,22 @@ impl Connection {
         proof {
             self.lemma_active_set(s0, path);
             self.lemma_grew_same(s0);
+            assert(Connection::rx_quiet(s0, *self)) by {
+                reveal(Connection::rx_quiet);
+                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
+                    assert(self.paths.path(q) == s0.paths.path(q));
+                }
+            }
         }
         let ghost s1 = *self;
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
             self.challenge_path(path, now, rand);
+        } else {
+            proof { assert(Connection::rx_quiet(s1, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            Connection::lemma_rx_quiet_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
             s0.paths.lemma_wf();
             assert(self.paths.has(old_path)) by {
@@ -1560,8 +1619,11 @@ impl Connection {
         let ghost s2 = *self;
         if matches!(self.paths.state(old_path), PathState::Validated) {
             self.challenge_path(old_path, now, rand);
+        } else {
+            proof { assert(Connection::rx_quiet(s2, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            Connection::lemma_rx_quiet_trans(s0, s2, *self);
             self.lemma_grew_trans(s2, s0);
             assert(self.paths.has(path));
             assert forall|q: PathId|
@@ -1620,557 +1682,6 @@ impl Connection {
         }
     }
 
-    /// `on_acked_frame` for a stream-layer frame (split from it for the rlimit): to the streams, which may remove
-    /// the frame's stream; returns that removal's cost (`Streams::on_frame_acked`).
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_stream(&mut self, k: PacketKind, f: &Frame) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).n_live() <= old(self).n_live(),
-            r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            Connection::streams_quiet(*old(self), *final(self)),
-            final(self).events == old(self).events,
-    {
-        proof { reveal(parts::wf_streams); }
-        let _ = k;  // the space, read by the proof only
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost mut work: nat = 0;
-        self.pend = Ghost(pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))));
-        if let Some(s) = &mut self.streams {
-            let Ghost(c) = s.on_frame_acked(f);
-            proof {
-                work = work + c;
-                Connection::lemma_acked_stream_wf(*old(self), *self, k, f, Ghost(c));
-            }
-        } else {
-            proof {
-                Connection::lemma_acked_stream_wf(*old(self), *self, k, f, Ghost(work));
-            }
-        }
-        Ghost(work)
-    }
-
-    /// `on_acked_stream`'s `wf` and `rx_measure` (split from it for the rlimit): the streams stepped by
-    /// `on_frame_acked`, `pend` without the frame's piece, every other field kept.
-    #[verifier::spinoff_prover]
-    proof fn lemma_acked_stream_wf(o: Connection, c: Connection, k: PacketKind, f: &Frame, r: Ghost<nat>)
-        requires
-            o.wf(),
-            is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
-            c == (Connection { streams: c.streams, pend: c.pend, ..o }),
-            c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f@)))),
-            o.streams is None ==> c.streams is None,
-            o.streams matches Some(a) ==> (c.streams matches Some(b) && inits_kept(a, b)
-                && Streams::on_frame_acked_ensures(a, b, f, r) && peer_quiet(a, b) && b.measure() <= a.measure()),
-        ensures
-            c.wf(),
-            c.rx_measure() <= o.rx_measure(),
-    {
-        reveal(parts::wf_streams); reveal(parts::wf_parts);
-        Connection::lemma_report_conn(o, c, k, f@, c.pend@);
-        Connection::lemma_ev_quiet(o, c);
-        Connection::lemma_rx_measure_le(o, c);
-    }
-
-    /// §13.3: frame `f` of an acknowledged record of space `k`. Returns the cost of the stream removals it makes
-    /// (`Streams::on_frame_acked`), charged per entry removed (9b2 Task 10d item 5).
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_frame(&mut self, k: PacketKind, f: &Frame) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).n_live() <= old(self).n_live(),
-            r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            Connection::streams_quiet(*old(self), *final(self)),
-            final(self).events == old(self).events,
-    {
-        let ghost mut work: nat = 0;
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {
-                let Ghost(c) = self.on_acked_stream(k, f);
-                proof {
-                    work = work + c;
-                }
-            },
-            _ => self.on_acked_other(k, f),
-        }
-        Ghost(work)
-    }
-
-    /// `on_acked_frame` for a frame not of the stream layer (split from it for the rlimit): the streams untouched.
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_other(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).streams == old(self).streams,
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            final(self).events == old(self).events,
-    {
-        proof { reveal(parts::wf_parts); }
-        if let Frame::Crypto { .. } = f {
-            return self.acked_crypto(k, f);
-        }
-        if let Frame::RetireConnectionId(_) = f {
-            return self.acked_retire(k, f);
-        }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {},
-            Frame::HandshakeDone => self.hs_done = HsDone::Acked,
-            _ => {},
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            assert(self.rs == old(self).rs);
-        }
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    /// `on_acked_other` on a RETIRE_CONNECTION_ID frame (split from it for the rlimit: the `wf_dcids` reveal lives here).
-    #[verifier::spinoff_prover]
-    pub(super) fn acked_retire(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            f@ is RetireConnectionId,
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).streams == old(self).streams,
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            final(self).events == old(self).events,
-    {
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Frame::RetireConnectionId(s) = f {
-            self.peer_cids.retire_acked(*s);
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            assert(self.rs == old(self).rs);
-        }
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    /// `on_acked_other` on a CRYPTO frame (split from it for the rlimit, as `acked_crypto_b`: no `wf_dcids` reveal here).
-    #[verifier::spinoff_prover]
-    pub(super) fn acked_crypto(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            f@ is Crypto,
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).streams == old(self).streams,
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            final(self).events == old(self).events,
-    {
-        proof { reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {},
-            Frame::Crypto { offset, data } => match k {
-                PacketKind::Initial => {
-                    let ghost c = self.ctx_i;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_i);
-                    }
-                    self.ctx_i.on_data_acked(*offset, data.len() as u64, false);
-                    proof {
-                        // A discarded space's context is terminal: the ACK leaves it as it was.
-                        if !self.live_i {
-                            assert(self.ctx_i == c);
-                        }
-                        lemma_ctx_done(self.ctx_i, self.live_i);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::Handshake => {
-                    let ghost c = self.ctx_h;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_h);
-                    }
-                    self.ctx_h.on_data_acked(*offset, data.len() as u64, false);
-                    proof {
-                        if !self.live_h {
-                            assert(self.ctx_h == c);
-                        }
-                        lemma_ctx_done(self.ctx_h, self.live_h);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::OneRtt => {},
-            },
-            _ => {},
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            assert(self.rs == old(self).rs);
-        }
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-    //# The content of a RESET_STREAM frame MUST NOT change when it is
-    //# sent again.
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-    //# The HANDSHAKE_DONE frame MUST be retransmitted until it is
-    //# acknowledged.
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-    //# A receiver MUST accept packets containing an
-    //# outdated frame, such as a MAX_DATA frame carrying a smaller maximum
-    //# data value than one found in an older packet.
-    /// §13.3: frame `f` of a lost record of space `k`. Outdated frames are accepted: 3c's credit
-    /// `on_max` ignores decreases.
-    #[verifier::spinoff_prover]
-    pub(super) fn on_lost_frame(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).budgeted() == old(self).budgeted(),
-    {
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => self.lost_stream(k, f),
-            _ => self.lost_other(k, f),
-        }
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_stream(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).budgeted() == old(self).budgeted(),
-    {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Some(s) = &mut self.streams {
-            s.on_frame_lost(f);
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-            Connection::lemma_ev_quiet(*old(self), *self);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_other(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).budgeted() == old(self).budgeted(),
-    {
-        // QC6CUT6-R7: `wf_epoch` kept by argument equality, opened only at the end.
-        hide(Connection::wf_epoch);
-        proof { reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {
-            },
-            Frame::Crypto { .. } => {
-                self.lost_crypto(k, f);
-                return;
-            },
-            Frame::HandshakeDone => {
-                if !matches!(self.hs_done, HsDone::Acked) {
-                    self.hs_done = HsDone::Pending;
-                }
-            },
-            Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
-            Frame::RetireConnectionId(s) => {
-                let ghost c = *self;
-                self.peer_cids.retire_lost(*s);
-                // Split for the rlimit (QC-6a1): `wf_dcids` opened only where `peer_cids` moves.
-                proof {
-                    assert(self.wf_dcids()) by {
-                        reveal(parts::wf_dcids);
-                        assert(c.wf_dcids());
-                    }
-                }
-            },
-            _ => {},
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_parts_kept(*old(self), *self);
-            assert(self.ctx_i == old(self).ctx_i && self.ctx_h == old(self).ctx_h && self.dead == old(self).dead);
-            Connection::lemma_rx_measure_le(*old(self), *self);
-            assert(self.wf_epoch()) by {
-                reveal(Connection::wf_epoch);
-                assert(self.rs == old(self).rs && self.paths == old(self).paths);
-            }
-        }
-    }
-
     /// A frame handler that touched no stream, no event and no CID update, and `local_cids` at most in its pending
     /// frames: `wf_ev` and `wf_cidq` kept (stated once, for the rlimit).
     proof fn lemma_parts_kept(o: Connection, c: Connection)
@@ -2181,7 +1692,10 @@ impl Connection {
             c.events == o.events,
             c.peer_tp == o.peer_tp,
             c.cid_updates == o.cid_updates,
+            c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
+            c.ids == o.ids,
+            Connection::n9_kept(o, c),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
         ensures
@@ -2191,246 +1705,10 @@ impl Connection {
         reveal(parts::wf_cidq);
     }
 
-    /// `on_lost_frame` on a CRYPTO frame (split from it for the rlimit: no `wf_streams`/`wf_dcids` reveal here).
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_crypto(&mut self, k: PacketKind, f: &Frame)
-        requires
-            old(self).wf(),
-            f@ is Crypto,
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).budgeted() == old(self).budgeted(),
-    {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Frame::Crypto { offset, data } = f {
-            match k {
-                PacketKind::Initial => {
-                    let ghost c = self.ctx_i;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_i);
-                    }
-                    self.ctx_i.on_data_lost(*offset, data.len() as u64, false);
-                    proof {
-                        // A discarded space's context is terminal: the loss leaves it as it was.
-                        if !self.live_i {
-                            assert(self.ctx_i == c);
-                        }
-                        lemma_ctx_done(self.ctx_i, self.live_i);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::Handshake => {
-                    let ghost c = self.ctx_h;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_h);
-                    }
-                    self.ctx_h.on_data_lost(*offset, data.len() as u64, false);
-                    proof {
-                        if !self.live_h {
-                            assert(self.ctx_h == c);
-                        }
-                        lemma_ctx_done(self.ctx_h, self.live_h);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::OneRtt => {},
-            }
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
 }
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_stream_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part() + c_gc(),
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
-    {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let _ = k;  // the space, read by the proof only
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Some(s) = &mut self.streams {
-            proof {
-                lemma_ack_cost_le(*s, f@);
-            }
-            s.on_frame_acked_b(f, Tracked(bud));
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-            Connection::lemma_ev_quiet(*old(self), *self);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_frame_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part() + c_gc(),
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
-    {
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {
-                self.on_acked_stream_b(k, f, Tracked(bud));
-            },
-            _ => self.on_acked_other_b(k, f, Tracked(bud)),
-        }
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn on_acked_other_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).streams == old(self).streams,
-            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-    {
-        if let Frame::Crypto { .. } = f {
-            return self.acked_crypto_b(k, f, Tracked(bud));
-        }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        proof {
-            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => {},
-            Frame::HandshakeDone => self.hs_done = HsDone::Acked,
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
-            _ => {},
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_acked_other_wf(*old(self), *self, k, f@);
-        }
-    }
 
     /// A non-stream, non-CRYPTO frame's ack (`on_acked_other_b`, `on_acked_other_rec_b`): `hs_done`, `peer_cids` (its
     /// entries kept) and `pend` moved, every other field kept: `wf` (split for the rlimit, as `lemma_acked_stream_wf`).
@@ -2484,86 +1762,6 @@ impl Connection {
         Connection::lemma_rx_measure_le(o, c);
     }
 
-    /// `on_acked_other_b` on a CRYPTO frame (split from it for the rlimit: no `wf_dcids` reveal here).
-    #[verifier::spinoff_prover]
-    pub(super) fn acked_crypto_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            !is_stream_layer_frame(f@),
-            f@ is Crypto,
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).hs_done == (if f@ is HandshakeDone {
-                HsDone::Acked
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec(),
-            final(self).local_cids == old(self).local_cids,
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).streams == old(self).streams,
-            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-    {
-        proof { reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::Crypto { offset, data } => match k {
-                PacketKind::Initial => {
-                    let ghost c = self.ctx_i;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_i);
-                    }
-                    part_acked_b(&mut self.ctx_i, *offset, data.len() as u64, false, Tracked(bud));
-                    proof {
-                        // A discarded space's context is terminal: the ACK leaves it as it was.
-                        if !self.live_i {
-                            assert(self.ctx_i == c);
-                        }
-                        lemma_ctx_done(self.ctx_i, self.live_i);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::Handshake => {
-                    let ghost c = self.ctx_h;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_h);
-                    }
-                    part_acked_b(&mut self.ctx_h, *offset, data.len() as u64, false, Tracked(bud));
-                    proof {
-                        if !self.live_h {
-                            assert(self.ctx_h == c);
-                        }
-                        lemma_ctx_done(self.ctx_h, self.live_h);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::OneRtt => {},
-            },
-            _ => {},
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
 }
 
 /// One sending-part worker call of a well-formed part is at most `c_ack_part()` (heights at most 126).
@@ -2623,286 +1821,6 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
     p.on_data_acked_b(off, len, fin, Tracked(bud));
 }
 
-
-// ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ): twins of the loss chain above, for `fire_pto_b`.
-impl Connection {
-    #[verifier::spinoff_prover]
-    pub(super) fn on_lost_frame_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-    {
-        match f {
-            Frame::ResetStream { .. }
-            | Frame::StopSending { .. }
-            | Frame::Stream { .. }
-            | Frame::MaxData(_)
-            | Frame::MaxStreamData { .. }
-            | Frame::MaxStreams { .. }
-            | Frame::DataBlocked(_)
-            | Frame::StreamDataBlocked { .. }
-            | Frame::StreamsBlocked { .. } => self.lost_stream_b(k, f, Tracked(bud)),
-            Frame::Crypto { .. } => self.lost_crypto_b(k, f, Tracked(bud)),
-            _ => self.lost_other_b(k, f, Tracked(bud)),
-        }
-    }
-
-    /// `on_lost_frame_b` on a stream-layer frame (split for the rlimit, as `on_acked_stream_b`).
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_stream_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            is_stream_layer_frame(f@),
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-    {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Some(s) = &mut self.streams {
-            proof {
-                lemma_ack_cost_le(*s, f@);
-            }
-            s.on_frame_lost_b(f, Tracked(bud));
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-            Connection::lemma_ev_quiet(*old(self), *self);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-
-    /// `on_lost_frame_b` on a connection-level frame but CRYPTO (split for the rlimit, as `on_acked_other_b`).
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_other_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            !is_stream_layer_frame(f@) && !(f@ is Crypto),
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-    {
-        proof { reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        match f {
-            Frame::HandshakeDone => {
-                if !matches!(self.hs_done, HsDone::Acked) {
-                    self.hs_done = HsDone::Pending;
-                }
-            },
-            Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
-            _ => {},
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_lost_other_wf(*old(self), *self, k, f@);
-        }
-    }
-
-    /// `on_lost_frame_b` on a CRYPTO frame (split as `lost_crypto`).
-    #[verifier::spinoff_prover]
-    pub(super) fn lost_crypto_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            f@ is Crypto,
-            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_ack_part(),
-        ensures
-            final(self).crypto_same(*old(self)),
-            final(self).wf(),
-            final(self).frames_kept_np(*old(self)),
-            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).clocks_kept(*old(self)),
-            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
-                HsDone::Pending
-            } else {
-                old(self).hs_done
-            }),
-            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
-            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
-                s,
-            ) ==> final(self).peer_cids.retire_pending_spec() == old(
-                self,
-            ).peer_cids.retire_pending_spec().push(s),
-            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
-            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
-                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
-                self,
-            ).local_cids.pending_spec().contains(seq) {
-                old(self).local_cids.pending_spec().push(seq)
-            } else {
-                old(self).local_cids.pending_spec()
-            },
-            old(self).routing_kept(*final(self), k, f@),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
-            old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-    {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
-        proof {
-            Connection::lemma_report_held(*old(self), k, f@);
-        }
-        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
-        if let Frame::Crypto { offset, data } = f {
-            match k {
-                PacketKind::Initial => {
-                    let ghost c = self.ctx_i;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_i);
-                    }
-                    part_lost_b(&mut self.ctx_i, *offset, data.len() as u64, false, Tracked(bud));
-                    proof {
-                        // A discarded space's context is terminal: the loss leaves it as it was.
-                        if !self.live_i {
-                            assert(self.ctx_i == c);
-                        }
-                        lemma_ctx_done(self.ctx_i, self.live_i);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::Handshake => {
-                    let ghost c = self.ctx_h;
-                    proof {
-                        lemma_ctx_both(*old(self));
-                        lemma_ctx_done(c, self.live_h);
-                    }
-                    part_lost_b(&mut self.ctx_h, *offset, data.len() as u64, false, Tracked(bud));
-                    proof {
-                        if !self.live_h {
-                            assert(self.ctx_h == c);
-                        }
-                        lemma_ctx_done(self.ctx_h, self.live_h);
-                        lemma_ctx_both(*self);
-                    }
-                },
-                PacketKind::OneRtt => {},
-            }
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
-        self.pend = Ghost(np);
-        proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
-        }
-    }
-}
 
 /// `SendStream::on_data_lost_b` within `c_ack_part()` (its height bound applied apart, as `part_acked_b`).
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
@@ -2996,7 +1914,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3049,7 +1966,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3096,7 +2012,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3122,6 +2037,9 @@ impl Connection {
         if let RecFrame::Crypto { .. } = d {
             return self.acked_crypto_rec_b(k, d, Tracked(bud));
         }
+        if let RecFrame::RetireConnectionId(_) = d {
+            return self.acked_retire_rec_b(k, d, Tracked(bud));
+        }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
@@ -3129,19 +2047,59 @@ impl Connection {
             assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
-        match d {
-            RecFrame::ResetStream { .. }
-            | RecFrame::StopSending { .. }
-            | RecFrame::Stream { .. }
-            | RecFrame::MaxData(_)
-            | RecFrame::MaxStreamData { .. }
-            | RecFrame::MaxStreams { .. }
-            | RecFrame::DataBlocked(_)
-            | RecFrame::StreamDataBlocked { .. }
-            | RecFrame::StreamsBlocked { .. } => {},
-            RecFrame::HandshakeDone => self.hs_done = HsDone::Acked,
-            RecFrame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
-            _ => {},
+        if let RecFrame::HandshakeDone = d {
+            self.hs_done = HsDone::Acked;
+        }
+        self.pend = Ghost(np);
+        proof {
+            Connection::lemma_acked_other_wf(*old(self), *self, k, frame_of_desc(*d));
+        }
+    }
+
+    /// `on_acked_other_rec_b` on a RETIRE_CONNECTION_ID frame (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn acked_retire_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(frame_of_desc(*d)),
+            frame_of_desc(*d) is RetireConnectionId,
+            piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_ack_part(),
+        ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d))))),
+            final(self).hs_done == (if frame_of_desc(*d) is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(frame_of_desc(*d) is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).streams == old(self).streams,
+            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        proof { reveal(Connection::rec_kept); }
+        proof { crate::rec_frames::lemma_fd_tags(*d); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
+        }
+        proof {
+            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
+        if let RecFrame::RetireConnectionId(s) = d {
+            self.peer_cids.retire_acked(*s);
         }
         self.pend = Ghost(np);
         proof {
@@ -3162,7 +2120,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3247,7 +2204,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3279,7 +2235,6 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_rec_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
     {
         match d {
             RecFrame::ResetStream { .. }
@@ -3308,7 +2263,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3340,7 +2294,6 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_rec_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -3376,7 +2329,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3408,7 +2360,6 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_rec_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
     {
         proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_parts); }
         proof {
@@ -3446,7 +2397,6 @@ impl Connection {
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
-            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3478,7 +2428,6 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_rec_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
-            final(self).budgeted() == old(self).budgeted(),
     {
         // QC6CUT6-R7: `wf_epoch` kept by argument equality, opened only at the end.
         hide(Connection::wf_epoch);

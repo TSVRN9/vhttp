@@ -8,7 +8,7 @@ use crate::api::conn::ConnApi;
 use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket};
-use crate::h3_server::SendError;
+use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
 use crate::h3s_event::AppEvent;
 use crate::h3s_glue::H3ServerG;
@@ -177,6 +177,29 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::crypto_drop(self, Tracked(b))
     }
 
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::has_backlog(self, Tracked(b))
+    }
+
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>) {
+        proof {
+            crate::h3s_glue::lemma_held_le_glue(self.mem_len());
+        }
+        H3ServerG::<C, H>::next_request(self, Tracked(b))
+    }
+
+    fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::drain_h3(self, Tracked(b))
+    }
+
+    fn h3_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::h3_droppable(self, Tracked(b))
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::drop_empty(self, Tracked(b))
+    }
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }
@@ -197,8 +220,16 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::client_scid_len(self, Tracked(b))
     }
 
+    fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams) {
+        H3ServerG::<C, H>::local_params(self, Tracked(b))
+    }
+
     fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::has_stream_backlog(self, Tracked(b))
+    }
+
+    fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::conn_droppable(self, Tracked(b))
     }
 
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

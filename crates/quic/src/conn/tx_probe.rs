@@ -60,9 +60,7 @@ impl Connection {
         assert forall|k: PacketKind| #[trigger] self.probe_fits(k) == o.probe_fits(k) by {
             assert(self.header_bytes_spec(k) == o.header_bytes_spec(k));
         }
-        if self.rs is Some {
-            assert(self.rs->0.view() == o.rs->0.view());
-        }
+        assert(self.rs.view() == o.rs.view());
     }
 
     /// No ready probe and room for one in `o`, the same in `c`: `c` sent every probe that fits.
@@ -80,7 +78,7 @@ impl Connection {
                 if c.probe_owed_spec(k) {
                     assert(o.probe_fits(k) && o.probe_owed_spec(k));
                     assert(!o.probe_ready(k));
-                    let v = o.rs->0.view();
+                    let v = o.rs.view();
                     assert(o.rs_view()->0 == v);
                     match k {
                         PacketKind::Initial => assert(v.probes_owed[0] > 0),
@@ -93,28 +91,18 @@ impl Connection {
         }
     }
 
-    /// The packet may carry ack-eliciting frames: §14.1's padding (`can_pad` for an Initial), the legacy window, and
-    /// `rs`'s record slot with the window's room or an owed probe (`rec_room_ok`). On the budgeted chain the legacy
-    /// window always has room: its mirrors keep no records (QC6CUT4-R5) and it is at least `MIN_CWND_PACKETS`.
+    /// The packet may carry ack-eliciting frames: §14.1's padding (`can_pad` for an Initial), and `rs`'s record slot
+    /// with the window's room or an owed probe (`rec_room_ok`).
     fn may_elicit_b(&self, k: PacketKind, can_pad: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
-            r == (!(k is Initial && !can_pad) && self.inflight_total() < self.recovery.cwnd_spec() && self.rec_room_ok(k)),
-            r ==> self.inflight_total() < MAX_INFLIGHT,
-            self.budgeted() && self.rec_room_ok(k) && (k is Initial ==> can_pad) ==> r,
+            r == (!(k is Initial && !can_pad) && self.rec_room_ok(k)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
-        proof {
-            reveal(parts::wf_pn);
-            reveal(parts::wf_parts);
-            self.recovery.lemma_wf();
-        }
-        let total = self.sent_i.inflight_len() as u64 + self.sent_h.inflight_len() as u64
-            + self.sent_1.inflight_len() as u64;
         let rec_ok = self.rec_room(k, Tracked(bud));
-        !(matches!(k, PacketKind::Initial) && !can_pad) && self.recovery.can_send(total) && rec_ok
+        !(matches!(k, PacketKind::Initial) && !can_pad) && rec_ok
     }
 
     /// The packet's leading frames: the ACK (`start_frames`), and with `probe` a PING after it, for which one byte of
@@ -172,6 +160,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_col(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -186,7 +175,7 @@ impl Connection {
             pend_kept_but(pend_empty(), final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
-            r.0@.len() > r.1 ==> old(self).inflight_total() < MAX_INFLIGHT && old(self).rec_room_ok(k) && (k is Initial
+            r.0@.len() > r.1 ==> old(self).rec_room_ok(k) && (k is Initial
                 ==> can_pad),
             // §13.2.1: an ACK that fits goes in, or the packet elicits anyway.
             old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(now, old(self).local_tp.ack_delay_exponent, room as int)
@@ -195,9 +184,16 @@ impl Connection {
             old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof {
+            reveal(Connection::tx_frame);
+            // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.rs.lemma_wf();
+            assert(0 <= crate::api::recovery::sp(k) < 3);
+        }
         let may_elicit = self.may_elicit_b(k, can_pad, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
         let (mut fs, left, n) = self.ping_start(k, room, probe, now);

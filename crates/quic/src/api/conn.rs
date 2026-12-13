@@ -15,6 +15,8 @@ use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::{v_crypto_room};
 use crate::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::handshake::local_tp_ok;
@@ -24,7 +26,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -56,11 +58,10 @@ use crate::lifecycle::{IdleTimer, Lifecycle};
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
-use crate::recovery::Recovery;
 #[cfg(verus_keep_ghost)]
 use crate::send_stream::SendStream;
 #[cfg(verus_keep_ghost)]
-use crate::sent::SentPackets;
+use crate::api_spec::conn_view::SpecPns;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
@@ -97,6 +98,30 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
+    &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
+    // UNITS-C N5: the CID updates held between polls are within their reservation.
+    &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
+    // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
+    &&& crate::conn::v_cids_inv(v)
+    // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
+    // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
+    // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
+    // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
+    &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
+    &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
+    &&& !v.v_live(PacketKind::Initial) ==> v.v_crypto_base_spec(PacketKind::Initial) == v.v_crypto_end_spec(
+        PacketKind::Initial,
+    )
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
+        + crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_HELD
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
+    &&& forall|k: PacketKind|
+        v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
+    &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
+    // QS-G (G10): the receive work left is within its cap (`Connection::lemma_rx_measure`).
+    &&& v.v_rx_measure() <= crate::conn::rx_cap()
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -113,7 +138,7 @@ pub open spec fn conn_has_backlog(v: SpecConn) -> bool {
 /// A connection whose drop frees nothing larger than a constant (rule 7: frees are charged where values are dropped):
 /// Closed, retired (`retire`, `crypto_drop`: no stream, store or send context holds anything), and every teardown slot
 /// empty (`backlog_step`), and what the connection's other collections hold is empty too (T24C-R3: the unpolled stream
-/// events, CID updates and registered reset tokens, the 1-RTT sent records and the 1-RTT receive ranges), so the drop
+/// events, CID updates and registered reset tokens and the 1-RTT receive ranges), so the drop
 /// frees nothing that grows with the connection's history.
 pub open spec fn conn_droppable(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Closed
@@ -122,8 +147,9 @@ pub open spec fn conn_droppable(v: SpecConn) -> bool {
     &&& v.v_events_spec().len() == 0
     &&& v.v_updates_spec().len() == 0
     &&& v.v_registered().len() == 0
-    &&& v.v_sent(PacketKind::OneRtt).inflight_spec().len() == 0
     &&& v.v_recv(PacketKind::OneRtt).range_count() == 0
+    // N8 (C33): no recovery work left, so no 1-RTT record outside the teardown's freed nodes (rule 7).
+    &&& !v_rec_backlog(v)
 }
 
 /// `crypto_drop` writes none of these (from its body: `crx_i`, `crx_h`, `crx_1` each `retire`d, nothing else).
@@ -132,7 +158,6 @@ pub open spec fn frame_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto.ctx_i == old.crypto.ctx_i
@@ -159,6 +184,8 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] v_crypto_drained(new, k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == 0
     &&& frame_crypto_drop(old, new)
+    // QS-G: the recovery is kept as by every other op that does not send (`rs` is in no frame).
+    &&& conn_rec_kept(old, new)
 }
 
 /// The bytes `stream_write` attempts: all of `len`, or the stream's room if less (today's `Connection::stream_write`).
@@ -258,6 +285,8 @@ pub trait ConnApi: Sized {
                 ),
                 None => conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, None),
             },
+            // N9 (SCT-R10, conn/cid_log.rs).
+            r matches Some(c) ==> crate::conn::conn_accept_cids(first@, rand@, c.view()),
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
@@ -278,6 +307,8 @@ pub trait ConnApi: Sized {
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
+            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
             final(self).wf(),
             conn_step_on_datagram(
@@ -560,6 +591,16 @@ pub trait ConnApi: Sized {
     ;
 
     // The getters (S8 [S8-4]): today's, each ensuring its value over the view.
+    /// UNITS-C N3: whether `drop_empty`'s requires (`conn_droppable`) holds, in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == conn_droppable(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -780,13 +821,9 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let mut lc_closed = Lifecycle::new();
     lc_closed.close_silently();
     let idle = IdleTimer::new(0);
-    let rec = Recovery::new();
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
     let recv_1 = RecvPns::new(PacketKind::OneRtt);
-    let sent_i = SentPackets::new();
-    let sent_h = SentPackets::new();
-    let sent_1 = SentPackets::new();
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
@@ -840,17 +877,13 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
         paths: SpecPaths { paths, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
-        rec,
         spaces: SpecSpaces {
             recv_i,
             recv_h,
             recv_1,
-            sent_i,
-            sent_h,
-            sent_1,
-            probe_i: false,
-            probe_h: false,
-            probe_1: false,
+            sent_i: SpecPns { next_pn: 0, largest_acked: None },
+            sent_h: SpecPns { next_pn: 0, largest_acked: None },
+            sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: false, live_h: false, complete: false },
         crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
@@ -860,6 +893,11 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
+            issued_g: Seq::empty(),
+            add_mark: 0,
+            od_add: Seq::empty(),
+            routed_g: Set::empty(),
+            dirty_g: 1,
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
@@ -938,6 +976,8 @@ pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
     &&& w.zs.streams.streams matches Some(s) && s.rx_live(0) && !s.is_released(0)
     &&& w.zr.streams.streams matches Some(s) && s.is_released(0)
     &&& conn_has_backlog(w.ze) && v_rec_backlog(w.ze)
+    // `is_droppable` (N3) returns false on an Open view: `conn_droppable` needs Closed.
+    &&& !conn_droppable(w.ze)
 }
 
 /// Every view of the trace meets `conn_inv` (each op's ensures has `wf`).
@@ -1065,6 +1105,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
                 evb@,
             ));
             crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
+            crate::streams::lemma_ev_load_none(evb0);
         }
     }
     let ghost s3 = s;
@@ -1117,13 +1158,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let mut la = Lifecycle::new();
     la.enter_closing(0, 1, false, 0x128, reason.as_slice());
     let idle = IdleTimer::new(0);
-    let rec = Recovery::new();
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
     let recv_1 = RecvPns::new(PacketKind::OneRtt);
-    let sent_i = SentPackets::new();
-    let sent_h = SentPackets::new();
-    let sent_1 = SentPackets::new();
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();
@@ -1187,17 +1224,13 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
         paths: SpecPaths { paths: pa, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
-        rec,
         spaces: SpecSpaces {
             recv_i,
             recv_h,
             recv_1,
-            sent_i,
-            sent_h,
-            sent_1,
-            probe_i: false,
-            probe_h: false,
-            probe_1: false,
+            sent_i: SpecPns { next_pn: 0, largest_acked: None },
+            sent_h: SpecPns { next_pn: 0, largest_acked: None },
+            sent_1: SpecPns { next_pn: 0, largest_acked: None },
         },
         live: SpecLive { live_i: true, live_h: false, complete: false },
         crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
@@ -1207,6 +1240,11 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
+            issued_g: Seq::empty(),
+            add_mark: 0,
+            od_add: Seq::empty(),
+            routed_g: Set::empty(),
+            dirty_g: 1,
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
@@ -1223,10 +1261,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
-        rs: Some(sat_v2()),
         ..zy
     };
-    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },

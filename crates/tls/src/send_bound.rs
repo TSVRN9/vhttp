@@ -156,4 +156,76 @@ pub proof fn theorem_send_bound(
     }
 }
 
+/// A step's `PeerParams` fit (`theorem_peer_params`, `client_hello::lemma_ch_tp_len`).
+proof fn lemma_step_params(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
+    ensures
+        spec_step(cfg, tp, s, m, rand) matches Ok((_, evs)) ==> tls_params_fit(evs),
+{
+    hide(spec_step);
+    theorem_peer_params(cfg, tp, s, m, rand);
+    lemma_ch_tp_len(m.skip(4));
+}
+
+/// The drain's events fit when `acc`'s do.
+#[verifier::spinoff_prover]
+proof fn lemma_drain_params(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    rand: Seq<u8>,
+    acc: Seq<SpecTlsEvent>,
+)
+    requires
+        tls_params_fit(acc),
+    ensures
+        spec_drain(cfg, tp, s, level, rand, acc) matches (_, Ok(all)) ==> tls_params_fit(all),
+    decreases spec_rank(s.phase),
+{
+    hide(spec_step);
+    if let Some((l, ty)) = spec_expected(s.phase) {
+        if l == level {
+            let buf = spec_reader(s, level);
+            if let Ok(Some(n)) = rfc_next_message(buf, ty) {
+                let s1 = spec_with_reader(s, level, buf.skip(n as int));
+                let mm = buf.take(n as int);
+                lemma_step_facts(cfg, tp, s1, mm, rand);
+                lemma_step_params(cfg, tp, s1, mm, rand);
+                if let Ok((s2, evs)) = spec_step(cfg, tp, s1, mm, rand) {
+                    let a2 = acc + evs;
+                    assert forall|i: int| 0 <= i < a2.len() && (#[trigger] a2[i]) is PeerParams implies a2[
+                        i
+                    ]->PeerParams_0.len() <= 0xffff by {
+                        if i < acc.len() {
+                            assert(a2[i] == acc[i]);
+                        } else {
+                            assert(a2[i] == evs[i - acc.len()]);
+                        }
+                    }
+                    lemma_drain_params(cfg, tp, s2, level, rand, a2);
+                }
+            }
+        }
+    }
+}
+
+/// `TlsApi::on_crypto`'s `PeerParams` bound: every one is at most 0xffff bytes.
+pub proof fn theorem_params_fit(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+)
+    ensures
+        spec_on_crypto(cfg, tp, s, level, data, rand).1 matches Ok(evs) ==> tls_params_fit(evs),
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _)) && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        lemma_drain_params(cfg, tp, s0, level, rand, seq![]);
+    }
+}
+
 } // verus!

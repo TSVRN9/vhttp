@@ -2865,6 +2865,50 @@ impl RecvStream {
     }
 }
 
+impl RecvStream {
+    /// T7: the bytes the receiving part holds: its reassembly buffer's, none once reset and read.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let RecvStream {
+            id: _,
+            state: _,
+            re,
+            high: _,
+            final_size: _,
+            credit: _,
+            stopped: _,
+            stop_pending: _,
+            pend: _,
+            unpolled: _,
+            stop_ev: _,
+            trace: _,
+            emitted: _,
+        } = *self;
+        match re {
+            Some(r) => r.heap_bytes(),
+            None => 0,
+        }
+    }
+
+    /// At most a full slot vector, and `page_bytes()` per `PAGE` of `buffered_phys`.
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            (PAGE as nat) * self.heap_bytes() <= (PAGE as nat) * ((NP_MAX * SLOT_BYTES) as nat) + page_bytes()
+                * self.buffered_phys(),
+    {
+        if let Some(r) = self.re {
+            r.lemma_heap_bytes();
+            let p = r.pages();
+            assert((PAGE as nat) * r.heap_bytes() <= (PAGE as nat) * ((NP_MAX * SLOT_BYTES) as nat) + page_bytes() * (p
+                * (PAGE as nat))) by (nonlinear_arith)
+                requires
+                    r.heap_bytes() <= (NP_MAX * SLOT_BYTES) as nat + p * page_bytes(),
+            ;
+        }
+    }
+}
+
 } // verus!
 
 #[cfg(feature = "test-support")]

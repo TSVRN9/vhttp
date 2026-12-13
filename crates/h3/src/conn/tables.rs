@@ -9,7 +9,7 @@ verus! {
 // =============================================================================
 
 /// The map view of a table's entries, the later of two entries with one key winning (a search tree has none).
-pub(super) open spec fn mview<V>(s: Seq<(u64, V)>) -> Map<u64, V>
+pub open spec fn mview<V>(s: Seq<(u64, V)>) -> Map<u64, V>
     decreases s.len(),
 {
     if s.len() == 0 {
@@ -20,24 +20,24 @@ pub(super) open spec fn mview<V>(s: Seq<(u64, V)>) -> Map<u64, V>
 }
 
 /// A table's map view.
-pub(super) open spec fn tv<V>(t: Tree<V>) -> Map<u64, V> {
+pub open spec fn tv<V>(t: Tree<V>) -> Map<u64, V> {
     mview(seq(t))
 }
 
 /// A table: a search tree whose keys are all `r` mod 4 (a stream ID's type bits). So it holds at most `2^62` entries
 /// (`lemma_keys_len`), within the `pow2(63)` that avl's `split`, `pop_min` and `join` require.
-pub(super) open spec fn tbl<V>(t: Tree<V>, r: u64) -> bool {
+pub open spec fn tbl<V>(t: Tree<V>, r: u64) -> bool {
     &&& wf(t)
     &&& keys_mod(t, r)
 }
 
 /// Every key of `t` is `r` mod 4 (opaque: revealed only by the table's lemmas).
 #[verifier::opaque]
-pub(super) open spec fn keys_mod<V>(t: Tree<V>, r: u64) -> bool {
+pub open spec fn keys_mod<V>(t: Tree<V>, r: u64) -> bool {
     forall|i: int| 0 <= i < seq(t).len() ==> (#[trigger] seq(t)[i]).0 % 4 == r
 }
 
-pub(super) proof fn lemma_mview_one<V>(k: u64, v: V)
+pub proof fn lemma_mview_one<V>(k: u64, v: V)
     ensures
         mview(seq![(k, v)]) == Map::<u64, V>::empty().insert(k, v),
 {
@@ -47,7 +47,7 @@ pub(super) proof fn lemma_mview_one<V>(k: u64, v: V)
     assert(e.last() == (k, v));
 }
 
-pub(super) proof fn lemma_mview_app<V>(x: Seq<(u64, V)>, y: Seq<(u64, V)>)
+pub proof fn lemma_mview_app<V>(x: Seq<(u64, V)>, y: Seq<(u64, V)>)
     ensures
         mview(x + y) == mview(x).union_prefer_right(mview(y)),
     decreases y.len(),
@@ -62,7 +62,7 @@ pub(super) proof fn lemma_mview_app<V>(x: Seq<(u64, V)>, y: Seq<(u64, V)>)
     }
 }
 
-pub(super) proof fn lemma_mview_has<V>(s: Seq<(u64, V)>, k: u64)
+pub proof fn lemma_mview_has<V>(s: Seq<(u64, V)>, k: u64)
     ensures
         mview(s).contains_key(k) <==> exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k,
     decreases s.len(),
@@ -83,7 +83,7 @@ pub(super) proof fn lemma_mview_has<V>(s: Seq<(u64, V)>, k: u64)
 }
 
 /// In a sorted sequence, the map view holds each entry under its key.
-pub(super) proof fn lemma_mview_at<V>(s: Seq<(u64, V)>, i: int)
+pub proof fn lemma_mview_at<V>(s: Seq<(u64, V)>, i: int)
     requires
         sorted(s),
         0 <= i < s.len(),
@@ -106,7 +106,7 @@ pub(super) proof fn lemma_mview_at<V>(s: Seq<(u64, V)>, i: int)
 }
 
 /// A sorted sequence whose keys are all `r` mod 4 has at most `2^62` entries: key `i` is at least `4·i`.
-pub(super) proof fn lemma_keys_len<V>(s: Seq<(u64, V)>, r: u64)
+pub proof fn lemma_keys_len<V>(s: Seq<(u64, V)>, r: u64)
     requires
         sorted(s),
         forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0 % 4 == r,
@@ -121,7 +121,7 @@ pub(super) proof fn lemma_keys_len<V>(s: Seq<(u64, V)>, r: u64)
     }
 }
 
-pub(super) proof fn lemma_key_ge<V>(s: Seq<(u64, V)>, r: u64, i: int)
+pub proof fn lemma_key_ge<V>(s: Seq<(u64, V)>, r: u64, i: int)
     requires
         sorted(s),
         forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0 % 4 == r,
@@ -138,7 +138,7 @@ pub(super) proof fn lemma_key_ge<V>(s: Seq<(u64, V)>, r: u64, i: int)
 }
 
 /// A table holds fewer than `2^63` entries.
-pub(super) proof fn lemma_tbl_len<V>(t: Tree<V>, r: u64)
+pub proof fn lemma_tbl_len<V>(t: Tree<V>, r: u64)
     requires
         tbl(t, r),
     ensures
@@ -151,7 +151,7 @@ pub(super) proof fn lemma_tbl_len<V>(t: Tree<V>, r: u64)
 }
 
 /// A table split at `k`: two tables whose views make up `t`'s, `k` in neither unless at the front of the upper one.
-pub(super) proof fn lemma_split_tbl<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64, r: u64)
+pub proof fn lemma_split_tbl<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64, r: u64)
     requires
         tbl(t, r),
         wf(a),
@@ -185,13 +185,17 @@ pub(super) proof fn lemma_split_tbl<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u6
 }
 
 /// A sorted sequence's map view has one key per entry.
-pub(super) proof fn lemma_mview_len<V>(s: Seq<(u64, V)>)
+pub proof fn lemma_mview_len<V>(s: Seq<(u64, V)>)
     requires
         sorted(s),
     ensures
         mview(s).dom().len() == s.len(),
+        mview(s).dom().finite(),
     decreases s.len(),
 {
+    if s.len() == 0 {
+        assert(mview(s).dom() =~= Set::<u64>::empty());
+    }
     if s.len() > 0 {
         let d = s.drop_last();
         assert(sorted(d)) by {
@@ -213,18 +217,19 @@ pub(super) proof fn lemma_mview_len<V>(s: Seq<(u64, V)>)
 }
 
 /// A table's map view has one key per entry.
-pub(super) proof fn lemma_tv_len<V>(t: Tree<V>)
+pub proof fn lemma_tv_len<V>(t: Tree<V>)
     requires
         wf(t),
     ensures
         tv(t).dom().len() == seq(t).len(),
+        tv(t).dom().finite(),
 {
     lemma_wf_sorted(t);
     lemma_mview_len(seq(t));
 }
 
 /// `take`'s view: `t`'s first entry `(k, v)` popped from `b` (keys at least `k`), `k` in `t`, splits `t`'s view.
-pub(super) proof fn lemma_take<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, b2: Tree<V>, k: u64, k2: u64, v: V, r: u64)
+pub proof fn lemma_take<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, b2: Tree<V>, k: u64, k2: u64, v: V, r: u64)
     requires
         tbl(t, r),
         tv(t).contains_key(k),
@@ -264,7 +269,7 @@ pub(super) proof fn lemma_take<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, b2: Tree<V
 }
 
 /// `put`'s view: `join(a, k, v, b)` of two tables around `k`, `k` being `r` mod 4.
-pub(super) proof fn lemma_put<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, j: Tree<V>, r: u64)
+pub proof fn lemma_put<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, j: Tree<V>, r: u64)
     requires
         tbl(a, r),
         tbl(b, r),
@@ -298,7 +303,7 @@ pub(super) proof fn lemma_put<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, j: Tree<V
 }
 
 /// `put`'s size precondition: two tables around `k` (`r` mod 4) hold fewer than `2^63` entries with it.
-pub(super) proof fn lemma_put_len<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, r: u64)
+pub proof fn lemma_put_len<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, r: u64)
     requires
         tbl(a, r),
         tbl(b, r),
@@ -325,12 +330,12 @@ pub(super) proof fn lemma_put_len<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>, r: u6
 
 /// The cost constant of `req_take_w` and `uni_take_w`: `split` (`c_split6()`), `first` and `pop_min`.
 #[verifier::inline]
-pub(super) open spec fn c_take() -> nat {
+pub open spec fn c_take() -> nat {
     44
 }
 
 /// `take`'s split and first-key check: `b`'s first key is `k` exactly when `t` holds `k`.
-pub(super) proof fn lemma_take_hit<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64, r: u64, hit: bool)
+pub proof fn lemma_take_hit<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64, r: u64, hit: bool)
     requires
         tbl(t, r),
         tbl(b, r),

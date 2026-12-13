@@ -11,7 +11,7 @@
   while code and spec agree.
 - **Catch**: every `shell::load` parser runs on artifacts other tools produced: `load::pkcs8`'s tests and
   `load::tests::loads_p256_and_rsa` load the OpenSSL-made P-256 key and certificate (`crates/server/tests/data`) and an
-  RSA key from `scripts/rsa-keygen.py` with an `openssl req -x509` certificate (`crates/shell/tests/data`). Each refusal
+  RSA key from `scripts/rsa-keygen.py` with an `openssl req -x509` certificate (`crates/loader/tests/data`). Each refusal
   names its reason (`LoadErr`), so a mistranscribed field shows up as the wrong reason, not as a silent refusal. This is a
   test, the lowest catch in the README's order. No higher catch exists: a spec's fidelity to the RFC is the premise
   itself, and only review and use against independent implementations bear on it.

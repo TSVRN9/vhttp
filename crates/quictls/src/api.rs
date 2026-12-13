@@ -17,7 +17,9 @@ use vstd::prelude::*;
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
-use crate::server::{Rand, TlsCall};
+use crate::glue::{Rand, TlsCall};
+#[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
+pub use crate::cids::{lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};
@@ -30,7 +32,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::codes::MAX_CID_LEN;
 use quic::conn::{B_PUMP, RAND_LEN};
 use quic::datagram::{PathId, MAX_DATAGRAM};
-use quic::h3_server::SendError;
+use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::*;
 use quic::payload::PacketKind;
@@ -89,6 +91,8 @@ pub open spec fn qs_reset_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev)
+    // N6: one pump's events.
+    &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
@@ -99,6 +103,10 @@ pub open spec fn qs_reset_step(
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
+    // N7 (COORD-R3): the paths kept.
+    &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -150,8 +158,11 @@ pub closed spec fn c_qs_byte() -> nat {
     0x200_0000
 }
 
+/// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
+/// terms, not unit data: `H3ServerApi::pump`'s and `crypto_drop`'s `B_PUMP` flush (`c_h3s_byte · B_PUMP` each) and the
+/// CRYPTO writes of TLS's flights (`TLS_SEND_MAX` bytes at `c_h3s_byte`), within the shell's `x_unit`.
 pub closed spec fn c_qs_unit() -> nat {
-    0x8000_0000
+    0x20_0000_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
@@ -162,16 +173,16 @@ pub closed spec fn c_qs_level() -> nat {
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 /// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_qs() -> nat {
-    0x124_0000
+    0x184_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_qs_cost_values()
     ensures
         c_qs_byte() == 0x200_0000,
-        c_qs_unit() == 0x8000_0000,
+        c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
-        mem_qs() == 0x124_0000,
+        mem_qs() == 0x184_0000,
 {
 }
 
@@ -187,6 +198,11 @@ pub open spec fn x_qs_bytes(d: nat, n: nat) -> nat {
 /// The stream events the connection holds for h3 (fed at this call's `pump`).
 pub open spec fn qs_events(v: SpecQuicServer) -> nat {
     h3s_pending_events(v.h3s)
+}
+
+/// N4's bound: one unit per queued stream event (`EV_CAP`) and their payload bytes (`EV_DATA_CAP`).
+pub open spec fn qs_events_cap() -> nat {
+    quic::streams::EV_CAP as nat + quic::streams::EV_DATA_CAP as nat
 }
 
 pub open spec fn x_qs_accept(d: nat) -> nat {
@@ -221,6 +237,11 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),
+            // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
+            qs_events(self.view()) <= qs_events_cap(),
+            self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
+            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads.
+            quic::api::conn::conn_inv(self.view().v_conn_spec()),
     ;
 
     /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).
@@ -403,11 +424,56 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
-    fn has_backlog(&self) -> (r: bool)
+    /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
+    fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == self.view().v_has_backlog_spec(),
+            r == (self.view().v_conn_spec().v_phase_spec() is Closed),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
+    fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`H3ServerApi::next_request`).
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            (r is Some) == h3s_req_due(self.view().h3s),
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
+                && p.1.wf(),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }
 
@@ -429,6 +495,35 @@ pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
         init_rx: h.conn,
         stash: None,
         log: Seq::<TlsCall>::empty(),
+    }
+}
+
+/// N8 (UNITS-C; teardown ends, rule 7): a Closed connection the shell has retired (`retire`), whose backlog it has
+/// drained (`pump_backlog`) and whose CID updates it has polled since it closed (no update left, the reset tokens in
+/// step: none once Closed, RFC 9000 §10.2) is droppable: `drop_empty`'s requires hold. `conn_inv` is `lemma_wf`'s.
+pub proof fn lemma_drained_droppable(v: SpecQuicServer)
+    requires
+        qs_inv(v),
+        quic::api::conn::conn_inv(v.v_conn_spec()),
+        v.v_conn_spec().v_phase_spec() is Closed,
+        v.v_conn_spec().v_closed_retired(),
+        !v.v_has_backlog_spec(),
+        v.v_conn_spec().v_updates_spec().len() == 0,
+        v.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        !v.v_has_backlog_spec(),
+        conn_droppable(v.v_conn_spec()),
+{
+    let c = v.v_conn_spec();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_registered(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::OneRtt);
+    let reg = c.cids.tokens_registered;
+    if reg.len() > 0 {
+        assert(reg.contains(reg[0]));
     }
 }
 
@@ -556,11 +651,15 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         v_crypto_held_ok(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        h3s_conn_refl(c1),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
 {
     let (h0, h1) = sat_h3s_receive(c0, seq![None, None, None], d, path, now, r.conn, c1);
+    sat_h3s_pump(c1);
     let old = sat_qs_inv(c0, t);
     sat_qs_inv(c1, t);
     let s1 = SpecQuicServer { h3s: h1, ..old };
@@ -637,7 +736,8 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
 /// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
 /// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
-/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` always (it is a spec value),
+/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
+/// (its ensures is the view's backlog, the connection's part through the glue's getter),
 /// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
 /// whose timer step `ConnApi`'s witness supplies.
 #[allow(non_snake_case)]

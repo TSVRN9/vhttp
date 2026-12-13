@@ -4129,6 +4129,7 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
                 self.cfg@[i].der,
             ) by {}
             crate::send_bound::theorem_send_bound(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
+            crate::send_bound::theorem_params_fit(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
         }
         let r = self.on_crypto_cv_b(level, data, rand, Tracked(b));
         proof {

@@ -252,6 +252,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     proof {
         g.h3.lemma_wf();
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
+        crate::h3s_pump::lemma_held_frame(h0, h1, crate::h3s_held::held_view(g.held));
         lemma_ra_h3(c0, h0, h1, g.es@, p0, Seq::empty(), None);
         assert(outs_view(outs@)[0] == outs@[0]@);
     }
@@ -351,6 +352,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).pend.view(), final(self).pend.view()),
             h3s_start_ok(old(self).view(), final(self).view()),
@@ -410,6 +412,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             self.feed_all(evs, &mut app, Ghost(rest), Tracked(b));
             proof {
+                assert(rest.len() == evs@.len());
+                assert(app@.len() <= 7 * EV_CAP);
                 lemma_pump_kept_trans(self.conn.view(), c2, c1);
                 assert(app_grew(Seq::empty(), app@));
             }
@@ -486,6 +490,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
             h3s_start_ok(old(self).view(), final(self).view()),
@@ -525,6 +530,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     ) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
@@ -534,6 +540,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_on_datagram(
                 old(self).view(),
                 final(self).view(),
@@ -613,6 +620,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             r.wf(),
+            r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
             exists|m: SpecH3Server|

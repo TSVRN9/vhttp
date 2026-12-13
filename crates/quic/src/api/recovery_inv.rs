@@ -29,6 +29,10 @@ pub open spec fn disc(v: SpecRecovery) -> nat {
         1nat
     } else {
         0nat
+    }) + (if v.space_gen[2] > 0 {
+        1nat
+    } else {
+        0nat
     })
 }
 
@@ -47,9 +51,9 @@ pub open spec fn kind_of(i: int) -> PacketKind {
 /// count and bytes (and what is outside it averages at most a datagram per record), no bytes on a path without a
 /// slot, records no newer than their slot's epoch, and the stale records and the teardown bounded by the discards.
 pub open spec fn rec_acct(v: SpecRecovery) -> bool {
-    &&& v.space_gen[2] == 0
     &&& v.space_gen[0] <= 1
     &&& v.space_gen[1] <= 1
+    &&& v.space_gen[2] <= 1
     &&& forall|k: PacketKind| #[trigger] bl_count(v, k) <= v.space_count[sp(k)]
     &&& forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(v, k, q) <= sb(v, sp(k), q)
     &&& forall|k: PacketKind, q: PathId|
@@ -281,7 +285,6 @@ pub proof fn lemma_held_bound(v: SpecRecovery)
     assert(bl_count(v, PacketKind::Initial) <= v.space_count[0]);
     assert(bl_count(v, PacketKind::Handshake) <= v.space_count[1]);
     assert(bl_count(v, PacketKind::OneRtt) <= v.space_count[2]);
-    assert(disc(v) <= 2);
 }
 
 /// `rec_inv`'s window bound: a path's bytes are at most a datagram per record of all spaces.
@@ -509,6 +512,7 @@ pub proof fn lemma_pres_sent(
         old.cc.contains_key(q),
         size <= MAX_DATAGRAM,
         in_flight ==> old.records_total < MAX_RECORDS,
+        in_flight ==> old.space_gen[sp(k)] == 0,
         rec_step_sent(old, new, k, pn, time, q, size, in_flight, probe),
     ensures
         rec_inv(new),
@@ -558,7 +562,6 @@ pub proof fn lemma_pres_discard(old: SpecRecovery, new: SpecRecovery, k: PacketK
     requires
         rec_inv(old),
         rec_acct(old),
-        !(k is OneRtt),
         old.space_gen[sp(k)] == 0,
         nodes + bl_count(old, k) <= old.space_count[sp(k)],
         rec_step_discard(old, new, k, nodes),
@@ -1325,6 +1328,7 @@ pub proof fn lemma_weight_discard(v: SpecRecovery, w: SpecRecovery, k: PacketKin
         nodes + bl_count(v, k) <= v.space_count[sp(k)],
     ensures
         rec_weight(w) <= rec_weight(v),
+        v.space_count[sp(k)] > 0 ==> rec_weight(w) < rec_weight(v),
 {
     let i = sp(k);
     assert forall|j: int| 0 <= j < v.backlog.len() implies (#[trigger] v.backlog[j]).space < v.space_gen.len()

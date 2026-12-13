@@ -1,7 +1,7 @@
 //! `CapVec<T>`: a fixed-length buffer (`buf.len() == cap`, made once by `vec![blank; cap]`, never pushed, never grown)
 //! and the count `len` of its filled prefix. A push is a slot write plus the counter, so no `Vec::push` is reachable
 //! and nothing relies on std's "a push below capacity never reallocates". `Elem` picks the slot type: a `Plain` type
-//! (u8, bool, u64; h3's `FieldLine`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
+//! (u8, bool, u64; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
 use crate::budget::{tick, Budget};
@@ -273,6 +273,11 @@ impl<U> Elem for Option<Box<U>> {
     fn take(s: &mut OptSlot<U>) -> (r: Option<Box<U>>) {
         s.0.take()
     }
+}
+
+/// quic's ACK ranges (Gap, ACK Range Length).
+impl SlotType for (u64, u64) {
+
 }
 
 impl<T: Elem> SlotType for (u64, CapVec<T>) {
@@ -578,5 +583,39 @@ impl<T: Elem> CapVec<T> {
     #[doc(hidden)]
     pub fn capacity(&self) -> usize {
         self.buf.capacity()
+    }
+
+    /// Test support: the elements of `v`, in an exact buffer.
+    #[doc(hidden)]
+    pub fn from_vec(v: Vec<T>) -> Self {
+        let n = v.len();
+        let mut r = CapVec::new(n);
+        for x in v {
+            r.push(x);
+        }
+        r
+    }
+
+    /// Test support: the elements, in order.
+    #[doc(hidden)]
+    pub fn to_refs(&self) -> Vec<&T> {
+        (0..self.len).map(|i| T::peek(&self.buf[i])).collect()
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl<T: Elem + PartialEq> PartialEq for CapVec<T> {
+    fn eq(&self, o: &Self) -> bool {
+        self.to_refs() == o.to_refs()
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl<T: Elem + Eq> Eq for CapVec<T> {}
+
+#[cfg(feature = "test-support")]
+impl<T: Elem + core::fmt::Debug> core::fmt::Debug for CapVec<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.to_refs()).finish()
     }
 }

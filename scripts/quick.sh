@@ -44,7 +44,7 @@ verus() {
     # shellcheck disable=SC2086
     (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
-        case $1 in quic|quictls|byteq|shell) lim="--max 8000000" ;; *) lim= ;; esac
+        case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else
@@ -60,7 +60,7 @@ if [ $# -gt 0 ]; then
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
-        case $1 in server | os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
+        case $1 in os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
         step "verus $t" verus "$@"
     done
     echo "quick: ok ($(($(date +%s) - t0)) s; Verus only) - not a verify.sh run, vouches for no commit"
@@ -81,7 +81,7 @@ has() { case " $extra " in *" $1 "*) return 0 ;; esac; return 1; }
 # From here a failing gate is recorded and the run goes on; the summary and the exit status say what failed or was not reached.
 cont=1
 for c in $crates; do
-    case $c in server | os) ;; *) step "verus $c" verus "$c" ;; esac
+    case $c in os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
     pk=$(printf ' -p %s' $crates)
@@ -92,11 +92,11 @@ step duvet duvet report
 step deps "$root/scripts/deps-gate.sh" "$root"
 step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
-step heap-fields python3 -I "$tools/heap_fields.py" "$root"
 step quotes "$root/scripts/check-quotes.sh"
 step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
+step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any
 step acceptance "$root/scripts/acceptance.sh"
 step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
 step sc-rel python3 -I "$tools/sc_rel.py" --check

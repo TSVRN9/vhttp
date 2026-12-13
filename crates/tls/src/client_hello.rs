@@ -890,4 +890,21 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
     )
 }
 
+/// The quic_transport_parameters a ClientHello carries are one extension's data, so at most 0xffff bytes
+/// (`extension_data<0..2^16-1>`, RFC 8446 §4.2). `TlsApi::on_crypto`'s `PeerParams` bound.
+pub proof fn lemma_ch_tp_len(body: Seq<u8>)
+    ensures
+        rfc_client_hello(body) matches Ok(ch) ==> ch.transport_params.len() <= 0xffff,
+{
+    if let Some(f) = rfc_ch_fields(body) {
+        let r1 = rfc_vec(body.skip(34), 0, 32)->Some_0.1;
+        let r2 = rfc_vec(r1, 2, 0xfffe)->Some_0.1;
+        let r3 = rfc_vec(r2, 1, 255)->Some_0.1;
+        if let Some(c) = rfc_vec_exact(r3, 0, 0xffff) {
+            crate::ext::lemma_ext_list_data(c);
+        }
+        crate::ext::lemma_find_data(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS);
+    }
+}
+
 } // verus!

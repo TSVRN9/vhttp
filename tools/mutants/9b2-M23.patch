@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index f7fecbf1..f7ba5189 100644
+index 5b4948c6..bb16ba0d 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
-@@ -1594,7 +1594,8 @@ impl Ring {
+@@ -1586,7 +1586,8 @@ impl Ring {
              lemma_count_le(g.have@);
          }
          let ghost g1 = *g;

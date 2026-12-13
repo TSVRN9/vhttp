@@ -13,13 +13,9 @@ pub(crate) open spec fn wf_parts(
     ids: HandshakeIds,
     paths: Paths,
     lc: Lifecycle,
-    recovery: Recovery,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
-    sent_i: SentPackets,
-    sent_h: SentPackets,
-    sent_1: SentPackets,
     crx_i: CryptoStream,
     crx_h: CryptoStream,
     crx_1: CryptoStream,
@@ -36,17 +32,14 @@ pub(crate) open spec fn wf_parts(
     chal_used: usize,
     hs_path: PathId,
     cid_updates: Seq<CidUpdate>,
+    issued_g: Seq<Seq<u8>>,
 ) -> bool {
     &&& ids.wf()
     &&& paths.wf()
     &&& lc.wf()
-    &&& recovery.wf()
     &&& recv_i.wf() && recv_i.kind_spec() is Initial
     &&& recv_h.wf() && recv_h.kind_spec() is Handshake
     &&& recv_1.wf() && recv_1.kind_spec() is OneRtt
-    &&& sent_i.wf()
-    &&& sent_h.wf()
-    &&& sent_1.wf()
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
@@ -59,17 +52,33 @@ pub(crate) open spec fn wf_parts(
     &&& complete ==> (peer_tp is Some && streams is Some) || !(lc.phase_spec() is Open)
     &&& complete ==> !live_i && !live_h
     &&& chal_used <= 4
-    &&& sent_i.inflight_spec().len() + sent_h.inflight_spec().len() + sent_1.inflight_spec().len() <= MAX_INFLIGHT
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
+    // N9: the ghost mirror of the CIDs issued.
+    &&& local_cids.issued() == issued_g
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
 /// within `MAX_CID_LEN`. Its own part (rlimit): only the ops that push to the queue or move its room reveal it.
 #[verifier::opaque]
-pub(crate) open spec fn wf_cidq(cid_updates: Seq<CidUpdate>, live_i: bool, local_cids: LocalCids) -> bool {
+pub(crate) open spec fn wf_cidq(
+    cid_updates: Seq<CidUpdate>,
+    live_i: bool,
+    local_cids: LocalCids,
+    issued_g: Seq<Seq<u8>>,
+    add_mark: nat,
+    od_add: Seq<Seq<u8>>,
+    routed_g: Set<Seq<u8>>,
+    dirty_g: nat,
+    ids: HandshakeIds,
+) -> bool {
     &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
+    // N11: the log applied to the routed CIDs gives those in use (cid_route.rs).
+    &&& super::cid_route::routed_inv(routed_g, dirty_g == 0, cid_updates, super::cid_route::routed_seq(live_i, ids@.odcid, local_cids.active_spec()))
     &&& cid_payloads_ok(cid_updates)
+    // N9: the log's `Add`s are the unpolled original DCID's, then the issued CIDs from `add_mark` on.
+    &&& add_mark <= issued_g.len()
+    &&& adds_of(cid_updates) == od_add + issued_g.subrange(add_mark as int, issued_g.len() as int)
 }
 
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
@@ -100,6 +109,8 @@ pub(crate) open spec fn wf_streams(
 #[verifier::opaque]
 pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
     &&& events.len() <= EV_CAP
+    // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
+    &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
     &&& no_peer_tp ==> events.len() == 0 && streams is None
 }
@@ -114,42 +125,29 @@ pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> b
         )
 }
 
-/// §12.3: `sent(k)` is drained on discard, never replaced, so `next_pn` never goes back. It is the one packet number
-/// allocator of both chains (QC-6a1, ruling QC6A1-R1): the budgeted chain's recovery (`rs`, well formed) records only
-/// numbers it handed out (`RecSpaces::take_pn_at`), so each store's next number is at most its space's. A live space's
-/// recovery state was never discarded (RFC 9002 §6.4: discarded once, with the keys; what `discard_b` requires).
+/// §12.3: each space's store allocates its packet numbers (`RecSpaces::take_pn_at`), never going back, so every packet
+/// number the log holds is below its space's next. A live space's recovery state was never discarded (RFC 9002 §6.4:
+/// discarded once, with the keys; what `discard_b` requires).
 #[verifier::opaque]
 pub(crate) open spec fn wf_pn(
     out_log: Seq<SpecOutDatagram>,
-    sent_i: SentPackets,
-    sent_h: SentPackets,
-    sent_1: SentPackets,
-    rs: Option<RecSpaces>,
+    r: RecSpaces,
     live_i: bool,
     live_h: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
-    &&& pns_ok(log_pns(out_log, PacketKind::Initial), sent_i.next_pn_spec())
-    &&& pns_ok(log_pns(out_log, PacketKind::Handshake), sent_h.next_pn_spec())
-    &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), sent_1.next_pn_spec())
-    &&& rs matches Some(r) ==> {
-        &&& r.wf()
-        &&& r.store(PacketKind::Initial).next_pn_spec() == sent_i.next_pn_spec()
-        &&& r.store(PacketKind::Handshake).next_pn_spec() == sent_h.next_pn_spec()
-        &&& r.store(PacketKind::OneRtt).next_pn_spec() == sent_1.next_pn_spec()
-        &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
-        &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
-        // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
-        // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
-        &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
-        &&& r.view().cc.dom().len() == path_ids.len()
-        // QC6-CUT5 (QC6CUT4-R5): the mirrors keep no record, and their largest acknowledged is the store's, which
-        // `pn_encode_len` reads (RFC 9000 §17.1); no loss time without a record in its store.
-        &&& sent_i.inflight_spec().len() == 0 && sent_i.largest_acked_spec() == r.store(PacketKind::Initial).largest_acked_spec()
-        &&& sent_h.inflight_spec().len() == 0 && sent_h.largest_acked_spec() == r.store(PacketKind::Handshake).largest_acked_spec()
-        &&& sent_1.inflight_spec().len() == 0 && sent_1.largest_acked_spec() == r.store(PacketKind::OneRtt).largest_acked_spec()
-        &&& super::timers::lt_ok(r)
-    }
+    &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
+    &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
+    &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    &&& r.wf()
+    &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
+    &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+    // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
+    // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
+    &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
+    &&& r.view().cc.dom().len() == path_ids.len()
+    // No loss time without a record in its store.
+    &&& super::timers::lt_ok(r)
 }
 
 
@@ -160,8 +158,8 @@ pub(crate) open spec fn wf_pn(
 /// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
 /// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
 #[verifier::opaque]
-pub(crate) open spec fn wf_epoch(rs: Option<RecSpaces>, paths: Paths) -> bool {
-    rs matches Some(r) ==> forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
+pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
+    forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
         ==> r.view().cc[q].epoch == 0
 }
 
@@ -190,19 +188,17 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
 #[verifier::opaque]
 pub(crate) open spec fn wf_pieces(
-    sent_i: SentPackets,
-    sent_h: SentPackets,
-    sent_1: SentPackets,
     ctx_i: SendStream,
     ctx_h: SendStream,
     streams: Option<Streams>,
     peer_tp: Option<TransportParams>,
     pend: PendPieces,
 ) -> bool {
+    // QC-6b: the records are the recovery's (`rs_pend`, in `pend`); the connection keeps none of its own.
     pieces_ok(
-        sent_i.inflight_spec(),
-        sent_h.inflight_spec(),
-        sent_1.inflight_spec(),
+        Seq::empty(),
+        Seq::empty(),
+        Seq::empty(),
         ctx_i.flight_spec(),
         ctx_h.flight_spec(),
         tx_view_of(streams),

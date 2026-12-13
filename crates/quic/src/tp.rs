@@ -4,7 +4,9 @@ use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use h3::frame::put_varint_c;
 use h3::frame::ids_have_dup;
 
 use crate::ack::*;
@@ -1114,7 +1116,7 @@ spec fn tp_unk_is(unk: Seq<u64>, ids: Set<u64>) -> bool {
 }
 
 /// The empty list holds no repeat.
-proof fn lemma_dup_empty()
+pub(crate) proof fn lemma_dup_empty()
     ensures
         !tp_dup(Seq::<u64>::empty()),
 {
@@ -1122,7 +1124,7 @@ proof fn lemma_dup_empty()
 }
 
 /// A pushed value is held, and makes a repeat exactly when it was held already.
-proof fn lemma_dup_push(s: Seq<u64>, x: u64)
+pub(crate) proof fn lemma_dup_push(s: Seq<u64>, x: u64)
     ensures
         tp_dup(s.push(x)) == (tp_dup(s) || s.contains(x)),
         forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x),
@@ -1372,29 +1374,32 @@ pub fn default_transport_params() -> (r: TransportParams)
 }
 
 /// `rfc_tp_value`: `t` with known parameter `id` set from `v`.
-fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams>)
+pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some(t2) => rfc_tp_value(id, v@, t@) == Some(t2@),
             None => rfc_tp_value(id, v@, t@) is None,
         },
+        // one varint, or a copy of at most MAX_CID_LEN + 1 or RESET_TOKEN_LEN octets (AEAD-COST)
+        r.1@ <= 32,
 {
     let mut t = t;
     if id == TP_MAX_IDLE_TIMEOUT || (TP_MAX_UDP_PAYLOAD_SIZE <= id && id <= TP_MAX_ACK_DELAY) || id
         == TP_ACTIVE_CONNECTION_ID_LIMIT {
-        let x = match parse_varint(v) {
+        let (pv, Ghost(wv)) = parse_varint_w(v);
+        let x = match pv {
             Some((n, x)) => if n == v.len() {
                 x
             } else {
-                return None;
+                return (None, Ghost(wv));
             },
-            None => return None,
+            None => return (None, Ghost(wv)),
         };
         if (id == TP_MAX_UDP_PAYLOAD_SIZE && x < 1200) || (id == TP_ACK_DELAY_EXPONENT && x > 20)
             || (id == TP_MAX_ACK_DELAY && x >= MAX_ACK_DELAY_LIMIT) || (id
             == TP_ACTIVE_CONNECTION_ID_LIMIT && x < 2) || ((id == TP_INITIAL_MAX_STREAMS_BIDI || id
             == TP_INITIAL_MAX_STREAMS_UNI) && x > MAX_STREAMS_LIMIT) {
-            return None;
+            return (None, Ghost(wv));
         }
         if id == TP_MAX_IDLE_TIMEOUT {
             t.max_idle_timeout = x;
@@ -1419,40 +1424,44 @@ fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams
         } else {
             t.active_connection_id_limit = x;
         }
-    } else if id == TP_DISABLE_ACTIVE_MIGRATION {
+        return (Some(t), Ghost(wv));
+    }
+    if id == TP_DISABLE_ACTIVE_MIGRATION {
         if v.len() != 0 {
-            return None;
+            return (None, Ghost(0));
         }
         t.disable_active_migration = true;
     } else if id == TP_STATELESS_RESET_TOKEN {
         if v.len() != RESET_TOKEN_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         let mut k = [0u8; 16];
         k.copy_from_slice(v);
         t.stateless_reset_token = Some(k);
     } else if id == TP_ORIGINAL_DESTINATION_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.original_destination_connection_id = Some(slice_to_vec(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.initial_source_connection_id = Some(slice_to_vec(v));
     } else {
-        return None;
+        return (None, Ghost(0));
     }
-    Some(t)
+    // the token's 16 octets, or a connection ID's copy (its n + 1, AEAD-R2)
+    (Some(t), Ghost(MAX_CID_LEN as nat + 1))
 }
 
 /// `rfc_tp_apply`: one parameter applied to `t`, with the new seen-mask.
-fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: Option<
+pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
     (TransportParams, u32),
->)
+>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 32,
+        match r.0 {
             Some((t2, seen2)) => rfc_tp_apply(id, v@, from_client, t@, seen) == Some(
                 (t2@, seen2),
             ),
@@ -1460,19 +1469,20 @@ fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32)
         },
 {
     if id > TP_RETRY_SOURCE_CONNECTION_ID {
-        return Some((t, seen));
+        return (Some((t, seen)), Ghost(0));
     }
     let bit = 1u32 << (id as u32);
     if seen & bit != 0 {
-        return None;
+        return (None, Ghost(0));
     }
     if id == TP_PREFERRED_ADDRESS || id == TP_RETRY_SOURCE_CONNECTION_ID || (from_client && (id
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
-        return None;
+        return (None, Ghost(0));
     }
-    match tp_value(id, v, t) {
-        Some(t2) => Some((t2, seen | bit)),
-        None => None,
+    let (r, w) = tp_value(id, v, t);
+    match r {
+        Some(t2) => (Some((t2, seen | bit)), w),
+        None => (None, w),
     }
 }
 
@@ -1522,7 +1532,7 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen) {
+        match tp_apply(id, v, from_client, t, seen).0 {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
@@ -1709,6 +1719,244 @@ pub fn serialize_server_params(p: &TransportParams, out: &mut Vec<u8>)
     }
     put_tp_int(TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, out, Ghost(tail));
     put_server_tail(p, out);
+}
+
+// =============================================================================
+// Writers into exact buffers (rule 7): the same bytes through a `CapVec` made at its final length, one tick per byte
+// (`put_varint_c` charges its length, `push_slice_b` one per byte).
+// =============================================================================
+
+/// The ticks `serialize_server_params_c` takes at most: three entries (36 + 36 + 32), one integer (24), and the tail
+/// (nine integers, 216, and `put_server_end_c`'s 40).
+pub open spec fn x_tp_ser() -> nat {
+    384
+}
+
+/// `put_tp_entry` into `out`'s free slots: two varint headers (8 each at most) and a tick per value byte.
+fn put_tp_entry_c(
+    id: u64,
+    v: &[u8],
+    out: &mut CapVec<u8>,
+    Ghost(rest): Ghost<Seq<u8>>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        id <= 63,
+        v.len() <= 63,
+        old(out).wf(),
+        old(out)@.len() + 2 + v.len() <= old(out).cap(),
+        old(bud).n() >= 16 + v.len(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ + rest == old(out)@ + (spec_tp_entry(id, v@) + rest),
+        spec_tp_entry(id, v@).len() == 2 + v.len(),
+        final(out)@.len() == old(out)@.len() + 2 + v.len(),
+        old(bud).n() - final(bud).n() <= 16 + v.len(),
+{
+    proof {
+        lemma_serialize_bytes::<true>(id);
+        lemma_serialize_bytes::<true>(v.len() as u64);
+    }
+    put_varint_c(id, out, Tracked(bud));
+    put_varint_c(v.len() as u64, out, Tracked(bud));
+    let ghost w = out@;
+    let ghost n0 = bud.n();
+    let _ = out.push_slice_b(v, Tracked(bud));
+    proof {
+        assert(final(out)@ + rest =~= old(out)@ + (spec_tp_entry(id, v@) + rest));
+        assert(spec_tp_entry(id, v@).len() == 2 + v.len());
+        assert((final(out)@ + rest).len() == (old(out)@ + (spec_tp_entry(id, v@) + rest)).len());
+    }
+}
+
+/// `put_tp_int` into `out`'s free slots: three varints, 24 ticks at most.
+fn put_tp_int_c(
+    id: u64,
+    x: u64,
+    out: &mut CapVec<u8>,
+    Ghost(rest): Ghost<Seq<u8>>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        id <= 63,
+        x <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + 10 <= old(out).cap(),
+        old(bud).n() >= 24,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ + rest == old(out)@ + (spec_tp_int(id, x) + rest),
+        spec_tp_int(id, x).len() <= 10,
+        final(out)@.len() <= old(out)@.len() + 10,
+        old(bud).n() - final(bud).n() <= 24,
+{
+    let n = varint_len(x);
+    proof {
+        theorem_serialize_matches_rfc(x);
+        lemma_serialize_bytes::<true>(id);
+        lemma_serialize_bytes::<true>(n as u64);
+    }
+    put_varint_c(id, out, Tracked(bud));
+    put_varint_c(n as u64, out, Tracked(bud));
+    put_varint_c(x, out, Tracked(bud));
+    proof {
+        assert(final(out)@ + rest =~= old(out)@ + (spec_tp_int(id, x) + rest));
+        assert((final(out)@ + rest).len() == (old(out)@ + (spec_tp_int(id, x) + rest)).len());
+    }
+}
+
+/// `put_server_end` into `out`'s free slots.
+fn put_server_end_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        p.active_connection_id_limit <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + 12 <= old(out).cap(),
+        old(bud).n() >= 40,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_end(p@),
+        spec_server_end(p@).len() <= 12,
+        final(out)@.len() <= old(out)@.len() + 12,
+        old(bud).n() - final(bud).n() <= 40,
+{
+    let ghost e = Seq::<u8>::empty();
+    let ghost acl = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit);
+    proof {
+        assert(acl + e =~= acl);
+        assert(old(out)@ + e =~= old(out)@);
+    }
+    if p.disable_active_migration {
+        put_tp_entry_c(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl), Tracked(bud));
+    }
+    let ghost mid = out@;
+    put_tp_int_c(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(e), Tracked(bud));
+    proof {
+        assert(out@ + e =~= out@);
+        assert(mid + (acl + e) == mid + acl);
+    }
+}
+
+/// `put_server_tail` into `out`'s free slots: nine integers and the end.
+fn put_server_tail_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        server_tp_wf(p@),
+        old(out).wf(),
+        old(out)@.len() + 102 <= old(out).cap(),
+        old(bud).n() >= 256,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_tail(p@),
+        spec_server_tail(p@).len() <= 102,
+        final(out)@.len() <= old(out)@.len() + 102,
+        old(bud).n() - final(bud).n() <= 256,
+{
+    let ghost s = p@;
+    let ghost i4 = spec_tp_int(TP_INITIAL_MAX_DATA, s.initial_max_data);
+    let ghost i5 = spec_tp_int(TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, s.initial_max_stream_data_bidi_local);
+    let ghost i6 = spec_tp_int(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE,
+        s.initial_max_stream_data_bidi_remote,
+    );
+    let ghost i7 = spec_tp_int(TP_INITIAL_MAX_STREAM_DATA_UNI, s.initial_max_stream_data_uni);
+    let ghost i8 = spec_tp_int(TP_INITIAL_MAX_STREAMS_BIDI, s.initial_max_streams_bidi);
+    let ghost i9 = spec_tp_int(TP_INITIAL_MAX_STREAMS_UNI, s.initial_max_streams_uni);
+    let ghost i10 = spec_tp_int(TP_ACK_DELAY_EXPONENT, s.ack_delay_exponent);
+    let ghost i11 = spec_tp_int(TP_MAX_ACK_DELAY, s.max_ack_delay);
+    let ghost end = spec_server_end(s);
+    let ghost r10 = i11 + end;
+    let ghost r9 = i10 + r10;
+    let ghost r8 = i9 + r9;
+    let ghost r7 = i8 + r8;
+    let ghost r6 = i7 + r7;
+    let ghost r5 = i6 + r6;
+    let ghost r4 = i5 + r5;
+    let ghost r3 = i4 + r4;
+    let ghost l0 = old(out)@.len();
+    put_tp_int_c(TP_MAX_UDP_PAYLOAD_SIZE, p.max_udp_payload_size, out, Ghost(r3), Tracked(bud));
+    put_tp_int_c(TP_INITIAL_MAX_DATA, p.initial_max_data, out, Ghost(r4), Tracked(bud));
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL,
+        p.initial_max_stream_data_bidi_local,
+        out,
+        Ghost(r5),
+        Tracked(bud),
+    );
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE,
+        p.initial_max_stream_data_bidi_remote,
+        out,
+        Ghost(r6),
+        Tracked(bud),
+    );
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_UNI,
+        p.initial_max_stream_data_uni,
+        out,
+        Ghost(r7),
+        Tracked(bud),
+    );
+    put_tp_int_c(TP_INITIAL_MAX_STREAMS_BIDI, p.initial_max_streams_bidi, out, Ghost(r8), Tracked(bud));
+    put_tp_int_c(TP_INITIAL_MAX_STREAMS_UNI, p.initial_max_streams_uni, out, Ghost(r9), Tracked(bud));
+    put_tp_int_c(TP_ACK_DELAY_EXPONENT, p.ack_delay_exponent, out, Ghost(r10), Tracked(bud));
+    put_tp_int_c(TP_MAX_ACK_DELAY, p.max_ack_delay, out, Ghost(end), Tracked(bud));
+    put_server_end_c(p, out, Tracked(bud));
+}
+
+/// `serialize_server_params` into the exact buffer `out` (room for `MAX_SERVER_TP_LEN` more bytes), at most `x_tp_ser()`
+/// ticks.
+pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        server_tp_wf(p@),
+        old(out).wf(),
+        old(out)@.len() + MAX_SERVER_TP_LEN <= old(out).cap(),
+        old(bud).n() >= x_tp_ser(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_tp_bytes(p@),
+        old(bud).n() - final(bud).n() <= x_tp_ser(),
+{
+    let ghost s = p@;
+    let ghost ei = spec_tp_entry(TP_INITIAL_SOURCE_CONNECTION_ID, s.initial_source_connection_id.unwrap());
+    let ghost ek = spec_tp_entry(TP_STATELESS_RESET_TOKEN, s.stateless_reset_token.unwrap());
+    let ghost e1 = spec_tp_int(TP_MAX_IDLE_TIMEOUT, s.max_idle_timeout);
+    let ghost tail = spec_server_tail(s);
+    match &p.original_destination_connection_id {
+        Some(c) => put_tp_entry_c(
+            TP_ORIGINAL_DESTINATION_CONNECTION_ID,
+            c.as_slice(),
+            out,
+            Ghost(ei + (ek + (e1 + tail))),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    match &p.initial_source_connection_id {
+        Some(c) => put_tp_entry_c(
+            TP_INITIAL_SOURCE_CONNECTION_ID,
+            c.as_slice(),
+            out,
+            Ghost(ek + (e1 + tail)),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    match &p.stateless_reset_token {
+        Some(k) => put_tp_entry_c(
+            TP_STATELESS_RESET_TOKEN,
+            k.as_slice(),
+            out,
+            Ghost(e1 + tail),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    put_tp_int_c(TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, out, Ghost(tail), Tracked(bud));
+    put_server_tail_c(p, out, Tracked(bud));
 }
 
 } // verus!

@@ -29,18 +29,11 @@ h3::control_frames
 quic::parse_ack
 quic::LocalCids::on_retire
 quic::PeerCids::on_new_cid
-quic::Connection::on_ack_frame
 quic::Connection::on_cid_frame
-quic::Connection::on_frame
-quic::Connection::on_frames
-quic::Connection::on_packet
 quic::Connection::on_path_frame
-quic::Connection::on_stream_frame
-quic::Connection::stream_write
 quic::parse_frame
 quic::parse_frame_body
 quic::parse_frame_type
-quic::H3Server::send_response
 quic::HandshakeIds::check_peer_tp
 quic::check_alpn
 quic::parse_payload
@@ -49,7 +42,6 @@ quic::unprotect
 quic::unprotect_at
 quic::RecvStream::on_reset
 quic::SendStream::write
-quic::SentPackets::on_ack
 quic::StreamIds::on_peer_stream
 quic::Streams::apply_recv
 quic::Streams::deliver
@@ -61,7 +53,6 @@ quic::Streams::write_at
 quic::Streams::write_new
 quic::feed_recv
 quic::parse_transport_params
-quictls::QuicServer::send_response
 tls::parse_client_hello
 tls::check_ch_exts
 tls::build_flight
@@ -108,10 +99,10 @@ quic::Streams::write_b split-of quic::Streams::write
 quic::Streams::write_new_b split-of quic::Streams::write_new
 quic::feed_recv_b split-of quic::feed_recv
 quic::Connection::on_frame_b split-of quic::Connection::on_frame
+quic::Connection::on_frame_rec_b split-of quic::Connection::on_frame_b
 quic::Connection::on_frames_b split-of quic::Connection::on_frames
 quic::Connection::on_packet_b split-of quic::Connection::on_packet
 quic::Connection::on_stream_frame_b split-of quic::Connection::on_stream_frame
-quic::Connection::stream_write_body split-of quic::Connection::stream_write
 quic::Connection::stream_write_core_b split-of quic::Connection::stream_write
 quic::Connection::stream_write_part_b split-of quic::Connection::stream_write_core_b
 tls::flight::flight_rest split-of tls::build_flight

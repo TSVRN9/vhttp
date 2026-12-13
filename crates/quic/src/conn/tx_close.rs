@@ -21,12 +21,11 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         proof {
-            self.sent(k).lemma_wf();
         }
-        if self.sent_ref(k).next_pn() >= PN_MAX {
+        if self.sent_next_pn(k) >= PN_MAX {
             return None;
         }
-        pn_encode_len(self.sent_ref(k).next_pn(), self.sent_ref(k).largest_acked())
+        pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k))
     }
 
     /// The close's packet for space `k`; its packet number is not taken yet.
@@ -181,14 +180,15 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
             forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).built_ok(o, s),
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost c0 = *self;
         let mut j: usize = 0;
         proof {
@@ -197,7 +197,7 @@ impl Connection {
         }
         while j < spaces.len()
             invariant
-                self.budgeted() == old(self).budgeted(),
+                Connection::tx_frame(*old(self), *self),
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
@@ -225,6 +225,7 @@ impl Connection {
             }
             self.commit_pn(k);
             proof {
+                Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
                 assert(c0.live(k));
@@ -270,6 +271,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).polled@.len() == 0,
@@ -288,9 +290,9 @@ impl Connection {
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
