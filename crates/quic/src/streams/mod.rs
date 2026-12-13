@@ -82,6 +82,10 @@ mod emap;
 pub use emap::*;
 mod map;
 mod mem;
+mod pend;
+// sc-poll-complete: the pending index's cost constant (`c_ixu`), with the map's.
+#[allow(unused_imports)]
+pub use pend::*;
 // T7: the entry map's byte bound, for conn's memory sum.
 pub use mem::{STREAMS_MEM_CAP, ENTRY_NODE_BYTES};
 mod poll;
@@ -1951,31 +1955,31 @@ pub open spec fn c_pnew() -> nat {
 pub proof fn lemma_map_costs()
     ensures
         c_find() == 12,
-        c_swap() == 11,
+        c_swap() == 1859,
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
         c_open() == 96_900,
-        c_open() + c_find() + 3 * c_swap() == 96_945,
-        c_dmap() == 663,
-        c_ack_part() == 50_885,
+        c_open() + c_find() + 3 * c_swap() == 102_489,
+        c_dmap() == 6207,
+        c_ack_part() == 56_429,
 {
     assert(c_find() == 12) by (compute_only);
-    assert(c_swap() == 11) by (compute_only);
+    assert(c_swap() == 1859) by (compute_only);
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
     assert(c_open() == 96_900) by (compute_only);
-    assert(c_dmap() == 663) by (compute_only);
-    assert(c_ack_part() == 50_885) by (compute_only);
+    assert(c_dmap() == 6207) by (compute_only);
+    assert(c_ack_part() == 56_429) by (compute_only);
 }
 
-/// A STREAM frame's `c_srx` is within `26·d + 103,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+/// A STREAM frame's `c_srx` is within `26·d + 109,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
 pub proof fn lemma_srx_stream(f: SpecFrame)
     requires
         f is Stream,
     ensures
-        c_srx(f) <= 26 * f->Stream_data.len() + 103_000,
+        c_srx(f) <= 26 * f->Stream_data.len() + 109_000,
 {
     lemma_map_costs();
     let d = f->Stream_data.len();
@@ -2808,6 +2812,8 @@ impl Streams {
             // SAT-OPEN: all connection credit left (ConnApi's Open witness opens a peer stream with data).
             r.conn_room() == local.initial_max_data,
             forall|id: u64| !#[trigger] r.is_released(id),
+            // sc-poll-complete: nothing owed yet.
+            r.tx_clear(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
         let r = Streams {
@@ -2853,6 +2859,8 @@ impl Streams {
             assert forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0 by {
                 assert(r.rx_trace(id) == Seq::<SpecRecvIn>::empty());
             }
+            assert(r.wf());
+            poll::lemma_clear_empty(r);
         }
         r
     }
@@ -5523,6 +5531,10 @@ fn emit(
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         out_tx(cur, pre.len() as int, final(out)@),
         no_piece(final(out)@, pre.len() as int),
+        // sc-poll-complete: it goes out when the record has a slot and it fits.
+        sent ==> final(out)@ == old(out)@.push(f),
+        !sent ==> final(out)@ == old(out)@ && *final(room) == *old(room),
+        old(out)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(room) ==> sent,
 {
     // D19: the packet's frame cap (`out_ok`).
     if out.len() >= crate::sent::MAX_REC_FRAMES {
@@ -5552,6 +5564,8 @@ fn emit(
 fn fit(room: usize, hdr: usize, w: usize, want: u64) -> (r: Option<u64>)
     ensures
         r matches Some(n) ==> hdr + w + n <= room && rfc_varint_min_len(n) <= w && n <= VARINT_MAX,
+        w == 8 && room >= hdr + 8 + 2 * crate::ranges::FLOOR ==> (r matches Some(n) && (n >= 2 * crate::ranges::FLOOR
+            || n >= want)),
 {
     if hdr > room || w > room - hdr {
         return None;
@@ -5580,6 +5594,8 @@ fn best_fit(room: usize, hdr: usize, want: u64) -> (best: u64)
     ensures
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= room,
+        // sc-poll-complete: an 8-byte length and `2 · FLOOR` bytes fit, so `poll_data` gets `2 · FLOOR` or `want`.
+        room >= hdr + 8 + 2 * crate::ranges::FLOOR ==> best >= 2 * crate::ranges::FLOOR || best >= want,
 {
     let mut best: u64 = 0;
     let ghost mut bw: int = 1;

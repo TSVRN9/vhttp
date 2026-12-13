@@ -1617,6 +1617,7 @@ impl RecvStream {
             r.emitted() == Seq::<SpecStreamEvent>::empty(),
             r.stop_code() is None,
             r.pending_stop_spec() is None,
+            r.pending_credit_spec() is None,
     {
         let re = Reassembly::new(window);
         let r = RecvStream {
@@ -1654,6 +1655,8 @@ impl RecvStream {
             self.wf(),
         ensures
             r == terminal(self.rfc().state),
+            // sc-poll-complete: a terminal part owes no frame.
+            r ==> self.pending_stop_spec() is None && self.pending_credit_spec() is None,
     {
         match self.state {
             RecvState::DataRead | RecvState::ResetRead => true,

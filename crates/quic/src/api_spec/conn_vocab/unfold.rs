@@ -813,6 +813,26 @@ pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_rec_room_ok`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rec_room_ok(k) == ({
+            match this.rs {
+                Some(v) => {
+                    &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                    &&& v.space_gen[crate::api::recovery::sp(k)] == 0
+                    &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                        v,
+                        this.paths.paths.active_spec(),
+                    ) >= MAX_DATAGRAM
+                },
+                None => false,
+            }
+        }),
+{
+}
+
 /// `v_recv`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
@@ -963,6 +983,21 @@ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
 {
 }
 
+/// `v_stream_fits`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_stream_fits(this: SpecConn)
+    ensures
+        this.v_stream_fits() == ({
+            &&& this.v_live(PacketKind::OneRtt)
+            &&& this.v_sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
+            &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
+            &&& this.v_rec_room_ok(PacketKind::OneRtt)
+            &&& this.v_room_spec(PacketKind::OneRtt, this.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1
+                + crate::streams::POLL_MIN
+        }),
+{
+}
+
 /// `v_streams_known_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_streams_known_spec(this: SpecConn)
@@ -982,6 +1017,16 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
                 Some(s) => s.measure(),
                 None => 0,
             }
+        }),
+{
+}
+
+/// `v_streams_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
+    ensures
+        this.v_streams_out() == ({
+            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> (this.streams.streams matches Some(s) ==> s.tx_clear())
         }),
 {
 }

@@ -986,6 +986,17 @@ pub(super) proof fn lemma_bridge_rec_armed()
     }
 }
 
+/// `v_rec_room_ok` is `rec_room_ok` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_room_ok()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k) by {
+        lemma_unfold_v_rec_room_ok(cn.view_spec(), k);
+    }
+}
+
 /// `v_registered` is `registered` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_registered()
@@ -1065,6 +1076,34 @@ pub(super) proof fn lemma_bridge_stream_backlog()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_stream_backlog()] #![trigger cn.stream_backlog()] cn.view_spec().v_stream_backlog() == cn.stream_backlog() by {
         lemma_unfold_v_stream_backlog(cn.view_spec());
+    }
+}
+
+/// `v_stream_fits` is `stream_fits` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_stream_fits()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_stream_fits()] #![trigger cn.stream_fits()] cn.view_spec().v_stream_fits() == cn.stream_fits(),
+{
+    lemma_bridge_live();
+    lemma_bridge_sent();
+    lemma_bridge_rec_room_ok();
+    lemma_bridge_room_spec();
+    lemma_bridge_left_for_ack();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_stream_fits()] #![trigger cn.stream_fits()] cn.view_spec().v_stream_fits() == cn.stream_fits() by {
+        lemma_unfold_v_stream_fits(cn.view_spec());
+    }
+}
+
+/// `v_streams_out` is `streams_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_streams_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out(),
+{
+    lemma_bridge_stream_fits();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_out()] #![trigger cn.streams_out()] cn.view_spec().v_streams_out() == cn.streams_out() by {
+        lemma_unfold_v_streams_out(cn.view_spec());
     }
 }
 
@@ -1532,6 +1571,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_timers_later();
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
+    lemma_bridge_streams_out();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
 }

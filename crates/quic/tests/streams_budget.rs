@@ -57,11 +57,10 @@ fn streams_twins_agree_with_the_old_fns() {
     }
 }
 
-/// RCA 2026-12-13-poll-window-starvation (sanity only, rule 10): `poll_frames_b` scans `POLL_SPAN` entries from its
-/// cursor, so a RESET_STREAM pending on an entry past the window is not polled by this call, which then returns
-/// nothing; the shell stops polling at the first empty transmit.
+/// RCA 2026-12-13-poll-window-starvation (sanity only, rule 10; the guarantee is `poll_frames_b`'s `tx_due` clause):
+/// a RESET_STREAM pending on the twentieth entry goes out with the first poll, found through the pending set.
 #[test]
-fn reset_past_the_scan_window_waits() {
+fn reset_past_the_scan_window_goes_out() {
     let (mut l, p) = params();
     l.initial_max_streams_bidi = 40;
     let mut s = Streams::new(&l, &p);
@@ -72,8 +71,5 @@ fn reset_past_the_scan_window_waits() {
     s.reset_b(4 * 19, 7, Tracked::assume_new());
     let mut out = Vec::new();
     s.poll_frames_b(1200, &mut out, Tracked::assume_new());
-    assert!(out.iter().all(|f| !matches!(f, Frame::ResetStream { .. })));
-    let mut more = Vec::new();
-    s.poll_frames_b(1200, &mut more, Tracked::assume_new());
-    assert!(more.iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 76, error_code: 7, .. })));
+    assert!(out.iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 76, error_code: 7, .. })));
 }

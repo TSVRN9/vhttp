@@ -17,9 +17,13 @@
   pending either (this row), so there was nothing for a completeness clause to refer to.
 - **Class**: PENDING WITHOUT PROGRESS: a bounded poll that may return "nothing to send" while work is pending, and a
   caller that treats that answer as final, with no wake-up tied to the pending work.
-- **Closed by**: not yet (row sc-stream-reset-frame stays open). The catch is a proof obligation on
-  `conn_step_poll_transmit`: `r is None ==>` no pending RESET_STREAM / STOP_SENDING / MAX_STREAM_DATA / STREAM data
-  that fits the 1-RTT packet (the `v_probes_out` pattern, QC6CUT5-R1), with `Streams::reset_pending` /
-  `stop_pending` (this task) as the vocabulary. It cannot be proved over today's body: the fix is an O(log n) index of
-  streams with pending control frames and sendable data, polled first (quinn's `pending` queue, quiche's
-  `flushable`/`reset` sets), replacing the cursor scan while keeping each call O(d + log n).
+- **Closed by**: sc-poll-complete (2026-12-13). The map keeps three pending sets of stream ids on `byteq::avl`
+  (`streams/pend.rs`: control frames, owed STREAM data, new STREAM bytes within the stream's credit), exact at every
+  entry swap, insert and removal (`EntryMap::ix_ok`, part of `wf`), so no op can leave a due stream out of them.
+  `poll_frames_b` picks from them round robin by stream id in O(log n) per frame, each pass ending at its first round
+  that sends nothing, and proves `old(out).len() < MAX_REC_FRAMES && budget >= POLL_MIN && nothing returned ==>
+  final.tx_clear()` (nothing owed: MAX_DATA, MAX_STREAMS, RESET_STREAM, STOP_SENDING, MAX_STREAM_DATA, a lost range
+  or lone FIN, or new bytes with `FLOOR` of connection credit; no `reset_pending` or `stop_pending` on any stream).
+  The catch is the proof obligation on `conn_step_poll_transmit`: `r is None ==> new.v_streams_out()` (Open and an
+  owed stream frame fitting the 1-RTT packet, `v_stream_fits`, imply `tx_clear`), the `v_probes_out` pattern. The
+  sanity test is now `reset_past_the_scan_window_goes_out` (the first poll sends the reset on entry 19).

@@ -742,6 +742,7 @@ pub(super) fn try_place(
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
         !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
         placed ==> final(fs)@.len() == old(fs)@.len() + 1 && final(fs)@.last()@ == f@,
+        placed ==> *final(left) + spec_frame_bytes(f@).len() == *old(left),
         // QC6CUT5-R1: a frame within the cap and the room is placed.
         old(fs)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(left) ==> placed,
 {

@@ -617,6 +617,24 @@ impl SpecConn {
         &&& !self.v_amp_blocked_spec()
     }
 
+    /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
+    /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
+    /// window), the active path's room for a full datagram (§7; quinn's check).
+    pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
+        match self.rs {
+            Some(v) => {
+                &&& v.records_total < crate::api::recovery::MAX_RECORDS
+                // N8: a discarded space records nothing (the 1-RTT one at Closed).
+                &&& v.space_gen[crate::api::recovery::sp(k)] == 0
+                &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                    v,
+                    self.paths.paths.active_spec(),
+                ) >= MAX_DATAGRAM
+            },
+            None => false,
+        }
+    }
+
     pub closed spec fn v_recv(&self, k: PacketKind) -> RecvPns {
         match k {
             PacketKind::Initial => self.spaces.recv_i,
@@ -716,6 +734,19 @@ impl SpecConn {
         }
     }
 
+    /// sc-poll-complete: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
+    /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
+    /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
+    /// `Streams::poll_frames` always sends an owed frame).
+    pub closed spec fn v_stream_fits(&self) -> bool {
+        &&& self.v_live(PacketKind::OneRtt)
+        &&& self.v_sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
+        &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
+        &&& self.v_rec_room_ok(PacketKind::OneRtt)
+        &&& self.v_room_spec(PacketKind::OneRtt, self.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1
+            + crate::streams::POLL_MIN
+    }
+
     /// The stream table exists (`on_peer_params` installs it with the peer's parameters).
     pub closed spec fn v_streams_known_spec(&self) -> bool {
         self.streams.streams is Some
@@ -726,6 +757,19 @@ impl SpecConn {
             Some(s) => s.measure(),
             None => 0,
         }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+    //# From any state that is one of "Ready", "Send", or "Data Sent", an
+    //# application can signal that it wishes to abandon transmission of
+    //# stream data.  The endpoint sends a RESET_STREAM frame, which causes
+    //# the stream to enter the "Reset Sent" state.
+    /// sc-poll-complete: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
+    /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
+    /// 9000 §3.1, §3.5, §4, §13.3).
+    pub closed spec fn v_streams_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> (self.streams.streams matches Some(s) ==> s.tx_clear())
     }
 
     /// The connection's streams while Open (moved to `dead` by a close).

@@ -454,6 +454,7 @@ pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
 /// `sat_open_streams` over the local parameters alone (`sat_open_streams_run`).
 pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bool {
     &&& streams_fresh(p.s0)
+    &&& p.s0.tx_clear()
     &&& !p.s0.failed_spec()
     &&& p.s0.measure() == 0
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
@@ -943,6 +944,42 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     }
 }
 
+/// `poll_transmit`'s witness that leaves a ready view as it is: sc-poll-complete, `None` only where no stream frame is
+/// owed (the trace's last view owes a RESET_STREAM, so its witness is the first ready view's).
+proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
+    requires
+        sat_open_ready(z, tp_peer),
+        z.streams.streams->0.tx_clear(),
+    ensures
+        conn_step_poll_transmit(z, z, 0, None),
+{
+    super::unfold::lemma_unfold_v_streams_out(z);
+    crate::conn::lemma_cids_inv_empty(z);
+    super::unfold::lemma_unfold_v_updates_spec(z);
+    assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
+    crate::conn::lemma_fold_empty(z.cids.routed_g);
+    let s = z.streams.streams->0;
+    crate::conn::lemma_rec_kept_refl(z);
+    lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
+    lemma_sat_refl(z, s);
+    lemma_sat_crypto(z);
+    lemma_sat_open_timers(z, tp_peer);
+    // QC6CUT5-R1: no probe is owed.
+    super::unfold::lemma_unfold_v_probes_out(z);
+    assert forall|k: PacketKind| !#[trigger] z.v_probe_owed_spec(k) by {
+        super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
+    }
+    reveal(SpecConn::v_read_same);
+    assert(!z.paths.paths.has(1));
+    assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
+    assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
+        let e = z.cids.peer_cids.entries();
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).3 || !crate::cid::tok_is(e[i].2, t@) by {
+            assert(i == 0);
+        }
+    }
+}
+
 /// `accept`, then `on_peer_params` and `on_handshake_complete`'s Ok paths, and its close for an ALPN that is not h3.
 proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     requires
@@ -996,6 +1033,8 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
     assert(sat_open_ready(w.zo, w.tp_peer));
     lemma_sat_open_at(w.zo, w.tp_peer);
+    assert(w.zo.streams.streams->0 == p.s0);
+    lemma_sat_open_tx(w.zo, w.tp_peer);
     assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);

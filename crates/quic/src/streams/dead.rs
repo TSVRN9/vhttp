@@ -27,6 +27,7 @@ impl Streams {
             }
             lemma_sum_w_nonneg(s);
             self.lemma_ents_bytes_cap();
+            self.entries.lemma_to_dead();
         }
         DeadStreams { entries: self.entries }
     }
@@ -34,7 +35,7 @@ impl Streams {
 
 impl DeadStreams {
     pub closed spec fn wf(&self) -> bool {
-        &&& self.entries.wf()
+        &&& self.entries.wf_dead()
         &&& self.entries@.len() <= max_entries()
         &&& forall|k: int| 0 <= k < self.entries@.len() ==> dead_ok(#[trigger] self.entries@[k])
         // T7: the bytes held, carried from the open streams' bound (`reap` never raises an entry's).
@@ -119,7 +120,7 @@ impl DeadStreams {
         // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
         let (k, Ghost(n)) = self.entries.em_root();
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let Ghost(cw1) = self.entries.em_swap(k, Ghost(n), &mut e);
+        let Ghost(cw1) = self.entries.em_swap_dead(k, Ghost(n), &mut e);
         proof {
             work = work + cw1;
         }
@@ -165,7 +166,7 @@ impl DeadStreams {
             assert(ent_bytes(ne) <= ent_bytes(e0));
         }
         if keep {
-            let Ghost(cw2) = self.entries.em_swap(k, Ghost(n), &mut e);
+            let Ghost(cw2) = self.entries.em_swap_dead(k, Ghost(n), &mut e);
             proof {
                 work = work + cw2;
                 lemma_reap_kept(o, *self, n as int, ne);
@@ -175,6 +176,8 @@ impl DeadStreams {
             proof {
                 // The entry goes with no node left: its ring and its queue are what drop, and the root's removal.
                 work = work + c_rfree() + c_sfree() + cj;
+                assert(c_swap_d() == 11 && c_rm_root() == 341 && c_sfree() == 2 && c_dstep() == 4 * NP_MAX + 5);
+                assert(crate::avl::c_pop() == 6);
                 lemma_reap_dropped(o, *self, n as int);
             }
         }
@@ -187,7 +190,7 @@ impl DeadStreams {
 proof fn lemma_reap_kept(o: DeadStreams, s: DeadStreams, n: int, ne: Entry)
     requires
         o.wf(),
-        s.entries.wf(),
+        s.entries.wf_dead(),
         0 <= n < o.entries@.len(),
         s.entries@ =~= o.entries@.update(n, ne),
         dead_ok(ne),
@@ -208,7 +211,7 @@ proof fn lemma_reap_kept(o: DeadStreams, s: DeadStreams, n: int, ne: Entry)
 proof fn lemma_reap_dropped(o: DeadStreams, s: DeadStreams, n: int)
     requires
         o.wf(),
-        s.entries.wf(),
+        s.entries.wf_dead(),
         0 <= n < o.entries@.len(),
         s.entries@ =~= o.entries@.remove(n),
     ensures
@@ -293,7 +296,7 @@ impl DeadStreams {
         // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
         let (k, Ghost(n)) = self.entries.em_root();
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
+        self.entries.em_swap_dead_b(k, Ghost(n), &mut e, Tracked(bud));
         let ghost b1 = bud.n();
         let ghost e0 = e;
         proof {
@@ -332,7 +335,7 @@ impl DeadStreams {
             assert(ent_bytes(ne) <= ent_bytes(e0));
         }
         if keep {
-            self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
+            self.entries.em_swap_dead_b(k, Ghost(n), &mut e, Tracked(bud));
             proof {
                 lemma_reap_kept(o, *self, n as int, ne);
             }
@@ -341,8 +344,8 @@ impl DeadStreams {
             // root's removal (`c_rm_root`).
             // The budget chain, stated (seed fragility, C11): one swap and at most a retire spent, the frees ticked here.
             proof {
-                assert(b0 - b1 <= c_swap() && b1 - b2 <= c_sfree());
-                assert(c_swap() == 11 && c_rm_root() == 143 && c_sfree() == 2 && c_dstep() == 4 * NP_MAX + 5);
+                assert(b0 - b1 <= c_swap_d() && b1 - b2 <= c_sfree());
+                assert(c_swap_d() == 11 && c_rm_root() == 341 && c_sfree() == 2 && c_dstep() == 4 * NP_MAX + 5);
             }
             tick(Tracked(bud), (4 * NP_MAX + 3) as u64);
             proof {

@@ -1086,6 +1086,10 @@ impl Connection {
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
             final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
+            // sc-poll-complete: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
+            // streams owe nothing.
+            final(self).phase_spec() is Open && k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1
+                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             r matches Some((p, eliciting, _)) ==> {
                 &&& old(self).packet_ok(p@, k, room as nat)
                 &&& polled_in_packet(final(self).polled@, p@)
