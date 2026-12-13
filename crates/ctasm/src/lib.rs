@@ -50,6 +50,7 @@ pub mod judge_post;
 pub mod judge_ctl;
 pub mod judge_sse;
 pub mod judge_wit;
+pub mod judge_x;
 pub mod sound;
 pub mod sound_lane;
 pub mod sound_entry;
