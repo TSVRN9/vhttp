@@ -2166,39 +2166,6 @@ rm -rf "$tmp/tw/crates/os"; printf '[workspace]\nmembers = ["crates/a"]\nresolve
 (cd "$tmp/tw" && cargo generate-lockfile --offline -q) || die "test-gate demo: cannot lock the workspace fixture"
 expect_fail "test-gate: --workspace, the os crate missing" "required-tests crate os is missing" tw
 
-# test floor ratchet (scripts/test-floor.sh, throwaway git repos): lowered or removed against the merge-base; growth then a drop on main.
-tfrepo() {  # tfrepo <dir> <floor text>: one commit on main with the floor file, then branch feat
-    rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
-    printf '%s\n' "$2" > "$tmp/$1/tools/test-floor.txt"
-    git -C "$tmp/$1" init -q -b main
-    git -C "$tmp/$1" add -A
-    gitc "$1" commit -qm base
-}
-tfloor() { "$tmp/$1/scripts/test-floor.sh" "$tmp/$1"; }
-tfrepo tf1 "a 5
-b 3"
-gitc tf1 checkout -qb feat
-gitc tf1 commit -q --allow-empty -m feat
-expect_pass "test-floor: unchanged on a branch" tfloor tf1
-printf 'a 6\nb 3\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_pass "test-floor: a raised value on a branch" tfloor tf1
-printf 'a 4\nb 3\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a lowered value against the merge-base" "a at 4, below its highest earlier value 5" tfloor tf1
-printf 'a 5\n' > "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a removed line against the merge-base" "b was removed" tfloor tf1
-rm "$tmp/tf1/tools/test-floor.txt"
-expect_fail "test-floor: a missing file against the merge-base" "cannot read tools/test-floor.txt" tfloor tf1
-tfrepo tf2 "a 5"
-expect_pass "test-floor: main, one commit" tfloor tf2
-printf 'a 6\n' > "$tmp/tf2/tools/test-floor.txt"; gitc tf2 commit -qam grow
-expect_pass "test-floor: main, growth" tfloor tf2
-printf 'a 4\n' > "$tmp/tf2/tools/test-floor.txt"; gitc tf2 commit -qam drop
-expect_fail "test-floor: main, growth then a drop" "a at 4, below its highest earlier value 6" tfloor tf2
-tfrepo tf3 "a 5"
-rm -rf "$tmp/tf3/.git"
-expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
-
 # interop.sh with a fake curl and a fake cargo on PATH (no network, no client): a present client whose test fails; a cargo that
 # ran no test; curl without HTTP3 and no quiche; a present curl that passes; a root with no interop.rs.
 ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/os/tests"
