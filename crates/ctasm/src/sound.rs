@@ -22,13 +22,17 @@
 //! fault in either run. `lemma_run1` carries the unary invariant `desc` alone, whatever the taint, so either run
 //! keeps the guarantee of no fault on its own.
 #[cfg(verus_keep_ghost)]
-use crate::elf::{byte_of, loaded, Image};
+use crate::elf::{byte_of, covers, loaded, mem_byte, seg_hit, seg_idx, Image};
+#[cfg(verus_keep_ghost)]
+use crate::decode::{encodes, lemma_unambiguous, rebase, sub64, MAX_LEN};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::lemma_mod_sub_multiples_vanish;
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::lemma_bytes_sum;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{covered, insn_at, ok_at, cert_ok, env, seed_state};
+use crate::judge::{cert_ok, code_at, code_byte, covered, env, insn_at, ok_at, seed_state};
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{abs_ea, acc, rd, wr, gpr, Env};
 #[cfg(verus_keep_ghost)]
@@ -36,13 +40,13 @@ use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
 use crate::seed::{entry_ok, in_image, pub_eq, read64, rsp, user_top, view_at, wrap, Seed};
 #[cfg(verus_keep_ghost)]
-use crate::sem::{decoded, run_root, step, Flags, Leak, MState, Outcome, RunOut, StepOut};
+use crate::sem::{decoded, fetch, run_root, step, Flags, Leak, MState, Outcome, RunOut, StepOut};
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{ea, mapped, read_opnd, wmod, writable, write_opnd};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::{bit16, bit8, le, pub_at, wf};
+use crate::taint_ops::{bit16, bit8, le, le_flag, le_range, le_sec16, le_sec8, le_val, pub_at, wf};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{ct_asm, ctx_of, parts_at_declass, same_end, same_obs};
 use vstd::prelude::*;
@@ -576,20 +580,20 @@ pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: 
     }
 }
 
-/// The theorem, given the step obligations and B3a's pending ones (`le_sound`, `dec_sound`, `entry_sound`).
+/// The theorem, given the step obligations and B3a's pending `entry_sound` (`le_sound` and `dec_sound` are proved).
 /// `theorem_cert_ct` is this with every premise but `cert_ok` discharged by its lemma.
 pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
     requires
         cert_ok(img, sym, seed, cert),
         steps_all(env(img, seed, cert.depth as nat)),
-        le_sound(env(img, seed, cert.depth as nat)),
-        dec_sound(env(img, seed, cert.depth as nat)),
         entry_sound(img, seed, cert.depth as nat),
     ensures ct_asm(img, sym, seed, cert.depth as nat),
 {
     let d = cert.depth as nat;
     let e = env(img, seed, d);
     let at = cert.at@;
+    lemma_le_sound(e);
+    lemma_dec_sound(e);
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
         #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) implies
@@ -604,6 +608,275 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
         assert(agree(e, f, at[k].1@, s1, s2));
         assert(all_ok(e, at));
         lemma_run2(e, f, at, k, s1, s2, n);
+    }
+}
+
+// ---- the order is sound (`le_sound`) ----
+
+pub proof fn lemma_le_val(f: Frame, v: AbsVal, w: AbsVal, x: u64)
+    requires le_val(v, w), val_ok(f, v, x),
+    ensures val_ok(f, w, x),
+{
+    if v.kind == w.kind && ((v.kind is Num || v.kind is Ptr) ==> le_range(v.range, w.range)) {
+        if v.kind is Ptr {
+            let o = choose|o: int| #[trigger] ptr_off(f, v.kind->Ptr_0, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
+            assert(ptr_off(f, w.kind->Ptr_0, o, x));
+        }
+    }
+}
+
+/// A lane public under the wider mask is public under the narrower.
+pub proof fn lemma_le_sec8(m1: u8, m2: u8, j: int)
+    requires le_sec8(m1, m2), 0 <= j < 8, !bit8(m2, j),
+    ensures !bit8(m1, j),
+{
+    let k = j as u8;
+    assert(m1 & !m2 == 0u8 && (m2 >> k) & 1u8 != 1u8 && k < 8 ==> (m1 >> k) & 1u8 != 1u8) by (bit_vector);
+}
+
+pub proof fn lemma_le_sec16(m1: u16, m2: u16, j: int)
+    requires le_sec16(m1, m2), 0 <= j < 16, !bit16(m2, j),
+    ensures !bit16(m1, j),
+{
+    let k = j as u16;
+    assert(m1 & !m2 == 0u16 && (m2 >> k) & 1u16 != 1u16 && k < 16 ==> (m1 >> k) & 1u16 != 1u16) by (bit_vector);
+}
+
+pub proof fn lemma_le_lanes(m1: u8, m2: u8, x1: u64, x2: u64)
+    requires le_sec8(m1, m2), lanes_eq(m1, x1, x2),
+    ensures lanes_eq(m2, x1, x2),
+{
+    assert forall|j: int| #![trigger byte_of(x1 as int, j)] 0 <= j < 8 && !bit8(m2, j) implies byte_of(x1 as int, j) == byte_of(x2 as int, j) by {
+        lemma_le_sec8(m1, m2, j);
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_le_desc(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState)
+    requires le(a, b), desc(e, f, a, s),
+    ensures desc(e, f, b, s),
+{
+    assert forall|k: int| 0 <= k < 16 implies val_ok(f, #[trigger] b.gpr[k], s.gpr[k]) by {
+        lemma_le_val(f, a.gpr[k], b.gpr[k], s.gpr[k]);
+    }
+    assert forall|k: int| 0 <= k < 6 implies flag_ok(#[trigger] b.flags[k], flag_at(s.flags, k)) by {
+        assert(le_flag(a.flags[k], b.flags[k]));
+    }
+    assert forall|j: int| 0 <= j < b.stk.len() implies slot_ok(e, f, #[trigger] b.stk[j], s) by {
+        let i = choose|i: int| #![trigger a.stk[i]] 0 <= i < a.stk.len() && a.stk[i].0 == b.stk[j].0 && le_val(a.stk[i].1, b.stk[j].1);
+        assert(slot_ok(e, f, a.stk[i], s));
+        let o = b.stk[j].0 as int;
+        if in_reg(e, f, Region::Stack, o) && in_reg(e, f, Region::Stack, b.stk[j].0 + 7) {
+            lemma_le_val(f, a.stk[i].1, b.stk[j].1, read64(s, addr(f, Region::Stack, o))->Some_0);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_le_agree(e: Env, f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2: MState)
+    requires le(a, b), agree(e, f, a, s1, s2),
+    ensures agree(e, f, b, s1, s2),
+{
+    assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] b.gpr[k]).sec, s1.gpr[k], s2.gpr[k]) by {
+        assert(le_val(a.gpr[k], b.gpr[k]));
+        lemma_le_lanes(a.gpr[k].sec, b.gpr[k].sec, s1.gpr[k], s2.gpr[k]);
+    }
+    assert forall|k: int| 0 <= k < 6 && (#[trigger] b.flags[k]) is Pub implies flag_at(s1.flags, k) == flag_at(s2.flags, k) by {
+        assert(le_flag(a.flags[k], b.flags[k]));
+    }
+    assert forall|k: int| 0 <= k < 16 implies lanes16_eq(#[trigger] b.xmm[k], s1.xmm[k], s2.xmm[k]) by {
+        assert(le_sec16(a.xmm[k], b.xmm[k]));
+        assert forall|j: int| #![trigger byte_of(s1.xmm[k] as int, j)] 0 <= j < 16 && !bit16(b.xmm[k], j)
+            implies byte_of(s1.xmm[k] as int, j) == byte_of(s2.xmm[k] as int, j) by {
+            lemma_le_sec16(a.xmm[k], b.xmm[k], j);
+        }
+    }
+    assert forall|j: int| 0 <= j < b.stk.len() implies slot_eq(e, f, #[trigger] b.stk[j], s1, s2) by {
+        let i = choose|i: int| #![trigger a.stk[i]] 0 <= i < a.stk.len() && a.stk[i].0 == b.stk[j].0 && le_val(a.stk[i].1, b.stk[j].1);
+        assert(slot_eq(e, f, a.stk[i], s1, s2));
+        let o = b.stk[j].0 as int;
+        if in_reg(e, f, Region::Stack, o) && in_reg(e, f, Region::Stack, b.stk[j].0 + 7) {
+            lemma_le_lanes(a.stk[i].1.sec, b.stk[j].1.sec, read64(s1, addr(f, Region::Stack, o))->Some_0,
+                read64(s2, addr(f, Region::Stack, o))->Some_0);
+        }
+    }
+}
+
+pub proof fn lemma_le_sound(e: Env)
+    ensures le_sound(e),
+{
+    assert forall|f: Frame, a: AbsSt, b: AbsSt, s: MState| le(a, b) && #[trigger] desc(e, f, a, s) implies #[trigger] desc(e, f, b, s) by {
+        lemma_le_desc(e, f, a, b, s);
+    }
+    assert forall|f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2: MState| le(a, b) && #[trigger] agree(e, f, a, s1, s2)
+        implies #[trigger] agree(e, f, b, s1, s2) by {
+        lemma_le_agree(e, f, a, b, s1, s2);
+    }
+}
+
+// ---- decoding at a load base (`dec_sound`) ----
+
+pub proof fn lemma_seg_idx_shift(img: Image, b: u64, o: int, n: nat)
+    ensures seg_idx(img, b, b + o, n) == seg_idx(img, 0, o, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_seg_idx_shift(img, b, o, (n - 1) as nat);
+        if n <= img.segs@.len() {
+            assert(seg_hit(img, b, (n - 1) as int, b + o) == seg_hit(img, 0, (n - 1) as int, o));
+        }
+    }
+}
+
+pub proof fn lemma_seg_idx_hit(img: Image, b: u64, a: int, n: nat)
+    requires seg_idx(img, b, a, n) >= 0,
+    ensures seg_idx(img, b, a, n) < img.segs@.len(), seg_hit(img, b, seg_idx(img, b, a, n), a),
+    decreases n,
+{
+    if n > 0 && !(n <= img.segs@.len() && seg_hit(img, b, (n - 1) as int, a)) {
+        lemma_seg_idx_hit(img, b, a, (n - 1) as nat);
+    }
+}
+
+/// A byte no relocation covers is the same at every base.
+pub proof fn lemma_mem_byte_shift(img: Image, b: u64, o: int, n: nat)
+    requires
+        forall|k: int| 0 <= k < img.rels@.len() ==> !(#[trigger] img.rels@[k].off as int <= o && o < img.rels@[k].off as int + 8),
+    ensures mem_byte(img, b, b + o, n) == mem_byte(img, 0, o, 0),
+    decreases n,
+{
+    lemma_seg_idx_shift(img, b, o, img.segs@.len());
+    if !(n == 0 || n > img.rels@.len()) {
+        assert(!(img.rels@[n - 1].off as int <= o && o < img.rels@[n - 1].off as int + 8));
+        lemma_mem_byte_shift(img, b, o, (n - 1) as nat);
+    }
+}
+
+/// A code byte of the image sits at `b + o` (no wrap) in a state the frame describes.
+pub proof fn lemma_code_byte(e: Env, f: Frame, s: MState, o: int)
+    requires frame_ok(e, f, s), code_byte(e.img, o) is Some,
+    ensures
+        0 <= o, f.b + o < user_top(), wrap(f.b + o) == f.b + o, s.mem.dom().contains(wrap(f.b + o)),
+        s.mem[wrap(f.b + o)] == code_byte(e.img, o)->Some_0,
+{
+    let img = e.img;
+    let b = f.b;
+    lemma_seg_idx_shift(img, b, o, img.segs@.len());
+    lemma_seg_idx_hit(img, 0, o, img.segs@.len());
+    let k = seg_idx(img, 0, o, img.segs@.len());
+    assert(img.segs@[k].vaddr as int + img.segs@[k].memsz as int + b as int <= 0x1_0000_0000_0000_0000int);
+    let a = (b + o) as u64;
+    assert(wrap(b + o) == a);
+    assert(covers(img, b, a as int));
+    lemma_mem_byte_shift(img, b, o, img.rels@.len());
+}
+
+pub proof fn lemma_sub64_moved(b: u64, x: u64, c: int)
+    requires 0 <= c, b + c < 0x1_0000_0000_0000_0000int,
+    ensures sub64(wrap(b + x), (b + c) as u64) == sub64(x, c as u64),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    if b + x < m {
+        assert(wrap(b + x) as int == b + x);
+    } else {
+        lemma_mod_sub_multiples_vanish(b + x, m);
+        assert(wrap(b + x) as int == b + x - m);
+        lemma_mod_sub_multiples_vanish(x - c, m);
+    }
+}
+
+/// An encoding at image offset `pc` is one at `b + pc` with its direct targets moved by `b`.
+pub proof fn lemma_encodes_moved(i: Instr, pc: u64, b: u64, bs: Seq<u8>)
+    requires encodes(i, pc, bs), b + pc + bs.len() <= u64::MAX,
+    ensures encodes(moved(i, b), (b + pc) as u64, bs),
+{
+    let c = pc + bs.len();
+    match i {
+        Instr::Call { t: Target::Direct(x) } => lemma_sub64_moved(b, x, c),
+        Instr::Jmp { t: Target::Direct(x) } => lemma_sub64_moved(b, x, c),
+        Instr::Jcc { c: cc, t } => lemma_sub64_moved(b, t, c),
+        _ => {},
+    }
+    assert(rebase(moved(i, b), (b + pc + bs.len()) as u64) == rebase(i, c as u64));
+}
+
+/// `fetch`'s shorter reading is a prefix of its longer one.
+pub proof fn lemma_fetch_prefix(s: MState, m1: nat, m2: nat)
+    requires m1 <= m2, fetch(s, m2) is Some,
+    ensures fetch(s, m1) is Some, fetch(s, m1)->Some_0 == (fetch(s, m2)->Some_0).subrange(0, m1 as int),
+{
+    assert(fetch(s, m1)->Some_0 =~= (fetch(s, m2)->Some_0).subrange(0, m1 as int));
+}
+
+/// The `n` code bytes at image offset `pc` are what a described state at `b + pc` fetches, below 2^47.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fetch_code(e: Env, f: Frame, pc: u64, n: nat, s: MState)
+    requires frame_ok(e, f, s), s.rip == wrap(f.b + pc), 1 <= n, code_at(e.img, pc, n) is Some,
+    ensures fetch(s, n) == code_at(e.img, pc, n), f.b + pc + n <= user_top(),
+{
+    let img = e.img;
+    let bs = code_at(img, pc, n)->Some_0;
+    assert(forall|k: int| 0 <= k < n ==> #[trigger] code_byte(img, pc + k) is Some);
+    let l = n - 1;
+    assert(code_byte(img, pc + l) is Some);
+    lemma_code_byte(e, f, s, pc + l);
+    assert(s.rip as int == f.b + pc);
+    assert forall|k: int| 0 <= k < n implies s.mem.dom().contains(#[trigger] ((s.rip + k) % 0x1_0000_0000_0000_0000) as u64)
+        && s.mem[((s.rip + k) % 0x1_0000_0000_0000_0000) as u64] == bs[k] by {
+        assert(code_byte(img, pc + k) is Some);
+        lemma_code_byte(e, f, s, pc + k);
+    }
+    assert(fetch(s, n)->Some_0 =~= bs);
+}
+
+/// A described state at `b + pc` decodes the certificate's instruction there, moved to base `b`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_at_pc(e: Env, f: Frame, pc: u64, s: MState)
+    requires frame_ok(e, f, s), s.rip == wrap(f.b + pc), insn_at(e.img, pc) is Some,
+    ensures at_pc(e, f, pc, s),
+{
+    hide(encodes);
+    let img = e.img;
+    let b = f.b;
+    let (wi, wn) = choose|i: Instr, n: nat| 1 <= n <= MAX_LEN && code_at(img, pc, n) is Some && #[trigger] encodes(i, pc, code_at(img, pc, n)->Some_0);
+    let w = (wi, wn);
+    assert(1 <= w.1 <= MAX_LEN && code_at(img, pc, w.1) is Some && encodes(w.0, pc, code_at(img, pc, w.1)->Some_0));
+    let (i, n) = insn_at(img, pc)->Some_0;
+    assert(1 <= n <= MAX_LEN && code_at(img, pc, n) is Some && encodes(i, pc, code_at(img, pc, n)->Some_0));
+    let bs = code_at(img, pc, n)->Some_0;
+    lemma_fetch_code(e, f, pc, n, s);
+    lemma_encodes_moved(i, pc, b, bs);
+    assert(s.rip == (b + pc) as u64);
+    lemma_decoded_unique(s, moved(i, b), n);
+}
+
+/// The one encoding at `rip` is what `decoded` gives (`decode::lemma_unambiguous`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_decoded_unique(s: MState, mi: Instr, n: nat)
+    requires 1 <= n <= MAX_LEN, fetch(s, n) is Some, encodes(mi, s.rip, fetch(s, n)->Some_0),
+    ensures decoded(s) == Some((mi, n)),
+{
+    hide(encodes);
+    let bs = fetch(s, n)->Some_0;
+    let w = (mi, n);
+    assert(1 <= w.1 <= MAX_LEN && fetch(s, w.1) is Some && encodes(w.0, s.rip, fetch(s, w.1)->Some_0));
+    let p = choose|p: (Instr, nat)| 1 <= p.1 <= MAX_LEN && fetch(s, p.1) is Some && encodes(p.0, s.rip, fetch(s, p.1)->Some_0);
+    assert(decoded(s) == Some(p));
+    if p.1 <= n {
+        lemma_fetch_prefix(s, p.1, n);
+        lemma_unambiguous(p.0, mi, s.rip, fetch(s, p.1)->Some_0, bs);
+    } else {
+        lemma_fetch_prefix(s, n, p.1);
+        lemma_unambiguous(mi, p.0, s.rip, bs, fetch(s, p.1)->Some_0);
+    }
+}
+
+pub proof fn lemma_dec_sound(e: Env)
+    ensures dec_sound(e),
+{
+    assert forall|f: Frame, pc: u64, s: MState| #![trigger at_pc(e, f, pc, s)]
+        frame_ok(e, f, s) && s.rip == wrap(f.b + pc) && insn_at(e.img, pc) is Some implies at_pc(e, f, pc, s) by {
+        lemma_at_pc(e, f, pc, s);
     }
 }
 
