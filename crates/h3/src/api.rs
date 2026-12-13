@@ -261,8 +261,10 @@ pub open spec fn h3_load(v: SpecH3) -> nat {
     v.rstate.dom().len() + v.uset.len()
 }
 
-/// The tables are within the transport's stream credit of each type.
+/// The tables are within the transport's stream credit of each type (the request table finite, so its count bounds
+/// any set of its streams: the glue's held heads, C34).
 pub open spec fn h3_load_ok(v: SpecH3) -> bool {
+    &&& v.rstate.dom().finite()
     &&& v.rstate.dom().len() <= H3_MAX_PEER_STREAMS
     &&& v.uset.len() <= H3_MAX_PEER_STREAMS
 }
@@ -547,6 +549,17 @@ pub trait H3Api: Sized {
             old(b).n() >= x_h3_call(self.mem_len()),
         ensures
             r == (self.view().v_req_known(stream_id) || self.view().v_uni_known(stream_id)),
+            old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
+    ;
+
+    /// Whether request stream `stream_id` may still be given its one final response (`v_req_answerable`): the glue
+    /// holds a request head only while it is (C34, ruling COORD-R6). O(log n).
+    fn answerable(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3_call(self.mem_len()),
+        ensures
+            r == self.view().v_req_answerable(stream_id),
             old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
 

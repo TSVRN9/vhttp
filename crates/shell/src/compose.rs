@@ -27,7 +27,9 @@ use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, timeout_step, transmit_step};
+use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, send_body_step, timeout_step, transmit_step};
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_held_ok;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -156,6 +158,70 @@ proof fn lemma_run_push_t6(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
     }
 }
 
+/// C34: a connection moved by one of its relations keeps every answerable request held or answered (each relation
+/// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
+proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(a, b),
+        h3s_held_ok(a.h3s),
+    ensures
+        h3s_held_ok(b.h3s),
+{
+    reveal(receive_step);
+    reveal(transmit_step);
+    reveal(timeout_step);
+    reveal(pump_step);
+    reveal(respond_step);
+    reveal(send_body_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+}
+
+/// C34: a slot a unit creates is a connection `accept` returned (`dispatch_ok`'s NewInitial), which owes nothing yet.
+proof fn lemma_new_slot_held(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        h3s_held_ok(new.slots[c].q.h3s),
+{
+    reveal(accepted_ok);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+        },
+        _ => {},
+    }
+}
+
+/// C34: one step appended to a run meeting `requests_ok` meets it (old slots by their relation, new ones by `accept`).
+proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
+    requires
+        run.len() > 0,
+        requests_ok(run),
+        step_ok(run.last(), u, new),
+    ensures
+        requests_ok(run.push(new)),
+{
+    let old = run.last();
+    reveal(requests_ok);
+    assert(slots_held(old));
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies h3s_held_ok(new.slots[c].q.h3s) by {
+        if old.slots.contains_key(c) {
+            assert(conn_moved(old.slots[c].q, new.slots[c].q));
+            lemma_moved_held(old.slots[c].q, new.slots[c].q);
+        } else {
+            lemma_new_slot_held(old, u, new, c);
+        }
+    }
+    let run2 = run.push(new);
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_held(run2[i]) by {
+        if i < run.len() {
+            assert(run2[i] == run[i]);
+        }
+    }
+}
+
 /// One step appended to a run meeting T1-T6 gives a run meeting T1-T6 (each conjunct by its own lemma).
 pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
@@ -168,6 +234,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_t1(run, units, u, new);
     lemma_run_push_t2(run, new);
     lemma_run_push_t6(run, units, u, new);
+    lemma_run_push_req(run, u, new);
 }
 
 /// `explained` after one step.

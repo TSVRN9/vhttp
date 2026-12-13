@@ -905,7 +905,6 @@ fn stream_backlog_pumped() {
     let mut tally = |ev: &CapVec<AppEvent>| {
         for e in ev.to_refs() {
             match e {
-                AppEvent::H3(Output::Request { stream_id: 0, .. }) => req = true,
                 AppEvent::H3(Output::RequestBody { stream_id: 0, data }) => got += data.len(),
                 AppEvent::H3(Output::RequestEnd { stream_id: 0, .. }) => end = true,
                 _ => {},
@@ -922,9 +921,11 @@ fn stream_backlog_pumped() {
     assert!(backlog(&s));
     assert_eq!(phase(&s), Phase::Open);
     let mut n = 0u8;
-    while backlog(&s) {
+    // C34: the request head is held by the glue until answered (`next_request`), which keeps the backlog up.
+    while backlog(&s) && !req {
         assert!(n < 32, "still backlog after {n} pumps");
         tally(&s.pump_backlog(NOW, &R(72 + n), Tracked::assume_new()).0);
+        req = matches!(s.next_request(Tracked::assume_new()), Some((0, _)));
         n += 1;
     }
     assert!(req && end, "request {req}, end {end}");

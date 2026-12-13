@@ -294,6 +294,29 @@ impl H3Api for H3Conn {
         out
     }
 
+    fn answerable(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            self.lemma_mem();
+            lemma_tables_open(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
+            lemma_ht_log(self.reqs);
+            lemma_cost_log2_mono(seq(self.reqs).len(), self.mem_len());
+            lemma_h3_cost_values();
+            lemma_view_acc(*self);
+            lemma_req_get(tv(self.reqs), self.rhist@, self.rstate@, stream_id);
+            let l = cost_log2(self.mem_len());
+            assert(1 * (ht(self.reqs) + 1) + 1 <= x_h3_call(self.mem_len())) by (nonlinear_arith)
+                requires
+                    ht(self.reqs) <= 2 * cost_log2(seq(self.reqs).len()) + 3,
+                    cost_log2(seq(self.reqs).len()) <= l,
+                    x_h3_call(self.mem_len()) == 0x4000 + 0x100 * (l + 1),
+            ;
+        }
+        match tbl_get_b(&self.reqs, stream_id, Tracked(b)) {
+            Some(e) => e.head && e.send_open && !e.resp_open,
+            None => false,
+        }
+    }
+
     fn tracked(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof {
             self.lemma_mem();

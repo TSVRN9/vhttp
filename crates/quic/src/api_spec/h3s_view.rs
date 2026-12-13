@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use super::conn_view::SpecConn;
 use h3::api_spec::h3_view::SpecH3;
+use h3::message::SpecRequest;
 
 verus! {
 
@@ -40,6 +41,11 @@ pub struct SpecH3Server {
     pub emitted: spec_fn(u64) -> Seq<u8>,
     pub written: spec_fn(u64) -> Seq<u8>,
     pub dropped: Set<u64>,
+    /// C34 (ruling COORD-R6): the request heads h3 handed out whose answer the application has not given, by stream
+    /// (`next_request` returns the least).
+    pub held: Map<u64, SpecRequest>,
+    /// The streams whose request the application answered: a `send_response` not refused `Busy` (taken or refused).
+    pub answered: Set<u64>,
 }
 
 impl SpecH3Server {

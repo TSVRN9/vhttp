@@ -38,6 +38,8 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
+use crate::h3s_held::*;
+use h3::head::SecRequest;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
@@ -139,6 +141,9 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
+    /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
+    pub held: Held,
+    pub answered: Ghost<Set<u64>>,
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -152,6 +157,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             emitted: self.emitted@,
             written: self.written@,
             dropped: self.dropped@,
+            held: held_view(self.held),
+            answered: self.answered@,
         }
     }
 
@@ -182,11 +189,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
+        // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
+        &&& held_wf(self.held)
+        &&& h3s_held_at(self.h3.view(), held_view(self.held), self.answered@, ex)
     }
 
-    /// The connection's, h3's and the queue's bytes.
+    /// The connection's, h3's, the queue's and the held heads' bytes.
     pub open spec fn mem_len(&self) -> nat {
-        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view())
+        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view()) + held_bytes(self.held)
     }
 
     pub proof fn lemma_wf(&self)
@@ -201,7 +211,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.lemma_wf();
         self.h3.lemma_wf();
         lemma_h3s_mem_parts();
+        lemma_held_max(self.held);
     }
+}
+
+/// C34: a held-head operation and two connection getters fit one glue call.
+pub proof fn lemma_held_le_glue(n: nat)
+    ensures
+        c_held_op() + 2 * x_conn(0) <= x_h3s_call(n),
+        c_held_op() <= 0x2000,
+{
+    lemma_conn_cost_values();
+    lemma_h3s_cost_values();
+    lemma_held_values();
 }
 
 /// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_bytes(d, n)` (and `x_conn(0)` at most
@@ -585,12 +607,40 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == crate::api::conn::conn_has_backlog(self.view().conn),
+            r == (crate::api::conn::conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
     {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
+            lemma_held_le_glue(self.mem_len());
         }
-        self.conn.has_backlog(Tracked(b))
+        if self.conn.has_backlog(Tracked(b)) {
+            return true;
+        }
+        self.next_request(Tracked(b)).is_some()
+    }
+
+    /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`).
+    pub fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= c_held_op() + x_conn(0),
+        ensures
+            old(b).n() - final(b).n() <= c_held_op() + x_conn(0),
+            (r is Some) == h3s_req_due(self.view()),
+            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@,
+    {
+        proof {
+            lemma_held_max(self.held);
+            lemma_conn_cost_values();
+        }
+        if self.h3_closed || self.pend.len != 0 {
+            return None;
+        }
+        let ph = self.conn.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return None;
+        }
+        held_first(&self.held, Tracked(b))
     }
 
     /// The connection's `drop_empty`, h3's, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
@@ -608,16 +658,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
+            lemma_held_values();
             self.h3.lemma_wf();
             lemma_h3_cost_values();
             crate::h3s_pump::lemma_log2_mem(self.h3.mem_len());
             assert(h3::api::x_h3_call(self.h3.mem_len()) <= 0x5A00);
         }
-        let H3ServerG { conn, h3, pend: _pend, .. } = self;
+        let H3ServerG { conn, h3, pend: _pend, held: _held, .. } = self;
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
-        // The queue drops at the end of this fn.
+        // The queue and the held heads (C34: at most `H3_MAX_PEER_STREAMS`) drop at the end of this fn.
         tick(Tracked(b), H3S_PENDING_CAP + H3S_PENDING_BYTES);
+        tick(Tracked(b), HELD_DROP);
     }
 
     pub fn can_send(&self) -> (r: bool)
@@ -830,6 +882,19 @@ proof fn lemma_fresh_sizes(h: SpecH3, p: Seq<SpecPending>)
     }
 }
 
+/// A fresh h3 answers nothing yet: no head is owed (C34's `h3s_held_at`, nothing held or answered).
+proof fn lemma_held_fresh(h: SpecH3)
+    requires
+        h3_fresh(h),
+    ensures
+        h3s_held_at(h, Map::empty(), Set::empty(), None),
+{
+    reveal(h3s_held_at);
+    assert forall|x: u64| !#[trigger] h.v_req_answerable(x) by {
+        assert(!h.v_req_known(x));
+    }
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn accept(
         d: &[u8],
@@ -885,8 +950,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
+            held: None,
+            answered: Ghost(Set::empty()),
         };
         proof {
+            lemma_held_empty();
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
             reveal(accept_datagram_step);
             assert(exists|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv));
@@ -900,6 +968,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_es_init(c0, s.h3.view());
             lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
+            lemma_held_fresh(s.h3.view());
         }
         Some(s)
     }

@@ -49,6 +49,9 @@ use h3::api_spec::h3_view::SpecH3;
 use h3::codes::H3_GENERAL_PROTOCOL_ERROR;
 use h3::limits::MIN_PEER_UNI_STREAMS;
 use h3::message::{Response, SpecResponse};
+#[cfg(verus_keep_ghost)]
+use h3::message::SpecRequest;
+use h3::head::SecRequest;
 use h3::uni::SeenUni;
 use wire::varint::VARINT_MAX;
 // Spec fns: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
@@ -124,6 +127,33 @@ pub const H3S_BODY_CHUNK: u64 = 0x1_0000;
 pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
     &&& v.pending.len() <= H3S_PENDING_CAP
     &&& h3s_pending_bytes(v.pending) <= H3S_PENDING_BYTES
+    &&& h3s_held_ok(v)
+}
+
+/// C34 (ruling COORD-R6): every request h3 lets the application answer (h3 open) has its head held for
+/// `next_request`, or the application answered it; and a held head is of a request h3 still lets it answer, unless h3
+/// has closed (so h3's own request count bounds the held heads). `ex`: the stream whose h3 call the glue is still applying
+/// (`pump` between h3's call and its outputs).
+#[verifier::opaque]
+pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, answered: Set<u64>, ex: Option<u64>) -> bool {
+    &&& forall|id: u64|
+        #[trigger] h.v_req_answerable(id) && !h.v_closed() && ex != Some(id) ==> held.contains_key(id)
+            || answered.contains(id)
+    &&& forall|id: u64| #[trigger] held.contains_key(id) ==> h.v_req_answerable(id) || h.v_closed()
+}
+
+/// C34: no request is lost between h3 and the application (`h3s_held_at` with no call in progress).
+pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
+    h3s_held_at(v.h3, v.held, v.answered, None)
+}
+
+/// C34: a held request the application can answer now (`next_request` returns one): the connection open, h3 not
+/// closed, and no earlier output waiting (else `send_response` refuses `Busy`).
+pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
+    &&& v.conn.v_phase_spec() is Open
+    &&& !v.h3.v_closed()
+    &&& v.pending.len() == 0
+    &&& v.held.dom().len() > 0
 }
 
 /// A response the glue cannot hold at once: its head (at most `fields_size + 2` bytes encoded) and first piece, with
@@ -316,8 +346,10 @@ pub closed spec fn c_h3s_level() -> nat {
 /// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23):
 /// the connection's and h3's caps and the glue's own (`h3_server_compose::lemma_h3s_mem_parts`). Raised with
 /// `conn_mem_cap` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
+/// Raised by REQ2 (ruling REQ2-R2, C34) by the held request heads' cap (`h3s_held::held_max`, 6_256_000 bytes):
+/// 0x104_0000 + 0x60_0000.
 pub closed spec fn mem_h3s() -> nat {
-    0x104_0000
+    0x164_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -326,7 +358,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_byte() == 0x10_0000,
         c_h3s_unit() == 0x80_0000,
         c_h3s_level() == 0x1000,
-        mem_h3s() == 0x104_0000,
+        mem_h3s() == 0x164_0000,
 {
 }
 
@@ -770,14 +802,28 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     ;
 
-    /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4).
+    /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4), or a held
+    /// request is due (`h3s_req_due`, C34: the application takes it with `next_request`).
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == conn_has_backlog(self.view().conn),
+            r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
+    ;
+
+    /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`), as quiche's
+    /// `poll` and hyper's `accept` hand the application one request at a time; the application answers it with
+    /// `send_response`.
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            (r is Some) == h3s_req_due(self.view()),
+            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@,
     ;
 
     /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
@@ -975,6 +1021,8 @@ pub open spec fn h3s_base() -> SpecH3Server {
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
         dropped: Set::empty(),
+        held: Map::empty(),
+        answered: Set::empty(),
     }
 }
 
@@ -993,6 +1041,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
         h3_load_ok(r.h3),
 {
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
+    reveal(h3s_held_at);
     h3s_around(c)
 }
 
@@ -1020,6 +1069,8 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
         h3s_step_transmit(r.0, r.1, now, d),
 {
     reveal(h3s_step_transmit);
+    sat_h3s_fresh(c);
+    sat_h3s_fresh(c2);
     (h3s_around(c), h3s_around(c2))
 }
 
@@ -1041,6 +1092,8 @@ pub proof fn sat_h3s_receive(
         h3s_step_receive(r.0, keys, d, path, now, rand, r.1),
 {
     reveal(h3s_step_receive);
+    sat_h3s_fresh(c);
+    sat_h3s_fresh(c2);
     (h3s_around(c), h3s_around(c2))
 }
 
@@ -1062,6 +1115,8 @@ pub proof fn sat_h3s_refeed(
         h3s_step_refeed(r.0, keys, d, path, now, rand, r.1),
 {
     reveal(h3s_step_refeed);
+    sat_h3s_fresh(c);
+    sat_h3s_fresh(c2);
     (h3s_around(c), h3s_around(c2))
 }
 
@@ -1077,6 +1132,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
 {
     reveal(h3s_step_pump);
     reveal(conn_rec_kept);
+    sat_h3s_fresh(c);
     h3s_around(c)
 }
 
@@ -1144,6 +1200,8 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
 {
     reveal(h3s_step_send_response);
     let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
+    sat_h3s_fresh(c);
+    reveal(h3s_held_at);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
@@ -1163,6 +1221,8 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
 {
     reveal(h3s_step_send_body);
     let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
+    sat_h3s_fresh(c);
+    reveal(h3s_held_at);
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
     reveal_with_fuel(h3s_pending_bytes, 2);
@@ -1178,6 +1238,7 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_shutdown(r, r, Seq::empty(), Seq::empty()),
 {
     reveal(h3s_step_shutdown);
+    sat_h3s_fresh(c);
     h3s_around(c)
 }
 
