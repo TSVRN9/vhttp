@@ -65,5 +65,8 @@ pub mod sound_sse_op;
 pub mod sound_sse_cp;
 pub mod sound_sse_rep;
 pub mod sound_sse_str;
+pub mod sound_alu_mov_dec;
+pub mod sound_alu_mov_val;
+pub mod sound_alu_mov;
 pub mod infer;
 pub mod pipeline;
