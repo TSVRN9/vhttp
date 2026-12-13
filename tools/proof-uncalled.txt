@@ -271,3 +271,6 @@ ctasm::witness_cond	spec sanity witness (sem_core, no requires): checks what a s
 ctasm::witness_flags	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_operands	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_shift	spec sanity witness (sem_shift, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_bt	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_undef	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design

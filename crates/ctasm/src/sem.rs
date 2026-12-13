@@ -59,12 +59,9 @@ pub open spec fn exec_alu(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<
 pub open spec fn exec_mov(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
 // SC-STUB: sc-ct-asm
 pub open spec fn exec_ctl(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_shift(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_arith(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_flag(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
+pub open spec fn exec_shift(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_shift::exec_shift(ctx, i, s) }
+pub open spec fn exec_arith(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_arith::exec_arith(ctx, i, s) }
+pub open spec fn exec_flag(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_flag::exec_flag(ctx, i, s) }
 // SC-STUB: sc-ct-asm
 pub open spec fn exec_sse(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
 // SC-STUB: sc-ct-asm
