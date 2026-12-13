@@ -19,9 +19,19 @@ use crate::seed::{abi_of, seed_of};
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::json::{print, Json};
-#[cfg(verus_keep_ghost)]
 use ctmir::mir::MirCrate;
+use crate::elf::read_elf;
+#[cfg(verus_keep_ghost)]
+use crate::elf::covers;
+use crate::pipeline_x::{img_ret_x, root_line, sort_join};
+#[cfg(verus_keep_ghost)]
+use crate::seed_wit::img_low;
+use ctmir::json::parse;
 use ctmir::pipeline::cat;
+use ctmir::policy::parse_manifests;
+use ctmir::schema::decode;
+#[cfg(verus_keep_ghost)]
+use ctmir::policy::has;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::{policy_of, starts, Policy};
 #[cfg(verus_keep_ghost)]
@@ -86,12 +96,66 @@ pub open spec fn asm_report_sound(elf: Seq<u8>, dumps: Seq<Vec<u8>>, manifests: 
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(img, ms, pol, #[trigger] lines[k])
 }
 
-/// The pipeline.
-// SC-STUB: sc-ct-asm
+/// Spec sanity (plan B5 step 1): an image with no dumps and a manifest without roots gives the empty report, so
+/// `asm_report_sound` is met by `Ok("")` and is not vacuous.
+pub proof fn witness_empty_report(elf: Seq<u8>, img: Image, manifests: Seq<Vec<u8>>, pol: Policy)
+    requires elf_image(elf, img), policy_of(views(manifests), pol),
+    ensures asm_report_sound(elf, Seq::<Vec<u8>>::empty(), manifests, Seq::<u8>::empty()),
+{
+    let lines = Seq::<Seq<u8>>::empty();
+    assert(lines.flatten() =~= Seq::<u8>::empty());
+    assert(elf_image(elf, img) && Seq::<Json>::empty().len() == 0 && Seq::<MirCrate>::empty().len() == 0
+        && policy_of(views(manifests), pol) && Seq::<u8>::empty() == lines.flatten());
+}
+
+/// The pipeline: one line per manifest root, sorted bytewise and distinct (the ensures does not state the order).
 pub fn asm_pipeline(elf: &[u8], dumps: &Vec<Vec<u8>>, manifests: &Vec<Vec<u8>>) -> (r: Result<Vec<u8>, Vec<u8>>)
     ensures r is Ok ==> asm_report_sound(elf@, dumps@, manifests@, r->Ok_0@),
 {
-    Err(cat(b"ctasm: pipeline not implemented (sc-ct-asm)", b""))
+    let img = match read_elf(elf) { Some(i) => i, None => return Err(cat(b"ctasm: not an executable in the ELF subset", b"")) };
+    let ret = match img_ret_x(&img) {
+        Some(a) => a,
+        None => return Err(cat(b"ctasm: an image segment above 2^45, or no image address", b"")),
+    };
+    let mut ms: Vec<MirCrate> = Vec::new();
+    let ghost mut js: Seq<Json> = Seq::empty();
+    let mut k: usize = 0;
+    while k < dumps.len()
+        invariant
+            k <= dumps@.len(), ms@.len() == k, js.len() == k,
+            forall|q: int| 0 <= q < k ==> print(#[trigger] js[q]) == dumps@[q]@ && decode_crate(js[q], ms@[q]),
+        decreases dumps.len() - k,
+    {
+        let j = match parse(dumps[k].as_slice()) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
+        let ghost jj = j;
+        let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
+        ms.push(m);
+        proof { js = js.push(jj); }
+        k += 1;
+    }
+    let pol = parse_manifests(manifests)?;
+    let mut acc: Vec<Vec<u8>> = Vec::new();
+    let mut k: usize = 0;
+    while k < pol.roots.len()
+        invariant
+            k <= pol.roots@.len(), img_low(img, 0), covers(img, 0, ret as int),
+            forall|q: int| 0 <= q < acc@.len() ==> line_ok(img, ms@, pol, #[trigger] acc@[q]@),
+        decreases pol.roots.len() - k,
+    {
+        proof { assert(has(pol.roots@, pol.roots@[k as int]@)); }
+        let l = root_line(&img, &ms, &pol, &pol.roots[k], ret);
+        acc.push(l);
+        k += 1;
+    }
+    let (out, Ghost(lines)) = sort_join(&acc);
+    proof {
+        assert forall|q: int| 0 <= q < lines.len() implies line_ok(img, ms@, pol, #[trigger] lines[q]) by {
+            let a = choose|a: int| 0 <= a < views(acc@).len() && views(acc@)[a] == lines[q];
+            assert(line_ok(img, ms@, pol, acc@[a]@));
+        }
+        assert(asm_report_sound(elf@, dumps@, manifests@, out@));
+    }
+    Ok(out)
 }
 
 } // verus!
