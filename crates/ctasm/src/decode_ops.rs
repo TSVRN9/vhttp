@@ -219,6 +219,23 @@ pub fn cond_of_x(t: u8) -> (c: Cond)
 pub fn u64_of_x(v: i64) -> (r: u64)
     ensures r == u64_of(v),
 {
+    proof {
+        let m = 0x1_0000_0000_0000_0000int;
+        let x = (v as int) % m;
+        assert(0 <= x && x < m) by (nonlinear_arith) requires x == (v as int) % m, m > 0;
+        if v >= 0 {
+            vstd::arithmetic::div_mod::lemma_small_mod(v as nat, m as nat);
+        } else {
+            vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(v as int, m);
+            vstd::arithmetic::div_mod::lemma_small_mod((v as int + m) as nat, m as nat);
+        }
+        if v >= 0 {
+            assert(((v as u64) as i128) == (v as i128)) by (bit_vector) requires v >= 0;
+        } else {
+            assert(((v as u64) as i128) == (v as i128) + 18446744073709551616i128) by (bit_vector) requires v < 0;
+        }
+        assert(((v as u64) as int) == x);
+    }
     v as u64
 }
 
@@ -231,6 +248,7 @@ pub fn mrm_x(s: &[u8], at: usize, p: Pfx, w: Width, regop: bool) -> (r: Option<(
         },
 {
     proof { lemma_modrm_bound(s@, at as nat, p); }
+    let len = s.len();
     match modrm_x(s, at, p) {
         Some((reg, o, l)) => {
             if matches!(w, Width::W1) && !(byte_reg_ok_x(p, o) && (!regop || byte_reg_ok_x(p, Opnd::Reg(gpr_of_x(reg))))) {
