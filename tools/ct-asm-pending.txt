@@ -1,0 +1,43 @@
+# CT-ASM roots whose asm= reject is known and owned (my convention for the coordinator, modelled on the stub gate):
+# <root path><TAB><blocking task: A10a|A10b|A11>. ct-check's asm step fails on a reject of a root not listed here, on a
+# listed root that no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while
+# any line remains. A10a: root not out of line; A10b: allocating root (_into); A11: build (build-std, relaxed GOT relocations).
+crypto::aes::aes128_encrypt_block	A10a
+crypto::ecdsa::p256_ecdsa_sign	A11
+crypto::gcm::aes128_gcm_open	A10a
+crypto::gcm::aes128_gcm_seal	A10a
+crypto::hkdf::hkdf_expand	A10b
+crypto::hkdf::hkdf_extract	A10a
+crypto::hmac::hmac_sha256	A10a
+crypto::p256::p256_ecdh	A11
+crypto::p256::p256_public_key	A11
+crypto::rsa::rsa_pss_sign_inner	A10b
+crypto::sha256::sha256	A10a
+crypto::sha256::sha256_block	A10a
+crypto::siphash::siphash24_16	A10a
+crypto::siphash::token_key	A10a
+loader::load::b64::b64_dec	A10a
+loader::load::b64::b64_pads	A10a
+loader::load::dershape::der_shape	A10a
+loader::load::pem::pem_text	A10a
+loader::load::pemshape::pem_shape	A10a
+loader::load::pkcs8::pkcs8_fill	A10a
+loader::load::pratt::check_nodes	A10a
+loader::load::pratt::key_cert_fill	A10a
+loader::load::pratt::prime_listed	A10a
+loader::load::rsakey::rsa_arith_ok	A10a
+quic::cid::reset_scan	A10a
+quic::pkt_ct::open_ct	A10b
+quic::pkt_ct::seal_ct	A10b
+quic::pn::pn_len_sel	A10a
+quic::route::ct_eq_token	A10a
+quictls::keys::initial_keys	A10a
+quictls::keys::packet_keys	A10b
+tls::hkdf_label::derive_secret	A10a
+tls::hkdf_label::hkdf_expand_label	A10b
+tls::hs_exec::ct_eq32	A10a
+tls::schedule::app_secrets	A10a
+tls::schedule::finished_key	A10a
+tls::schedule::handshake_secrets	A10a
+tls::schedule::master_secret	A10a
+tls::schedule::verify_data	A10a

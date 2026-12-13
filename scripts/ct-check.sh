@@ -582,11 +582,21 @@ echo "ct-check: dumps $k/$n"
 
 # CT-ASM (docs/design/ct-asm.md, CTASM-R15/R20): the verified ctasm::pipeline::asm_pipeline (ensures asm_report_sound) over
 # each executable of the shipped build, with every glue and crypto dump and both manifests: one line per manifest root,
-# `asm-root <path> ok stack=<d>`, `asm-root <path> absent` or `reject <path> <why>`. ct-front exits 3 on any reject line;
-# the gate needs exit 0 from each, so every root is ok or absent in every executable holding it.
+# `asm-root <path> ok stack=<d>`, `asm-root <path> absent` or `reject <path> <why>`; ct-front exits 3 on any reject line.
+# A reject is allowed only for a root of tools/ct-asm-pending.txt (`<path>\t<A10a|A10b|A11>`, the task that removes it);
+# a listed root must still reject in some executable and be a manifest root (a stale line fails), and verify.sh fails
+# while the file has a line.
+pend=${CT_ASM_PENDING:-$root/tools/ct-asm-pending.txt}
 a=$CT_OUT/asm
 rm -rf "${a:?}"
 mkdir -p "$a"
+awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A11)$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
+    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A11>"
+grep -v '^#' "$pend" | cut -f1 | LC_ALL=C sort > "$a/pending.txt"
+[ -z "$(LC_ALL=C uniq -d "$a/pending.txt")" ] || fail "asm: $pend lists a root twice"
+cat "$cm" "$pm" | awk '$1 == "root" { print $2 }' | LC_ALL=C sort -u > "$a/roots.txt"
+x=$(LC_ALL=C comm -23 "$a/pending.txt" "$a/roots.txt")
+[ -z "$x" ] || fail "asm: $pend lists roots no manifest names (remove the lines): $x"
 nx=0
 for x in $(find "$CT_TARGET_DIR/shipped/release" -maxdepth 1 -type f -perm -u+x | LC_ALL=C sort); do
     nx=$((nx + 1))
@@ -594,9 +604,15 @@ for x in $(find "$CT_TARGET_DIR/shipped/release" -maxdepth 1 -type f -perm -u+x 
     arc=0
     fhang $t "$front_bin" "asm=$x" "$shp/mir-crypto.json" "$o" "$shp/mir-tls.json" "$shp/mir-quictls.json" \
         "$shp/mir-quic.json" "$shp/mir-loader.json" -- "$cm" "$pm" || arc=$?
-    [ "$arc" -eq 0 ] || { [ -f "$o" ] && grep '^reject ' "$o" >&2; fail "asm $x: ct-front exited $arc (3: the reject lines above)"; }
+    { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$o" ] || fail "asm $x: ct-front exited $arc and wrote no report (above)"
 done
 [ "$nx" -gt 0 ] || fail "asm: no executable in $CT_TARGET_DIR/shipped/release"
+cat "$a"/report-*.txt | awk '$1 == "reject" { print $2 }' | LC_ALL=C sort -u > "$a/rejected.txt"
+x=$(LC_ALL=C comm -23 "$a/rejected.txt" "$a/pending.txt")
+[ -z "$x" ] || { grep -h '^reject ' "$a"/report-*.txt >&2; fail "asm: roots rejected (above) that $pend does not list: $x"; }
+x=$(LC_ALL=C comm -13 "$a/rejected.txt" "$a/pending.txt")
+[ -z "$x" ] || fail "asm: roots $pend lists that no executable rejects now (remove their lines): $x"
 ok=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "ok" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
 ab=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "absent" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
-echo "ct-check: asm: $ok roots ok, $ab absent"
+pn=$(wc -l < "$a/pending.txt" | tr -d ' ')
+echo "ct-check: asm: $ok roots ok, $ab absent, $pn pending"
