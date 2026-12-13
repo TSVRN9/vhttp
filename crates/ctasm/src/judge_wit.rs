@@ -1,0 +1,54 @@
+//! Spec sanity witnesses for the judgement (plan Task B1 Step 1; no `requires`, so none verifies vacuously): the
+//! fixture's secret `bt` feeds a `jae` that is refused, and a byte load indexed by a counter is accepted exactly when
+//! the counter carries the slice-length bound.
+#[cfg(verus_keep_ghost)]
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_post::post;
+#[cfg(verus_keep_ghost)]
+use crate::seed::{Loc, ViewLen};
+#[cfg(verus_keep_ghost)]
+use crate::taint::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub open spec fn fixture_bt() -> Instr { Instr::Bit { op: BitOp::Bt, w: Width::W8, dst: Opnd::Reg(Gpr::R12), bit: Opnd::Reg(Gpr::Rax) } }
+
+/// `movzbl (%rdi,%rcx,1), %eax`.
+pub open spec fn movzbl() -> Instr {
+    Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: Gpr::Rax,
+        src: Opnd::Mem(Mem { base: Some(Gpr::Rdi), index: Some(Gpr::Rcx), scale: 1, disp: 0, rip: false }) }
+}
+
+/// The fixture (38e02b07, `bt %rax,%r12; setb; ..; jae`): `bt` on a secret `r12` makes CF secret, and the `jae`
+/// reading it has no successors.
+proof fn witness_judge_bt(e: Env, a: AbsSt, pc: u64, t: u64)
+    ensures
+        wf(a) && gpr(a, Gpr::R12).sec == 0xff ==> (post(e, fixture_bt(), pc, 4, a) matches Some(s) && s.len() == 1
+            && s[0].1.flags[0] == FlagT::Sec && post(e, Instr::Jcc { c: Cond::Ae, t }, s[0].0, 6, s[0].1) is None),
+{
+    assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
+}
+
+/// A byte load at `rdi + rcx`, `rdi` view 0's pointer (a slice: length in `rsi`) and `rcx` public: accepted when
+/// `rcx < len_0` (the bound a `cmp rcx, rsi; jae` leaves), refused with no bound.
+proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
+    ensures
+        ({
+            &&& wf(a) && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi))
+            &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0)
+            &&& gpr(a, Gpr::Rcx) == num(0, Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt })
+        }) ==> {
+            &&& lt == Some((Sym::ViewLen(0), 0i64)) ==> post(e, movzbl(), pc, 4, a) is Some
+            &&& lt is None ==> post(e, movzbl(), pc, 4, a) is None
+        },
+{
+    assert(pfx8(0u8 | 0u8) & 0xffu8 == 0u8) by (compute_only);
+}
+
+} // verus!
