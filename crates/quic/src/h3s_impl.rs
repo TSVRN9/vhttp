@@ -181,6 +181,13 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::has_backlog(self, Tracked(b))
     }
 
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>) {
+        proof {
+            crate::h3s_glue::lemma_held_le_glue(self.mem_len());
+        }
+        H3ServerG::<C, H>::next_request(self, Tracked(b))
+    }
+
     fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drain_h3(self, Tracked(b))
     }

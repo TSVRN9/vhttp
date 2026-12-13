@@ -588,6 +588,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let ev = self.settle(Tracked(b));
         proof {
+            self.s.lemma_wf();
             reveal(receive_step);
             let v = self.view();
             assert(receive_mid(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3));

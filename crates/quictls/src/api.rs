@@ -105,6 +105,8 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& qs_h3s_only(old, new)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -171,7 +173,7 @@ pub closed spec fn c_qs_level() -> nat {
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 /// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_qs() -> nat {
-    0x124_0000
+    0x184_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -180,7 +182,7 @@ pub proof fn lemma_qs_cost_values()
         c_qs_byte() == 0x200_0000,
         c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
-        mem_qs() == 0x124_0000,
+        mem_qs() == 0x184_0000,
 {
 }
 
@@ -458,7 +460,18 @@ pub trait QuicServerApi<'a>: Sized {
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == self.view().v_has_backlog_spec(),
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`H3ServerApi::next_request`).
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            (r is Some) == h3s_req_due(self.view().h3s),
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@,
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }

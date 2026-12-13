@@ -1,6 +1,6 @@
-//! The shell's own calls on a slot after a unit's main step (`Unit::Slot` steps): the first request answered by the
-//! handler (`RESP_PER_UNIT`), the CID updates polled and applied to the table in order (T1's (a), RFC 9000 §5.1), and
-//! the connection retired once Closed (9b4 D9).
+//! The shell's own calls on a slot after a unit's main step (`Unit::Slot` steps): the next held request answered by
+//! the handler (`RESP_PER_UNIT`, C34), the CID updates polled and applied to the table in order (T1's (a), RFC 9000
+//! §5.1), and the connection retired once Closed (9b4 D9).
 use vstd::prelude::*;
 
 use super::costs::*;
@@ -23,13 +23,11 @@ use crate::handler::{Handler, StaticHandler};
 use crate::theorem::*;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
-use h3::conn::Output;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_size;
 #[cfg(verus_keep_ghost)]
 use quic::conn::B_PUMP;
-use quic::h3s_event::AppEvent;
 use quic::route::{CidUpdate, ConnId};
 #[allow(unused_imports)]
 use quic::route::SpecTable;
@@ -154,38 +152,7 @@ proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
-/// The first request among `ev`, if any (`RESP_PER_UNIT`): its index.
-fn first_request(ev: &CapVec<AppEvent>) -> (r: usize)
-    requires
-        ev.wf(),
-    ensures
-        r <= ev@.len(),
-{
-    let n = ev.len();
-    let mut k: usize = n;
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            ev.wf(),
-            n == ev@.len(),
-            i <= n,
-            k <= n,
-        decreases n - i,
-    {
-        if k == n {
-            match ev.index(i) {
-                AppEvent::H3(Output::Request { .. }) => {
-                    k = i;
-                },
-                _ => {},
-            }
-        }
-        i += 1;
-    }
-    k
-}
-
-/// The shell's own calls on connection `q` (slot `c`) after its main call returned `ev`: one `Unit::Slot` step each
+/// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
 /// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
 /// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
 /// (`tail_post`).
@@ -194,14 +161,12 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     route: &mut R,
     handler: &mut StaticHandler,
     c: ConnId,
-    ev: &CapVec<AppEvent>,
     Ghost(ks): Ghost<Seq<Seq<u8>>>,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Ghost<Seq<SpecQuicServer>>, Ghost<Seq<SpecTable>>))
     requires
         old(q).wf(),
         old(route).wf(),
-        ev.wf(),
         old(b).n() >= x_tail(),
         tail_pre::<S>(old(route).view(), c, old(q).view(), ks),
     ensures
@@ -251,36 +216,43 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         ts = ts.push(route.view());
     }
     let ghost b1 = b.n();
-    let k = first_request(ev);
-    if k < ev.len() {
-        match ev.index(k) {
-            AppEvent::H3(Output::Request { stream_id, head }) => {
-                let resp = handler.respond(head, Tracked(b));
-                proof {
-                    q.lemma_wf();
-                    lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
-                    lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
-                }
-                let ghost a = q.view();
-                let (res, ev2) = q.send_response(*stream_id, &resp, true, Tracked(b));
-                proof {
-                    assert(respond_step(a, *stream_id, resp@, true, q.view(), ev2@, res));
-                    assert(shell_sent(a, q.view()));
-                    lemma_sent_routes::<S>(a, q.view());
-                    lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
-                    assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-                    lemma_chain_push(qs, ts, c, q.view(), route.view());
-                    lemma_route_shell(a, q.view(), c, route.view(), route.view());
-                    S::lemma_paths(a, q.view(), 0);
-                    qs = qs.push(q.view());
-                    ts = ts.push(route.view());
-                }
-            },
-            _ => {},
-        }
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
+    // and while more are due the slot stays on the backlog ring (`has_backlog`), so the next backlog unit answers the
+    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time).
+    let req = q.next_request(Tracked(b));
+    let ghost b2 = b.n();
+    match req {
+        Some((stream_id, head)) => {
+            let resp = handler.respond(head, Tracked(b));
+            proof {
+                q.lemma_wf();
+                lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
+                lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
+            }
+            let ghost a = q.view();
+            let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));
+            proof {
+                assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
+                assert(shell_sent(a, q.view()));
+                lemma_sent_routes::<S>(a, q.view());
+                lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
+                assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
+                lemma_chain_push(qs, ts, c, q.view(), route.view());
+                lemma_route_shell(a, q.view(), c, route.view(), route.view());
+                S::lemma_paths(a, q.view(), 0);
+                qs = qs.push(q.view());
+                ts = ts.push(route.view());
+            }
+        },
+        None => {},
     }
     proof {
-        assert(b1 - b.n() <= resp_part);
+        assert(b1 - b2 <= x_q(0));
+        assert(b2 - b.n() <= resp_part);
         q.lemma_wf();
         lemma_q_le(0, 0, q.mem_len());
     }

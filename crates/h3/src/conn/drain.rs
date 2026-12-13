@@ -13,6 +13,7 @@ pub(super) proof fn lemma_load_ok(c: H3Conn)
         c.wf(),
     ensures
         c.rstate@.dom().len() == seq(c.reqs).len(),
+        c.rstate@.dom().finite(),
         c.uset@.len() == seq(c.unis).len(),
         c.rstate@.dom().len() <= H3_MAX_PEER_STREAMS,
         c.uset@.len() <= H3_MAX_PEER_STREAMS,

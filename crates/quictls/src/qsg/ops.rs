@@ -39,6 +39,8 @@ use quic::datagram::{OutDatagram, MAX_DATAGRAM};
 use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
 use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_req_due;
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
@@ -173,6 +175,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_timeout_composes(v0, now, rand@, self.view(), ev@);
         }
         ev
@@ -204,6 +207,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_respond_composes(v0, id, resp@, fin, self.view(), res.1@, res.0);
         }
         res
@@ -235,6 +239,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_send_body_composes(v0, id, data@, fin, self.view(), res.1@, res.0);
         }
         res
@@ -398,7 +403,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == self.view().v_has_backlog_spec(),
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     {
         proof {
@@ -417,6 +422,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             || (!matches!(self.level, Level::OneRtt) && self.s.crypto_unread(PacketKind::Handshake, Tracked(b)) > 0)
             || self.s.crypto_unread(PacketKind::OneRtt, Tracked(b)) > 0;
         r
+    }
+
+    /// C34 (ruling COORD-R6): the glue's held request of least stream ID, when one is due.
+    pub fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            (r is Some) == h3s_req_due(self.view().h3s),
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@,
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.next_request(Tracked(b))
     }
 
     /// A Closed connection's CRYPTO stores and its Initial and Handshake send contexts to their teardown slots

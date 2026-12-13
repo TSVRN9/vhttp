@@ -462,6 +462,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         h3_load_ok(v1.h3s.h3),
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
+        quic::h3_server_api::h3s_held_ok(v4.h3s),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {

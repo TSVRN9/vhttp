@@ -268,7 +268,8 @@ fn deferred() -> H3Server {
     let mut s = est_with(big_ptp());
     let mut app = Vec::new();
     dgram(&mut s, 0, vec![stream(0, 0, &get(), true)], 40, &mut app);
-    assert_eq!(app.len(), 2);
+    assert_eq!(app.len(), 1);
+    assert!(matches!(s.next_request(), Some((0, _))));
     let body = vec![0x5a; 3 << 20];
     let r = Response { status: 200, headers: vec![], body };
     assert_eq!(s.send_response(0, &r, &mut app), Ok(()));
@@ -345,6 +346,8 @@ impl H3Server {
             emitted: Ghost::assume_new(),
             written: Ghost::assume_new(),
             dropped: Ghost::assume_new(),
+            held: None,
+            answered: Ghost::assume_new(),
         }, None)
     }
     fn conn(&self) -> &Connection {
@@ -358,6 +361,9 @@ impl H3Server {
     }
     fn can_send(&self) -> bool {
         self.1.is_none() && self.0.can_send()
+    }
+    fn next_request(&self) -> Option<(u64, &h3::head::SecRequest)> {
+        H3ServerApi::next_request(&self.0, Tracked::assume_new())
     }
     fn pump(&mut self, app: &mut Vec<AppEvent>) {
         drain_ev(H3ServerApi::pump(&mut self.0, Tracked::assume_new()), app);
@@ -442,9 +448,10 @@ fn get_end_to_end() {
     poll_all(&mut s, 20);
     let mut app = Vec::new();
     dgram(&mut s, 0, vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)], 40, &mut app);
-    assert_eq!(app.len(), 2);
-    match &app[0] {
-        AppEvent::H3(Output::Request { stream_id: 0, head }) => {
+    // C34: the request head is held by the glue (`next_request`), not pushed among the events.
+    assert_eq!(app.len(), 1);
+    match s.next_request() {
+        Some((0, head)) => {
             assert_eq!(val(head.section(), head.method_line()), b"GET".to_vec());
             assert_eq!(val(head.section(), head.scheme_line()), b"https".to_vec());
             assert_eq!(val(head.section(), head.authority_line().unwrap()), b"example.com".to_vec());
@@ -452,7 +459,7 @@ fn get_end_to_end() {
         }
         _ => panic!("expected the request"),
     }
-    match &app[1] {
+    match &app[0] {
         AppEvent::H3(Output::RequestEnd { stream_id: 0, trailers }) => assert_eq!(trailers.len(), 0),
         _ => panic!("expected the request's end"),
     }
@@ -496,9 +503,8 @@ fn reset_forwarded() {
     let mut app = Vec::new();
     dgram(&mut s, 0, vec![stream(0, 0, &g, false)], 40, &mut app);
     dgram(&mut s, 1, vec![Frame::ResetStream { stream_id: 0, error_code: 0x10c, final_size: g.len() as u64 }], 41, &mut app);
-    assert_eq!(app.len(), 2);
-    assert!(matches!(&app[0], AppEvent::H3(Output::Request { stream_id: 0, .. })));
-    assert!(matches!(&app[1], AppEvent::Aborted(0)));
+    assert_eq!(app.len(), 1);
+    assert!(matches!(&app[0], AppEvent::Aborted(0)));
 }
 
 #[test]

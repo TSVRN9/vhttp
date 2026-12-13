@@ -122,6 +122,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::has_backlog(self, Tracked(b))
     }
+
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>) {
+        QuicServerG::<'a, C, T, H, S>::next_request(self, Tracked(b))
+    }
 }
 
 } // verus!

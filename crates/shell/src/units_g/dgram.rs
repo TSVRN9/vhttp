@@ -264,7 +264,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom().len() <= MAX_CONNS);
             assert(base0.hist.len() >= a.v@.hist.len() && base0.hist.take(a.v@.hist.len() as int) == a.v@.hist);
         }
-        let r = self.finish(c, g, &ev, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             assert(path_of(s0, from, p as u64, s1.slots[cc]));
@@ -531,7 +531,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(base0.slots.dom().len() <= MAX_CONNS);
                     assert(base0.hist.len() >= a.v@.hist.len() && base0.hist.take(a.v@.hist.len() as int) == a.v@.hist);
                 }
-                let r = self.finish(c, g, &ev, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+                let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
                 proof {
                     let s1 = r.2@[0];
                     assert(accepted_ok(d@, 0, now, rand_of(rnd@), v0.cfg.params, Some(s1.slots[cc].q), ev@));
@@ -602,6 +602,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(q0, g.q.view(), tail@, now, Seq::empty(), ev@));
             assert(quictls::api::qs_reset_step(q0, tail@, now, g.q.view(), ev@));
             S::lemma_paths(q0, g.q.view(), 0);
+            g.q.lemma_wf();
+            assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             assert(slot_ok(a.slots@[c as int]->Some_0, s0));
@@ -618,7 +620,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
             }
         }
-        let r = self.finish(c, g, &ev, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(

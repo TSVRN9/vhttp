@@ -17,6 +17,8 @@ use crate::h3s_relall::*;
 use crate::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_pump::lemma_log2_mem;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_held::held_view;
 use byteq::budget::Budget;
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
@@ -82,6 +84,10 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
     assert(h3s_es_inv(c, h, es));
     assert(h3s_rel_all(c, h, es, p, Seq::empty(), None)) by {
         reveal(h3s_rel_all);
+    }
+    // C34: h3 closed, so `h3s_held_at` asks nothing.
+    assert(h3s_held_at(h, held_view(g1.held), g1.answered@, None)) by {
+        reveal(h3s_held_at);
     }
 }
 

@@ -312,7 +312,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &mut self,
         c: usize,
         g: SlotG<S>,
-        ev: &CapVec<AppEvent>,
         pumped: bool,
         Ghost(a): Ghost<Self>,
         Ghost(base0): Ghost<SpecServer>,
@@ -321,7 +320,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             holed(a, *old(self), c as u64, g, pumped, base0),
-            ev.wf(),
             old(b).n() >= x_finish(),
             tail_pre::<S>(a.v@.route, c as u64, g.q.view(), ks),
         ensures
@@ -353,7 +351,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_envelope_values();
         }
-        let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, c as u64, ev, Ghost(ks), Tracked(b));
+        let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, c as u64, Ghost(ks), Tracked(b));
         proof {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
@@ -844,7 +842,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, &ev, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             let rs = rand_of(rnd@);
@@ -933,7 +931,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, &ev, true, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, true, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);

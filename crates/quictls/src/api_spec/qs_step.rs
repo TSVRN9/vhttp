@@ -17,6 +17,8 @@ use quic::api_spec::h3s_compose::*;
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
@@ -116,6 +118,8 @@ pub open spec fn receive_step(
     &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
         receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
@@ -162,6 +166,8 @@ pub open spec fn accepted_ok(
     &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // C34 (ruling COORD-R6): nothing owed yet is lost.
+    &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
 
 pub open spec fn accept_mid(
@@ -201,6 +207,8 @@ pub open spec fn timeout_step(
     &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure). The composition of the
@@ -219,6 +227,8 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.
@@ -235,6 +245,8 @@ pub open spec fn respond_step(
     &&& qs_ensures_send_response(old, new, id, resp, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r)
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `send_body(id, data, fin) -> (r, ev)`: through `H3ServerApi::send_body`, the key slots synced.
@@ -251,6 +263,8 @@ pub open spec fn send_body_step(
     &&& qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r)
+    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    &&& h3s_held_ok(new.h3s)
 }
 
 
