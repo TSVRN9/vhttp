@@ -77,6 +77,16 @@ impl Connection {
         ensures
             Self::poll_cid_updates_ensures(*old(self), *final(self), *old(out), *final(out)),
             final(self).budgeted() == old(self).budgeted(),
+            // N11 over the views (`conn_step_poll_cid_updates`).
+            final(self).view_spec().cids.routed_g == route_fold(old(self).view_spec().cids.routed_g,
+                old(self).view_spec().cids.cid_updates),
+            final(self).view_spec().cids.dirty_g == old(self).view_spec().cids.dirty_g + (if log_fresh(
+                old(self).view_spec().cids.routed_g, old(self).view_spec().cids.cid_updates) { 0nat } else { 1nat }),
+            old(self).view_spec().cids.dirty_g == 0 && log_fresh(old(self).view_spec().cids.routed_g,
+                old(self).view_spec().cids.cid_updates) ==> route_valid(old(self).view_spec().cids.routed_g,
+                old(self).view_spec().cids.cid_updates),
+            forall|i: int| old(out)@.len() + old(self).view_spec().cids.cid_updates.len() <= i < final(out)@.len()
+                ==> (#[trigger] final(out)@[i]) is AddToken || final(out)@[i] is RemoveToken,
     {
         self.poll_cid_updates_body(out)
     }
@@ -92,6 +102,8 @@ impl Connection {
                 tokens_registered: final(self).tokens_registered,
                 add_mark: final(self).add_mark,
                 od_add: final(self).od_add,
+                routed_g: final(self).routed_g,
+                dirty_g: final(self).dirty_g,
                 ..*old(self)
             }),
             // N9: every issued CID's `Add` taken.
@@ -119,6 +131,19 @@ impl Connection {
                 final(self).registered(),
             ),
             final(self).keeps_later(*old(self)),
+            // N11 (cid_route.rs).
+            final(self).routed_g@ == route_fold(old(self).routed_g@, old(self).updates_spec()),
+            final(self).dirty_g@ == old(self).dirty_g@ + (if log_fresh(old(self).routed_g@, old(self).updates_spec()) {
+                0nat
+            } else {
+                1nat
+            }),
+            old(self).dirty_g@ == 0 && log_fresh(old(self).routed_g@, old(self).updates_spec()) ==> route_valid(
+                old(self).routed_g@,
+                old(self).updates_spec(),
+            ),
+            forall|i: int| old(out)@.len() + old(self).updates_spec().len() <= i < final(out)@.len()
+                ==> (#[trigger] final(out)@[i]) is AddToken || final(out)@[i] is RemoveToken,
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -128,6 +153,9 @@ impl Connection {
         out.append(&mut self.cid_updates);
         self.add_mark = Ghost(self.issued_g@.len());
         self.od_add = Ghost(Seq::empty());
+        self.routed_g = Ghost(route_fold(o.routed_g@, updates));
+        let ghost dn: nat = o.dirty_g@ + (if log_fresh(o.routed_g@, updates) { 0nat } else { 1nat });
+        self.dirty_g = Ghost(dn);
         let ghost s0 = out@;
         let used = self.sync_tokens();
         push_removes(&self.tokens_registered, &used, out);
@@ -198,9 +226,19 @@ impl Connection {
                     s1.len() <= w < s2.len() && #[trigger] s2[w] == CidUpdate::AddToken(used@[i]);
                 assert(s[w - n0] == s2[w]);
             }
-            assert(self.wf_cidq()) by {
+            assert forall|i: int| n0 + updates.len() <= i < s2.len() implies (#[trigger] s2[i]) is AddToken
+                || s2[i] is RemoveToken by {
+                if i < s1.len() {
+                    assert(s2[i] == s1[i]);
+                }
+            }
+            assert(self.wf_cidq() && (o.dirty_g@ == 0 && log_fresh(o.routed_g@, updates) ==> route_valid(o.routed_g@,
+                updates))) by {
                 reveal(parts::wf_cidq);
                 assert(o.wf_cidq());
+                o.local_cids.lemma_wf();
+                lemma_route_poll_conn(o.routed_g@, o.dirty_g@ == 0, updates, o.live_i, o.ids@.odcid,
+                    o.local_cids.active_spec());
             }
             self.lemma_keeps_streams(o);
         }

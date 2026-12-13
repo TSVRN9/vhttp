@@ -60,6 +60,8 @@ impl Connection {
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
             r matches Some(c) ==> c.issued_g_spec() == seq![rand@.subrange(0, 8)] && c.add_mark_spec() == 0
                 && c.od_add_spec() == seq![first.dcid@],
+            // N11: nothing routed yet, the log fresh so far.
+            r matches Some(c) ==> c.routed_g@ == Set::<Seq<u8>>::empty() && c.dirty_g@ == 0,
             r matches Some(c) ==> c.rs is None,
             r matches Some(c) ==> !c.budgeted(),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
@@ -134,6 +136,8 @@ impl Connection {
             issued_g: Ghost(ig0),
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
+            routed_g: Ghost(Set::empty()),
+            dirty_g: Ghost(0),
             hs_done: HsDone::No,
             probe_i: false,
             probe_h: false,
@@ -172,6 +176,10 @@ impl Connection {
                 assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
                 assert(c.cid_updates@[1]->Add_0@.len() == 8);
                 assert(adds_of(c.cid_updates@) =~= c.od_add@ + c.issued_g@.subrange(0, 1));
+                super::cid_route::lemma_route_accept_conn(c.ids@.odcid, c.local_cids.active_spec()[0],
+                    c.cid_updates@[0], c.cid_updates@[1]);
+                assert(c.cid_updates@ =~= seq![c.cid_updates@[0], c.cid_updates@[1]]);
+                assert(c.local_cids.active_spec() =~= seq![c.local_cids.active_spec()[0]]);
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
             assert(c.wf_amp());

@@ -44,6 +44,9 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     &&& issued_from(o.cids.issued_g, n.cids.issued_g, ks)
     &&& n.cids.add_mark == o.cids.add_mark
     &&& n.cids.od_add == o.cids.od_add
+    // N11: no poll, so the routed CIDs and the clean mark kept.
+    &&& n.cids.routed_g == o.cids.routed_g
+    &&& n.cids.dirty_g == o.cids.dirty_g
 }
 
 /// N9's invariant over the view (`ConnApi::lemma_wf`'s `conn_inv`): the log's `Add`s are the original DCID's while
@@ -196,6 +199,9 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.cids.issued_g == seq![rand.subrange(0, 8)]
     &&& c.cids.add_mark == 0
     &&& c.cids.od_add == seq![first.dcid]
+    // N11: nothing routed yet, the log fresh so far.
+    &&& c.cids.routed_g == Set::<Seq<u8>>::empty()
+    &&& c.cids.dirty_g == 0
 }
 
 /// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
@@ -203,6 +209,8 @@ pub open spec fn n9_empty(v: SpecConn) -> bool {
     &&& v.cids.issued_g.len() == 0
     &&& v.cids.add_mark == 0
     &&& v.cids.od_add.len() == 0
+    &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
+    &&& v.cids.dirty_g > 0
 }
 
 /// N9's invariant on a view holding no update and no N9 state.
@@ -223,6 +231,8 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.issued_g == o.cids.issued_g
     &&& n.cids.add_mark == o.cids.add_mark
     &&& n.cids.od_add == o.cids.od_add
+    &&& n.cids.routed_g == o.cids.routed_g
+    &&& n.cids.dirty_g == o.cids.dirty_g
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
@@ -322,6 +332,8 @@ impl Connection {
         &&& c.issued_g == o.issued_g
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
+        &&& c.routed_g == o.routed_g
+        &&& c.dirty_g == o.dirty_g
     }
 
     /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
@@ -329,6 +341,8 @@ impl Connection {
         &&& issued_from(o.issued_g@, c.issued_g@, ks)
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
+        &&& c.routed_g == o.routed_g
+        &&& c.dirty_g == o.dirty_g
     }
 
     /// `n9_from` composes (either step may be `n9_kept`).

@@ -1399,6 +1399,7 @@ impl Connection {
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
+            let ghost a0 = self.local_cids.active_spec();
             if self.local_cids.issue(s, limit) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
@@ -1414,6 +1415,9 @@ impl Connection {
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
                     assert(self.issued_g@.subrange(self.add_mark@ as int, self.issued_g@.len() as int)
                         =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
+                    // N11: the new CID put in use.
+                    super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                        self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());
                 }
             }
             i += 1;

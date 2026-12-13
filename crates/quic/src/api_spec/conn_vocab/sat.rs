@@ -266,6 +266,9 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_close(z, z, 0, false, Seq::empty(), 0),
 {
     crate::conn::lemma_rec_kept_refl(z);
+    super::unfold::lemma_unfold_v_updates_spec(z);
+    assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
+    crate::conn::lemma_fold_empty(z.cids.routed_g);
     assert(Seq::<crate::recv_stream::StreamEvent>::empty() + z.v_events_spec() =~= Seq::empty());
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
@@ -893,6 +896,9 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         conn_sat_open_at(z, tp_peer),
 {
     crate::conn::lemma_cids_inv_empty(z);
+    super::unfold::lemma_unfold_v_updates_spec(z);
+    assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
+    crate::conn::lemma_fold_empty(z.cids.routed_g);
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());

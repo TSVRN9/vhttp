@@ -119,6 +119,8 @@ impl Connection {
             issued_g: _,
             add_mark: _,
             od_add: _,
+            routed_g: _,
+            dirty_g: _,
             hs_done: _,
             probe_i: _,
             probe_h: _,

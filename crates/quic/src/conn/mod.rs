@@ -67,8 +67,10 @@ use wire::varint::*;
 mod parts;
 mod log;
 mod cid_log;
+mod cid_route;
 #[allow(unused_imports)]
 pub use cid_log::*;
+pub use cid_route::*;
 mod pieces;
 #[allow(unused_imports)]
 pub use log::*;
@@ -404,6 +406,10 @@ pub struct Connection {
     issued_g: Ghost<Seq<Seq<u8>>>,
     add_mark: Ghost<nat>,
     od_add: Ghost<Seq<Seq<u8>>>,
+    /// N11 (cid_route.rs): the CIDs the last poll left routed, written by `poll_cid_updates` only; how many polls
+    /// took a log that was not fresh (a nat, not a bool: a bool field costs every `Connection` proof half again).
+    routed_g: Ghost<Set<Seq<u8>>>,
+    dirty_g: Ghost<nat>,
     hs_done: HsDone,
     probe_i: bool,
     probe_h: bool,
@@ -1212,7 +1218,8 @@ impl Connection {
     }
 
     closed spec fn wf_cidq(&self) -> bool {
-        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@)
+        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids, self.issued_g@, self.add_mark@, self.od_add@,
+            self.routed_g@, self.dirty_g@, self.ids)
         // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
         // last poll's `used_tokens`, at most `PEER_CID_CAP`.
         &&& self.tokens_registered@.len() <= PEER_CID_CAP

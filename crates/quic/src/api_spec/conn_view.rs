@@ -94,6 +94,9 @@ pub struct SpecCids {
     pub issued_g: Seq<Seq<u8>>,
     pub add_mark: nat,
     pub od_add: Seq<Seq<u8>>,
+    /// N11 (conn/cid_route.rs): the CIDs the last poll left routed; how many polls took a log that was not fresh.
+    pub routed_g: Set<Seq<u8>>,
+    pub dirty_g: nat,
 }
 
 /// A connection's view.

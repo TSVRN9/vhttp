@@ -126,6 +126,8 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -316,12 +318,13 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.streams == old.streams.streams
     &&& new.streams.dead == old.streams.dead
-    &&& new.cids.local_cids == old.cids.local_cids
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -408,6 +411,8 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -472,6 +477,8 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -575,6 +582,8 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -618,6 +627,8 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -725,6 +736,11 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& frame_poll_cid_updates(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
+    &&& new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)
+    &&& new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })
+    &&& old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, old.cids.cid_updates)
+    &&& forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) is AddToken || new_out[i] is RemoveToken
 }
 
 /// `poll_stream_events` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -781,6 +797,8 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
+    &&& new.cids.routed_g == old.cids.routed_g
+    &&& new.cids.dirty_g == old.cids.dirty_g
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,

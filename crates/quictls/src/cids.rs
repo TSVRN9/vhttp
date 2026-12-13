@@ -9,7 +9,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{qs_reset_step, qs_retire_step};
+use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::conn::conn_step_crypto_drop;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -30,6 +30,8 @@ use quic::conn::{
     adds_of, cids_kept, conn_cids_by, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
     lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids, v_cids_inv,
 };
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -188,6 +190,7 @@ pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u
         ks == ks2,
     ensures
         issues_from(qlog(a), qlog(b), ks2),
+        routed_kept(a, b),
 {
     lemma_unfold_v_updates_spec(a.h3s.conn);
     lemma_unfold_v_updates_spec(b.h3s.conn);
@@ -202,6 +205,7 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         receive_step(old, d, path, now, r, new, ev),
     ensures
         issues_from(qlog(old), qlog(new), rand_ranges(r)),
+        routed_kept(old, new),
 {
     reveal(receive_step);
     let ks = qs_rand_cids(r);
@@ -234,6 +238,7 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
         timeout_step(old, now, rand, new, ev),
     ensures
         issues_from(qlog(old), qlog(new), part_ranges(rand)),
+        routed_kept(old, new),
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -251,6 +256,7 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
         qs_reset_step(old, d, now, new, ev),
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, d, now)
@@ -265,6 +271,7 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
         transmit_step(old, now, new, p, o),
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
 {
     reveal(transmit_step);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(old.h3s, new.h3s, now, dg)
@@ -279,6 +286,7 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
         qs_retire_step(old, new),
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
 {
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
@@ -290,6 +298,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
         respond_step(old, id, resp, fin, new, ev, r),
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
@@ -303,6 +312,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
         send_body_step(old, id, data, fin, new, ev, r),
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
 {
     reveal(send_body_step);
     reveal(h3s_step_send_body);
@@ -325,6 +335,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         ),
         qlog(new) == new.h3s.conn.cids.cid_updates,
         qs_rand_cids(r) == rand_ranges(r),
+        qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
@@ -485,6 +496,121 @@ pub proof fn lemma_issues(
     }
     if accepted_ok(d, path, now, r, tp, Some(new), ev) {
         lemma_issues_accept(d, path, now, r, tp, new, ev);
+    }
+}
+
+/// N11 (SCT-R10, ruling COORD-R5): the CIDs the shell's table routes to the connection (the last poll's fold).
+pub open spec fn qs_routed(v: SpecQuicServer) -> Set<Seq<u8>> {
+    v.v_conn_spec().cids.routed_g
+}
+
+/// N11: every poll so far took a fresh log (`quic::conn::cid_route`).
+pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
+    v.v_conn_spec().cids.dirty_g == 0
+}
+
+/// N11: a call that polls nothing keeps the routed CIDs and the clean mark.
+pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
+}
+
+/// N11: a poll's updates are the log, then token updates only.
+pub open spec fn polled_out(l: Seq<CidUpdate>, out: Seq<CidUpdate>) -> bool {
+    &&& l.len() <= out.len()
+    &&& forall|i: int| 0 <= i < l.len() ==> #[trigger] out[i] == l[i]
+    &&& forall|i: int| l.len() <= i < out.len() ==> (#[trigger] out[i]) is AddToken || out[i] is RemoveToken
+}
+
+/// N11 at a poll: the updates are the log and token updates; the routed CIDs become their fold; the mark stays clean
+/// only for a fresh log, and then the updates were valid.
+pub proof fn lemma_routed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>)
+    requires
+        qs_poll_cids_step(old, new, out),
+    ensures
+        polled_out(qlog(old), out),
+        no_adds(qlog(new)),
+        qs_routed(new) == route_fold(qs_routed(old), out),
+        qs_clean(new) == (qs_clean(old) && log_fresh(qs_routed(old), qlog(old))),
+        qs_clean(old) && log_fresh(qs_routed(old), qlog(old)) ==> route_valid(qs_routed(old), out),
+{
+    let c0 = old.h3s.conn;
+    let c1 = new.h3s.conn;
+    lemma_unfold_v_updates_spec(c0);
+    lemma_unfold_v_updates_spec(c1);
+    let l = qlog(old);
+    assert forall|i: int| 0 <= i < l.len() implies #[trigger] out[i] == l[i] by {
+        assert(out[0 + i] == c0.v_updates_spec()[i]);
+    }
+    lemma_fold_tokens(qs_routed(old), l, out);
+}
+
+/// N11's clauses (the shell's `QsNeeds::lemma_routed`, in one call).
+pub proof fn lemma_routed(
+    old: SpecQuicServer,
+    new: SpecQuicServer,
+    out: Seq<CidUpdate>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    rand: Seq<u8>,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+    tp: TransportParams,
+    p: Option<PathId>,
+    o: Seq<u8>,
+)
+    ensures
+        qs_poll_cids_step(old, new, out) ==> polled_out(qlog(old), out) && no_adds(qlog(new)) && qs_routed(new)
+            == route_fold(qs_routed(old), out) && qs_clean(new) == (qs_clean(old) && log_fresh(qs_routed(old), qlog(old))),
+        qs_poll_cids_step(old, new, out) && qs_clean(old) && log_fresh(qs_routed(old), qlog(old)) ==> route_valid(
+            qs_routed(old),
+            out,
+        ),
+        accepted_ok(d, path, now, r, tp, Some(new), ev) ==> qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
+        receive_step(old, d, path, now, r, new, ev) ==> routed_kept(old, new),
+        timeout_step(old, now, rand, new, ev) ==> routed_kept(old, new),
+        pump_step(old, now, r, new, ev, prog) ==> routed_kept(old, new),
+        qs_reset_step(old, d, now, new, ev) ==> routed_kept(old, new),
+        transmit_step(old, now, new, p, o) ==> routed_kept(old, new),
+        qs_retire_step(old, new) ==> routed_kept(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> routed_kept(old, new),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> routed_kept(old, new),
+{
+    if qs_poll_cids_step(old, new, out) {
+        lemma_routed_poll(old, new, out);
+    }
+    if accepted_ok(d, path, now, r, tp, Some(new), ev) {
+        lemma_accept_state(d, path, now, r, tp, new, ev);
+    }
+    if receive_step(old, d, path, now, r, new, ev) {
+        lemma_issues_receive(old, d, path, now, r, new, ev);
+    }
+    if timeout_step(old, now, rand, new, ev) {
+        lemma_issues_timeout(old, now, rand, new, ev);
+    }
+    if pump_step(old, now, r, new, ev, prog) {
+        reveal(pump_step);
+        lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
+    }
+    if qs_reset_step(old, d, now, new, ev) {
+        lemma_issues_reset(old, d, now, new, ev);
+    }
+    if transmit_step(old, now, new, p, o) {
+        lemma_issues_transmit(old, now, new, p, o);
+    }
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies routed_kept(old, new) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies routed_kept(old, new) by {
+        lemma_issues_body(old, id, data, fin, new, e, x);
     }
 }
 

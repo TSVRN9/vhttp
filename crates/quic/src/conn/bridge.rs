@@ -30,7 +30,7 @@ impl Connection {
             live: SpecLive { live_i: self.live_i, live_h: self.live_h, complete: self.complete },
             crypto: SpecCrypto { crx_i: self.crx_i, crx_h: self.crx_h, crx_1: self.crx_1, ctx_i: self.ctx_i, ctx_h: self.ctx_h },
             streams: SpecStreams { streams: self.streams, dead: self.dead, events: self.events@ },
-            cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@ },
+            cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@, routed_g: self.routed_g@, dirty_g: self.dirty_g@ },
             out_log: self.out_log@,
             polled: self.polled@,
             rs: match self.rs { Some(r) => Some(r.view()), None => None },
@@ -1489,6 +1489,10 @@ pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection
         Connection::poll_cid_updates_ensures(old, new, old_out, new_out),
         frame_poll_cid_updates(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
+        new.view_spec().cids.routed_g == route_fold(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates),
+        new.view_spec().cids.dirty_g == old.view_spec().cids.dirty_g + (if log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) { 0nat } else { 1nat }),
+        old.view_spec().cids.dirty_g == 0 && log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) ==> route_valid(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates),
+        forall|i: int| old_out@.len() + old.view_spec().cids.cid_updates.len() <= i < new_out@.len() ==> (#[trigger] new_out@[i]) is AddToken || new_out@[i] is RemoveToken,
     ensures
         conn_step_poll_cid_updates(old.view_spec(), new.view_spec(), old_out@, new_out@),
 {

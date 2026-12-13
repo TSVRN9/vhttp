@@ -40,7 +40,7 @@ DOMAIN = {
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
-    'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids',
+    'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
     'out_log': None, 'polled': None,
 }
 # A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
@@ -59,7 +59,7 @@ MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -264,6 +264,16 @@ PATHS_STEP = {
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
                                                                            'on_handshake_complete')}
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
+# for a fresh log (then the log was valid), and appends token updates only after the log.
+CIDS_STEP['poll_cid_updates'] = [
+    'new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)',
+    'new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })',
+    'old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, '
+    'old.cids.cid_updates)',
+    'forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) '
+    'is AddToken || new_out[i] is RemoveToken',
+]
 
 
 def conjuncts(body):

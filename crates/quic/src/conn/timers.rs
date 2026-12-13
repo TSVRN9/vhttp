@@ -633,6 +633,8 @@ impl Connection {
                 tokens_registered: self.tokens_registered,
                 add_mark: self.add_mark,
                 od_add: self.od_add,
+                routed_g: self.routed_g,
+                dirty_g: self.dirty_g,
                 ..o
             }),
             self.rx_measure() <= o.rx_measure(),

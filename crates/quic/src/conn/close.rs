@@ -257,6 +257,9 @@ impl Connection {
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                    // N11: the original DCID put out of use with the Initial keys.
+                    super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
+                        self.local_cids.active_spec(), self.cid_updates@.last());
                 }
             },
             PacketKind::Handshake => {
@@ -741,6 +744,9 @@ impl Connection {
                 proof {
                     lemma_adds_push(l0, self.cid_updates@.last());
                     assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                    // N11: the original DCID put out of use with the Initial keys.
+                    super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
+                        self.local_cids.active_spec(), self.cid_updates@.last());
                 }
             },
             PacketKind::Handshake => {
