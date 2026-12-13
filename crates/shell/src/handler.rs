@@ -67,7 +67,7 @@ impl Handler for StaticHandler {
             r.headers@.len() == 1,
             r.headers@[0].name@ == CT_NAME@,
             r.headers@[0].value@ == CT_VALUE@,
-            // sc-rejected-response: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
+            // ruling REJ-R1: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
             r.body@ == (if req@.method == lit_head_method() { Seq::<u8>::empty() } else { RESPONSE_BODY@ }),
     {
         let mut headers = Vec::new();

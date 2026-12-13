@@ -720,7 +720,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             return (Err(SendError::Busy), ev);
         }
         // C34 (ruling COORD-R6): the application answers stream `id` (h3 takes or refuses the response): its held
-        // head goes, and (sc-rejected-response) a refused answer to a request h3 still lets be answered cancels it.
+        // head goes, and (ruling REJ-R1) a refused answer to a request h3 still lets be answered cancels it.
         proof {
             lemma_held_values();
         }
@@ -765,7 +765,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
-    /// sc-rejected-response (ruling REJ-R1): the application's response to request stream `id` was refused. If h3 still
+    /// ruling REJ-R1: the application's response to request stream `id` was refused. If h3 still
     /// lets `id` be answered, the request is cancelled (RFC 9114 §4.1.1): h3 closes its sending part (`on_stop_sending`),
     /// the transport resets the stream and stops its receiving part with H3_REQUEST_CANCELLED, and the stream is
     /// released if h3 let go of it. The held head goes either way.

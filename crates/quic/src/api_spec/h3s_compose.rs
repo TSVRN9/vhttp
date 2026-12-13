@@ -119,11 +119,11 @@ pub open spec fn h3s_step_send_response(
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
     // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
-    // lets it be answered (sc-rejected-response: nothing is left owed).
+    // lets it be answered (ruling REJ-R1: nothing is left owed).
     &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)
         || new.h3.v_closed())
     &&& r == Err::<(), SendError>(SendError::Busy) ==> new.held == old.held
-    // sc-rejected-response (ruling REJ-R1): a refused response to a request h3 let the application answer cancels the
+    // ruling REJ-R1: a refused response to a request h3 let the application answer cancels the
     // request (RFC 9114 §4.1.1): the transport resets the stream and stops its receiving part, H3_REQUEST_CANCELLED.
     &&& r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id)
         ==> h3s_cancel_conn(old.conn, new.conn, id)
@@ -134,7 +134,7 @@ pub open spec fn h3s_step_send_response(
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
 //# When a server abandons a response after partial processing, it SHOULD abort its response stream with the error
 //# code H3_REQUEST_CANCELLED.
-/// sc-rejected-response (ruling REJ-R1): the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
+/// ruling REJ-R1: the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
 /// "abruptly terminating any directions of a stream that are still open"): our sending part reset and the peer's
 /// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it.
 pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64) -> bool {

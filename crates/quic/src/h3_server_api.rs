@@ -134,7 +134,7 @@ pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
 /// `next_request`; and a held head is of a request h3 still lets it answer, unless h3 has closed (so h3's own request
 /// count bounds the held heads). There is no third state: a request the application answered is one h3 no longer lets
 /// it answer (its response head went out, or `send_response` refused it and the glue cancelled it, RFC 9114 §4.1.1),
-/// so no request is ever owed a response nobody will send (sc-rejected-response). `ex`: the stream whose h3 call the
+/// so no request is ever owed a response nobody will send (ruling REJ-R1). `ex`: the stream whose h3 call the
 /// glue is still applying (`pump` between h3's call and its outputs).
 #[verifier::opaque]
 pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<u64>) -> bool {
