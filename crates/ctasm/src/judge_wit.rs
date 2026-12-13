@@ -35,17 +35,38 @@ proof fn witness_judge_bt(e: Env, a: AbsSt, pc: u64, t: u64)
             && s[0].1.flags[0] == FlagT::Sec && post(e, Instr::Jcc { c: Cond::Ae, t }, s[0].0, 6, s[0].1) is None),
 {
     if wf(a) && gpr(a, Gpr::R12).sec == 0xff {
-        assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
-        let next = (pc + 4) as u64;
-        let a0 = AbsSt { cmp: None, ..a };
-        assert(rd(e, a0, Opnd::Reg(Gpr::R12), Width::W8, next) == Some(gpr(a, Gpr::R12)));
-        let a1 = with_flags(a0, fl6(FlagT::Sec, FlagT::Undef, FlagT::Undef, a.flags[3], FlagT::Undef, FlagT::Undef));
-        assert(post_bit(e, a0, BitOp::Bt, Width::W8, Opnd::Reg(Gpr::R12), Opnd::Reg(Gpr::Rax), next) == Some(a1));
-        assert(post_data(e, fixture_bt(), next, a0) == Some(a1));
-        assert(post(e, fixture_bt(), pc, 4, a) == Some(seq![(next, a1)]));
-        assert(wf(a1) && cond_t(a1.flags, Cond::Ae) == FlagT::Sec);
-        assert(post_ctl(e, Instr::Jcc { c: Cond::Ae, t }, (next + 6) as u64, a1) is None);
+        lemma_bt_post(e, a, pc);
+        lemma_jae_none(e, bt_after(a), (pc + 4) as u64, t);
     }
+}
+
+/// The state after the fixture's `bt` from `a`.
+spec fn bt_after(a: AbsSt) -> AbsSt {
+    with_flags(AbsSt { cmp: None, ..a }, fl6(FlagT::Sec, FlagT::Undef, FlagT::Undef, a.flags[3], FlagT::Undef, FlagT::Undef))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_bt_post(e: Env, a: AbsSt, pc: u64)
+    requires wf(a), gpr(a, Gpr::R12).sec == 0xff,
+    ensures post(e, fixture_bt(), pc, 4, a) == Some(seq![((pc + 4) as u64, bt_after(a))]), wf(bt_after(a)),
+{
+    assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
+    reveal(post_bit);
+    let next = (pc + 4) as u64;
+    let a0 = AbsSt { cmp: None, ..a };
+    assert(rd(e, a0, Opnd::Reg(Gpr::R12), Width::W8, next) == Some(gpr(a, Gpr::R12)));
+    assert(post_bit(e, a0, BitOp::Bt, Width::W8, Opnd::Reg(Gpr::R12), Opnd::Reg(Gpr::Rax), next) == Some(bt_after(a)));
+    assert(post_data(e, fixture_bt(), next, a0) == Some(bt_after(a)));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_jae_none(e: Env, a1: AbsSt, pc: u64, t: u64)
+    requires wf(a1), a1.flags[0] == FlagT::Sec,
+    ensures post(e, Instr::Jcc { c: Cond::Ae, t }, pc, 6, a1) is None,
+{
+    reveal(post_ctl);
+    assert(cond_t(a1.flags, Cond::Ae) == FlagT::Sec);
+    assert(post_ctl(e, Instr::Jcc { c: Cond::Ae, t }, (pc + 6) as u64, a1) is None);
 }
 
 /// A byte load at `rdi + rcx`, `rdi` view 0's pointer (a slice: length in `rsi`) and `rcx` public: accepted when
@@ -62,6 +83,7 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
         },
 {
     assert(pfx8(0u8 | 0u8) & 0xffu8 == 0u8) by (compute_only);
+    reveal(acc);
 }
 
 } // verus!

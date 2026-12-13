@@ -267,6 +267,28 @@ All of this is bounded by an explicit fuel. Running out is `Err(fuel)`, never an
 instruction. The soundness proof is about `check_cert` alone. That keeps the heuristics (widening points, join
 order) free to change without touching a proof.
 
+### 6.4 As built (Task B1, 2026-12-13)
+
+The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, `judge_sse`), `taint_ops::le` and
+`judge::seed_state`. Where it departs from 6.1-6.3:
+- **Stack slots.** The state carries 8-byte stack slots with a full `AbsVal` (kind and range), so spilled pointers,
+  callee-saved registers and return addresses keep their kinds. `call` pushes `Code(next)`; `ret` pops a public code
+  address, or the root's `RetAddr(0)` at stack offset 0 (the root returns). Only depth-0 `RetAddr` exists.
+- **Several entries per pc.** A callee reached from two call sites has one entry per return address; a successor
+  must be below some entry at its pc. The certificate is context-sensitive like `infer`.
+- **Flag origin.** The state records the `cmp r, r/imm` or `test r, r` that set the flags (`CmpFact`); a `jcc` on
+  those flags refines the unsigned ranges and pentagon bounds of both edges. Any other instruction but `jcc`, `jmp`
+  and `nop` clears it.
+- **Declassify.** No shim-body check: the step emits `Declass(rdi)`, so either the traces part there (allowed) or
+  `rdi` agrees, and the shim is entered with `rdi` public and analysed like any callee.
+- **Ranges.** A number's range bounds its unsigned value, a pointer's its offset (modulo 2^64); the pentagon bound
+  `x < len_k + c` reads a view's length, which the seed gives as `len < len_k + 1`.
+- **Memory claims.** A region's public intervals claim agreement of their bytes inside the region; secret intervals
+  claim nothing. `le` compares claims pointwise, so intervals need not be disjoint or merged.
+- **Entry hypotheses the proof needs** (proposed to the coordinator, not yet in `seed::entry_ok`): each view
+  `[p, p + len)` does not wrap 2^64; the stack `[rsp - d, rsp + 8 + 8 * stack_args)` does not wrap; the load base is
+  16-byte aligned (page-aligned under P-OS 2), which the aligned SSE rule on image offsets reads.
+
 ## 7. Seeding a root (`ctasm::seed`)
 
 - **Labels.** For root `insts[i]` of dump `m` under policy `pol`, the secret parameters are those

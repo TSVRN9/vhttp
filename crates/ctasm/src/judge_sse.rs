@@ -122,6 +122,7 @@ pub open spec fn post_mov128(e: Env, a: AbsSt, dst: Opnd, src: Opnd, al: bool, n
     }
 }
 
+#[verifier::opaque]
 pub open spec fn post_sse(e: Env, a: AbsSt, op: Sse, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64) -> Option<AbsSt> {
     match op {
         Sse::Movd => post_movgx(e, a, dst, src, 4, next),
@@ -206,6 +207,7 @@ pub open spec fn imax0(x: int) -> int { if x > 0 { x } else { 0 } }
 /// `rep movs` (`movs`) or `rep stos` of element width `w` (`sem_str::exec_str`): the count public, bounded and a
 /// number; the written range loses its claims unless the data is public (both runs then write equal bytes at equal
 /// addresses); `rsi`/`rdi` advance and `rcx` ends 0.
+#[verifier::opaque]
 pub open spec fn post_rep(e: Env, a: AbsSt, w: Width, movs: bool) -> Option<AbsSt> {
     let c = gpr(a, Gpr::Rcx);
     let eb = width_bytes(w) as int;

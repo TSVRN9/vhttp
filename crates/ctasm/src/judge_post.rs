@@ -201,6 +201,7 @@ pub open spec fn fact(op: Alu, w: Width, dst: Opnd, src: Opnd) -> Option<CmpFact
     }
 }
 
+#[verifier::opaque]
 pub open spec fn post_alu(e: Env, a: AbsSt, op: Alu, w: Width, dst: Opnd, src: Opnd, next: u64) -> Option<AbsSt> {
     let carry = op is Adc || op is Sbb;
     match (rd(e, a, dst, w, next), rd(e, a, src, w, next)) {
@@ -260,6 +261,7 @@ pub open spec fn sh_flags(op: Shift, w: Width, count: Count, f: Seq<FlagT>, s: b
     }
 }
 
+#[verifier::opaque]
 pub open spec fn post_sh(e: Env, a: AbsSt, op: Shift, w: Width, dst: Opnd, count: Count, next: u64) -> Option<AbsSt> {
     let rc = op is Rcl || op is Rcr;
     if rc && a.flags[0] is Undef {
@@ -279,6 +281,7 @@ pub open spec fn post_sh(e: Env, a: AbsSt, op: Shift, w: Width, dst: Opnd, count
 
 /// SHLD/SHRD: the result is undefined (a fault) for a count above the operand size, which a 32- or 64-bit operand
 /// never has (`shift_count` masks to 31 or 63).
+#[verifier::opaque]
 pub open spec fn post_shd(e: Env, a: AbsSt, w: Width, dst: Opnd, src: Gpr, count: Count, next: u64) -> Option<AbsSt> {
     let defined = match count_imm(count) { Some(k) => shift_count(w, k) <= wbits(w), None => w == Width::W4 || w == Width::W8 };
     match (rd(e, a, dst, w, next), rd(e, a, Opnd::Reg(src), w, next)) {
@@ -300,6 +303,7 @@ pub open spec fn post_shd(e: Env, a: AbsSt, w: Width, dst: Opnd, src: Gpr, count
 // ---- arithmetic ----
 
 /// NOT, NEG, INC, DEC, BSWAP (`sem_arith::un_val`).
+#[verifier::opaque]
 pub open spec fn post_un(e: Env, a: AbsSt, op: Unary, w: Width, dst: Opnd, next: u64) -> Option<AbsSt> {
     match rd(e, a, dst, w, next) {
         Some(p) => {
@@ -326,6 +330,7 @@ pub open spec fn post_un(e: Env, a: AbsSt, op: Unary, w: Width, dst: Opnd, next:
 }
 
 /// MUL/IMUL r/m: every result lane depends on every operand lane; DIV/IDIV fault (CTASM-R4).
+#[verifier::opaque]
 pub open spec fn post_mul(e: Env, a: AbsSt, op: MulDiv, w: Width, src: Opnd, next: u64) -> Option<AbsSt> {
     if op is Div || op is Idiv {
         None
@@ -349,6 +354,7 @@ pub open spec fn post_mul(e: Env, a: AbsSt, op: MulDiv, w: Width, src: Opnd, nex
 
 /// IMUL r, r/m[, imm]: a non-negative source times a non-negative immediate whose product stays below half the
 /// modulus keeps a range (an index scaled by an element size).
+#[verifier::opaque]
 pub open spec fn post_imul(e: Env, a: AbsSt, w: Width, dst: Gpr, src: Opnd, imm: Option<i64>, next: u64) -> Option<AbsSt> {
     if w == Width::W1 || w == Width::W16 {
         None
@@ -376,6 +382,7 @@ pub open spec fn post_imul(e: Env, a: AbsSt, w: Width, dst: Gpr, src: Opnd, imm:
 /// BT/BTS/BTR/BTC (`sem_flag::exec_flag`): CF is the bit's lane (an immediate index) or every lane of both operands
 /// (a register index); ZF is unchanged; the others are undefined (`bt_flags`). A register index into memory may reach
 /// any word, so it is refused.
+#[verifier::opaque]
 pub open spec fn post_bit(e: Env, a: AbsSt, op: BitOp, w: Width, dst: Opnd, bo: Opnd, next: u64) -> Option<AbsSt> {
     if w == Width::W1 || w == Width::W16 || !(bo is Imm || bo is Reg) || !(dst is Reg || dst is Mem) || (dst is Mem && bo is Reg) {
         None

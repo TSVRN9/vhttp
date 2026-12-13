@@ -73,6 +73,7 @@ pub open spec fn call_to(e: Env, a: AbsSt, t: u64, next: u64, declass: bool) -> 
     }
 }
 
+#[verifier::opaque]
 pub open spec fn post_ctl(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Seq<(u64, AbsSt)>> {
     match i {
         Instr::Call { t: Target::Direct(x) } => if is_term(e.img, x) { Some(seq![]) } else { call_to(e, a, x, next, is_declass(e.img, x)) },

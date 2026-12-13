@@ -107,6 +107,7 @@ pub open spec fn span_ok(e: Env, r: Region, xlo: int, ehi: int, elt: Option<(Sym
 
 /// An `n`-byte access at `m`: its address is public and a pointer whose every possible span is inside its region.
 /// Gives the region and the offset range.
+#[verifier::opaque]
 pub open spec fn acc(e: Env, a: AbsSt, m: Mem, next: u64, n: nat, wr: bool) -> Option<(Region, Range)> {
     let v = abs_ea(a, m, next);
     match v.kind {
@@ -182,6 +183,7 @@ pub open spec fn merge(w: Width, old: AbsVal, v: AbsVal) -> AbsVal {
 /// An `n`-byte store at offsets `rg` of `r` whose lane `j` is secret iff `sec(j)`: an exact store replaces the claims
 /// on its bytes; an inexact one keeps them if every lane is public (both runs write equal bytes at equal addresses),
 /// else drops them. Stack slots it overlaps go; an exact 8-byte stack store of `v` (if `slot`) becomes one.
+#[verifier::opaque]
 pub open spec fn store(a: AbsSt, r: Region, rg: Range, n: nat, sec: spec_fn(int) -> bool, v: AbsVal, slot: bool) -> AbsSt {
     let h = (rg.hi + n) as i128;
     let allpub = forall|j: int| 0 <= j < n ==> !#[trigger] sec(j);
