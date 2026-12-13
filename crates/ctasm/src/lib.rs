@@ -13,6 +13,8 @@ pub mod isa;
 pub mod elf;
 pub mod decode;
 pub mod decode_core;
+pub mod decode_ops;
+pub mod decode_alu;
 pub mod sem;
 pub mod sem_core;
 pub mod doit;
