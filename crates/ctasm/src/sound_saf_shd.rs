@@ -175,29 +175,10 @@ pub proof fn lemma_shd1(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, nx: u64
     ensures core1_ok(e, f, c, Instr::Shd { left, w, dst, src, count }, a0, s1, nx),
 {
     let i = Instr::Shd { left, w, dst, src, count };
-    if opnd_ok(e) && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some {
-        reveal(post_shd);
-        lemma_rd1_saf(e, f, a0, s1, dst, w, nx);
-        lemma_rd1_saf(e, f, a0, s1, Opnd::Reg(src), w, nx);
-        let (p, q) = (rd(e, a0, dst, w, nx)->Some_0, rd(e, a0, Opnd::Reg(src), w, nx)->Some_0);
-        let (x, rl) = read_opnd(s1, dst, w, s1.rip)->Some_0;
-        let y = read_opnd(s1, Opnd::Reg(src), w, s1.rip)->Some_0.0;
-        let cnt = count_val(s1, count);
-        assert(shd_defined(w, count));
-        lemma_shd_some(left, w, x, y, cnt, count);
-        let r = shd_val(left, w, x, y, cnt)->Some_0;
-        lemma_shd_lt(left, w, x, y, cnt);
-        let s = (p.sec | q.sec) & wmask(w) != 0 || (count is Cl && bit8(gpr(a0, Gpr::Rcx).sec, 0));
-        let nf = shd_nf(w, count, a0.flags, s);
-        let fl = flags_shd(left, w, x, y, cnt, s1.flags);
-        lemma_desc_fl(e, f, a0, s1);
-        lemma_sd_facts(left, w, x, y, cnt, s1.flags);
-        lemma_sd_nf_abs(w, count, a0.flags, s, cnt, s1.flags, fl);
-        let v = num(if s { wmask(w) } else { 0u8 }, full_w(w));
-        lemma_wr_aflags(e, a0, nf, dst, w, v, nx);
-        lemma_wf1(e, f, a0, nf, s1, dst, w, v, r, nx, fl);
-        lemma_shd_exec(c, s1, left, w, dst, src, count, x, rl, y, r, write_opnd(s1, dst, w, r, s1.rip)->Some_0.0,
-            write_opnd(s1, dst, w, r, s1.rip)->Some_0.1);
+    if opnd_ok(e) && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some
+        && vt_ok(e, a0, i, nx) {
+        lemma_agree_refl(e, f, a0, s1);
+        lemma_shd2(e, f, c, a0, s1, s1, nx, left, w, dst, src, count);
     }
 }
 

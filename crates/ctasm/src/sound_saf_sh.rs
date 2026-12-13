@@ -453,11 +453,15 @@ pub proof fn lemma_sh2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSta
         let (t2, wl2) = write_opnd(s2, dst, w, r2, s2.rip)->Some_0;
         lemma_sh_exec(c, s1, op, w, dst, count, x1, rl1, t1, wl1);
         lemma_sh_exec(c, s2, op, w, dst, count, x2, rl2, t2, wl2);
+        lemma_write_rip(s1, dst, w, r1, s1.rip);
+        lemma_write_rip(s2, dst, w, r2, s2.rip);
         if !doit(i) {
             assert(rd(e, a0, dst, w, nx)->Some_0.sec & wmask(w) == 0);
             assert(count is Cl ==> !bit8(gpr(a0, Gpr::Rcx).sec, 0));
             assert(data_operands(i, s1) == data_operands(i, s2));
         }
+        let (g1, g2) = (flags_shift(op, w, x1, cnt1, s1.flags), flags_shift(op, w, x2, cnt2, s2.flags));
+        lemma_core2_fin(e, f, c, i, a0, s1, s2, nx, sflags(t1, g1), sflags(t2, g2), rl1 + wl1, rl2 + wl2);
     }
 }
 

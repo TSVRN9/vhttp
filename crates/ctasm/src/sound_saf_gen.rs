@@ -13,6 +13,8 @@ use crate::sem::{exec_instr, Ctx};
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::with_flags as aflags;
 #[cfg(verus_keep_ghost)]
+use crate::seed::read64;
+#[cfg(verus_keep_ghost)]
 use crate::seed::{pow256, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{Flags, MState};
@@ -320,6 +322,7 @@ pub proof fn lemma_pub_at_cmp(a: AbsSt, c: Option<CmpFact>, r: Region, o: int)
 }
 
 /// `rd` ignores the recorded comparison.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rd_cmp(e: Env, a: AbsSt, c: Option<CmpFact>, o: Opnd, w: Width, nx: u64)
     ensures rd(e, AbsSt { cmp: c, ..a }, o, w, nx) == rd(e, a, o, w, nx),
 {
@@ -438,6 +441,23 @@ pub proof fn lemma_write_flags_keep(s: MState, o: Opnd, w: Width, v: u64, nx: u6
     ensures write_opnd(s, o, w, v, nx)->Some_0.0.flags == s.flags,
         sflags(write_opnd(s, o, w, v, nx)->Some_0.0, s.flags) == write_opnd(s, o, w, v, nx)->Some_0.0,
 {
+}
+
+/// A state agrees with itself.
+#[verifier::spinoff_prover]
+pub proof fn lemma_agree_refl(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s),
+    ensures agree(e, f, a, s, s),
+{
+    assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] a.gpr[k]).sec, s.gpr[k], s.gpr[k]) by {
+        lemma_lanes_refl(a.gpr[k].sec, s.gpr[k]);
+    }
+    assert forall|k: int| 0 <= k < 16 implies lanes16_eq(#[trigger] a.xmm[k], s.xmm[k], s.xmm[k]) by {}
+    assert forall|j: int| 0 <= j < a.stk.len() implies slot_eq(e, f, #[trigger] a.stk[j], s, s) by {
+        if in_reg(e, f, Region::Stack, a.stk[j].0 as int) && in_reg(e, f, Region::Stack, a.stk[j].0 + 7) {
+            lemma_lanes_refl(a.stk[j].1.sec, read64(s, addr(f, Region::Stack, a.stk[j].0 as int))->Some_0);
+        }
+    }
 }
 
 } // verus!

@@ -8,7 +8,7 @@ use crate::judge_post::{post_data, vt_ok};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{Ctx, MState};
 #[cfg(verus_keep_ghost)]
-use crate::seed::{read64, wrap};
+use crate::seed::wrap;
 #[cfg(verus_keep_ghost)]
 use crate::sound::*;
 #[cfg(verus_keep_ghost)]
@@ -32,23 +32,6 @@ use crate::taint::*;
 use vstd::prelude::*;
 
 verus! {
-
-/// A state agrees with itself.
-#[verifier::spinoff_prover]
-pub proof fn lemma_agree_refl(e: Env, f: Frame, a: AbsSt, s: MState)
-    requires desc(e, f, a, s),
-    ensures agree(e, f, a, s, s),
-{
-    assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] a.gpr[k]).sec, s.gpr[k], s.gpr[k]) by {
-        lemma_lanes_refl(a.gpr[k].sec, s.gpr[k]);
-    }
-    assert forall|k: int| 0 <= k < 16 implies lanes16_eq(#[trigger] a.xmm[k], s.xmm[k], s.xmm[k]) by {}
-    assert forall|j: int| 0 <= j < a.stk.len() implies slot_eq(e, f, #[trigger] a.stk[j], s, s) by {
-        if in_reg(e, f, Region::Stack, a.stk[j].0 as int) && in_reg(e, f, Region::Stack, a.stk[j].0 + 7) {
-            lemma_lanes_refl(a.stk[j].1.sec, read64(s, addr(f, Region::Stack, a.stk[j].0 as int))->Some_0);
-        }
-    }
-}
 
 /// One run of an instruction of the group.
 #[verifier::spinoff_prover]

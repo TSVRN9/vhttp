@@ -68,6 +68,7 @@ pub proof fn lemma_cst_ok(f: Frame, w: Width, v: u64)
 }
 
 /// NEG, INC, DEC as the ALU op: the same value.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ua_val(op: Unary, w: Width, x: u64)
     requires is_ua(op), w != Width::W16, (x as nat) < wmod(w),
     ensures un_r(op, w, x, Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, true)
