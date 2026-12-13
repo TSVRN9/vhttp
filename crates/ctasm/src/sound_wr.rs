@@ -136,6 +136,7 @@ pub proof fn lemma_put_st(s: MState, x: u64, n: nat, v: nat)
 }
 
 /// An offset of a region that is not one of the store's own lies outside the stored bytes.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unwritten(e: Env, f: Frame, s: MState, r: Region, o: int, x: u64, n: nat, r2: Region, q: int)
     requires frame_ok(e, f, s), wreg(e, r), span_at(e, f, r, o, x, n), in_reg(e, f, r2, q), !(r2 == r && o <= q < o + n),
     ensures !(x <= addr(f, r2, q) < x + n),
@@ -382,10 +383,28 @@ pub proof fn lemma_wr2_mem(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m
     assert(write_opnd(s2, Opnd::Mem(m), w, x2, wrap(f.b + nx)) == Some((t2, seq![crate::sem::Leak::Wr(x, n)])));
     lemma_store_keeps(a, r, rg, n, sec, v, w == Width::W8);
     lemma_wr2_claims(e, f, a, s1, s2, r, rg, n, v, w == Width::W8, o, x, x1, x2);
-    lemma_put_st(s1, x, n, x1 as nat);
-    lemma_put_st(s2, x, n, x2 as nat);
+    lemma_wr2_slots(e, f, a, s1, s2, r, rg, n, v, w == Width::W8, o, x, x1, x2);
+    assert(agree(e, f, a2, t1, t2));
+}
+
+/// The slots after two runs' stores at one address.
+#[verifier::spinoff_prover]
+pub proof fn lemma_wr2_slots(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, r: Region, rg: Range, n: nat,
+    v: AbsVal, slot: bool, o: int, x: u64, x1: u64, x2: u64)
+    requires frame_ok(e, f, s1), frame_ok(e, f, s2), agree(e, f, a, s1, s2), wreg(e, r), span_at(e, f, r, o, x, n),
+        mapped(s1, x, n), mapped(s2, x, n), rg.lo <= o <= rg.hi, rg.hi + n <= i128_max(), lanes_eq(v.sec, x1, x2),
+        slot ==> n == 8,
+    ensures ({
+        let a2 = store(a, r, rg, n, |j: int| bit8(v.sec, j), v, slot);
+        let (t1, t2) = (put_st(s1, x, n, x1 as nat), put_st(s2, x, n, x2 as nat));
+        forall|k: int| 0 <= k < a2.stk.len() ==> slot_eq(e, f, #[trigger] a2.stk[k], t1, t2)
+    }),
+{
+    let sec = |j: int| bit8(v.sec, j);
+    let a2 = store(a, r, rg, n, sec, v, slot);
+    let (t1, t2) = (put_st(s1, x, n, x1 as nat), put_st(s2, x, n, x2 as nat));
     assert forall|k: int| 0 <= k < a2.stk.len() implies slot_eq(e, f, #[trigger] a2.stk[k], t1, t2) by {
-        let k0 = lemma_store_slot(a, r, rg, n, sec, v, w == Width::W8, k);
+        let k0 = lemma_store_slot(a, r, rg, n, sec, v, slot, k);
         let p = a2.stk[k].0 as int;
         if in_reg(e, f, Region::Stack, p) && in_reg(e, f, Region::Stack, p + 7) {
             if k0 < 0 {
@@ -399,7 +418,6 @@ pub proof fn lemma_wr2_mem(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m
             }
         }
     }
-    assert(agree(e, f, a2, t1, t2));
 }
 
 /// `wr2`.
