@@ -90,6 +90,8 @@ pub mod post_xm;
 pub mod post_x;
 pub mod post_alu_mov_x;
 pub mod post_ctl_x;
+pub mod refine_ctl_x;
+pub mod v0_path_x;
 pub mod post_sh_ar_fl_x;
 pub mod post_sse_str_x;
 pub mod infer;
