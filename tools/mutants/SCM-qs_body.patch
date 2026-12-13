@@ -1,5 +1,5 @@
 diff --git a/crates/quictls/src/api.rs b/crates/quictls/src/api.rs
-index af938b1b..81bebee7 100644
+index ab4c810a..7e10aa00 100644
 --- a/crates/quictls/src/api.rs
 +++ b/crates/quictls/src/api.rs
 @@ -134,7 +134,7 @@ proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecRe
