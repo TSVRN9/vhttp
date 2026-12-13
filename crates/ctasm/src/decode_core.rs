@@ -482,8 +482,11 @@ pub proof fn lemma_imm_unique(s1: Seq<u8>, s2: Seq<u8>, at: nat, w: Width)
 
 spec fn with_rex(r: u8) -> Pfx { Pfx { opsize: false, rep: false, repne: false, cs: false, rex: Some(r) } }
 
-/// `[rsp + 0x10]` through a SIB byte with no index (`mov rax, [rsp+0x10]` is 48 8b 44 24 10), and RIP-relative
-/// forms with a positive and a negative disp32.
+/// The core's witness (one fn, so one uncalled key). ModRM: `[rsp + 0x10]` through a SIB byte with no index
+/// (`mov rax, [rsp+0x10]` is 48 8b 44 24 10), RIP-relative forms with a positive and a negative disp32, a SIB with
+/// index and REX.R, a truncated form. Prefixes: `48 8b` has REX.W at offset 1; `66 2e 0f 1f` (padded nopw) collects
+/// 66 and 2E; FS (64) and a REX before a prefix are refused. Immediates of each width, sign-extended, and a short
+/// one. The `lemma_*_unique` premises are satisfiable (each is called on an instance).
 proof fn witness_modrm() {
     assert(modrm(seq![0x44u8, 0x24u8, 0x10u8], 0, with_rex(0x48u8)) == Some(
         (0u8, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0x10, rip: false }), 3nat),
@@ -500,11 +503,6 @@ proof fn witness_modrm() {
         2nat))) by (compute);
     // truncated: a disp8 form with no displacement byte
     assert(modrm(seq![0x44u8, 0x24u8], 0, with_rex(0x48u8)) is None) by (compute);
-}
-
-/// `48 8b ...` has REX.W at offset 1; `66 2e 0f 1f 84 00 ..` (padded nopw) collects 66 and 2E; FS (64) and a REX
-/// before a prefix are refused.
-proof fn witness_prefixes() {
     assert(prefixes(seq![0x48u8, 0x8bu8]) == Some(
         (Pfx { opsize: false, rep: false, repne: false, cs: false, rex: Some(0x48u8) }, 1nat),
     )) by (compute);
@@ -513,15 +511,21 @@ proof fn witness_prefixes() {
     )) by (compute);
     assert(prefixes(seq![0x64u8, 0x48u8, 0x8bu8]) is None) by (compute);
     assert(prefixes(seq![0x48u8, 0x66u8, 0x8bu8]) is None) by (compute);
-}
-
-proof fn witness_imm() {
     assert(imm(seq![0xffu8], 0, Width::W1) == Some((-1i64, 1nat))) by (compute);
     assert(imm(seq![0x00u8, 0x80u8], 0, Width::W2) == Some((-0x8000i64, 2nat))) by (compute);
     assert(imm(seq![0x78u8, 0x56u8, 0x34u8, 0x12u8], 0, Width::W4) == Some((0x12345678i64, 4nat))) by (compute);
     assert(imm(seq![0x01u8, 0, 0, 0, 0, 0, 0, 0x80u8], 0, Width::W8) == Some((-0x7fff_ffff_ffff_ffffi64, 8nat)))
         by (compute);
     assert(imm(seq![0x01u8, 0x02u8], 0, Width::W4) is None) by (compute);
+    let s1 = seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8];
+    let s2 = seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8, 0x90u8];
+    assert(s1 =~= s2.subrange(0, 5));
+    assert(prefixes(seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8]) is Some) by (compute);
+    lemma_prefixes_unique(s1, s2);
+    assert(modrm(seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8], 2, with_rex(0x48u8)) is Some) by (compute);
+    lemma_modrm_unique(s1, s2, 2, with_rex(0x48u8));
+    assert(imm(seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8], 4, Width::W1) is Some) by (compute);
+    lemma_imm_unique(s1, s2, 4, Width::W1);
 }
 
 } // verus!
