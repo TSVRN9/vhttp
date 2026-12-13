@@ -15,6 +15,8 @@ pub mod decode;
 pub mod decode_core;
 pub mod decode_ops;
 pub mod decode_alu;
+pub mod decode_mov;
+pub mod decode_ctl;
 pub mod sem;
 pub mod sem_core;
 pub mod doit;

@@ -23,6 +23,9 @@ pub open spec fn iz_w(w: Width) -> Width {
     if w == Width::W1 { Width::W1 } else if w == Width::W2 { Width::W2 } else { Width::W4 }
 }
 
+/// The register of the `+rd` opcodes (B0-BF, 90-97, 50-5F), REX.B extended (SDM Vol. 2 §3.1.1.1 "+rb, +rw, +rd").
+pub open spec fn plus_reg(p: Pfx, o: u8) -> Gpr { gpr_of((o & 7) | (rex_bit(p, 0) << 3u8)) }
+
 /// The condition of `tttn` (SDM Vol. 1 Appendix B, Table B-1).
 pub open spec fn cond_of(t: u8) -> Cond {
     match t {
@@ -214,6 +217,12 @@ pub fn cond_of_x(t: u8) -> (c: Cond)
         7 => Cond::A, 8 => Cond::S, 9 => Cond::Ns, 10 => Cond::P, 11 => Cond::Np, 12 => Cond::L, 13 => Cond::Ge,
         14 => Cond::Le, _ => Cond::G,
     }
+}
+
+pub fn plus_reg_x(p: Pfx, o: u8) -> (g: Gpr)
+    ensures g == plus_reg(p, o),
+{
+    gpr_of_x((o & 7) | (rex_bit_x(p, 0) << 3u8))
 }
 
 pub fn u64_of_x(v: i64) -> (r: u64)

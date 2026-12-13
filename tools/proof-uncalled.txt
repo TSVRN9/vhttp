@@ -272,3 +272,5 @@ ctasm::witness_flags	spec sanity witness (sem_core, no requires): checks what a 
 ctasm::witness_operands	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_alu	spec sanity witness (CT-ASM A2): pins the ALU rows on SDM byte strings and calls the refusal witnesses, no caller by design
+ctasm::witness_mov	spec sanity witness (CT-ASM A3): pins the move rows on SDM byte strings, calls the refusal witnesses and lemma_unambiguous_mov on an instance, no caller by design
+ctasm::witness_ctl	spec sanity witness (CT-ASM A3): pins the control rows (the census jae through the whole encodes) and calls lemma_unambiguous_ctl on an instance, no caller by design

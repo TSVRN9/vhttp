@@ -3,6 +3,8 @@
 //! decoder tasks). It is the trusted spec (premise v); the exec `decode` is verified against it, and
 //! `lemma_unambiguous` (proved in the decoder task) makes the relation a function on the subset.
 use crate::decode_alu::*;
+use crate::decode_ctl::*;
+use crate::decode_mov::*;
 use crate::decode_core::*;
 use crate::decode_ops::*;
 use crate::isa::*;
@@ -17,13 +19,11 @@ pub const MAX_LEN: usize = 15;
 pub open spec fn encodes_alu(i: Instr, bs: Seq<u8>) -> bool { crate::decode_alu::encodes_alu(i, bs) }
 
 /// Moves: 88/89/8A/8B, 8D (lea), B0-BF, C6/C7 /0, 0F B6/B7/BE/BF, 87/90+r (xchg).
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_mov(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_mov(i: Instr, bs: Seq<u8>) -> bool { crate::decode_mov::encodes_mov(i, bs) }
 
 /// Control: 50-5F, FF /6, 8F /0, E8, E9, EB, 70-7F, 0F 80-8F, FF /2 /4, C3, 0F 0B, 90, 0F 1F /0 (with 66/2E padding
 /// prefixes).
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_ctl(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_ctl(i: Instr, bs: Seq<u8>) -> bool { crate::decode_ctl::encodes_ctl(i, bs) }
 
 /// Shifts and rotates: C0/C1/D0/D1/D2/D3 /0-/7, 0F A4/A5/AC/AD.
 // SC-STUB: sc-ct-asm
@@ -115,6 +115,22 @@ pub fn decode(code: &[u8], base: u64, at: usize) -> (r: Option<(Instr, usize)>)
         proof {
             lemma_dec_alu_sub(s@, s@.len(), p, n as nat);
             lemma_win_alu(s@, i, p, n as nat, l as nat);
+            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
+        }
+        return finish(code, base, at, i, l);
+    }
+    if let Some((i, l)) = decode_mov(s, p, n) {
+        proof {
+            lemma_dec_mov_sub(s@, s@.len(), p, n as nat);
+            lemma_win_mov(s@, i, p, n as nat, l as nat);
+            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
+        }
+        return finish(code, base, at, i, l);
+    }
+    if let Some((i, l)) = decode_ctl(s, p, n) {
+        proof {
+            lemma_dec_ctl_sub(s@, s@.len(), p, n as nat);
+            lemma_win_ctl(s@, i, p, n as nat, l as nat);
             assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
         }
         return finish(code, base, at, i, l);
