@@ -48,7 +48,7 @@ use crate::sem_core::{ea, mapped, read_opnd, wmod, writable, write_opnd};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::{bit16, bit8, le, le_flag, le_range, le_sec16, le_sec8, le_val, pub_at, wf};
+use crate::taint_ops::{bit16, bit8, le, le_flag, le_range, le_sec16, le_sec8, le_val, pub_at, stk_slot_ok, wf};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{ct_asm, ctx_of, parts_at_declass, same_end, same_obs};
 use vstd::prelude::*;
@@ -684,6 +684,7 @@ pub proof fn lemma_le_desc(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState)
         assert(le_flag(a.flags[k], b.flags[k]));
     }
     assert forall|j: int| 0 <= j < b.stk.len() implies slot_ok(e, f, #[trigger] b.stk[j], s) by {
+        assert(stk_slot_ok(a, b.stk[j].0, b.stk[j].1));
         let i = choose|i: int| #![trigger a.stk[i]] 0 <= i < a.stk.len() && a.stk[i].0 == b.stk[j].0 && le_val(a.stk[i].1, b.stk[j].1);
         assert(slot_ok(e, f, a.stk[i], s));
         let o = b.stk[j].0 as int;
@@ -713,6 +714,7 @@ pub proof fn lemma_le_agree(e: Env, f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2
         }
     }
     assert forall|j: int| 0 <= j < b.stk.len() implies slot_eq(e, f, #[trigger] b.stk[j], s1, s2) by {
+        assert(stk_slot_ok(a, b.stk[j].0, b.stk[j].1));
         let i = choose|i: int| #![trigger a.stk[i]] 0 <= i < a.stk.len() && a.stk[i].0 == b.stk[j].0 && le_val(a.stk[i].1, b.stk[j].1);
         assert(slot_eq(e, f, a.stk[i], s1, s2));
         let o = b.stk[j].0 as int;
