@@ -24,24 +24,19 @@ pub open spec fn encodes_mov(i: Instr, bs: Seq<u8>) -> bool { false }
 pub open spec fn encodes_ctl(i: Instr, bs: Seq<u8>) -> bool { false }
 
 /// Shifts and rotates: C0/C1/D0/D1/D2/D3 /0-/7, 0F A4/A5/AC/AD.
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_shift(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_shift(i: Instr, bs: Seq<u8>) -> bool { crate::decode_shift::enc_shift(i, bs) }
 
 /// F6/F7 /0 /2-/7, FE/FF /0 /1, 0F AF, 69, 6B, 0F C8+r.
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_arith(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_arith(i: Instr, bs: Seq<u8>) -> bool { crate::decode_arith::enc_arith(i, bs) }
 
 /// Flag readers and bit tests: 0F 40-4F, 0F 90-9F, 0F A3/AB/B3/BB, 0F BA /4-/7.
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_flag(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_flag(i: Instr, bs: Seq<u8>) -> bool { crate::decode_flag::enc_flag(i, bs) }
 
 /// SSE2 rows of the census (0F 10/11/28/29/57/6E/6F/7E/7F/D6/D7/C4/60-74/DB/DF/EB/EF/FC/D4, 66/F2/F3 forms).
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_sse(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_sse(i: Instr, bs: Seq<u8>) -> bool { crate::decode_sse::enc_sse(i, bs) }
 
 /// String forms: F3 A4, F3 REX.W A5, F3 AA, F3 REX.W AB.
-// SC-STUB: sc-ct-asm
-pub open spec fn encodes_str(i: Instr, bs: Seq<u8>) -> bool { false }
+pub open spec fn encodes_str(i: Instr, bs: Seq<u8>) -> bool { crate::decode_str::enc_str(i, bs) }
 
 /// `bs` (1 to 15 bytes) encodes `i`, where `bs` starts at address `at` (direct targets and RIP-relative operands
 /// are resolved against `at + bs.len()`).

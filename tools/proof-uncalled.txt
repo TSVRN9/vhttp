@@ -274,10 +274,17 @@ ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what 
 ctasm::witness_alu	spec sanity witness (sem_alu, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_mov	spec sanity witness (sem_mov, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_ctl	spec sanity witness (sem_ctl, no requires): checks what a spec means against the SDM, no caller by design
-ctasm::witness_shift	spec sanity witness (sem_shift, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_shift	spec sanity witness (sem_shift, no requires): checks what a spec means against the SDM, no caller by design; spec sanity witness (CT-ASM A4, decode_shift): pins what dec_shift means on SDM byte strings and calls lemma_unambiguous_shift on an instance, no caller by design
 ctasm::witness_bt	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_undef	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_rep	spec sanity witness (sem_str, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_data	spec sanity witness (sem_data, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_sse_lanes	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_sse_state	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_arith	spec sanity witness (CT-ASM A4, decode_arith): pins what dec_arith means on SDM byte strings and calls lemma_unambiguous_arith on an instance, no caller by design
+ctasm::witness_flag	spec sanity witness (CT-ASM A4, decode_flag): pins what dec_flag means on SDM byte strings and calls lemma_unambiguous_flag on an instance, no caller by design
+ctasm::witness_str	spec sanity witness (CT-ASM A5, decode_str): pins what dec_str means on SDM byte strings, no caller by design
+ctasm::witness_sse	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_sse_rej	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_sse_unamb	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_arith_b	spec sanity witness (CT-ASM A4, decode_arith): second half of witness_arith (split for the rlimit cap), no caller by design
