@@ -66,7 +66,7 @@ pub open spec fn raised(l: Option<u64>, a: u64) -> Option<u64> {
 /// (§13.1), the First ACK Range and the next `MAX_ACK_RANGES_IN` moved to the backlog (their frames are reported by
 /// the pump, ruling L-QC-1). If no range moved a record, A.7 returns there (ruling CIMPL-R2). Else an RTT sample when
 /// the Largest Acknowledged is newly acknowledged (it is held, so it is in flight and ack-eliciting; on the path it was
-/// sent on), the PTO backoff reset (§6.2.1; a server has no exception), and the loss pass with the active path's delay:
+/// sent on, and only if it was sent in that path's current epoch, RFC 9000 §9.4), the PTO backoff reset (§6.2.1; a server has no exception), and the loss pass with the active path's delay:
 /// `rec_ack_step` (conn/rx_rec.rs).
 pub fn rs_on_ack(
     r: &mut RecSpaces,
@@ -109,7 +109,8 @@ pub fn rs_on_ack(
     let ghost r1 = *r;
     // §5.1: the lookup precedes the ranges, which move the record to the backlog.
     let sample = r.sent_time_b(k, a.largest, Tracked(bud));
-    let moved = rs_ack_ranges(r, k, a, Tracked(bud));
+    let moved = rs_ack_ranges(r, k, a, Ghost(sample), Tracked(bud));
+    let ghost base = r1.view().backlog.len();
     let ghost r2 = *r;
     let ghost cnt = choose|cnt: nat| #[trigger] rec_acked_batches(r1.view(), r2.view(), k, a@, cnt) && (moved <==> cnt > 0);
     //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
@@ -145,7 +146,7 @@ pub fn rs_on_ack(
         r1.lemma_wf();
         r.lemma_wf();
     }
-    rs_ack_after(r, k, a, now, active, mad, sample, Tracked(bud));
+    rs_ack_after(r, k, a, now, active, mad, sample, Ghost(base), Tracked(bud));
     proof {
         assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
             assert(r1.store(k2) == o.store(k2));
@@ -179,14 +180,18 @@ fn rs_ack_after(
     now: u64,
     active: PathId,
     mad: u64,
-    sample: Option<(u64, PathId)>,
+    sample: Option<(u64, PathId, u32)>,
+    Ghost(base): Ghost<nat>,
     Tracked(bud): Tracked<&mut Budget>,
 )
     requires
         old(r).wf(),
         old(r).clock() <= now,
         old(r).view().cc.contains_key(active),
-        sample matches Some((_, q)) ==> old(r).view().cc.contains_key(q),
+        sample matches Some((_, q, _)) ==> old(r).view().cc.contains_key(q),
+        // The Largest Acknowledged's record, looked up before the ranges moved it from `base` on.
+        sample matches Some((t, q, e)) ==> exists|s: SpecRecord|
+            #[trigger] acked_largest(old(r).view(), base, a@, s) && s.time == t && s.path == q && s.epoch == e,
         old(r).store(k).largest_acked_spec() is Some,
         old(bud).n() >= 3 * crate::api::cost::x_rec(0) + c_rs_loss(),
     ensures
@@ -195,24 +200,30 @@ fn rs_ack_after(
         final(r).store(k).ents().len() == 0 ==> final(r).view().loss_time[crate::api::recovery::sp(k)] is None,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
-        rec_ack_after(old(r).view(), final(r).view(), k, a@, now, mad),
+        rec_ack_after(old(r).view(), final(r).view(), k, a@, now, mad, base),
         old(bud).n() - final(bud).n() <= 3 * crate::api::cost::x_rec(0) + c_rs_loss(),
 {
     let ghost r2 = *r;
     proof {
         r.lemma_wf();
     }
-    if let Some((t, q)) = sample {
-        let latest = if now >= t { now - t } else { 0 };
-        r.on_sample_b(k, q, latest, a.delay, mad, now, Tracked(bud));
-        proof {
-            assert(crate::api::recovery::rec_step_sample(r2.view(), r.view(), k, q, latest, a@.delay, mad, now));
+    if let Some((t, q, e)) = sample {
+        // RFC 9000 §9.4: a record of an earlier epoch of its path gives no sample.
+        if e == r.epoch_core(q) {
+            let latest = if now >= t { now - t } else { 0 };
+            r.on_sample_b(k, q, latest, a.delay, mad, now, Tracked(bud));
+            proof {
+                let s = choose|s: SpecRecord|
+                    #[trigger] acked_largest(r2.view(), base, a@, s) && s.time == t && s.path == q && s.epoch == e;
+                assert(crate::api::recovery::rec_step_sample(r2.view(), r.view(), k, s.path, crate::api::recovery::sub0(now, s.time), a@.delay, mad, now));
+            }
         }
     }
     let ghost m2 = r.view();
     proof {
         assert(a@.delay == a.delay);
-        assert(m2 == r2.view() || exists|q: PathId, latest: u64| #[trigger] rec_step_sample(r2.view(), m2, k, q, latest, a@.delay, mad, now));
+        assert(m2 == r2.view() || exists|s: SpecRecord| #[trigger] acked_largest(r2.view(), base, a@, s) && s.epoch == r2.view().cc[s.path].epoch
+            && rec_step_sample(r2.view(), m2, k, s.path, crate::api::recovery::sub0(now, s.time), a@.delay, mad, now));
     }
     r.on_ack_newly_b(Tracked(bud));
     let ghost r3 = *r;
@@ -226,8 +237,8 @@ fn rs_ack_after(
         assert(r3.store(k) == r2.store(k));
         let (m4, lt) = choose|m4: SpecRecovery, lt: Option<u64>| #[trigger] rec_step_loss_time(m4, r.view(), k, lt)
             && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs));
-        assert(rec_ack_chain(r2.view(), m2, r3.view(), m4, r.view(), k, a@, now, mad));
-        assert(rec_ack_after(r2.view(), r.view(), k, a@, now, mad));
+        assert(rec_ack_chain(r2.view(), m2, r3.view(), m4, r.view(), k, a@, now, mad, base));
+        assert(rec_ack_after(r2.view(), r.view(), k, a@, now, mad, base));
     }
 }
 
@@ -249,8 +260,19 @@ proof fn lemma_same_sp_others(r: RecSpaces, o: RecSpaces, k: PacketKind)
 /// The ranges of `a` on `rs` (the store's Largest Acknowledged already checked): the First ACK Range, then each
 /// `(gap, len)` walking down (RFC 9000 §19.3.1), up to `MAX_ACK_RANGES_IN`. `moved`: some range moved a record, that is
 /// `cnt > 0` acknowledged batches (`rec_acked_batches`, each one range's `range_push`).
-fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
+fn rs_ack_ranges(
+    r: &mut RecSpaces,
+    k: PacketKind,
+    a: &AckFrame,
+    Ghost(sample): Ghost<Option<(u64, u64, u32)>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (moved: bool)
     requires
+        // `sample`: the Largest Acknowledged's lookup (`RecSpaces::sent_time_b`).
+        sample matches Some((t, q, e)) ==> exists|i: int|
+            0 <= i < old(r).store(k).ents().len() && #[trigger] old(r).store(k).ents()[i].0 == a.largest && old(r).store(
+                k,
+            ).ents()[i].1.time == t && old(r).store(k).ents()[i].1.path == q && old(r).store(k).ents()[i].1.epoch == e,
         old(r).wf(),
         rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
         a.largest < old(r).store(k).next_pn_spec(),
@@ -262,6 +284,9 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
         final(r).view().loss_time == old(r).view().loss_time,
         exists|cnt: nat| #[trigger] rec_acked_batches(old(r).view(), final(r).view(), k, a@, cnt) && (moved <==> cnt > 0),
         !moved ==> forall|k2: PacketKind| #[trigger] final(r).store(k2).ents().len() == old(r).store(k2).ents().len(),
+        // The Largest Acknowledged's record, if held, is in a batch the call pushed (the First ACK Range's).
+        sample matches Some((t, q, e)) ==> exists|s: SpecRecord|
+            #[trigger] acked_largest(final(r).view(), old(r).view().backlog.len(), a@, s) && s.time == t && s.path == q && s.epoch == e,
         old(bud).n() - final(bud).n() <= c_rs_ranges(),
 {
     let ghost o = *r;
@@ -273,8 +298,10 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
         crate::sent_store::lemma_st_costs();
     }
     let mut moved = rs_range_step(r, k, s0, a.largest, Tracked(bud));
+    let ghost r1 = *r;
     let ghost mut cnt: nat = 0;
     proof {
+        lemma_largest_pushed(o, r1, k, a@, s0);
         assert(0 * u == 0) by (nonlinear_arith);
         assert(crate::ack::ack_range(a@, -1) == (s0 as int, a.largest as int));
         lemma_batch_first(o, *r, k, a@, s0, a.largest, moved);
@@ -302,6 +329,8 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
             rec_acked_batches(o.view(), r.view(), k, a@, cnt),
             moved <==> cnt > 0,
             !moved ==> forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == o.store(k2).ents().len(),
+            r1.view().backlog.len() <= r.view().backlog.len(),
+            forall|y: int| 0 <= y < r1.view().backlog.len() ==> #[trigger] r.view().backlog[y] == r1.view().backlog[y],
             u == crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
             b0 == old(bud).n(),
             b0 >= c_rs_ranges(),
@@ -325,6 +354,9 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
         let ghost rp = *r;
         let m = rs_range_step(r, k, lo, hi, Tracked(bud));
         proof {
+            assert forall|y: int| 0 <= y < r1.view().backlog.len() implies #[trigger] r.view().backlog[y] == r1.view().backlog[y] by {
+                assert(r.view().backlog[y] == rp.view().backlog[y]);
+            }
             assert(crate::ack::ack_range(a@, i as int) == (lo as int, hi as int));
             lemma_batch_next(o, rp, *r, k, a@, cnt, i as int, lo, hi, m);
             if m {
@@ -343,8 +375,48 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
     proof {
         assert(u + i * u <= (MAX_ACK_RANGES_IN + 1) * u) by (nonlinear_arith)
             requires i <= MAX_ACK_RANGES_IN, u >= 0;
+        assert forall|x: int| 0 <= x < o.store(k).ents().len() && #[trigger] o.store(k).ents()[x].0 == a.largest
+            implies acked_largest(r.view(), o.view().backlog.len(), a@, crate::sent_store::rec_view(o.store(k).ents()[x].1)) by {
+            let (bi, bx) = choose|bi: int, bx: int| o.view().backlog.len() <= bi < r1.view().backlog.len()
+                && 0 <= bx < r1.view().backlog[bi].records.len()
+                && #[trigger] r1.view().backlog[bi].records[bx] == crate::sent_store::rec_view(o.store(k).ents()[x].1);
+            assert(r.view().backlog[bi] == r1.view().backlog[bi]);
+        }
+        if let Some((t, q, e)) = sample {
+            let x = choose|x: int| 0 <= x < o.store(k).ents().len() && #[trigger] o.store(k).ents()[x].0 == a.largest
+                && o.store(k).ents()[x].1.time == t && o.store(k).ents()[x].1.path == q && o.store(k).ents()[x].1.epoch == e;
+            assert(acked_largest(r.view(), o.view().backlog.len(), a@, crate::sent_store::rec_view(o.store(k).ents()[x].1)));
+        }
     }
     moved
+}
+
+/// After the First ACK Range's step (`[s0, a.largest]`): the Largest Acknowledged's record, if held, is in the batch
+/// that step pushed.
+proof fn lemma_largest_pushed(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, s0: u64)
+    requires
+        o.wf(),
+        s0 <= a.largest,
+        exists|i: int, j: int| #[trigger] range_push(o, r, k, s0, a.largest, i, j),
+    ensures
+        forall|x: int| 0 <= x < o.store(k).ents().len() && #[trigger] o.store(k).ents()[x].0 == a.largest
+            ==> acked_largest(r.view(), o.view().backlog.len(), a, crate::sent_store::rec_view(o.store(k).ents()[x].1)),
+{
+    let (i, j) = choose|i: int, j: int| #[trigger] range_push(o, r, k, s0, a.largest, i, j);
+    let e = o.store(k).ents();
+    assert forall|x: int| 0 <= x < e.len() && #[trigger] e[x].0 == a.largest
+        implies acked_largest(r.view(), o.view().backlog.len(), a, crate::sent_store::rec_view(e[x].1)) by {
+        o.lemma_wf();
+        o.store(k).lemma_wf();
+        assert(crate::sent_store::ent_ok(e[x], o.store(k).next_pn_spec(), o.store(k).t_last_spec()));
+        assert(i <= x < j);
+        let recs = crate::sent_store::recs_view(e.subrange(i, j));
+        assert(e.subrange(i, j)[x - i] == e[x]);
+        assert(recs[x - i] == crate::sent_store::rec_view(e[x].1));
+        let bi = o.view().backlog.len() as int;
+        assert(r.view().backlog[bi].records == recs);
+        assert(r.view().backlog[bi].records[x - i] == crate::sent_store::rec_view(e[x].1));
+    }
 }
 
 /// One range's batch (`rec_acked_batches`' tie): `range_cut` finds the in-flight records `[i, j)` of `[lo, hi]` in space
@@ -433,6 +505,8 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Tracked(bud
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
         final(r).view().loss_time == old(r).view().loss_time,
         exists|i: int, j: int| #[trigger] range_push(*old(r), *final(r), k, lo, hi, i, j) && moved == (i < j),
+        old(r).view().backlog.len() <= final(r).view().backlog.len(),
+        forall|y: int| 0 <= y < old(r).view().backlog.len() ==> #[trigger] final(r).view().backlog[y] == old(r).view().backlog[y],
         old(bud).n() - final(bud).n() <= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
 {
     let ghost o = *r;
