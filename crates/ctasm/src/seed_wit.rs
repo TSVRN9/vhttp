@@ -17,19 +17,19 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The image's addresses are below 2^62 (the stack and the views sit above).
+/// The image's addresses are below 2^45 (the stack and the views sit above, all in the canonical half, `seed::user_top`).
 pub open spec fn img_low(img: Image, b: u64) -> bool {
-    forall|k: int| 0 <= k < img.segs@.len() ==> #[trigger] img.segs@[k].vaddr as int + img.segs@[k].memsz as int + b as int <= 0x4000_0000_0000_0000
+    forall|k: int| 0 <= k < img.segs@.len() ==> #[trigger] img.segs@[k].vaddr as int + img.segs@[k].memsz as int + b as int <= 0x2000_0000_0000
 }
 
 pub proof fn lemma_seg_idx_lt(img: Image, b: u64, a: int, n: nat)
     requires img_low(img, b), seg_idx(img, b, a, n) >= 0,
-    ensures a < 0x4000_0000_0000_0000,
+    ensures a < 0x2000_0000_0000,
     decreases n,
 {
     if n > 0 {
         if n <= img.segs@.len() && seg_hit(img, b, (n - 1) as int, a) {
-            assert(img.segs@[(n - 1) as int].vaddr as int + img.segs@[(n - 1) as int].memsz as int + b as int <= 0x4000_0000_0000_0000);
+            assert(img.segs@[(n - 1) as int].vaddr as int + img.segs@[(n - 1) as int].memsz as int + b as int <= 0x2000_0000_0000);
         } else {
             lemma_seg_idx_lt(img, b, a, (n - 1) as nat);
         }
@@ -38,7 +38,7 @@ pub proof fn lemma_seg_idx_lt(img: Image, b: u64, a: int, n: nat)
 
 pub proof fn lemma_covers_lt(img: Image, b: u64, a: int)
     requires img_low(img, b), covers(img, b, a),
-    ensures a < 0x4000_0000_0000_0000,
+    ensures a < 0x2000_0000_0000,
 {
     lemma_seg_idx_lt(img, b, a, img.segs@.len());
 }
@@ -59,12 +59,12 @@ pub proof fn lemma_bytes_sum(v: u64)
 
 // ---- the state
 
-/// The value the state gives the pointer of view `k`: view `k` sits at `2^63 + k * 2^40`, apart from every other view,
-/// the stack (below 2^63) and the image (below 2^62).
-pub open spec fn ptr_val(k: int) -> u64 { (0x8000_0000_0000_0000 + k * 0x100_0000_0000) as u64 }
+/// The value the state gives the pointer of view `k` (`k < 64`): view `k` sits at `2^46 + k * 2^40`, apart from every
+/// other view, the stack (below 2^46) and the image (below 2^45), and below 2^47.
+pub open spec fn ptr_val(k: int) -> u64 { (0x4000_0000_0000 + k * 0x100_0000_0000) as u64 }
 
-/// `rsp` at entry: `2^62 + 2^40 + 8`, so `rsp + 8` is 16-aligned.
-pub open spec fn rsp0() -> u64 { 0x4000_0100_0000_0008 }
+/// `rsp` at entry: `2^45 + 2^42 + 8`, so `rsp + 8` is 16-aligned.
+pub open spec fn rsp0() -> u64 { 0x2400_0000_0008 }
 
 /// What the state holds at location `l`: the base of the view whose pointer it is, else 0 (a length word is 0).
 pub open spec fn locv(vs: Seq<ArgView>, l: Loc) -> u64 {
@@ -127,7 +127,7 @@ pub proof fn lemma_vdom(vs: Seq<ArgView>, sa: nat, k: nat, a: u64)
         lemma_vdom(vs, sa, (k - 1) as nat, a);
         assert(loc_ok(vs[k - 1].ptr, sa));
         assert(vlen(vs[k - 1]) < 0x100_0000_0000);
-        assert(ptr_val(k - 1) as int == 0x8000_0000_0000_0000 + (k - 1) * 0x100_0000_0000);
+        assert(ptr_val(k - 1) as int == 0x4000_0000_0000 + (k - 1) * 0x100_0000_0000);
         lemma_urange(ptr_val(k - 1) as int, ptr_val(k - 1) as int + vlen(vs[k - 1]), a);
     }
 }
@@ -231,6 +231,8 @@ pub proof fn lemma_read_slot(vs: Seq<ArgView>, sa: nat, ret: u64, mem0: Map<u64,
 pub open spec fn wit_req(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>, seed: Seed, d: nat, ret: u64) -> bool {
     &&& loaded(img, b, mem0, w0) && img_low(img, b) && in_image(img, b, ret)
     &&& seed_wf(seed.views@, seed.stack_args as nat) && d < 0x100_0000_0000
+    &&& seed.views@.len() < 64 && b % 4096 == 0
+    &&& forall|a: u64| #[trigger] mem0.dom().contains(a) ==> (a as int) < 0x2000_0000_0000
 }
 
 /// What `st_of` is, field by field (the only place it is unfolded).
@@ -327,6 +329,7 @@ pub proof fn lemma_loc_val_stack(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set
     assert(sa < 0x10_0000);
     lemma_read_slot(seed.views@, sa, ret, mem0, s, o as int);
     assert(rsp(s) == rsp0());
+    assert(rsp0() as int + (o as int) < 0x1_0000_0000_0000_0000);
     assert(wrap(rsp(s) + o as int) == (rsp0() as int + o as int) as u64);
     assert(slot(seed.views@, ret, o as int) == locv(seed.views@, Loc::Stack(o)));
 }
@@ -375,11 +378,11 @@ pub proof fn lemma_in_view(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>,
 }
 
 pub proof fn lemma_view_bounds(vs: Seq<ArgView>, sa: nat, k: int)
-    requires seed_wf(vs, sa), 0 <= k < vs.len(),
+    requires seed_wf(vs, sa), 0 <= k < vs.len(), vs.len() < 64,
     ensures
         vlen(vs[k]) < 0x100_0000_0000, vlen(vs[k]) >= 0,
-        ptr_val(k) as int == 0x8000_0000_0000_0000 + k * 0x100_0000_0000,
-        ptr_val(k) as int + vlen(vs[k]) <= 0x9000_0000_0000_0000,
+        ptr_val(k) as int == 0x4000_0000_0000 + k * 0x100_0000_0000,
+        ptr_val(k) as int + vlen(vs[k]) <= 0x8000_0000_0000,
 {
     assert(loc_ok(vs[k].ptr, sa));
 }
@@ -472,9 +475,47 @@ pub proof fn lemma_state_loaded(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<
     }
 }
 
+/// Every address of the entry state is in the canonical half.
+#[verifier::spinoff_prover]
+pub proof fn lemma_st_canonical(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>, sym: u64, seed: Seed, d: nat, ret: u64)
+    requires wit_req(img, b, mem0, w0, seed, d, ret),
+    ensures forall|a: u64| #[trigger] st_of(img, b, mem0, w0, sym, seed, d, ret).mem.dom().contains(a) ==> (a as int) < user_top(),
+{
+    lemma_st_def(img, b, mem0, w0, sym, seed, d, ret);
+    let vs = seed.views@;
+    let sa = seed.stack_args as nat;
+    let s = st_of(img, b, mem0, w0, sym, seed, d, ret);
+    assert forall|a: u64| #[trigger] s.mem.dom().contains(a) implies (a as int) < user_top() by {
+        lemma_urange(rsp0() as int - d, rsp0() as int + 8 + 8 * sa, a);
+        lemma_vdom(vs, sa, vs.len(), a);
+        if vdom(vs, vs.len()).contains(a) {
+            let j = choose|j: int| 0 <= j < vs.len() && ptr_val(j) as int <= a as int && (a as int) < ptr_val(j) as int + vlen(vs[j]);
+            lemma_view_bounds(vs, sa, j);
+        }
+    }
+}
+
+/// The stack, by offsets from `rsp`, is mapped.
+#[verifier::spinoff_prover]
+pub proof fn lemma_st_stack_wrap(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>, sym: u64, seed: Seed, d: nat, ret: u64)
+    requires wit_req(img, b, mem0, w0, seed, d, ret),
+    ensures ({
+        let s = st_of(img, b, mem0, w0, sym, seed, d, ret);
+        forall|o: int| -(d as int) <= o < 8 + 8 * seed.stack_args ==> s.mem.dom().contains(#[trigger] wrap(rsp(s) + o))
+    }),
+{
+    lemma_st_def(img, b, mem0, w0, sym, seed, d, ret);
+    let sa = seed.stack_args as nat;
+    let s = st_of(img, b, mem0, w0, sym, seed, d, ret);
+    assert forall|o: int| -(d as int) <= o < 8 + 8 * seed.stack_args implies s.mem.dom().contains(#[trigger] wrap(rsp(s) + o)) by {
+        assert(wrap(rsp(s) + o) as int == rsp0() as int + o);
+        lemma_urange(rsp0() as int - d, rsp0() as int + 8 + 8 * sa, wrap(rsp(s) + o));
+    }
+}
+
 /// Some state meets H1-H6 (`seed::entry_ok`), so `theorem::entry_sat` holds and `ct_asm` is not vacuous on a root whose
 /// seed is well formed. `mem0`, `w0` are the image's bytes and writable set at base `b` (`loaded`), the image lies
-/// below 2^62, and `ret` is an image address.
+/// below 2^45 with every byte of `mem0` there, the bias page-aligned, and `ret` is an image address.
 pub proof fn lemma_entry_sat_witness(img: Image, sym: u64, seed: Seed, d: nat, b: u64, mem0: Map<u64, u8>, w0: Set<u64>, ret: u64)
     requires wit_req(img, b, mem0, w0, seed, d, ret),
     ensures entry_sat(img, sym, seed, d),
@@ -486,6 +527,8 @@ pub proof fn lemma_entry_sat_witness(img: Image, sym: u64, seed: Seed, d: nat, b
     lemma_views_at(img, b, mem0, w0, sym, seed, d, ret);
     lemma_views_apart(img, b, mem0, w0, sym, seed, d, ret);
     lemma_state_loaded(img, b, mem0, w0, sym, seed, d, ret);
+    lemma_st_canonical(img, b, mem0, w0, sym, seed, d, ret);
+    lemma_st_stack_wrap(img, b, mem0, w0, sym, seed, d, ret);
     let s = st_of(img, b, mem0, w0, sym, seed, d, ret);
     lemma_read_slot(vs, sa, ret, mem0, s, 0);
     assert(rsp(s) == rsp0());
