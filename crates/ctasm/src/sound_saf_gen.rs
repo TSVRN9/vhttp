@@ -407,4 +407,29 @@ pub proof fn lemma_write_rip(s: MState, o: Opnd, w: Width, v: u64, nx: u64)
 {
 }
 
+/// A value agrees with itself.
+pub proof fn lemma_lanes_refl(m: u8, x: u64)
+    ensures lanes_eq(m, x, x),
+{
+}
+
+/// Two runs' writes, then the flags, against the abstract successor `a1` as the judge computes it.
+pub proof fn lemma_wf2_post(e: Env, f: Frame, a0: AbsSt, nf: Seq<FlagT>, s1: MState, s2: MState, o: Opnd, w: Width, v: AbsVal,
+    x1: u64, x2: u64, nx: u64, fl1: Flags, fl2: Flags, a1: Option<AbsSt>)
+    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+        flags_ok6(nf, fl1), flags_ok6(nf, fl2), flags_pub6(nf, fl1, fl2), val_ok(f, v, x1), val_ok(f, v, x2),
+        lanes_eq(v.sec, x1, x2), a1 == wr(e, aflags(a0, nf), o, w, v, nx), a1 is Some,
+        s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
+    ensures
+        write_opnd(s1, o, w, x1, s1.rip) is Some, write_opnd(s2, o, w, x2, s2.rip) is Some,
+        write_opnd(s1, o, w, x1, s1.rip)->Some_0.1 == write_opnd(s2, o, w, x2, s2.rip)->Some_0.1,
+        desc(e, f, a1->Some_0, sflags(write_opnd(s1, o, w, x1, s1.rip)->Some_0.0, fl1)),
+        desc(e, f, a1->Some_0, sflags(write_opnd(s2, o, w, x2, s2.rip)->Some_0.0, fl2)),
+        agree(e, f, a1->Some_0, sflags(write_opnd(s1, o, w, x1, s1.rip)->Some_0.0, fl1),
+            sflags(write_opnd(s2, o, w, x2, s2.rip)->Some_0.0, fl2)),
+{
+    lemma_wr_aflags(e, a0, nf, o, w, v, nx);
+    lemma_wf2(e, f, a0, nf, s1, s2, o, w, v, x1, x2, nx, fl1, fl2);
+}
+
 } // verus!
