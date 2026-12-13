@@ -2376,6 +2376,35 @@ impl Streams {
         }
     }
 
+    /// The RESET_STREAM `(code, final size)` pending for stream `id`'s sending part, if any (RFC 9000 §19.4):
+    /// `poll_frames` sends it, and a loss pends it again.
+    pub open spec fn reset_pending(&self, id: u64) -> Option<(u64, u64)> {
+        match self.tx_part(id) {
+            Some(p) => p.pending_reset_spec(),
+            None => None,
+        }
+    }
+
+    /// The receiving part of stream `id`, while it has an entry.
+    pub closed spec fn rx_part(&self, id: u64) -> Option<RecvStream> {
+        if has_id(self.entries@, id) {
+            let k = choose|k: int|
+                0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == id;
+            self.entries@[k].recv
+        } else {
+            None
+        }
+    }
+
+    /// The STOP_SENDING code pending for stream `id`'s receiving part, if any (RFC 9000 §19.5): `poll_frames` sends
+    /// it, and a loss pends it again while data may still arrive.
+    pub open spec fn stop_pending(&self, id: u64) -> Option<u64> {
+        match self.rx_part(id) {
+            Some(r) => r.pending_stop_spec(),
+            None => None,
+        }
+    }
+
     /// The pieces in flight of stream `id`'s sending part; none without one (D10 (b)).
     pub closed spec fn tx_flight(&self, id: u64) -> Set<(u64, u64)> {
         match self.tx_part(id) {
@@ -6257,6 +6286,23 @@ proof fn lemma_part_at(s: Streams, k: int)
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s.entries@;
+    let id = a[k].id;
+    assert(has_id(a, id));
+    let k2 = choose|k2: int| 0 <= k2 < a.len() && (#[trigger] a[k2]).id == id;
+    if k2 != k {
+        assert(a[k2].id != a[k].id);
+    }
+}
+
+proof fn lemma_rx_part_at(s: Streams, k: int)
+    requires
+        s.wf(),
+        0 <= k < s.entries@.len(),
+    ensures
+        s.rx_part(s.entries@[k].id) == s.entries@[k].recv,
+{
     reveal(wf_entries);
     let a = s.entries@;
     let id = a[k].id;

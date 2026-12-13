@@ -41,6 +41,8 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
+            // ruling RSF-R1: STOP_SENDING with `code` pending (RFC 9000 §19.5).
+            conn_stop_queued(old(self).view_spec(), final(self).view_spec(), id, code),
             // QS-4b (G1): the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
@@ -73,6 +75,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             Connection::streams_quiet(*old(self), *final(self)),
+            conn_stop_queued(old(self).view_spec(), final(self).view_spec(), id, code),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -449,6 +452,8 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
+            // ruling RSF-R1: RESET_STREAM with `code` pending (RFC 9000 §19.4).
+            conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             // QS-4b (G1): the streams take a step that may end `id`'s sending part by our reset (`conn_peer_step_by`),
             // the peer limits kept.
@@ -487,6 +492,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             Connection::streams_app(*old(self), *final(self), None, Some(id)),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_reset_queued(old(self).view_spec(), final(self).view_spec(), id, code),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

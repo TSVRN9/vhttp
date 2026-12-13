@@ -1561,6 +1561,7 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
         frame_stream_reset(old.view_spec(), new.view_spec()),
         conn_peer_step_by(old.view_spec(), new.view_spec(), None, Some(id)),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_reset(old.view_spec(), new.view_spec(), id, code),
@@ -1578,6 +1579,7 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
         frame_stream_stop_sending(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),

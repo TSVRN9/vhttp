@@ -136,7 +136,9 @@ pub open spec fn h3s_step_send_response(
 //# code H3_REQUEST_CANCELLED.
 /// ruling REJ-R1: the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
 /// "abruptly terminating any directions of a stream that are still open"): our sending part reset and the peer's
-/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it.
+/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it. Ruling RSF-R1: the reset step
+/// leaves RESET_STREAM with H3_REQUEST_CANCELLED pending for `id` unless its sending part was already reset or finished
+/// (`conn_reset_queued`), and the stop step a STOP_SENDING with it while data may still arrive (`conn_stop_queued`).
 pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64) -> bool {
     &&& conn_step_stream_reset(c0, ca, id, H3_REQUEST_CANCELLED)
     &&& conn_step_stream_stop_sending(ca, cb, id, H3_REQUEST_CANCELLED)
