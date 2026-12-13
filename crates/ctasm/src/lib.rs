@@ -59,5 +59,7 @@ pub mod sound_acc;
 pub mod sound_rd;
 pub mod sound_wr;
 pub mod sound_opnd;
+pub mod sound_ctl;
+pub mod sound_ctl_ref;
 pub mod infer;
 pub mod pipeline;
