@@ -131,20 +131,21 @@ pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
 }
 
 /// C34 (ruling COORD-R6): every request h3 lets the application answer (h3 open) has its head held for
-/// `next_request`, or the application answered it; and a held head is of a request h3 still lets it answer, unless h3
-/// has closed (so h3's own request count bounds the held heads). `ex`: the stream whose h3 call the glue is still applying
-/// (`pump` between h3's call and its outputs).
+/// `next_request`; and a held head is of a request h3 still lets it answer, unless h3 has closed (so h3's own request
+/// count bounds the held heads). There is no third state: a request the application answered is one h3 no longer lets
+/// it answer (its response head went out, or `send_response` refused it and the glue cancelled it, RFC 9114 §4.1.1),
+/// so no request is ever owed a response nobody will send (ruling REJ-R1). `ex`: the stream whose h3 call the
+/// glue is still applying (`pump` between h3's call and its outputs).
 #[verifier::opaque]
-pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, answered: Set<u64>, ex: Option<u64>) -> bool {
+pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<u64>) -> bool {
     &&& forall|id: u64|
         #[trigger] h.v_req_answerable(id) && !h.v_closed() && ex != Some(id) ==> held.contains_key(id)
-            || answered.contains(id)
     &&& forall|id: u64| #[trigger] held.contains_key(id) ==> h.v_req_answerable(id) || h.v_closed()
 }
 
 /// C34: no request is lost between h3 and the application (`h3s_held_at` with no call in progress).
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
-    h3s_held_at(v.h3, v.held, v.answered, None)
+    h3s_held_at(v.h3, v.held, None)
 }
 
 /// C34: a held request the application can answer now (`next_request` returns one): the connection open, h3 not
@@ -823,7 +824,7 @@ pub trait H3ServerApi: Sized {
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             (r is Some) == h3s_req_due(self.view()),
-            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@,
+            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
     ;
 
     /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
@@ -1022,7 +1023,6 @@ pub open spec fn h3s_base() -> SpecH3Server {
         written: |j: u64| Seq::<u8>::empty(),
         dropped: Set::empty(),
         held: Map::empty(),
-        answered: Set::empty(),
     }
 }
 

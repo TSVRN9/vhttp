@@ -158,7 +158,7 @@ proof fn lemma_run_push_t6(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
     }
 }
 
-/// C34: a connection moved by one of its relations keeps every answerable request held or answered (each relation
+/// C34: a connection moved by one of its relations keeps every answerable request held (each relation
 /// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
 proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
     requires

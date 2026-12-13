@@ -431,7 +431,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             (r is Some) == h3s_req_due(self.view().h3s),
-            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@,
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
+                && p.1.wf(),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     {
         proof {

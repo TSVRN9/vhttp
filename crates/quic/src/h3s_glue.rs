@@ -143,7 +143,6 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub dropped: Ghost<Set<u64>>,
     /// C34 (ruling COORD-R6): the request heads h3 handed out, until the application answers them.
     pub held: Held,
-    pub answered: Ghost<Set<u64>>,
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -158,7 +157,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             written: self.written@,
             dropped: self.dropped@,
             held: held_view(self.held),
-            answered: self.answered@,
         }
     }
 
@@ -191,7 +189,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
-        &&& h3s_held_at(self.h3.view(), held_view(self.held), self.answered@, ex)
+        &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
     }
 
     /// The connection's, h3's, the queue's and the held heads' bytes.
@@ -627,7 +625,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             old(b).n() - final(b).n() <= c_held_op() + x_conn(0),
             (r is Some) == h3s_req_due(self.view()),
-            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@,
+            r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
     {
         proof {
             lemma_held_max(self.held);
@@ -887,7 +885,7 @@ proof fn lemma_held_fresh(h: SpecH3)
     requires
         h3_fresh(h),
     ensures
-        h3s_held_at(h, Map::empty(), Set::empty(), None),
+        h3s_held_at(h, Map::empty(), None),
 {
     reveal(h3s_held_at);
     assert forall|x: u64| !#[trigger] h.v_req_answerable(x) by {
@@ -951,7 +949,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
             held: None,
-            answered: Ghost(Set::empty()),
         };
         proof {
             lemma_held_empty();

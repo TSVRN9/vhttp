@@ -412,7 +412,7 @@ pub proof fn lemma_within_update(p: Seq<SpecPending>, i: int, off: nat)
 
 /// A connection op's streams step keeps a request entry: the released set and the receive histories of ended streams
 /// are kept (a terminal history takes no more events), and the limits do not fall.
-proof fn lemma_req_entry_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, s: u64)
+pub proof fn lemma_req_entry_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, s: u64)
     requires
         h3s_es_inv(c0, h, es),
         conn_peer_inv(c1),

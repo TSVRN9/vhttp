@@ -86,7 +86,7 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
         reveal(h3s_rel_all);
     }
     // C34: h3 closed, so `h3s_held_at` asks nothing.
-    assert(h3s_held_at(h, held_view(g1.held), g1.answered@, None)) by {
+    assert(h3s_held_at(h, held_view(g1.held), None)) by {
         reveal(h3s_held_at);
     }
 }
