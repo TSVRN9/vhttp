@@ -884,38 +884,18 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.polled == old.polled
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
-//# From any of the "Ready", "Send", or "Data Sent" states, an
-//# application can signal that it wishes to abandon transmission of
-//# stream data.  Alternatively, an endpoint might receive a STOP_SENDING
-//# frame from its peer.  In either case, the endpoint sends a
-//# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
-//# state.
-/// ruling RSF-R1: our reset of stream `id` from Ready, Send or Data Sent leaves a RESET_STREAM pending for it (RFC 9000
-/// §19.4), carrying `code` and the final size, the bytes sent (§4.5). From any other state the part was already reset
-/// or finished, and the call changes nothing of it (`conn_peer_step_by`).
-pub open spec fn conn_reset_queued(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
-    old.streams.streams matches Some(s0) ==> match s0.tx_part(id) {
-        Some(p) => p.state() is Ready || p.state() is Send || p.state() is DataSent ==> (new.streams.streams matches Some(
-            s1,
-        ) && s1.reset_pending(id) == Some((code, p.sent_end_spec()))),
-        None => true,
-    }
-}
-
 /// `Connection::stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
-    // ruling RSF-R1 (RFC 9000 §3.1, §19.4): RESET_STREAM with `code` pending.
-    &&& conn_reset_queued(old, new, id, code)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_reset(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, None, Some(id))
     &&& conn_limits_kept(old, new)
+    &&& conn_reset_queued(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }
@@ -936,36 +916,18 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.polled == old.polled
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
-//# If an application is no longer interested in the data it is
-//# receiving on a stream, it can abort reading the stream and specify an
-//# application error code.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
-//# STOP_SENDING SHOULD only be sent for a stream that has not been reset
-//# by the peer.
-/// ruling RSF-R1: our first stop of peer stream `id` while data may still arrive ("Recv" or "Size Known") leaves a
-/// STOP_SENDING pending for it with `code` (RFC 9000 §19.5).
-pub open spec fn conn_stop_queued(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
-    old.streams.streams matches Some(s0) ==> (s0.rx_live(id) && (s0.rx_spec(id).state is Recv || s0.rx_spec(
-        id,
-    ).state is SizeKnown) && !s0.rx_spec(id).stopped ==> (new.streams.streams matches Some(s1) && s1.stop_pending(id)
-        == Some(code)))
-}
-
 /// `Connection::stream_stop_sending`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
 /// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
 pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
-    // ruling RSF-R1 (RFC 9000 §3.5, §19.5): STOP_SENDING with `code` pending.
-    &&& conn_stop_queued(old, new, id, code)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_stop_sending(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    &&& conn_stop_queued(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }

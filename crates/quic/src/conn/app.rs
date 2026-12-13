@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::{allowed_stream_write_err, stream_writable, stream_write_len};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_release, frame_stream_reset, frame_stream_stop_sending, frame_stream_write, conn_reset_queued, conn_stop_queued};
+use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_release, frame_stream_reset, frame_stream_stop_sending, frame_stream_write};
 
 verus! {
 

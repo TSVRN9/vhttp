@@ -241,13 +241,17 @@ DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_
 # on_datagram, poll_transmit and on_timeout carry theirs separately (QC-6a2/6a3).
 STREAMS_STEP = {
     'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
-    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)'],
+    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)',
+                     'conn_reset_queued(old, new, id, code)'],
 }
 # CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
 for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
+# Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
+# stream_reset pends RESET_STREAM (`conn_reset_queued`).
+STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)']
 STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
 # Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
 # on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.

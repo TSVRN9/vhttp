@@ -1558,10 +1558,10 @@ pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, 
 pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id: u64, code: u64)
     requires
         Connection::stream_reset_ensures(old, new, id, code),
-        conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
         frame_stream_reset(old.view_spec(), new.view_spec()),
         conn_peer_step_by(old.view_spec(), new.view_spec(), None, Some(id)),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_reset_queued(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_reset(old.view_spec(), new.view_spec(), id, code),
@@ -1576,10 +1576,10 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
 pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connection, id: u64, code: u64)
     requires
         Connection::stream_stop_sending_ensures(old, new, id, code),
-        conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         frame_stream_stop_sending(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),

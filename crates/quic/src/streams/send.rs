@@ -344,7 +344,7 @@ impl Streams {
         &&& forall|j: u64|
             j != id ==> #[trigger] new.reset_code(j) == old.reset_code(j)
         //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
-        //# From any of the "Ready", "Send", or "Data Sent" states, an
+        //# From any state that is one of "Ready", "Send", or "Data Sent", an
         //# application can signal that it wishes to abandon transmission of
         //# stream data.
         //
