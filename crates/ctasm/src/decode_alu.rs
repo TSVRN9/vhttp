@@ -318,10 +318,13 @@ proof fn witness_alu_refused() {
         seq![0x00u8, 0xe0u8])) by (compute);
     assert(!encodes_alu(Instr::Alu { op: Alu::Add, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) },
         seq![0xf3u8, 0x01u8, 0xd8u8])) by (compute);
-    let b1 = seq![0x48u8, 0x01u8, 0xd8u8];
-    let b2 = seq![0x48u8, 0x01u8, 0xd8u8, 0x90u8];
-    assert(b1 =~= b2.subrange(0, 3));
-    assert(b1.len() <= b2.len());
+    let i = Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) };
+    let b = seq![0x48u8, 0x01u8, 0xd8u8];
+    assert(encodes_alu(Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) },
+        seq![0x48u8, 0x01u8, 0xd8u8])) by (compute);
+    assert(b =~= b.subrange(0, b.len() as int));
+    assert(rebase(i, (0 + b.len()) as u64) == i);
+    lemma_unambiguous_alu(i, i, 0, b, b);
 }
 
 } // verus!
