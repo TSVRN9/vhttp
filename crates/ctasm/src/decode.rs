@@ -4,7 +4,13 @@
 //! `lemma_unambiguous` (proved in the decoder task) makes the relation a function on the subset.
 use crate::decode_alu::*;
 use crate::decode_ctl::*;
+use crate::decode_arith::*;
+use crate::decode_fam::*;
+use crate::decode_flag::*;
 use crate::decode_mov::*;
+use crate::decode_shift::*;
+use crate::decode_sse::*;
+use crate::decode_str::*;
 use crate::decode_core::*;
 use crate::decode_ops::*;
 use crate::isa::*;
@@ -91,6 +97,98 @@ fn finish(code: &[u8], base: u64, at: usize, i: Instr, l: usize) -> (r: Option<(
     Some((j, l))
 }
 
+/// `finish` for the groups whose exec decoder already ensures the encoding at the absolute next address (D2's `decode_G`):
+/// the instruction `i` is returned as is, if it is 1 to 15 bytes.
+fn finish_abs(code: &[u8], base: u64, at: usize, i: Instr, l: usize) -> (r: Option<(Instr, usize)>)
+    requires
+        at + l <= code@.len(),
+        base + at + l <= u64::MAX,
+        encodes_rel(rebase(i, (base + at + l) as u64), code@.subrange(at as int, (at + l) as int)),
+    ensures
+        r matches Some((j, n)) ==> at + n <= code@.len() && base + at <= u64::MAX
+            && encodes(j, (base + at) as u64, code@.subrange(at as int, at + n)),
+{
+    if l < 1 || l > 15 {
+        return None;
+    }
+    proof { assert((((base + at) as u64 + l) as u64) == ((base + at + l) as u64)); }
+    Some((i, l))
+}
+
+/// The `alu` group on the window `s = code[at..]`.
+fn try_alu(code: &[u8], base: u64, at: usize, s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
+    requires at < code@.len(), s@ == code@.subrange(at as int, code@.len() as int), prefixes(s@) == Some((p, n as nat)),
+    ensures
+        r matches Some((i, n)) ==> at + n <= code@.len() && base + at <= u64::MAX
+            && encodes(i, (base + at) as u64, code@.subrange(at as int, at + n)),
+{
+    let len = s.len();
+    if let Some((i, l)) = decode_alu(s, p, n) {
+        proof {
+            lemma_dec_alu_sub(s@, s@.len(), p, n as nat);
+            lemma_win_alu(s@, i, p, n as nat, l as nat);
+            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
+        }
+        return finish(code, base, at, i, l);
+    }
+    None
+}
+
+/// The `mov` group on the window `s = code[at..]`.
+fn try_mov(code: &[u8], base: u64, at: usize, s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
+    requires at < code@.len(), s@ == code@.subrange(at as int, code@.len() as int), prefixes(s@) == Some((p, n as nat)),
+    ensures
+        r matches Some((i, n)) ==> at + n <= code@.len() && base + at <= u64::MAX
+            && encodes(i, (base + at) as u64, code@.subrange(at as int, at + n)),
+{
+    let len = s.len();
+    if let Some((i, l)) = decode_mov(s, p, n) {
+        proof {
+            lemma_dec_mov_sub(s@, s@.len(), p, n as nat);
+            lemma_win_mov(s@, i, p, n as nat, l as nat);
+            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
+        }
+        return finish(code, base, at, i, l);
+    }
+    None
+}
+
+/// The `ctl` group on the window `s = code[at..]`.
+fn try_ctl(code: &[u8], base: u64, at: usize, s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
+    requires at < code@.len(), s@ == code@.subrange(at as int, code@.len() as int), prefixes(s@) == Some((p, n as nat)),
+    ensures
+        r matches Some((i, n)) ==> at + n <= code@.len() && base + at <= u64::MAX
+            && encodes(i, (base + at) as u64, code@.subrange(at as int, at + n)),
+{
+    let len = s.len();
+    if let Some((i, l)) = decode_ctl(s, p, n) {
+        proof {
+            lemma_dec_ctl_sub(s@, s@.len(), p, n as nat);
+            lemma_win_ctl(s@, i, p, n as nat, l as nat);
+            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
+        }
+        return finish(code, base, at, i, l);
+    }
+    None
+}
+
+/// The groups A4 and A5 wrote (`decode_G(code, base, at, p, op_at)`).
+fn try_code(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (r: Option<(Instr, usize)>)
+    requires
+        at <= op_at <= code@.len(),
+        prefixes(code@.subrange(at as int, code@.len() as int)) == Some((p, (op_at - at) as nat)),
+    ensures
+        r matches Some((i, n)) ==> at + n <= code@.len() && base + at <= u64::MAX
+            && encodes(i, (base + at) as u64, code@.subrange(at as int, at + n)),
+{
+    if let Some((i, l)) = decode_shift(code, base, at, p, op_at) { return finish_abs(code, base, at, i, l); }
+    if let Some((i, l)) = decode_arith(code, base, at, p, op_at) { return finish_abs(code, base, at, i, l); }
+    if let Some((i, l)) = decode_flag(code, base, at, p, op_at) { return finish_abs(code, base, at, i, l); }
+    if let Some((i, l)) = decode_sse(code, base, at, p, op_at) { return finish_abs(code, base, at, i, l); }
+    if let Some((i, l)) = decode_str(code, base, at, p, op_at) { return finish_abs(code, base, at, i, l); }
+    None
+}
+
 /// Decode the instruction at `code[at..]`, `code` being the bytes from address `base`.
 pub fn decode(code: &[u8], base: u64, at: usize) -> (r: Option<(Instr, usize)>)
     ensures
@@ -106,31 +204,37 @@ pub fn decode(code: &[u8], base: u64, at: usize) -> (r: Option<(Instr, usize)>)
         lemma_prefixes_bound(s@);
     }
     let (p, n) = match prefixes_x(s, 0) { Some(v) => v, None => return None };
-    if let Some((i, l)) = decode_alu(s, p, n) {
-        proof {
-            lemma_dec_alu_sub(s@, s@.len(), p, n as nat);
-            lemma_win_alu(s@, i, p, n as nat, l as nat);
-            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
-        }
-        return finish(code, base, at, i, l);
-    }
-    if let Some((i, l)) = decode_mov(s, p, n) {
-        proof {
-            lemma_dec_mov_sub(s@, s@.len(), p, n as nat);
-            lemma_win_mov(s@, i, p, n as nat, l as nat);
-            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
-        }
-        return finish(code, base, at, i, l);
-    }
-    if let Some((i, l)) = decode_ctl(s, p, n) {
-        proof {
-            lemma_dec_ctl_sub(s@, s@.len(), p, n as nat);
-            lemma_win_ctl(s@, i, p, n as nat, l as nat);
-            assert(code@.subrange(at as int, (at + l) as int) =~= s@.subrange(0, l as int));
-        }
-        return finish(code, base, at, i, l);
-    }
-    None
+    if let Some(r) = try_alu(code, base, at, s, p, n) { return Some(r); }
+    if let Some(r) = try_mov(code, base, at, s, p, n) { return Some(r); }
+    if let Some(r) = try_ctl(code, base, at, s, p, n) { return Some(r); }
+    try_code(code, base, at, p, at + n)
+}
+
+/// Two encodings of the same bytes (one a prefix of the other) are the same instruction and length: the groups are
+/// disjoint by opcode family (`decode_fam`), and each group is unambiguous.
+pub proof fn lemma_unambiguous(i1: Instr, i2: Instr, at: u64, b1: Seq<u8>, b2: Seq<u8>)
+    requires
+        encodes(i1, at, b1),
+        encodes(i2, at, b2),
+        b1.len() <= b2.len(),
+        b1 == b2.subrange(0, b1.len() as int),
+    ensures i1 == i2 && b1 == b2,
+{
+    let r1 = rebase(i1, (at + b1.len()) as u64);
+    let r2 = rebase(i2, (at + b2.len()) as u64);
+    lemma_encodes_fam(r1, b1);
+    lemma_encodes_fam(r2, b2);
+    let g = fam(b1);
+    assert(g < 8);
+    lemma_fam_ext(b1, b2);
+    if g == 0 { lemma_unambiguous_alu(i1, i2, at, b1, b2); }
+    else if g == 1 { lemma_unambiguous_mov(i1, i2, at, b1, b2); }
+    else if g == 2 { lemma_unambiguous_ctl(i1, i2, at, b1, b2); }
+    else if g == 3 { lemma_unambiguous_shift(i1, i2, at, b1, b2); }
+    else if g == 4 { lemma_unambiguous_arith(i1, i2, at, b1, b2); }
+    else if g == 5 { lemma_unambiguous_flag(i1, i2, at, b1, b2); }
+    else if g == 6 { lemma_unambiguous_sse(i1, i2, at, b1, b2); }
+    else { lemma_unambiguous_str(i1, i2, at, b1, b2); }
 }
 
 } // verus!

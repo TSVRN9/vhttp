@@ -487,7 +487,7 @@ spec fn with_rex(r: u8) -> Pfx { Pfx { opsize: false, rep: false, repne: false, 
 /// index and REX.R, a truncated form. Prefixes: `48 8b` has REX.W at offset 1; `66 2e 0f 1f` (padded nopw) collects
 /// 66 and 2E; FS (64) and a REX before a prefix are refused. Immediates of each width, sign-extended, and a short
 /// one. The `lemma_*_unique` premises are satisfiable (each is called on an instance).
-proof fn witness_modrm() {
+proof fn witness_dec_modrm() {
     assert(modrm(seq![0x44u8, 0x24u8, 0x10u8], 0, with_rex(0x48u8)) == Some(
         (0u8, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0x10, rip: false }), 3nat),
     )) by (compute);

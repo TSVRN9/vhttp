@@ -22,6 +22,7 @@ pub mod decode_str;
 pub mod decode_sse;
 pub mod decode_ops;
 pub mod decode_alu;
+pub mod decode_fam;
 pub mod decode_mov;
 pub mod decode_ctl;
 pub mod sem;

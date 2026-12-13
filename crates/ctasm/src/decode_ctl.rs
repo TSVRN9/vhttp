@@ -409,14 +409,14 @@ pub fn decode_ctl(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
 /// The group's witness, on SDM byte strings: the census's `0f 83 0b ff ff ff` (jae at 0x8773f, next 0x87745, target
 /// 0x87650) through the whole `encodes`; `55` push rbp; `41 57` push r15; `5b` pop rbx; `ff d0` call rax; `c3`; `0f
 /// 0b`; `eb fe`; a `66 2e 0f 1f 84 00 00 00 00 00` padded nopw and `0f 1f 44 00 00`. Refused: `f3 c3`, `66 50`, `48 50`.
-proof fn witness_ctl() {
-    witness_ctl_more();
-    witness_ctl_jcc();
+proof fn witness_dec_ctl() {
+    witness_dec_ctl_more();
+    witness_dec_ctl_jcc();
     assert(encodes_ctl(Instr::Push { src: Opnd::Reg(Gpr::Rbp) }, seq![0x55u8])) by (compute);
     assert(encodes_ctl(Instr::Push { src: Opnd::Reg(Gpr::R15) }, seq![0x41u8, 0x57u8])) by (compute);
     assert(encodes_ctl(Instr::Pop { dst: Opnd::Reg(Gpr::Rbx) }, seq![0x5bu8])) by (compute);
     assert(encodes_ctl(Instr::Call { t: Target::Ind(Opnd::Reg(Gpr::Rax)) }, seq![0xffu8, 0xd0u8])) by (compute);
-    witness_ctl_jmp();
+    witness_dec_ctl_jmp();
     assert(encodes_ctl(Instr::Ret, seq![0xc3u8])) by (compute);
     let r = seq![0xc3u8];
     assert(r =~= r.subrange(0, r.len() as int));
@@ -424,7 +424,7 @@ proof fn witness_ctl() {
     lemma_unambiguous_ctl(Instr::Ret, Instr::Ret, 0u64, r, r);
 }
 
-proof fn witness_ctl_jmp() {
+proof fn witness_dec_ctl_jmp() {
     assert(encodes_ctl(Instr::Jmp { t: Target::Direct(0xffff_ffff_ffff_fffeu64) }, seq![0xebu8, 0xfeu8]))
         by (compute);
     assert(rebase(Instr::Jmp { t: Target::Direct(0x10u64) }, 0x12u64) == Instr::Jmp {
@@ -435,12 +435,12 @@ proof fn witness_ctl_jmp() {
     }) by (compute);
 }
 
-proof fn witness_ctl_jcc() {
+proof fn witness_dec_ctl_jcc() {
     assert(encodes(Instr::Jcc { c: Cond::Ae, t: 0x87650u64 }, 0x8773fu64,
         seq![0x0fu8, 0x83u8, 0x0bu8, 0xffu8, 0xffu8, 0xffu8])) by (compute);
 }
 
-proof fn witness_ctl_more() {
+proof fn witness_dec_ctl_more() {
     assert(encodes_ctl(Instr::Ud2, seq![0x0fu8, 0x0bu8])) by (compute);
     assert(encodes_ctl(Instr::Nop, seq![0x66u8, 0x2eu8, 0x0fu8, 0x1fu8, 0x84u8, 0u8, 0u8, 0u8, 0u8, 0u8]))
         by (compute);

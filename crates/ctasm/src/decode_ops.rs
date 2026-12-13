@@ -28,7 +28,7 @@ pub open spec fn plus_reg(p: Pfx, o: u8) -> Gpr { gpr_of((o & 7) | (rex_bit(p, 0
 
 /// The condition of `tttn` (SDM Vol. 1 Appendix B, Table B-1).
 pub open spec fn cond_of(t: u8) -> Cond {
-    match t {
+    match t % 16 {
         0 => Cond::O, 1 => Cond::No, 2 => Cond::B, 3 => Cond::Ae, 4 => Cond::E, 5 => Cond::Ne, 6 => Cond::Be,
         7 => Cond::A, 8 => Cond::S, 9 => Cond::Ns, 10 => Cond::P, 11 => Cond::Np, 12 => Cond::L, 13 => Cond::Ge,
         14 => Cond::Le, _ => Cond::G,
@@ -212,7 +212,7 @@ pub fn iz_w_x(w: Width) -> (r: Width)
 pub fn cond_of_x(t: u8) -> (c: Cond)
     ensures c == cond_of(t),
 {
-    match t {
+    match t % 16 {
         0 => Cond::O, 1 => Cond::No, 2 => Cond::B, 3 => Cond::Ae, 4 => Cond::E, 5 => Cond::Ne, 6 => Cond::Be,
         7 => Cond::A, 8 => Cond::S, 9 => Cond::Ns, 10 => Cond::P, 11 => Cond::Np, 12 => Cond::L, 13 => Cond::Ge,
         14 => Cond::Le, _ => Cond::G,

@@ -4,6 +4,7 @@
 use crate::decode::*;
 use crate::decode_core::*;
 use crate::decode_help::*;
+use crate::decode_ops::*;
 use crate::isa::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -27,7 +28,7 @@ pub open spec fn grp3_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
                     None
                 } else {
                     match reg % 8 {
-                        0 => match imm(bs, e, imm_w(w)) {
+                        0 => match imm(bs, e, iz_w(w)) {
                             None => None,
                             Some((v, k)) => Some((Instr::Alu { op: Alu::Test, w, dst: o, src: Opnd::Imm(v) }, e + k)),
                         },
@@ -79,9 +80,9 @@ pub open spec fn imul3_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
         match modrm(bs, n + 1, p) {
             None => None,
             Some((reg, o, l)) => {
-                let w = vw(p);
+                let w = opsz(p);
                 let e = n + 1 + l;
-                match imm(bs, e, if op == 0x6b { Width::W1 } else { imm_w(w) }) {
+                match imm(bs, e, if op == 0x6b { Width::W1 } else { iz_w(w) }) {
                     None => None,
                     Some((v, k)) => Some((Instr::Imul { w, dst: gpr_of(reg), src: o, imm: Some(v) }, e + k)),
                 }
@@ -103,7 +104,7 @@ pub open spec fn twob_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
             } else {
                 match modrm(bs, n + 2, p) {
                     None => None,
-                    Some((reg, o, l)) => Some((Instr::Imul { w: vw(p), dst: gpr_of(reg), src: o, imm: None }, n + 2 + l)),
+                    Some((reg, o, l)) => Some((Instr::Imul { w: opsz(p), dst: gpr_of(reg), src: o, imm: None }, n + 2 + l)),
                 }
             }
         } else if 0xc8 <= op && op <= 0xcf && row_ok(p, true) {
@@ -172,9 +173,7 @@ proof fn lemma_grp3_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
     assert forall|j: int| 0 <= j < t.len() implies #[trigger] t[j] == s[j] by {}
     lemma_modrm_sub(s, 0, e, n + 1, p);
     if let Some((_, _, l)) = modrm(s, n + 1, p) {
-        lemma_imm_sub(s, 0, e, n + 1 + l, Width::W1);
-        lemma_imm_sub(s, 0, e, n + 1 + l, Width::W2);
-        lemma_imm_sub(s, 0, e, n + 1 + l, Width::W4);
+        lemma_imm_sub(s, 0, e, n + 1 + l, iz_w(sz_w(p, s[n as int] % 2 == 0)));
     }
 }
 
@@ -277,7 +276,7 @@ fn grp3_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
                 None
             } else {
                 match reg % 8 {
-                    0 => match imm_x(s, e, imm_w_x(w)) {
+                    0 => match imm_x(s, e, iz_w_x(w)) {
                         None => None,
                         Some((v, k)) => Some((Instr::Alu { op: Alu::Test, w, dst: o, src: Opnd::Imm(v) }, e + k)),
                     },
@@ -339,9 +338,9 @@ fn imul3_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
     match modrm_x(s, n + 1, p) {
         None => None,
         Some((reg, o, l)) => {
-            let w = vw_x(p);
+            let w = opsz_x(p);
             let e = n + 1 + l;
-            match imm_x(s, e, if op == 0x6b { Width::W1 } else { imm_w_x(w) }) {
+            match imm_x(s, e, if op == 0x6b { Width::W1 } else { iz_w_x(w) }) {
                 None => None,
                 Some((v, k)) => Some((Instr::Imul { w, dst: gpr_of_x(reg), src: o, imm: Some(v) }, e + k)),
             }
@@ -367,7 +366,7 @@ fn twob_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
         } else {
             match modrm_x(s, n + 2, p) {
                 None => None,
-                Some((reg, o, l)) => Some((Instr::Imul { w: vw_x(p), dst: gpr_of_x(reg), src: o, imm: None }, n + 2 + l)),
+                Some((reg, o, l)) => Some((Instr::Imul { w: opsz_x(p), dst: gpr_of_x(reg), src: o, imm: None }, n + 2 + l)),
             }
         }
     } else if 0xc8 <= op && op <= 0xcf && row_ok_x(p, true) {
@@ -438,7 +437,7 @@ pub fn decode_arith(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> 
 /// SDM rows on concrete bytes: `neg rax` (48 f7 d8), `test al, 1`... as `f6 c0 01`, `imul eax, ebx` (0f af c3),
 /// `imul eax, ebx, 5` (6b c3 05), `bswap r9` (49 0f c9), `inc dword [rax]` (ff 00); `ff /2` and `f6 /1` reject;
 /// the unambiguity lemma is called on an instance.
-proof fn witness_arith() {
+proof fn witness_dec_arith() {
     assert(dec_arith_at(seq![0x48u8, 0xf7u8, 0xd8u8], Pfx { opsize: false, rep: false, repne: false, cs: false,
         rex: Some(0x48u8) }, 1) == Some((Instr::Un { op: Unary::Neg, w: Width::W8, dst: Opnd::Reg(Gpr::Rax) }, 3nat)))
         by (compute);
@@ -449,7 +448,7 @@ proof fn witness_arith() {
 }
 
 /// The rest: imul with an immediate, bswap, the rejects, and the unambiguity lemma on an instance.
-proof fn witness_arith_b() {
+proof fn witness_dec_arith_b() {
     assert(dec_arith_at(seq![0x6bu8, 0xc3u8, 0x05u8], no_pfx(), 0) == Some((
         Instr::Imul { w: Width::W4, dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rbx), imm: Some(5i64) }, 3nat))) by (compute);
     assert(dec_arith_at(seq![0x49u8, 0x0fu8, 0xc9u8], Pfx { opsize: false, rep: false, repne: false, cs: false,

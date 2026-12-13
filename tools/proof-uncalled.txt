@@ -11,7 +11,7 @@ crypto::lemma_lucas_smoke	parked 2026-12-08: uncalled when the gate came (carryo
 crypto::lemma_n_prime	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_w2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_weights	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctasm::witness_modrm	spec sanity witness (CT-ASM A0): pins what prefixes, modrm and imm mean on SDM byte strings and calls each lemma_*_unique on an instance, no caller by design
+ctasm::witness_dec_modrm	spec sanity witness (CT-ASM A0): pins what prefixes, modrm and imm mean on SDM byte strings and calls each lemma_*_unique on an instance, no caller by design
 ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
@@ -281,12 +281,17 @@ ctasm::witness_rep	spec sanity witness (sem_str, no requires): checks what a spe
 ctasm::witness_data	spec sanity witness (sem_data, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_sse_lanes	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_sse_state	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
-ctasm::witness_arith	spec sanity witness (CT-ASM A4, decode_arith): pins what dec_arith means on SDM byte strings and calls lemma_unambiguous_arith on an instance, no caller by design
-ctasm::witness_flag	spec sanity witness (CT-ASM A4, decode_flag): pins what dec_flag means on SDM byte strings and calls lemma_unambiguous_flag on an instance, no caller by design
-ctasm::witness_str	spec sanity witness (CT-ASM A5, decode_str): pins what dec_str means on SDM byte strings, no caller by design
-ctasm::witness_sse	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
-ctasm::witness_sse_rej	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
-ctasm::witness_sse_unamb	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
-ctasm::witness_arith_b	spec sanity witness (CT-ASM A4, decode_arith): second half of witness_arith (split for the rlimit cap), no caller by design
+ctasm::witness_dec_arith	spec sanity witness (CT-ASM A4, decode_arith): pins what dec_arith means on SDM byte strings and calls lemma_unambiguous_arith on an instance, no caller by design
+ctasm::witness_dec_flag	spec sanity witness (CT-ASM A4, decode_flag): pins what dec_flag means on SDM byte strings and calls lemma_unambiguous_flag on an instance, no caller by design
+ctasm::witness_dec_str	spec sanity witness (CT-ASM A5, decode_str): pins what dec_str means on SDM byte strings, no caller by design
+ctasm::witness_dec_sse	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_sse_rej	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_sse_unamb	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
+ctasm::witness_dec_arith_b	spec sanity witness (CT-ASM A4, decode_arith): second half of witness_arith (split for the rlimit cap), no caller by design
 ctasm::witness_doit	spec sanity witness (CT-ASM A6): pins the DOIT table rows (DIV, IDIV, RCL, rep movsq off; MUL, ADD on), no caller by design
 ctasm::witness_v0_path	spec sanity witness (CT-ASM A1): pins v0_path on a crate-qualified fn, a generic instance and a legacy name, no caller by design
+ctasm::witness_dec_alu	spec sanity witness (CT-ASM A2, decode_alu): pins the ALU rows on SDM byte strings and calls lemma_unambiguous_alu on an instance, no caller by design
+ctasm::witness_dec_mov	spec sanity witness (CT-ASM A3, decode_mov): pins the move rows and calls lemma_unambiguous_mov on an instance, no caller by design
+ctasm::witness_dec_ctl	spec sanity witness (CT-ASM A3, decode_ctl): pins the control rows and calls lemma_unambiguous_ctl on an instance, no caller by design
+ctasm::witness_dec_shift	spec sanity witness (CT-ASM A4, decode_shift): pins the shift rows, no caller by design
+ctasm::lemma_unambiguous	the decoder's exported cross-group theorem (CT-ASM DW): its consumers (the pipeline's step lemmas) are later tasks; every requires is satisfiable (each group's lemma is called on an instance by its witness)

@@ -3,6 +3,7 @@
 use crate::decode::*;
 use crate::decode_core::*;
 use crate::decode_help::*;
+use crate::decode_ops::*;
 use crate::isa::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -29,7 +30,7 @@ pub open spec fn dec_flag_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)
             } else {
                 match modrm(bs, n + 2, p) {
                     None => None,
-                    Some((reg, o, l)) => Some((Instr::Cmov { c: cond_of(op), w: vw(p), dst: gpr_of(reg), src: o }, n + 2 + l)),
+                    Some((reg, o, l)) => Some((Instr::Cmov { c: cond_of(op), w: opsz(p), dst: gpr_of(reg), src: o }, n + 2 + l)),
                 }
             }
         } else if 0x90 <= op && op <= 0x9f {
@@ -51,7 +52,7 @@ pub open spec fn dec_flag_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)
             } else {
                 match modrm(bs, n + 2, p) {
                     None => None,
-                    Some((reg, o, l)) => Some((Instr::Bit { op: bit_of(op >> 3u8), w: vw(p), dst: o,
+                    Some((reg, o, l)) => Some((Instr::Bit { op: bit_of(op >> 3u8), w: opsz(p), dst: o,
                         bit: Opnd::Reg(gpr_of(reg)) }, n + 2 + l)),
                 }
             }
@@ -64,7 +65,7 @@ pub open spec fn dec_flag_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)
                     Some((reg, o, l)) => {
                         let e = n + 2 + l;
                         if reg % 8 >= 4 && e < bs.len() {
-                            Some((Instr::Bit { op: bit_of(reg % 8), w: vw(p), dst: o, bit: Opnd::Imm(bs[e as int] as i64) },
+                            Some((Instr::Bit { op: bit_of(reg % 8), w: opsz(p), dst: o, bit: Opnd::Imm(bs[e as int] as i64) },
                                 e + 1))
                         } else {
                             None
@@ -161,7 +162,7 @@ fn dec_flag_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
         } else {
             match modrm_x(s, n + 2, p) {
                 None => None,
-                Some((reg, o, l)) => Some((Instr::Cmov { c: cond_of_x(op), w: vw_x(p), dst: gpr_of_x(reg), src: o }, n + 2 + l)),
+                Some((reg, o, l)) => Some((Instr::Cmov { c: cond_of_x(op), w: opsz_x(p), dst: gpr_of_x(reg), src: o }, n + 2 + l)),
             }
         }
     } else if 0x90 <= op && op <= 0x9f {
@@ -183,7 +184,7 @@ fn dec_flag_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
         } else {
             match modrm_x(s, n + 2, p) {
                 None => None,
-                Some((reg, o, l)) => Some((Instr::Bit { op: bit_of_x(op >> 3u8), w: vw_x(p), dst: o,
+                Some((reg, o, l)) => Some((Instr::Bit { op: bit_of_x(op >> 3u8), w: opsz_x(p), dst: o,
                     bit: Opnd::Reg(gpr_of_x(reg)) }, n + 2 + l)),
             }
         }
@@ -196,7 +197,7 @@ fn dec_flag_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
                 Some((reg, o, l)) => {
                     let e = n + 2 + l;
                     if reg % 8 >= 4 && e < s.len() {
-                        Some((Instr::Bit { op: bit_of_x(reg % 8), w: vw_x(p), dst: o, bit: Opnd::Imm(s[e] as i64) }, e + 1))
+                        Some((Instr::Bit { op: bit_of_x(reg % 8), w: opsz_x(p), dst: o, bit: Opnd::Imm(s[e] as i64) }, e + 1))
                     } else {
                         None
                     }
@@ -244,7 +245,7 @@ pub fn decode_flag(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (
 /// SDM rows on concrete bytes: `bt r12, rax` (49 0f a3 c4, the census row of the CT must-fail fixture), `setb al`
 /// (0f 92 c0), `cmovae eax, ebx` (0f 43 c3), `bt eax, 5` (0f ba e0 05), `bts` via `/5`; `0f ba /3` and `setb ah` (no
 /// REX) reject; the unambiguity lemma is called on an instance.
-proof fn witness_flag() {
+proof fn witness_dec_flag() {
     assert(dec_flag_at(seq![0x49u8, 0x0fu8, 0xa3u8, 0xc4u8], Pfx { opsize: false, rep: false, repne: false, cs: false,
         rex: Some(0x49u8) }, 1) == Some((Instr::Bit { op: BitOp::Bt, w: Width::W8, dst: Opnd::Reg(Gpr::R12),
         bit: Opnd::Reg(Gpr::Rax) }, 4nat))) by (compute);

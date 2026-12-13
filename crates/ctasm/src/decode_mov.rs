@@ -456,8 +456,8 @@ pub fn decode_mov(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
 /// `48 b8` movabs; `c7 45 fc 00 00 00 00` mov dword [rbp-4], 0; `0f b6 c1` movzx eax, cl; `48 0f bf c1` movsx rax,
 /// cx; `87 d8` xchg; `41 90` xchg r8, rax. Refused: `88 e0` (AH, CTASM-A0-R4), a bare `90`, `66 0f b7 c1`
 /// (movzx r16, r/m16), `8d c0` (lea of a register).
-proof fn witness_mov() {
-    witness_mov_more();
+proof fn witness_dec_mov() {
+    witness_dec_mov_more();
     assert(encodes_mov(Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) },
         seq![0x48u8, 0x89u8, 0xd8u8])) by (compute);
     let i = Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) };
@@ -475,7 +475,7 @@ proof fn witness_mov() {
         seq![0xb8u8, 0x01u8, 0u8, 0u8, 0u8])) by (compute);
 }
 
-proof fn witness_mov_more() {
+proof fn witness_dec_mov_more() {
     assert(encodes_mov(Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Imm(0x0807060504030201i64) },
         seq![0x48u8, 0xb8u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8])) by (compute);
     assert(encodes_mov(Instr::Mov { w: Width::W4,

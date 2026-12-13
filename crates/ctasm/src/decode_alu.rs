@@ -293,9 +293,9 @@ spec fn rexw() -> Pfx { Pfx { opsize: false, rep: false, repne: false, cs: false
 /// The group's witness (one fn, one uncalled key), on SDM byte strings: `48 01 d8` add rax, rbx; `48 81 ec 08 01 00
 /// 00` sub rsp, 0x108 (the census's frame setup); `83 e0 f0` and eax, -16; `a8 01` test al, 1; `3d` with 66 is
 /// `cmp ax, imm16`; `00 e0` (add al, ah) and F3-prefixed rows are refused; `85 c0` test eax, eax is the Test row.
-proof fn witness_alu() {
-    witness_alu_more();
-    witness_alu_refused();
+proof fn witness_dec_alu() {
+    witness_dec_alu_more();
+    witness_dec_alu_refused();
     assert(encodes_alu(Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) },
         seq![0x48u8, 0x01u8, 0xd8u8])) by (compute);
     assert(encodes_alu(Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Imm(0x108i64) },
@@ -306,14 +306,14 @@ proof fn witness_alu() {
         seq![0xa8u8, 0x01u8])) by (compute);
 }
 
-proof fn witness_alu_more() {
+proof fn witness_dec_alu_more() {
     assert(encodes_alu(Instr::Alu { op: Alu::Cmp, w: Width::W2, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Imm(-2i64) },
         seq![0x66u8, 0x3du8, 0xfeu8, 0xffu8])) by (compute);
     assert(encodes_alu(Instr::Alu { op: Alu::Test, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rax) },
         seq![0x85u8, 0xc0u8])) by (compute);
 }
 
-proof fn witness_alu_refused() {
+proof fn witness_dec_alu_refused() {
     assert(!encodes_alu(Instr::Alu { op: Alu::Add, w: Width::W1, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rsp) },
         seq![0x00u8, 0xe0u8])) by (compute);
     assert(!encodes_alu(Instr::Alu { op: Alu::Add, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) },
