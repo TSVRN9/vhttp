@@ -789,57 +789,52 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-# (CUTOVER: the I6 demos on the deleted quictls::server retargeted to conn/close.rs's discard, a per-fn file)
-once '^                let Ghost\(c\) = self\.crx_i\.retire\(\);$' "$ccq/conn/close.rs"
-sed -i 's/^                let Ghost(c) = self\.crx_i\.retire();$/                let _ = self.crx_i.retire();\n                let ghost c: nat = 0;/' "$ccq/conn/close.rs"
-expect_fail "cost-charge: discard's retire cost dropped behind let _ (I6)" "Connection::discard does not bind the cost retire returns as Ghost(x)" cc
+# (CUTOVER: the I6 demos on the deleted quictls::server retargeted to conn/close.rs's discard; QC-6b deleted discard, so
+# they target ring.rs's Ring::insert_bytes, a checked fn binding a callee's cost and returning Ghost(work))
+once '^            let Ghost\(c\) = self\.alloc_slots\(\);$' "$ccq/ring.rs"
+sed -i 's/^            let Ghost(c) = self\.alloc_slots();$/            let _ = self.alloc_slots();\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes's alloc_slots cost dropped behind let _ (I6)" "Ring::insert_bytes does not bind the cost alloc_slots returns as Ghost(x)" cc
 cfresh
-rl=$(awk '/fn discard\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/conn/close.rs")
-[ -n "$rl" ] || die "cost-charge demo: discard's returned cost not found in the copy"
-sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/conn/close.rs"
-expect_fail "cost-charge: discard's cost returned as Ghost(0) (I6)" "crates/quic/src/conn/close.rs:$rl: Connection::discard builds the literal cost Ghost(0)" cc
+rl=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$rl" ] || die "cost-charge demo: insert_bytes's returned cost not found in the copy"
+sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes's cost returned as Ghost(0) (I6)" "crates/quic/src/ring.rs:$rl: Ring::insert_bytes builds the literal cost Ghost(0)" cc
 cfresh
-once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn/tls.rs"
-sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn/tls.rs"
-expect_fail "cost-charge: crypto_drop drops a retire's cost (conn.rs per-fn, I6)" "Connection::crypto_drop drops the cost c3 binds from retire" cc
+# (QC-6b: the Ghost-cost conn fns and pipeline's unbudgeted chain are deleted, so these demos target ring.rs's
+# Ring::insert_bytes and pipeline.rs's transmit_b; refeed_one_rtt's and on_acked_stream's dropped-cost demos
+# went with their class: no conn or pipeline fn calls a Ghost-cost fn now)
+il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$il" ] || die "cost-charge demo: insert_bytes's alloc_slots charge not found in the copy"
+sed -i "${il}s/work = work + c;/assert(c >= 0);/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes drops alloc_slots's bound cost (per-fn, I6)" "Ring::insert_bytes drops the cost c binds from alloc_slots" cc
 cfresh
-once '^        let Ghost\(c\) = self\.discard\(PacketKind::Initial\);$' "$ccq/conn/rx.rs"
-sed -i 's/^        let Ghost(c) = self\.discard(PacketKind::Initial);$/        self.discard(PacketKind::Initial);/' "$ccq/conn/rx.rs"
-expect_fail "cost-charge: validate_hs_path drops discard's cost, no allowance left (Task 10d item 2)" "Connection::validate_hs_path drops the cost discard returns" cc
+once '^            let Ghost\(c\) = self\.fill_page\(pos, nxt, off, data\);$' "$ccq/ring.rs"
+sed -i 's/^            let Ghost(c) = self\.fill_page(pos, nxt, off, data);$/            self.fill_page(pos, nxt, off, data);\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes drops fill_page's cost (Task 10d item 2)" "Ring::insert_bytes drops the cost fill_page returns" cc
 cfresh
-once '^        let Ghost\(cd\) = c\.on_datagram\(path, 0, rx\.packets, rx\.error, now, rand\);$' "$ccq/pipeline.rs"
-sed -i 's/^        let Ghost(cd) = c\.on_datagram(path, 0, rx\.packets, rx\.error, now, rand);$/        c.on_datagram(path, 0, rx.packets, rx.error, now, rand);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: refeed_one_rtt drops on_datagram's cost (pipeline.rs, Task 10d item 3)" "refeed_one_rtt drops the cost on_datagram returns" cc
-cfresh
-once '^    out\.clear\(\);$' "$ccq/pipeline.rs"
-sed -i 's/^    out\.clear();$/    out.truncate(0);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit matches no call" cc
+once '^    out\.clear\(\);  // std' "$ccq/pipeline.rs"
+sed -i 's/^    out\.clear();  \/\/ std.*$/    out.truncate(0);/' "$ccq/pipeline.rs"
+expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit_b matches no call" cc
 cfresh
 once '^use super::\*;$' "$ccq/conn/rx.rs"
-sed -i 's/^use super::\*;$/&\nuse crate::pipeline::receive as receive_datagram;/' "$ccq/conn/rx.rs"
-expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
+sed -i 's/^use super::\*;$/&\nuse byteq::avl::join as join_any;/' "$ccq/conn/rx.rs"
+expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn join" cc
 cfresh
-once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/cids.rs"
-sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn/cids.rs"
-expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams/ callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
-cfresh
-once '^    pub fn on_packet\(&mut self, pn: u64, ack_eliciting: bool, now: u64\)$' "$ccq/ack_track.rs"
-sed -i 's/^    pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)$/    pub fn on_packet(\&mut self, pn: u64, ack_eliciting: bool, now: u64) -> (r: Ghost<nat>)/' "$ccq/ack_track.rs"
-expect_fail "cost-charge: a not-a-cost exemption whose target returns a cost (fail-closed, Task 10d fix round 1)" "its target RecvPns::on_packet returns a Ghost<nat> cost" cc
-cfresh
+# (QC-6b: the fail-closed demo of a not-a-cost exemption whose target returns a cost has no target left: NOT_COSTS
+# keeps only std's Vec::clear; it returns when a file-targeted entry does)
 # retire's return (9b2 Task 10d: on_fill and on_crypto_c return Ghost(work) too, so the line is found inside retire)
 rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/crypto_stream.rs")
 [ -n "$rtl" ] || die "cost-charge demo: retire's Ghost(work) not found in the copy"
 sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
 cfresh
-rl=$(grep -n '^                    work = work + c2;$' "$ccq/conn/close.rs" | head -1 | cut -d: -f1)
-[ -n "$rl" ] || die "cost-charge demo: discard's first charge not found in the copy"
-sed -i "${rl}s/\$/\n                    work = 0;/" "$ccq/conn/close.rs"
-expect_fail "cost-charge: discard zeroes work in a proof block (per-fn file, fix round 2)" "Connection::discard assigns work other than as" cc
+il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$il" ] || die "cost-charge demo: insert_bytes's first charge not found in the copy"
+sed -i "${il}s/\$/\n                work = 0;/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes zeroes work in a proof block (per-fn, fix round 2)" "Ring::insert_bytes assigns work other than as" cc
 cfresh
-sed -i "${rl}s/\$/\n                }\n                let ghost mut work: nat = 0;\n                proof {/" "$ccq/conn/close.rs"
-expect_fail "cost-charge: discard rebinds work after its charges (fix round 2)" "Connection::discard binds work again" cc
+sed -i "${il}s/\$/\n            }\n            let ghost mut work: nat = 0;\n            proof {/" "$ccq/ring.rs"
+expect_fail "cost-charge: insert_bytes rebinds work after its charges (fix round 2)" "Ring::insert_bytes binds work again" cc
 cfresh
 once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccb/avl.rs"
 sed -i 's/^        (mk(l, k, v, r), Ghost(1))$/        (mk(l, k, v, r), Ghost(1nat + 0))/' "$ccb/avl.rs"
