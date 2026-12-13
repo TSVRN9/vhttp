@@ -201,6 +201,7 @@ pub open spec fn reject_reason(img: Image, seed: Seed, cert: Cert, k: int) -> Se
 pub fn check_cert(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     ensures r ==> cert_ok(*img, sym, *seed, *cert),
 {
+    hide(ok_at);
     let s0 = crate::infer_call::seed_state_x(seed);
     if !crate::judge_x::covered_x(&cert.at, sym, &s0) { return false; }
     let mut k = 0;
