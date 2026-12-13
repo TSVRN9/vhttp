@@ -15,6 +15,7 @@ pub mod decode;
 pub mod decode_core;
 pub mod sem;
 pub mod sem_core;
+pub mod sem_alu;
 pub mod doit;
 pub mod seed;
 pub mod taint;
