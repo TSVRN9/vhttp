@@ -1,7 +1,7 @@
 //! The plain-Rust adapter (design §5.2, §5.5): the syscalls, and no decision the verified shell could make. `OsIo`
 //! implements `shell::io::Io` by forwarding each method to one std call; `start` reads the operator's arguments and
 //! files, binds the socket with the DF request (the one `unsafe` item), and boots the verified `Server`, whose pub fns
-//! have no requires. The `os` binary (src/main.rs) is `start` then `Server::run` over
+//! have no requires. The `os` binary (src/main.rs) is `start` then `shell::run` over
 //! `shell::units_g::qsg_needs::ShippedUnits`.
 #![deny(unsafe_code)]
 
@@ -125,7 +125,7 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
-/// `os` binary runs before `Server::run`. `cfg` holds the loaded configuration the connections borrow.
+/// `os` binary runs before `shell::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
     let (args, files) = inputs();
     // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None

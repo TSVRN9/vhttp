@@ -252,10 +252,10 @@ fe spaced x 1 '^ct-front: e9: CfgArg: the shipped compile passes a --cfg value n
 fe none argfile 1 '^ct-front: e9: CfgArg: a Verus-configuration record holds an @file argument or a --cfg value not in canonical form .*: e9feat$'
 echo "ct-check: e9 feature witnesses 10/10"
 # The real tree: E9 over the shipped build's dumps (os's lib and bin and its 8 workspace crates) under
-# tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
-# carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
-# tools/ct-driver/expected-e9.txt, and every verified workspace crate has at least one `ok` root (E9 ran over each dump;
-# os, the adapter and E9's one exception (design §5.5), has its lines and its e9-entry line).
+# tools/ct-driver/e9-crates.txt. It holds since the shell cutover (fd6-e9-server closed): the culprit lines (every non-`ok`
+# line, and every `e9-entry` line) equal tools/ct-driver/expected-e9.txt, ct-front exits 0 exactly when that file holds
+# `e9-entry` lines alone (3 otherwise: a pinned culprit), and every verified workspace crate has at least one `ok` root
+# (E9 ran over each dump; os, the adapter and E9's one exception (design §5.5), has its lines and its e9-entry line).
 # Its run manifest is tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`):
 # every crate directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus
 # invocation in scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
@@ -269,7 +269,9 @@ e9rc=0
 # shellcheck disable=SC2046 # the dump paths have no spaces
 hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-os-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
-[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
+e9want=0
+grep_hits -v '^e9-entry ' "$ct/expected-e9.txt" > /dev/null && e9want=3
+[ "$e9rc" -eq "$e9want" ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc ($e9want expected from tools/ct-driver/expected-e9.txt)"
 awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
 diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
 for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do

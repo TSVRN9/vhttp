@@ -224,14 +224,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
-    /// The server's endless loop, verified (§5.2): `loop { s = turn(s, io) }`.
-    #[verifier::exec_allows_no_decreases_clause]
-    pub fn run<I: Io>(s: Self, io: &mut I) {
-        let mut s = s;
-        loop {
-            s = Self::turn(s, io);
-        }
-    }
 }
 
 /// `turn_events_ok` extends the history.
