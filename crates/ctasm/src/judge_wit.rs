@@ -6,7 +6,9 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::post;
+use crate::judge_ctl::post_ctl;
+#[cfg(verus_keep_ghost)]
+use crate::judge_post::*;
 #[cfg(verus_keep_ghost)]
 use crate::seed::{Loc, ViewLen};
 #[cfg(verus_keep_ghost)]
@@ -32,7 +34,18 @@ proof fn witness_judge_bt(e: Env, a: AbsSt, pc: u64, t: u64)
         wf(a) && gpr(a, Gpr::R12).sec == 0xff ==> (post(e, fixture_bt(), pc, 4, a) matches Some(s) && s.len() == 1
             && s[0].1.flags[0] == FlagT::Sec && post(e, Instr::Jcc { c: Cond::Ae, t }, s[0].0, 6, s[0].1) is None),
 {
-    assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
+    if wf(a) && gpr(a, Gpr::R12).sec == 0xff {
+        assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
+        let next = (pc + 4) as u64;
+        let a0 = AbsSt { cmp: None, ..a };
+        assert(rd(e, a0, Opnd::Reg(Gpr::R12), Width::W8, next) == Some(gpr(a, Gpr::R12)));
+        let a1 = with_flags(a0, fl6(FlagT::Sec, FlagT::Undef, FlagT::Undef, a.flags[3], FlagT::Undef, FlagT::Undef));
+        assert(post_bit(e, a0, BitOp::Bt, Width::W8, Opnd::Reg(Gpr::R12), Opnd::Reg(Gpr::Rax), next) == Some(a1));
+        assert(post_data(e, fixture_bt(), next, a0) == Some(a1));
+        assert(post(e, fixture_bt(), pc, 4, a) == Some(seq![(next, a1)]));
+        assert(wf(a1) && cond_t(a1.flags, Cond::Ae) == FlagT::Sec);
+        assert(post_ctl(e, Instr::Jcc { c: Cond::Ae, t }, (next + 6) as u64, a1) is None);
+    }
 }
 
 /// A byte load at `rdi + rcx`, `rdi` view 0's pointer (a slice: length in `rsi`) and `rcx` public: accepted when
