@@ -143,18 +143,6 @@ pub proof fn lemma_ok6_of(nf: Seq<FlagT>, fl: Flags)
         && flag_ok(nf[3], flag_at(fl, 3)) && flag_ok(nf[4], flag_at(fl, 4)) && flag_ok(nf[5], flag_at(fl, 5)));
 }
 
-pub proof fn lemma_pub6_of(nf: Seq<FlagT>, f1: Flags, f2: Flags)
-    requires nf.len() == 6, forall|k: int| 0 <= k < 6 && #[trigger] nf[k] is Pub ==> flag_at(f1, k) == flag_at(f2, k),
-    ensures flags_pub6(nf, f1, f2),
-{
-    assert(nf[0] is Pub ==> flag_at(f1, 0) == flag_at(f2, 0));
-    assert(nf[1] is Pub ==> flag_at(f1, 1) == flag_at(f2, 1));
-    assert(nf[2] is Pub ==> flag_at(f1, 2) == flag_at(f2, 2));
-    assert(nf[3] is Pub ==> flag_at(f1, 3) == flag_at(f2, 3));
-    assert(nf[4] is Pub ==> flag_at(f1, 4) == flag_at(f2, 4));
-    assert(nf[5] is Pub ==> flag_at(f1, 5) == flag_at(f2, 5));
-}
-
 /// Six checked flags, the other way.
 pub proof fn lemma_ok_at(nf: Seq<FlagT>, fl: Flags, k: int)
     requires flags_ok6(nf, fl), 0 <= k < 6,
