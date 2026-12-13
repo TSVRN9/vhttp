@@ -261,7 +261,7 @@ impl RecvPns {
         ack_of(self.ranges@, k, delay)
     }
 
-    /// sc-poll-complete: every candidate ACK fits `FULL_ACK_LEN` bytes, so a packet keeps the rest of its room.
+    /// Every candidate ACK fits `FULL_ACK_LEN` bytes, so a packet keeps the rest of its room.
     pub proof fn lemma_candidate_len(&self, k: nat, delay: u64)
         requires
             self.wf(),

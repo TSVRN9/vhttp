@@ -762,8 +762,10 @@ impl SpecConn {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
-    //# stream data.  The endpoint sends a RESET_STREAM frame, which causes
-    //# the stream to enter the "Reset Sent" state.
+    //# stream data.  Alternatively, an endpoint might receive a STOP_SENDING
+    //# frame from its peer.  In either case, the endpoint sends a
+    //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
+    //# state.
     /// sc-poll-complete: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
