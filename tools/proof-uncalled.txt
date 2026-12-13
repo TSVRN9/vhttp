@@ -288,3 +288,5 @@ ctasm::witness_sse	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_ss
 ctasm::witness_sse_rej	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
 ctasm::witness_sse_unamb	spec sanity witness (CT-ASM A5, decode_sse): pins what dec_sse means on SDM byte strings, no caller by design
 ctasm::witness_arith_b	spec sanity witness (CT-ASM A4, decode_arith): second half of witness_arith (split for the rlimit cap), no caller by design
+ctasm::witness_doit	spec sanity witness (CT-ASM A6): pins the DOIT table rows (DIV, IDIV, RCL, rep movsq off; MUL, ADD on), no caller by design
+ctasm::witness_v0_path	spec sanity witness (CT-ASM A1): pins v0_path on a crate-qualified fn, a generic instance and a legacy name, no caller by design
