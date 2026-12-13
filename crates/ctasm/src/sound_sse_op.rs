@@ -57,7 +57,12 @@ pub open spec fn rr(e: Env, f: Frame, a1: AbsSt, s1: MState, s2: MState, i: Inst
 
 /// A pair of related runs, both about to run the instruction whose successor is image offset `nx`.
 pub open spec fn pr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64) -> bool {
-    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && a.cmp is None
+    pr0(e, f, a, s1, s2, nx) && a.cmp is None
+}
+
+/// `pr` without the flags' origin.
+pub open spec fn pr0(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64) -> bool {
+    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2)
     &&& s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx)
 }
 
@@ -509,7 +514,7 @@ pub proof fn lemma_xmm_pub_eq(x1: u128, x2: u128)
 /// A public data operand reads, in two related runs, equal values (`Vt`'s payload).
 #[verifier::spinoff_prover]
 pub proof fn lemma_xv_pair(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64, o: Opnd)
-    requires pr(e, f, a, s1, s2, nx), crate::judge_post::xop_pub(e, a, o, nx),
+    requires pr0(e, f, a, s1, s2, nx), crate::judge_post::xop_pub(e, a, o, nx),
     ensures crate::sem_data::xv(s1, o) == crate::sem_data::xv(s2, o),
 {
     match o {
