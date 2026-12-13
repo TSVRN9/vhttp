@@ -8,6 +8,8 @@ use crate::elf::loaded;
 use crate::elf::Image;
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
+use crate::seed_abi::abi_is;
+#[cfg(verus_keep_ghost)]
 use crate::sem::MState;
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::MirCrate;
@@ -25,9 +27,15 @@ pub enum ArgAbi { Ignore, Direct { size: u64 }, Pair { a: u64, b: u64 }, Indirec
 /// rustc's FnAbi of a root instance and its mangled symbol name, as ct-dump delivers them.
 pub struct FnAbi { pub args: Vec<ArgAbi>, pub ret: ArgAbi, pub symbol: Vec<u8> }
 
-/// The FnAbi ct-dump gives instance `i` of `m`, if any. Today's dump has none (proposal P1), so no root has one.
-// SC-STUB: sc-ct-asm
-pub open spec fn abi_of(m: MirCrate, i: nat) -> Option<FnAbi> { None }
+/// The FnAbi ct-dump gives instance `i` of `m` (`seed_abi::abi_is`: rustc's FnAbi in §7's pass modes, and the
+/// mangled name; unique up to views, `seed_abi::lemma_abi_of`), if any; `seed_abi::abi_for` computes it.
+pub open spec fn abi_of(m: MirCrate, i: nat) -> Option<FnAbi> {
+    if i < m.insts@.len() && exists|f: FnAbi| #[trigger] abi_is(m.insts@[i as int], f) {
+        Some(choose|f: FnAbi| abi_is(m.insts@[i as int], f))
+    } else {
+        None
+    }
+}
 
 /// Where an entry value sits: a register, or an 8-byte stack slot at `rsp + off` (`off >= 8`).
 #[derive(PartialEq, Eq, Clone, Copy)]

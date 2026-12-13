@@ -407,7 +407,34 @@ pub struct Inst {
     pub kind: InstanceKind,
     pub body: Option<Body>,
     pub fn_sig: Option<FnSig>,
+    pub fn_abi: Option<FnAbiRow>,
+    pub mangled: Option<Vec<u8>>,
 }
+
+/// The dump's selection of rustc_public's `FnAbi` (abi.rs:14, `Instance::fn_abi`): `fixed_count` dropped (it is
+/// `args.len()` unless `c_variadic`). Raw: `conv`, a `CallConvention` (abi.rs:450).
+#[derive(Debug, PartialEq, Eq)]
+pub struct FnAbiRow { pub args: Vec<ArgAbiRow>, pub ret: ArgAbiRow, pub c_variadic: bool, pub conv: Json }
+
+/// The dump's selection of an `ArgAbi` (abi.rs:35): its `mode`, and its `layout`'s `size` and `abi`
+/// (`LayoutShape`, abi.rs:72); `ty` dropped.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ArgAbiRow { pub mode: PassMode, pub size: MachineSize, pub abi: ValueAbi }
+
+/// abi.rs:44. Raw: the `Opaque` attribute and cast-target strings.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PassMode {
+    Ignore,
+    Direct(Json),
+    Pair(Json, Json),
+    Cast { pad_i32: bool, cast: Json },
+    Indirect { attrs: Json, meta_attrs: Json, on_stack: bool },
+    Unknown(Json),
+}
+
+/// abi.rs:242. `ScalableVector` (no x86-64 type has it) is not mirrored.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ValueAbi { Scalar(Scalar), ScalarPair(Scalar, Scalar), Vector { element: Scalar, count: u64 }, Aggregate { sized: bool }, Unknown(Json) }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Call { pub fn_ty: Ty, pub def: DefId, pub def_name: Vec<u8>, pub args: GenericArgs, pub resolved: Option<InstanceDef> }

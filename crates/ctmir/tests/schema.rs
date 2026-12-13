@@ -50,6 +50,23 @@ fn tiny() {
     assert_eq!((m.calls.len(), m.calls[0].def_name.as_slice(), m.calls[0].resolved), (1, &b"tiny::tiny"[..], Some(tiny_id)));
 }
 
+/// ct-dump's `fn_abi` and `mangled` (proposal P1): `opt(b: bool) -> Option<u8>` takes `b` `Direct` as a `u8`
+/// scalar and returns a `Pair` of two `u8` scalars (the payload's a `Union`: it may be uninitialized).
+#[test]
+fn fn_abi_and_mangled() {
+    let m = dec(TINY).expect("tiny.json decodes");
+    let i = m.insts.iter().find(|i| i.name == b"tiny::opt").unwrap();
+    let a = i.fn_abi.as_ref().expect("fn_abi");
+    let u8s = |s: &Scalar| matches!(s, Scalar::Initialized { value: Primitive::Int { length: IntegerLength::I8, signed: false }, .. }
+        | Scalar::Union { value: Primitive::Int { length: IntegerLength::I8, signed: false } });
+    assert_eq!((a.args.len(), a.c_variadic, &a.conv), (1, false, &Json::Str(b"Rust".to_vec())));
+    assert!(matches!(&a.args[0], ArgAbiRow { mode: PassMode::Direct(_), size: MachineSize { num_bits: 8 }, abi: ValueAbi::Scalar(s) } if u8s(s)));
+    assert!(matches!(&a.ret, ArgAbiRow { mode: PassMode::Pair(_, _), size: MachineSize { num_bits: 16 }, abi: ValueAbi::ScalarPair(x, y) } if u8s(x) && u8s(y)));
+    assert!(i.mangled.as_ref().expect("mangled").ends_with(b"4tiny3opt"));
+    // A field the schema does not expect fails the row.
+    assert!(dec(&edit(TINY, "\"mangled\":\"_RNvCscVsFUYsJR22_4tiny3opt\"", "\"mangledX\":null")).is_none());
+}
+
 #[test]
 fn renamed_variant_is_unknown() {
     let m = dec(&edit(TINY, "\"BitXor\"", "\"BitXorX\"")).expect("still decodes");
