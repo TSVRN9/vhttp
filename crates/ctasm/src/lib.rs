@@ -53,5 +53,6 @@ pub mod judge_wit;
 pub mod sound;
 pub mod sound_lane;
 pub mod sound_entry;
+pub mod sound_bytes;
 pub mod infer;
 pub mod pipeline;
