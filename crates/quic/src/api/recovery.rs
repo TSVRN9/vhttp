@@ -405,6 +405,10 @@ pub open spec fn send_room_spec(v: SpecRecovery, q: PathId) -> u64 {
 //# Multiplicative Decrease (AIMD) approach that MUST limit the increase
 //# to the congestion window to at most one maximum datagram size for
 //# each congestion window that is acknowledged.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# Packets sent on the old path MUST NOT contribute to
+//# congestion control or RTT estimation for the new path.
 /// D8 `on_acked`: the record leaves flight; the window grows unless application-limited (§7.8), sent before the
 /// recovery period began (§7.3.2), or sent on an earlier epoch of the slot (RFC 9000 §9.4); slow start adds its size,
 /// congestion avoidance one `MAX_DATAGRAM` per window acknowledged (§7.3.3, through `ca_acked`).

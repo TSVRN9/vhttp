@@ -1717,16 +1717,16 @@ impl RecSpaces {
 
     /// The send time of space `k`'s record `pn`, if it is held (`SentStore::sent_time_b`; the RTT sample's lookup,
     /// RFC 9002 §5.1). O(log n).
-    pub fn sent_time_b(&self, k: PacketKind, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64)>)
+    pub fn sent_time_b(&self, k: PacketKind, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64, u32)>)
         requires
             self.wf(),
             old(bud).n() >= byteq::avl::c_get() * (crate::sent_store::h_st() + 1),
         ensures
-            r matches Some((time, q)) ==> exists|i: int|
+            r matches Some((time, q, e)) ==> exists|i: int|
                 0 <= i < self.store(k).ents().len() && #[trigger] self.store(k).ents()[i].0 == pn && self.store(
                     k,
-                ).ents()[i].1.time == time && self.store(k).ents()[i].1.path == q,
-            r matches Some((_, q)) ==> self.view().rtt.contains_key(q),
+                ).ents()[i].1.time == time && self.store(k).ents()[i].1.path == q && self.store(k).ents()[i].1.epoch == e,
+            r matches Some((_, q, _)) ==> self.view().rtt.contains_key(q),
             r is None ==> forall|i: int| 0 <= i < self.store(k).ents().len() ==> #[trigger] self.store(k).ents()[i].0 != pn,
             old(bud).n() - final(bud).n() <= byteq::avl::c_get() * (crate::sent_store::h_st() + 1),
     {
@@ -1743,7 +1743,7 @@ impl RecSpaces {
         }
         let r = st.sent_time_b(pn, Tracked(bud));
         proof {
-            if let Some((_, q)) = r {
+            if let Some((_, q, _)) = r {
                 let e = self.store(k).ents();
                 let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0 == pn && e[i].1.time == (r->0).0 && e[i].1.path == q;
                 assert(recs_view(e)[i].path == q);
