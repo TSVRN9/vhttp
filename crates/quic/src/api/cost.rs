@@ -44,9 +44,10 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
 /// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
 /// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_ack()`). A per-call
-/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it.
+/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. sc-poll-complete:
+/// 0x15_0000 (was 0x14_0000), each descriptor's swaps now keep the three pending-stream sets exact.
 pub closed spec fn x_bstep() -> nat {
-    0x14_0000
+    0x15_0000
 }
 
 /// The memory a connection holds at most: its fixed buffers, created at full size at `accept`, and its trees' nodes
@@ -141,7 +142,7 @@ pub proof fn lemma_conn_cost_values()
     ensures
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
-        x_bstep() == 0x14_0000,
+        x_bstep() == 0x15_0000,
         conn_mem_cap() == 0x70_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,

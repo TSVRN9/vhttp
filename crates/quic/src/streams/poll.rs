@@ -1464,13 +1464,7 @@ impl Streams {
             lemma_poll_costs();
         }
         let c = self.cursor;
-        tick(Tracked(bud), 1);
-        self.poll_max_data(&mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
-        tick(Tracked(bud), 1);
-        self.poll_max_streams(true, &mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
-        tick(Tracked(bud), 1);
-        self.poll_max_streams(false, &mut room, out, Ghost(s0), Ghost(pre), Ghost(b));
-        self.poll_ctls_b(c, &mut room, out, Ghost(s0), Ghost(pre), Ghost(b), Tracked(bud));
+        self.poll_ctrl_b(c, &mut room, out, Ghost(s0), Ghost(pre), Ghost(b), Tracked(bud));
         let ghost sm = *self;
         let ghost om = out@;
         let ghost rm: nat = room as nat;
@@ -1520,6 +1514,7 @@ impl Streams {
             if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
                 // Nothing sent: each step left the state as it found it, and found nothing owed.
                 assert(sm == s0);
+                assert(s0.conn_recv.pending_spec() is None);
                 lemma_set_empty(s0, 0);
                 lemma_set_empty(s0, 1);
                 assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
@@ -1549,6 +1544,48 @@ impl Streams {
         proof {
             lemma_peer_step_same_rx(s0, *self);
         }
+    }
+
+    /// sc-poll-complete: the connection's control frames (MAX_DATA, the two MAX_STREAMS), then the entries' (split from
+    /// `poll_frames_b` for the rlimit). Nothing sent with a record slot and `CTL_MIN` bytes of room: none is owed.
+    pub(super) fn poll_ctrl_b(
+        &mut self,
+        c: u64,
+        room: &mut usize,
+        out: &mut Vec<Frame>,
+        Ghost(s0): Ghost<Streams>,
+        Ghost(pre): Ghost<Seq<Frame>>,
+        Ghost(budget): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            old(bud).n() >= c_pctl(),
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+            old(bud).n() - final(bud).n() <= c_pctl(),
+            final(out)@.len() >= old(out)@.len(),
+            final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
+            final(out)@.len() == old(out)@.len() && old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN
+                ==> old(self).conn_recv.pending_spec() is None && old(self).ids.pending_max_streams_spec(true) is None
+                && old(self).ids.pending_max_streams_spec(false) is None && forall|x: u64|
+                !(#[trigger] avl::has_key(old(self).entries.ix_set_of(0), x)),
+    {
+        tick(Tracked(bud), 1);
+        self.poll_max_data(room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        tick(Tracked(bud), 1);
+        self.poll_max_streams(true, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        tick(Tracked(bud), 1);
+        self.poll_max_streams(false, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
+        self.poll_ctls_b(c, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
     }
 
     /// sc-poll-complete: the control frames of the entries in the `ctl` set, round robin from stream id `c`: each round
