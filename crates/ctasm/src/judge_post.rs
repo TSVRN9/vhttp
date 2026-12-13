@@ -24,10 +24,11 @@ use vstd::prelude::*;
 verus! {
 
 /// The successors of `i` (at image offset `pc`, `len` bytes long) from state `a`, each with its state: none after a
-/// `Halt` or the root's return; `None` if a rule of §6.2 fails.
+/// `Halt` or the root's return; `None` if a rule of §6.2 fails. `rsp` is public at every entry: `run_root` stops
+/// on its value, so two runs return at the same step only if it agrees (`sound::lemma_run2`).
 pub open spec fn post(e: Env, i: Instr, pc: u64, len: nat, a: AbsSt) -> Option<Seq<(u64, AbsSt)>> {
     let next = (pc + len) as u64;
-    if !wf(a) || !vt_ok(e, a, i, next) {
+    if !wf(a) || gpr(a, Gpr::Rsp).sec != 0 || !vt_ok(e, a, i, next) {
         None
     } else {
         match i {

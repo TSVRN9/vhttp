@@ -294,14 +294,12 @@ ctasm::witness_dec_alu	spec sanity witness (CT-ASM A2, decode_alu): pins the ALU
 ctasm::witness_dec_mov	spec sanity witness (CT-ASM A3, decode_mov): pins the move rows and calls lemma_unambiguous_mov on an instance, no caller by design
 ctasm::witness_dec_ctl	spec sanity witness (CT-ASM A3, decode_ctl): pins the control rows and calls lemma_unambiguous_ctl on an instance, no caller by design
 ctasm::witness_dec_shift	spec sanity witness (CT-ASM A4, decode_shift): pins the shift rows, no caller by design
-ctasm::lemma_unambiguous	the decoder's exported cross-group theorem (CT-ASM DW): its consumers (the pipeline's step lemmas) are later tasks; every requires is satisfiable (each group's lemma is called on an instance by its witness)
 ctasm::lemma_seed_wf	CT-ASM A9: the seed has the shape lemma_entry_sat_witness needs; B5 calls both when it proves entry_sat for a root
 ctasm::lemma_seed_secret	CT-ASM A9: a declared-secret argument is in no pub_bytes entry and its view is secret; B3/B5 cite it for H5; first caller is B5
 ctasm::lemma_entry_sat_witness	CT-ASM A9: builds an MState meeting entry_ok from loaded and an image below 2^62; first caller is B5 (root_ok entry_sat)
 ctasm::witness_seed_core	spec sanity witness (CT-ASM A9): pins seed_core on the plan example (psABI words, sret first, public scalar width, refusals), no caller by design
 ctasm::witness_judge_bound	spec sanity witness (CT-ASM B1, judge_wit, no requires): a slice-indexed byte load is accepted with the length bound and refused without, no caller by design
 ctasm::witness_judge_bt	spec sanity witness (CT-ASM B1, judge_wit, no requires): the fixture bt on a secret register makes CF secret and the jae reading it is refused, no caller by design
-ctasm::lemma_view_no_wrap	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
-ctasm::lemma_stack_no_wrap	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
 ctasm::lemma_base_align16	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
 ctasm::lemma_image_low	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
+ctasm::lemma_cert_ct_steps	ct_asm from a certificate given opnd_ok ==> steps_all (CT-ASM B3a, sound_opnd.rs); theorem_cert_ct calls it once B3b-e prove the four group lemmas; no caller until then

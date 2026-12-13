@@ -28,13 +28,13 @@ pub open spec fn movzbl() -> Instr {
 }
 
 /// The fixture (38e02b07, `bt %rax,%r12; setb; ..; jae`): `bt` on a secret `r12` makes CF secret, and the `jae`
-/// reading it has no successors.
+/// reading it has no successors (`rsp` public, as `post` demands of every entry).
 proof fn witness_judge_bt(e: Env, a: AbsSt, pc: u64, t: u64)
     ensures
-        wf(a) && gpr(a, Gpr::R12).sec == 0xff ==> (post(e, fixture_bt(), pc, 4, a) matches Some(s) && s.len() == 1
+        wf(a) && gpr(a, Gpr::R12).sec == 0xff && gpr(a, Gpr::Rsp).sec == 0 ==> (post(e, fixture_bt(), pc, 4, a) matches Some(s) && s.len() == 1
             && s[0].1.flags[0] == FlagT::Sec && post(e, Instr::Jcc { c: Cond::Ae, t }, s[0].0, 6, s[0].1) is None),
 {
-    if wf(a) && gpr(a, Gpr::R12).sec == 0xff {
+    if wf(a) && gpr(a, Gpr::R12).sec == 0xff && gpr(a, Gpr::Rsp).sec == 0 {
         lemma_bt_post(e, a, pc);
         lemma_jae_none(e, bt_after(a), (pc + 4) as u64, t);
     }
@@ -47,7 +47,7 @@ spec fn bt_after(a: AbsSt) -> AbsSt {
 
 #[verifier::spinoff_prover]
 proof fn lemma_bt_post(e: Env, a: AbsSt, pc: u64)
-    requires wf(a), gpr(a, Gpr::R12).sec == 0xff,
+    requires wf(a), gpr(a, Gpr::R12).sec == 0xff, gpr(a, Gpr::Rsp).sec == 0,
     ensures post(e, fixture_bt(), pc, 4, a) == Some(seq![((pc + 4) as u64, bt_after(a))]), wf(bt_after(a)),
 {
     assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
@@ -74,7 +74,7 @@ proof fn lemma_jae_none(e: Env, a1: AbsSt, pc: u64, t: u64)
 proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     ensures
         ({
-            &&& wf(a) && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi))
+            &&& wf(a) && gpr(a, Gpr::Rsp).sec == 0 && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi))
             &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0)
             &&& gpr(a, Gpr::Rcx) == num(0, Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt })
         }) ==> {
