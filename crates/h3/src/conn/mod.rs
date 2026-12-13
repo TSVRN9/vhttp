@@ -86,7 +86,7 @@ pub use helpers::*;
 mod req_state;
 #[allow(unused_imports)]
 pub use req_state::*;
-mod tables;
+pub mod tables;
 #[allow(unused_imports)]
 pub use tables::*;
 mod feed;

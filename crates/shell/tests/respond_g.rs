@@ -629,8 +629,7 @@ fn serve(requests: u64) -> Vec<(u64, Vec<u8>)> {
     let from = addr(50000);
     let mut got = Vec::new();
     handshake(&mut r, &mut c, &from, &mut got);
-    // One request per datagram: the shell answers the first `Request` of each call (`tail::first_request`), so two
-    // requests in one datagram leave the second unanswered (reported, not ported).
+    // One request per datagram here; `two_requests_in_one_datagram_both_answered` sends both at once (C34).
     for i in 0..requests {
         let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
         frames.push(stream(4 * i, 0, &get(), true));
@@ -655,6 +654,28 @@ fn get_gets_the_static_response() {
 #[test]
 fn two_requests_answered_in_order() {
     let got = serve(2);
+    for id in [0, 4] {
+        let r = got.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no response on stream {id}"));
+        check_response(&r.1);
+    }
+}
+
+/// C34 regression (docs/rca/2026-12-13-second-request-dropped.md): two requests in one datagram are both answered,
+/// the second from the glue's held heads on a later unit.
+#[test]
+fn two_requests_in_one_datagram_both_answered() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50002);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
+    let ds = c.datagrams(Some(frames));
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
     for id in [0, 4] {
         let r = got.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no response on stream {id}"));
         check_response(&r.1);

@@ -117,6 +117,10 @@ pub open spec fn h3s_step_send_response(
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
+    // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes.
+    &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && new.answered
+        == old.answered.insert(id)
+    &&& r == Err::<(), SendError>(SendError::Busy) ==> new.held == old.held && new.answered == old.answered
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
 }

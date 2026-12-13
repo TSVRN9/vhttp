@@ -101,41 +101,53 @@ impl Connection {
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
-        proof {
-            reveal(parts::wf_parts);
-            reveal(parts::wf_streams);
-            reveal(parts::wf_pn);
-            reveal(Connection::phase_spec);
-            self.lemma_rec_parts();
-        }
         let ghost c0 = *self;
-        let closed = matches!(self.lc.phase(), Phase::Closed);
         proof {
-            self.rs.lemma_wf();
+            Connection::lemma_retire_rs_pre(c0);
         }
+        let closed = matches!(self.phase(), Phase::Closed);
+        let mut did = false;
         if closed && self.rs.space_live(PacketKind::OneRtt) && self.rs.space_count_core(PacketKind::OneRtt) > 0 {
             self.rs.discard_b(PacketKind::OneRtt, Tracked(bud));
-            let k = PacketKind::OneRtt;
+            did = true;
+        }
         proof {
+            let k = PacketKind::OneRtt;
             assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec()
                 && self.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec() by {
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
-        }
-        }
-        proof {
-            self.lemma_rec_parts();
-            let (a, b, k) = (c0.rs, self.rs, PacketKind::OneRtt);
-            a.lemma_wf();
-            b.lemma_wf();
-            if c0.phase_spec() is Closed && a.view().space_gen[crate::api::recovery::sp(k)] == 0
-                && a.view().space_count[crate::api::recovery::sp(k)] > 0 {
+            if did {
                 Connection::lemma_retire_rs_step(c0, *self);
             } else {
-                assert(b == a);
+                Connection::lemma_retire_rs_kept(c0);
             }
         }
+    }
+
+    /// `retire_rs_one_rtt_b`'s premises for its calls on the recovery (split out for the rlimit).
+    proof fn lemma_retire_rs_pre(c0: Connection)
+        requires
+            c0.wf(),
+        ensures
+            c0.rs.wf(),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+    }
+
+    /// `retire_rs_one_rtt_b` with nothing discarded (split out for the rlimit): no 1-RTT records were left.
+    proof fn lemma_retire_rs_kept(c0: Connection)
+        requires
+            c0.wf(),
+            !(c0.phase_spec() is Closed && c0.rs.view().space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                && c0.rs.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0),
+        ensures
+            !c0.rec_left_spec(),
+            Connection::rs_kept(c0, c0),
+    {
+        c0.lemma_rec_parts();
     }
 
     /// `retire_rs_one_rtt_b`'s discard (split out for the rlimit): the connection stays well formed, and the

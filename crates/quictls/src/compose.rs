@@ -35,7 +35,7 @@ use quic::payload::PacketKind;
 use quic::tp::TransportParams;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use quic::h3_server_api::{c_h3s_byte, c_h3s_level, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
+use quic::h3_server_api::{h3s_held_ok, c_h3s_byte, c_h3s_level, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
 
 verus! {
 
@@ -80,6 +80,7 @@ pub proof fn lemma_receive_composes(
             && s3 == s2,
         qs_ensures_settle(SpecQuicServer { stash: stash_after(s3, d, path), ..s3 }, new, Seq::empty(), ev),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        h3s_held_ok(new.h3s),
     ensures
         receive_step(old, d, path, now, r, new, ev),
 {
@@ -115,6 +116,7 @@ pub proof fn lemma_accept_composes(
             &&& res matches Some(q) && qs_ensures_settle(s2, q, Seq::empty(), ev)
         },
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        res matches Some(q) ==> h3s_held_ok(q.h3s),
     ensures
         accepted_ok(d, path, now, r, tp, res, ev),
 {
@@ -163,6 +165,7 @@ pub proof fn lemma_timeout_composes(
         h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev),
         qs_h3s_only(old, new),
         keys_synced(new),
+        h3s_held_ok(new.h3s),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
     ensures
         timeout_step(old, now, rand, new, ev),
@@ -186,6 +189,7 @@ pub proof fn lemma_respond_composes(
         h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r),
         qs_h3s_only(old, new),
         keys_synced(new),
+        h3s_held_ok(new.h3s),
     ensures
         respond_step(old, id, resp, fin, new, ev, r),
 {
@@ -208,6 +212,7 @@ pub proof fn lemma_send_body_composes(
         h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r),
         qs_h3s_only(old, new),
         keys_synced(new),
+        h3s_held_ok(new.h3s),
     ensures
         send_body_step(old, id, data, fin, new, ev, r),
 {
@@ -248,6 +253,7 @@ pub proof fn lemma_pump_composes(
         qs_paths(m).subset_of(qs_paths(old)),
         // N9 (SCT-R10): the backlog step issued from the draws only.
         quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
+        h3s_held_ok(new.h3s),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {
@@ -283,7 +289,7 @@ pub proof fn lemma_qs_cost_covers()
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
-    assert(h3::api::cost_log2(0x104_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0x164_0000) == 24) by (compute);
 }
 
 /// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own (the

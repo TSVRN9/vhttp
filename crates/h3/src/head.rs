@@ -322,6 +322,13 @@ impl View for SecRequest {
 }
 
 impl SecRequest {
+    /// Every head is well formed (`assemble` is its one constructor and nothing mutates it), so a holder of one reads
+    /// its size bound without carrying `wf` (C34: the glue holds unanswered heads; `use_type_invariant`).
+    #[verifier::type_invariant]
+    pub open spec fn inv(&self) -> bool {
+        self.wf()
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.sec.wf()
         &&& valx_abs(self.x, self.sec@)

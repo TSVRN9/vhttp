@@ -19,6 +19,8 @@ use quictls::api::{qs_poll_cids_step, qs_retire_step};
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
@@ -244,7 +246,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            )
+            ) && h3s_held_ok(new.slots[c].q.h3s)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -514,6 +516,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
+        && h3s_held_ok(b.h3s)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
 }
@@ -551,6 +554,21 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& route_ok(run, units)  // T1
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
+    &&& requests_ok(run)  // C34
+}
+
+/// C34 (ruling COORD-R6), per view: every request a connection's h3 has made answerable is held for the application
+/// (`QuicServerApi::next_request`) or was answered (`h3s_held_ok`; RFC 9114 §4.1: the server answers each request on
+/// its own stream).
+pub open spec fn slots_held(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> h3s_held_ok(s.slots[c].q.h3s)
+}
+
+/// C34 over the run: no request is lost at any view (the class of the second-request drop,
+/// docs/rca/2026-12-13-second-request-dropped.md).
+#[verifier::opaque]
+pub open spec fn requests_ok(run: Seq<SpecServer>) -> bool {
+    forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_held(run[i])
 }
 
 /// The reveal of `server_ok` (each conjunct stays opaque until its own reveal).
@@ -610,6 +628,8 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
+    reveal(requests_ok);
+    assert(slots_held(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
@@ -650,6 +670,8 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
+    reveal(requests_ok);
+    assert(slots_held(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
 }
 
@@ -742,6 +764,13 @@ pub proof fn lemma_run_observe(
             assert(admitted_ok(run[i], run[i + 1]));
         } else {
             assert(run2[i] == last && run2[i + 1] == new);
+        }
+    }
+    reveal(requests_ok);
+    assert(slots_held(last));
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_held(run2[i]) by {
+        if i <= n {
+            assert(run2[i] == run[i]);
         }
     }
 }

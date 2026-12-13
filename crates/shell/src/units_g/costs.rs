@@ -24,8 +24,9 @@ use quic::route::MAX_CONNS;
 
 verus! {
 
-/// Responses one unit sends; the rest are owed (carryover mem-busy). One: a backlog unit's
-/// `pump_backlog` (its refeed charged at `MAX_UDP_PAYLOAD`) and `finish` leave room for one within `x_pump`.
+/// Responses one unit sends; the rest stay held by the glue (C34, `QuicServerApi::next_request`) and keep the slot on
+/// the backlog ring (`has_backlog`). One: a backlog unit's `pump_backlog` (its refeed charged at `MAX_UDP_PAYLOAD`) and
+/// `finish` leave room for one within `x_pump`.
 pub const RESP_PER_UNIT: u64 = 1;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
@@ -48,11 +49,11 @@ pub open spec fn x_tm() -> nat {
     tcost(MAX_CONNS as nat)
 }
 
-/// The tail's calls (`tail::tail_calls`): `RESP_PER_UNIT` responses, the CID poll and its route operations, the
-/// Closed check and the retire.
+/// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
+/// `RESP_PER_UNIT` responses, the Closed check and the retire.
 pub open spec fn x_tail() -> nat {
     RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
-        * x_rt() + 2 * x_q(0)
+        * x_rt() + 3 * x_q(0)
 }
 
 /// `finish`'s calls: the tail, the established, timeout, backlog and droppable getters, the drop with its route and
@@ -74,13 +75,13 @@ pub proof fn lemma_envelope_values()
         super::draw::x_draw() == 24 * x_rt(),
         x_tm() <= 9,
         c_resp() == 0x1_0000,
-        x_tail() <= 770_000_000_000,
-        x_finish() <= 1_460_000_000_000,
+        x_tail() <= 910_000_000_000,
+        x_finish() <= 1_600_000_000_000,
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0x124_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_byte();
