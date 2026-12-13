@@ -836,4 +836,40 @@ pub fn read_elf(b: &[u8]) -> (r: Option<Image>)
     Some(img)
 }
 
+
+/// Non-vacuity of `loaded` (CTASM-R2's P-OS 2): a concrete image (one RW segment, `[1, 2]` of file data in 4 bytes of
+/// memory at 0x1000, no relocations, no RELRO) has a base, a memory and a writable set that satisfy it, so no clause of
+/// `loaded` contradicts another.
+pub fn witness_elf_loaded() -> (img: Image)
+    ensures exists|mem: Map<u64, u8>, w: Set<u64>| loaded(img, 0u64, mem, w),
+{
+    let mut d: Vec<u8> = Vec::new();
+    d.push(1u8);
+    d.push(2u8);
+    let mut segs: Vec<Seg> = Vec::new();
+    segs.push(Seg { vaddr: 0x1000, data: d, memsz: 4, r: true, w: true, x: false });
+    let img = Image { segs, syms: Vec::new(), rels: Vec::new(), relro_lo: 0, relro_hi: 0 };
+    proof {
+        assert(img.segs@.len() == 1);
+        assert(img.rels@.len() == 0);
+        assert(img.segs@[0].vaddr == 0x1000u64 && img.segs@[0].memsz == 4u64 && img.segs@[0].w);
+        assert(img.segs@[0].data@ =~= seq![1u8, 2u8]);
+        let w = Set::<u64>::empty().insert(0x1000u64).insert(0x1001u64).insert(0x1002u64).insert(0x1003u64);
+        let mem = Map::<u64, u8>::new(w,
+            |a: u64| if a - 0x1000 < 2 { img.segs@[0].data@[(a - 0x1000) as int] } else { 0u8 });
+        assert forall|a: u64| #[trigger] covers(img, 0u64, a as int) implies {
+            &&& mem.dom().contains(a)
+            &&& mem_byte(img, 0u64, a as int, img.rels@.len()) matches Some(v) ==> mem[a] == v
+            &&& w.contains(a) <==> (img.segs@[seg_idx(img, 0u64, a as int, img.segs@.len())].w
+                && !((0u64 as int + img.relro_lo as int) <= (a as int) && (a as int) < (0u64 as int + img.relro_hi as int)))
+        } by {
+            reveal_with_fuel(seg_idx, 2);
+            assert(seg_hit(img, 0u64, 0, a as int));
+            assert(seg_idx(img, 0u64, a as int, 1) == 0);
+        }
+        assert(loaded(img, 0u64, mem, w));
+    }
+    img
+}
+
 } // verus!

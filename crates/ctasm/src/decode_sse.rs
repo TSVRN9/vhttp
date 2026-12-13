@@ -6,6 +6,7 @@
 use crate::decode::*;
 use crate::decode_core::*;
 use crate::decode_help::*;
+use crate::decode_ops::*;
 use crate::isa::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -353,7 +354,7 @@ pub fn decode_sse(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (r
 /// SDM rows on concrete bytes: `pxor xmm0, xmm0` (66 0f ef c0), `movdqa [rsp+0x50], xmm0` (66 0f 7f 44 24 50, the
 /// fixture), `movq xmm0, rax` (66 48 0f 6e c0), `pmovmskb eax, xmm1` (66 0f d7 c1), `psrldq xmm0, 8` (66 0f 73 d8 08),
 /// `pshufd`.
-proof fn witness_sse() {
+proof fn witness_dec_sse() {
     assert(dec_sse_at(seq![0x66u8, 0x0fu8, 0xefu8, 0xc0u8], Pfx { opsize: true, rep: false, repne: false, cs: false, rex: None }, 1) == Some((sse_i(Sse::Pxor, Opnd::Xmm(0u8), Opnd::Xmm(0u8), 0u8), 4nat))) by (compute);
     assert(dec_sse_at(seq![0x66u8, 0x0fu8, 0x7fu8, 0x44u8, 0x24u8, 0x50u8], Pfx { opsize: true, rep: false, repne: false, cs: false, rex: None }, 1) == Some((sse_i(Sse::Movdqa, Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0x50, rip: false }), Opnd::Xmm(0u8), 0u8), 6nat))) by (compute);
     assert(dec_sse_at(seq![0x66u8, 0x48u8, 0x0fu8, 0x6eu8, 0xc0u8], Pfx { opsize: true, rep: false, repne: false, cs: false, rex: Some(0x48u8) }, 2) == Some((sse_i(Sse::Movq, Opnd::Xmm(0u8), Opnd::Reg(Gpr::Rax), 0u8), 5nat))) by (compute);
@@ -363,7 +364,7 @@ proof fn witness_sse() {
 }
 
 /// The rejects: MMX `0f 6f`, `movss` (f3 0f 10), `pmovmskb` from memory and `71 /0`.
-proof fn witness_sse_rej() {
+proof fn witness_dec_sse_rej() {
     assert(dec_sse_at(seq![0x0fu8, 0x6fu8, 0xc0u8], Pfx { opsize: false, rep: false, repne: false, cs: false, rex: None }, 0) is None) by (compute);
     assert(dec_sse_at(seq![0xf3u8, 0x0fu8, 0x10u8, 0xc0u8], Pfx { opsize: false, rep: true, repne: false, cs: false, rex: None }, 1) is None) by (compute);
     assert(dec_sse_at(seq![0x66u8, 0x0fu8, 0xd7u8, 0x00u8], Pfx { opsize: true, rep: false, repne: false, cs: false, rex: None }, 1) is None) by (compute);
@@ -371,7 +372,7 @@ proof fn witness_sse_rej() {
 }
 
 /// The unambiguity lemma on an instance.
-proof fn witness_sse_unamb() {
+proof fn witness_dec_sse_unamb() {
     let b = seq![0x66u8, 0x0fu8, 0xefu8, 0xc0u8];
     let i = sse_i(Sse::Pxor, Opnd::Xmm(0u8), Opnd::Xmm(0u8), 0u8);
     assert(prefixes(b) == Some((Pfx { opsize: true, rep: false, repne: false, cs: false, rex: None }, 1nat))) by {

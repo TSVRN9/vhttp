@@ -3,6 +3,7 @@
 //! `i`. Each clause cites its SDM Vol. 2 row. `/6` is not an SDM-listed shift row and rejects.
 use crate::decode_core::*;
 use crate::decode_help::*;
+use crate::decode_ops::*;
 use crate::isa::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -69,13 +70,13 @@ pub open spec fn shd_at(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
                     let left = op == 0xa4 || op == 0xa5;
                     if op == 0xa4 || op == 0xac {
                         if e < bs.len() {
-                            Some((Instr::Shd { left, w: vw(p), dst: o, src: gpr_of(reg), count: Count::Imm(bs[e as int]) },
+                            Some((Instr::Shd { left, w: opsz(p), dst: o, src: gpr_of(reg), count: Count::Imm(bs[e as int]) },
                                 e + 1))
                         } else {
                             None
                         }
                     } else {
-                        Some((Instr::Shd { left, w: vw(p), dst: o, src: gpr_of(reg), count: Count::Cl }, e))
+                        Some((Instr::Shd { left, w: opsz(p), dst: o, src: gpr_of(reg), count: Count::Cl }, e))
                     }
                 },
             }
@@ -228,12 +229,12 @@ fn shd_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
             let left = op == 0xa4 || op == 0xa5;
             if op == 0xa4 || op == 0xac {
                 if e < s.len() {
-                    Some((Instr::Shd { left, w: vw_x(p), dst: o, src: gpr_of_x(reg), count: Count::Imm(s[e]) }, e + 1))
+                    Some((Instr::Shd { left, w: opsz_x(p), dst: o, src: gpr_of_x(reg), count: Count::Imm(s[e]) }, e + 1))
                 } else {
                     None
                 }
             } else {
-                Some((Instr::Shd { left, w: vw_x(p), dst: o, src: gpr_of_x(reg), count: Count::Cl }, e))
+                Some((Instr::Shd { left, w: opsz_x(p), dst: o, src: gpr_of_x(reg), count: Count::Cl }, e))
             }
         },
     }
@@ -296,7 +297,7 @@ spec fn rexw() -> Pfx { Pfx { opsize: false, rep: false, repne: false, cs: false
 
 /// SDM rows on concrete bytes: `shl rax, 4` (48 c1 e0 04), `shr eax, 1` (d1 e8), `shld edx, eax, cl` (0f a5 c2);
 /// /6 rejects; `shl ah, 1` (no REX: ah) rejects; the unambiguity lemma is called on an instance.
-proof fn witness_shift() {
+proof fn witness_dec_shift() {
     let b = seq![0xd1u8, 0xe8u8];
     let i = Instr::Sh { op: Shift::Shr, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), count: Count::One };
     assert(dec_shift_at(seq![0xd1u8, 0xe8u8], no_pfx(), 0) == Some((i, 2nat))) by (compute);

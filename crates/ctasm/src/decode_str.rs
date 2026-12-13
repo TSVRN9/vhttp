@@ -3,6 +3,7 @@
 use crate::decode::*;
 use crate::decode_core::*;
 use crate::decode_help::*;
+use crate::decode_ops::*;
 use crate::isa::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -141,7 +142,7 @@ pub fn decode_str(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (r
 
 /// SDM rows on concrete bytes: `f3 a4` (rep movsb), `f3 48 ab` (rep stosq); `a4` without REP, `f3 a5` without REX.W
 /// and `f3 48 a4` reject; the unambiguity lemma is called on an instance.
-proof fn witness_str() {
+proof fn witness_dec_str() {
     assert(dec_str_at(seq![0xf3u8, 0xa4u8], Pfx { opsize: false, rep: true, repne: false, cs: false, rex: None }, 1)
         == Some((Instr::RepMovs { w: Width::W1 }, 2nat))) by (compute);
     assert(dec_str_at(seq![0xf3u8, 0x48u8, 0xabu8], Pfx { opsize: false, rep: true, repne: false, cs: false,
