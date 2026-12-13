@@ -99,5 +99,6 @@ pub mod mask_ss_x;
 pub mod rep_ss_x;
 pub mod infer;
 pub mod infer_call;
+pub mod infer_norm;
 pub mod pipeline;
 pub mod pipeline_x;

@@ -16,6 +16,9 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 "$root/scripts/gates-wired.sh" "$root" || exit 1
 # Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.
 "$root/scripts/stub-gate.sh" --strict "$root" || exit 1
+# CT-ASM's pending roots (tools/ct-asm-pending.txt, read by ct-check's asm step) are open work, like stubs: none on a verify.sh run.
+pend=$(grep -vc '^#' "$root/tools/ct-asm-pending.txt" || true)
+[ "$pend" -eq 0 ] || { echo "verify.sh: tools/ct-asm-pending.txt lists $pend CT-ASM roots that still reject" >&2; exit 1; }
 verus_ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "verify.sh: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
@@ -34,6 +37,8 @@ mkdir -p "$CT_OUT"
 cat "$CT_OUT/ct-check.log"
 cost=$(sed -n 's/^ct-check: cost \([0-9]*\/[0-9]*\) bounded$/\1/p' "$CT_OUT/ct-check.log")
 [ -n "$cost" ] || { echo "verify.sh: no cost line in ct-check's output" >&2; exit 1; }
+asm=$(sed -n 's/^ct-check: asm: \([0-9]* roots ok, [0-9]* absent\), 0 pending$/\1/p' "$CT_OUT/ct-check.log")
+[ -n "$asm" ] || { echo "verify.sh: no asm line with 0 pending in ct-check's output" >&2; exit 1; }
 # Declassify gate (scripts/declassify-gate.sh): the report's declassify sites, TRUSTED.md's ct-declassify rows and the
 # declassify( lines of crates/crypto/src/ are the same lists.
 decl=$("$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate") || exit 1
@@ -108,4 +113,4 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1
     pfx="verify.sh (DIRTY TREE, vouches for no commit):"
 }
-echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, escapes accounted ($attrs), binary ok ($bin fns)"
+echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, asm $asm, escapes accounted ($attrs), binary ok ($bin fns)"

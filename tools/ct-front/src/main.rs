@@ -6,7 +6,9 @@
 //! `ct-front e9=<manifest> <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`:
 //! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report), or
 //! `ct-front taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>...` (the secret-reach check over one
-//! run's dumps, `ctmir::taint_vd::taint_pipeline`: exit 0 when it holds, 3 when the report holds a failure, 1 on no report).
+//! run's dumps, `ctmir::taint_vd::taint_pipeline`: exit 0 when it holds, 3 when the report holds a failure, 1 on no report), or
+//! `ct-front asm=<elf> <dump.json> <out-file> <dump.json>.. -- <manifest>..` (CT-ASM over the executable's machine code,
+//! `ctasm::pipeline::asm_pipeline`: exit 0 when the report holds no `reject` line, 3 when it does, 1 on no report).
 use ctmir::pipeline::{pipeline, Mode};
 use std::process::exit;
 
@@ -21,6 +23,21 @@ fn read(path: &str) -> Vec<u8> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(elf) = args[0].strip_prefix("asm=") {
+        let sep = args.iter().position(|a| a == "--").unwrap_or_else(|| die("asm= needs `-- <manifest>..`"));
+        if sep < 3 { die("usage: ct-front asm=<elf> <dump.json> <out-file> <dump.json>.. -- <manifest>..") }
+        let (elf, dumps) = (read(elf), std::iter::once(&args[1]).chain(&args[3..sep]).map(|p| read(p)).collect::<Vec<_>>());
+        let manifests: Vec<Vec<u8>> = args[sep + 1..].iter().map(|p| read(p)).collect();
+        match ctasm::pipeline::asm_pipeline(&elf, &dumps, &manifests) {
+            Ok(report) => {
+                std::fs::write(&args[2], &report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
+                // a reject line carries no claim; the gate fails on any (the report's line grammar, ctasm::pipeline)
+                if report.split(|&b| b == b'\n').any(|l| l.starts_with(b"reject ")) { exit(3) }
+            }
+            Err(e) => die(&String::from_utf8_lossy(&e)),
+        }
+        return;
+    }
     if args.len() < 4 && !(args.len() == 3 && (args[0].starts_with("e9=") || args[0].starts_with("taint="))) {
         die("usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
     }

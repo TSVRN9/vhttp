@@ -35,6 +35,14 @@ driver=$(ct_driver "$CT_TARGET_DIR/driver") || exit 1
 cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" --target-dir "$CT_TARGET_DIR/front" \
     || fail "ct-front build failed"
 front_bin=$CT_TARGET_DIR/front/release/ct-front
+# fhang <cpu-secs> <cmd>..: `hang` under an address-space cap too (RLIMIT_AS, CT_FRONT_KIB, default 6 GiB: below vrun's
+# 7G scope), so no ct-front run can take the machine's memory, whoever runs the gate; an over-cap run fails its allocation.
+front_kib=${CT_FRONT_KIB:-6291456}
+fhang() {
+    fh=$1
+    shift
+    (ulimit -v "$front_kib" && hang "$fh" "$@")
+}
 
 # dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
 # comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
@@ -68,7 +76,7 @@ front() {
     secs=$1 mode=$2 d=$3 o=$4
     shift 4
     rm -f "$o"
-    hang "$secs" "$front_bin" "$mode" "$d" "$o" "$@" || fail "ct-front $mode $d failed (or hit its $secs s CPU hang guard)"
+    fhang "$secs" "$front_bin" "$mode" "$d" "$o" "$@" || fail "ct-front $mode $d failed (or hit its $secs s CPU hang guard)"
     [ -f "$o" ] || fail "ct-front $mode $d wrote no $o"
 }
 
@@ -138,7 +146,7 @@ e9rc=0
 e9dumps=$(printf '%s' "e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,rp_aliasstatic,rp_attrm_local,rp_bscfg,rp_cfgattrtt,rp_cfgeval_v,rp_cfgtt,rp_passwrap" | tr ',' '\n' | grep -v '^e9fix$' | sed "s|.*|$CT_OUT/e9fix/mir-&.json|")
 e9dumps="$e9dumps $CT_OUT/e9arg/mir-rp_argfile.json $CT_OUT/e9cattr/mir-e9cattr.json"
 # shellcheck disable=SC2086 # $e9dumps is the list of dump paths (no spaces)
-hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" $e9dumps || e9rc=$?
+fhang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" $e9dumps || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
 grep_hits '(e9fix|shell|e9up|e9cfg|e9pmuse|e9vkg|e9attrm|e9passok|e9passbad|e9cfgeval|e9cattr|e9erase|e9mac|e9pm|revp_[a-z]+|rp_[a-z_]+|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
 diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
@@ -148,7 +156,7 @@ front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/
 rm -f "$CT_OUT/e9fix/e9-bad.txt"
 e9rc=0
 # shellcheck disable=SC2086 # as above, less e9up's
-hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
+fhang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
     $(printf '%s\n' $e9dumps | grep -v '/mir-e9up.json$') 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
 [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
@@ -162,7 +170,7 @@ json.dump(d, open(sys.argv[2], "w"), separators=(",", ":"), ensure_ascii=False)'
 rm -f "$CT_OUT/e9fix/e9-byteq.txt"
 e9rc=0
 # shellcheck disable=SC2086 # as above
-hang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
+fhang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
     $e9dumps 2> "$CT_OUT/e9fix/e9-byteq.err" || e9rc=$?
 [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
     || fail "e9: a crate named byteq outside crates/byteq was not refused (exit $e9rc)"
@@ -172,7 +180,7 @@ echo "ct-check: e9 fixtures $n/$n"
 r=$CT_OUT/e9fix/e9-erase.txt
 rm -f "$r"
 e9rc=0
-hang $t "$front_bin" "e9=$fx/e9/e9-crates-erase.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
+fhang $t "$front_bin" "e9=$fx/e9/e9-crates-erase.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
     "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9erase.json" "$CT_OUT/e9fix/mir-revp_derive.json" \
     "$CT_OUT/e9fix/mir-e9vkg.json" || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 erase fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
@@ -188,7 +196,7 @@ unset RUSTFLAGS
 r=$CT_OUT/e9args/e9.txt
 rm -f "$r"
 e9rc=0
-hang $t "$front_bin" "e9=$fx/e9/e9-args.txt" "$CT_OUT/e9args/mir-e9vkg.json" "$r" || e9rc=$?
+fhang $t "$front_bin" "e9=$fx/e9/e9-args.txt" "$CT_OUT/e9args/mir-e9vkg.json" "$r" || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] && [ "$(grep -v ' ok$' "$r" | LC_ALL=C sort)" = "e9 e9vkg::vkg Args
 e9-at e9vkg::vkg Args" ] || fail "e9 args: want exactly e9vkg::vkg Args (exit 3), got exit $e9rc: $(cat "$r" 2>/dev/null)"
 echo "ct-check: e9 args witness"
@@ -228,7 +236,7 @@ fe() {
     esac
     rm -f "$fe_r"
     fe_rc=0
-    hang $t "$front_bin" "e9=$fe_m" "$CT_OUT/e9feat-$1/mir-e9feat.json" "$fe_r" 2> "$fe_r.err" || fe_rc=$?
+    fhang $t "$front_bin" "e9=$fe_m" "$CT_OUT/e9feat-$1/mir-e9feat.json" "$fe_r" 2> "$fe_r.err" || fe_rc=$?
     [ "$fe_rc" -eq "$3" ] || fail "e9 features: shipped $1, recorded $2: ct-front exited $fe_rc, not $3: $(cat "$fe_r.err")"
     if [ "$3" -eq 0 ]; then fe_f=$fe_r; else fe_f=$fe_r.err; [ ! -f "$fe_r" ] || fail "e9 features: shipped $1, recorded $2: a report"; fi
     grep_hits "$4" "$fe_f" > /dev/null || fail "e9 features: shipped $1, recorded $2: no line matching $4 in $fe_f"
@@ -267,7 +275,7 @@ r=$CT_OUT/shipped/e9.txt
 rm -f "$r"
 e9rc=0
 # shellcheck disable=SC2046 # the dump paths have no spaces
-hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-os-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+fhang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-os-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
 e9want=0
 grep_hits -v '^e9-entry ' "$ct/expected-e9.txt" > /dev/null && e9want=3
@@ -465,7 +473,7 @@ taintrun() {
     shift
     rm -f "$tr_o"
     trc=0
-    hang $t "$front_bin" "taint=$tr_f,$tr_m" "$tr_d" "$tr_o" "$@" || trc=$?
+    fhang $t "$front_bin" "taint=$tr_f,$tr_m" "$tr_d" "$tr_o" "$@" || trc=$?
     [ -f "$tr_o" ] || fail "taint: ct-front exited $trc and wrote no $tr_o"
 }
 taintrun "$CT_OUT/taintfx/taint-ok.txt" "$tx/taint-ok.txt" "$tx/manifest.txt" "$CT_OUT/taintfx/mir-ct_taint.json"
@@ -571,3 +579,40 @@ CT_DUMP_DIR=$CT_OUT cargo test --release --locked -q -p ctmir --test json --test
 k=$(grep -c ' 0 with Unknown$' "$CT_OUT/dumps-test.log" || true)
 [ "$k" -eq "$n" ] || fail "dumps: $k of $n dumps decoded with no Unknown"
 echo "ct-check: dumps $k/$n"
+
+# CT-ASM (docs/design/ct-asm.md, CTASM-R15/R20): the verified ctasm::pipeline::asm_pipeline (ensures asm_report_sound) over
+# each executable of the shipped build, with every glue and crypto dump and both manifests: one line per manifest root,
+# `asm-root <path> ok stack=<d>`, `asm-root <path> absent` or `reject <path> <why>`; ct-front exits 3 on any reject line.
+# A reject is allowed only for a root of tools/ct-asm-pending.txt (`<path>\t<A10a|A10b|A11>`, the task that removes it);
+# a listed root must still reject in some executable and be a manifest root (a stale line fails), and verify.sh fails
+# while the file has a line.
+pend=${CT_ASM_PENDING:-$root/tools/ct-asm-pending.txt}
+a=$CT_OUT/asm
+rm -rf "${a:?}"
+mkdir -p "$a"
+awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A11)$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
+    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A11>"
+grep -v '^#' "$pend" | cut -f1 | LC_ALL=C sort > "$a/pending.txt"
+[ -z "$(LC_ALL=C uniq -d "$a/pending.txt")" ] || fail "asm: $pend lists a root twice"
+cat "$cm" "$pm" | awk '$1 == "root" { print $2 }' | LC_ALL=C sort -u > "$a/roots.txt"
+x=$(LC_ALL=C comm -23 "$a/pending.txt" "$a/roots.txt")
+[ -z "$x" ] || fail "asm: $pend lists roots no manifest names (remove the lines): $x"
+nx=0
+for x in $(find "$CT_TARGET_DIR/shipped/release" -maxdepth 1 -type f -perm -u+x | LC_ALL=C sort); do
+    nx=$((nx + 1))
+    o=$a/report-$(basename "$x").txt
+    arc=0
+    fhang $t "$front_bin" "asm=$x" "$shp/mir-crypto.json" "$o" "$shp/mir-tls.json" "$shp/mir-quictls.json" \
+        "$shp/mir-quic.json" "$shp/mir-loader.json" -- "$cm" "$pm" || arc=$?
+    { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$o" ] || fail "asm $x: ct-front exited $arc and wrote no report (above)"
+done
+[ "$nx" -gt 0 ] || fail "asm: no executable in $CT_TARGET_DIR/shipped/release"
+cat "$a"/report-*.txt | awk '$1 == "reject" { print $2 }' | LC_ALL=C sort -u > "$a/rejected.txt"
+x=$(LC_ALL=C comm -23 "$a/rejected.txt" "$a/pending.txt")
+[ -z "$x" ] || { grep -h '^reject ' "$a"/report-*.txt >&2; fail "asm: roots rejected (above) that $pend does not list: $x"; }
+x=$(LC_ALL=C comm -13 "$a/rejected.txt" "$a/pending.txt")
+[ -z "$x" ] || fail "asm: roots $pend lists that no executable rejects now (remove their lines): $x"
+ok=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "ok" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
+ab=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "absent" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
+pn=$(wc -l < "$a/pending.txt" | tr -d ' ')
+echo "ct-check: asm: $ok roots ok, $ab absent, $pn pending"
