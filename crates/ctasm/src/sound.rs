@@ -15,8 +15,10 @@
 //! two different `Declass` values (the theorem allows it; each run then goes on alone, which `desc` covers). The
 //! operand layer the groups share is `opnd_ok`. Each is proved by a lemma of its own (B3a: the operand layer, the
 //! order, the entry and the decoding at a load base; B3b-e: the groups, one `sound_<g>.rs` each), with the frozen
-//! signatures listed at `steps_all`. `lemma_cert_ct_given` is the induction: it holds now, given those predicates,
-//! and `theorem_cert_ct` (`cert_ok ==> ct_asm`, no other premise) is its corollary once every lemma exists.
+//! signatures listed at `steps_all`. `lemma_cert_ct_given` is the induction, given `steps_all`. The operand layer is
+//! proved (`sound_opnd::lemma_opnd_ok`, over `sound_val`, `sound_acc`, `sound_rd` and `sound_wr`), so
+//! `sound_opnd::lemma_cert_ct_steps` needs only `cert_ok` and `opnd_ok ==> steps_all`; `theorem_cert_ct`
+//! (`cert_ok ==> ct_asm`, no other premise) is its corollary once the four group lemmas exist.
 //!
 //! Declassify (design §6.4, obligation of B3): after the traces part at a `Declass` event, `ct_asm` still demands no
 //! fault in either run. `lemma_run1` carries the unary invariant `desc` alone, whatever the taint, so either run
@@ -336,7 +338,7 @@ pub open spec fn steps_all(e: Env) -> bool {
     steps_ok(e, Grp::AluMov) && steps_ok(e, Grp::Ctl) && steps_ok(e, Grp::ShArFl) && steps_ok(e, Grp::SseStr)
 }
 
-// ---- the operand layer (B3a proves `opnd_ok`; B3b-e may assume it) ----
+// ---- the operand layer (proved by `sound_opnd::lemma_opnd_ok`; B3b-e require it) ----
 
 /// The effective address `abs_ea` abstracts: one run's value, two runs' public lanes.
 pub open spec fn ea1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64) -> bool {

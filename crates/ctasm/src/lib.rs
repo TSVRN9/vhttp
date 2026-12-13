@@ -57,5 +57,7 @@ pub mod sound_bytes;
 pub mod sound_val;
 pub mod sound_acc;
 pub mod sound_rd;
+pub mod sound_wr;
+pub mod sound_opnd;
 pub mod infer;
 pub mod pipeline;

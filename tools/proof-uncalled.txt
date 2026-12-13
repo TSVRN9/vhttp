@@ -302,4 +302,4 @@ ctasm::witness_judge_bound	spec sanity witness (CT-ASM B1, judge_wit, no require
 ctasm::witness_judge_bt	spec sanity witness (CT-ASM B1, judge_wit, no requires): the fixture bt on a secret register makes CF secret and the jae reading it is refused, no caller by design
 ctasm::lemma_base_align16	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
 ctasm::lemma_image_low	entry fact (CT-ASM B1b, seed.rs): derived from entry_ok for theorem_cert_ct (B3), which does not exist yet; no caller until B3
-ctasm::lemma_cert_ct_given	the induction (CT-ASM B3a, sound.rs) given the step obligations; theorem_cert_ct calls it once B3b-e prove steps_all; no caller until then
+ctasm::lemma_cert_ct_steps	ct_asm from a certificate given opnd_ok ==> steps_all (CT-ASM B3a, sound_opnd.rs); theorem_cert_ct calls it once B3b-e prove the four group lemmas; no caller until then
