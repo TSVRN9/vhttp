@@ -39,6 +39,8 @@ pub mod sem_data;
 pub mod doit;
 pub mod seed;
 pub mod seed_abi;
+pub mod seed_core;
+pub mod seed_wit;
 pub mod taint;
 pub mod taint_ops;
 pub mod theorem;
