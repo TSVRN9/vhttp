@@ -107,15 +107,13 @@ pub proof fn lemma_agree_gpr_ctl(e: Env, f: Frame, a: AbsSt, g: Seq<AbsVal>, s1:
 /// What `desc` says that the step lemmas read without unfolding it.
 pub proof fn lemma_desc_parts_ctl(e: Env, f: Frame, a: AbsSt, s: MState)
     requires desc(e, f, a, s),
-    ensures frame_ok(e, f, s), wf(a), s.gpr.len() == 16,
-        forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] a.flags[k], crate::sound::flag_at(s.flags, k)),
+    ensures wf(a), s.gpr.len() == 16,
 {
 }
 
-pub proof fn lemma_agree_flags_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState)
-    requires agree(e, f, a, s1, s2),
-    ensures forall|k: int| 0 <= k < 6 ==> (#[trigger] a.flags[k]) is Pub
-        ==> crate::sound::flag_at(s1.flags, k) == crate::sound::flag_at(s2.flags, k),
+pub proof fn lemma_desc_frame_ctl(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s),
+    ensures frame_ok(e, f, s),
 {
 }
 
@@ -470,8 +468,9 @@ pub proof fn lemma_pop2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
         pop64(s1) matches Some((y1, q1, l1)) && pop64(s2) matches Some((y2, q2, l2)) && l1 == l2
             && lanes_eq(pop(e, a, next)->Some_0.0.sec, y1, y2) && agree(e, f, pop(e, a, next)->Some_0.1, q1, q2),
 {
-    lemma_pop1_ctl(e, f, a, s1, next);
-    lemma_pop1_ctl(e, f, a, s2, next);
+    hide(desc);
+    lemma_desc_parts_ctl(e, f, a, s1);
+    lemma_desc_parts_ctl(e, f, a, s2);
     let m = at_rsp(0i64);
     assert(rd2(e, f, a, s1, s2, m, Width::W8, next));
     assert(ea(s1, at_rsp(0i64)->Mem_0, s1.rip) == s1.gpr[4]);
@@ -537,6 +536,7 @@ pub proof fn lemma_pre_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
     hide(crate::judge_post::post_data);
     hide(crate::judge_post::vt_ok);
     lemma_desc_parts_ctl(e, f, a, s);
+    lemma_desc_frame_ctl(e, f, a, s);
     let img = e.img;
     let (wi, wn) = choose|i: Instr, n: nat| 1 <= n <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, n) is Some
         && #[trigger] crate::decode::encodes(i, pc, crate::judge::code_at(img, pc, n)->Some_0);
@@ -636,31 +636,52 @@ proof fn lemma_two_jmp_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
 
 // ---- Jcc ----
 
-/// A public condition reads defined flags.
-pub proof fn lemma_cond_some_ctl(fl: Seq<FlagT>, sf: Flags, c: Cond)
-    requires fl.len() == 6, forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] fl[k], crate::sound::flag_at(sf, k)),
-        cond_t(fl, c) is Pub,
-    ensures cond(c, sf) is Some,
+/// The events of a step with no data operand and no access: its `Pc` only, and the empty `Vt` of a non-DOIT form.
+pub open spec fn pc_leaks_ctl(r: u64) -> Seq<Leak> {
+    seq![Leak::Pc(r)] + Seq::<Leak>::empty() + seq![Leak::Vt(Seq::<u64>::empty())] + Seq::<Leak>::empty()
+}
+
+/// `step` at a `Jcc` whose condition is `b`: the branch's target or the next instruction, `rsp` unchanged.
+#[verifier::spinoff_prover]
+pub proof fn lemma_jcc_step_ctl(ctx: crate::sem::Ctx, s: MState, c: Cond, t: u64, n: nat, b: bool)
+    requires decoded(s) == Some((Instr::Jcc { c, t }, n)), cond(c, s1_ctl(s, n).flags) == Some(b),
+    ensures step(ctx, s) == StepOut::Next(with_rsp_rip(s1_ctl(s, n), rsp_of(s1_ctl(s, n)), if b { t } else { s1_ctl(s, n).rip }),
+        pc_leaks_ctl(s.rip)),
 {
-    assert(flag_ok(fl[0], crate::sound::flag_at(sf, 0)));
-    assert(flag_ok(fl[1], crate::sound::flag_at(sf, 1)));
-    assert(flag_ok(fl[3], crate::sound::flag_at(sf, 3)));
-    assert(flag_ok(fl[4], crate::sound::flag_at(sf, 4)));
-    assert(flag_ok(fl[5], crate::sound::flag_at(sf, 5)));
+    hide(cond);
+    hide(crate::sem::exec_alu);
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_shift);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+    hide(decoded);
+    assert(crate::sem::data_operands(Instr::Jcc { c, t }, s1_ctl(s, n)) =~= Seq::<u64>::empty());
+}
+
+/// A public condition reads defined flags.
+pub proof fn lemma_cond_some_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond)
+    requires desc(e, f, a, s), cond_t(a.flags, c) is Pub,
+    ensures cond(c, s.flags) is Some,
+{
+    assert(flag_ok(a.flags[0], crate::sound::flag_at(s.flags, 0)));
+    assert(flag_ok(a.flags[1], crate::sound::flag_at(s.flags, 1)));
+    assert(flag_ok(a.flags[3], crate::sound::flag_at(s.flags, 3)));
+    assert(flag_ok(a.flags[4], crate::sound::flag_at(s.flags, 4)));
+    assert(flag_ok(a.flags[5], crate::sound::flag_at(s.flags, 5)));
 }
 
 /// A public condition is the same in two runs whose public flags agree.
-pub proof fn lemma_cond_eq_ctl(fl: Seq<FlagT>, f1: Flags, f2: Flags, c: Cond)
-    requires fl.len() == 6,
-        forall|k: int| 0 <= k < 6 ==> (#[trigger] fl[k]) is Pub ==> crate::sound::flag_at(f1, k) == crate::sound::flag_at(f2, k),
-        cond_t(fl, c) is Pub,
-    ensures cond(c, f1) == cond(c, f2),
+pub proof fn lemma_cond_eq_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, c: Cond)
+    requires agree(e, f, a, s1, s2), a.flags.len() == 6, cond_t(a.flags, c) is Pub,
+    ensures cond(c, s1.flags) == cond(c, s2.flags),
 {
-    assert(fl[0] is Pub ==> crate::sound::flag_at(f1, 0) == crate::sound::flag_at(f2, 0));
-    assert(fl[1] is Pub ==> crate::sound::flag_at(f1, 1) == crate::sound::flag_at(f2, 1));
-    assert(fl[3] is Pub ==> crate::sound::flag_at(f1, 3) == crate::sound::flag_at(f2, 3));
-    assert(fl[4] is Pub ==> crate::sound::flag_at(f1, 4) == crate::sound::flag_at(f2, 4));
-    assert(fl[5] is Pub ==> crate::sound::flag_at(f1, 5) == crate::sound::flag_at(f2, 5));
+    assert(a.flags[0] is Pub ==> crate::sound::flag_at(s1.flags, 0) == crate::sound::flag_at(s2.flags, 0));
+    assert(a.flags[1] is Pub ==> crate::sound::flag_at(s1.flags, 1) == crate::sound::flag_at(s2.flags, 1));
+    assert(a.flags[3] is Pub ==> crate::sound::flag_at(s1.flags, 3) == crate::sound::flag_at(s2.flags, 3));
+    assert(a.flags[4] is Pub ==> crate::sound::flag_at(s1.flags, 4) == crate::sound::flag_at(s2.flags, 4));
+    assert(a.flags[5] is Pub ==> crate::sound::flag_at(s1.flags, 5) == crate::sound::flag_at(s2.flags, 5));
 }
 
 #[verifier::spinoff_prover]
@@ -670,26 +691,52 @@ proof fn lemma_one_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Co
 {
     hide(crate::decode::encodes);
     hide(desc);
-    hide(crate::judge_post::vt_ok);
-    hide(crate::sem::exec_alu);
-    hide(crate::sem::exec_mov);
-    hide(crate::sem::exec_shift);
-    hide(crate::sem::exec_arith);
-    hide(crate::sem::exec_flag);
-    hide(crate::sem::exec_sse);
-    hide(crate::sem::exec_str);
-    hide(crate::judge_post::post_data);
+    hide(refine);
+    hide(decoded);
+    hide(step);
+    hide(crate::judge_post::post);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Jcc { c, t }, n, succ);
-    reveal(post_ctl);
+    lemma_post_jcc_ctl(e, c, t, pc, n, a, succ);
     let u = s1_ctl(s, n);
     lemma_desc_parts_ctl(e, f, a, u);
-    lemma_cond_some_ctl(a.flags, u.flags, c);
+    lemma_cond_some_ctl(e, f, a, u, c);
     let b = cond(c, u.flags)->Some_0;
     let w = with_rsp_rip(u, rsp_of(u), if b { wrap(f.b + t) } else { u.rip });
     assert(w.gpr =~= u.gpr);
+    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s, c, wrap(f.b + t), n, b);
     lemma_refine_desc_ctl(e, f, a, u, c, b);
     lemma_desc_same_ctl(e, f, refine(a, c, b), u, w);
     if b { assert(at_succ(e, f, succ, 0, w)); } else { assert(at_succ(e, f, succ, 1, w)); }
+}
+
+/// What `post` gives at a `Jcc`: a public condition and the two refined edges.
+#[verifier::spinoff_prover]
+pub proof fn lemma_post_jcc_ctl(e: Env, c: Cond, t: u64, pc: u64, n: nat, a: AbsSt, succ: Seq<(u64, AbsSt)>)
+    requires post(e, Instr::Jcc { c, t }, pc, n, a) == Some(succ),
+    ensures cond_t(a.flags, c) is Pub, succ == seq![(t, refine(a, c, true)), ((pc + n) as u64, refine(a, c, false))],
+{
+    hide(crate::judge_post::vt_ok);
+    hide(crate::judge_post::post_data);
+    hide(refine);
+    hide(cond_t);
+    reveal(post_ctl);
+}
+
+/// The states after a branch both runs take: described by the edge's refinement and related by it.
+#[verifier::spinoff_prover]
+proof fn lemma_jcc_states_ctl(e: Env, f: Frame, a: AbsSt, u1: MState, u2: MState, c: Cond, b: bool, w1: MState, w2: MState)
+    requires desc(e, f, a, u1), desc(e, f, a, u2), agree(e, f, a, u1, u2), cond(c, u1.flags) == Some(b),
+        cond(c, u2.flags) == Some(b), but_gpr_ctl(u1, w1), but_gpr_ctl(u2, w2), w1.gpr == u1.gpr, w2.gpr == u2.gpr,
+    ensures desc(e, f, refine(a, c, b), w1), desc(e, f, refine(a, c, b), w2), agree(e, f, refine(a, c, b), w1, w2),
+{
+    let r = refine(a, c, b);
+    lemma_refine_desc_ctl(e, f, a, u1, c, b);
+    lemma_refine_desc_ctl(e, f, a, u2, c, b);
+    lemma_desc_same_ctl(e, f, r, u1, w1);
+    lemma_desc_same_ctl(e, f, r, u2, w2);
+    lemma_desc_parts_ctl(e, f, a, u2);
+    lemma_refine_agree_ctl(e, f, a, u1, u2, c, b);
+    lemma_agree_same_ctl(e, f, r, u1, u2, w1, w2);
 }
 
 #[verifier::spinoff_prover]
@@ -702,37 +749,27 @@ proof fn lemma_two_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     hide(crate::decode::encodes);
     hide(desc);
     hide(agree);
-    hide(crate::judge_post::vt_ok);
-    hide(crate::sem::exec_alu);
-    hide(crate::sem::exec_mov);
-    hide(crate::sem::exec_shift);
-    hide(crate::sem::exec_arith);
-    hide(crate::sem::exec_flag);
-    hide(crate::sem::exec_sse);
-    hide(crate::sem::exec_str);
-    hide(crate::judge_post::post_data);
+    hide(refine);
+    hide(decoded);
+    hide(step);
+    hide(crate::judge_post::post);
     lemma_pre_ctl(e, f, pc, a, s1, Instr::Jcc { c, t }, n, succ);
     lemma_pre_ctl(e, f, pc, a, s2, Instr::Jcc { c, t }, n, succ);
-    reveal(post_ctl);
+    lemma_post_jcc_ctl(e, c, t, pc, n, a, succ);
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     lemma_desc_parts_ctl(e, f, a, u1);
     lemma_desc_parts_ctl(e, f, a, u2);
     lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
-    lemma_agree_flags_ctl(e, f, a, u1, u2);
-    lemma_cond_some_ctl(a.flags, u1.flags, c);
-    lemma_cond_eq_ctl(a.flags, u1.flags, u2.flags, c);
+    lemma_cond_some_ctl(e, f, a, u1, c);
+    lemma_cond_eq_ctl(e, f, a, u1, u2, c);
     let b = cond(c, u1.flags)->Some_0;
     let y = if b { wrap(f.b + t) } else { u1.rip };
     let (w1, w2) = (with_rsp_rip(u1, rsp_of(u1), y), with_rsp_rip(u2, rsp_of(u2), y));
     assert(w1.gpr =~= u1.gpr && w2.gpr =~= u2.gpr);
+    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s1, c, wrap(f.b + t), n, b);
+    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s2, c, wrap(f.b + t), n, b);
     let r = refine(a, c, b);
-    lemma_refine_desc_ctl(e, f, a, u1, c, b);
-    lemma_refine_desc_ctl(e, f, a, u2, c, b);
-    lemma_desc_same_ctl(e, f, r, u1, w1);
-    lemma_desc_same_ctl(e, f, r, u2, w2);
-    lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
-    lemma_refine_agree_ctl(e, f, a, u1, u2, c, b);
-    lemma_agree_same_ctl(e, f, r, u1, u2, w1, w2);
+    lemma_jcc_states_ctl(e, f, a, u1, u2, c, b, w1, w2);
     let j: int = if b { 0 } else { 1 };
     assert(at_succ(e, f, succ, j, w1) && at_succ(e, f, succ, j, w2) && agree(e, f, succ[j].1, w1, w2));
 }
