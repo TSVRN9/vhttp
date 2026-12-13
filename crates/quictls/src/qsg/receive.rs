@@ -282,6 +282,63 @@ pub proof fn lemma_rx_post(
     }
 }
 
+/// `refeed`'s outcome from the pipeline's step and the feed's (split out of `refeed` for rlimit).
+proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
+    now: u64, r: SpecRand, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>)
+    requires
+        conn_inv(v0.h3s.conn),
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        max <= MAX_FEED,
+        dgram_g(d) <= max,
+        v0.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v0.h3s.conn),
+        v_loads_ok(v0.h3s.conn),
+        h3s_step_refeed(v0.h3s, v0.keys, d, path, now, r.refeed, s2b.h3s),
+        s2b == (SpecQuicServer { h3s: s2b.h3s, ..v0 }),
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb),
+        qsg_core_ok(v),
+        v == (SpecQuicServer {
+            h3s: v.h3s,
+            tls: v.tls,
+            keys: v.keys,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..s2b
+        }),
+        conn_inv(v.h3s.conn),
+    ensures
+        refeed_post(v0, v, d, path, now, r, max, s2b),
+{
+    let c0 = v0.h3s.conn;
+    let cb = s2b.h3s.conn;
+    let g = dgram_g(d);
+    reveal(h3s_step_refeed);
+    lemma_refeed_pipe(c0, v0.keys, d, path, now, r.refeed, cb);
+    lemma_loads_g(cb, c0, g);
+    lemma_kept_g_elim(cb, c0, g);
+    reveal(qs_ensures_feed);
+    let c = v.h3s.conn;
+    lemma_ev_fed(c, cb);
+    if c.v_phase_spec() is Open {
+        assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
+            if !(k is OneRtt) {
+                assert(!c.v_live(k));
+            }
+        }
+        lemma_held_ok_of(c);
+    }
+    assert(v_loads_ok(c)) by {
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+            assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+        }
+    }
+    reveal(refeed_post);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
     /// The datagram's 1-RTT packet again under the keys TLS just installed, then the 1-RTT CRYPTO bytes it added, to
     /// TLS (legacy `refeed_b`). Any such byte is unexpected_message, a close TLS requires at once.
@@ -326,34 +383,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             reveal(h3s_step_refeed);
             lemma_refeed_pipe(c0, v0.keys, d@, path, now, r.refeed@, cb);
             lemma_core_kept_g(v0, s2b, g);
-            lemma_loads_g(cb, c0, g);
-            lemma_kept_g_elim(cb, c0, g);
         }
         let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));
         proof {
-            reveal(qs_ensures_feed);
-            let v = self.view();
-            let c = v.h3s.conn;
             self.s.lemma_wf();
-            lemma_ev_fed(c, cb);
-            if c.v_phase_spec() is Open {
-                assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
-                assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k)
-                    by {
-                    if !(k is OneRtt) {
-                        assert(!c.v_live(k));
-                    }
-                }
-                lemma_held_ok_of(c);
-            }
-            assert(v_loads_ok(c)) by {
-                assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
-                    assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
-                }
-            }
-            assert(qs_ensures_feed(s2b, v, Level::OneRtt, now, qs_rand(*r), true, max as nat, ok, wx.0, wx.1));
-            reveal(refeed_post);
-            assert(refeed_post(v0, v, d@, path, now, qs_rand(*r), max as nat, s2b));
+            lemma_refeed_end(v0, s2b, self.view(), d@, path, now, qs_rand(*r), max as nat, ok, wx.0, wx.1);
         }
     }
 
