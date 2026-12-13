@@ -91,7 +91,7 @@ pub proof fn lemma_src_pair(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     }
 }
 
-/// The register-register and load-op forms (every SSE op `exec_sse` leaves to `sse_val`).
+/// The register-register and memory-source forms (every SSE op `exec_sse` leaves to `sse_val`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_op_gen(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64, ctx: Ctx, op: Sse, ps: PsKind,
     dst: Opnd, src: Opnd, imm: u8)

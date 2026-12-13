@@ -242,16 +242,6 @@ pub proof fn lemma_lane_eq(x1: u128, x2: u128, eb: nat, k: nat)
 
 // ---- lane masks ----
 
-/// Lane `j` of a single lane `i` set or clear.
-pub proof fn lemma_bit16_on(b: bool, i: u16, j: int)
-    requires 0 <= j < 16, i < 16,
-    ensures bit16(on16(b, i), j) == (b && i as int == j),
-{
-    let k = j as u16;
-    assert(i < 16 && k < 16 ==> ((((1u16 << i) >> k) & 1u16 == 1u16) == (i == k))) by (bit_vector);
-    assert(i < 16 && k < 16 ==> (((0u16 >> k) & 1u16 == 1u16) == false)) by (bit_vector);
-}
-
 pub proof fn lemma_bit16_g0(b0: bool, b1: bool, b2: bool, b3: bool, j: int)
     requires 0 <= j < 16,
     ensures bit16(on16(b0, 0) | on16(b1, 1) | on16(b2, 2) | on16(b3, 3), j) == ((j == 0 && b0) || (j == 1 && b1) || (j == 2 && b2) || (j == 3 && b3)),

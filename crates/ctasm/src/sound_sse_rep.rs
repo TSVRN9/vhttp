@@ -554,36 +554,52 @@ pub proof fn lemma_rep_shape(e: Env, a: AbsSt, w: Width, movs: bool)
     }));
 }
 
-/// The regions and offsets of a `rep`'s pointers, in two runs.
-pub open spec fn rep_sp(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool, od1: int, od2: int, os1: int, os2: int) -> bool {
+/// The destination pointer's region and offsets, in two runs.
+pub open spec fn rep_sp_d(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, od1: int, od2: int) -> bool {
     let eb = width_bytes(w);
     let ebi = eb as int;
     let c = gpr(a, Gpr::Rcx);
     let di = gpr(a, Gpr::Rdi);
-    let si = gpr(a, Gpr::Rsi);
     let k = s1.gpr[1] as nat;
     let n = (k * eb) as nat;
-    let (xd, xs) = (s1.gpr[7], s1.gpr[6]);
+    let xd = s1.gpr[7];
     let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-    &&& s1.gpr[1] == s2.gpr[1] && (movs ==> s1.gpr[6] == s2.gpr[6]) && s1.gpr[7] == s2.gpr[7]
+    &&& s1.gpr[1] == s2.gpr[1] && s1.gpr[7] == s2.gpr[7]
     &&& di.kind == Kind::Ptr(rd) && c.kind is Num && c.range.lo <= k <= c.range.hi
     &&& di.range.hi + c.range.hi * ebi <= i128_max()
     &&& ptr_off(f, rd, od1, xd) && ptr_off(f, rd, od2, xd) && di.range.lo <= od1 <= di.range.hi && di.range.lo <= od2 <= di.range.hi
     &&& od1 + k * eb <= di.range.hi + c.range.hi * ebi && od2 + k * eb <= di.range.hi + c.range.hi * ebi
     &&& n > 0 ==> wreg(e, rd) && span_at(e, f, rd, od1, xd, n) && span_at(e, f, rd, od2, xd, n)
         && mapped(s1, xd, n) && mapped(s2, xd, n) && writable(s1, xd, n) && writable(s2, xd, n)
-    &&& movs ==> si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max()
-        && ptr_off(f, rs, os1, xs) && ptr_off(f, rs, os2, xs) && si.range.lo <= os1 <= si.range.hi && si.range.lo <= os2 <= si.range.hi
-        && os1 + k * eb <= si.range.hi + c.range.hi * ebi && os2 + k * eb <= si.range.hi + c.range.hi * ebi
-        && (n > 0 ==> span_at(e, f, rs, os1, xs, n) && span_at(e, f, rs, os2, xs, n) && mapped(s1, xs, n) && mapped(s2, xs, n))
 }
 
-/// The pointers' spans.
+/// The source pointer's region and offsets, in two runs.
+pub open spec fn rep_sp_s(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, os1: int, os2: int) -> bool {
+    let eb = width_bytes(w);
+    let ebi = eb as int;
+    let c = gpr(a, Gpr::Rcx);
+    let si = gpr(a, Gpr::Rsi);
+    let k = s1.gpr[1] as nat;
+    let n = (k * eb) as nat;
+    let xs = s1.gpr[6];
+    let rs = rep_span(e, si, c, ebi, false)->Some_0;
+    &&& s1.gpr[6] == s2.gpr[6]
+    &&& si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max()
+    &&& ptr_off(f, rs, os1, xs) && ptr_off(f, rs, os2, xs) && si.range.lo <= os1 <= si.range.hi && si.range.lo <= os2 <= si.range.hi
+    &&& os1 + k * eb <= si.range.hi + c.range.hi * ebi && os2 + k * eb <= si.range.hi + c.range.hi * ebi
+    &&& (n > 0 ==> span_at(e, f, rs, os1, xs, n) && span_at(e, f, rs, os2, xs, n) && mapped(s1, xs, n) && mapped(s2, xs, n))
+}
+
+/// The regions and offsets of a `rep`'s pointers, in two runs.
+pub open spec fn rep_sp(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool, od1: int, od2: int, os1: int, os2: int) -> bool {
+    rep_sp_d(e, f, a, s1, s2, w, od1, od2) && (movs ==> rep_sp_s(e, f, a, s1, s2, w, os1, os2))
+}
+
+/// The destination's span.
 #[verifier::spinoff_prover]
-pub proof fn lemma_rep_spans(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool) -> (r: (int, int, int, int))
+pub proof fn lemma_rep_dst(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool) -> (r: (int, int))
     requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, movs) is Some,
-    ensures rep_sp(e, f, a, s1, s2, w, movs, r.0, r.1, r.2, r.3),
+    ensures rep_sp_d(e, f, a, s1, s2, w, r.0, r.1),
 {
     lemma_rep_shape(e, a, w, movs);
     let eb = width_bytes(w);
@@ -591,16 +607,15 @@ pub proof fn lemma_rep_spans(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
     assert(1 <= eb);
     let c = gpr(a, Gpr::Rcx);
     let di = gpr(a, Gpr::Rdi);
-    let si = gpr(a, Gpr::Rsi);
-    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6 && gpr_index(Gpr::Rdi) == 7);
-    assert(c == a.gpr[1] && di == a.gpr[7] && si == a.gpr[6]);
+    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rdi) == 7);
+    assert(c == a.gpr[1] && di == a.gpr[7]);
     assert(lanes_eq(c.sec, s1.gpr[1], s2.gpr[1]) && lanes_eq(di.sec, s1.gpr[7], s2.gpr[7]));
     assert(c.sec == 0 && di.sec == 0);
     lemma_lanes_all(s1.gpr[1], s2.gpr[1]);
     lemma_lanes_all(s1.gpr[7], s2.gpr[7]);
     let k = s1.gpr[1] as nat;
     let n = (k * eb) as nat;
-    let (xd, xs) = (s1.gpr[7], s1.gpr[6]);
+    let xd = s1.gpr[7];
     assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
     let rd = rep_span(e, di, c, ebi, true)->Some_0;
     let od1 = lemma_rep_span(e, f, s1, di, c, eb, true, xd, k);
@@ -608,33 +623,58 @@ pub proof fn lemma_rep_spans(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
     assert(span_ok(e, rd, di.range.lo as int, di.range.hi + c.range.hi * ebi, rep_elt(di, c, ebi), true));
     assert(di.kind == Kind::Ptr(rd) && c.kind is Num && c.range.lo <= k <= c.range.hi);
     assert(di.range.hi + c.range.hi * ebi <= i128_max());
-    let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-    let (os1, os2) = if movs {
-        assert(lanes_eq(si.sec, s1.gpr[6], s2.gpr[6]) && si.sec == 0);
-        lemma_lanes_all(s1.gpr[6], s2.gpr[6]);
-        assert(span_ok(e, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi, rep_elt(si, c, ebi), false));
-        assert(si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max());
-        (lemma_rep_span(e, f, s1, si, c, eb, false, xs, k), lemma_rep_span(e, f, s2, si, c, eb, false, xs, k))
-    } else { (0int, 0int) };
     if n > 0 {
         lemma_span_mapped(e, f, s1, rd, od1, xd, n);
         lemma_span_mapped(e, f, s2, rd, od2, xd, n);
-        if movs {
-            lemma_span_mapped(e, f, s1, rs, os1, xs, n);
-            lemma_span_mapped(e, f, s2, rs, os2, xs, n);
-        }
     }
-    assert(s1.gpr[1] == s2.gpr[1] && (movs ==> s1.gpr[6] == s2.gpr[6]) && s1.gpr[7] == s2.gpr[7]);
-    assert(ptr_off(f, rd, od1, xd) && ptr_off(f, rd, od2, xd) && di.range.lo <= od1 <= di.range.hi && di.range.lo <= od2 <= di.range.hi);
-    assert(od1 + k * eb <= di.range.hi + c.range.hi * ebi && od2 + k * eb <= di.range.hi + c.range.hi * ebi);
-    assert(n > 0 ==> wreg(e, rd) && span_at(e, f, rd, od1, xd, n) && span_at(e, f, rd, od2, xd, n));
-    assert(n > 0 ==> mapped(s1, xd, n) && mapped(s2, xd, n) && writable(s1, xd, n) && writable(s2, xd, n));
+    (od1, od2)
+}
+
+/// The source's span (`rep movs`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_rep_src(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width) -> (r: (int, int))
+    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, true) is Some,
+        s1.gpr[1] == s2.gpr[1],
+    ensures rep_sp_s(e, f, a, s1, s2, w, r.0, r.1),
+{
+    lemma_rep_shape(e, a, w, true);
+    let eb = width_bytes(w);
+    let ebi = eb as int;
+    let c = gpr(a, Gpr::Rcx);
+    let si = gpr(a, Gpr::Rsi);
+    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6);
+    assert(c == a.gpr[1] && si == a.gpr[6]);
+    assert(lanes_eq(si.sec, s1.gpr[6], s2.gpr[6]));
+    let k = s1.gpr[1] as nat;
+    let n = (k * eb) as nat;
+    let xs = s1.gpr[6];
+    assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
+    let rs = rep_span(e, si, c, ebi, false)->Some_0;
+    assert(si.sec == 0);
+    lemma_lanes_all(s1.gpr[6], s2.gpr[6]);
+    assert(span_ok(e, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi, rep_elt(si, c, ebi), false));
+    assert(si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max());
+    let os1 = lemma_rep_span(e, f, s1, si, c, eb, false, xs, k);
+    let os2 = lemma_rep_span(e, f, s2, si, c, eb, false, xs, k);
+    if n > 0 {
+        lemma_span_mapped(e, f, s1, rs, os1, xs, n);
+        lemma_span_mapped(e, f, s2, rs, os2, xs, n);
+    }
+    (os1, os2)
+}
+
+/// The pointers' spans.
+pub proof fn lemma_rep_spans(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool) -> (r: (int, int, int, int))
+    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, movs) is Some,
+    ensures rep_sp(e, f, a, s1, s2, w, movs, r.0, r.1, r.2, r.3),
+{
+    let (od1, od2) = lemma_rep_dst(e, f, a, s1, s2, w, movs);
     if movs {
-        assert(ptr_off(f, rs, os1, xs) && ptr_off(f, rs, os2, xs) && si.range.lo <= os1 <= si.range.hi && si.range.lo <= os2 <= si.range.hi);
-        assert(os1 + k * eb <= si.range.hi + c.range.hi * ebi && os2 + k * eb <= si.range.hi + c.range.hi * ebi);
-        assert(n > 0 ==> span_at(e, f, rs, os1, xs, n) && span_at(e, f, rs, os2, xs, n) && mapped(s1, xs, n) && mapped(s2, xs, n));
+        let (os1, os2) = lemma_rep_src(e, f, a, s1, s2, w);
+        (od1, od2, os1, os2)
+    } else {
+        (od1, od2, 0int, 0int)
     }
-    (od1, od2, os1, os2)
 }
 
 /// `rep`'s memory facts, the hypotheses of the state lemmas.
