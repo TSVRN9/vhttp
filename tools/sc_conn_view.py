@@ -273,6 +273,7 @@ CIDS_STEP['poll_cid_updates'] = [
     'old.cids.cid_updates)',
     'forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) '
     'is AddToken || new_out[i] is RemoveToken',
+    'new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP',
 ]
 
 

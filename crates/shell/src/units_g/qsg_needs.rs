@@ -1,5 +1,7 @@
 //! `QsNeeds` at the shipped `QuicServerG` (CUTOVER): each item is one call into quictls's proof of it. N7 (rulings
 //! COORD-R3, COORD-R3b): `qs_paths` is quictls's (`api_spec/qs_view.rs`, the connection's paths and the stash's).
+//! N9: `quictls::api::lemma_issues`. N11 (ruling COORD-R5): `cid_routed`/`cid_clean` are quictls's `qs_routed`/
+//! `qs_clean` (the connection's `routed_g` and `dirty_g`, quic::conn::cid_route), `quictls::api::lemma_routed`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -16,6 +18,7 @@ use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::qs_paths;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+use super::needs::QsNeeds;
 #[allow(unused_imports)]
 use quictls::qsg::paths::*;
 use h3::conn::H3Conn;
@@ -164,6 +167,59 @@ pub proof fn lemma_qsg_issues(
             )->Some_0,
 {
     quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
+}
+
+impl<'a> QsNeeds<'a> for Shipped<'a> {
+    open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
+        qs_paths(v)
+    }
+
+    proof fn lemma_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId) {
+        lemma_qsg_paths(old, new, path);
+    }
+
+    proof fn lemma_issues(
+        old: SpecQuicServer,
+        new: SpecQuicServer,
+        d: Seq<u8>,
+        path: PathId,
+        now: u64,
+        r: SpecRand,
+        rand: Seq<u8>,
+        ev: Seq<AppEvent>,
+        prog: (nat, nat, nat),
+        tp: quic::tp::TransportParams,
+        p: Option<PathId>,
+        o: Seq<u8>,
+    ) {
+        lemma_qsg_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
+    }
+
+    open spec fn cid_routed(v: SpecQuicServer) -> Set<Seq<u8>> {
+        quictls::api::qs_routed(v)
+    }
+
+    open spec fn cid_clean(v: SpecQuicServer) -> bool {
+        quictls::api::qs_clean(v)
+    }
+
+    proof fn lemma_routed(
+        old: SpecQuicServer,
+        new: SpecQuicServer,
+        out: Seq<quic::route::CidUpdate>,
+        d: Seq<u8>,
+        path: PathId,
+        now: u64,
+        r: SpecRand,
+        rand: Seq<u8>,
+        ev: Seq<AppEvent>,
+        prog: (nat, nat, nat),
+        tp: quic::tp::TransportParams,
+        p: Option<PathId>,
+        o: Seq<u8>,
+    ) {
+        quictls::api::lemma_routed(old, new, out, d, path, now, r, rand, ev, prog, tp, p, o);
+    }
 }
 
 } // verus!

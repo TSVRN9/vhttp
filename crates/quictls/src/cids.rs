@@ -516,7 +516,7 @@ pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
 
 /// N11: a poll's updates are the log, then token updates only.
 pub open spec fn polled_out(l: Seq<CidUpdate>, out: Seq<CidUpdate>) -> bool {
-    &&& l.len() <= out.len()
+    &&& l.len() <= out.len() <= l.len() + 2 * quic::cid::PEER_CID_CAP
     &&& forall|i: int| 0 <= i < l.len() ==> #[trigger] out[i] == l[i]
     &&& forall|i: int| l.len() <= i < out.len() ==> (#[trigger] out[i]) is AddToken || out[i] is RemoveToken
 }

@@ -87,6 +87,7 @@ impl Connection {
                 old(self).view_spec().cids.cid_updates),
             forall|i: int| old(out)@.len() + old(self).view_spec().cids.cid_updates.len() <= i < final(out)@.len()
                 ==> (#[trigger] final(out)@[i]) is AddToken || final(out)@[i] is RemoveToken,
+            final(out)@.len() <= old(out)@.len() + old(self).view_spec().cids.cid_updates.len() + 2 * PEER_CID_CAP,
     {
         self.poll_cid_updates_body(out)
     }

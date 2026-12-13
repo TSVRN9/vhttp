@@ -1493,6 +1493,7 @@ pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection
         new.view_spec().cids.dirty_g == old.view_spec().cids.dirty_g + (if log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) { 0nat } else { 1nat }),
         old.view_spec().cids.dirty_g == 0 && log_fresh(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates) ==> route_valid(old.view_spec().cids.routed_g, old.view_spec().cids.cid_updates),
         forall|i: int| old_out@.len() + old.view_spec().cids.cid_updates.len() <= i < new_out@.len() ==> (#[trigger] new_out@[i]) is AddToken || new_out@[i] is RemoveToken,
+        new_out@.len() <= old_out@.len() + old.view_spec().cids.cid_updates.len() + 2 * PEER_CID_CAP,
     ensures
         conn_step_poll_cid_updates(old.view_spec(), new.view_spec(), old_out@, new_out@),
 {

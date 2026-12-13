@@ -741,6 +741,7 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })
     &&& old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, old.cids.cid_updates)
     &&& forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) is AddToken || new_out[i] is RemoveToken
+    &&& new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP
 }
 
 /// `poll_stream_events` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

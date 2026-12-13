@@ -63,14 +63,14 @@ pub fn apply_all<R: RouteApi>(
     requires
         old(route).wf(),
         out.wf(),
-        out@.len() <= UPDATES_CAP,
-        old(b).n() >= UPDATES_CAP as nat * x_rt(),
+        out@.len() <= POLL_OUT_CAP,
+        old(b).n() >= POLL_OUT_CAP as nat * x_rt(),
         apply_pre(old(route).view(), c, s0, s1, ks, out@),
     ensures
         final(route).wf(),
         route_applied(old(route).view(), c, out@, final(route).view()),
         applied_ok(old(route).view(), c, s0, ks, out@, final(route).view()),
-        old(b).n() - final(b).n() <= UPDATES_CAP as nat * x_rt(),
+        old(b).n() - final(b).n() <= POLL_OUT_CAP as nat * x_rt(),
 {
     let ghost t0 = route.view();
     let ghost b0 = b.n();
@@ -87,12 +87,12 @@ pub fn apply_all<R: RouteApi>(
             route.wf(),
             out.wf(),
             n == out@.len(),
-            n <= UPDATES_CAP,
+            n <= POLL_OUT_CAP,
             j <= n,
             route_chain(t0, c, out@.take(j as int), route.view(), ts, oks),
             applied_ok(t0, c, s0, ks, out@.take(j as int), route.view()),
             apply_pre(t0, c, s0, s1, ks, out@),
-            b0 >= UPDATES_CAP as nat * x_rt(),
+            b0 >= POLL_OUT_CAP as nat * x_rt(),
             b0 - b.n() <= j * x_rt(),
         decreases n - j,
     {
@@ -136,9 +136,9 @@ pub fn apply_all<R: RouteApi>(
         assert(out@.take(n as int) =~= out@);
         assert(route_chain(t0, c, out@, route.view(), ts, oks));
         let x = x_rt();
-        assert(n * x <= UPDATES_CAP as nat * x) by (nonlinear_arith)
+        assert(n * x <= POLL_OUT_CAP as nat * x) by (nonlinear_arith)
             requires
-                n <= UPDATES_CAP,
+                n <= POLL_OUT_CAP,
         ;
     }
 }
@@ -234,9 +234,9 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost a = q.view();
     let out = q.poll_cid_updates(Tracked(b));
     proof {
+        lemma_tail_fresh::<S>(t0, c, a, ks);
         S::lemma_routed(a, q.view(), out@, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
             arbitrary(), arbitrary(), arbitrary(), arbitrary());
-        assert(out@ == qlog(a));
         lemma_tail_apply_pre::<S>(t0, c, a, q.view(), ks, out@);
     }
     apply_all(route, c, &out, Ghost(S::cid_routed(a)), Ghost(S::cid_routed(q.view())), Ghost(ks), Tracked(b));
@@ -308,6 +308,7 @@ pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQui
         shell_sent(a, z),
     ensures
         S::cid_routed(z) == S::cid_routed(a),
+        S::cid_clean(z) == S::cid_clean(a),
         no_adds(qlog(a)) ==> no_adds(qlog(z)),
 {
     S::lemma_routed(a, z, arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(), arbitrary(),
