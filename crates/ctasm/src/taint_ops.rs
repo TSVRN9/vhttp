@@ -14,11 +14,9 @@
 //!   stack_args)`) agree; the image is never written and agrees everywhere (`seed::pub_eq`);
 //! - a stack slot `(o, v)`: the 8 bytes at `rsp0 + o` hold a value `v` describes;
 //! - a `CmpFact`: the flags are those of that `cmp` or `test` on the named registers' current values.
-#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::wmod;
-#[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
@@ -199,6 +197,17 @@ pub open spec fn le_val(a: AbsVal, b: AbsVal) -> bool {
 /// `Pub <= Sec <= Undef`.
 pub open spec fn le_flag(a: FlagT, b: FlagT) -> bool { a == b || b is Undef || (a is Pub && b is Sec) }
 
+/// Some slot of `a` at `o` is below `v`.
+pub open spec fn slot_ok(a: AbsSt, o: i128, v: AbsVal) -> bool {
+    exists|i: int| #![trigger a.stk[i]] 0 <= i < a.stk.len() && a.stk[i].0 == o && le_val(a.stk[i].1, v)
+}
+
+/// Each slot of `b` is covered by a slot of `a` at its offset (the call is the trigger, so a proof of it has a
+/// ground term to start from).
+pub open spec fn stk_below(a: AbsSt, b: AbsSt) -> bool {
+    forall|j: int| 0 <= j < b.stk.len() ==> #[trigger] slot_ok(a, b.stk[j].0, b.stk[j].1)
+}
+
 /// The order of §6.2 item 4: each register, flag, lane, memory claim and stack slot of `b` holds wherever `a`'s do.
 pub open spec fn le(a: AbsSt, b: AbsSt) -> bool {
     &&& wf(a) && wf(b)
@@ -206,8 +215,7 @@ pub open spec fn le(a: AbsSt, b: AbsSt) -> bool {
     &&& forall|k: int| 0 <= k < 6 ==> le_flag(#[trigger] a.flags[k], b.flags[k])
     &&& forall|k: int| 0 <= k < 16 ==> le_sec16(#[trigger] a.xmm[k], b.xmm[k])
     &&& forall|r: Region, o: int| #[trigger] pub_at(b, r, o) ==> pub_at(a, r, o)
-    &&& forall|j: int| 0 <= j < b.stk.len() ==> exists|i: int| #![trigger a.stk[i]]
-        0 <= i < a.stk.len() && a.stk[i].0 == (#[trigger] b.stk[j]).0 && le_val(a.stk[i].1, b.stk[j].1)
+    &&& stk_below(a, b)
     &&& b.cmp is None || b.cmp == a.cmp
 }
 
@@ -250,6 +258,589 @@ pub open spec fn join(a: AbsSt, b: AbsSt) -> AbsSt {
         cmp: if a.cmp == b.cmp { a.cmp } else { None },
         depth: a.depth,
     }
+}
+
+
+// ---- widen (infer's loop head: a bound that moved jumps to the extreme, so a chain of states is finite) ----
+
+/// `a` joined with `b`, except a bound of `b` outside `a`'s jumps to the extreme of the kind (a number's unsigned
+/// span, a pointer's i128 span), and the `lt` bound stays only if `b` implies it.
+pub open spec fn widen_range(k: Kind, a: Range, b: Range) -> Range {
+    let mn: i128 = if k is Num { 0 } else { i128_min() as i128 };
+    let mx: i128 = if k is Num { (two64() - 1) as i128 } else { i128_max() as i128 };
+    Range {
+        lo: if b.lo < a.lo { if mn < b.lo { mn } else { b.lo } } else { a.lo },
+        hi: if b.hi > a.hi { if mx > b.hi { mx } else { b.hi } } else { a.hi },
+        lt: match (a.lt, b.lt) {
+            (Some((s, c)), Some((s2, c2))) => if s == s2 && c2 <= c { a.lt } else { None },
+            _ => None,
+        },
+    }
+}
+
+pub open spec fn widen_val(a: AbsVal, b: AbsVal) -> AbsVal {
+    if a.kind == b.kind {
+        AbsVal { sec: a.sec | b.sec, kind: a.kind, range: widen_range(a.kind, a.range, b.range) }
+    } else {
+        num(a.sec | b.sec, full_w(Width::W8))
+    }
+}
+
+/// `join` with the registers' and slots' ranges widened.
+pub open spec fn widen(a: AbsSt, b: AbsSt) -> AbsSt {
+    AbsSt {
+        gpr: Seq::new(16, |k: int| widen_val(a.gpr[k], b.gpr[k])),
+        stk: a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
+            (x.0, widen_val(x.1, slot_at(b.stk, x.0 as int)->Some_0))),
+        ..join(a, b)
+    }
+}
+
+/// `join_val` or `widen_val`.
+pub open spec fn jv(wide: bool, a: AbsVal, b: AbsVal) -> AbsVal { if wide { widen_val(a, b) } else { join_val(a, b) } }
+
+// ---- exec: the order, join and widen over `AbsState` ----
+
+
+// exec equality by match (derived `==` has no spec link in Verus)
+pub fn eq_sym(a: Sym, b: Sym) -> (r: bool) ensures r == (a == b) { match (a, b) { (Sym::ViewLen(x), Sym::ViewLen(y)) => x == y } }
+
+pub fn eq_region(a: Region, b: Region) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (Region::View(x), Region::View(y)) => x == y,
+        (Region::Stack, Region::Stack) => true,
+        (Region::Image, Region::Image) => true,
+        _ => false,
+    }
+}
+
+pub fn eq_kind(a: Kind, b: Kind) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (Kind::Num, Kind::Num) => true,
+        (Kind::Ptr(x), Kind::Ptr(y)) => eq_region(x, y),
+        (Kind::Code(x), Kind::Code(y)) => x == y,
+        (Kind::RetAddr(x), Kind::RetAddr(y)) => x == y,
+        _ => false,
+    }
+}
+
+pub fn eq_flag(a: FlagT, b: FlagT) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) { (FlagT::Pub, FlagT::Pub) => true, (FlagT::Sec, FlagT::Sec) => true, (FlagT::Undef, FlagT::Undef) => true, _ => false }
+}
+
+pub fn gi(g: Gpr) -> (r: u8)
+    ensures r == gpr_index(g),
+{
+    match g {
+        Gpr::Rax => 0, Gpr::Rcx => 1, Gpr::Rdx => 2, Gpr::Rbx => 3, Gpr::Rsp => 4, Gpr::Rbp => 5, Gpr::Rsi => 6,
+        Gpr::Rdi => 7, Gpr::R8 => 8, Gpr::R9 => 9, Gpr::R10 => 10, Gpr::R11 => 11, Gpr::R12 => 12, Gpr::R13 => 13,
+        Gpr::R14 => 14, Gpr::R15 => 15,
+    }
+}
+
+pub fn eq_gpr(a: Gpr, b: Gpr) -> (r: bool) ensures r == (a == b) { gi(a) == gi(b) }
+
+pub fn eq_opt_gpr(a: Option<Gpr>, b: Option<Gpr>) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) { (None, None) => true, (Some(x), Some(y)) => eq_gpr(x, y), _ => false }
+}
+
+pub fn eq_width(a: Width, b: Width) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (Width::W1, Width::W1) => true, (Width::W2, Width::W2) => true, (Width::W4, Width::W4) => true,
+        (Width::W8, Width::W8) => true, (Width::W16, Width::W16) => true,
+        _ => false,
+    }
+}
+
+pub fn eq_opnd(a: Opnd, b: Opnd) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (Opnd::Reg(x), Opnd::Reg(y)) => eq_gpr(x, y),
+        (Opnd::Mem(x), Opnd::Mem(y)) => eq_opt_gpr(x.base, y.base) && eq_opt_gpr(x.index, y.index) && x.scale == y.scale
+            && x.disp == y.disp && x.rip == y.rip,
+        (Opnd::Imm(x), Opnd::Imm(y)) => x == y,
+        (Opnd::Xmm(x), Opnd::Xmm(y)) => x == y,
+        _ => false,
+    }
+}
+
+pub fn eq_cmp(a: Option<CmpFact>, b: Option<CmpFact>) -> (r: bool)
+    ensures r == (a == b),
+{
+    match (a, b) {
+        (None, None) => true,
+        (Some(CmpFact::Cmp { w: w1, a: a1, b: b1 }), Some(CmpFact::Cmp { w: w2, a: a2, b: b2 })) =>
+            eq_width(w1, w2) && eq_gpr(a1, a2) && eq_opnd(b1, b2),
+        (Some(CmpFact::Test { w: w1, a: a1 }), Some(CmpFact::Test { w: w2, a: a2 })) => eq_width(w1, w2) && eq_gpr(a1, a2),
+        _ => false,
+    }
+}
+
+
+pub broadcast proof fn lemma_view_mem(a: &AbsState, i: int)
+    requires 0 <= i < a.mem@.len(),
+    ensures #[trigger] a@.mem[i] == a.mem@[i]@,
+{}
+
+pub broadcast proof fn lemma_view_mem_len(a: &AbsState)
+    ensures #[trigger] a@.mem.len() == a.mem@.len(),
+{}
+
+pub fn clone_vec<T: Copy>(v: &Vec<T>) -> (r: Vec<T>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<T> = Vec::new();
+    let mut i = 0;
+    while i < v.len()
+        invariant i <= v.len(), r@ == v@.take(i as int),
+        decreases v.len() - i,
+    {
+        r.push(v[i]);
+        i += 1;
+        proof { assert(v@.take(i as int) =~= v@.take(i as int - 1).push(v@[i as int - 1])); }
+    }
+    proof { assert(v@.take(i as int) =~= v@); }
+    r
+}
+
+pub fn clone_state(a: &crate::taint::AbsState) -> (r: crate::taint::AbsState)
+    ensures r@ == a@,
+{
+    let mut mem: Vec<RegionTaint> = Vec::new();
+    let mut i = 0;
+    while i < a.mem.len()
+        invariant i <= a.mem.len(), mem@.len() == i, forall|k: int| 0 <= k < i ==> (#[trigger] mem@[k])@ == a.mem@[k]@,
+        decreases a.mem.len() - i,
+    {
+        let ivs = clone_vec(&a.mem[i].ivs);
+        mem.push(RegionTaint { region: a.mem[i].region, ivs });
+        i += 1;
+    }
+    let r = AbsState { gpr: clone_vec(&a.gpr), flags: clone_vec(&a.flags), xmm: clone_vec(&a.xmm), mem, stk: clone_vec(&a.stk),
+        cmp: a.cmp, depth: a.depth };
+    proof { assert(r@.mem =~= a@.mem); }
+    r
+}
+
+pub fn le_range_x(a: Range, b: Range) -> (r: bool)
+    ensures r == le_range(a, b),
+{
+    if !(b.lo <= a.lo && a.hi <= b.hi) {
+        return false;
+    }
+    match b.lt {
+        None => true,
+        Some((s, c)) => match a.lt { Some((s2, c2)) => eq_sym(s2, s) && c2 <= c, None => false },
+    }
+}
+
+pub fn le_val_x(a: AbsVal, b: AbsVal) -> (r: bool)
+    ensures r == le_val(a, b),
+{
+    if a.sec & !b.sec != 0 {
+        return false;
+    }
+    let same = eq_kind(a.kind, b.kind);
+    let rng_ok = match a.kind { Kind::Num | Kind::Ptr(_) => le_range_x(a.range, b.range), _ => true };
+    if same && rng_ok {
+        return true;
+    }
+    match b.kind { Kind::Num => b.range.lo <= 0 && b.range.hi >= 0xffff_ffff_ffff_ffffi128 && b.range.lt.is_none(), _ => false }
+}
+
+pub fn le_flag_x(a: FlagT, b: FlagT) -> (r: bool)
+    ensures r == le_flag(a, b),
+{
+    eq_flag(a, b) || matches!(b, FlagT::Undef) || (matches!(a, FlagT::Pub) && matches!(b, FlagT::Sec))
+}
+
+/// The public interval of `a` for region `r` that holds `o`, as its end.
+pub fn find_pub(a: &AbsState, r: Region, o: i128) -> (res: Option<i128>)
+    ensures
+        match res {
+            Some(h) => h > o && exists|i: int, j: int| #![trigger a@.mem[i].ivs[j]]
+                0 <= i < a@.mem.len() && a@.mem[i].region == r && 0 <= j < a@.mem[i].ivs.len() && !a@.mem[i].ivs[j].2
+                    && a@.mem[i].ivs[j].0 <= o < a@.mem[i].ivs[j].1 && a@.mem[i].ivs[j].1 == h,
+            None => !pub_at(a@, r, o as int),
+        },
+{
+    proof { broadcast use lemma_view_mem, lemma_view_mem_len; }
+    let mut i = 0;
+    while i < a.mem.len()
+        invariant
+            i <= a.mem.len(),
+            forall|i2: int, j: int| #![trigger a@.mem[i2].ivs[j]]
+                0 <= i2 < i && i2 < a@.mem.len() && a@.mem[i2].region == r && 0 <= j < a@.mem[i2].ivs.len()
+                    ==> !(!a@.mem[i2].ivs[j].2 && a@.mem[i2].ivs[j].0 <= o < a@.mem[i2].ivs[j].1),
+        decreases a.mem.len() - i,
+    {
+        proof { assert(a@.mem[i as int] == a.mem@[i as int]@); }
+        if eq_region(a.mem[i].region, r) {
+            let mut j = 0;
+            while j < a.mem[i].ivs.len()
+                invariant
+                    i < a.mem.len(), j <= a.mem[i as int].ivs.len(), a.mem@[i as int].region == r,
+                    a@.mem[i as int] == a.mem@[i as int]@, a@.mem.len() == a.mem@.len(),
+                    forall|i2: int, j2: int| #![trigger a@.mem[i2].ivs[j2]]
+                        0 <= i2 < i && i2 < a@.mem.len() && a@.mem[i2].region == r && 0 <= j2 < a@.mem[i2].ivs.len()
+                            ==> !(!a@.mem[i2].ivs[j2].2 && a@.mem[i2].ivs[j2].0 <= o < a@.mem[i2].ivs[j2].1),
+                    forall|j2: int| #![trigger a@.mem[i as int].ivs[j2]]
+                        0 <= j2 < j ==> !(!a@.mem[i as int].ivs[j2].2 && a@.mem[i as int].ivs[j2].0 <= o < a@.mem[i as int].ivs[j2].1),
+                decreases a.mem[i as int].ivs.len() - j,
+            {
+                let (lo, hi, sec) = a.mem[i].ivs[j];
+                proof { assert(a@.mem[i as int].ivs[j as int] == a.mem@[i as int].ivs@[j as int]); }
+                if !sec && lo <= o && o < hi {
+                    proof {
+                        let (ii, jj) = (i as int, j as int);
+                        assert(0 <= ii < a@.mem.len());
+                        assert(a@.mem[ii].region == r);
+                        assert(0 <= jj < a@.mem[ii].ivs.len());
+                        assert(!a@.mem[ii].ivs[jj].2);
+                        assert(a@.mem[ii].ivs[jj].0 <= o < a@.mem[ii].ivs[jj].1);
+                        assert(a@.mem[ii].ivs[jj].1 == hi);
+                    }
+                    return Some(hi);
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Every offset of `[l, h)` in `r` is public in `a`.
+pub fn covers_x(a: &AbsState, r: Region, l: i128, h: i128) -> (res: bool)
+    ensures res == forall|o: int| l <= o < h ==> #[trigger] pub_at(a@, r, o),
+{
+    proof { broadcast use lemma_view_mem, lemma_view_mem_len; }
+    let mut cur = l;
+    while cur < h
+        invariant l <= cur, forall|o: int| l <= o < cur ==> #[trigger] pub_at(a@, r, o),
+        decreases if cur < h { h as int - cur as int } else { 0int },
+    {
+        match find_pub(a, r, cur) {
+            None => return false,
+            Some(nh) => {
+                assert(nh > cur);
+                proof {
+                    let (i, j) = choose|i: int, j: int| #![trigger a@.mem[i].ivs[j]]
+                        0 <= i < a@.mem.len() && a@.mem[i].region == r && 0 <= j < a@.mem[i].ivs.len() && !a@.mem[i].ivs[j].2
+                            && a@.mem[i].ivs[j].0 <= cur < a@.mem[i].ivs[j].1 && a@.mem[i].ivs[j].1 == nh;
+                    assert forall|o: int| l <= o < nh implies #[trigger] pub_at(a@, r, o) by {
+                        if o >= cur { assert(a@.mem[i].ivs[j].0 <= o < a@.mem[i].ivs[j].1); }
+                    }
+                }
+                cur = nh;
+            }
+        }
+    }
+    true
+}
+
+pub fn pub_le_x(a: &AbsState, b: &AbsState) -> (r: bool)
+    ensures r == forall|rg: Region, o: int| #[trigger] pub_at(b@, rg, o) ==> pub_at(a@, rg, o),
+{
+    proof { broadcast use lemma_view_mem, lemma_view_mem_len; }
+    let mut i = 0;
+    while i < b.mem.len()
+        invariant
+            i <= b.mem.len(),
+            forall|i2: int, j: int| #![trigger b@.mem[i2].ivs[j]]
+                0 <= i2 < i && i2 < b@.mem.len() && 0 <= j < b@.mem[i2].ivs.len() && !b@.mem[i2].ivs[j].2
+                    ==> forall|o: int| b@.mem[i2].ivs[j].0 <= o < b@.mem[i2].ivs[j].1 ==> #[trigger] pub_at(a@, b@.mem[i2].region, o),
+        decreases b.mem.len() - i,
+    {
+        let mut j = 0;
+        while j < b.mem[i].ivs.len()
+            invariant
+                i < b.mem.len(), j <= b.mem[i as int].ivs.len(),
+                forall|i2: int, j2: int| #![trigger b@.mem[i2].ivs[j2]]
+                    0 <= i2 < i && i2 < b@.mem.len() && 0 <= j2 < b@.mem[i2].ivs.len() && !b@.mem[i2].ivs[j2].2
+                        ==> forall|o: int| b@.mem[i2].ivs[j2].0 <= o < b@.mem[i2].ivs[j2].1 ==> #[trigger] pub_at(a@, b@.mem[i2].region, o),
+                forall|j2: int| #![trigger b@.mem[i as int].ivs[j2]]
+                    0 <= j2 < j && !b@.mem[i as int].ivs[j2].2
+                        ==> forall|o: int| b@.mem[i as int].ivs[j2].0 <= o < b@.mem[i as int].ivs[j2].1 ==> #[trigger] pub_at(a@, b@.mem[i as int].region, o),
+            decreases b.mem[i as int].ivs.len() - j,
+        {
+            let (lo, hi, sec) = b.mem[i].ivs[j];
+            if !sec && !covers_x(a, b.mem[i].region, lo, hi) {
+                proof {
+                    assert(b@.mem[i as int].ivs[j as int] == (lo, hi, sec));
+                    let o = choose|o: int| lo <= o < hi && !pub_at(a@, b@.mem[i as int].region, o);
+                    assert(pub_at(b@, b@.mem[i as int].region, o));
+                }
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+pub fn stk_le_x(a: &AbsState, b: &AbsState) -> (r: bool)
+    ensures r == stk_below(a@, b@),
+{
+    let mut j = 0;
+    while j < b.stk.len()
+        invariant
+            j <= b.stk.len(),
+            forall|j2: int| 0 <= j2 < j ==> #[trigger] slot_ok(a@, b@.stk[j2].0, b@.stk[j2].1),
+        decreases b.stk.len() - j,
+    {
+        let mut found = false;
+        let mut i = 0;
+        let (bo, bv) = b.stk[j];
+        while i < a.stk.len()
+            invariant
+                i <= a.stk.len(), j < b.stk.len(), (bo, bv) == b@.stk[j as int],
+                found ==> slot_ok(a@, bo, bv),
+                !found ==> forall|i2: int| 0 <= i2 < i ==> !(#[trigger] a@.stk[i2].0 == bo && le_val(a@.stk[i2].1, bv)),
+            decreases a.stk.len() - i,
+        {
+            if !found && a.stk[i].0 == bo && le_val_x(a.stk[i].1, bv) {
+                found = true;
+                proof { assert(a@.stk[i as int].0 == bo && le_val(a@.stk[i as int].1, bv)); }
+            }
+            i += 1;
+        }
+        if !found {
+            proof { assert(!slot_ok(a@, bo, bv)); assert(b@.stk[j as int].0 == bo); }
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// `le(a, b)`.
+pub fn le_x(a: &AbsState, b: &AbsState) -> (r: bool)
+    ensures r == le(a@, b@),
+{
+    if a.gpr.len() != 16 || a.flags.len() != 6 || a.xmm.len() != 16 || b.gpr.len() != 16 || b.flags.len() != 6 || b.xmm.len() != 16 {
+        return false;
+    }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.gpr.len() == 16, b.gpr.len() == 16, forall|k2: int| 0 <= k2 < k ==> le_val(#[trigger] a.gpr@[k2], b.gpr@[k2]),
+        decreases 16 - k,
+    {
+        if !le_val_x(a.gpr[k], b.gpr[k]) { return false; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < 6
+        invariant k <= 6, a.flags.len() == 6, b.flags.len() == 6, forall|k2: int| 0 <= k2 < k ==> le_flag(#[trigger] a.flags@[k2], b.flags@[k2]),
+        decreases 6 - k,
+    {
+        if !le_flag_x(a.flags[k], b.flags[k]) { return false; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.xmm.len() == 16, b.xmm.len() == 16, forall|k2: int| 0 <= k2 < k ==> le_sec16(#[trigger] a.xmm@[k2], b.xmm@[k2]),
+        decreases 16 - k,
+    {
+        if a.xmm[k] & !b.xmm[k] != 0 { return false; }
+        k += 1;
+    }
+    if !pub_le_x(a, b) || !stk_le_x(a, b) {
+        return false;
+    }
+
+    match b.cmp { None => true, Some(_) => eq_cmp(b.cmp, a.cmp) }
+}
+
+pub fn join_range_x(a: Range, b: Range) -> (r: Range)
+    ensures r == join_range(a, b),
+{
+    let lt = match (a.lt, b.lt) {
+        (Some((s, c)), Some((s2, c2))) => if eq_sym(s, s2) { Some((s, if c > c2 { c } else { c2 })) } else { None },
+        _ => None,
+    };
+    Range { lo: if a.lo < b.lo { a.lo } else { b.lo }, hi: if a.hi > b.hi { a.hi } else { b.hi }, lt }
+}
+
+pub fn widen_range_x(k: Kind, a: Range, b: Range) -> (r: Range)
+    ensures r == widen_range(k, a, b),
+{
+    let mn: i128 = match k { Kind::Num => 0, _ => -0x8000_0000_0000_0000_0000_0000_0000_0000i128 };
+    let mx: i128 = match k { Kind::Num => 0xffff_ffff_ffff_ffffi128, _ => 0x7fff_ffff_ffff_ffff_ffff_ffff_ffff_ffffi128 };
+    let lt = match (a.lt, b.lt) {
+        (Some((s, c)), Some((s2, c2))) => if eq_sym(s, s2) && c2 <= c { a.lt } else { None },
+        _ => None,
+    };
+    Range { lo: if b.lo < a.lo { if mn < b.lo { mn } else { b.lo } } else { a.lo },
+        hi: if b.hi > a.hi { if mx > b.hi { mx } else { b.hi } } else { a.hi }, lt }
+}
+
+pub fn jv_x(wide: bool, a: AbsVal, b: AbsVal) -> (r: AbsVal)
+    ensures r == jv(wide, a, b),
+{
+    if eq_kind(a.kind, b.kind) {
+        let range = if wide { widen_range_x(a.kind, a.range, b.range) } else { join_range_x(a.range, b.range) };
+        AbsVal { sec: a.sec | b.sec, kind: a.kind, range }
+    } else {
+        AbsVal { sec: a.sec | b.sec, kind: Kind::Num, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffffi128, lt: None } }
+    }
+}
+
+pub fn join_flag_x(a: FlagT, b: FlagT) -> (r: FlagT)
+    ensures r == join_flag(a, b),
+{
+    if matches!(a, FlagT::Undef) || matches!(b, FlagT::Undef) { FlagT::Undef } else if matches!(a, FlagT::Sec) || matches!(b, FlagT::Sec) { FlagT::Sec } else { FlagT::Pub }
+}
+
+/// `slot_at`.
+pub fn slot_at_x(stk: &Vec<(i128, AbsVal)>, o: i128) -> (r: Option<AbsVal>)
+    ensures r == slot_at(stk@, o as int),
+{
+    let mut i = stk.len();
+    proof { assert(stk@.take(i as int) =~= stk@); }
+    while i > 0
+        invariant i <= stk.len(), slot_at(stk@, o as int) == slot_at(stk@.take(i as int), o as int),
+        decreases i,
+    {
+        if stk[i - 1].0 == o {
+            proof { assert(stk@.take(i as int).drop_last() =~= stk@.take(i as int - 1)); }
+            return Some(stk[i - 1].1);
+        }
+        proof { assert(stk@.take(i as int).drop_last() =~= stk@.take(i as int - 1)); }
+        i -= 1;
+    }
+    None
+}
+
+/// `join(a, b)`, or `widen(a, b)` if `wide`.
+pub fn join_x(a: &AbsState, b: &AbsState, wide: bool) -> (r: AbsState)
+    requires wf(a@), wf(b@),
+    ensures r@ == if wide { widen(a@, b@) } else { join(a@, b@) },
+{
+    proof { broadcast use lemma_view_mem, lemma_view_mem_len; }
+    let mut gpr: Vec<AbsVal> = Vec::new();
+    let mut flags: Vec<FlagT> = Vec::new();
+    let mut xmm: Vec<u16> = Vec::new();
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.gpr.len() == 16, b.gpr.len() == 16, gpr@.len() == k, forall|k2: int| 0 <= k2 < k ==> gpr@[k2] == jv(wide, a.gpr@[k2], b.gpr@[k2]),
+        decreases 16 - k,
+    {
+        gpr.push(jv_x(wide, a.gpr[k], b.gpr[k]));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < 6
+        invariant k <= 6, a.flags.len() == 6, b.flags.len() == 6, flags@.len() == k, forall|k2: int| 0 <= k2 < k ==> flags@[k2] == join_flag(a.flags@[k2], b.flags@[k2]),
+        decreases 6 - k,
+    {
+        flags.push(join_flag_x(a.flags[k], b.flags[k]));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.xmm.len() == 16, b.xmm.len() == 16, xmm@.len() == k, forall|k2: int| 0 <= k2 < k ==> xmm@[k2] == a.xmm@[k2] | b.xmm@[k2],
+        decreases 16 - k,
+    {
+        xmm.push(a.xmm[k] | b.xmm[k]);
+        k += 1;
+    }
+    let mut mem: Vec<RegionTaint> = Vec::new();
+    let mut i = 0;
+    while i < a.mem.len()
+        invariant
+            i <= a.mem.len(), mem@.len() == i,
+            forall|i2: int| 0 <= i2 < i ==> (#[trigger] mem@[i2])@ == (RegT { region: a@.mem[i2].region,
+                ivs: a@.mem[i2].ivs.map_values(|x: (i128, i128, bool)| (x.0, x.1, x.2 || !all_pub(b@, a@.mem[i2].region, x.0 as int, x.1 - 1))) }),
+        decreases a.mem.len() - i,
+    {
+        let rg = a.mem[i].region;
+        let mut ivs: Vec<(i128, i128, bool)> = Vec::new();
+        let mut j = 0;
+        while j < a.mem[i].ivs.len()
+            invariant
+                i < a.mem.len(), j <= a.mem[i as int].ivs.len(), rg == a.mem[i as int].region, ivs@.len() == j,
+                forall|j2: int| 0 <= j2 < j ==> ivs@[j2] == ((#[trigger] a.mem@[i as int].ivs@[j2]).0, a.mem@[i as int].ivs@[j2].1,
+                    a.mem@[i as int].ivs@[j2].2 || !all_pub(b@, rg, a.mem@[i as int].ivs@[j2].0 as int, a.mem@[i as int].ivs@[j2].1 - 1)),
+            decreases a.mem[i as int].ivs.len() - j,
+        {
+            let (lo, hi, sec) = a.mem[i].ivs[j];
+            let pubb = match rg { Region::Image => true, _ => covers_x(b, rg, lo, hi) };
+            ivs.push((lo, hi, sec || !pubb));
+            j += 1;
+        }
+        proof {
+            assert(a@.mem[i as int] == a.mem@[i as int]@);
+            assert(ivs@ =~= a@.mem[i as int].ivs.map_values(|x: (i128, i128, bool)| (x.0, x.1, x.2 || !all_pub(b@, a@.mem[i as int].region, x.0 as int, x.1 - 1))));
+        }
+        mem.push(RegionTaint { region: rg, ivs });
+        i += 1;
+    }
+    let mut stk: Vec<(i128, AbsVal)> = Vec::new();
+    let mut i = 0;
+    while i < a.stk.len()
+        invariant
+            i <= a.stk.len(),
+            stk@ == a@.stk.take(i as int).filter(|x: (i128, AbsVal)| slot_at(b@.stk, x.0 as int) is Some).map_values(
+                |x: (i128, AbsVal)| (x.0, jv(wide, x.1, slot_at(b@.stk, x.0 as int)->Some_0))),
+        decreases a.stk.len() - i,
+    {
+        let (o, v) = a.stk[i];
+        if let Some(w) = slot_at_x(&b.stk, o) {
+            let nv = jv_x(wide, v, w);
+            stk.push((o, nv));
+        }
+        proof {
+            reveal(Seq::filter);
+            assert(a@.stk.take(i as int + 1).drop_last() =~= a@.stk.take(i as int));
+            assert(a@.stk.take(i as int + 1).last() == a@.stk[i as int]);
+        }
+        i += 1;
+    }
+    let cmp = if eq_cmp(a.cmp, b.cmp) { a.cmp } else { None };
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp, depth: a.depth };
+    proof {
+        assert(a@.stk.take(a.stk@.len() as int) =~= a@.stk);
+        assert(r@.mem =~= a@.mem.map_values(|t: RegT| RegT { region: t.region, ivs: t.ivs.map_values(|x: (i128, i128, bool)|
+            (x.0, x.1, x.2 || !all_pub(b@, t.region, x.0 as int, x.1 - 1))) }));
+        let jj = join(a@, b@);
+        if wide {
+            assert(r@.gpr =~= widen(a@, b@).gpr);
+            assert(r@.stk =~= widen(a@, b@).stk);
+        } else {
+            assert(r@.gpr =~= jj.gpr);
+            assert(r@.stk =~= jj.stk);
+        }
+        assert(r@.flags =~= jj.flags);
+        assert(r@.xmm =~= jj.xmm);
+    }
+    r
+}
+
+pub fn join_state(a: &AbsState, b: &AbsState) -> (r: AbsState)
+    requires wf(a@), wf(b@),
+    ensures r@ == join(a@, b@),
+{
+    join_x(a, b, false)
+}
+
+pub fn widen_x(a: &AbsState, b: &AbsState) -> (r: AbsState)
+    requires wf(a@), wf(b@),
+    ensures r@ == widen(a@, b@),
+{
+    join_x(a, b, true)
 }
 
 } // verus!
