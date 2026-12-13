@@ -118,7 +118,7 @@ pub open spec fn receive_step(
     &&& ev.len() <= qs_ev_cap()
     &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
         receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -207,7 +207,7 @@ pub open spec fn timeout_step(
     &&& ev.len() <= qs_ev_cap()
     &&& qs_h3s_only(old, new)
     &&& h3s_step_on_timeout(old.h3s, new.h3s, now, rand, Seq::empty(), ev)
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -227,7 +227,7 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -245,7 +245,7 @@ pub open spec fn respond_step(
     &&& qs_ensures_send_response(old, new, id, resp, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r)
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -263,7 +263,7 @@ pub open spec fn send_body_step(
     &&& qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
     &&& h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r)
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 

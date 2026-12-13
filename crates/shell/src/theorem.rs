@@ -557,9 +557,10 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& requests_ok(run)  // C34
 }
 
-/// C34 (ruling COORD-R6), per view: every request a connection's h3 has made answerable is held for the application
-/// (`QuicServerApi::next_request`) or was answered (`h3s_held_ok`; RFC 9114 §4.1: the server answers each request on
-/// its own stream).
+/// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
+/// (`QuicServerApi::next_request`, `h3s_held_ok`; RFC 9114 §4.1: the server answers each request on its own stream).
+/// An answered request is no longer answerable: its response head went out, or `send_response` refused it and the
+/// glue cancelled it with H3_REQUEST_CANCELLED (sc-rejected-response, RFC 9114 §4.1.1), so none is left owed.
 pub open spec fn slots_held(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> h3s_held_ok(s.slots[c].q.h3s)
 }

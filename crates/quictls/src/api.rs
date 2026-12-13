@@ -105,7 +105,7 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& qs_h3s_only(old, new)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
-    // C34 (ruling COORD-R6): every request h3 made answerable is held or answered.
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
 
@@ -471,7 +471,8 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             (r is Some) == h3s_req_due(self.view().h3s),
-            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@,
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
+                && p.1.wf(),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }

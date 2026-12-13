@@ -347,7 +347,6 @@ impl H3Server {
             written: Ghost::assume_new(),
             dropped: Ghost::assume_new(),
             held: None,
-            answered: Ghost::assume_new(),
         }, None)
     }
     fn conn(&self) -> &Connection {
@@ -492,6 +491,21 @@ fn stop_sending_forwarded() {
     dgram(&mut s, 1, vec![Frame::StopSending { stream_id: 0, error_code: 0x10c }], 41, &mut app);
     assert!(matches!(s.send_response(0, &resp(b"x"), &mut app), Err(SendError::Rejected)));
     let v = poll_all(&mut s, 42);
+    assert!(any_frame(&v, &Frame::ResetStream { stream_id: 0, error_code: 0x10c, final_size: 0 }));
+    assert!(!polled_frames(&v).iter().any(|g| matches!(g, Frame::Stream { stream_id: 0, .. })));
+}
+
+/// sc-rejected-response: content in a HEAD response is refused (RFC 9110 §9.3.2) and the glue cancels the request
+/// (RFC 9114 §4.1.1): RESET_STREAM with H3_REQUEST_CANCELLED, no response bytes.
+#[test]
+fn rejected_response_cancels_request() {
+    let mut s = est();
+    poll_all(&mut s, 20);
+    let mut app = Vec::new();
+    let head = headers(&[fl(b":method", b"HEAD"), fl(b":scheme", b"https"), fl(b":authority", b"example.com"), fl(b":path", b"/")]);
+    dgram(&mut s, 0, vec![stream(0, 0, &head, true)], 40, &mut app);
+    assert!(matches!(s.send_response(0, &resp(b"x"), &mut app), Err(SendError::Rejected)));
+    let v = poll_all(&mut s, 41);
     assert!(any_frame(&v, &Frame::ResetStream { stream_id: 0, error_code: 0x10c, final_size: 0 }));
     assert!(!polled_frames(&v).iter().any(|g| matches!(g, Frame::Stream { stream_id: 0, .. })));
 }

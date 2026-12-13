@@ -350,7 +350,7 @@ pub fn held_first<'a>(t: &'a Held, Tracked(bud): Tracked<&mut Budget>) -> (r: Op
         old(bud).n() >= c_held_op(),
     ensures
         (r is Some) == (held_view(*t).dom().len() > 0),
-        r matches Some(p) ==> held_view(*t).contains_key(p.0) && held_view(*t)[p.0] == p.1@,
+        r matches Some(p) ==> held_view(*t).contains_key(p.0) && held_view(*t)[p.0] == p.1@ && p.1.wf(),
         old(bud).n() - final(bud).n() <= c_held_op(),
 {
     proof {

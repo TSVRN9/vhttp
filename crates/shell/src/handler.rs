@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 use byteq::budget::Budget;
 use h3::head::SecRequest;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use h3::conn::lit_head_method;
 use h3::message::Response;
 use h3::qpack::field_section::FieldLine;
 use vstd::slice::slice_to_vec;
@@ -39,6 +41,7 @@ pub trait Handler {
     /// user's program, §9.2), only its cost and its size.
     fn respond(&mut self, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
         requires
+            req.wf(),
             old(b).n() >= c_resp(),
         ensures
             old(b).n() - final(b).n() <= c_resp(),
@@ -53,7 +56,8 @@ pub const CT_NAME: &'static [u8; 12] = b"content-type";
 
 pub const CT_VALUE: &'static [u8; 10] = b"text/plain";
 
-/// The verified default handler (§9.2): the fixed response, whatever the request; it ticks nothing, so costs at most `c_resp()`.
+/// The verified default handler (§9.2): the fixed response, whatever the request, without its content for a HEAD
+/// request (RFC 9110 §9.3.2); it ticks nothing, so costs at most `c_resp()`.
 pub struct StaticHandler;
 
 impl Handler for StaticHandler {
@@ -63,11 +67,13 @@ impl Handler for StaticHandler {
             r.headers@.len() == 1,
             r.headers@[0].name@ == CT_NAME@,
             r.headers@[0].value@ == CT_VALUE@,
-            r.body@ == RESPONSE_BODY@,
+            // sc-rejected-response: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
+            r.body@ == (if req@.method == lit_head_method() { Seq::<u8>::empty() } else { RESPONSE_BODY@ }),
     {
         let mut headers = Vec::new();
         headers.push(FieldLine { name: slice_to_vec(CT_NAME.as_slice()), value: slice_to_vec(CT_VALUE.as_slice()) });
-        let r = Response { status: 200, headers, body: slice_to_vec(RESPONSE_BODY.as_slice()) };
+        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
+        let r = Response { status: 200, headers, body };
         proof {
             let f = resp_fields(r@);
             assert(f.len() == 2);

@@ -22,6 +22,7 @@ use h3::conn::SpecOutput;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{body_piece_outs, writes_on};
 use h3::message::SpecResponse;
+use h3::codes::H3_REQUEST_CANCELLED;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
@@ -117,12 +118,33 @@ pub open spec fn h3s_step_send_response(
 ) -> bool {
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
     &&& new.reset_ids == old.reset_ids
-    // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes.
-    &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && new.answered
-        == old.answered.insert(id)
-    &&& r == Err::<(), SendError>(SendError::Busy) ==> new.held == old.held && new.answered == old.answered
+    // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
+    // lets it be answered (sc-rejected-response: nothing is left owed).
+    &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)
+        || new.h3.v_closed())
+    &&& r == Err::<(), SendError>(SendError::Busy) ==> new.held == old.held
+    // sc-rejected-response (ruling REJ-R1): a refused response to a request h3 let the application answer cancels the
+    // request (RFC 9114 §4.1.1): the transport resets the stream and stops its receiving part, H3_REQUEST_CANCELLED.
+    &&& r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id)
+        ==> h3s_cancel_conn(old.conn, new.conn, id)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# When a server abandons a response after partial processing, it SHOULD abort its response stream with the error
+//# code H3_REQUEST_CANCELLED.
+/// sc-rejected-response (ruling REJ-R1): the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
+/// "abruptly terminating any directions of a stream that are still open"): our sending part reset and the peer's
+/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it.
+pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64) -> bool {
+    &&& conn_step_stream_reset(c0, ca, id, H3_REQUEST_CANCELLED)
+    &&& conn_step_stream_stop_sending(ca, cb, id, H3_REQUEST_CANCELLED)
+    &&& (c1 == cb || conn_step_stream_release(cb, c1, id))
+}
+
+pub open spec fn h3s_cancel_conn(c0: SpecConn, c1: SpecConn, id: u64) -> bool {
+    exists|ca: SpecConn, cb: SpecConn| #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id)
 }
 
 /// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.

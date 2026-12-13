@@ -252,7 +252,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     proof {
         g.h3.lemma_wf();
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
-        crate::h3s_pump::lemma_held_frame(h0, h1, crate::h3s_held::held_view(g.held), g.answered@);
+        crate::h3s_pump::lemma_held_frame(h0, h1, crate::h3s_held::held_view(g.held));
         lemma_ra_h3(c0, h0, h1, g.es@, p0, Seq::empty(), None);
         assert(outs_view(outs@)[0] == outs@[0]@);
     }
