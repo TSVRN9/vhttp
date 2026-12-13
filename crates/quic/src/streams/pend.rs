@@ -1,4 +1,4 @@
-//! sc-poll-complete: the streams' pending index (docs/rca/2026-12-13-poll-window-starvation.md). Two sets of stream ids
+//! ruling POLLC-R1: the streams' pending index (docs/rca/2026-12-13-poll-window-starvation.md). Two sets of stream ids
 //! on `byteq::avl` (`Tree<()>`), kept exact by the map at every entry change (`EntryMap::em_swap*`): `ctl`, the entries
 //! with a control frame or owed STREAM data whatever the credit (`ent_ctl`), and `dat`, those with new bytes within
 //! their own credit (`ent_dat`). `poll_frames_b` picks from them in O(log n), as quinn's `StreamsState::pending` queue

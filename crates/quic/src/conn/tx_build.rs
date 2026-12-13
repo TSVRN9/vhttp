@@ -832,7 +832,7 @@ impl Connection {
             // QC6CUT5-R1: an empty datagram at the active path's budget leaves no ready probe of `k`.
             final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
-            // sc-poll-complete: an empty datagram at the active path's budget leaves no owed stream frame that fits.
+            // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
@@ -934,7 +934,7 @@ impl Connection {
             // QC6CUT5-R1: an empty datagram at the active path's budget leaves no ready probe of `k`.
             final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
-            // sc-poll-complete: an empty datagram at the active path's budget leaves no owed stream frame that fits.
+            // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
@@ -1053,7 +1053,7 @@ impl Connection {
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
                 ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
-            // sc-poll-complete: an empty datagram leaves no owed stream frame that fits.
+            // ruling POLLC-R1: an empty datagram leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1158,7 +1158,7 @@ impl Connection {
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1.
             r is None && !old(self).room_short() ==> final(self).probes_out(),
-            // sc-poll-complete: every owed stream frame that fits went out.
+            // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1295,7 +1295,7 @@ impl Connection {
             r is None ==> final(self).acks_later(n0),
             // QC6CUT5-R1.
             r is None && !o.room_short() ==> final(self).probes_out(),
-            // sc-poll-complete: every owed stream frame that fits went out.
+            // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
@@ -1455,7 +1455,7 @@ impl Connection {
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
             r is None && !old(self).room_short() ==> final(self).probes_out(),
-            // sc-poll-complete: every owed stream frame that fits went out.
+            // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|

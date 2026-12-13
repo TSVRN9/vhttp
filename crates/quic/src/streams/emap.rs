@@ -419,7 +419,7 @@ pub(super) struct EntryMap {
     n: usize,
     /// Σ of the entries' send reservations (`val(e, 9)`, `Streams::tx_held`), kept so `send_room` is O(1).
     held: u64,
-    /// sc-poll-complete: the ids of the entries owing a control frame (`pend::ent_ctl`), kept exact by every swap,
+    /// ruling POLLC-R1: the ids of the entries owing a control frame (`pend::ent_ctl`), kept exact by every swap,
     /// insert and removal (`ix_ok`).
     ctl: avl::Tree<()>,
     /// The ids of the entries owing STREAM data whatever the credit (`pend::ent_own`).
@@ -637,7 +637,7 @@ impl View for EntryMap {
     }
 }
 
-/// A map lookup's or swap's descent (at most `map_ht()` levels), and a swap's three updates of the pending index (sc-poll-complete:
+/// A map lookup's or swap's descent (at most `map_ht()` levels), and a swap's three updates of the pending index (ruling POLLC-R1:
 /// an insert or a removal in each set, `pend::c_ixu`).
 pub open spec fn c_swap() -> nat {
     emap_ht1() + 3 * c_rm()
@@ -664,7 +664,7 @@ pub open spec fn c_rm() -> nat {
 }
 
 /// The root's removal (`DeadStreams::reap`): `join2` of its subtrees, and a key popped from each pending set (so each
-/// holds at most one key per entry left, sc-poll-complete).
+/// holds at most one key per entry left, ruling POLLC-R1).
 pub open spec fn c_rm_root() -> nat {
     (avl::c_join2() + 3 * avl::c_pop()) * emap_ht1()
 }
@@ -676,7 +676,7 @@ impl EntryMap {
         &&& self.ix_ok()
     }
 
-    /// sc-poll-complete: the pending sets hold exactly the due entries' ids.
+    /// ruling POLLC-R1: the pending sets hold exactly the due entries' ids.
     pub(super) closed spec fn ix_ok(&self) -> bool {
         &&& ix_exact(self@, self.ctl, 0)
         &&& ix_exact(self@, self.own, 1)
@@ -1008,7 +1008,7 @@ impl EntryMap {
         }
         let r_out = ent_res(e);
         self.held = self.held - r_out + r_in;
-        // sc-poll-complete: the pending sets follow the entry.
+        // ruling POLLC-R1: the pending sets follow the entry.
         let (oc, oo, od) = ent_bits(e);
         let Ghost(c1) = ix_set(&mut self.ctl, k, oc, nc);
         let Ghost(c3) = ix_set(&mut self.own, k, oo, no);
@@ -1214,7 +1214,7 @@ impl EntryMap {
     }
 
     /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
-    /// Inserts `e`, whose entry is idle (sc-poll-complete: the pending sets keep).
+    /// Inserts `e`, whose entry is idle (ruling POLLC-R1: the pending sets keep).
     pub(super) fn em_insert(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
         requires
             old(self).wf(),
@@ -1238,7 +1238,7 @@ impl EntryMap {
         r
     }
 
-    /// Inserts `e`, due or not: its id joins the pending sets where it is due (sc-poll-complete).
+    /// Inserts `e`, due or not: its id joins the pending sets where it is due (ruling POLLC-R1).
     pub(super) fn em_insert_due(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
         requires
             old(self).wf(),
@@ -1569,7 +1569,7 @@ impl EntryMap {
             ;
             assert(max_entries() == 203) by (compute_only);
         }
-        // sc-poll-complete: each pending set drops a key, so it keeps within one per entry left.
+        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
         let Ghost(c1) = ix_drop1(&mut self.ctl);
         let Ghost(c3) = ix_drop1(&mut self.own);
         let Ghost(c2) = ix_drop1(&mut self.dat);
@@ -1717,7 +1717,7 @@ impl EntryMap {
         }
         let r_out = ent_res(e);
         self.held = self.held - r_out + r_in;
-        // sc-poll-complete: the pending sets follow the entry.
+        // ruling POLLC-R1: the pending sets follow the entry.
         let (oc, oo, od) = ent_bits(e);
         ix_set_b(&mut self.ctl, k, oc, nc, Tracked(bud));
         ix_set_b(&mut self.own, k, oo, no, Tracked(bud));
@@ -2099,7 +2099,7 @@ impl EntryMap {
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
-        // sc-poll-complete: each pending set drops a key, so it keeps within one per entry left.
+        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
         ix_drop1_b(&mut self.ctl, Tracked(bud));
         ix_drop1_b(&mut self.own, Tracked(bud));
         ix_drop1_b(&mut self.dat, Tracked(bud));

@@ -734,7 +734,7 @@ impl SpecConn {
         }
     }
 
-    /// sc-poll-complete: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
     /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
     /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
     /// `Streams::poll_frames` always sends an owed frame).
@@ -766,7 +766,7 @@ impl SpecConn {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// sc-poll-complete: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).

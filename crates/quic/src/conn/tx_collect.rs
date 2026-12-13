@@ -214,7 +214,7 @@ impl Connection {
             r.0@.len() == 1 ==> frames_view(r.0@)[0] is Ack,
             self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.0@.len() == 1,
-            // sc-poll-complete: the ACK takes at most `FULL_ACK_LEN` bytes.
+            // ruling POLLC-R1: the ACK takes at most `FULL_ACK_LEN` bytes.
             r.1 + FULL_ACK_LEN >= room,
             forall|i: int|
                 0 <= i < r.0@.len() ==> !ack_eliciting(
@@ -332,7 +332,7 @@ impl Connection {
             } else {
                 0int
             }),
-            // sc-poll-complete: no frame placed, no room taken.
+            // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
@@ -395,7 +395,7 @@ impl Connection {
             final(fs)@.len() <= old(fs)@.len() + 1,
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
-            // sc-poll-complete: no frame placed, no room taken.
+            // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
@@ -438,7 +438,7 @@ impl Connection {
             final(self).local_cids.pending_spec().len() + final(fs)@.len() == old(self).local_cids.pending_spec().len()
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
-            // sc-poll-complete: no frame placed, no room taken.
+            // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
@@ -514,7 +514,7 @@ impl Connection {
                 self,
             ).peer_cids.retire_pending_spec().len() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
-            // sc-poll-complete: no frame placed, no room taken.
+            // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
@@ -857,7 +857,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             Connection::streams_tx(*old(self), *final(self)),
-            // sc-poll-complete: nothing polled with a record slot and `POLL_MIN` bytes of room: nothing owed.
+            // ruling POLLC-R1: nothing polled with a record slot and `POLL_MIN` bytes of room: nothing owed.
             final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
@@ -967,7 +967,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
             Connection::streams_tx(*old(self), *final(self)),
-            // sc-poll-complete: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
+            // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
             k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
@@ -1043,7 +1043,7 @@ impl Connection {
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
             final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
-            // sc-poll-complete: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
+            // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
             // built unless the streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),

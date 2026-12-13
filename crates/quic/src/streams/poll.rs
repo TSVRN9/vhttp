@@ -425,7 +425,7 @@ impl Streams {
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
-            // sc-poll-complete: sent when pending, given a record slot and `CTL_MIN` bytes of room.
+            // ruling POLLC-R1: sent when pending, given a record slot and `CTL_MIN` bytes of room.
             final(out)@.len() >= old(out)@.len(),
             final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && old(self).conn_recv.pending_spec()
@@ -559,7 +559,7 @@ impl Streams {
             out_ok(s0, pre, budget, final(out)@, *final(room)),
             out_tx(*final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
-            // sc-poll-complete: sent when pending, given a record slot and `CTL_MIN` bytes of room.
+            // ruling POLLC-R1: sent when pending, given a record slot and `CTL_MIN` bytes of room.
             final(out)@.len() >= old(out)@.len(),
             final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && *old(room) >= CTL_MIN && old(self).ids.pending_max_streams_spec(
@@ -830,7 +830,7 @@ impl Streams {
 
 }
 
-// ---- `poll_frames` on the Budget API (sc-poll-complete, docs/rca/2026-12-13-poll-window-starvation.md): the entries
+// ---- `poll_frames` on the Budget API (ruling POLLC-R1, docs/rca/2026-12-13-poll-window-starvation.md): the entries
 // owing frames are found through the map's pending sets (`pend`) in O(log n) each, round robin by stream id from the
 // cursor; each round but a pass's last sends a frame, so a call costs a constant and one round per byte of room
 // (rule 7: O(d) with d the budget given).
@@ -1102,7 +1102,7 @@ pub(super) proof fn lemma_clear_empty(s: Streams)
 }
 
 impl Streams {
-    /// sc-poll-complete: a frame `poll_frames` owes now: MAX_DATA, a MAX_STREAMS, an entry's RESET_STREAM,
+    /// ruling POLLC-R1: a frame `poll_frames` owes now: MAX_DATA, a MAX_STREAMS, an entry's RESET_STREAM,
     /// STOP_SENDING or MAX_STREAM_DATA (RFC 9000 §3.1, §3.5, §4.1, §4.6), owed STREAM data (a lost range or a lone FIN,
     /// §13.3), or new STREAM bytes within the stream's credit while the connection's is at least `FLOOR` (§4.1).
     pub closed spec fn tx_due(&self) -> bool {
@@ -1114,7 +1114,7 @@ impl Streams {
             ent_dat(self.entries@[i]) && self.conn_send.available_spec() >= crate::ranges::FLOOR))
     }
 
-    /// sc-poll-complete: nothing owed (`tx_due`); in particular no RESET_STREAM and no STOP_SENDING pending on any
+    /// ruling POLLC-R1: nothing owed (`tx_due`); in particular no RESET_STREAM and no STOP_SENDING pending on any
     /// stream (sc-stream-reset-frame's per-call half: the next transmit with room sends them).
     pub open spec fn tx_clear(&self) -> bool {
         &&& !self.tx_due()
@@ -1222,7 +1222,7 @@ fn poll_stream_b(
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
         *final(room) <= *old(room),
         old(bud).n() - final(bud).n() <= c_poll_it() + (c_poll_it() + 1) * (*old(room) - *final(room)),
-        // sc-poll-complete: nothing sent, nothing changed; and owed data, or new bytes with `FLOOR` of connection
+        // ruling POLLC-R1: nothing sent, nothing changed; and owed data, or new bytes with `FLOOR` of connection
         // credit, goes out given a record slot and `POLL_MIN` bytes of room.
         final(out)@.len() == old(out)@.len() ==> *final(p) == *old(p) && *final(cs) == *old(cs) && *final(room)
             == *old(room),
@@ -1372,7 +1372,7 @@ fn poll_chunk_b(
         final(p).held_spec() <= old(p).held_spec(),
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         !sent ==> final(out)@ == old(out)@ && *final(p) == *old(p) && *final(cs) == *old(cs),
-        // sc-poll-complete: owed data, or new bytes with `FLOOR` of connection credit, goes out given a record slot
+        // ruling POLLC-R1: owed data, or new bytes with `FLOOR` of connection credit, goes out given a record slot
         // and room for `2 · FLOOR` bytes or all it wants.
         old(out)@.len() < crate::sent::MAX_REC_FRAMES && (best >= 2 * crate::ranges::FLOOR || best >= old(p).want_spec()) && (
         old(p).data_owed_spec() || (old(p).dat_due_spec() && old(cs).available_spec() >= crate::ranges::FLOOR)) ==> sent,
@@ -1430,7 +1430,7 @@ fn poll_chunk_b(
 }
 
 impl Streams {
-    /// `poll_frames` on the Budget API (sc-poll-complete). MAX_DATA and the MAX_STREAMS first, then three passes
+    /// `poll_frames` on the Budget API (ruling POLLC-R1). MAX_DATA and the MAX_STREAMS first, then three passes
     /// round robin by stream id from the cursor, each picking from one of the map's pending sets in O(log n) (quinn's
     /// `StreamsState::pending`, quiche's `flushable` / `reset` / `stopped` / `almost_full` sets): the control frames,
     /// the owed STREAM data, then the new STREAM bytes. A call costs `c_poll(budget)`, and when it returns nothing with
@@ -1450,7 +1450,7 @@ impl Streams {
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
             old(bud).n() - final(bud).n() <= c_poll(budget as nat),
-            // sc-poll-complete: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
+            // ruling POLLC-R1: nothing returned with a record slot and `POLL_MIN` bytes of room: nothing is owed.
             old(out)@.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && final(out)@.len() == old(out)@.len()
                 ==> final(self).tx_clear(),
     {
@@ -1546,7 +1546,7 @@ impl Streams {
         }
     }
 
-    /// sc-poll-complete: the connection's control frames (MAX_DATA, the two MAX_STREAMS), then the entries' (split from
+    /// ruling POLLC-R1: the connection's control frames (MAX_DATA, the two MAX_STREAMS), then the entries' (split from
     /// `poll_frames_b` for the rlimit). Nothing sent with a record slot and `CTL_MIN` bytes of room: none is owed.
     pub(super) fn poll_ctrl_b(
         &mut self,
@@ -1588,7 +1588,7 @@ impl Streams {
         self.poll_ctls_b(c, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
     }
 
-    /// sc-poll-complete: the control frames of the entries in the `ctl` set, round robin from stream id `c`: each round
+    /// ruling POLLC-R1: the control frames of the entries in the `ctl` set, round robin from stream id `c`: each round
     /// takes the least id at least the cursor (else the least), sends what of its RESET_STREAM, STOP_SENDING and
     /// MAX_STREAM_DATA fits and moves past it; a round that sends nothing ends the pass.
     pub(super) fn poll_ctls_b(
@@ -1709,7 +1709,7 @@ impl Streams {
         }
     }
 
-    /// sc-poll-complete: one STREAM pass over pending set `kind` (1: owed data, 2: new bytes), round robin from stream
+    /// ruling POLLC-R1: one STREAM pass over pending set `kind` (1: owed data, 2: new bytes), round robin from stream
     /// id `c`: each round takes the least id at least the cursor, wrapping once to the start, skipping none, and
     /// serves it (`poll_stream_at_b`); a round that sends nothing, or reaches a stream the pass `a` (any, wrapped,
     /// cursor) already served, ends it. Each stream is served at most once per call. Returns its own (any, wrapped,
@@ -2012,7 +2012,7 @@ impl Streams {
             out_tx(*final(self), pre.len() as int, final(out)@),
             no_piece(final(out)@, pre.len() as int),
             old(bud).n() - final(bud).n() <= 3 * c_swap(),
-            // sc-poll-complete: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
+            // ruling POLLC-R1: the frame of scan `kind` goes out when pending, given a record slot and `CTL_MIN`
             // bytes of room; nothing sent, nothing changed.
             final(out)@.len() >= old(out)@.len(),
             final(out)@.len() == old(out)@.len() ==> *final(self) == *old(self) && *final(room) == *old(room),
@@ -2189,7 +2189,7 @@ impl Streams {
             *final(room) <= *old(room),
             old(bud).n() - final(bud).n() <= 2 * c_swap() + c_poll_it() + (c_poll_it() + 1) * (*old(room)
                 - *final(room)),
-            // sc-poll-complete: nothing sent, nothing changed; owed data, or new bytes with `FLOOR` of connection
+            // ruling POLLC-R1: nothing sent, nothing changed; owed data, or new bytes with `FLOOR` of connection
             // credit, goes out given a record slot and `POLL_MIN` bytes of room.
             final(self).ids == old(self).ids,
             final(self).conn_recv == old(self).conn_recv,

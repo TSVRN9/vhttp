@@ -944,7 +944,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     }
 }
 
-/// `poll_transmit`'s witness that leaves a ready view as it is: sc-poll-complete, `None` only where no stream frame is
+/// `poll_transmit`'s witness that leaves a ready view as it is: ruling POLLC-R1, `None` only where no stream frame is
 /// owed (the trace's last view owes a RESET_STREAM, so its witness is the first ready view's).
 proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires

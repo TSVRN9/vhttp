@@ -83,7 +83,7 @@ pub use emap::*;
 mod map;
 mod mem;
 mod pend;
-// sc-poll-complete: the pending index's cost constant (`c_ixu`), with the map's.
+// ruling POLLC-R1: the pending index's cost constant (`c_ixu`), with the map's.
 #[allow(unused_imports)]
 pub use pend::*;
 // T7: the entry map's byte bound, for conn's memory sum.
@@ -2812,7 +2812,7 @@ impl Streams {
             // SAT-OPEN: all connection credit left (ConnApi's Open witness opens a peer stream with data).
             r.conn_room() == local.initial_max_data,
             forall|id: u64| !#[trigger] r.is_released(id),
-            // sc-poll-complete: nothing owed yet.
+            // ruling POLLC-R1: nothing owed yet.
             r.tx_clear(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
@@ -5531,7 +5531,7 @@ fn emit(
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         out_tx(cur, pre.len() as int, final(out)@),
         no_piece(final(out)@, pre.len() as int),
-        // sc-poll-complete: it goes out when the record has a slot and it fits.
+        // ruling POLLC-R1: it goes out when the record has a slot and it fits.
         sent ==> final(out)@ == old(out)@.push(f),
         !sent ==> final(out)@ == old(out)@ && *final(room) == *old(room),
         old(out)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(room) ==> sent,
@@ -5594,7 +5594,7 @@ fn best_fit(room: usize, hdr: usize, want: u64) -> (best: u64)
     ensures
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= room,
-        // sc-poll-complete: an 8-byte length and `2 · FLOOR` bytes fit, so `poll_data` gets `2 · FLOOR` or `want`.
+        // ruling POLLC-R1: an 8-byte length and `2 · FLOOR` bytes fit, so `poll_data` gets `2 · FLOOR` or `want`.
         room >= hdr + 8 + 2 * crate::ranges::FLOOR ==> best >= 2 * crate::ranges::FLOOR || best >= want,
 {
     let mut best: u64 = 0;

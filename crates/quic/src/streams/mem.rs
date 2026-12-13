@@ -10,7 +10,7 @@ verus! {
 /// An entry's tree node (`avl::Node<Entry>`, checked by rustc below).
 pub const ENTRY_NODE_BYTES: usize = 568;
 
-/// A pending set's node (`avl::Node<()>`, checked by rustc below; sc-poll-complete).
+/// A pending set's node (`avl::Node<()>`, checked by rustc below; ruling POLLC-R1).
 pub const IX_NODE_BYTES: usize = 32;
 
 /// What every entry holds besides its parts: its node and a node in each pending set (`pend`: each set holds at most

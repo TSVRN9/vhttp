@@ -44,7 +44,7 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
 /// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
 /// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_ack()`). A per-call
-/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. sc-poll-complete:
+/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. ruling POLLC-R1:
 /// 0x15_0000 (was 0x14_0000), each descriptor's swaps now keep the three pending-stream sets exact.
 pub closed spec fn x_bstep() -> nat {
     0x15_0000

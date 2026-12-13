@@ -1200,7 +1200,7 @@ impl SendStream {
         a >= FLOOR || (a > 0 && self.short_end(a) > self.sent_end && self.nslots < MAX_FLUSH)
     }
 
-    /// sc-poll-complete: new bytes `poll_data` sends given room and `FLOOR` bytes of connection credit: no lost range,
+    /// ruling POLLC-R1: new bytes `poll_data` sends given room and `FLOOR` bytes of connection credit: no lost range,
     /// the gate open and `new_len`'s piece non-empty (RFC 9000 §4.1: within the stream's credit).
     pub closed spec fn dat_due_spec(&self) -> bool {
         &&& !no_data(self.state)
@@ -1209,7 +1209,7 @@ impl SendStream {
         &&& self.dat_piece_spec()
     }
 
-    /// sc-poll-complete: a part owing data, or with new bytes due, has an offset to send from and is not done.
+    /// ruling POLLC-R1: a part owing data, or with new bytes due, has an offset to send from and is not done.
     pub proof fn lemma_due_next(&self)
         requires
             self.wf(),
@@ -1752,7 +1752,7 @@ impl SendStream {
     pub fn is_terminal(&self) -> (r: bool)
         ensures
             r == (self.state() is DataRecvd || self.state() is ResetRecvd),
-            // sc-poll-complete: a terminal part owes no frame.
+            // ruling POLLC-R1: a terminal part owes no frame.
             r ==> self.pending_reset_spec() is None && !self.data_owed_spec() && !self.dat_due_spec(),
     {
         match self.state {
@@ -2705,7 +2705,7 @@ impl SendStream {
     }
 
     /// `(pending_reset_spec() is Some, data_owed_spec(), dat_due_spec())` in O(1): the streams' pending index reads
-    /// them at every entry change (sc-poll-complete).
+    /// them at every entry change (ruling POLLC-R1).
     pub fn due_bits(&self) -> (r: (bool, bool, bool))
         requires
             self.wf(),
@@ -3446,7 +3446,7 @@ impl SendStream {
             final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            // sc-poll-complete: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
+            // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
             // given room for it.
             (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
             old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,
@@ -3485,7 +3485,7 @@ impl SendStream {
             final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
-            // sc-poll-complete: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
+            // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
             // given room for it.
             (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
             old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,

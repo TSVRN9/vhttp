@@ -29,7 +29,7 @@ impl Connection {
         self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.probe_fits(k) ==> !self.probe_owed_spec(k)
     }
 
-    /// sc-poll-complete: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
     /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
     /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
     /// `Streams::poll_frames` always sends an owed frame).
@@ -49,7 +49,7 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// sc-poll-complete: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
@@ -163,7 +163,7 @@ impl Connection {
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
-            // sc-poll-complete: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
+            // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
         let (mut fs, mut left) = if probe {
@@ -228,7 +228,7 @@ impl Connection {
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
-            // sc-poll-complete: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
+            // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
                 == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),

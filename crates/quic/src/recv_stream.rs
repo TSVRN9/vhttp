@@ -1655,7 +1655,7 @@ impl RecvStream {
             self.wf(),
         ensures
             r == terminal(self.rfc().state),
-            // sc-poll-complete: a terminal part owes no frame.
+            // ruling POLLC-R1: a terminal part owes no frame.
             r ==> self.pending_stop_spec() is None && self.pending_credit_spec() is None,
     {
         match self.state {
