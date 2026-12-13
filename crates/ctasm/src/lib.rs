@@ -103,3 +103,4 @@ pub mod rep_ss_x;
 pub mod infer;
 pub mod infer_call;
 pub mod pipeline;
+pub mod pipeline_x;
