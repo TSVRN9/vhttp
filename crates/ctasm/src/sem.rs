@@ -62,10 +62,8 @@ pub open spec fn exec_ctl(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<
 pub open spec fn exec_shift(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_shift::exec_shift(ctx, i, s) }
 pub open spec fn exec_arith(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_arith::exec_arith(ctx, i, s) }
 pub open spec fn exec_flag(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_flag::exec_flag(ctx, i, s) }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_sse(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_str(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
+pub open spec fn exec_sse(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_sse::exec_sse(ctx, i, s) }
+pub open spec fn exec_str(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_str::exec_str(ctx, i, s) }
 
 pub open spec fn exec_instr(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> {
     match i {
@@ -82,8 +80,7 @@ pub open spec fn exec_instr(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Se
 }
 
 /// The data operands of `i` in `s` that a non-DOIT instruction leaks (`Vt`), per the semantics tasks.
-// SC-STUB: sc-ct-asm
-pub open spec fn data_operands(i: Instr, s: MState) -> Seq<u64> { seq![] }
+pub open spec fn data_operands(i: Instr, s: MState) -> Seq<u64> { crate::sem_data::data_operands(i, s) }
 
 /// A direct call's target, if `i` is one.
 pub open spec fn call_target(i: Instr) -> Option<u64> {
@@ -106,7 +103,7 @@ pub open spec fn step(ctx: Ctx, s: MState) -> StepOut {
                 match exec_instr(ctx, i, s1) {
                     None => StepOut::Fault,
                     Some((s2, ev)) => {
-                        let vt = if doit(i) { seq![] } else { seq![Leak::Vt(data_operands(i, s))] };
+                        let vt = if doit(i) { seq![] } else { seq![Leak::Vt(data_operands(i, s1))] };
                         StepOut::Next(s2, pc + dc + vt + ev)
                     },
                 }
