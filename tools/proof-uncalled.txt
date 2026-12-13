@@ -295,3 +295,7 @@ ctasm::witness_dec_mov	spec sanity witness (CT-ASM A3, decode_mov): pins the mov
 ctasm::witness_dec_ctl	spec sanity witness (CT-ASM A3, decode_ctl): pins the control rows and calls lemma_unambiguous_ctl on an instance, no caller by design
 ctasm::witness_dec_shift	spec sanity witness (CT-ASM A4, decode_shift): pins the shift rows, no caller by design
 ctasm::lemma_unambiguous	the decoder's exported cross-group theorem (CT-ASM DW): its consumers (the pipeline's step lemmas) are later tasks; every requires is satisfiable (each group's lemma is called on an instance by its witness)
+ctasm::lemma_seed_wf	CT-ASM A9: the seed has the shape lemma_entry_sat_witness needs; B5 calls both when it proves entry_sat for a root
+ctasm::lemma_seed_secret	CT-ASM A9: a declared-secret argument is in no pub_bytes entry and its view is secret; B3/B5 cite it for H5; first caller is B5
+ctasm::lemma_entry_sat_witness	CT-ASM A9: builds an MState meeting entry_ok from loaded and an image below 2^62; first caller is B5 (root_ok entry_sat)
+ctasm::witness_seed_core	spec sanity witness (CT-ASM A9): pins seed_core on the plan example (psABI words, sret first, public scalar width, refusals), no caller by design
