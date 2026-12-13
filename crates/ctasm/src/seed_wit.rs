@@ -209,23 +209,38 @@ pub proof fn lemma_read_slot(vs: Seq<ArgView>, sa: nat, ret: u64, mem0: Map<u64,
     let a = (rsp0() as int + o) as u64;
     let v = slot(vs, ret, o);
     lemma_bytes_sum(v);
-    assert(a as int == rsp0() as int + o);
     assert forall|j: int| 0 <= j < 8 implies s.mem.dom().contains(#[trigger] wrap(a + j)) by {
-        assert(wrap(a + j) as int == a as int + j);
+        lemma_read_slot_byte(vs, sa, ret, mem0, s, o, j);
     }
-    assert forall|j: int| 0 <= j < 8 implies s.mem[wrap(a + j)] == byte_of(v as int, j) by {
-        lemma_mem_byte(vs, sa, ret, mem0, s, wrap(a + j));
-        lemma_st_byte_slot(vs, sa, ret, mem0, o, j);
-        assert(wrap(a + j) == wrap(rsp0() as int + o + j));
-    }
-    assert(s.mem[wrap(a + 0)] == byte_of(v as int, 0));
-    assert(s.mem[wrap(a + 1)] == byte_of(v as int, 1));
-    assert(s.mem[wrap(a + 2)] == byte_of(v as int, 2));
-    assert(s.mem[wrap(a + 3)] == byte_of(v as int, 3));
-    assert(s.mem[wrap(a + 4)] == byte_of(v as int, 4));
-    assert(s.mem[wrap(a + 5)] == byte_of(v as int, 5));
-    assert(s.mem[wrap(a + 6)] == byte_of(v as int, 6));
-    assert(s.mem[wrap(a + 7)] == byte_of(v as int, 7));
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 0);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 1);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 2);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 3);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 4);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 5);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 6);
+    lemma_read_slot_byte(vs, sa, ret, mem0, s, o, 7);
+}
+
+/// Byte `j` of a stack slot is mapped and holds byte `j` of the slot's value.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_slot_byte(vs: Seq<ArgView>, sa: nat, ret: u64, mem0: Map<u64, u8>, s: MState, o: int, j: int)
+    requires
+        s.mem == Map::<u64, u8>::new(s.mem.dom(), |a: u64| st_byte(vs, sa, ret, mem0, a)),
+        forall|a: u64| rsp0() <= a && (a as int) < rsp0() as int + 8 + 8 * sa ==> s.mem.dom().contains(a),
+        o % 8 == 0, 0 <= o <= 8 * sa, sa < 0x10_0000, 0 <= j < 8,
+    ensures ({
+        let a = (rsp0() as int + o) as u64;
+        &&& s.mem.dom().contains(wrap(a + j))
+        &&& s.mem[wrap(a + j)] == byte_of(slot(vs, ret, o) as int, j)
+    }),
+{
+    let a = (rsp0() as int + o) as u64;
+    assert(a as int == rsp0() as int + o);
+    assert(wrap(a + j) as int == a as int + j);
+    lemma_mem_byte(vs, sa, ret, mem0, s, wrap(a + j));
+    lemma_st_byte_slot(vs, sa, ret, mem0, o, j);
+    assert(wrap(a + j) == wrap(rsp0() as int + o + j));
 }
 
 pub open spec fn wit_req(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>, seed: Seed, d: nat, ret: u64) -> bool {
