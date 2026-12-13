@@ -109,15 +109,8 @@ pub fn rs_on_ack(
     let ghost r1 = *r;
     // §5.1: the lookup precedes the ranges, which move the record to the backlog.
     let sample = r.sent_time_b(k, a.largest, Tracked(bud));
-    let moved = rs_ack_ranges(r, k, a, Tracked(bud));
+    let moved = rs_ack_ranges(r, k, a, Ghost(sample), Tracked(bud));
     let ghost base = r1.view().backlog.len();
-    proof {
-        if let Some((t, q, e)) = sample {
-            let x = choose|x: int| 0 <= x < r1.store(k).ents().len() && #[trigger] r1.store(k).ents()[x].0 == a.largest
-                && r1.store(k).ents()[x].1.time == t && r1.store(k).ents()[x].1.path == q && r1.store(k).ents()[x].1.epoch == e;
-            assert(acked_largest(r.view(), base, a@, crate::sent_store::rec_view(r1.store(k).ents()[x].1)));
-        }
-    }
     let ghost r2 = *r;
     let ghost cnt = choose|cnt: nat| #[trigger] rec_acked_batches(r1.view(), r2.view(), k, a@, cnt) && (moved <==> cnt > 0);
     //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
@@ -267,8 +260,19 @@ proof fn lemma_same_sp_others(r: RecSpaces, o: RecSpaces, k: PacketKind)
 /// The ranges of `a` on `rs` (the store's Largest Acknowledged already checked): the First ACK Range, then each
 /// `(gap, len)` walking down (RFC 9000 §19.3.1), up to `MAX_ACK_RANGES_IN`. `moved`: some range moved a record, that is
 /// `cnt > 0` acknowledged batches (`rec_acked_batches`, each one range's `range_push`).
-fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
+fn rs_ack_ranges(
+    r: &mut RecSpaces,
+    k: PacketKind,
+    a: &AckFrame,
+    Ghost(sample): Ghost<Option<(u64, u64, u32)>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (moved: bool)
     requires
+        // `sample`: the Largest Acknowledged's lookup (`RecSpaces::sent_time_b`).
+        sample matches Some((t, q, e)) ==> exists|i: int|
+            0 <= i < old(r).store(k).ents().len() && #[trigger] old(r).store(k).ents()[i].0 == a.largest && old(r).store(
+                k,
+            ).ents()[i].1.time == t && old(r).store(k).ents()[i].1.path == q && old(r).store(k).ents()[i].1.epoch == e,
         old(r).wf(),
         rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
         a.largest < old(r).store(k).next_pn_spec(),
@@ -281,8 +285,8 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
         exists|cnt: nat| #[trigger] rec_acked_batches(old(r).view(), final(r).view(), k, a@, cnt) && (moved <==> cnt > 0),
         !moved ==> forall|k2: PacketKind| #[trigger] final(r).store(k2).ents().len() == old(r).store(k2).ents().len(),
         // The Largest Acknowledged's record, if held, is in a batch the call pushed (the First ACK Range's).
-        forall|x: int| 0 <= x < old(r).store(k).ents().len() && #[trigger] old(r).store(k).ents()[x].0 == a.largest
-            ==> acked_largest(final(r).view(), old(r).view().backlog.len(), a@, crate::sent_store::rec_view(old(r).store(k).ents()[x].1)),
+        sample matches Some((t, q, e)) ==> exists|s: SpecRecord|
+            #[trigger] acked_largest(final(r).view(), old(r).view().backlog.len(), a@, s) && s.time == t && s.path == q && s.epoch == e,
         old(bud).n() - final(bud).n() <= c_rs_ranges(),
 {
     let ghost o = *r;
@@ -377,6 +381,11 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
                 && 0 <= bx < r1.view().backlog[bi].records.len()
                 && #[trigger] r1.view().backlog[bi].records[bx] == crate::sent_store::rec_view(o.store(k).ents()[x].1);
             assert(r.view().backlog[bi] == r1.view().backlog[bi]);
+        }
+        if let Some((t, q, e)) = sample {
+            let x = choose|x: int| 0 <= x < o.store(k).ents().len() && #[trigger] o.store(k).ents()[x].0 == a.largest
+                && o.store(k).ents()[x].1.time == t && o.store(k).ents()[x].1.path == q && o.store(k).ents()[x].1.epoch == e;
+            assert(acked_largest(r.view(), o.view().backlog.len(), a@, crate::sent_store::rec_view(o.store(k).ents()[x].1)));
         }
     }
     moved
