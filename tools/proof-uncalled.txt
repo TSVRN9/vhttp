@@ -11,6 +11,7 @@ crypto::lemma_lucas_smoke	parked 2026-12-08: uncalled when the gate came (carryo
 crypto::lemma_n_prime	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_w2	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 crypto::lemma_weights	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctasm::witness_modrm	spec sanity witness (CT-ASM A0): pins what prefixes, modrm and imm mean on SDM byte strings and calls each lemma_*_unique on an instance, no caller by design
 ctcore::lemma_cert_rel	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::lemma_loc_cell	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design

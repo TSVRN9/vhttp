@@ -12,6 +12,7 @@ compile_error!("ctasm requires a 64-bit pointer width (it reads x86-64 executabl
 pub mod isa;
 pub mod elf;
 pub mod decode;
+pub mod decode_core;
 pub mod sem;
 pub mod doit;
 pub mod seed;
