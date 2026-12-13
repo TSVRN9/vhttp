@@ -252,12 +252,6 @@ pub open spec fn log_issues(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq<
     }
 }
 
-pub proof fn lemma_cids_by_refl(c: SpecConn, ks: Seq<Seq<u8>>)
-    ensures
-        conn_cids_by(c, c, ks),
-{
-}
-
 /// `conn_cids_by` composes.
 pub proof fn lemma_cids_by_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq<Seq<u8>>)
     requires

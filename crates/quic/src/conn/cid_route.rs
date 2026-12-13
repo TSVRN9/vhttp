@@ -334,17 +334,6 @@ pub proof fn lemma_valid_at(s: Set<Seq<u8>>, l: Seq<CidUpdate>, j: int)
 {
 }
 
-/// `route_valid` from its two clauses.
-pub proof fn lemma_valid_intro(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
-    requires
-        forall|j: int|
-            0 <= j < l.len() && (#[trigger] l[j]) is Remove ==> route_fold(s, l.take(j)).contains(l[j]->Remove_0@),
-        forall|j: int| 0 <= j <= l.len() ==> (#[trigger] route_fold(s, l.take(j))).len() <= PER_CONN,
-    ensures
-        route_valid(s, l),
-{
-}
-
 /// `log_fresh` from its clause.
 pub proof fn lemma_fresh_intro(s: Set<Seq<u8>>, l: Seq<CidUpdate>)
     requires
