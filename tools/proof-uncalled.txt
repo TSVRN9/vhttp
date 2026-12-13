@@ -266,3 +266,7 @@ tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryo
 tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_peer_params	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctasm::witness_cond	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_flags	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_operands	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_rotates	spec sanity witness (sem_core, no requires): checks what a spec means against the SDM, no caller by design

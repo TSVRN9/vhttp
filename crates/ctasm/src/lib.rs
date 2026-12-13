@@ -13,6 +13,7 @@ pub mod isa;
 pub mod elf;
 pub mod decode;
 pub mod sem;
+pub mod sem_core;
 pub mod doit;
 pub mod seed;
 pub mod taint;
