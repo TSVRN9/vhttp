@@ -121,7 +121,7 @@ pub open spec fn top8() -> AbsVal { num(0xff, full_w(Width::W8)) }
 pub open spec fn ptr_at(r: Region, o: int) -> AbsVal { AbsVal { sec: 0, kind: Kind::Ptr(r), range: rng(o, o, None) } }
 
 /// Is `v` a number whose `w`-wide reading is itself (so a `w`-wide compare is on `v`)?
-pub open spec fn fits(w: Width, v: AbsVal) -> bool { v.kind is Num && (w == Width::W8 || v.range.hi < wmod(w)) }
+pub open spec fn fits(w: Width, v: AbsVal) -> bool { v.kind is Num && w != Width::W16 && (w == Width::W8 || v.range.hi < wmod(w)) }
 
 /// The `w`-wide reading of a 64-bit value (`v mod 2^(8w)`): a narrower reading of a pointer is a number.
 pub open spec fn trunc(w: Width, v: AbsVal) -> AbsVal {
