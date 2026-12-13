@@ -54,10 +54,8 @@ pub open spec fn decoded(s: MState) -> Option<(Instr, nat)> {
 /// One instruction's effect on the state, with `rip` already at the next instruction, and its leakage beyond
 /// `Pc`; `None` is a fault. Split by the decoder's groups (the semantics tasks); a group not yet written faults.
 pub open spec fn exec_alu(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_alu::alu_exec(i, s) }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_mov(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
-// SC-STUB: sc-ct-asm
-pub open spec fn exec_ctl(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
+pub open spec fn exec_mov(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_mov::mov_exec(i, s) }
+pub open spec fn exec_ctl(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { crate::sem_ctl::ctl_exec(ctx, i, s) }
 // SC-STUB: sc-ct-asm
 pub open spec fn exec_shift(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<Leak>)> { None }
 // SC-STUB: sc-ct-asm
