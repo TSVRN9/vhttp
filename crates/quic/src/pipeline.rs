@@ -172,7 +172,6 @@ pub fn accept_datagram_b(
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
-        r matches Some(c) ==> c.budgeted(),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
@@ -233,7 +232,6 @@ pub fn receive_b(
 )
     requires
         old(c).wf(),
-        old(c).budgeted(),
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
@@ -254,7 +252,6 @@ pub fn receive_b(
         // with the drops. The datagram's opening (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25 of
         // docs/rca/2026-11-12-cost-sweep.md, 9b4).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
-        final(c).budgeted() == old(c).budgeted(),
 {
     hide(rfc_open_datagram);
     let rx = open_for_b(c, d, keys, Tracked(bud));
@@ -315,7 +312,6 @@ pub fn refeed_one_rtt_b(
 )
     requires
         old(c).wf(),
-        old(c).budgeted(),
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
@@ -334,7 +330,6 @@ pub fn refeed_one_rtt_b(
         // (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25, 9b4).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
-        final(c).budgeted() == old(c).budgeted(),
         Connection::rs_kept(*old(c), *final(c)),
 {
     hide(rfc_open_datagram);
@@ -403,7 +398,6 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
 >) -> (r: Option<PathId>)
     requires
         // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-        old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
         old(bud).n() >= c_tx(),
@@ -424,7 +418,6 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         final(c).crypto_kept(*old(c)),
         drained_kept(*final(c), *old(c)),
         old(bud).n() - final(bud).n() <= c_tx(),
-        final(c).budgeted() == old(c).budgeted(),
 {
     out.clear();  // std's `Vec::clear` (cost-charge's NOT_COSTS), not `RangeSet::clear`
     let d = match c.poll_transmit_b(now, Tracked(bud)) {

@@ -3,7 +3,7 @@
 //! counters of D9, D11, D18). Its entry points are D1's `Recovery`'s, named as wt-6's plan (Tasks 2 and 4) names them
 //! (`add_path`, `on_path_validated`, `pto_period`, `on_pto_fired`, `push_batch`, `on_discard`, `pump_step`,
 //! `has_backlog`), plus the per-path operations D5, D6, D8 and D9 route through it (`on_sent`, `on_ack_sample`,
-//! `send_room`, `probe_ok`, `loss_delay`). The sent-packet stores stay in `SentPackets` (D1, D10): this trait sees a
+//! `send_room`, `probe_ok`, `loss_delay`). The sent-packet stores are `SentStore`s (D1, D10): this trait sees a
 //! record when it is sent (`on_sent`), when it is detected acknowledged or lost (`push_batch`), when it is processed
 //! (`pump_step`) and when its space is discarded (`on_discard`).
 //!

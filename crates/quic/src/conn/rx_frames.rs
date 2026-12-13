@@ -46,7 +46,6 @@ impl Connection {
             final(self).phase_spec() is Closing,
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -75,7 +74,6 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
@@ -225,7 +223,6 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
@@ -263,7 +260,6 @@ impl Connection {
             r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -300,7 +296,6 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.

@@ -32,10 +32,8 @@ DOMAIN = {
     'hs_path': 'hs', 'ids': 'hs', 'local_tp': 'hs', 'peer_tp': 'hs', 'hs_done': 'hs',
     'paths': 'paths', 'chal_used': 'paths', 'spin': 'paths',
     'lc': 'lc', 'idle': 'lc',
-    'recovery': 'rec',
     'recv_i': 'spaces', 'recv_h': 'spaces', 'recv_1': 'spaces',
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
-    'probe_i': 'spaces', 'probe_h': 'spaces', 'probe_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
@@ -43,14 +41,16 @@ DOMAIN = {
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
     'out_log': None, 'polled': None,
 }
-# A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
-# record stores here, with SpecConn's type, and reruns the tool.
-VIEW_EXPR = {'rec': 'self.recovery'}
+# View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
+# (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
+VIRTUAL = {'sent_i': 'pns_of(self.rs.store(PacketKind::Initial))',
+           'sent_h': 'pns_of(self.rs.store(PacketKind::Handshake))',
+           'sent_1': 'pns_of(self.rs.store(PacketKind::OneRtt))'}
 # View fields outside DOMAIN (CONN-IF, ruling QC6A2-R10): the budgeted chain's recovery `rs`, by its D18 view, so
 # `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
 # transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
 # every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
-EXTRA_VIEW = {'rs': 'match self.rs { Some(r) => Some(r.view()), None => None }'}
+EXTRA_VIEW = {'rs': 'Some(self.rs.view())'}
 # Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
 # the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
 # recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
@@ -61,17 +61,17 @@ FRAME_WRITES = {
     'close': {'dead', 'lc', 'now', 'streams'},
     'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
     'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
-    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
+    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
-    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
-    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recovery', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
     'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
-    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'probe_1', 'probe_h', 'probe_i', 'recovery', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
     'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
     'poll_stream_events': {'events', 'streams'},
-    'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'probe_1', 'probe_h', 'probe_i', 'recovery', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'stream_release': {'streams'},
     'stream_reset': {'streams'},
     'stream_stop_sending': {'streams'},
@@ -170,18 +170,19 @@ def rewrite(name, method, text):
     out = []
     for ln in text:
         for r in recv:
+            for f, e in VIRTUAL.items():
+                ln = ln.replace(e.replace('self.', r + '.'), '%s.%s.%s' % (r, DOMAIN[f], f))
+        for r in recv:
             for m in re.finditer(r'\b%s\.(\w+)\b(?!\s*\()' % re.escape(r), ln.split('//')[0]):
                 if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) != 'pend':
                     sys.exit('sc_conn_view: %s reads Connection.%s, which has no SpecConn domain (add it to DOMAIN and '
-                             'SpecConn, or to VIEW_EXPR)' % (name, m.group(1)))
+                             'SpecConn, or to VIRTUAL)' % (name, m.group(1)))
         for r in recv:
             def sub(m):
                 f = m.group(1)
                 dom = DOMAIN[f]
                 if dom is None:
                     path = '%s.%s' % (r, f)  # a top-level field of the view
-                elif f == 'recovery':
-                    path = '%s.rec' % r
                 elif f == 'now':
                     path = '%s.now' % r
                 else:
@@ -372,7 +373,7 @@ def step_of(name, text, frames):
 # over-approximated (a `&mut self` fn that assigns a field, calls a method on it, indexes it, or borrows it `&mut`), so
 # the frame can only be weaker than the truth; the fill that implements ConnApi proves it.
 # ---------------------------------------------------------------------------------------------------------------------
-FIELDS = list(DOMAIN) + ['pend']
+FIELDS = list(DOMAIN) + ['pend', 'rs']
 
 
 def exec_fns(src_):
@@ -433,10 +434,6 @@ def frame_of(op, w):
         if d in ('now',) or fs == [d] and DOMAIN[d] is None:
             if d not in w:
                 cl.append('    &&& new.%s == old.%s' % (d, d))
-            continue
-        if d == 'rec':
-            if 'recovery' not in w:
-                cl.append('    &&& new.rec == old.rec')
             continue
         if not any(f in w for f in fs):
             cl.append('    &&& new.%s == old.%s' % (d, d))
@@ -622,11 +619,9 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
     for f, dm in DOMAIN.items():
         doms.setdefault(dm if dm is not None else f, []).append(f)
     for dm, fs in doms.items():
-        val = lambda f: 'self.%s%s' % (f, '@' if f in VIEWED else '')
+        val = lambda f: VIRTUAL[f] if f in VIRTUAL else 'self.%s%s' % (f, '@' if f in VIEWED else '')
         if dm in STRUCT:
             o.append('            %s: %s { %s },' % (dm, STRUCT[dm], ', '.join('%s: %s' % (f, val(f)) for f in fs)))
-        elif dm == 'rec':
-            o.append('            rec: %s,' % VIEW_EXPR['rec'])
         else:
             o.append('            %s: %s,' % (dm, val(fs[0])))
     o += ['            %s: %s,' % (f, e) for f, e in EXTRA_VIEW.items()]
@@ -857,7 +852,9 @@ def main():
     def write_set(op):
         if op in FRAME_WRITES:
             return FRAME_WRITES[op]
-        return writes(fns, op + '_b' if op + '_b' in fns else op, set())
+        w = writes(fns, op + '_b' if op + '_b' in fns else op, set())
+        # VIRTUAL: a body that writes `rs` may move its stores' packet numbers.
+        return w | set(VIRTUAL) if 'rs' in w else w
     frames = {op: frame_of(op, write_set(op)) for op in ops
               if (op in FRAME_WRITES or op in fns or op + '_b' in fns) and op != 'accept'}
     free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)

@@ -547,32 +547,13 @@ impl SpecConn {
         self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
-    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
-    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
-    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
-    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
+    /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
+    /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
+    /// fall back).
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        match self.rs {
-            Some(v) => pto_max(v, self.paths.paths.ids(), self.v_peer_mad_spec()),
-            None => self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec()),
-        }
-    }
-
-    /// When space `k`'s PTO fires: never for a dead space, with nothing in flight, or while §8.1
-    /// blocks sending (RFC 9002 §6.2.2.1).
-    pub closed spec fn v_pto_term(&self, k: PacketKind) -> Option<u64> {
-        let s = self.v_sent(k).inflight_spec();
-        if !self.v_live(k) || s.len() == 0 || self.v_amp_blocked_spec() {
-            None
-        } else {
-            Some(
-                crate::recovery::sat_add(
-                    s.last().time,
-                    self.rec.pto_us_spec(k, self.v_peer_mad_spec()),
-                ),
-            )
-        }
+        pto_max(self.rs->0, self.paths.paths.ids(), self.v_peer_mad_spec())
     }
 
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
@@ -718,7 +699,8 @@ impl SpecConn {
         }
     }
 
-    pub closed spec fn v_sent(&self, k: PacketKind) -> SentPackets {
+    /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
+    pub closed spec fn v_sent(&self, k: PacketKind) -> SpecPns {
         match k {
             PacketKind::Initial => self.spaces.sent_i,
             PacketKind::Handshake => self.spaces.sent_h,
@@ -781,7 +763,6 @@ impl SpecConn {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
-                &&& forall|k: PacketKind| covers(r, #[trigger] self.v_pto_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
@@ -806,7 +787,6 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
-                &&& forall|k: PacketKind| later(#[trigger] self.v_pto_term(k), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(

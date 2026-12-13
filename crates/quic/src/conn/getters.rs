@@ -33,7 +33,6 @@ impl Connection {
         ensures
             r == (self.phase_spec() is Closed && self.closed_retired() && !self.td_pending()
                 && self.events_spec().len() == 0 && self.updates_spec().len() == 0 && self.registered().len() == 0
-                && self.sent(PacketKind::OneRtt).inflight_spec().len() == 0
                 && self.recv(PacketKind::OneRtt).range_count() == 0 && !self.rec_backlog_spec()),
     {
         proof {
@@ -78,7 +77,7 @@ impl Connection {
             assert(td == self.td_pending());
         }
         cr && !td && self.events.len() == 0 && self.cid_updates.len() == 0
-            && self.tokens_registered.len() == 0 && self.sent_1.inflight_len() == 0 && self.recv_1.range_len() == 0
+            && self.tokens_registered.len() == 0 && self.recv_1.range_len() == 0
             && !self.has_rec_backlog()
     }
 
@@ -204,17 +203,6 @@ impl Connection {
 
     pub fn streams_live(&self) -> (r: bool) {
         self.streams.is_some()
-    }
-
-    pub fn sent_inflight_len(&self, k: PacketKind) -> (r: usize)
-        ensures
-            r == self.sent(k).inflight_spec().len(),
-    {
-        match k {
-            PacketKind::Initial => self.sent_i.inflight_len(),
-            PacketKind::Handshake => self.sent_h.inflight_len(),
-            PacketKind::OneRtt => self.sent_1.inflight_len(),
-        }
     }
 
     /// The close we are sending: application or transport, code, reason.

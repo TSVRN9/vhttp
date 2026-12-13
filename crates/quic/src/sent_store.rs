@@ -442,9 +442,8 @@ impl SentStore {
         }
     }
 
-    /// QC-6a1 (ruling QC6A1-R1): packet number `n`, which the connection's one allocator (`SentPackets::take_pn`,
-    /// RFC 9000 §12.3) just handed out, as this store's last taken; the numbers it skipped were issued by the same
-    /// allocator to the old chain. O(1).
+    /// QC-6a1 (ruling QC6A1-R1): packet number `n`, which the connection's one allocator (`Connection::commit_pn`,
+    /// RFC 9000 §12.3) just handed out, as this store's last taken; the numbers it skips are never sent. O(1).
     pub fn take_pn_at(&mut self, n: u64)
         requires
             old(self).wf(),

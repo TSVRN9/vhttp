@@ -175,7 +175,6 @@ impl Connection {
                 &&& frames_view(r@) == path_frames_of(a)
             }),
             final(self).tx_timers(*old(self), now),
-            final(self).budgeted() == old(self).budgeted(),
     {
         // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
@@ -257,13 +256,6 @@ impl Connection {
     {
         reveal(Connection::tx_timers);
         assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
-        assert forall|k: PacketKind| #[trigger] self.sent(k).inflight_spec() == s0.sent(k).inflight_spec() by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
         assert forall|r: PathId|
             #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
                 == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
@@ -297,7 +289,6 @@ impl Connection {
         proof {
             self.paths.lemma_wf();
             assert(path_ok(self.paths.path(q)));
-            self.sent(PacketKind::OneRtt).lemma_wf();
         }
         let dcid = match self.paths.dcid(q) {
             Some(d) => slice_to_vec(d),
@@ -313,7 +304,7 @@ impl Connection {
             kind: PacketKind::OneRtt,
             dcid,
             scid: Vec::new(),
-            pn: self.sent_1.next_pn(),
+            pn: self.sent_next_pn(PacketKind::OneRtt),
             pn_len,
             frames: fs,
             padding: 0,
@@ -331,13 +322,14 @@ impl Connection {
             o.wf(),
             d.packets == seq![p],
             p.kind is OneRtt,
-            p.pn == o.sent_1.next_pn_spec(),
-            self.sent_1.next_pn_spec() == p.pn + 1,
+            p.pn == o.sent(PacketKind::OneRtt).next_pn_spec(),
+            self.sent(PacketKind::OneRtt).next_pn_spec() == p.pn + 1,
             self.out_log@ == o.out_log@,
         ensures
             forall|k: PacketKind|
                 #[trigger] pns_fresh(log_pns(self.out_log@, k), packets_pns(d.packets, k), self.sent(k).next_pn_spec()),
     {
+        reveal(Connection::sent);
         reveal(parts::wf_pn);
         let s = d.packets;
         assert(o.wf_pn());
@@ -347,10 +339,10 @@ impl Connection {
             let b = packets_pns(s, k);
             lemma_one_packet(p, k);
             if k is OneRtt {
-                assert(pns_ok(l, o.sent_1.next_pn_spec()));
+                assert(pns_ok(l, o.sent(PacketKind::OneRtt).next_pn_spec()));
                 assert forall|i: int, j: int| 0 <= i < l.len() && 0 <= j < b.len() implies #[trigger] l[i] < #[trigger] b[j] by {
                     assert(b[j] == p.pn);
-                    assert(l[i] < o.sent_1.next_pn_spec());
+                    assert(l[i] < o.sent(PacketKind::OneRtt).next_pn_spec());
                 }
             }
         }
@@ -362,17 +354,18 @@ impl Connection {
             d.packets == seq![p],
             out_datagram_len(d) <= MAX_DATAGRAM,
             p.kind is OneRtt,
-            p.pn == o.sent_1.next_pn_spec(),
-            out_packet_wf(p, o.sent_1.largest_acked_spec()),
+            p.pn == o.sent(PacketKind::OneRtt).next_pn_spec(),
+            out_packet_wf(p, o.sent(PacketKind::OneRtt).largest_acked_spec()),
             forall|j: int|
                 0 <= j < p.frames.len() ==> #[trigger] p.frames[j] is PathResponse || p.frames[j] is PathChallenge,
-            self.sent_1.next_pn_spec() == p.pn + 1,
-            self.sent_1.largest_acked_spec() == o.sent_1.largest_acked_spec(),
+            self.sent(PacketKind::OneRtt).next_pn_spec() == p.pn + 1,
+            self.sent(PacketKind::OneRtt).largest_acked_spec() == o.sent(PacketKind::OneRtt).largest_acked_spec(),
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
             initial_padded(d),
     {
+        reveal(Connection::sent);
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
         assert forall|k: PacketKind| #[trigger] pns_ok(packets_pns(s, k), self.sent(k).next_pn_spec()) by {
@@ -400,19 +393,6 @@ impl Connection {
     {
         reveal(Connection::tx_timers);
         if !(self.lc.phase_spec() is Closed) {
-            assert forall|k: PacketKind|
-                #[trigger] self.sent(k).inflight_spec() == s0.sent(k).inflight_spec() || (self.sent(k).inflight_spec().len() > 0
-                    && now <= self.sent(k).inflight_spec().last().time) by {
-                assert(c2.sent(k).inflight_spec() == s0.sent(k).inflight_spec() || (c2.sent(k).inflight_spec().len() > 0
-                    && now <= c2.sent(k).inflight_spec().last().time));
-                assert(self.sent(k) == c2.sent(k)) by {
-                    match k {
-                        PacketKind::Initial => {},
-                        PacketKind::Handshake => {},
-                        PacketKind::OneRtt => {},
-                    }
-                }
-            }
             assert forall|r: PathId|
                 #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
                     == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
@@ -530,7 +510,6 @@ impl Connection {
             // §8.2.3: only a sent challenge's real size can validate the MTU.
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
                 && final(self).paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -558,7 +537,7 @@ impl Connection {
         let ghost w = d@.packets[0];
         proof {
             assert(d@.packets =~= seq![w]);
-            let la = s1.sent_1.largest_acked_spec();
+            let la = s1.sent(PacketKind::OneRtt).largest_acked_spec();
             if expand {
                 let i = choose|i: int|
                     #![trigger d@.packets[i]]
@@ -655,7 +634,6 @@ impl Connection {
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
             },
             final(self).tx_timers(*old(self), now),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -695,51 +673,43 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
-            old(self).sent(k).inflight_spec().len() == 0,
         ensures
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
             final(self).sent(k).next_pn_spec() == next,
     {
-        // The budgeted chain's store skips the same numbers (`wf_pn`'s tie).
         proof {
-            assert(old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec())
-                by { reveal(parts::wf_pn); }
+            reveal(parts::wf_pn);
+            reveal(Connection::sent);
+            assert(old(self).wf_pn());
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
         self.skip_rs(k, next);
-        let ghost m = *self;
         proof {
-            assert(old(self).sent(k).wf()) by { reveal(parts::wf_parts); }
-            old(self).sent(k).lemma_wf();
-        }
-        self.skip_mirror(k, next);
-        proof {
-            Connection::lemma_skip_conn(*old(self), m, *self, k, next);
+            Connection::lemma_skip_conn(*old(self), *self, k, next);
+            reveal(Connection::sent);
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
     }
 
-    /// `skip_pns_for_test`'s parts: `sent(k)` and `rs`'s store `k` moved to `next` together, nothing else changed.
+    /// `skip_pns_for_test`'s parts: `rs`'s store `k` moved to `next`, nothing else changed.
     #[verifier::spinoff_prover]
-    pub(super) proof fn lemma_skip_conn(o: Connection, m: Connection, c: Connection, k: PacketKind, next: u64)
+    pub(super) proof fn lemma_skip_conn(o: Connection, c: Connection, k: PacketKind, next: u64)
         requires
             o.wf(),
             o.sent(k).next_pn_spec() <= next <= PN_MAX,
-            m == (Connection { rs: m.rs, ..o }),
-            c == (Connection { sent_i: c.sent_i, sent_h: c.sent_h, sent_1: c.sent_1, ..m }),
-            Connection::sent_moved(m, c, k),
-            c.sent(k).wf(),
-            c.sent(k).next_pn_spec() == next,
-            (m.rs is Some) == (o.rs is Some),
-            m.rs matches Some(r) ==> {
+            c == (Connection { rs: c.rs, ..o }),
+            ({
+                let r = c.rs;
                 &&& r.wf()
-                &&& r.view() == o.rs->0.view()
-                &&& r.others_same(o.rs->0, k)
+                &&& r.view() == o.rs.view()
+                &&& r.others_same(o.rs, k)
                 &&& r.store(k).next_pn_spec() == next
-                &&& r.store(k).ents() == o.rs->0.store(k).ents()
-                &&& r.store(k).largest_acked_spec() == o.rs->0.store(k).largest_acked_spec()
-                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == o.rs->0.pieces(j)
-            },
+                &&& r.store(k).ents() == o.rs.store(k).ents()
+                &&& r.store(k).largest_acked_spec() == o.rs.store(k).largest_acked_spec()
+                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == o.rs.pieces(j)
+            }),
         ensures
             c.wf(),
             o.settled() ==> c.settled(),
@@ -748,6 +718,7 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_pieces);
         reveal(rs_pend_of);
+        reveal(Connection::sent);
         assert(o.wf_pn() && o.wf_pieces());
         assert(rs_pend_of(c.rs) == rs_pend_of(o.rs));
         // QC6CUT6-R7: `take_pn_at` keeps the view, so `wf_epoch`.
@@ -757,94 +728,34 @@ impl Connection {
     /// `skip_pns_for_test`'s store: `rs`'s store `k` moves to `next` (`take_pn_at`); nothing else changes.
     pub(super) fn skip_rs(&mut self, k: PacketKind, next: u64)
         requires
-            old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec(),
-            old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
+            old(self).rs.wf(),
+            old(self).rs.store(k).next_pn_spec() <= next <= PN_MAX,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
-            (final(self).rs is Some) == (old(self).rs is Some),
-            final(self).rs matches Some(r) ==> {
+            ({
+                let r = final(self).rs;
                 &&& r.wf()
-                &&& r.view() == old(self).rs->0.view()
-                &&& r.others_same(old(self).rs->0, k)
+                &&& r.view() == old(self).rs.view()
+                &&& r.others_same(old(self).rs, k)
                 &&& r.store(k).next_pn_spec() == next
-                &&& r.store(k).ents() == old(self).rs->0.store(k).ents()
-                &&& r.store(k).largest_acked_spec() == old(self).rs->0.store(k).largest_acked_spec()
-                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs->0.pieces(j)
-                &&& r.clock() == old(self).rs->0.clock()
+                &&& r.store(k).ents() == old(self).rs.store(k).ents()
+                &&& r.store(k).largest_acked_spec() == old(self).rs.store(k).largest_acked_spec()
+                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs.pieces(j)
+                &&& r.clock() == old(self).rs.clock()
                 &&& forall|i: int| 0 <= i < r.store(k).ents().len() ==> (#[trigger] r.store(k).ents()[i]).0
-                    < old(self).sent(k).next_pn_spec()
-            },
+                    < old(self).rs.store(k).next_pn_spec()
+            }),
     {
         proof { reveal(Connection::tx_frame); }
         proof {
-            if let Some(r) = old(self).rs {
-                r.lemma_wf();
-                r.store(k).lemma_wf();
-            }
+            old(self).rs.lemma_wf();
+            old(self).rs.store(k).lemma_wf();
         }
-        let n0 = match k {
-            PacketKind::Initial => self.sent_i.next_pn(),
-            PacketKind::Handshake => self.sent_h.next_pn(),
-            PacketKind::OneRtt => self.sent_1.next_pn(),
-        };
+        let n0 = self.rs.next_pn_core(k);
         if n0 < next {
-            let mut tmp: Option<RecSpaces> = None;
-            core::mem::swap(&mut self.rs, &mut tmp);
-            if let Some(mut r) = tmp {
-                r.take_pn_at(k, next - 1);
-                self.rs = Some(r);
-            }
+            self.rs.take_pn_at(k, next - 1);
         }
-    }
-
-    /// `skip_pns_for_test`'s mirror: `sent(k)` restarts at `next`, empty, with its largest acknowledged
-    /// (QC6CUT4-R5); nothing else changes.
-    fn skip_mirror(&mut self, k: PacketKind, next: u64)
-        requires
-            old(self).sent(k).wf(),
-            old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
-            old(self).sent(k).inflight_spec().len() == 0,
-        ensures
-            *final(self) == (Connection { sent_i: final(self).sent_i, sent_h: final(self).sent_h, sent_1: final(self).sent_1, ..*old(self) }),
-            Connection::sent_moved(*old(self), *final(self), k),
-            final(self).sent(k).wf(),
-            final(self).sent(k).next_pn_spec() == next,
-    {
-        let la = self.sent_ref(k).largest_acked();
-        match k {
-            PacketKind::Initial => self.sent_i = SentPackets::new_at(next),
-            PacketKind::Handshake => self.sent_h = SentPackets::new_at(next),
-            PacketKind::OneRtt => self.sent_1 = SentPackets::new_at(next),
-        }
-        // QC6CUT4-R5: the mirror keeps the store's largest acknowledged.
-        if let Some(a) = la {
-            proof {
-                old(self).sent(k).lemma_wf();
-            }
-            match k {
-                PacketKind::Initial => self.sent_i.raise_largest_acked(a),
-                PacketKind::Handshake => self.sent_h.raise_largest_acked(a),
-                PacketKind::OneRtt => self.sent_1.raise_largest_acked(a),
-            }
-        }
-        proof {
-            assert(self.sent(k).inflight_spec() =~= old(self).sent(k).inflight_spec());
-        }
-    }
-
-    /// `skip_mirror`'s mirrors: only `sent(k)` is new, and every mirror keeps its records (none) and largest
-    /// acknowledged. Field by field, so no trigger over the states.
-    pub(super) open spec fn sent_moved(o: Connection, c: Connection, k: PacketKind) -> bool {
-        &&& k != PacketKind::Initial ==> c.sent_i == o.sent_i
-        &&& k != PacketKind::Handshake ==> c.sent_h == o.sent_h
-        &&& k != PacketKind::OneRtt ==> c.sent_1 == o.sent_1
-        &&& c.sent_i.largest_acked_spec() == o.sent_i.largest_acked_spec()
-        &&& c.sent_h.largest_acked_spec() == o.sent_h.largest_acked_spec()
-        &&& c.sent_1.largest_acked_spec() == o.sent_1.largest_acked_spec()
-        &&& c.sent_i.inflight_spec() == o.sent_i.inflight_spec()
-        &&& c.sent_h.inflight_spec() == o.sent_h.inflight_spec()
-        &&& c.sent_1.inflight_spec() == o.sent_1.inflight_spec()
     }
 }
 
@@ -854,15 +765,12 @@ impl Connection {
     /// a 1-RTT stream poll at most (`c_tx()`).
     pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= c_tx(),
         ensures
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             old(bud).n() - final(bud).n() <= c_tx(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
@@ -900,8 +808,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -946,7 +852,6 @@ impl Connection {
                     == old(self).sent(j).next_pn_spec()
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
@@ -995,8 +900,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -1048,7 +951,6 @@ impl Connection {
                     == old(self).sent(j).next_pn_spec()
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
@@ -1115,8 +1017,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -1154,7 +1054,6 @@ impl Connection {
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
                 ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1225,8 +1124,6 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn data_datagram_b(&mut self, now: u64, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -1258,7 +1155,6 @@ impl Connection {
             // QC6CUT5-R1.
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1359,8 +1255,6 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_open_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -1398,7 +1292,6 @@ impl Connection {
             final(self).crypto_kept(o),
             drained_kept(*final(self), o),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
@@ -1473,7 +1366,6 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1509,8 +1401,6 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
-            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= c_tx_pkts(),
@@ -1525,10 +1415,6 @@ impl Connection {
             r matches Some(d) ==> transmit_ok(*old(self), *final(self), d@),
             final(self).polled().len() > 0 ==> r is Some,
             r matches Some(d) ==> polled_placed(final(self).polled(), d@),
-            final(self).sent(PacketKind::Initial).inflight_spec().len() + final(self).sent(
-                PacketKind::Handshake,
-            ).inflight_spec().len() + final(self).sent(PacketKind::OneRtt).inflight_spec().len()
-                <= MAX_INFLIGHT,
             // P2.
             r matches Some(d) ==> initial_padded(d@),
             // P3.
@@ -1565,7 +1451,6 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
@@ -1607,8 +1492,9 @@ impl Connection {
         //# a Stateless Reset (Section 10.3) in response to further packets that
         //# it receives.
         // Checked for every live space before anything is polled.
-        if (self.live_i && self.sent_i.next_pn() >= PN_MAX) || (self.live_h && self.sent_h.next_pn() >= PN_MAX) || (
-        self.complete && self.sent_1.next_pn() >= PN_MAX) {
+        if (self.live_i && self.sent_next_pn(PacketKind::Initial) >= PN_MAX) || (self.live_h && self.sent_next_pn(
+            PacketKind::Handshake,
+        ) >= PN_MAX) || (self.complete && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX) {
             self.lc.close_silently();
             let ghost cs = *self;
             self.bury_streams();

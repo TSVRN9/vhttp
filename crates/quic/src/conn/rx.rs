@@ -63,9 +63,6 @@ impl Connection {
         &&& c.now == o.now
         &&& c.hs_path == o.hs_path
         &&& c.local_tp == o.local_tp
-        &&& c.probe_i == o.probe_i
-        &&& c.probe_h == o.probe_h
-        &&& c.probe_1 == o.probe_1
         &&& c.complete == o.complete
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
@@ -165,7 +162,6 @@ impl Connection {
             final(self).settled(),
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
             final(self).now >= old(self).now,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -196,7 +192,6 @@ impl Connection {
             )),
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): no path added, every path's state kept.
             final(self).amp_grew(*old(self)),
@@ -270,14 +265,13 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             ok ==> final(self).paths.has(path),
             !ok ==> *final(self) == *old(self),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the path's slot on `rs`.
-            ok && old(self).budgeted() ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
+            ok ==> Connection::rx_add_work(*old(self), *final(self), seq![RxRecEv::AddPath(path)], cx),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
@@ -292,9 +286,7 @@ impl Connection {
             Connection::lemma_dgram_frame_trans(b0, b1, *self);
             self.lemma_grew_trans(b1, b0);
             Connection::lemma_crypto_kept_trans(b0, b1, *self);
-            if b0.budgeted() {
-                Connection::lemma_add_path(b0, b1, *self, cx);
-            }
+            Connection::lemma_add_path(b0, b1, *self, cx);
         }
         true
     }
@@ -326,14 +318,13 @@ impl Connection {
             !(h.dcid@ == first@ && old(self).gate_spec(path, len, h)) ==> *final(self) == *old(self),
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): at most the path's admission.
-            old(self).budgeted() ==> exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(*old(self), *final(self), e, cx),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
     {
@@ -360,10 +351,8 @@ impl Connection {
         self.close_body(code, false, reason.as_slice(), now);
         proof {
             self.lemma_grew_same(b2);
-            if old(self).budgeted() {
-                Connection::lemma_still_struct(b2, *self, path);
-                Connection::lemma_add_still(*old(self), b2, *self, e_add, cx);
-            }
+            Connection::lemma_still_struct(b2, *self, path);
+            Connection::lemma_add_still(*old(self), b2, *self, e_add, cx);
         }
     }
 
@@ -382,7 +371,6 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -390,9 +378,8 @@ impl Connection {
             // every known path's state kept.
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             old(self).paths.has(path) || !ok ==> *final(self) == *old(self),
-            ok && !old(self).paths.has(path) && old(self).rs is Some ==> crate::api::recovery::rec_step_add_path(
+            ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
-            old(self).rs is None ==> final(self).rs is None,
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
@@ -427,7 +414,6 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -435,9 +421,8 @@ impl Connection {
             // every known path's state kept.
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             !ok ==> *final(self) == *old(self),
-            ok && !old(self).paths.has(path) && old(self).rs is Some ==> crate::api::recovery::rec_step_add_path(
+            ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
-            old(self).rs is None ==> final(self).rs is None,
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -455,22 +440,23 @@ impl Connection {
                 }
             }
         }
-        if let Some(r) = &mut self.rs {
-            let ghost r0 = *r;
+        {
+            let ghost r0 = self.rs;
             proof {
                 reveal(parts::wf_pn);
                 assert(!s0.paths.ids().contains(path));
-                assert(!r.view().cc.contains_key(path));
-                assert(r.view().cc.dom().len() == s0.paths.ids().len());
+                assert(!self.rs.view().cc.contains_key(path));
+                assert(self.rs.view().cc.dom().len() == s0.paths.ids().len());
             }
-            r.add_path_core(path);
+            self.rs.add_path_core(path);
             proof {
+                let r = self.rs;
                 reveal(parts::wf_pn);
                 reveal(rs_pend_of);
                 assert(r.view().cc.dom().len() == r0.view().cc.dom().len() + 1);
                 assert(s0.wf_pn());
                 assert(s1.paths.ids() =~= s0.paths.ids().push(path));
-                assert(r0 == s0.rs->0);
+                assert(r0 == s0.rs);
                 assert(r.view().cc.dom().len() == s1.paths.ids().len());
                 assert(r.wf());
                 assert(r.view().space_gen == r0.view().space_gen);
@@ -492,7 +478,7 @@ impl Connection {
                     }
                     assert(r.view().cc.contains_key(q) == (q == path || r0.view().cc.contains_key(q)));
                 }
-                assert(rs_pend_of(Some(*r)) == rs_pend_of(Some(r0)));
+                assert(rs_pend_of(r) == rs_pend_of(r0));
                 assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
             }
         }
@@ -501,14 +487,10 @@ impl Connection {
             reveal(parts::wf_pieces);
             reveal(rs_pend_of);
             assert(s0.wf_pn());
-            assert(self.out_log@ == s0.out_log@ && self.sent_i == s0.sent_i && self.sent_h == s0.sent_h && self.sent_1 == s0.sent_1);
             assert(self.live_i == s0.live_i && self.live_h == s0.live_h);
-            if self.rs is None {
-                assert(s0.rs is None);
-            } else {
-                let r = self.rs->0;
-                let r0 = s0.rs->0;
-                assert(s0.rs is Some);
+            {
+                let r = self.rs;
+                let r0 = s0.rs;
                 assert(r.wf());
                 assert(r.view().cc.dom().len() == self.paths.ids().len());
                 assert forall|q: PathId| #[trigger] self.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {}
@@ -516,9 +498,6 @@ impl Connection {
                 assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
                 assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
                 assert(r.store(PacketKind::OneRtt) == r0.store(PacketKind::OneRtt));
-                assert(r.store(PacketKind::Initial).next_pn_spec() == self.sent_i.next_pn_spec());
-                assert(r.store(PacketKind::Handshake).next_pn_spec() == self.sent_h.next_pn_spec());
-                assert(r.store(PacketKind::OneRtt).next_pn_spec() == self.sent_1.next_pn_spec());
                 assert(self.live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0);
                 assert(self.live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0);
             }
@@ -528,15 +507,13 @@ impl Connection {
             assert(self.wf_epoch()) by {
                 reveal(parts::wf_epoch);
                 assert(s0.wf_epoch());
-                if self.rs is Some {
-                    let r = self.rs->0;
-                    let r0 = s0.rs->0;
-                    assert forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(self.paths.state_spec(q)
-                        is Validated) implies r.view().cc[q].epoch == 0 by {
-                        if q != path {
-                            assert(r0.view().cc.contains_key(q));
-                            assert(self.paths.path(q) == s0.paths.path(q));
-                        }
+                let r = self.rs;
+                let r0 = s0.rs;
+                assert forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(self.paths.state_spec(q)
+                    is Validated) implies r.view().cc[q].epoch == 0 by {
+                    if q != path {
+                        assert(r0.view().cc.contains_key(q));
+                        assert(self.paths.path(q) == s0.paths.path(q));
                     }
                 }
             }
@@ -617,7 +594,6 @@ impl Connection {
             ),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.path(path).responses == old(self).paths.path(path).responses,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): every path kept, and its state.
             final(self).paths.ids() == old(self).paths.ids(),
@@ -848,7 +824,6 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -888,7 +863,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            old(self).budgeted(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -900,7 +874,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
@@ -941,7 +914,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            old(self).budgeted(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -982,7 +954,6 @@ impl Connection {
             ).gate_spec(path, datagram_len, &h) && old(self).has_path(path) ==> final(self).phase_spec() is Closing),
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1029,7 +1000,6 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            old(self).budgeted(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1059,7 +1029,6 @@ impl Connection {
             ).gate_spec(path, datagram_len, &h) && old(self).has_path(path) ==> final(self).phase_spec() is Closing),
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1127,7 +1096,6 @@ impl Connection {
             cx.path == path,
             cx.now == old(self).now,
             cx.mad == old(self).peer_mad_spec(),
-            old(self).budgeted(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1150,7 +1118,6 @@ impl Connection {
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1223,7 +1190,6 @@ impl Connection {
             cx.path == path,
             cx.now == old(self).now,
             cx.mad == old(self).peer_mad_spec(),
-            old(self).budgeted(),
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
@@ -1250,7 +1216,6 @@ impl Connection {
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1350,7 +1315,6 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.mad == old(self).peer_mad_spec(),
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1366,7 +1330,6 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
@@ -1410,9 +1373,7 @@ impl Connection {
                 now == s1.now,
                 Connection::streams_rx(s1, *self),
                 Connection::ev_load(s1, *self) <= plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
-                self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
-                self.budgeted(),
                 it.seq() == ps,
                 g == plains_crypto(crate::protect::plains_view(ps)),
                 self.wf(),
@@ -1497,7 +1458,6 @@ impl Connection {
             cx.now == now,
             now == old(self).now,
             cx.mad == old(self).peer_mad_spec(),
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1515,7 +1475,6 @@ impl Connection {
             Connection::paths_within(*old(self), *final(self), path),
             // The packet's (`on_packet`).
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1619,7 +1578,6 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1631,8 +1589,8 @@ impl Connection {
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
             !final(self).live(PacketKind::Initial),
-            old(self).live(PacketKind::Initial) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
-                old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs->0.store(PacketKind::Initial).ents().len()),
+            old(self).live(PacketKind::Initial) ==> crate::api::recovery::rec_step_discard(
+                old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs.store(PacketKind::Initial).ents().len()),
             !old(self).live(PacketKind::Initial) ==> final(self).rs == old(self).rs,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
@@ -1670,7 +1628,6 @@ impl Connection {
             now == old(self).now,
             cx.mad == old(self).peer_mad_spec(),
             cx.packets[i] == p@,
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1694,7 +1651,6 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1759,7 +1715,6 @@ impl Connection {
     )
         requires
             // QC6-LIFT (CONN-ACK): packet `i` of the datagram `cx`.
-            old(self).budgeted(),
             0 <= i < cx.packets.len(),
             cx.path == path,
             cx.packets[i].kind == k,
@@ -1781,7 +1736,6 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
@@ -1858,7 +1812,6 @@ impl Connection {
             cx.mad == old(self).peer_mad_spec(),
             cx.packets[i].frames == frames_view(frames@),
             cx.packets[i].kind == k,
-            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1876,7 +1829,6 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frames_load(frames_view(frames@)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
@@ -1914,9 +1866,7 @@ impl Connection {
                 self.now == old(self).now,
                 Connection::streams_rx(*old(self), *self),
                 Connection::ev_load(*old(self), *self) <= frames_load(frames_view(fs).take(it.index() as int)),
-                self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
-                self.budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),
@@ -1996,7 +1946,6 @@ impl Connection {
     ) -> (r: Result<(), u64>)
         requires
             old(self).crypto_room(frame_crypto(f@)),
-            old(self).budgeted(),
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
@@ -2022,7 +1971,6 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -2142,7 +2090,6 @@ impl Connection {
         Ghost(j): Ghost<int>,
     ) -> (r: Result<(), u64>)
         requires
-            old(self).budgeted(),
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
@@ -2168,7 +2115,6 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.

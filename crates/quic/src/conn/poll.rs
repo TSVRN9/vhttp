@@ -14,7 +14,6 @@ impl Connection {
             old(self).settled(),
         ensures
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).wf(),
@@ -67,7 +66,6 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).updates_spec().len() == 0,
             final(self).tokens_in_sync(),
-            final(self).budgeted() == old(self).budgeted(),
             final(out)@.len() >= old(out)@.len() + old(self).updates_spec().len(),
             forall|i: int|
                 0 <= i < old(self).updates_spec().len() ==> #[trigger] final(out)@[old(out)@.len()
@@ -331,7 +329,6 @@ impl Connection {
             r.wf(),
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
-            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         let n = self.events.len();
@@ -368,7 +365,6 @@ impl Connection {
             r@.len() <= old(self).updates_spec().len() + 2 * PEER_CID_CAP,
             crate::api_spec::conn_step::conn_step_poll_cid_updates(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
-            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }

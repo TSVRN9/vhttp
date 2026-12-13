@@ -57,7 +57,7 @@ pub open spec fn log_pns(log: Seq<SpecOutDatagram>, k: PacketKind) -> Seq<u64>
     }
 }
 
-/// Strictly increasing, and below `next` (`SentPackets::next_pn`).
+/// Strictly increasing, and below `next` (the space's next packet number).
 pub open spec fn pns_ok(s: Seq<u64>, next: u64) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
     &&& forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] < next

@@ -59,7 +59,7 @@ pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
 }
 
 /// Every packet of a datagram `transmit_ok` accepts has a packet number below `PN_MAX`: P4
-/// puts it below its space's `next_pn`, which `SentPackets::wf` bounds by `PN_MAX`.
+/// puts it below its space's `next_pn`, which `wf_pn` bounds by `PN_MAX`.
 pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     requires
         c.wf(),
@@ -71,11 +71,12 @@ pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecO
     assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
-        match k {
-            PacketKind::Initial => c.sent_i.lemma_wf(),
-            PacketKind::Handshake => c.sent_h.lemma_wf(),
-            PacketKind::OneRtt => c.sent_1.lemma_wf(),
-        }
+        reveal(parts::wf_pn);
+        reveal(Connection::sent);
+        assert(c.wf_pn());
+        c.rs.lemma_wf();
+        c.rs.store(k).lemma_wf();
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         let s = packets_pns(d.packets, k);
         assert(pns_ok(s, c.sent(k).next_pn_spec()));
         let j = choose|j: int| 0 <= j < s.len() && s[j] == d.packets[i].pn;
@@ -249,28 +250,6 @@ pub(super) open spec fn recorded(o: Seq<SentPacket>, s: Seq<SentPacket>, p: Spec
     &&& s.drop_last() == o
     &&& s.last().pn == p.pn
     &&& records(s.last()@.frames, p.frames)
-}
-
-/// `record_frames`' second ensures, in `records`' terms.
-pub(super) proof fn lemma_record_holds(frames: Seq<Frame>, rec: Seq<Frame>)
-    requires
-        forall|j: int|
-            0 <= j < frames.len() && retransmittable(#[trigger] frames[j]@) ==> frame_from(
-                frames_view(rec),
-                frames[j]@,
-                0,
-            ),
-    ensures
-        records(frames_view(rec), frames_view(frames)),
-{
-    let v = frames_view(frames);
-    assert forall|j: int| 0 <= j < v.len() && retransmittable(#[trigger] v[j]) implies frame_from(
-        frames_view(rec),
-        v[j],
-        0,
-    ) by {
-        assert(v[j] == frames[j]@);
-    }
 }
 
 /// A record keeps these (3d D5).
@@ -586,19 +565,6 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
         theorem_serialize_matches_rfc(error_code);
         theorem_serialize_matches_rfc(frame_type);
         theorem_serialize_matches_rfc(reason.len() as u64);
-    }
-}
-
-pub(super) proof fn lemma_not_inflight(s: SentPackets)
-    requires
-        s.wf(),
-    ensures
-        !has_pn(s.inflight_spec(), s.next_pn_spec()),
-{
-    s.lemma_wf();
-    if has_pn(s.inflight_spec(), s.next_pn_spec()) {
-        let i = choose|i: int| 0 <= i < s.inflight_spec().len() && (#[trigger] s.inflight_spec()[i]).pn == s.next_pn_spec();
-        assert(s.inflight_spec()[i].pn < s.next_pn_spec());
     }
 }
 

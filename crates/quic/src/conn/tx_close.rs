@@ -21,12 +21,11 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         proof {
-            self.sent(k).lemma_wf();
         }
-        if self.sent_ref(k).next_pn() >= PN_MAX {
+        if self.sent_next_pn(k) >= PN_MAX {
             return None;
         }
-        pn_encode_len(self.sent_ref(k).next_pn(), self.sent_ref(k).largest_acked())
+        pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k))
     }
 
     /// The close's packet for space `k`; its packet number is not taken yet.
@@ -187,7 +186,6 @@ impl Connection {
             final(self).built_ok(o, s),
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -200,7 +198,6 @@ impl Connection {
         while j < spaces.len()
             invariant
                 Connection::tx_frame(*old(self), *self),
-                self.budgeted() == old(self).budgeted(),
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
@@ -293,7 +290,6 @@ impl Connection {
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }

@@ -47,6 +47,10 @@ use crate::payload::*;
 use crate::pn::*;
 use crate::recovery::*;
 use crate::recovery::spaces::RecSpaces;
+#[allow(unused_imports)]
+use crate::api_spec::conn_view::SpecPns;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api_spec::conn_view::pns_of;
 use crate::recv_stream::*;
 use crate::route::*;
 use crate::send_stream::*;
@@ -283,40 +287,6 @@ proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
     ;
 }
 
-/// Charges against removals add up: `(n0 − n1)` removals then `(n1 − n2)` more are `(n0 − n2)`.
-proof fn lemma_tele(w: nat, c: nat, n0: int, n1: int, n2: int)
-    requires
-        w <= (n0 - n1) * c_gc(),
-        c <= (n1 - n2) * c_gc(),
-    ensures
-        w + c <= (n0 - n2) * c_gc(),
-{
-    assert((n0 - n1) * c_gc() + (n1 - n2) * c_gc() == (n0 - n2) * c_gc()) by (nonlinear_arith);
-}
-
-/// A loop's charge: `c_unit()` per unit of load so far, one more step's within its own load, and the prefix within the
-/// whole.
-proof fn lemma_unit_step(work: nat, c: nat, before: nat, step: nat, all: nat, after: nat)
-    requires
-        work >= c,
-        work - c <= c_unit() * before,
-        c <= c_unit() * step,
-        after == before + step,
-        after <= all,
-    ensures
-        work <= c_unit() * after,
-        work <= c_unit() * all,
-{
-    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
-        requires
-            after == before + step,
-    ;
-    assert(c_unit() * after <= c_unit() * all) by (nonlinear_arith)
-        requires
-            after <= all,
-    ;
-}
-
 /// `backlog_step`'s STREAM half (`Streams::deliver_some` with `B_PUMP`): the delivery, the reaping of the head's
 /// sending part's teardown slot (its own `B_PUMP`, D10 (e)), the id lookup and the entry's removal, and its buffers
 /// freed.
@@ -376,13 +346,9 @@ pub struct Connection {
     paths: Paths,
     lc: Lifecycle,
     idle: IdleTimer,
-    recovery: Recovery,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
-    sent_i: SentPackets,
-    sent_h: SentPackets,
-    sent_1: SentPackets,
     live_i: bool,
     live_h: bool,
     /// 1-RTT is live iff `complete`.
@@ -411,9 +377,6 @@ pub struct Connection {
     routed_g: Ghost<Set<Seq<u8>>>,
     dirty_g: Ghost<nat>,
     hs_done: HsDone,
-    probe_i: bool,
-    probe_h: bool,
-    probe_1: bool,
     spin: bool,
     /// Challenge slices of `rand` used in this call; every pub fn that draws one resets it.
     chal_used: usize,
@@ -423,10 +386,9 @@ pub struct Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
-    /// QC-6a1 (ruling T24C-R1, QC6A-R2): the budgeted chain's recovery, `Some` on a connection `accept_b` built, `None`
-    /// on one `accept` built (the pre-cutover chain keeps the placeholder `recovery` and the `sent_*` lists; QC-6b
-    /// deletes them).
-    rs: Option<RecSpaces>,
+    /// The recovery (ruling T24C-R1, QC6A-R2): RFC 9002 loss detection and congestion control, and per space the sent
+    /// records and the packet number allocator (RFC 9000 §12.3; QC-6b: the connection's one chain).
+    rs: RecSpaces,
     /// D10 (b): per space, the pieces polled and not yet recorded, or taken and not yet reported (`pieces_ok`);
     /// empty at every pub call's start and end (`settled`).
     #[allow(dead_code)]
@@ -468,11 +430,12 @@ impl Connection {
         }
     }
 
-    pub closed spec fn sent(&self, k: PacketKind) -> SentPackets {
+    /// Space `k`'s packet numbers: the next to send and the largest acknowledged, its store's (QC-6b).
+    pub closed spec fn sent(&self, k: PacketKind) -> SpecPns {
         match k {
-            PacketKind::Initial => self.sent_i,
-            PacketKind::Handshake => self.sent_h,
-            PacketKind::OneRtt => self.sent_1,
+            PacketKind::Initial => pns_of(self.rs.store(PacketKind::Initial)),
+            PacketKind::Handshake => pns_of(self.rs.store(PacketKind::Handshake)),
+            PacketKind::OneRtt => pns_of(self.rs.store(PacketKind::OneRtt)),
         }
     }
 
@@ -883,7 +846,6 @@ impl Connection {
             c.phase_spec() == o.phase_spec(),
             c.close_spec() == o.close_spec(),
             c.td_pending() == o.td_pending(),
-            c.budgeted() == o.budgeted(),
             Connection::rs_kept(o, c),
             forall|k: PacketKind| #[trigger] c.live(k) == o.live(k),
             forall|k: PacketKind| #[trigger] c.crypto_held(k) == o.crypto_held(k),
@@ -1182,13 +1144,9 @@ impl Connection {
             self.ids,
             self.paths,
             self.lc,
-            self.recovery,
             self.recv_i,
             self.recv_h,
             self.recv_1,
-            self.sent_i,
-            self.sent_h,
-            self.sent_1,
             self.crx_i,
             self.crx_h,
             self.crx_1,
@@ -1230,7 +1188,7 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs, self.live_i, self.live_h, self.paths.ids())
+        parts::wf_pn(self.out_log@, self.rs, self.live_i, self.live_h, self.paths.ids())
     }
 
     /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).
@@ -1256,7 +1214,7 @@ impl Connection {
 
     /// `pieces_ok` of this state's views with `pend` replaced by `p`.
     closed spec fn pieces_with(&self, p: PendPieces) -> bool {
-        parts::wf_pieces(self.sent_i, self.sent_h, self.sent_1, self.ctx_i, self.ctx_h, self.streams, self.peer_tp, padd(p, self.rs_pend()))
+        parts::wf_pieces(self.ctx_i, self.ctx_h, self.streams, self.peer_tp, padd(p, self.rs_pend()))
     }
 
     /// `wf` but for `pieces_ok`.
@@ -1278,18 +1236,16 @@ impl Connection {
         requires
             o.wf_epoch(),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
-            c.rs == o.rs || (c.rs matches Some(w) && o.rs matches Some(v) && crate::recovery::spaces::epochs_kept(v.view(), w.view())),
+            c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
         ensures
             c.wf_epoch(),
     {
         reveal(parts::wf_epoch);
-        if let Some(w) = c.rs {
-            let v = o.rs->0;
-            assert forall|q: PathId| #[trigger] w.view().cc.contains_key(q) && !(c.paths.state_spec(q) is Validated)
-                implies w.view().cc[q].epoch == 0 by {
-                assert(v.view().cc.contains_key(q));
-                assert(!(o.paths.state_spec(q) is Validated));
-            }
+        let (v, w) = (o.rs, c.rs);
+        assert forall|q: PathId| #[trigger] w.view().cc.contains_key(q) && !(c.paths.state_spec(q) is Validated)
+            implies w.view().cc[q].epoch == 0 by {
+            assert(v.view().cc.contains_key(q));
+            assert(!(o.paths.state_spec(q) is Validated));
         }
     }
 
@@ -1303,9 +1259,7 @@ impl Connection {
             c.wf_epoch(),
     {
         reveal(parts::wf_epoch);
-        if c.rs is Some {
-            assert(c.rs->0.view() == o.rs->0.view());
-        }
+        assert(c.rs.view() == o.rs.view());
     }
 
     /// QC6CUT2 L5a: the recovery pump stepped `rs` only (`RecSpaces::pump_b`: its stores, space generations and path
@@ -1316,15 +1270,13 @@ impl Connection {
         requires
             c0.wf(),
             c1 == (Connection { rs: c1.rs, ..c0 }),
-            c0.rs is Some,
-            c1.rs is Some,
-            c1.rs->0.wf(),
-            forall|k: PacketKind| #[trigger] c1.rs->0.store(k) == c0.rs->0.store(k),
-            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
-            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
-            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
+            c1.rs.wf(),
+            forall|k: PacketKind| #[trigger] c1.rs.store(k) == c0.rs.store(k),
+            c1.rs.view().space_gen == c0.rs.view().space_gen,
+            c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
+            c1.rs.view().loss_time == c0.rs.view().loss_time,
             padd(np, c1.rs_pend()) == padd(c0.pend@, c0.rs_pend()),
-            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
+            crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
         ensures
             c1.wf_core(),
             c1.pieces_with(np),
@@ -1333,7 +1285,7 @@ impl Connection {
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
         assert(c0.wf_pn());
-        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        let (r0, r1) = (c0.rs, c1.rs);
         assert(c1.wf_pn()) by {
             assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
@@ -1350,20 +1302,14 @@ impl Connection {
     proof fn lemma_rs_conn(c0: Connection, c1: Connection)
         requires
             c0.wf(),
-            c1 == (Connection { rs: c1.rs, sent_i: c1.sent_i, sent_h: c1.sent_h, sent_1: c1.sent_1, ..c0 }),
-            c0.rs is Some,
-            c1.rs is Some,
-            c1.rs->0.wf(),
-            forall|k: PacketKind| #[trigger] c1.rs->0.store(k).next_pn_spec() == c0.rs->0.store(k).next_pn_spec(),
-            forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
-            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
-            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
-            timers::lt_ok(c1.rs->0),
-            forall|k: PacketKind| #[trigger] c1.sent(k).wf(),
-            forall|k: PacketKind| #[trigger] c1.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec(),
-            forall|k: PacketKind| #[trigger] c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec(),
-            forall|k: PacketKind| #[trigger] c1.sent(k).largest_acked_spec() == c1.rs->0.store(k).largest_acked_spec(),
-            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
+            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c1.rs.wf(),
+            forall|k: PacketKind| #[trigger] c1.rs.store(k).next_pn_spec() == c0.rs.store(k).next_pn_spec(),
+            forall|k: PacketKind| #[trigger] c1.rs.pieces(k) == c0.rs.pieces(k),
+            c1.rs.view().space_gen == c0.rs.view().space_gen,
+            c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
+            timers::lt_ok(c1.rs),
+            crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
         ensures
             c1.wf(),
     {
@@ -1374,7 +1320,7 @@ impl Connection {
         reveal(rs_pend_of);
         assert(c0.wf_pn());
         assert(c0.wf_parts());
-        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        let (r0, r1) = (c0.rs, c1.rs);
         let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
         assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
         assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
@@ -1382,16 +1328,6 @@ impl Connection {
         assert(r1.pieces(i) == r0.pieces(i));
         assert(r1.pieces(h) == r0.pieces(h));
         assert(r1.pieces(o) == r0.pieces(o));
-        assert(c1.sent(i).wf() && c1.sent(h).wf() && c1.sent(o).wf());
-        assert(c1.sent(i).next_pn_spec() == c0.sent(i).next_pn_spec());
-        assert(c1.sent(h).next_pn_spec() == c0.sent(h).next_pn_spec());
-        assert(c1.sent(o).next_pn_spec() == c0.sent(o).next_pn_spec());
-        assert(c1.sent(i).inflight_spec() == c0.sent(i).inflight_spec());
-        assert(c1.sent(h).inflight_spec() == c0.sent(h).inflight_spec());
-        assert(c1.sent(o).inflight_spec() == c0.sent(o).inflight_spec());
-        assert(c1.sent(i).largest_acked_spec() == r1.store(i).largest_acked_spec());
-        assert(c1.sent(h).largest_acked_spec() == r1.store(h).largest_acked_spec());
-        assert(c1.sent(o).largest_acked_spec() == r1.store(o).largest_acked_spec());
         assert(c1.wf_pn()) by {
             assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
@@ -1409,13 +1345,11 @@ impl Connection {
         requires
             c0.wf(),
             c1 == (Connection { rs: c1.rs, ..c0 }),
-            c0.rs is Some,
-            c1.rs is Some,
-            c1.rs->0.wf(),
-            c0.rs->0.view().cc.contains_key(q),
-            forall|k: PacketKind| #[trigger] c1.rs->0.store(k) == c0.rs->0.store(k),
-            forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
-            crate::api::recovery::rec_step_validated(c0.rs->0.view(), c1.rs->0.view(), q),
+            c1.rs.wf(),
+            c0.rs.view().cc.contains_key(q),
+            forall|k: PacketKind| #[trigger] c1.rs.store(k) == c0.rs.store(k),
+            forall|k: PacketKind| #[trigger] c1.rs.pieces(k) == c0.rs.pieces(k),
+            crate::api::recovery::rec_step_validated(c0.rs.view(), c1.rs.view(), q),
             c0.paths.state_spec(q) is Validated,
         ensures
             c1.wf(),
@@ -1428,7 +1362,7 @@ impl Connection {
         assert(c0.wf_pn());
         assert(c0.wf_parts());
         assert(c0.wf_epoch());
-        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        let (r0, r1) = (c0.rs, c1.rs);
         let (v0, v1) = (r0.view(), r1.view());
         let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
         assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o));
@@ -1466,22 +1400,20 @@ impl Connection {
             c0.wf(),
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
             c1.pend@ == pend_empty(),
-            c0.rs is Some,
-            c1.rs is Some,
-            c1.rs->0.wf(),
-            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).next_pn_spec() == c0.rs->0.store(j).next_pn_spec(),
-            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).largest_acked_spec() == c0.rs->0.store(j).largest_acked_spec(),
-            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.store(j)
-                == c0.rs->0.store(j),
-            c1.rs->0.store(k).ents().len() > 0,
-            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
-            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
-            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
+            c1.rs.wf(),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.store(j)
+                == c0.rs.store(j),
+            c1.rs.store(k).ents().len() > 0,
+            c1.rs.view().space_gen == c0.rs.view().space_gen,
+            c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
+            c1.rs.view().loss_time == c0.rs.view().loss_time,
             pend_kept_but(pend_empty(), c0.pend@, k),
-            c1.rs->0.pieces(k) == msum(c0.rs->0.pieces(k), pend_of(c0.pend@, k)),
-            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.pieces(j)
-                == c0.rs->0.pieces(j),
-            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
+            c1.rs.pieces(k) == msum(c0.rs.pieces(k), pend_of(c0.pend@, k)),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.pieces(j)
+                == c0.rs.pieces(j),
+            crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
         ensures
             c1.wf(),
     {
@@ -1491,10 +1423,10 @@ impl Connection {
         reveal(parts::wf_parts);
         assert(c0.wf_pn());
         assert(c0.wf_parts());
-        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        let (r0, r1) = (c0.rs, c1.rs);
         lemma_sent_pend(r0, r1, c0.pend@, k);
-        assert(c1.rs_pend() == rs_pend_of(Some(r1)));
-        assert(c0.rs_pend() == rs_pend_of(Some(r0)));
+        assert(c1.rs_pend() == rs_pend_of(r1));
+        assert(c0.rs_pend() == rs_pend_of(r0));
         let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
         assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
         assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
@@ -1534,7 +1466,6 @@ impl Connection {
         ensures
             *final(self) == (Connection { pend: Ghost(p), ..*old(self) }),
             final(self).wf(),
-            final(self).budgeted() == old(self).budgeted(),
     {
         self.pend = Ghost(p);
     }
@@ -1545,9 +1476,6 @@ impl Connection {
         requires
             c0.wf_pieces(),
             !(k is OneRtt),
-            c1.sent_i == c0.sent_i,
-            c1.sent_h == c0.sent_h,
-            c1.sent_1 == c0.sent_1,
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
             k is Initial ==> c1.ctx_h == c0.ctx_h,
@@ -1570,9 +1498,9 @@ impl Connection {
         if let SpecFrame::Crypto { offset, data } = g {
             if data.len() > 0 {
                 lemma_pieces_poll(
-                    c0.sent_i.inflight_spec(),
-                    c0.sent_h.inflight_spec(),
-                    c0.sent_1.inflight_spec(),
+                    Seq::<SentPacket>::empty(),
+                    Seq::<SentPacket>::empty(),
+                    Seq::<SentPacket>::empty(),
                     c0.ctx_i.flight_spec(),
                     c0.ctx_h.flight_spec(),
                     tx_view_of(c0.streams),
@@ -1615,9 +1543,6 @@ impl Connection {
             c0.wf_pieces(),
             c0.streams is Some,
             c1.streams is Some,
-            c1.sent_i == c0.sent_i,
-            c1.sent_h == c0.sent_h,
-            c1.sent_1 == c0.sent_1,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.peer_tp == c0.peer_tp,
@@ -1639,9 +1564,9 @@ impl Connection {
         assert(frames_view(out1) =~= frames_view(out0) + new);
         lemma_tracks_append(frames_view(out0), new, c0.pend@.o);
         lemma_pieces_poll_stream(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
             c0.ctx_i.flight_spec(),
             c0.ctx_h.flight_spec(),
             c0.streams->0,
@@ -1658,60 +1583,6 @@ impl Connection {
     }
 
 /// `commit_record`: space `k`'s record of a packet whose frames' pieces were all of `pend`; nothing pending after.
-    #[verifier::spinoff_prover]
-    proof fn lemma_commit_pieces(c0: Connection, c1: Connection, k: PacketKind, rec: SentPacket, frames: Seq<SpecFrame>)
-        requires
-            c0.wf_pieces(),
-            pend_of(c0.pend@, k) == frame_pieces(frames),
-            pend_kept_but(pend_empty(), c0.pend@, k),
-            rec@.frames == retained(frames),
-            c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec().push(rec),
-            forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j) == c0.sent(j),
-            c1.rs == c0.rs,
-            c1.ctx_i == c0.ctx_i,
-            c1.ctx_h == c0.ctx_h,
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-        ensures
-            c1.pieces_with(pend_empty()),
-    {
-        reveal(parts::wf_pieces);
-        lemma_pend_settled(c0.pend@, k);
-        assert(c0.pend@ == pend_with(pend_empty(), k, frame_pieces(frames))) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-        lemma_pieces_record(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
-            c0.ctx_i.flight_spec(),
-            c0.ctx_h.flight_spec(),
-            tx_view_of(c0.streams),
-            c0.peer_tp is None,
-            c0.rs_pend(),
-            k,
-            rec,
-            frames,
-        );
-        match k {
-            PacketKind::Initial => {
-                assert(c1.sent(PacketKind::Handshake) == c0.sent(PacketKind::Handshake));
-                assert(c1.sent(PacketKind::OneRtt) == c0.sent(PacketKind::OneRtt));
-            },
-            PacketKind::Handshake => {
-                assert(c1.sent(PacketKind::Initial) == c0.sent(PacketKind::Initial));
-                assert(c1.sent(PacketKind::OneRtt) == c0.sent(PacketKind::OneRtt));
-            },
-            PacketKind::OneRtt => {
-                assert(c1.sent(PacketKind::Initial) == c0.sent(PacketKind::Initial));
-                assert(c1.sent(PacketKind::Handshake) == c0.sent(PacketKind::Handshake));
-            },
-        }
-    }
 
 /// Before reporting frame `f` of space `k`, which `pend` holds: its target's `requires`.
     #[verifier::spinoff_prover]
@@ -1734,9 +1605,9 @@ impl Connection {
             broadcast use vstd::multiset::group_multiset_axioms;
         }
         lemma_pieces_held(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
             c0.ctx_i.flight_spec(),
             c0.ctx_h.flight_spec(),
             c0.streams,
@@ -1759,9 +1630,6 @@ impl Connection {
         requires
             c0.wf_pieces(),
             piece_of(f) matches Some(key) ==> pend_of(c0.pend@, k).count(key) > 0,
-            c1.sent_i == c0.sent_i,
-            c1.sent_h == c0.sent_h,
-            c1.sent_1 == c0.sent_1,
             c1.rs == c0.rs,
             c1.peer_tp == c0.peer_tp,
             k is Initial && crypto_piece_of(f) is Some ==> c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec().remove(
@@ -1794,9 +1662,9 @@ impl Connection {
             broadcast use vstd::multiset::group_multiset_axioms;
         }
         lemma_pieces_report(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
             c0.ctx_i.flight_spec(),
             c0.ctx_h.flight_spec(),
             c0.streams,
@@ -1808,60 +1676,6 @@ impl Connection {
             c1.ctx_h.flight_spec(),
             c1.streams,
         );
-    }
-
-/// Records of space `k` taken in bulk (`on_ack`, `drain_inflight`): `out`'s pieces join `pend`.
-    #[verifier::spinoff_prover]
-    proof fn lemma_take_conn(c0: Connection, c1: Connection, k: PacketKind, out: Seq<SentPacket>, np: PendPieces)
-        requires
-            c0.wf_pieces(),
-            rec_pieces(c0.sent(k).inflight_spec()) == rec_pieces(out).add(rec_pieces(c1.sent(k).inflight_spec())),
-            forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j).inflight_spec() == c0.sent(j).inflight_spec(),
-            c1.rs == c0.rs,
-            c1.ctx_i == c0.ctx_i,
-            c1.ctx_h == c0.ctx_h,
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-            np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).add(rec_pieces(out))),
-        ensures
-            c1.pieces_with(np),
-    {
-        reveal(parts::wf_pieces);
-        match k {
-            PacketKind::Initial => {
-                assert(c1.sent(PacketKind::Handshake).inflight_spec() == c0.sent(PacketKind::Handshake).inflight_spec());
-                assert(c1.sent(PacketKind::OneRtt).inflight_spec() == c0.sent(PacketKind::OneRtt).inflight_spec());
-            },
-            PacketKind::Handshake => {
-                assert(c1.sent(PacketKind::Initial).inflight_spec() == c0.sent(PacketKind::Initial).inflight_spec());
-                assert(c1.sent(PacketKind::OneRtt).inflight_spec() == c0.sent(PacketKind::OneRtt).inflight_spec());
-            },
-            PacketKind::OneRtt => {
-                assert(c1.sent(PacketKind::Initial).inflight_spec() == c0.sent(PacketKind::Initial).inflight_spec());
-                assert(c1.sent(PacketKind::Handshake).inflight_spec() == c0.sent(PacketKind::Handshake).inflight_spec());
-            },
-        }
-        lemma_pieces_take(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
-            c0.ctx_i.flight_spec(),
-            c0.ctx_h.flight_spec(),
-            tx_view_of(c0.streams),
-            c0.peer_tp is None,
-            padd(c0.pend@, c0.rs_pend()),
-            k,
-            out,
-            c1.sent(k).inflight_spec(),
-        );
-        let x = c0.rs_pend();
-        lemma_padd(c0.pend@, x, k, pend_of(c0.pend@, k).add(rec_pieces(out)));
-        assert(msum(pend_of(c0.pend@, k), pend_of(x, k)).add(rec_pieces(out)) =~= msum(
-            pend_of(c0.pend@, k).add(rec_pieces(out)),
-            pend_of(x, k),
-        )) by {
-            broadcast use vstd::multiset::group_multiset_axioms;
-        }
     }
 
 /// `discard` of space `k` at a settled point: its records and its context's flight both empty.
@@ -1884,15 +1698,14 @@ impl Connection {
         let e = Multiset::<PieceKey>::empty();
         let (x0, x1, p) = (c0.rs_pend(), c1.rs_pend(), c0.pend@);
         assert(p == pend_empty());
-        if let Some(a) = c0.rs {
-            let b = c1.rs->0;
+        {
+            let a = c0.rs;
+            let b = c1.rs;
             assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::OneRtt));
             assert(crate::api::recovery::sp(PacketKind::Handshake) != crate::api::recovery::sp(PacketKind::OneRtt));
             assert(b.pieces(PacketKind::Initial) == a.pieces(PacketKind::Initial));
             assert(b.pieces(PacketKind::Handshake) == a.pieces(PacketKind::Handshake));
             assert(b.pieces(PacketKind::OneRtt) == e);
-            assert(x1.i == x0.i && x1.h == x0.h && x1.o == e);
-        } else {
             assert(x1.i == x0.i && x1.h == x0.h && x1.o == e);
         }
         broadcast use vstd::multiset::group_multiset_axioms;
@@ -1902,7 +1715,7 @@ impl Connection {
         lemma_padd(p, x1, PacketKind::Handshake, e);
         lemma_padd(p, x1, PacketKind::OneRtt, e);
         assert(msum(e, e) =~= e);
-        let r1 = c0.sent_1.inflight_spec();
+        let r1 = Seq::<SentPacket>::empty();
         let m0 = rec_pieces(r1).add(padd(p, x0).o);
         let m1 = rec_pieces(r1).add(padd(p, x1).o);
         assert(padd(p, x1).o =~= e);
@@ -1928,8 +1741,6 @@ impl Connection {
             c0.wf_pieces(),
             c0.settled(),
             !(k is OneRtt),
-            c1.sent(k).inflight_spec() == Seq::<SentPacket>::empty(),
-            forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j).inflight_spec() == c0.sent(j).inflight_spec(),
             k is Initial ==> c1.ctx_i.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_h == c0.ctx_h,
             k is Handshake ==> c1.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_i == c0.ctx_i,
             c1.streams == c0.streams,
@@ -1941,9 +1752,9 @@ impl Connection {
     {
         reveal(parts::wf_pieces);
         lemma_pieces_drop(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
             c0.ctx_i.flight_spec(),
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
@@ -1961,8 +1772,9 @@ impl Connection {
         lemma_padd(p, x1, PacketKind::Handshake, e);
         lemma_padd(p, x1, PacketKind::OneRtt, e);
         assert(msum(e, e) =~= e);
-        if let Some(a) = c0.rs {
-            let b = c1.rs->0;
+        {
+            let a = c0.rs;
+            let b = c1.rs;
             assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::Handshake));
             assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::OneRtt));
             assert(crate::api::recovery::sp(PacketKind::Handshake) != crate::api::recovery::sp(PacketKind::OneRtt));
@@ -1978,12 +1790,8 @@ impl Connection {
         }
         match k {
             PacketKind::Initial => {
-                assert(c1.sent(PacketKind::Handshake).inflight_spec() == c0.sent(PacketKind::Handshake).inflight_spec());
-                assert(c1.sent(PacketKind::OneRtt).inflight_spec() == c0.sent(PacketKind::OneRtt).inflight_spec());
             },
             PacketKind::Handshake => {
-                assert(c1.sent(PacketKind::Initial).inflight_spec() == c0.sent(PacketKind::Initial).inflight_spec());
-                assert(c1.sent(PacketKind::OneRtt).inflight_spec() == c0.sent(PacketKind::OneRtt).inflight_spec());
             },
             PacketKind::OneRtt => {},
         }
@@ -1995,9 +1803,6 @@ impl Connection {
     proof fn lemma_streams_conn(c0: Connection, c1: Connection)
         requires
             c0.wf_pieces(),
-            c1.sent_i == c0.sent_i,
-            c1.sent_h == c0.sent_h,
-            c1.sent_1 == c0.sent_1,
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
@@ -2012,9 +1817,9 @@ impl Connection {
             c1.wf_pieces(),
     {
         reveal(parts::wf_pieces);
-        let ri = c0.sent_i.inflight_spec();
-        let rh = c0.sent_h.inflight_spec();
-        let r1 = c0.sent_1.inflight_spec();
+        let ri = Seq::<SentPacket>::empty();
+        let rh = Seq::<SentPacket>::empty();
+        let r1 = Seq::<SentPacket>::empty();
         let fi = c0.ctx_i.flight_spec();
         let fh = c0.ctx_h.flight_spec();
         if c1.streams is None {
@@ -2033,9 +1838,6 @@ impl Connection {
             c1.peer_tp is Some,
             c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.send_reset(id)) && (forall|id: u64|
                 #[trigger] s.tx_flight(id) == Set::<(u64, u64)>::empty()),
-            c1.sent_i == c0.sent_i,
-            c1.sent_h == c0.sent_h,
-            c1.sent_1 == c0.sent_1,
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
@@ -2046,9 +1848,9 @@ impl Connection {
     {
         reveal(parts::wf_pieces);
         lemma_pieces_new(
-            c0.sent_i.inflight_spec(),
-            c0.sent_h.inflight_spec(),
-            c0.sent_1.inflight_spec(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
+            Seq::<SentPacket>::empty(),
             c0.ctx_i.flight_spec(),
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
@@ -2062,9 +1864,6 @@ impl Connection {
     proof fn lemma_views_same(c0: Connection, c1: Connection)
         requires
             c0.wf_pieces(),
-            c1.sent_i.inflight_spec() == c0.sent_i.inflight_spec(),
-            c1.sent_h.inflight_spec() == c0.sent_h.inflight_spec(),
-            c1.sent_1.inflight_spec() == c0.sent_1.inflight_spec(),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.streams == c0.streams,
@@ -2112,13 +1911,9 @@ impl Connection {
             c.ids.wf(),
             c.paths.wf(),
             c.lc.wf(),
-            c.recovery.wf(),
             c.recv_i.wf() && c.recv_i.kind_spec() is Initial,
             c.recv_h.wf() && c.recv_h.kind_spec() is Handshake,
             c.recv_1.wf() && c.recv_1.kind_spec() is OneRtt,
-            c.sent_i.wf(),
-            c.sent_h.wf(),
-            c.sent_1.wf(),
             crate::crx::crx_ok(c.crx_i, c.crx_h, c.crx_1, c.live_i, c.live_h, c.complete, c.lc.phase_spec() is Open),
             c.ctx_i.wf(),
             c.ctx_h.wf(),
@@ -2131,23 +1926,12 @@ impl Connection {
             c.complete ==> (c.peer_tp is Some && c.streams is Some) || !(c.lc.phase_spec() is Open),
             c.complete ==> !c.live_i && !c.live_h,
             c.chal_used <= 4,
-            c.sent_i.inflight_spec().len() + c.sent_h.inflight_spec().len() + c.sent_1.inflight_spec().len() <= MAX_INFLIGHT,
             c.paths.has(c.hs_path),
             cids_only(c.cid_updates@),
     {
         reveal(parts::wf_parts);
     }
 
-    /// `wf_parts`'s bound on the packets in flight, for `poll_transmit`'s ensures.
-    proof fn lemma_parts_inflight(c: Connection)
-        requires
-            c.wf_parts(),
-        ensures
-            c.sent_i.inflight_spec().len() + c.sent_h.inflight_spec().len() + c.sent_1.inflight_spec().len()
-                <= MAX_INFLIGHT,
-    {
-        reveal(parts::wf_parts);
-    }
 
     /// `wf_streams`'s body, for the ops that read it.
     proof fn lemma_streams_facts(c: Connection)
@@ -2317,10 +2101,6 @@ impl Connection {
         &&& r matches Some(d) ==> transmit_ok(old, new, d@)
         &&& new.polled().len() > 0 ==> r is Some
         &&& r matches Some(d) ==> polled_placed(new.polled(), d@)
-        &&& new.sent(PacketKind::Initial).inflight_spec().len() + new.sent(
-            PacketKind::Handshake,
-        ).inflight_spec().len() + new.sent(PacketKind::OneRtt).inflight_spec().len()
-            <= MAX_INFLIGHT
         // P2.
         &&& r matches Some(d) ==> initial_padded(d@)
         // P3.

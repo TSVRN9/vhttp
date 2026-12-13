@@ -70,9 +70,6 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& sat_crx(z.crypto.crx_1)
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
-    &&& z.spaces.sent_i.inflight_spec().len() == 0
-    &&& z.spaces.sent_h.inflight_spec().len() == 0
-    &&& z.spaces.sent_1.inflight_spec().len() == 0
     &&& z.spaces.recv_1.range_count() == 0
     &&& !z.live.live_i && !z.live.live_h && !z.live.complete
     &&& z.streams.streams is None
@@ -386,9 +383,9 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& sat_crx(z.crypto.crx_1)
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
-    &&& z.spaces.sent_i.inflight_spec().len() == 0 && z.spaces.sent_i.next_pn_spec() == 0
-    &&& z.spaces.sent_h.inflight_spec().len() == 0 && z.spaces.sent_h.next_pn_spec() == 0
-    &&& z.spaces.sent_1.inflight_spec().len() == 0 && z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.spaces.sent_i.next_pn_spec() == 0
+    &&& z.spaces.sent_h.next_pn_spec() == 0
+    &&& z.spaces.sent_1.next_pn_spec() == 0
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -650,8 +647,6 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.streams.dead is None,
         sat_ctx(z.crypto.ctx_i),
         sat_ctx(z.crypto.ctx_h),
-        // N8.
-        z.spaces.sent_1.inflight_spec().len() == 0,
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_empty(z),
     ensures
@@ -753,9 +748,9 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& sat_crx(z.crypto.crx_1)
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
-    &&& z.spaces.sent_i.inflight_spec().len() == 0 && z.spaces.sent_i.next_pn_spec() == 0
-    &&& z.spaces.sent_h.inflight_spec().len() == 0 && z.spaces.sent_h.next_pn_spec() == 0
-    &&& z.spaces.sent_1.inflight_spec().len() == 0 && z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.spaces.sent_i.next_pn_spec() == 0
+    &&& z.spaces.sent_h.next_pn_spec() == 0
+    &&& z.spaces.sent_1.next_pn_spec() == 0
     &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
@@ -780,7 +775,6 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
     ensures
         z.v_idle_term() is None,
         forall|k: PacketKind| #[trigger] z.v_ack_term(k) is None,
-        forall|k: PacketKind| #[trigger] z.v_pto_term(k) is None,
         forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None,
         forall|q: PathId| #[trigger] z.paths.paths.has(q) ==> !timed(z.paths.paths.path(q)),
         forall|t: u64| #[trigger] z.v_timers_later(t),
@@ -791,13 +785,6 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
         assert(z.paths.paths.ids().contains(q));
     }
     assert forall|k: PacketKind| #[trigger] z.v_ack_term(k) is None by {
-        match k {
-            PacketKind::Initial => {},
-            PacketKind::Handshake => {},
-            PacketKind::OneRtt => {},
-        }
-    }
-    assert forall|k: PacketKind| #[trigger] z.v_pto_term(k) is None by {
         match k {
             PacketKind::Initial => {},
             PacketKind::Handshake => {},

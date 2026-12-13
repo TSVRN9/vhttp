@@ -88,19 +88,44 @@ pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
 }
 
 impl Connection {
+    /// QC-6b: every space's packet numbers (`sent`) as in `o`: each store's next and largest acknowledged.
+    pub(super) open(super) spec fn pns_kept(c: Connection, o: Connection) -> bool {
+        forall|k: PacketKind| #[trigger] c.rs.store(k).next_pn_spec() == o.rs.store(k).next_pn_spec()
+            && c.rs.store(k).largest_acked_spec() == o.rs.store(k).largest_acked_spec()
+    }
+
+    /// `pns_kept` composes.
+    pub(super) proof fn lemma_pns_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::pns_kept(b, a),
+            Connection::pns_kept(c, b),
+        ensures
+            Connection::pns_kept(c, a),
+    {
+    }
+
+    /// `pns_kept` is every space's `sent` as in `o`.
+    pub(super) proof fn lemma_pns_sent(c: Connection, o: Connection)
+        requires
+            Connection::pns_kept(c, o),
+        ensures
+            forall|k: PacketKind| #[trigger] c.sent(k) == o.sent(k),
+    {
+        reveal(Connection::sent);
+        assert forall|k: PacketKind| #[trigger] c.sent(k) == o.sent(k) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher. `conn_rec_kept` over the views.
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
-        &&& c.budgeted() == o.budgeted()
         &&& c.rec_w() <= o.rec_w()
     }
 
     /// `rec_measure_spec`, readable in conn.
     pub open(super) spec fn rec_w(&self) -> nat {
-        match self.rs {
-            Some(r) => rec_weight(r.view()),
-            None => 0,
-        }
+        rec_weight(self.rs.view())
     }
 
     /// `v_rec_backlog` of the view, for specs outside conn (quictls's `has_backlog_spec`).
@@ -110,26 +135,17 @@ impl Connection {
 
     /// The recovery pump's own work (D18's `rec_has_backlog`).
     pub closed spec fn rec_pump_spec(&self) -> bool {
-        match self.rs {
-            Some(r) => rec_has_backlog(r.view()),
-            None => false,
-        }
+        rec_has_backlog(self.rs.view())
     }
 
     /// N8: a Closed connection's 1-RTT records not yet moved to the teardown (`rec_one_rtt_left`).
     pub closed spec fn rec_left_spec(&self) -> bool {
-        match self.rs {
-            Some(r) => rec_one_rtt_left(self.phase_spec() is Closed, r.view()),
-            None => false,
-        }
+        rec_one_rtt_left(self.phase_spec() is Closed, self.rs.view())
     }
 
     /// `v_rec_measure` of the view, for specs outside conn (quictls's `backlog_measure`).
     pub closed spec fn rec_measure_spec(&self) -> nat {
-        match self.rs {
-            Some(r) => rec_weight(r.view()),
-            None => 0,
-        }
+        rec_weight(self.rs.view())
     }
 
     /// Both are the view's (`v_rec_backlog`, `v_rec_measure`).
@@ -155,12 +171,8 @@ impl Connection {
             reveal(Connection::phase_spec);
         }
         let closed = matches!(self.lc.phase(), Phase::Closed);
-        match &self.rs {
-            Some(r) => r.has_backlog_core() || (closed && r.space_live(PacketKind::OneRtt) && r.space_count_core(
-                PacketKind::OneRtt,
-            ) > 0),
-            None => false,
-        }
+        let r = &self.rs;
+        r.has_backlog_core() || (closed && r.space_live(PacketKind::OneRtt) && r.space_count_core(PacketKind::OneRtt) > 0)
     }
 
     /// The pump's progress over the views (`conn_rec_step`): the weight no higher, and lower while there is a backlog.
@@ -168,7 +180,6 @@ impl Connection {
         requires
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
-            c.budgeted() == o.budgeted(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
             c.rec_measure_spec() <= o.rec_measure_spec(),
@@ -210,17 +221,15 @@ impl Connection {
     pub(super) proof fn lemma_rec_parts(&self)
         ensures
             self.rec_backlog_spec() == (self.rec_pump_spec() || self.rec_left_spec()),
-            self.rs matches Some(r) ==> self.rec_pump_spec() == rec_has_backlog(r.view()),
-            self.rs matches Some(r) ==> self.rec_left_spec() == rec_one_rtt_left(self.phase_spec() is Closed, r.view()),
-            self.rs is None ==> !self.rec_pump_spec() && !self.rec_left_spec(),
+            self.rec_pump_spec() == rec_has_backlog(self.rs.view()),
+            self.rec_left_spec() == rec_one_rtt_left(self.phase_spec() is Closed, self.rs.view()),
     {
     }
 
     /// `rec_backlog_spec` is `rec_has_backlog` of the recovery's view.
     pub(super) proof fn lemma_rec_backlog_rs(&self)
         ensures
-            self.rs matches Some(r) ==> self.rec_pump_spec() == rec_has_backlog(r.view()),
-            self.rs is None ==> !self.rec_pump_spec() && !self.rec_backlog_spec(),
+            self.rec_pump_spec() == rec_has_backlog(self.rs.view()),
     {
     }
 }

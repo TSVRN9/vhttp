@@ -750,30 +750,7 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
     ensures
         this.v_pto_spec() == ({
-            match this.rs {
-                Some(v) => pto_max(v, this.paths.paths.ids(), this.v_peer_mad_spec()),
-                None => this.rec.pto_us_spec(PacketKind::OneRtt, this.v_peer_mad_spec()),
-            }
-        }),
-{
-}
-
-/// `v_pto_term`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_pto_term(this: SpecConn, k: PacketKind)
-    ensures
-        this.v_pto_term(k) == ({
-            let s = this.v_sent(k).inflight_spec();
-            if !this.v_live(k) || s.len() == 0 || this.v_amp_blocked_spec() {
-                None
-            } else {
-                Some(
-                    crate::recovery::sat_add(
-                        s.last().time,
-                        this.rec.pto_us_spec(k, this.v_peer_mad_spec()),
-                    ),
-                )
-            }
+            pto_max(this.rs->0, this.paths.paths.ids(), this.v_peer_mad_spec())
         }),
 {
 }
@@ -1057,7 +1034,6 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                 Phase::Open => {
                     &&& covers(r, this.v_idle_term())
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_ack_term(k))
-                    &&& forall|k: PacketKind| covers(r, #[trigger] this.v_pto_term(k))
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_rs_term(k))
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> covers(
@@ -1087,7 +1063,6 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
             match this.lc.lc.phase_spec() {
                 Phase::Open => {
                     &&& later(this.v_idle_term(), now)
-                    &&& forall|k: PacketKind| later(#[trigger] this.v_pto_term(k), now)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
