@@ -139,7 +139,11 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         }
         let inst = Instance::try_from(item).ok();
         inst.into_iter().for_each(|i| d.inst(i));
-        let attrs: Vec<String> = item.all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect();
+        let mut attrs: Vec<String> = item.all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect();
+        // rustc's own inlining answer, the one codegen gives LLVM (`noinline`), which CT-ASM reads (CTASM-R11)
+        if matches!(tcx.codegen_fn_attrs(internal(tcx, item.def_id())).inline, rustc_hir::attrs::InlineAttr::Never) {
+            attrs.push("#[inline(never)]".to_string());
+        }
         let (def, name, inst) = (js!(item.def_id()), js!(item.name()), js!(inst.map(|i| i.def)));
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }

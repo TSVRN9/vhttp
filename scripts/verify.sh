@@ -34,6 +34,8 @@ mkdir -p "$CT_OUT"
 cat "$CT_OUT/ct-check.log"
 cost=$(sed -n 's/^ct-check: cost \([0-9]*\/[0-9]*\) bounded$/\1/p' "$CT_OUT/ct-check.log")
 [ -n "$cost" ] || { echo "verify.sh: no cost line in ct-check's output" >&2; exit 1; }
+asm=$(sed -n 's/^ct-check: asm: \([0-9]* roots ok, [0-9]* absent\)$/\1/p' "$CT_OUT/ct-check.log")
+[ -n "$asm" ] || { echo "verify.sh: no asm line in ct-check's output" >&2; exit 1; }
 # Declassify gate (scripts/declassify-gate.sh): the report's declassify sites, TRUSTED.md's ct-declassify rows and the
 # declassify( lines of crates/crypto/src/ are the same lists.
 decl=$("$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate") || exit 1
@@ -108,4 +110,4 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1
     pfx="verify.sh (DIRTY TREE, vouches for no commit):"
 }
-echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, escapes accounted ($attrs), binary ok ($bin fns)"
+echo "$pfx all crates verified, duvet ok, ct ok ($d declassify), cost $cost, asm $asm, escapes accounted ($attrs), binary ok ($bin fns)"
