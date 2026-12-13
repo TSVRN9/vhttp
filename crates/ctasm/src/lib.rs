@@ -68,6 +68,7 @@ pub mod sound_saf_notbsw;
 pub mod sound_saf_un;
 pub mod sound_saf_mul;
 pub mod sound_saf_imul;
+pub mod sound_saf_cc;
 pub mod sound_saf_core;
 pub mod sound_sh_ar_fl;
 pub mod sound_alu_mov_dec;

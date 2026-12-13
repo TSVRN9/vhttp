@@ -432,4 +432,12 @@ pub proof fn lemma_wf2_post(e: Env, f: Frame, a0: AbsSt, nf: Seq<FlagT>, s1: MSt
     lemma_wf2(e, f, a0, nf, s1, s2, o, w, v, x1, x2, nx, fl1, fl2);
 }
 
+/// A write keeps the flags.
+pub proof fn lemma_write_flags_keep(s: MState, o: Opnd, w: Width, v: u64, nx: u64)
+    requires write_opnd(s, o, w, v, nx) is Some,
+    ensures write_opnd(s, o, w, v, nx)->Some_0.0.flags == s.flags,
+        sflags(write_opnd(s, o, w, v, nx)->Some_0.0, s.flags) == write_opnd(s, o, w, v, nx)->Some_0.0,
+{
+}
+
 } // verus!
