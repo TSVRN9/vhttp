@@ -279,3 +279,5 @@ ctasm::witness_bt	spec sanity witness (sem_flag, no requires): checks what a spe
 ctasm::witness_undef	spec sanity witness (sem_flag, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_rep	spec sanity witness (sem_str, no requires): checks what a spec means against the SDM, no caller by design
 ctasm::witness_data	spec sanity witness (sem_data, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_sse_lanes	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design
+ctasm::witness_sse_state	spec sanity witness (sem_sse, no requires): checks what a spec means against the SDM, no caller by design

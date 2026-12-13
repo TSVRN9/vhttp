@@ -240,4 +240,60 @@ pub open spec fn exec_sse(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<
     }
 }
 
+/// SDM witnesses on concrete 128-bit inputs: PCMPEQB (0xff per equal byte), PXOR/PAND/PANDN/POR, PADDB/PADDQ (lane
+/// wraparound), PSHUFD (`imm` 0x1b reverses the dwords), PUNPCKLBW, and the lane and whole-register shifts.
+proof fn witness_sse_lanes()
+    ensures
+        sse_val(Sse::Pcmpeqb, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccdd00ff, 0)
+            == Some(0xffffffffffffffff00ffffffffff00ffu128),
+        sse_val(Sse::Pxor, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
+            == Some(0xfedcba9876543210fedcba9876543210u128),
+        sse_val(Sse::Pand, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
+            == Some(0x0123456789abcdef0000000000000000u128),
+        sse_val(Sse::Pandn, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
+            == Some(0xfedcba98765432100000000000000000u128),
+        sse_val(Sse::Por, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
+            == Some(0xfffffffffffffffffedcba9876543210u128),
+        sse_val(Sse::Paddb, 0x80ff, 0x8002, 0) == Some(1u128),
+        sse_val(Sse::Paddq, 0xffffffffffffffff0000000000000001, 0x00000000000000020000000000000005, 0)
+            == Some(0x00000000000000010000000000000006u128),
+        sse_val(Sse::Pshufd, 0, 0x44444444333333332222222211111111, 0x1b) == Some(0x11111111222222223333333344444444u128),
+        sse_val(Sse::Punpcklbw, 0x0f0e0d0c0b0a09080706050403020100, 0xf0f1f2f3f4f5f6f7f8f9fafbfcfdfeff, 0)
+            == Some(0xf807f906fa05fb04fc03fd02fe01ff00u128),
+        ps_val(PsKind::Sll(2), 0x00018000, 1) == Some(0x00020000u128),
+        ps_val(PsKind::Srldq, 0xff00, 1) == Some(0xffu128),
+{
+    reveal(vstd::arithmetic::power::pow);
+    assert(sse_val(Sse::Pcmpeqb, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccdd00ff, 0) == Some(0xffffffffffffffff00ffffffffff00ffu128)) by (compute_only);
+    assert(sse_val(Sse::Pxor, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0xfedcba9876543210fedcba9876543210u128)) by (compute_only);
+    assert(sse_val(Sse::Pand, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0x0123456789abcdef0000000000000000u128)) by (compute_only);
+    assert(sse_val(Sse::Pandn, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0xfedcba98765432100000000000000000u128)) by (compute_only);
+    assert(sse_val(Sse::Por, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0xfffffffffffffffffedcba9876543210u128)) by (compute_only);
+    assert(sse_val(Sse::Paddb, 0x80ff, 0x8002, 0) == Some(1u128)) by (compute_only);
+    assert(sse_val(Sse::Paddq, 0xffffffffffffffff0000000000000001, 0x00000000000000020000000000000005, 0) == Some(0x00000000000000010000000000000006u128)) by (compute_only);
+    assert(sse_val(Sse::Pshufd, 0, 0x44444444333333332222222211111111, 0x1b) == Some(0x11111111222222223333333344444444u128)) by (compute_only);
+    assert(sse_val(Sse::Punpcklbw, 0x0f0e0d0c0b0a09080706050403020100, 0xf0f1f2f3f4f5f6f7f8f9fafbfcfdfeff, 0) == Some(0xf807f906fa05fb04fc03fd02fe01ff00u128)) by (compute_only);
+    assert(ps_val(PsKind::Sll(2), 0x00018000, 1) == Some(0x00020000u128)) by (compute_only);
+    assert(ps_val(PsKind::Srldq, 0xff00, 1) == Some(0xffu128)) by (compute_only);
+}
+
+/// SDM witnesses on states: PMOVMSKB collects the byte sign bits into the low 16 bits and zeroes the rest; a
+/// 16-byte MOVDQA load from an address not 16-byte aligned faults (#GP, SDM Vol. 1 §10.4.1.2), while MOVDQU from the
+/// same mapped address succeeds and leaks `Rd(address, 16)`.
+proof fn witness_sse_state(ctx: Ctx, s: MState, r: Gpr, m: Mem)
+    ensures
+        (s.gpr.len() == 16 && s.xmm.len() == 16 && s.xmm[3] == 0x80000000000000000000000000000081u128) ==> (
+            exec_sse(ctx, Instr::Sse { op: Sse::Pmovmskb, ps: PsKind::Sll(2), dst: Opnd::Reg(r), src: Opnd::Xmm(3), imm: 0 }, s)
+            matches Some((s2, ev)) && s2.gpr[gpr_index(r) as int] == 0x8001u64 && ev.len() == 0),
+        ea(s, m, s.rip) % 16 != 0 ==> exec_sse(ctx, Instr::Sse { op: Sse::Movdqa, ps: PsKind::Sll(2), dst: Opnd::Xmm(0),
+            src: Opnd::Mem(m), imm: 0 }, s) is None,
+        (s.xmm.len() == 16 && mapped(s, ea(s, m, s.rip), 16)) ==> (
+            exec_sse(ctx, Instr::Sse { op: Sse::Movdqu, ps: PsKind::Sll(2), dst: Opnd::Xmm(0), src: Opnd::Mem(m), imm: 0 }, s)
+            matches Some((_, ev)) && ev == seq![Leak::Rd(ea(s, m, s.rip), 16)]),
+{
+    reveal(vstd::arithmetic::power::pow);
+    assert(pack(1, 16, |j: nat| if lane(0x80000000000000000000000000000081u128, 8, j) >= 128 { 1 } else { 0 }) == 0x8001nat)
+        by (compute_only);
+}
+
 } // verus!
