@@ -65,5 +65,8 @@ pub mod sound_saf_shd;
 pub mod sound_saf_math;
 pub mod sound_saf_core;
 pub mod sound_sh_ar_fl;
+pub mod sound_alu_mov_dec;
+pub mod sound_alu_mov_val;
+pub mod sound_alu_mov;
 pub mod infer;
 pub mod pipeline;

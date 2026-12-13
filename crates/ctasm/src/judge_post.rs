@@ -114,7 +114,7 @@ pub open spec fn post_data(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<AbsS
 /// The sign extension of a `w`-wide value to 64 bits: its upper lanes are its top lane's.
 pub open spec fn sext(w: Width, v: AbsVal) -> AbsVal {
     num(v.sec | (if bit8(v.sec, width_bytes(w) - 1) { !wmask(w) } else { 0 }),
-        if 0 <= v.range.lo && v.range.hi < wmod(w) / 2 { v.range } else { full_w(Width::W8) })
+        if v.kind is Num && 0 <= v.range.lo && v.range.hi < wmod(w) / 2 { v.range } else { full_w(Width::W8) })
 }
 
 // ---- flags ----
