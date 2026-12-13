@@ -1,0 +1,139 @@
+//! Exec mirror of `judge_sse::post_rep` (`rep movs` / `rep stos`; CT-ASM PX-sse_str).
+use crate::elf::Image;
+use crate::isa::*;
+use crate::post_xm::*;
+use crate::post_xv::*;
+use crate::seed::Seed;
+use crate::taint::*;
+use crate::taint_ops::clone_state;
+#[cfg(verus_keep_ghost)]
+use crate::judge::env;
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_sse::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::*;
+use vstd::prelude::*;
+
+verus! {
+
+proof fn lemma_mul8(a: int, b: int, eb: int)
+    requires 0 <= a <= b, 1 <= eb <= 8, b < 0x1_0000_0000_0000_0000,
+    ensures 0 <= a * eb <= b * eb, b * eb < 0x8_0000_0000_0000_0000,
+{
+    assert(a * eb <= b * eb) by (nonlinear_arith) requires 0 <= a <= b, 1 <= eb <= 8;
+    assert(b * eb <= b * 8) by (nonlinear_arith) requires 0 <= b, 1 <= eb <= 8;
+}
+
+/// `rep_elt`.
+fn rep_elt_x(p: AbsVal, c: AbsVal, eb: i128) -> (r: Option<(Sym, i64)>)
+    requires vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
+    ensures r == rep_elt(p, c, eb as int),
+{
+    proof { lemma_mul8(c.range.hi as int, c.range.hi as int, eb as int); }
+    if p.range.lt.is_some() {
+        lt_add_x(p.range.lt, c.range.hi * eb)
+    } else if eb == 1 && c.range.lt.is_some() {
+        lt_add_x(c.range.lt, p.range.hi)
+    } else {
+        None
+    }
+}
+
+/// `rep_span`.
+fn rep_span_x(img: &Image, seed: &Seed, depth: u64, p: AbsVal, c: AbsVal, eb: i128, wr: bool) -> (r: Option<Region>)
+    requires vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
+    ensures
+        r == rep_span(env(*img, *seed, depth as nat), p, c, eb as int, wr),
+        r matches Some(k) ==> p.kind == Kind::Ptr(k) && p.range.hi + c.range.hi * eb <= i128_max(),
+{
+    proof { lemma_mul8(c.range.hi as int, c.range.hi as int, eb as int); }
+    match p.kind {
+        Kind::Ptr(r) => if p.sec == 0 && span_ok_x(img, seed, depth, r, p.range.lo, p.range.hi, c.range.hi * eb, rep_elt_x(p, c, eb), wr) {
+            Some(r)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// `rep_adv`.
+fn rep_adv_x(p: AbsVal, c: AbsVal, eb: i128) -> (r: AbsVal)
+    requires vok(p), vok(c), p.kind is Ptr, c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
+    ensures r == rep_adv(p, c, eb as int), vok(r), r.kind == p.kind,
+{
+    let cl = if c.range.lo > 0 { c.range.lo } else { 0 };
+    proof { lemma_mul8(cl as int, c.range.hi as int, eb as int); }
+    let l = p.range.lo.checked_add(cl * eb);
+    let h = p.range.hi.checked_add(c.range.hi * eb);
+    proof { assert(imax0(c.range.lo as int) == cl as int); }
+    let rg = rng_x(l, h, None, Ghost(p.range.lo + imax0(c.range.lo as int) * eb), Ghost(p.range.hi + c.range.hi * eb));
+    AbsVal { sec: p.sec, kind: p.kind, range: rg }
+}
+
+pub fn post_rep_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, w: Width, movs: bool) -> (r: Option<AbsState>)
+    requires wf(a@), ranges_ok(a@),
+    ensures opt_st(r) == post_rep(env(*img, *seed, depth as nat), a@, w, movs), r matches Some(b) ==> wf(b@) && ranges_ok(b@),
+{
+    proof { reveal(post_rep); }
+    if matches!(w, Width::W16) {
+        return None;
+    }
+    let c = gpr_x(a, Gpr::Rcx);
+    if c.sec != 0 || !matches!(c.kind, Kind::Num) || c.range.hi < 0 {
+        return None;
+    }
+    let eb = wb_x(w) as i128;
+    let di = gpr_x(a, Gpr::Rdi);
+    let si = gpr_x(a, Gpr::Rsi);
+    let ssp = if movs { rep_span_x(img, seed, depth, si, c, eb, false) } else { None };
+    let sp: Option<bool> = if movs {
+        match ssp {
+            Some(r) => Some(all_pub_x(a, r, si.range.lo, si.range.hi + c.range.hi * eb)),
+            None => None,
+        }
+    } else {
+        Some(gpr_x(a, Gpr::Rax).sec & wmask_x(w) == 0)
+    };
+    let dsp = rep_span_x(img, seed, depth, di, c, eb, true);
+    match (sp, dsp) {
+        (Some(p), Some(r)) => {
+            let h = di.range.hi + c.range.hi * eb;
+            let mut x = clone_state(a);
+            if !p {
+                x.mem = cut_region_x(&a.mem, r, di.range.lo, h);
+            }
+            if matches!(r, Region::Stack) {
+                x.stk = drop_slots_x(&a.stk, di.range.lo, h);
+            }
+            proof {
+                assert forall|k: int| 0 <= k < a@.stk.len() implies vok(#[trigger] a.stk@[k].1) by { assert(a@.stk[k] == a.stk@[k]); }
+                assert(x@.gpr == a@.gpr);
+                assert(x@.mem =~= mv(x.mem@));
+            }
+            let nd = rep_adv_x(di, c, eb);
+            set_gpr_x(&mut x, Gpr::Rdi, nd);
+            set_gpr_x(&mut x, Gpr::Rcx, cst_x(Width::W8, 0));
+            if movs {
+                let ns = rep_adv_x(si, c, eb);
+                set_gpr_x(&mut x, Gpr::Rsi, ns);
+            }
+            proof {
+                let a1 = AbsSt {
+                    mem: if p { a@.mem } else { cut_region(a@.mem, r, di.range.lo, h as i128) },
+                    stk: if r is Stack { a@.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && di.range.lo < s.0 + 8)) } else { a@.stk },
+                    ..a@
+                };
+                let a2 = set_gpr(set_gpr(a1, Gpr::Rdi, rep_adv(di, c, eb as int)), Gpr::Rcx, cst(Width::W8, 0));
+                let fin = if movs { set_gpr(a2, Gpr::Rsi, rep_adv(si, c, eb as int)) } else { a2 };
+                assert(x@ =~= fin);
+            }
+            Some(x)
+        },
+        _ => None,
+    }
+}
+
+} // verus!

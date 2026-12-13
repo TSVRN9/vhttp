@@ -97,6 +97,8 @@ pub mod post_ar_saf_x;
 pub mod post_bit_saf_x;
 pub mod post_sh_ar_fl_x;
 pub mod post_sse_str_x;
+pub mod mask_ss_x;
+pub mod rep_ss_x;
 pub mod infer;
 pub mod infer_call;
 pub mod pipeline;
