@@ -136,6 +136,10 @@ pub open spec fn rel_alone(img: Image, k: int) -> bool {
     &&& img.relro_lo as int <= o && o + 8 <= img.relro_hi as int
     &&& forall|j: int| 0 <= j < img.rels@.len() && j != k ==> #[trigger] img.rels@[j].off as int + 8 <= o
         || o + 8 <= img.rels@[j].off as int
+    // Disjoint modulo 2^64 too: the run checks import slots at wrapped addresses (`sem_ctl::hits_slot`); RCA
+    // docs/rca/2026-12-13-ctasm-import-slot-wrap.md.
+    &&& forall|j: int| 0 <= j < img.rels@.len() && j != k ==> 8 <= #[trigger] ((img.rels@[j].off as int - o) % 0x1_0000_0000_0000_0000)
+        <= 0x1_0000_0000_0000_0000 - 8
 }
 
 /// Lane `j` of an access over offsets `[rg.lo, rg.hi]` of `r` is secret.
