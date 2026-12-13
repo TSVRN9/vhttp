@@ -195,7 +195,8 @@ pub proof fn lemma_entry_frame(img: Image, b: u64, sym: u64, ret: u64, seed: See
         assert(in_stack(s, seed, d, a));
     }
     assert forall|k: int| 0 <= k < vs.len() implies (f.views[k].0 + f.views[k].1 <= 0x1_0000_0000_0000_0000int
-        && ((#[trigger] f.views[k]).1 > 0 ==> f.views[k].0 + f.views[k].1 <= user_top())) by {
+        && ((#[trigger] f.views[k]).1 > 0 ==> f.views[k].0 + f.views[k].1 <= user_top())
+        && (vs[k].len matches ViewLen::Fixed(n) ==> f.views[k].1 == n)) by {
         lemma_view_no_wrap(img, b, sym, ret, seed, d, s, k);
     }
     assert forall|k: int, a: u64| 0 <= k < vs.len() && #[trigger] in_view_f(f, k, a) implies {

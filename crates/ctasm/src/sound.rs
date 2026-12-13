@@ -38,7 +38,7 @@ use crate::judge_mem::{abs_ea, acc, rd, wr, gpr, Env};
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
-use crate::seed::{entry_ok, in_image, pub_eq, read64, rsp, user_top, view_at, wrap, ArgView, Seed};
+use crate::seed::{entry_ok, in_image, pub_eq, read64, rsp, user_top, view_at, wrap, ArgView, Seed, ViewLen};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{decoded, fetch, run_root, step, Flags, Leak, MState, Outcome, RunOut, StepOut};
 #[cfg(verus_keep_ghost)]
@@ -117,7 +117,7 @@ pub open spec fn in_view_f(f: Frame, k: int, a: u64) -> bool {
 
 /// `entry_ok`'s mappings, restated against the frame so that they hold all along a run: the image as loaded, the
 /// stack mapped, writable and apart from the image, each view mapped (writable ones writable, apart from the image
-/// and every other view) and apart from the stack, and no region wrapping 2^64.
+/// and every other view) and apart from the stack, no region wrapping 2^64, and a fixed-size view's length its size.
 pub open spec fn frame_ok(e: Env, f: Frame, s: MState) -> bool {
     let vs = e.seed.views@;
     let sa = e.seed.stack_args as int;
@@ -129,7 +129,8 @@ pub open spec fn frame_ok(e: Env, f: Frame, s: MState) -> bool {
     &&& (f.rsp0 + 8) % 16 == 0 && e.depth <= f.rsp0 && f.rsp0 + 8 + 8 * sa <= user_top()
     &&& forall|a: u64| #[trigger] in_stack_f(e, f, a) ==> s.mem.dom().contains(a) && s.wr.contains(a) && !in_image(e.img, f.b, a)
     &&& forall|k: int| 0 <= k < vs.len() ==> (f.views[k].0 + f.views[k].1 <= 0x1_0000_0000_0000_0000int
-        && ((#[trigger] f.views[k]).1 > 0 ==> f.views[k].0 + f.views[k].1 <= user_top()))
+        && ((#[trigger] f.views[k]).1 > 0 ==> f.views[k].0 + f.views[k].1 <= user_top())
+        && (vs[k].len matches ViewLen::Fixed(n) ==> f.views[k].1 == n))
     &&& forall|k: int, a: u64| 0 <= k < vs.len() && #[trigger] in_view_f(f, k, a) ==> {
         &&& s.mem.dom().contains(a) && (vs[k].writable ==> s.wr.contains(a))
         &&& !in_stack_f(e, f, a)
