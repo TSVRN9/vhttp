@@ -92,5 +92,7 @@ pub mod post_alu_mov_x;
 pub mod post_ctl_x;
 pub mod post_sh_ar_fl_x;
 pub mod post_sse_str_x;
+pub mod mask_ss_x;
+pub mod rep_ss_x;
 pub mod infer;
 pub mod pipeline;
