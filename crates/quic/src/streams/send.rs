@@ -343,6 +343,21 @@ impl Streams {
         }
         &&& forall|j: u64|
             j != id ==> #[trigger] new.reset_code(j) == old.reset_code(j)
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+        //# From any of the "Ready", "Send", or "Data Sent" states, an
+        //# application can signal that it wishes to abandon transmission of
+        //# stream data.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-19.4
+        //# An endpoint uses a RESET_STREAM frame (type=0x04) to abruptly
+        //# terminate the sending part of a stream.
+        // ruling RSF-R1: the part moves to Reset Sent with a RESET_STREAM pending, carrying `code` and the final size
+        // (the bytes sent, §4.5).
+        &&& match old.tx_part(id) {
+            Some(p) => p.state() is Ready || p.state() is Send || p.state() is DataSent ==> new.reset_pending(id)
+                == Some((code, p.sent_end_spec())),
+            None => true,
+        }
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         // D10 (b): only `id` may change, and then it is reset (its flight emptied).
@@ -438,6 +453,7 @@ impl Streams {
                     }
                     assert(self.send_reset(id));
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
+                    lemma_part_at(*self, i as int);
                 }
             }
         }
@@ -606,6 +622,13 @@ impl Streams {
         // Only while data may still arrive (Recv or Size Known; `RecvStream::stop`, §3.5).
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             ==> new.rx_spec(id).stopped
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-19.5
+        //# An endpoint uses a STOP_SENDING frame (type=0x05) to communicate
+        //# that incoming data is being discarded on receipt per application
+        //# request.
+        // ruling RSF-R1: the first stop while data may still arrive pends STOP_SENDING with `code`.
+        &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
+            && !old.rx_spec(id).stopped ==> new.stop_pending(id) == Some(code)
         &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
@@ -692,6 +715,8 @@ impl Streams {
                 lemma_swap(s0, *self, i as int, ne);
                 lemma_part_at(s0, i as int);
                 lemma_part_at(*self, i as int);
+                lemma_rx_part_at(*self, i as int);
+                assert(s0.rx_spec(id) == e0.recv->0.rfc());
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
@@ -1029,6 +1054,7 @@ impl Streams {
                     }
                     assert(self.send_reset(id));
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
+                    lemma_part_at(*self, i as int);
                 }
             }
         }
