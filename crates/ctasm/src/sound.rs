@@ -38,7 +38,7 @@ use crate::judge_mem::{abs_ea, acc, rd, wr, gpr, Env};
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
-use crate::seed::{entry_ok, in_image, pub_eq, read64, rsp, user_top, view_at, wrap, Seed};
+use crate::seed::{entry_ok, in_image, pub_eq, read64, rsp, user_top, view_at, wrap, ArgView, Seed};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{decoded, fetch, run_root, step, Flags, Leak, MState, Outcome, RunOut, StepOut};
 #[cfg(verus_keep_ghost)]
@@ -59,10 +59,26 @@ verus! {
 /// base and length at entry.
 pub struct Frame { pub b: u64, pub ret: u64, pub rsp0: u64, pub views: Seq<(u64, nat)> }
 
-/// The frame of a run entered at `s` (`entry_ok`): `pub_eq` makes it the same for both runs.
+/// The frame of a run entered at `s` (`entry_ok`): `pub_eq` makes it the same for both runs. Opaque: read it through
+/// `lemma_frame_of`.
+#[verifier::opaque]
 pub open spec fn frame_of(seed: Seed, b: u64, ret: u64, s: MState) -> Frame {
     let vs = seed.views@;
-    Frame { b, ret, rsp0: rsp(s), views: Seq::new(vs.len(), |k: int| view_at(s, vs[k])->Some_0) }
+    Frame { b, ret, rsp0: rsp(s), views: Seq::new(vs.len(), |k: int| va(s, vs[k])->Some_0) }
+}
+
+/// `view_at`, opaque (its stack reads unfold into `read64`'s quantifier).
+#[verifier::opaque]
+pub open spec fn va(s: MState, v: ArgView) -> Option<(u64, nat)> { view_at(s, v) }
+
+pub proof fn lemma_frame_of(seed: Seed, b: u64, ret: u64, s: MState)
+    ensures ({
+        let f = frame_of(seed, b, ret, s);
+        &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s) && f.views.len() == seed.views@.len()
+        &&& forall|k: int| 0 <= k < seed.views@.len() ==> #[trigger] f.views[k] == va(s, seed.views@[k])->Some_0
+    }),
+{
+    reveal(frame_of);
 }
 
 /// Region `r`'s base address.
@@ -412,7 +428,7 @@ pub open spec fn opnd_ok(e: Env) -> bool {
         #[trigger] wr2(e, f, a, s1, s2, o, w, v, x1, x2, nx)
 }
 
-// ---- B3a's own obligations, proved below or pending (each named for the lemma that proves it) ----
+// ---- B3a's own obligations (each named for the lemma that proves it) ----
 
 /// `lemma_le_desc`, `lemma_le_agree`: the order is sound.
 pub open spec fn le_sound(e: Env) -> bool {
@@ -580,13 +596,13 @@ pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: 
     }
 }
 
-/// The theorem, given the step obligations and B3a's pending `entry_sound` (`le_sound` and `dec_sound` are proved).
+/// The theorem, given the step obligations (`le_sound`, `dec_sound` and `entry_sound` are proved here and in
+/// `sound_entry`).
 /// `theorem_cert_ct` is this with every premise but `cert_ok` discharged by its lemma.
 pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
     requires
         cert_ok(img, sym, seed, cert),
         steps_all(env(img, seed, cert.depth as nat)),
-        entry_sound(img, seed, cert.depth as nat),
     ensures ct_asm(img, sym, seed, cert.depth as nat),
 {
     let d = cert.depth as nat;
@@ -594,6 +610,7 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
     let at = cert.at@;
     lemma_le_sound(e);
     lemma_dec_sound(e);
+    crate::sound_entry::lemma_entry_sound(img, seed, d);
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
         #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) implies
@@ -601,6 +618,7 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
             && !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted)
             && same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)) by {
         let f = frame_of(seed, b, ret, s1);
+        lemma_frame_of(seed, b, ret, s1);
         assert(rel(e, f, seed_state(seed), s1, s2));
         let k = choose|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == sym && le(seed_state(seed), at[k].1@);
         assert(desc(e, f, at[k].1@, s1));

@@ -51,5 +51,7 @@ pub mod judge_ctl;
 pub mod judge_sse;
 pub mod judge_wit;
 pub mod sound;
+pub mod sound_lane;
+pub mod sound_entry;
 pub mod infer;
 pub mod pipeline;
