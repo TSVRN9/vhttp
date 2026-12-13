@@ -25,15 +25,14 @@ impl Connection {
             hs: SpecHs { hs_path: self.hs_path, ids: self.ids, local_tp: self.local_tp, peer_tp: self.peer_tp, hs_done: self.hs_done },
             paths: SpecPaths { paths: self.paths, chal_used: self.chal_used, spin: self.spin },
             lc: SpecLifecycle { lc: self.lc, idle: self.idle },
-            rec: self.recovery,
-            spaces: SpecSpaces { recv_i: self.recv_i, recv_h: self.recv_h, recv_1: self.recv_1, sent_i: self.sent_i, sent_h: self.sent_h, sent_1: self.sent_1, probe_i: self.probe_i, probe_h: self.probe_h, probe_1: self.probe_1 },
+            spaces: SpecSpaces { recv_i: self.recv_i, recv_h: self.recv_h, recv_1: self.recv_1, sent_i: pns_of(self.rs.store(PacketKind::Initial)), sent_h: pns_of(self.rs.store(PacketKind::Handshake)), sent_1: pns_of(self.rs.store(PacketKind::OneRtt)) },
             live: SpecLive { live_i: self.live_i, live_h: self.live_h, complete: self.complete },
             crypto: SpecCrypto { crx_i: self.crx_i, crx_h: self.crx_h, crx_1: self.crx_1, ctx_i: self.ctx_i, ctx_h: self.ctx_h },
             streams: SpecStreams { streams: self.streams, dead: self.dead, events: self.events@ },
             cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@, issued_g: self.issued_g@, add_mark: self.add_mark@, od_add: self.od_add@, routed_g: self.routed_g@, dirty_g: self.dirty_g@ },
             out_log: self.out_log@,
             polled: self.polled@,
-            rs: match self.rs { Some(r) => Some(r.view()), None => None },
+            rs: Some(self.rs.view()),
         }
     }
 }
@@ -730,21 +729,6 @@ pub(super) proof fn lemma_bridge_idle_term()
     }
 }
 
-/// `v_pto_term` is `pto_term` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_pto_term()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_pto_term(k)] #![trigger cn.pto_term(k)] cn.view_spec().v_pto_term(k) == cn.pto_term(k),
-{
-    lemma_bridge_sent();
-    lemma_bridge_live();
-    lemma_bridge_amp_blocked_spec();
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_pto_term(k)] #![trigger cn.pto_term(k)] cn.view_spec().v_pto_term(k) == cn.pto_term(k) by {
-        lemma_unfold_v_pto_term(cn.view_spec(), k);
-    }
-}
-
 /// `v_rec_due` is `rec_due` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_rec_due()
@@ -790,7 +774,6 @@ pub(super) proof fn lemma_bridge_timers_later()
         forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now),
 {
     lemma_bridge_idle_term();
-    lemma_bridge_pto_term();
     lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
@@ -1129,7 +1112,6 @@ pub(super) proof fn lemma_bridge_timers_cover()
 {
     lemma_bridge_idle_term();
     lemma_bridge_ack_term();
-    lemma_bridge_pto_term();
     lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r) by {
@@ -1535,7 +1517,6 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
-    lemma_bridge_sent();
     lemma_bridge_phase_spec();
     lemma_bridge_only_close();
     lemma_bridge_close_sent();
@@ -1547,6 +1528,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_budget_at();
     lemma_bridge_dcid_unshared();
     lemma_bridge_live();
+    lemma_bridge_sent();
     lemma_bridge_timers_later();
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();

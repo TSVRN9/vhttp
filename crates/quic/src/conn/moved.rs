@@ -12,8 +12,6 @@ impl Connection {
         c == (Connection {
             live_i: c.live_i,
             live_h: c.live_h,
-            sent_i: c.sent_i,
-            sent_h: c.sent_h,
             crx_i: c.crx_i,
             crx_h: c.crx_h,
             ctx_i: c.ctx_i,
@@ -21,7 +19,6 @@ impl Connection {
             recv_i: c.recv_i,
             recv_h: c.recv_h,
             cid_updates: c.cid_updates,
-            recovery: c.recovery,
             rs: c.rs,
             ..o
         })
@@ -131,9 +128,6 @@ impl Connection {
         &&& c.hs_path == o.hs_path
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
-        &&& c.probe_i == o.probe_i
-        &&& c.probe_h == o.probe_h
-        &&& c.probe_1 == o.probe_1
         &&& c.complete == o.complete
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log

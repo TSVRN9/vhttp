@@ -21,7 +21,6 @@ impl Connection {
             old(self).streams is None ==> final(self).dead == old(self).dead,
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // H34F-R15: the queue's bound carries once the streams are gone.
             old(self).wf_ev() ==> final(self).wf_ev(),
@@ -98,8 +97,8 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_left_spec() ==> final(self).rec_w() < old(self).rec_w(),
             !final(self).rec_left_spec(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
         let ghost c0 = *self;
@@ -108,13 +107,17 @@ impl Connection {
         }
         let closed = matches!(self.phase(), Phase::Closed);
         let mut did = false;
-        if let Some(r) = &mut self.rs {
-            if closed && r.space_live(PacketKind::OneRtt) && r.space_count_core(PacketKind::OneRtt) > 0 {
-                r.discard_b(PacketKind::OneRtt, Tracked(bud));
-                did = true;
-            }
+        if closed && self.rs.space_live(PacketKind::OneRtt) && self.rs.space_count_core(PacketKind::OneRtt) > 0 {
+            self.rs.discard_b(PacketKind::OneRtt, Tracked(bud));
+            did = true;
         }
         proof {
+            let k = PacketKind::OneRtt;
+            assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec()
+                && self.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec() by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
             if did {
                 Connection::lemma_retire_rs_step(c0, *self);
             } else {
@@ -128,7 +131,7 @@ impl Connection {
         requires
             c0.wf(),
         ensures
-            c0.rs matches Some(r) ==> r.wf(),
+            c0.rs.wf(),
     {
         reveal(parts::wf_parts);
         reveal(parts::wf_pn);
@@ -138,9 +141,8 @@ impl Connection {
     proof fn lemma_retire_rs_kept(c0: Connection)
         requires
             c0.wf(),
-            c0.rs matches Some(r) ==> !(c0.phase_spec() is Closed && r.view().space_gen[crate::api::recovery::sp(
-                PacketKind::OneRtt,
-            )] == 0 && r.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0),
+            !(c0.phase_spec() is Closed && c0.rs.view().space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
+                && c0.rs.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0),
         ensures
             !c0.rec_left_spec(),
             Connection::rs_kept(c0, c0),
@@ -157,12 +159,11 @@ impl Connection {
             c0.settled(),
             c1 == (Connection { rs: c1.rs, ..c0 }),
             c0.phase_spec() is Closed,
-            c0.rs is Some && c1.rs is Some,
-            c0.rs->0.wf(),
-            c0.rs->0.view().space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0,
-            c0.rs->0.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0,
+            c0.rs.wf(),
+            c0.rs.view().space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0,
+            c0.rs.view().space_count[crate::api::recovery::sp(PacketKind::OneRtt)] > 0,
             ({
-                let (a, b, k) = (c0.rs->0, c1.rs->0, PacketKind::OneRtt);
+                let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
                 &&& b.wf()
                 &&& crate::recovery::spaces::epochs_kept(a.view(), b.view())
                 &&& b.clock() == a.clock()
@@ -187,7 +188,7 @@ impl Connection {
         reveal(Connection::phase_spec);
         c0.lemma_rec_parts();
         c1.lemma_rec_parts();
-        let (a, b, k) = (c0.rs->0, c1.rs->0, PacketKind::OneRtt);
+        let (a, b, k) = (c0.rs, c1.rs, PacketKind::OneRtt);
         a.lemma_wf();
         b.lemma_wf();
         assert(c0.streams is None);
@@ -197,127 +198,6 @@ impl Connection {
         assert(rs_dropped(c0.rs, c1.rs, k));
         Connection::lemma_drop_one_rtt(c0, c1);
         Connection::lemma_epoch_kept(c0, c1);
-    }
-
-    /// Drops an Initial or Handshake space, once (RFC 9001 §4.9). `sent(k)` is drained, not
-    /// replaced: a fresh `SentPackets` would reset `next_pn` and break `wf_pn`.
-    #[verifier::spinoff_prover]
-    pub(super) fn discard(&mut self, k: PacketKind) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !(k is OneRtt),
-            old(self).settled(),
-        ensures
-            // CONN-IF (G1): no stream state moves.
-            final(self).streams == old(self).streams,
-            final(self).events == old(self).events,
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).paths == old(self).paths,
-            final(self).wf(),
-            final(self).settled(),
-            !final(self).live(k),
-            k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
-                PacketKind::Handshake,
-            ),
-            k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
-                PacketKind::Initial,
-            ),
-            final(self).out_log() == old(self).out_log(),
-            final(self).paths == old(self).paths,
-            final(self).lc == old(self).lc,
-            final(self).complete == old(self).complete,
-            final(self).peer_tp == old(self).peer_tp,
-            final(self).streams == old(self).streams,
-            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
-            final(self).crypto_kept(*old(self)),
-            drained_kept(*final(self), *old(self)),
-            crypto_drained(*final(self), k),
-            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the
-            // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
-            // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
-            // 9b4).
-            r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
-            final(self).budgeted() == old(self).budgeted(),
-    {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
-        proof {
-            reveal(crate::crx::crx_ok);
-        }
-        let ghost mut work: nat = 0;
-        let mut lost: Vec<SentPacket> = Vec::new();
-        match k {
-            PacketKind::Initial => {
-                if !self.live_i {
-                    return Ghost(work);
-                }
-                self.live_i = false;
-                self.sent_i.drain_inflight(&mut lost);
-                // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
-                // the teardown slot, freed by `free_teardown`.
-                let Ghost(c) = self.crx_i.retire();
-                proof {
-                    work = work + c;
-                }
-                // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
-                let Ghost(c2) = self.ctx_i.retire();
-                proof {
-                    work = work + c2;
-                }
-                self.recv_i.restart(k);
-                let ghost l0 = self.cid_updates@;
-                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
-                proof {
-                    lemma_adds_push(l0, self.cid_updates@.last());
-                    assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
-                    // N11: the original DCID put out of use with the Initial keys.
-                    super::cid_route::lemma_route_drop_od(self.routed_g@, self.dirty_g@ == 0, l0, self.ids@.odcid,
-                        self.local_cids.active_spec(), self.cid_updates@.last());
-                }
-            },
-            PacketKind::Handshake => {
-                if !self.live_h {
-                    return Ghost(work);
-                }
-                self.live_h = false;
-                self.sent_h.drain_inflight(&mut lost);
-                let Ghost(c) = self.crx_h.retire();
-                proof {
-                    work = work + c;
-                }
-                let Ghost(c2) = self.ctx_h.retire();
-                proof {
-                    work = work + c2;
-                }
-                self.recv_h.restart(k);
-            },
-            PacketKind::OneRtt => {},
-        }
-        self.recovery.on_space_discarded(k);
-        // RFC 9002 §6.4 on a connection `accept_b` built: the budgeted chain's recovery state too (QC-6a2, ruling
-        // QC6A2-R2: the pre-cutover chain charges nothing).
-        let ghost r0 = self.rs;
-        if let Some(r) = &mut self.rs {
-            r.discard_core(k);
-        }
-        proof {
-            if self.rs is Some {
-                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
-            }
-            assert(rs_dropped(r0, self.rs, k));
-            Connection::lemma_epoch_kept(*old(self), *self);
-            // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
-            assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
-            Connection::lemma_drop_conn(*old(self), *self, k);
-            lemma_ctx_both(*old(self));
-            lemma_ctx_both(*self);
-            assert(cids_only(self.cid_updates@));
-            if k is Initial {
-                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
-            }
-            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
-            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
-        }
-        Ghost(work)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
@@ -351,7 +231,6 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the clock does not move.
             final(self).now == old(self).now,
@@ -368,7 +247,6 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -415,7 +293,6 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -478,7 +355,6 @@ impl Connection {
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         if now > self.now {
@@ -509,16 +385,13 @@ impl Connection {
         )
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
-    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
-    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
-    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
-    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
+    /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
+    /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
+    /// fall back).
     pub(super) open(super) spec fn pto_spec(&self) -> u64 {
-        match self.rs_view() {
-            Some(v) => pto_max(v, self.paths.ids(), self.peer_mad_spec()),
-            None => self.recovery.pto_us_spec(PacketKind::OneRtt, self.peer_mad_spec()),
-        }
+        pto_max(self.rs_view()->0, self.paths.ids(), self.peer_mad_spec())
     }
 
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
@@ -535,8 +408,9 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let mad = self.peer_mad();
-        match &self.rs {
-            Some(rs) => {
+        let rs = &self.rs;
+        {
+            {
                 let ghost v = rs.view();
                 let ghost ids = self.paths.ids();
                 proof {
@@ -577,12 +451,11 @@ impl Connection {
                     assert(ids.take(n as int) =~= ids);
                 }
                 m
-            },
-            None => self.recovery.pto_us(PacketKind::OneRtt, self.peer_mad()),
+            }
         }
     }
 
-    /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor), on either chain.
+    /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor).
     pub(super) proof fn lemma_pto_spec_pos(&self)
         requires
             self.wf(),
@@ -592,15 +465,12 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(parts::wf_pn);
         self.paths.lemma_wf();
-        self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
-        if self.rs is Some {
-            let a = self.paths.active_spec();
-            let ids = self.paths.ids();
-            assert(ids.contains(a));
-            let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
-            lemma_pto_max_ge(self.rs->0.view(), ids, self.peer_mad_spec(), i);
-            lemma_pto_period_pos(self.rs->0.view(), a, self.peer_mad_spec());
-        }
+        let a = self.paths.active_spec();
+        let ids = self.paths.ids();
+        assert(ids.contains(a));
+        let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
+        lemma_pto_max_ge(self.rs.view(), ids, self.peer_mad_spec(), i);
+        lemma_pto_period_pos(self.rs.view(), a, self.peer_mad_spec());
     }
 }
 
@@ -723,28 +593,26 @@ impl Connection {
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc_one(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1), the clock and handshake path, and `rs`'s step.
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).now == old(self).now && final(self).hs_path == old(self).hs_path,
-            old(self).live(k) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
-                old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs->0.store(k).ents().len()),
+            old(self).live(k) ==> crate::api::recovery::rec_step_discard(
+                old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
+            Connection::pns_kept(*final(self), *old(self)),
             !old(self).live(k) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }
         proof {
             reveal(crate::crx::crx_ok);
         }
-        let mut lost: Vec<SentPacket> = Vec::new();
         match k {
             PacketKind::Initial => {
                 if !self.live_i {
                     return;
                 }
                 self.live_i = false;
-                self.sent_i.drain_inflight(&mut lost);
                 // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
                 // the teardown slot, freed by `free_teardown`.
                 self.crx_i.retire_b(Tracked(bud));
@@ -766,30 +634,30 @@ impl Connection {
                     return;
                 }
                 self.live_h = false;
-                self.sent_h.drain_inflight(&mut lost);
                 self.crx_h.retire_b(Tracked(bud));
                 self.ctx_h.retire_b(Tracked(bud));
                 self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},
         }
-        self.recovery.on_space_discarded(k);
         //= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
         //# The sender MUST discard all recovery state
         //# associated with those packets and MUST remove them from the count of
         //# bytes in flight.
         let ghost r0 = self.rs;
-        if let Some(r) = &mut self.rs {
-            r.discard_b(k, Tracked(bud));
+        self.rs.discard_b(k, Tracked(bud));
+        proof {
+            assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
+                && self.rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
         }
         proof {
-            if self.rs is Some {
-                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
-            }
+            super::timers::lemma_discard_tie(r0, self.rs, k);
             assert(rs_dropped(r0, self.rs, k));
             Connection::lemma_epoch_kept(*old(self), *self);
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
-            assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
             Connection::lemma_drop_conn(*old(self), *self, k);
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);

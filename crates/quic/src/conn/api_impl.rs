@@ -23,7 +23,7 @@ impl ConnApi for Connection {
     }
 
     closed spec fn wf(&self) -> bool {
-        Connection::wf(self) && self.settled() && self.budgeted()
+        Connection::wf(self) && self.settled()
     }
 
     closed spec fn mem_len(&self) -> nat {

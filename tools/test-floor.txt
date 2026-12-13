@@ -4,7 +4,7 @@ crypto 85
 ctcore 73
 ctmir 51
 h3 122
-quic 501
+quic 352
 quictls 42
 loader 6
 os 1

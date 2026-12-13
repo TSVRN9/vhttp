@@ -53,7 +53,7 @@ non-vacuity witnesses' proofs, whose presence this checks by name).
 import os, re, subprocess, sys
 
 ANALYSERS = ('ctcore', 'ctmir')
-MAX_BASELINE = 71  # lower this in the commit that deletes baseline lines
+MAX_BASELINE = 66  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')
 CLAUSE = re.compile(r'\b(requires|ensures|recommends|decreases|opens_invariants|no_unwind|returns)\b')
@@ -659,15 +659,19 @@ def main(argv):
     for t in raw:
         if len(t) > 2: fail.append(f'baseline line with two ` split-of `: {" split-of ".join(t)}')
     bl = [t[0] for t in raw]
+    # A parent that is no longer a fn of this tree (deleted, its split kept the gap) may be absent from the baseline:
+    # its split then counts in its place against MAX_BASELINE, and the merge-base check below still anchors it to the
+    # parent's old line (coordinator, 2026-12-13, QC-6b).
+    gone = {k for k, par in split.items() if par not in bl and par not in found}
     for k, par in sorted(split.items()):
-        if par not in bl: fail.append(f'split baseline line {k}: its parent {par} is not a baseline line')
+        if par not in bl and k not in gone: fail.append(f'split baseline line {k}: its parent {par} is not a baseline line')
     for p in sorted(set(err) - carries - set(bl)): fail.append(f'new error-returning fn without an allowed_ ensures clause (add the clause; the baseline only shrinks): {p}')
     for p in sorted(set(bl)):
         if p not in found: fail.append(f'stale baseline line, no such fn: {p}')
         elif p not in err: fail.append(f'stale baseline line, fn no longer returns an error type: {p}')
         elif p in carries: fail.append(f'stale baseline line, fn now carries the clause (delete the line): {p}')
     if len(bl) != len(set(bl)): fail.append('duplicate baseline lines')
-    if len(bl) - len(split) > MAX_BASELINE: fail.append(f'baseline has {len(bl)} lines, more than MAX_BASELINE = {MAX_BASELINE} (the baseline only shrinks)')
+    if len(bl) - len(split) + len(gone) > MAX_BASELINE: fail.append(f'baseline has {len(bl)} lines, more than MAX_BASELINE = {MAX_BASELINE} (the baseline only shrinks)')
     if old is not None:
         # the merge-base's lines read on path-independent keys: an old `crate::module::..` line is the key it shortens to
         # when that key names a fn of this tree
@@ -676,7 +680,8 @@ def main(argv):
             k = l.split(' split-of ')[0]
             segs = k.split('::'); i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
             sh = '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
-            return sh if sh in cur else k
+            return sh if sh in cur or sh in gone_par else k
+        gone_par = {split[k] for k in gone}
         ob = {norm_old(l.strip()) for l in open(old, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')}
         def root_of(k):  # a split of a split counts with the first parent (step_held_b -> step_held -> step)
             seen = set()

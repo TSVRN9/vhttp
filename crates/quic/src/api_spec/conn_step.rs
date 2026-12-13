@@ -118,7 +118,6 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.cids.cid_updates == old.cids.cid_updates
@@ -169,7 +168,6 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -213,7 +211,6 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto.ctx_i == old.crypto.ctx_i
@@ -271,7 +268,6 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto.crx_i == old.crypto.crx_i
@@ -311,9 +307,6 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.sent_1 == old.spaces.sent_1
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.streams == old.streams.streams
@@ -363,7 +356,6 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.streams.streams == old.streams.streams
@@ -404,9 +396,6 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.live.complete == old.live.complete
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
@@ -468,9 +457,6 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.recv_1 == old.spaces.recv_1
     &&& new.spaces.sent_1 == old.spaces.sent_1
-    &&& new.spaces.probe_i == old.spaces.probe_i
-    &&& new.spaces.probe_h == old.spaces.probe_h
-    &&& new.spaces.probe_1 == old.spaces.probe_1
     &&& new.crypto.crx_1 == old.crypto.crx_1
     &&& new.streams.events == old.streams.events
     &&& new.cids.peer_cids == old.cids.peer_cids
@@ -524,7 +510,6 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -571,7 +556,6 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -659,7 +643,6 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -694,7 +677,6 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -750,7 +732,6 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -812,10 +793,6 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> v_transmit_ok(old, new, d)
     &&& new.v_polled().len() > 0 ==> r is Some
     &&& r matches Some(d) ==> polled_placed(new.v_polled(), d)
-    &&& new.v_sent(PacketKind::Initial).inflight_spec().len() + new.v_sent(
-        PacketKind::Handshake,
-    ).inflight_spec().len() + new.v_sent(PacketKind::OneRtt).inflight_spec().len()
-        <= MAX_INFLIGHT
     // P2.
     &&& r matches Some(d) ==> initial_padded(d)
     // P3.
@@ -866,7 +843,6 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -898,7 +874,6 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -930,7 +905,6 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
@@ -962,7 +936,6 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc == old.lc
-    &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto

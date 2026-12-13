@@ -2474,6 +2474,18 @@ impl RecSpaces {
     }
 
     /// Space `k`'s store's largest acknowledged packet number (O(1)).
+    /// Space `k`'s next packet number (RFC 9000 §12.3), O(1).
+    pub fn next_pn_core(&self, k: PacketKind) -> (r: u64)
+        ensures
+            r == self.store(k).next_pn_spec(),
+    {
+        match k {
+            PacketKind::Initial => self.st_i.next_pn(),
+            PacketKind::Handshake => self.st_h.next_pn(),
+            PacketKind::OneRtt => self.st_1.next_pn(),
+        }
+    }
+
     pub fn largest_acked_core(&self, k: PacketKind) -> (r: Option<u64>)
         ensures
             r == self.store(k).largest_acked_spec(),

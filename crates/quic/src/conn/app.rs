@@ -24,135 +24,9 @@ impl Connection {
         self.streams matches Some(s) && s.tx_part(id) matches Some(p) && p.fin_written_spec()
     }
 
-    /// Queues as much of `data` as the send buffer takes, with the FIN only if all of it fits;
-    /// `Ok(0)` with nothing changed when none of it does. `Err` unless Open with streams, or for a
-    /// stream that cannot be written.
-    #[verifier::spinoff_prover]
-    pub(super) fn stream_write_body(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
-    {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let ghost o = *self;
-        let r = match &mut self.streams {
-            Some(s) => {
-                let room = s.send_room(id);
-                let n = if data.len() as u64 > room {
-                    room as usize
-                } else {
-                    data.len()
-                };
-                if n == 0 && !(fin && data.len() == 0) {
-                    Ok(0)
-                } else {
-                    match s.write(id, slice_subrange(data, 0, n), fin && n == data.len()) {
-                        Ok(()) => Ok(n),
-                        Err(()) => Err(()),
-                    }
-                }
-            },
-            None => Err(()),
-        };
-        let ghost cw = *self;
-        proof {
-            Connection::lemma_streams_conn(o, cw);
-            Connection::lemma_ev_app(o, cw, write_fin(id, data@.len(), fin, r), None);
-        }
-        // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
-        if let Ok(n) = r {
-            if n == data.len() {
-                if let Some(s) = &mut self.streams {
-                    s.flush(id);
-                }
-            }
-        }
-        proof {
-            Connection::lemma_streams_conn(cw, *self);
-            Connection::lemma_ev_quiet(cw, *self);
-            self.lemma_keeps_streams(o);
-            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
-            // keeps this op unsplit).
-            assert(self.wf());
-            assert(self.settled());
-            assert(self.out_log() == o.out_log());
-            assert(self.events_spec() == o.events_spec());
-        }
-        r
-    }
-
-    pub fn stream_write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
-    {
-        let ghost o = *self;
-        let r = self.stream_write_body(id, data, fin);
-        proof {
-            lemma_rs_kept_view(o, *self);
-        }
-        r
-    }
-
     /// Stream `id`'s sending part, if any, is flushed.
     pub open(super) spec fn flushed(&self, id: u64) -> bool {
         self.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
-    }
-
-    /// The application abandons sending on `id` (RESET_STREAM).
-    pub fn stream_reset(&mut self, id: u64, code: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-            code <= VARINT_MAX,
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            Self::stream_reset_ensures(*old(self), *final(self), id, code),
-    {
-        let ghost o_rk = *self;
-        let r_rk = {
-            self.stream_reset_body(id, code)
-        };
-        proof { lemma_rs_kept_view(o_rk, *self); }
-        r_rk
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn stream_reset_body(&mut self, id: u64, code: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-            code <= VARINT_MAX,
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).out_log() == old(self).out_log(),
-            final(self).events_spec() == old(self).events_spec(),
-            final(self).keeps_later(*old(self)),
-    {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let ghost o = *self;
-        if let Some(s) = &mut self.streams {
-            s.reset(id, code);
-        }
-        proof {
-            Connection::lemma_streams_conn(o, *self);
-            Connection::lemma_ev_app(o, *self, None, Some(id));
-            self.lemma_keeps_streams(o);
-        }
     }
 
     /// The application stops reading `id` (STOP_SENDING).
@@ -162,7 +36,6 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -191,7 +64,6 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
@@ -214,63 +86,6 @@ impl Connection {
         }
     }
 
-    /// The application let go of peer stream `id` (H34-R1): its stream credit returns once both its parts are terminal.
-    pub fn stream_release(&mut self, id: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            Self::stream_release_ensures(*old(self), *final(self), id),
-            // H34-R1: the streams take a `release_step`; the peer limits and the measures do not move.
-            conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
-            final(self).rx_measure() <= old(self).rx_measure(),
-    {
-        let ghost o_rk = *self;
-        let r_rk = {
-            let ghost o = *self;
-            self.stream_release_body(id);
-            proof {
-                Connection::lemma_conn_released(o, *self, id);
-            }
-        };
-        proof { lemma_rs_kept_view(o_rk, *self); }
-        r_rk
-    }
-
-    #[verifier::spinoff_prover]
-    pub(super) fn stream_release_body(&mut self, id: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).budgeted() == old(self).budgeted(),
-            Connection::rs_kept(*old(self), *final(self)),
-            // The frame (G2): no other field moves.
-            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).out_log() == old(self).out_log(),
-            final(self).events_spec() == old(self).events_spec(),
-            final(self).keeps_later(*old(self)),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            Connection::streams_released(*old(self), *final(self), id),
-    {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let ghost o = *self;
-        if let Some(s) = &mut self.streams {
-            s.release(id);
-        }
-        proof {
-            Connection::lemma_streams_conn(o, *self);
-            Connection::lemma_ev_released(o, *self, id);
-            self.lemma_keeps_streams(o);
-        }
-    }
-
     /// `tail` is the reset token of an active CID we have used.
     pub open(super) spec fn reset_matches(&self, tail: Seq<u8>) -> bool {
         reset_match(self.peer_cids.entries(), tail)
@@ -286,7 +101,6 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
@@ -332,7 +146,6 @@ impl Connection {
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             // H34F-R7: the streams go only with a matching token, which leaves Open.
             final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
@@ -447,7 +260,6 @@ impl Connection {
             // the peer limits kept.
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), write_fin(id, data@.len(), fin, r), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
@@ -482,7 +294,6 @@ impl Connection {
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
             Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
@@ -560,7 +371,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2
                 * c_swap() + c_ins(),
             Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -644,7 +454,6 @@ impl Connection {
             // the peer limits kept.
             conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), None, Some(id)),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
@@ -677,7 +486,6 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
             Connection::streams_app(*old(self), *final(self), None, Some(id)),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -706,7 +514,6 @@ impl Connection {
             conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
@@ -738,7 +545,6 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_release(),
             Connection::streams_released(*old(self), *final(self), id),
-            final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }

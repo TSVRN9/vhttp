@@ -59,7 +59,7 @@ pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
 }
 
 /// Every packet of a datagram `transmit_ok` accepts has a packet number below `PN_MAX`: P4
-/// puts it below its space's `next_pn`, which `SentPackets::wf` bounds by `PN_MAX`.
+/// puts it below its space's `next_pn`, which `wf_pn` bounds by `PN_MAX`.
 pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     requires
         c.wf(),
@@ -71,11 +71,12 @@ pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecO
     assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
-        match k {
-            PacketKind::Initial => c.sent_i.lemma_wf(),
-            PacketKind::Handshake => c.sent_h.lemma_wf(),
-            PacketKind::OneRtt => c.sent_1.lemma_wf(),
-        }
+        reveal(parts::wf_pn);
+        reveal(Connection::sent);
+        assert(c.wf_pn());
+        c.rs.lemma_wf();
+        c.rs.store(k).lemma_wf();
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         let s = packets_pns(d.packets, k);
         assert(pns_ok(s, c.sent(k).next_pn_spec()));
         let j = choose|j: int| 0 <= j < s.len() && s[j] == d.packets[i].pn;
@@ -249,28 +250,6 @@ pub(super) open spec fn recorded(o: Seq<SentPacket>, s: Seq<SentPacket>, p: Spec
     &&& s.drop_last() == o
     &&& s.last().pn == p.pn
     &&& records(s.last()@.frames, p.frames)
-}
-
-/// `record_frames`' second ensures, in `records`' terms.
-pub(super) proof fn lemma_record_holds(frames: Seq<Frame>, rec: Seq<Frame>)
-    requires
-        forall|j: int|
-            0 <= j < frames.len() && retransmittable(#[trigger] frames[j]@) ==> frame_from(
-                frames_view(rec),
-                frames[j]@,
-                0,
-            ),
-    ensures
-        records(frames_view(rec), frames_view(frames)),
-{
-    let v = frames_view(frames);
-    assert forall|j: int| 0 <= j < v.len() && retransmittable(#[trigger] v[j]) implies frame_from(
-        frames_view(rec),
-        v[j],
-        0,
-    ) by {
-        assert(v[j] == frames[j]@);
-    }
 }
 
 /// A record keeps these (3d D5).
@@ -589,19 +568,6 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
     }
 }
 
-pub(super) proof fn lemma_not_inflight(s: SentPackets)
-    requires
-        s.wf(),
-    ensures
-        !has_pn(s.inflight_spec(), s.next_pn_spec()),
-{
-    s.lemma_wf();
-    if has_pn(s.inflight_spec(), s.next_pn_spec()) {
-        let i = choose|i: int| 0 <= i < s.inflight_spec().len() && (#[trigger] s.inflight_spec()[i]).pn == s.next_pn_spec();
-        assert(s.inflight_spec()[i].pn < s.next_pn_spec());
-    }
-}
-
 /// `log + d` is still `pns_ok`, for `d` above everything logged.
 pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, k: PacketKind, next: u64)
     requires
@@ -633,134 +599,6 @@ pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram,
             assert(c[i] == b[i - a.len()]);
         }
     }
-}
-
-/// Copies a retransmittable frame; None for any other.
-#[verifier::spinoff_prover]
-pub(super) fn copy_frame(f: &Frame) -> (r: Option<Frame>)
-    ensures
-        (r is Some) == retransmittable(f@),
-        r matches Some(c) ==> c@ == f@,
-{
-    match f {
-        Frame::Padding | Frame::Ping | Frame::Ack(_) | Frame::ConnectionClose { .. }
-        | Frame::PathChallenge(_) | Frame::PathResponse(_) => None,
-        Frame::ResetStream { stream_id, error_code, final_size } => Some(
-            Frame::ResetStream { stream_id: *stream_id, error_code: *error_code, final_size: *final_size },
-        ),
-        Frame::StopSending { stream_id, error_code } => Some(
-            Frame::StopSending { stream_id: *stream_id, error_code: *error_code },
-        ),
-        Frame::Crypto { offset, data } => Some(
-            Frame::Crypto { offset: *offset, data: slice_to_vec(data.as_slice()) },
-        ),
-        Frame::Stream { stream_id, offset, data, fin } => Some(
-            Frame::Stream { stream_id: *stream_id, offset: *offset, data: slice_to_vec(data.as_slice()), fin: *fin },
-        ),
-        Frame::MaxData(v) => Some(Frame::MaxData(*v)),
-        Frame::MaxStreamData { stream_id, max } => Some(
-            Frame::MaxStreamData { stream_id: *stream_id, max: *max },
-        ),
-        Frame::MaxStreams { bidi, max } => Some(Frame::MaxStreams { bidi: *bidi, max: *max }),
-        Frame::DataBlocked(v) => Some(Frame::DataBlocked(*v)),
-        Frame::StreamDataBlocked { stream_id, max } => Some(
-            Frame::StreamDataBlocked { stream_id: *stream_id, max: *max },
-        ),
-        Frame::StreamsBlocked { bidi, max } => Some(Frame::StreamsBlocked { bidi: *bidi, max: *max }),
-        Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => Some(
-            Frame::NewConnectionId {
-                seq: *seq,
-                retire_prior_to: *retire_prior_to,
-                cid: slice_to_vec(cid.as_slice()),
-                reset_token: *reset_token,
-            },
-        ),
-        Frame::RetireConnectionId(v) => Some(Frame::RetireConnectionId(*v)),
-        Frame::HandshakeDone => Some(Frame::HandshakeDone),
-    }
-}
-
-/// The retransmittable frames of `frames`, for a record. The copy is one packet's bytes.
-#[verifier::spinoff_prover]
-pub(super) fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
-    ensures
-        forall|i: int|
-            0 <= i < r@.len() ==> retransmittable(#[trigger] r@[i]@) && frame_from(
-                frames_view(frames@),
-                r@[i]@,
-                0,
-            ),
-        forall|j: int|
-            0 <= j < frames@.len() && retransmittable(#[trigger] frames@[j]@) ==> frame_from(
-                frames_view(r@),
-                frames@[j]@,
-                0,
-            ),
-        // D10 (b): exactly the retransmittable frames, in order, so the record's pieces are the packet's.
-        frames_view(r@) == retained(frames_view(frames@)),
-{
-    let ghost fv = frames_view(frames@);
-    let mut r: Vec<Frame> = Vec::new();
-    let mut j: usize = 0;
-    proof {
-        assert(frames_view(r@) =~= retained(fv.subrange(0, 0)));
-    }
-    while j < frames.len()
-        invariant
-            j <= frames@.len(),
-            fv == frames_view(frames@),
-            frames_view(r@) == retained(fv.subrange(0, j as int)),
-            forall|i: int|
-                0 <= i < r@.len() ==> retransmittable(#[trigger] r@[i]@) && frame_from(fv, r@[i]@, 0),
-            forall|m: int|
-                0 <= m < j && retransmittable(#[trigger] frames@[m]@) ==> frame_from(
-                    frames_view(r@),
-                    frames@[m]@,
-                    0,
-                ),
-        decreases frames@.len() - j,
-    {
-        if let Some(c) = copy_frame(&frames[j]) {
-            let ghost r0 = r@;
-            r.push(c);
-            proof {
-                let n = r0.len() as int;
-                let v = frames_view(r@);
-                assert(fv[j as int] == frames@[j as int]@);
-                assert(v[n] == frames@[j as int]@);
-                assert forall|i: int| 0 <= i < r@.len() implies retransmittable(#[trigger] r@[i]@) && frame_from(
-                    fv,
-                    r@[i]@,
-                    0,
-                ) by {
-                    if i < n {
-                        assert(r@[i] == r0[i]);
-                    }
-                }
-                assert forall|m: int| 0 <= m < j + 1 && retransmittable(#[trigger] frames@[m]@) implies frame_from(
-                    v,
-                    frames@[m]@,
-                    0,
-                ) by {
-                    if m < j {
-                        let w = choose|w: int| 0 <= w < frames_view(r0).len() && #[trigger] frames_view(r0)[w] == frames@[m]@;
-                        assert(v[w] == r0[w]@);
-                        assert(frames_view(r0)[w] == r0[w]@);
-                    }
-                }
-            }
-        }
-        proof {
-            assert(fv.subrange(0, j as int + 1).drop_last() =~= fv.subrange(0, j as int));
-            assert(fv.subrange(0, j as int + 1).last() == frames@[j as int]@);
-            assert(frames_view(r@) =~= retained(fv.subrange(0, j as int + 1)));
-        }
-        j += 1;
-    }
-    proof {
-        assert(fv.subrange(0, fv.len() as int) =~= fv);
-    }
-    r
 }
 
 // Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).

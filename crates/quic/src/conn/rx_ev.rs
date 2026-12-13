@@ -204,8 +204,6 @@ impl Connection {
     pub(super) proof fn lemma_work_steps(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx)
         requires
             Connection::rx_work(a, b, e, cx),
-            a.rs is Some,
-            b.rs is Some,
         ensures
             rx_rec_steps(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.mad, b.rx_rec_req(a, cx.path)),
     {
@@ -229,8 +227,6 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx),
             b.amp_grew(a),
             b.hs_path == a.hs_path,
-            a.rs is Some,
-            c.rs is Some,
         ensures
             rx_rec_steps(a.rs_view(), c.rs_view(), cx.path, cx.packets, cx.now, cx.mad, c.rx_rec_req(a, cx.path)),
     {
@@ -513,13 +509,12 @@ impl Connection {
             Connection::rx_after_work(a, b, Seq::<RxRecEv>::empty(), cx, i),
             0 <= i < cx.packets.len(),
             cx.packets[i].kind is Handshake,
-            b.rs is Some,
             forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == b.recv(j).received_pns(),
             forall|q: PathId| q != b.hs_path ==> #[trigger] c.paths.state_spec(q) == b.paths.state_spec(q),
             c.paths.ids() == b.paths.ids(),
             !c.live(PacketKind::Initial),
             b.live(PacketKind::Initial) ==> rec_step_discard(b.rs_view()->0, c.rs_view()->0, PacketKind::Initial,
-                b.rs->0.store(PacketKind::Initial).ents().len()),
+                b.rs.store(PacketKind::Initial).ents().len()),
             !b.live(PacketKind::Initial) ==> c.rs == b.rs,
             b.hs_path == a.hs_path,
             b.amp_grew(a),

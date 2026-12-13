@@ -12,12 +12,6 @@ verus! {
 /// The `Connection` itself (rustc checks it, at the end of this file; headroom for fields to come).
 pub const CONN_BYTES: usize = 8192;
 
-/// A `SentPacket`'s slot in its vector, its frame list not included.
-pub const SENT_PACKET_BYTES: usize = 64;
-
-/// A `Frame`'s slot in its vector, its buffers not included.
-pub const FRAME_BYTES: usize = 96;
-
 /// A local CID entry (`LocalEntry`), an issued-CID record (CID and reset token) and a `u64`.
 pub const LOCAL_ENTRY_BYTES: usize = 32;
 
@@ -40,28 +34,6 @@ pub open spec fn opt_len(o: Option<Seq<u8>>) -> nat {
 /// Transport parameters: their two CID buffers (the reset token is inline).
 pub open spec fn tp_bytes(t: SpecTp) -> nat {
     opt_len(t.original_destination_connection_id) + opt_len(t.initial_source_connection_id)
-}
-
-/// A frame's own buffers.
-pub open spec fn frame_heap(f: SpecFrame) -> nat {
-    match f {
-        SpecFrame::Ack(a) => (RANGE_BYTES as nat) * a.ranges.len(),
-        SpecFrame::Crypto { data, .. } => data.len(),
-        SpecFrame::Stream { data, .. } => data.len(),
-        SpecFrame::NewConnectionId { cid, .. } => cid.len(),
-        SpecFrame::ConnectionClose { reason, .. } => reason.len(),
-        _ => 0,
-    }
-}
-
-/// A sent packet's slot, its frame list's slots and the frames' buffers.
-pub open spec fn packet_bytes(p: SentPacket) -> nat {
-    SENT_PACKET_BYTES as nat + (FRAME_BYTES as nat) * p.frames@.len() + sum_of(p.frames@, |f: Frame| frame_heap(f@))
-}
-
-/// The legacy packet mirror's records (none under `budgeted`: `wf_pn`).
-pub open spec fn sent_bytes(s: SentPackets) -> nat {
-    sum_of(s.inflight_spec(), |p: SentPacket| packet_bytes(p))
 }
 
 pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
@@ -94,13 +66,9 @@ impl Connection {
             paths,
             lc,
             idle: _,
-            recovery: _,
             recv_i,
             recv_h,
             recv_1,
-            sent_i,
-            sent_h,
-            sent_1,
             live_i: _,
             live_h: _,
             complete: _,
@@ -122,9 +90,6 @@ impl Connection {
             routed_g: _,
             dirty_g: _,
             hs_done: _,
-            probe_i: _,
-            probe_h: _,
-            probe_1: _,
             spin: _,
             chal_used: _,
             out_log: _,
@@ -141,7 +106,6 @@ impl Connection {
             + paths.heap_bytes()
             + lc.heap_bytes()
             + (RANGE_BYTES as nat) * (recv_i.range_count() + recv_h.range_count() + recv_1.range_count())
-            + sent_bytes(sent_i) + sent_bytes(sent_h) + sent_bytes(sent_1)
             + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
             + ctx_i.heap_bytes() + ctx_h.heap_bytes()
             + match streams {
@@ -158,10 +122,7 @@ impl Connection {
             + (CID_UPDATES_CAP as nat) * (crate::api::cost::CID_UPDATE_BYTES as nat)
                 + sum_of(cid_updates@, |u: CidUpdate| cid_upd_heap(u))
             + 16 * tokens_registered@.len()
-            + match rs {
-                Some(r) => r.heap_bytes(),
-                None => 0,
-            }
+            + rs.heap_bytes()
     }
 }
 
@@ -197,7 +158,6 @@ impl Connection {
     proof fn lemma_mem_small(&self)
         requires
             self.wf(),
-            self.budgeted(),
         ensures
             self.ids@.odcid.len() + self.ids@.client_scid.len() <= 2 * (MAX_CID_LEN as nat),
             tp_bytes(self.local_tp@) <= 2 * (MAX_CID_LEN as nat),
@@ -210,9 +170,6 @@ impl Connection {
             self.recv_i.range_count() <= MAX_ACK_RANGES,
             self.recv_h.range_count() <= MAX_ACK_RANGES,
             self.recv_1.range_count() <= MAX_ACK_RANGES,
-            sent_bytes(self.sent_i) == 0,
-            sent_bytes(self.sent_h) == 0,
-            sent_bytes(self.sent_1) == 0,
             local_cids_bytes(self.local_cids) <= (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (
             EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat),
             peer_cids_bytes(self.peer_cids) <= (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)
@@ -301,7 +258,6 @@ impl Connection {
     pub proof fn lemma_mem(&self)
         requires
             self.wf(),
-            self.budgeted(),
         ensures
             self.mem_len() <= crate::api::cost::conn_mem_cap(),
     {
@@ -310,7 +266,7 @@ impl Connection {
         self.lemma_mem_streams();
         self.lemma_ev_bytes();
         reveal(parts::wf_pn);
-        self.rs->0.lemma_heap();
+        self.rs.lemma_heap();
         lemma_conn_mem_sum();
     }
 }
@@ -360,8 +316,6 @@ pub proof fn lemma_conn_mem_sum()
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<Connection>() <= CONN_BYTES);
-const _: () = assert!(core::mem::size_of::<SentPacket>() <= SENT_PACKET_BYTES);
-const _: () = assert!(core::mem::size_of::<Frame>() <= FRAME_BYTES);
 const _: () = assert!(core::mem::size_of::<LocalEntry>() <= LOCAL_ENTRY_BYTES);
 const _: () = assert!(core::mem::size_of::<([u8; 8], [u8; 16])>() <= EVER_ENTRY_BYTES);
 const _: () = assert!(core::mem::size_of::<PeerEntry>() <= PEER_ENTRY_BYTES);

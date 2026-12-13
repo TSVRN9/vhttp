@@ -93,8 +93,8 @@ impl Connection {
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
     pub open(super) spec fn room_short(&self) -> bool {
         &&& self.lc.phase_spec() is Open
-        &&& self.rs matches Some(r) && {
-            let v = r.view();
+        &&& {
+            let v = self.rs.view();
             &&& v.probes_owed[0] > 0 || v.probes_owed[1] > 0 || v.probes_owed[2] > 0
             &&& v.records_total + 3 > MAX_RECORDS
         }
@@ -102,7 +102,8 @@ impl Connection {
 
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
-        c == (Connection {
+        &&& Connection::pns_kept(c, o)
+        &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
             ctx_h: c.ctx_h,
@@ -121,18 +122,17 @@ impl Connection {
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).budgeted(),
-            old(self).rs->0.view().records_total > 0,
-            !rec_has_backlog(old(self).rs->0.view()),
+            old(self).rs.view().records_total > 0,
+            !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
-            final(self).budgeted(),
-            rs_freed(old(self).rs->0, final(self).rs->0),
-            final(self).rs->0.view().records_total == old(self).rs->0.view().records_total,
-            rec_has_backlog(final(self).rs->0.view()),
-            forall|k: PacketKind| #[trigger] final(self).rs->0.pieces(k) == old(self).rs->0.pieces(k),
+            rs_freed(old(self).rs, final(self).rs),
+            final(self).rs.view().records_total == old(self).rs.view().records_total,
+            rec_has_backlog(final(self).rs.view()),
+            forall|k: PacketKind| #[trigger] final(self).rs.pieces(k) == old(self).rs.pieces(k),
+            Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_evict(),
     {
         proof {
@@ -144,25 +144,8 @@ impl Connection {
             assert(c0.wf_pn());
             assert(c0.wf_parts());
         }
-        let mut tmp: Option<RecSpaces> = None;
-        core::mem::swap(&mut self.rs, &mut tmp);
-        let mut rs = match tmp {
-            Some(x) => x,
-            None => {
-                proof {
-                    assert(false);
-                }
-                return;
-            },
-        };
-        rs_evict(&mut rs, Tracked(bud));
-        self.rs = Some(rs);
+        rs_evict(&mut self.rs, Tracked(bud));
         proof {
-            assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == self.rs->0.store(j).largest_acked_spec()
-                && self.sent(j).wf() by {
-                assert(self.rs->0.store(j).largest_acked_spec() == c0.rs->0.store(j).largest_acked_spec());
-                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-            }
             Connection::lemma_rs_conn(c0, *self);
         }
     }
@@ -174,28 +157,23 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).budgeted(),
-            old(self).rs->0.view().records_total > 0,
+            old(self).rs.view().records_total > 0,
             old(bud).n() >= c_free_one(),
         ensures
             final(self).wf(),
             final(self).settled(),
-            final(self).budgeted(),
             Connection::freed_frame(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
-            rs_freed(old(self).rs->0, final(self).rs->0),
-            final(self).rs->0.view().records_total + 1 == old(self).rs->0.view().records_total,
+            rs_freed(old(self).rs, final(self).rs),
+            final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
         proof {
             reveal(parts::wf_pn);
         }
         let ghost c0 = *self;
-        let backlog = match &self.rs {
-            Some(r) => r.has_backlog_core(),
-            None => false,
-        };
+        let backlog = self.rs.has_backlog_core();
         if !backlog {
             self.evict_rec_b(Tracked(bud));
         }
@@ -206,7 +184,7 @@ impl Connection {
         }
         self.pump_rec_b(Tracked(bud));
         proof {
-            lemma_freed_trans(c0.rs->0, c1.rs->0, self.rs->0);
+            lemma_freed_trans(c0.rs, c1.rs, self.rs);
             Connection::lemma_quiet_trans(c0, c1, *self);
         }
     }
@@ -217,17 +195,15 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).budgeted(),
             old(bud).n() >= c_free_one(),
         ensures
             final(self).wf(),
             final(self).settled(),
-            final(self).budgeted(),
             Connection::freed_frame(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
-            rs_freed(old(self).rs->0, final(self).rs->0),
-            old(self).room_short() ==> final(self).rs->0.view().records_total + 1 == old(self).rs->0.view().records_total,
+            rs_freed(old(self).rs, final(self).rs),
+            old(self).room_short() ==> final(self).rs.view().records_total + 1 == old(self).rs.view().records_total,
             !old(self).room_short() ==> *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_free_one(),
     {
@@ -235,12 +211,9 @@ impl Connection {
             reveal(parts::wf_pn);
         }
         let short = match self.lc.phase() {
-            Phase::Open => match &self.rs {
-                Some(r) => {
-                    let (owed, few) = r.room_state_core();
-                    owed && few
-                },
-                None => false,
+            Phase::Open => {
+                let (owed, few) = self.rs.room_state_core();
+                owed && few
             },
             _ => false,
         };
@@ -248,7 +221,7 @@ impl Connection {
             self.free_one_b(Tracked(bud));
         } else {
             proof {
-                lemma_freed_refl(self.rs->0);
+                lemma_freed_refl(self.rs);
             }
         }
     }
@@ -259,16 +232,14 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).budgeted(),
             old(bud).n() >= c_free(),
         ensures
             final(self).wf(),
             final(self).settled(),
-            final(self).budgeted(),
             Connection::freed_frame(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
-            rs_freed(old(self).rs->0, final(self).rs->0),
+            rs_freed(old(self).rs, final(self).rs),
             !final(self).room_short(),
             old(bud).n() - final(bud).n() <= c_free(),
     {
@@ -282,11 +253,11 @@ impl Connection {
         let ghost c2 = *self;
         self.free_step_b(Tracked(bud));
         proof {
-            lemma_freed_trans(c0.rs->0, c1.rs->0, c2.rs->0);
-            lemma_freed_trans(c0.rs->0, c2.rs->0, self.rs->0);
+            lemma_freed_trans(c0.rs, c1.rs, c2.rs);
+            lemma_freed_trans(c0.rs, c2.rs, self.rs);
             Connection::lemma_quiet_trans(c0, c1, c2);
             Connection::lemma_quiet_trans(c0, c2, *self);
-            c0.rs->0.lemma_wf();
+            c0.rs.lemma_wf();
             if self.room_short() {
                 assert(c2.room_short());
                 assert(c1.room_short());
@@ -302,9 +273,7 @@ impl Connection {
             o.wf(),
             c.wf(),
             Connection::freed_frame(o, c),
-            o.rs is Some,
-            c.rs is Some,
-            rs_freed(o.rs->0, c.rs->0),
+            rs_freed(o.rs, c.rs),
         ensures
             forall|t: u64| #[trigger] o.timers_later(t) ==> c.timers_later(t),
             c.pto_spec() == o.pto_spec(),
@@ -314,7 +283,7 @@ impl Connection {
         assert(o.wf_pn());
         assert(c.wf_pn());
         assert(o.wf_parts());
-        let (a, b) = (o.rs->0, c.rs->0);
+        let (a, b) = (o.rs, c.rs);
         a.lemma_wf();
         b.lemma_wf();
         o.paths.lemma_wf();
@@ -340,16 +309,10 @@ impl Connection {
                 assert(c.rec_deadline(k) == o.rec_deadline(k));
             }
         }
-        assert forall|k: PacketKind| #[trigger] c.pto_term(k) == o.pto_term(k) by {
-            assert(c.sent(k) == o.sent(k));
-        }
         assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
             if c.lc.phase_spec() is Open {
                 assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
                     assert(later(o.rs_term(k), t));
-                }
-                assert forall|k: PacketKind| later(#[trigger] c.pto_term(k), t) by {
-                    assert(later(o.pto_term(k), t));
                 }
             }
         }
@@ -363,9 +326,7 @@ impl Connection {
             m.wf(),
             Connection::freed_frame(o, m),
             Connection::streams_quiet(o, m),
-            o.rs is Some,
-            m.rs is Some,
-            rs_freed(o.rs->0, m.rs->0),
+            rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
             Connection::streams_tx(m, n),
         ensures
@@ -375,6 +336,7 @@ impl Connection {
         Connection::lemma_rec_pump_frame(o, m);
         Connection::lemma_crypto_kept_trans(o, m, n);
         Connection::lemma_freed_timers(o, m);
+        Connection::lemma_pns_sent(m, o);
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
             assert(transmit_ok(o, n, d@));

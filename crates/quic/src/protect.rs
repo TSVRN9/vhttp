@@ -66,7 +66,7 @@ pub open spec fn protect_ok(p: SpecOutPacket) -> bool {
 
 /// A packet 3d2's `transmit_ok` hands over (P7) is protectable once its packet number is within
 /// `PN_MAX`, which `Connection::poll_transmit` ensures for every packet it returns (`pn <
-/// PN_MAX`; proved in conn.rs by `lemma_transmit_pn_max` from P4 and `SentPackets::wf`).
+/// PN_MAX`; proved in conn.rs by `lemma_transmit_pn_max` from P4 and `wf_pn`).
 pub proof fn lemma_wf_protect_ok(p: SpecOutPacket, la: Option<u64>)
     requires
         out_packet_wf(p, la),
