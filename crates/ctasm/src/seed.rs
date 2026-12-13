@@ -10,6 +10,8 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::seed_abi::abi_is;
 #[cfg(verus_keep_ghost)]
+use crate::seed_core::seed_is;
+#[cfg(verus_keep_ghost)]
 use crate::sem::MState;
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::MirCrate;
@@ -57,8 +59,9 @@ pub struct Seed { pub pub_bytes: Vec<(Loc, u8)>, pub views: Vec<ArgView>, pub st
 /// The seed of root `insts[i]` (CTASM-R12): psABI integer registers in pass-mode order over `abi`, a view per
 /// reference argument, secret iff `ctmir::pipeline::declared(m, pol, i)` marks it; `None` for any pass mode or
 /// argument type outside §7's set.
-// SC-STUB: sc-ct-asm
-pub open spec fn seed_of(m: MirCrate, pol: Policy, i: nat, abi: FnAbi) -> Option<Seed> { None }
+pub open spec fn seed_of(m: MirCrate, pol: Policy, i: nat, abi: FnAbi) -> Option<Seed> {
+    if exists|s: Seed| #[trigger] seed_is(m, pol, i, abi, s) { Some(choose|s: Seed| seed_is(m, pol, i, abi, s)) } else { None }
+}
 
 pub open spec fn rsp(s: MState) -> u64 { s.gpr[4] }
 
