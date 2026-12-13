@@ -198,11 +198,20 @@ pub open spec fn reject_reason(img: Image, seed: Seed, cert: Cert, k: int) -> Se
 }
 
 /// Validate `cert` for the root at `sym`.
-// SC-STUB: sc-ct-asm
 pub fn check_cert(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     ensures r ==> cert_ok(*img, sym, *seed, *cert),
 {
-    false
+    let s0 = crate::infer_call::seed_state_x(seed);
+    if !crate::judge_x::covered_x(&cert.at, sym, &s0) { return false; }
+    let mut k = 0;
+    while k < cert.at.len()
+        invariant k <= cert.at@.len(), forall|j: int| 0 <= j < k ==> #[trigger] ok_at(env(*img, *seed, cert.depth as nat), cert.at@, j),
+        decreases cert.at.len() - k,
+    {
+        if !crate::judge_x::ok_at_x(img, seed, cert.depth, &cert.at, k) { return false; }
+        k += 1;
+    }
+    true
 }
 
 } // verus!

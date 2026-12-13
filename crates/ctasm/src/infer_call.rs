@@ -2,6 +2,12 @@
 //! `judge::seed_state`), the context rule for merging entries (a callee's return address must survive a join, so one
 //! entry per call site), and the stack bound that turns recursion into `Err`. Untrusted: `check_cert` decides.
 use crate::isa::Gpr;
+#[cfg(verus_keep_ghost)]
+use crate::isa::gpr_index;
+#[cfg(verus_keep_ghost)]
+use crate::judge::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::{i128_max, low8, ptr_at, top8};
 use crate::seed::*;
 use crate::taint::*;
 use crate::taint_ops::{eq_kind, slot_at_x};
@@ -14,7 +20,7 @@ pub const MAX_STACK: i128 = 0x10_0000;
 
 /// A register's index in `AbsState::gpr`.
 pub fn gx(g: Gpr) -> (r: usize)
-    ensures r < 16,
+    ensures r < 16, r == gpr_index(g),
 {
     match g {
         Gpr::Rax => 0, Gpr::Rcx => 1, Gpr::Rdx => 2, Gpr::Rbx => 3, Gpr::Rsp => 4, Gpr::Rbp => 5, Gpr::Rsi => 6,
@@ -25,87 +31,249 @@ pub fn gx(g: Gpr) -> (r: usize)
 
 const U64_MAX: i128 = 0xffff_ffff_ffff_ffff;
 
-fn top8_x() -> (r: AbsVal) {
+fn top8_x() -> (r: AbsVal)
+    ensures r == top8(),
+{
     AbsVal { sec: 0xff, kind: Kind::Num, range: Range { lo: 0, hi: U64_MAX, lt: None } }
 }
 
-fn low8_x(b: u8) -> (r: u8) {
-    if b >= 8 { 0xff } else if b == 0 { 0 } else { 0xffu8 >> (8 - b) }
+fn low8_x(b: u8) -> (r: u8)
+    ensures r == low8(b as nat),
+{
+    proof {
+        if b >= 8 { assert(low8(b as nat) == low8(8)); assert(low8(8) == 0xffu8) by (compute); }
+        else if b == 0 { assert(low8(0) == 0u8) by (compute); }
+        else if b == 1 { assert(low8(1) == 1u8) by (compute); }
+        else if b == 2 { assert(low8(2) == 3u8) by (compute); }
+        else if b == 3 { assert(low8(3) == 7u8) by (compute); }
+        else if b == 4 { assert(low8(4) == 15u8) by (compute); }
+        else if b == 5 { assert(low8(5) == 31u8) by (compute); }
+        else if b == 6 { assert(low8(6) == 63u8) by (compute); }
+        else { assert(low8(7) == 127u8) by (compute); }
+    }
+    match b { 0 => 0, 1 => 1, 2 => 3, 3 => 7, 4 => 15, 5 => 31, 6 => 63, 7 => 127, _ => 0xff }
 }
 
-fn ptr_x(r: Region) -> (v: AbsVal) {
+fn ptr_x(r: Region) -> (v: AbsVal)
+    ensures v == ptr_at(r, 0),
+{
     AbsVal { sec: 0, kind: Kind::Ptr(r), range: Range { lo: 0, hi: 0, lt: None } }
 }
 
-/// `judge::seed_state(seed)`, built field by field in the spec's order.
-pub fn seed_state_x(seed: &Seed) -> (r: AbsState) {
+fn vlen_x(k: u64) -> (v: AbsVal)
+    ensures v == view_len(k as int),
+{
+    AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: U64_MAX, lt: Some((Sym::ViewLen(k), 1)) } }
+}
+
+/// `judge::seed_regs(seed, |views|)`.
+fn seed_gpr_x(seed: &Seed) -> (gpr: Vec<AbsVal>)
+    ensures gpr@ == seed_regs(*seed, seed.views@.len()),
+{
     let mut gpr: Vec<AbsVal> = Vec::new();
     let mut k = 0;
     while k < 16
-        invariant k <= 16, gpr.len() == k,
+        invariant k <= 16, gpr@.len() == k,
+            forall|r: int| 0 <= r < k ==> #[trigger] gpr@[r] == (if r == 4 { ptr_at(Region::Stack, 0) } else { top8() }),
         decreases 16 - k,
     {
         gpr.push(if k == 4 { ptr_x(Region::Stack) } else { top8_x() });
         k += 1;
     }
-    let mut stack_iv: Vec<(i128, i128, bool)> = Vec::new();
+    assert(gpr@ =~= seed_regs_pub(seed.pub_bytes@, 0));
     let mut i = 0;
     while i < seed.pub_bytes.len()
-        invariant i <= seed.pub_bytes.len(), gpr.len() == 16,
+        invariant i <= seed.pub_bytes@.len(), gpr@.len() == 16, gpr@ == seed_regs_pub(seed.pub_bytes@, i as nat),
         decreases seed.pub_bytes.len() - i,
     {
         let (loc, b) = seed.pub_bytes[i];
-        match loc {
-            Loc::Reg(g) => {
-                let x = gx(g);
-                let v = gpr[x];
-                gpr.set(x, AbsVal { sec: v.sec & !low8_x(b), ..v });
-                stack_iv.push((0, 0, true));
-            },
-            Loc::Stack(o) => stack_iv.push((o as i128, o as i128 + if b < 8 { b as i128 } else { 8 }, false)),
+        if let Loc::Reg(g) = loc {
+            let x = gx(g);
+            let v = gpr[x];
+            gpr.set(x, AbsVal { sec: v.sec & !low8_x(b), ..v });
         }
         i += 1;
     }
-    let mut slots: Vec<(i128, AbsVal)> = Vec::new();
-    let mut mem: Vec<RegionTaint> = Vec::new();
     let mut j = 0;
     while j < seed.views.len()
-        invariant j <= seed.views.len(), gpr.len() == 16,
+        invariant j <= seed.views@.len(), gpr@.len() == 16, gpr@ == seed_regs(*seed, j as nat),
         decreases seed.views.len() - j,
     {
         let v = seed.views[j];
-        let vp = ptr_x(Region::View(j as u64));
-        let vl = AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: U64_MAX, lt: Some((Sym::ViewLen(j as u64), 1)) } };
-        let no = (i128::MIN, top8_x());
-        match v.ptr {
-            Loc::Reg(g) => { gpr.set(gx(g), vp); stack_iv.push((0, 0, true)); slots.push(no); },
-            Loc::Stack(o) => { stack_iv.push((o as i128, o as i128 + 8, false)); slots.push((o as i128, vp)); },
-        }
-        match v.len {
-            ViewLen::At(Loc::Reg(g)) => { gpr.set(gx(g), vl); stack_iv.push((0, 0, true)); slots.push(no); },
-            ViewLen::At(Loc::Stack(o)) => { stack_iv.push((o as i128, o as i128 + 8, false)); slots.push((o as i128, vl)); },
-            ViewLen::Fixed(_) => { stack_iv.push((0, 0, true)); slots.push(no); },
-        }
-        let mut ivs: Vec<(i128, i128, bool)> = Vec::new();
-        if !v.secret { ivs.push((0, i128::MAX, false)); }
-        mem.push(RegionTaint { region: Region::View(j as u64), ivs });
+        if let Loc::Reg(g) = v.ptr { gpr.set(gx(g), ptr_x(Region::View(j as u64))); }
+        if let ViewLen::At(Loc::Reg(g)) = v.len { gpr.set(gx(g), vlen_x(j as u64)); }
         j += 1;
     }
-    stack_iv.push((0, 8, false));
-    slots.push((0, AbsVal { sec: 0, kind: Kind::RetAddr(0), range: Range { lo: 0, hi: 0, lt: None } }));
-    mem.insert(0, RegionTaint { region: Region::Stack, ivs: stack_iv });
+    gpr
+}
+
+pub open spec fn pub_iv(p: (Loc, u8)) -> (i128, i128, bool) {
+    match p {
+        (Loc::Stack(o), b) => (o as i128, (o + if b < 8 { b as int } else { 8 }) as i128, false),
+        _ => (0, 0, true),
+    }
+}
+
+pub open spec fn view_iv(vs: Seq<ArgView>, j: int) -> (i128, i128, bool) {
+    match (j % 2 == 0, vs[j / 2].ptr, vs[j / 2].len) {
+        (true, Loc::Stack(o), _) | (false, _, ViewLen::At(Loc::Stack(o))) => (o as i128, (o + 8) as i128, false),
+        _ => (0, 0, true),
+    }
+}
+
+/// `judge::seed_stack(seed)`.
+fn seed_stack_x(seed: &Seed) -> (r: Vec<(i128, i128, bool)>)
+    ensures r@ == seed_stack(*seed),
+{
+    let ghost pb = seed.pub_bytes@;
+    let ghost vs = seed.views@;
+    let mut r: Vec<(i128, i128, bool)> = Vec::new();
+    let mut i = 0;
+    while i < seed.pub_bytes.len()
+        invariant i <= pb.len(), pb == seed.pub_bytes@, r@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] r@[k] == pub_iv(pb[k]),
+        decreases seed.pub_bytes.len() - i,
+    {
+        let (loc, b) = seed.pub_bytes[i];
+        r.push(match loc { Loc::Stack(o) => (o as i128, o as i128 + if b < 8 { b as i128 } else { 8 }, false), _ => (0, 0, true) });
+        i += 1;
+    }
+    let mut j = 0;
+    while j < seed.views.len()
+        invariant j <= vs.len(), vs == seed.views@, r@.len() == pb.len() + 2 * j,
+            forall|k: int| 0 <= k < pb.len() ==> #[trigger] r@[k] == pub_iv(pb[k]),
+            forall|k: int| 0 <= k < 2 * j ==> #[trigger] r@[pb.len() + k] == view_iv(vs, k),
+        decreases seed.views.len() - j,
+    {
+        let v = seed.views[j];
+        let ghost n = r@.len();
+        r.push(match v.ptr { Loc::Stack(o) => (o as i128, o as i128 + 8, false), _ => (0, 0, true) });
+        r.push(match v.len { ViewLen::At(Loc::Stack(o)) => (o as i128, o as i128 + 8, false), _ => (0, 0, true) });
+        proof {
+            assert((2 * j) / 2 == j && (2 * j) % 2 == 0 && (2 * j + 1) / 2 == j && (2 * j + 1) % 2 == 1);
+            assert(r@[pb.len() + 2 * j] == view_iv(vs, 2 * j));
+            assert(r@[pb.len() + 2 * j + 1] == view_iv(vs, 2 * j + 1));
+            assert forall|k: int| 0 <= k < 2 * (j + 1) implies #[trigger] r@[pb.len() + k] == view_iv(vs, k) by {
+                if k >= 2 * j { assert(k == 2 * j || k == 2 * j + 1); }
+            }
+        }
+        j += 1;
+    }
+    r.push((0, 8, false));
+    proof {
+        let s = seed_stack(*seed);
+        assert forall|k: int| 0 <= k < r@.len() implies #[trigger] r@[k] == s[k] by {
+            if pb.len() <= k < pb.len() + 2 * vs.len() { assert(r@[pb.len() + (k - pb.len())] == view_iv(vs, k - pb.len())); }
+        }
+        assert(r@ =~= s);
+    }
+    r
+}
+
+pub open spec fn slot_e(vs: Seq<ArgView>, j: int) -> (i128, AbsVal) {
+    let k = j / 2;
+    if j % 2 == 0 {
+        match vs[k].ptr { Loc::Stack(o) => (o as i128, view_ptr(k)), _ => no_slot() }
+    } else {
+        match vs[k].len { ViewLen::At(Loc::Stack(o)) => (o as i128, view_len(k)), _ => no_slot() }
+    }
+}
+
+/// `judge::seed_slots(views)`.
+fn seed_slots_x(seed: &Seed) -> (r: Vec<(i128, AbsVal)>)
+    ensures r@ == seed_slots(seed.views@),
+{
+    let ghost vs = seed.views@;
+    let mut r: Vec<(i128, AbsVal)> = Vec::new();
+    let mut j = 0;
+    while j < seed.views.len()
+        invariant j <= vs.len(), vs == seed.views@, r@.len() == 2 * j,
+            forall|k: int| 0 <= k < 2 * j ==> #[trigger] r@[k] == slot_e(vs, k),
+        decreases seed.views.len() - j,
+    {
+        let v = seed.views[j];
+        let no = (i128::MIN, top8_x());
+        r.push(match v.ptr { Loc::Stack(o) => (o as i128, ptr_x(Region::View(j as u64))), _ => no });
+        r.push(match v.len { ViewLen::At(Loc::Stack(o)) => (o as i128, vlen_x(j as u64)), _ => no });
+        proof {
+            assert((2 * j) / 2 == j && (2 * j) % 2 == 0 && (2 * j + 1) / 2 == j && (2 * j + 1) % 2 == 1);
+            assert(r@[2 * j] == slot_e(vs, 2 * j));
+            assert(r@[2 * j + 1] == slot_e(vs, 2 * j + 1));
+            assert forall|k: int| 0 <= k < 2 * (j + 1) implies #[trigger] r@[k] == slot_e(vs, k) by {
+                if k >= 2 * j { assert(k == 2 * j || k == 2 * j + 1); }
+            }
+        }
+        j += 1;
+    }
+    r.push((0, AbsVal { sec: 0, kind: Kind::RetAddr(0), range: Range { lo: 0, hi: 0, lt: None } }));
+    assert(r@ =~= seed_slots(vs));
+    r
+}
+
+pub open spec fn view_reg(vs: Seq<ArgView>, k: int) -> RegT {
+    RegT { region: Region::View(k as u64), ivs: if vs[k].secret { seq![] } else { seq![(0i128, i128_max() as i128, false)] } }
+}
+
+/// `judge::seed_state(seed).mem`, element by element.
+fn seed_mem_x(seed: &Seed) -> (r: Vec<RegionTaint>)
+    ensures r@.len() == seed.views@.len() + 1,
+        r@[0]@ == (RegT { region: Region::Stack, ivs: seed_stack(*seed) }),
+        forall|k: int| 1 <= k < r@.len() ==> #[trigger] r@[k]@ == view_reg(seed.views@, k - 1),
+{
+    let mut r: Vec<RegionTaint> = Vec::new();
+    r.push(RegionTaint { region: Region::Stack, ivs: seed_stack_x(seed) });
+    let mut j = 0;
+    while j < seed.views.len()
+        invariant j <= seed.views@.len(), r@.len() == j + 1,
+            r@[0]@ == (RegT { region: Region::Stack, ivs: seed_stack(*seed) }),
+            forall|k: int| 1 <= k < r@.len() ==> #[trigger] r@[k]@ == view_reg(seed.views@, k - 1),
+        decreases seed.views.len() - j,
+    {
+        let mut ivs: Vec<(i128, i128, bool)> = Vec::new();
+        if !seed.views[j].secret { ivs.push((0, i128::MAX, false)); }
+        proof {
+            if seed.views@[j as int].secret { assert(ivs@ =~= seq![]); }
+            else { assert(ivs@ =~= seq![(0i128, i128_max() as i128, false)]); }
+        }
+        r.push(RegionTaint { region: Region::View(j as u64), ivs });
+        j += 1;
+    }
+    r
+}
+
+/// `judge::seed_state(seed)`: the entry state of a root.
+pub fn seed_state_x(seed: &Seed) -> (r: AbsState)
+    ensures r@ == seed_state(*seed),
+{
+    let gpr = seed_gpr_x(seed);
+    let mem = seed_mem_x(seed);
+    let stk = seed_slots_x(seed);
     let mut flags: Vec<FlagT> = Vec::new();
     let mut xmm: Vec<u16> = Vec::new();
     let mut m = 0;
     while m < 16
-        invariant m <= 16, xmm.len() == m, flags.len() == if m < 6 { m } else { 6 },
+        invariant m <= 16, xmm@.len() == m, flags@.len() == if m < 6 { m } else { 6 },
+            forall|k: int| 0 <= k < xmm@.len() ==> #[trigger] xmm@[k] == 0xffffu16,
+            forall|k: int| 0 <= k < flags@.len() ==> #[trigger] flags@[k] == FlagT::Undef,
         decreases 16 - m,
     {
         xmm.push(0xffff);
         if m < 6 { flags.push(FlagT::Undef); }
         m += 1;
     }
-    AbsState { gpr, flags, xmm, mem, stk: slots, cmp: None, depth: 0 }
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0 };
+    proof {
+        let s = seed_state(*seed);
+        assert(r@.flags =~= s.flags);
+        assert(r@.xmm =~= s.xmm);
+        assert(r@.mem =~= s.mem) by {
+            broadcast use crate::taint_ops::lemma_view_mem, crate::taint_ops::lemma_view_mem_len;
+            assert forall|k: int| 0 <= k < r@.mem.len() implies #[trigger] r@.mem[k] == s.mem[k] by {
+                if k >= 1 { assert(r.mem@[k]@ == view_reg(seed.views@, k - 1)); }
+            }
+        }
+    }
+    r
 }
 
 /// `a` has 16 registers, 6 flags and 16 XMM masks.

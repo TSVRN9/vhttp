@@ -36,7 +36,7 @@ fn fail(msg: &[u8], pc: u64) -> (r: Vec<u8>) {
     cat(&cat(msg, b" at pc 0x"), &hex(pc))
 }
 
-fn lower_bound(at: &Vec<(u64, AbsState)>, pc: u64) -> (r: usize)
+pub fn lower_bound(at: &Vec<(u64, AbsState)>, pc: u64) -> (r: usize)
     ensures r <= at.len(),
 {
     let mut lo = 0;
