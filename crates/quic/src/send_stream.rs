@@ -4564,12 +4564,6 @@ impl SendStream {
         self.buf.allocated()
     }
 
-    /// Test support: the teardown slot's window (D10 (e)): 0 exactly when the slot is empty.
-    #[doc(hidden)]
-    pub fn td_window_bytes(&self) -> u64 {
-        self.td_w
-    }
-
     /// Test support: the acked and lost ranges and the pieces in flight.
     #[doc(hidden)]
     pub fn range_sets(&self) -> (Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>) {

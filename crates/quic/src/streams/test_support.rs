@@ -52,17 +52,6 @@ impl Streams {
         None
     }
 
-    /// Test support: stream `id`'s sending part's teardown-slot window (0 exactly when the slot is empty).
-    #[doc(hidden)]
-    pub fn send_td_window(&self, id: u64) -> Option<u64> {
-        for e in self.entries.entries_vec() {
-            if e.id == id {
-                return e.send.as_ref().map(SendStream::td_window_bytes);
-            }
-        }
-        None
-    }
-
     /// Test support: stream `id`'s sending part's bytes buffered, the window its range bound is in (D10 (d)).
     #[doc(hidden)]
     pub fn send_buffered(&self, id: u64) -> Option<usize> {

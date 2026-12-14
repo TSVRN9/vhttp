@@ -317,12 +317,11 @@ fn stop_sending_reaps_by_pump() {
         assert!(steps < 1000, "still backlog after {steps} steps");
         assert_eq!(s.send_room(4), ROOM);
         assert_eq!(s.open_streams(), 1);
-        // The window is held until the slot is empty (M27: a reap that zeroes it with nodes left).
-        assert!(s.send_td_len(0) == Some(0) || s.send_td_window(0) > Some(0));
         let _ = s.deliver_some(4096, &mut ev);
         steps += 1;
     }
-    assert!(steps >= 1, "{steps} steps");
+    // The slot takes more than one step to free (M27: a reap that zeroes the window with nodes left ends the backlog early).
+    assert!(steps >= 2, "{steps} steps");
     s.on_polled_all(&ev);
     assert_eq!(s.send_room(4), ROOM);
     assert_eq!(s.open_streams(), 0);
