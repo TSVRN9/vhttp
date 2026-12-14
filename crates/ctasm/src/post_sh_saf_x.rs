@@ -13,7 +13,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{fl6, count_imm, post_sh, post_shd, sh_flags, sh_sec};
+use crate::judge_post::{fl6, count_imm, post_sh, post_shd, sh_flags, sh_range, sh_sec};
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{shift_count, wbits};
 
@@ -39,6 +39,51 @@ pub fn shift_count_x(w: Width, k: u8) -> (t: u8)
     ensures t as nat == shift_count(w, k as nat), t < 64,
 {
     if is_w8(w) { k % 64 } else { k % 32 }
+}
+
+/// `2^t`.
+fn pow2_x(t: u8) -> (r: i128)
+    requires t < 64,
+    ensures r as int == vstd::arithmetic::power2::pow2(t as nat), 0 < r < two64(),
+{
+    proof { crate::sound_saf_bitm::lemma_mask_pow(t as nat); }
+    (1u64 << (t as u64)) as i128
+}
+
+/// `sh_range`, a valid number range.
+pub fn sh_range_x(op: Shift, w: Width, p: AbsVal, count: Count) -> (r: Range)
+    requires w != Width::W16,
+    ensures r == sh_range(op, w, p, count), vok(num(0, r)),
+{
+    let k = match count_x(count) { Some(k) => k, None => { return full_w_x(w); } };
+    let d = pow2_x(shift_count_x(w, k));
+    let (lo, hi) = (p.range.lo, p.range.hi);
+    let m = wmod_x(w);
+    if !matches!(p.kind, Kind::Num) || lo < 0 || lo > hi || hi >= m {
+        return full_w_x(w);
+    }
+    match op {
+        Shift::Shl => if hi < m / d {
+            proof {
+                crate::sound_saf_math::lemma_mul_below(lo as int, hi as int, d as int, m as int);
+                crate::sound_saf_math::lemma_mul_below(hi as int, hi as int, d as int, m as int);
+            }
+            Range { lo: lo * d, hi: hi * d, lt: None }
+        } else {
+            full_w_x(w)
+        },
+        Shift::Shr | Shift::Sar => if matches!(op, Shift::Shr) || hi < m / 2 {
+            proof {
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(lo as int, hi as int, d as int);
+                vstd::arithmetic::div_mod::lemma_div_nonincreasing(hi as int, d as int);
+                vstd::arithmetic::div_mod::lemma_div_pos_is_pos(lo as int, d as int);
+            }
+            Range { lo: lo / d, hi: hi / d, lt: p.range.lt }
+        } else {
+            full_w_x(w)
+        },
+        _ => full_w_x(w),
+    }
 }
 
 fn sh_sec_x(op: Shift, w: Width, p: u8, count: Count, spread: bool) -> (r: u8)
@@ -122,7 +167,9 @@ pub fn post_sh_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Shift, w
             let f = sh_flags_x(op, w, count, &a.flags, s);
             let mut a = a;
             with_flags_x(&mut a, f);
-            wr_x(img, seed, depth, a, dst, w, numf_x(sec, w), next)
+            let range = sh_range_x(op, w, p, count);
+            proof { assert(vok(AbsVal { sec, kind: Kind::Num, range })); }
+            wr_x(img, seed, depth, a, dst, w, AbsVal { sec, kind: Kind::Num, range }, next)
         },
         None => None,
     }

@@ -246,6 +246,48 @@ pub proof fn lemma_sh_lanes(op: Shift, w: Width, count: Count, psec: u8, cs: boo
     }
 }
 
+/// `sh_range` holds of a shift of any `w`-wide value `p` describes (DOM-SHIFT).
+#[verifier::spinoff_prover]
+pub proof fn lemma_sh_range(f: Frame, op: Shift, w: Width, p: AbsVal, count: Count, x: u64, cnt: nat, cf: bool, sec: u8)
+    requires w != Width::W16, (x as int) < wmod(w), val_ok(f, p, x), count_imm(count) matches Some(k) ==> cnt == k,
+    ensures val_ok(f, num(sec, sh_range(op, w, p, count)), shift_val(op, w, x, cnt, cf)),
+{
+    lemma_shift_lt(op, w, x, cnt, cf);
+    let r = shift_val(op, w, x, cnt, cf);
+    if let Some(k) = count_imm(count) {
+        let t = shift_count(w, k);
+        let d = vstd::arithmetic::power2::pow2(t) as int;
+        let (lo, hi) = (p.range.lo as int, p.range.hi as int);
+        let m = wmod(w) as int;
+        if p.kind is Num && 0 <= lo && lo <= hi && hi < m {
+            vstd::arithmetic::power2::lemma_pow2_pos(t);
+            vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
+            assert(lo <= x <= hi);
+            match op {
+                Shift::Shl => if hi < m / d {
+                    lemma_mul_below(x as int, hi, d, m);
+                    lemma_mul_below(lo, hi, d, m);
+                    vstd::arithmetic::mul::lemma_mul_inequality(lo, x as int, d);
+                    vstd::arithmetic::div_mod::lemma_small_mod((x * d) as nat, wmod(w));
+                    assert(r as int == x * d);
+                },
+                Shift::Shr | Shift::Sar => if op is Shr || hi < m / 2 {
+                    vstd::arithmetic::div_mod::lemma_div_is_ordered(lo, x as int, d);
+                    vstd::arithmetic::div_mod::lemma_div_is_ordered(x as int, hi, d);
+                    vstd::arithmetic::div_mod::lemma_div_nonincreasing(x as int, d);
+                    vstd::arithmetic::div_mod::lemma_div_pos_is_pos(x as int, d);
+                    if op is Sar {
+                        assert(crate::sem_core::sx(w, x as nat) == x as int);
+                        vstd::arithmetic::div_mod::lemma_small_mod((x as int / d) as nat, wmod(w));
+                    }
+                    assert(r as int == x as int / d);
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
 /// One run of a shift or rotate.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh1(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, nx: u64, op: Shift, w: Width, dst: Opnd, count: Count)
@@ -270,7 +312,8 @@ pub proof fn lemma_sh1(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, nx: u64,
         let fl = flags_shift(op, w, x, cnt, s1.flags);
         assert forall|k: int| 0 <= k < 6 implies flag_ok(#[trigger] a0.flags[k], flag_at(s1.flags, k)) by {}
         lemma_sh_flags_ok(op, w, count, a0.flags, s, x, cnt, s1.flags);
-        let v = num(sec, full_w(w));
+        let v = num(sec, sh_range(op, w, p, count));
+        lemma_sh_range(f, op, w, p, count, x, cnt, cf, sec);
         lemma_wr_aflags(e, a0, nf, dst, w, v, nx);
         lemma_wf1(e, f, a0, nf, s1, dst, w, v, r, nx, fl);
     }
@@ -427,7 +470,11 @@ pub proof fn lemma_sh2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, n
     let nf = sh_flags(op, w, count, a0.flags, s);
     let (r1, r2) = (shift_val(op, w, x1, cnt1, cf1), shift_val(op, w, x2, cnt2, cf2));
     let (fl1, fl2) = (flags_shift(op, w, x1, cnt1, s1.flags), flags_shift(op, w, x2, cnt2, s2.flags));
-    let v = num(sec, full_w(w));
+    let v = num(sec, sh_range(op, w, p, count));
+    lemma_rd1_saf(e, f, a0, s1, dst, w, nx);
+    lemma_rd1_saf(e, f, a0, s2, dst, w, nx);
+    lemma_sh_range(f, op, w, p, count, x1, cnt1, cf1, sec);
+    lemma_sh_range(f, op, w, p, count, x2, cnt2, cf2, sec);
     lemma_wr_aflags(e, a0, nf, dst, w, v, nx);
     lemma_wf2(e, f, a0, nf, s1, s2, dst, w, v, r1, r2, nx, fl1, fl2);
 }
