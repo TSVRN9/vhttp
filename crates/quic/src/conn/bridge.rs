@@ -1620,6 +1620,7 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_stop_queued(old.view_spec(), new.view_spec(), id, code),
+        conn_stop_kept(old.view_spec(), new.view_spec(), id),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),

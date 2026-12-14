@@ -629,6 +629,9 @@ impl Streams {
         // ruling RSF-R1: the first stop while data may still arrive pends STOP_SENDING with `code`.
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             && !old.rx_spec(id).stopped ==> new.stop_pending(id) == Some(code)
+        // ruling RSF-R2: no stream's RESET_STREAM is lost, and no other stream's STOP_SENDING.
+        &&& forall|j: u64| #[trigger] new.reset_pending(j) == old.reset_pending(j)
+        &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
         &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
@@ -716,6 +719,7 @@ impl Streams {
                 lemma_part_at(s0, i as int);
                 lemma_part_at(*self, i as int);
                 lemma_rx_part_at(*self, i as int);
+                lemma_swap_pending(s0, *self, i as int);
                 assert(s0.rx_spec(id) == e0.recv->0.rfc());
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                     if j != id {

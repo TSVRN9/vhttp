@@ -976,6 +976,70 @@ proof fn lemma_gc_flight(s0: Streams, s1: Streams, i: int)
     }
 }
 
+/// `gc` removed entry `i`, which owed no RESET_STREAM and no STOP_SENDING (RFC 9000 §3.1, §3.5: only an idle part is
+/// removed): every stream's pending frames are as before (ruling RSF-R2).
+#[verifier::spinoff_prover]
+proof fn lemma_gc_pending(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.remove(i),
+        s0.entries@[i].send matches Some(p) ==> p.pending_reset_spec() is None,
+        s0.entries@[i].recv matches Some(r) ==> r.pending_stop_spec() is None,
+    ensures
+        forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j),
+        forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s0.entries@;
+    let id = a[i].id;
+    assert forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j) && s1.stop_pending(j)
+        == s0.stop_pending(j) by {
+        if j == id {
+            assert(!has_id(s1.entries@, id)) by {
+                if has_id(s1.entries@, id) {
+                    let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == id;
+                    if k < i {
+                        assert(s1.entries@[k] == a[k]);
+                    } else {
+                        assert(s1.entries@[k] == a[k + 1]);
+                    }
+                }
+            }
+            lemma_part_at(s0, i);
+            lemma_rx_part_at(s0, i);
+        } else if has_id(s1.entries@, j) {
+            let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
+            lemma_part_at(s1, k);
+            lemma_rx_part_at(s1, k);
+            if k < i {
+                assert(s1.entries@[k] == a[k]);
+                lemma_part_at(s0, k);
+                lemma_rx_part_at(s0, k);
+            } else {
+                assert(s1.entries@[k] == a[k + 1]);
+                lemma_part_at(s0, k + 1);
+                lemma_rx_part_at(s0, k + 1);
+            }
+        } else if has_id(a, j) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == j;
+            assert(k != i);
+            if k < i {
+                assert(s1.entries@[k] == a[k]);
+            } else {
+                assert(s1.entries@[k - 1] == a[k]);
+            }
+        }
+    }
+    assert forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+        assert(s1.reset_pending(j) == s0.reset_pending(j) && s1.stop_pending(j) == s0.stop_pending(j));
+    }
+}
+
 /// Every flight as before, and no piece in `new`.
 #[verifier::spinoff_prover]
 proof fn lemma_tx_gained_same(s0: Streams, s1: Streams, new: Seq<SpecFrame>)
@@ -6419,6 +6483,75 @@ proof fn lemma_part_other(s0: Streams, s1: Streams, i: int, j: u64)
             if has_id(s1.entries@, j) {
                 let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
                 assert(s1.entries@[k] == s0.entries@[k]);
+            }
+        }
+    }
+}
+
+/// `lemma_part_other` for the receiving parts.
+proof fn lemma_rx_part_other(s0: Streams, s1: Streams, i: int, j: u64)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        j != s0.entries@[i].id,
+    ensures
+        s1.rx_part(j) == s0.rx_part(j),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    if has_id(s0.entries@, j) {
+        let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
+        assert(s1.entries@[k] == s0.entries@[k]);
+        lemma_rx_part_at(s0, k);
+        lemma_rx_part_at(s1, k);
+    } else {
+        assert(!has_id(s1.entries@, j)) by {
+            if has_id(s1.entries@, j) {
+                let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
+                assert(s1.entries@[k] == s0.entries@[k]);
+            }
+        }
+    }
+}
+
+/// A swap at `i` that keeps the entry's sending part keeps every stream's RESET_STREAM pending and every other
+/// stream's STOP_SENDING; one that keeps its receiving part too keeps `id`'s (ruling RSF-R2: `stop_sending`, `release`).
+proof fn lemma_swap_pending(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.entries@[i].send == s0.entries@[i].send,
+    ensures
+        forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j),
+        forall|j: u64| j != s0.entries@[i].id ==> #[trigger] s1.stop_pending(j) == s0.stop_pending(j),
+        s1.entries@[i].recv == s0.entries@[i].recv ==> forall|j: u64| #[trigger] s1.stop_pending(j)
+            == s0.stop_pending(j),
+{
+    let id = s0.entries@[i].id;
+    lemma_part_at(s0, i);
+    lemma_part_at(s1, i);
+    lemma_rx_part_at(s0, i);
+    lemma_rx_part_at(s1, i);
+    assert forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j) by {
+        if j != id {
+            lemma_part_other(s0, s1, i, j);
+        }
+    }
+    assert forall|j: u64| j != id implies #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+        lemma_rx_part_other(s0, s1, i, j);
+    }
+    if s1.entries@[i].recv == s0.entries@[i].recv {
+        assert forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+            if j != id {
+                lemma_rx_part_other(s0, s1, i, j);
             }
         }
     }
