@@ -1,25 +1,25 @@
 # CT-ASM roots whose asm= reject is known and owned (my convention for the coordinator, modelled on the stub gate):
 # <root path><TAB><blocking task>. ct-check's asm step fails on a reject of a root not listed here, on a listed root that
 # no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
-# Tasks: A10b allocating root (_into); A11 build (build-std, relaxed GOT relocations: core's panics reached through a
-# GOT slot); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
+# Tasks: A10b allocating root (_into); A11 (done: build-std with compiler-builtins-mem and -Zplt=yes, .cargo/shipped.toml; no line
+# carries it now); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
 # SEED-SLICE seed: a `&[T]` parameter with T wider than a byte (design 7 widening, coordinator's ruling); DOM-SHIFT
 # judge: shifts by an immediate drop the operand's range; DOM-LEN judge: a view's length known only through another
 # value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b triage).
-crypto::ecdsa::p256_ecdsa_sign	A11
+crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
 crypto::hmac::hmac_sha256	DOM-LEN
-crypto::p256::p256_ecdh	A11
-crypto::p256::p256_public_key	A11
+crypto::p256::p256_ecdh	DOM-LEN
+crypto::p256::p256_public_key	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner	A10b
 crypto::sha256::sha256	DOM-SHIFT
-crypto::sha256::sha256_block	A11
-loader::load::b64::b64_dec	A11
+crypto::sha256::sha256_block	DOM-LEN
+loader::load::b64::b64_dec	DOM-LEN
 loader::load::dershape::der_shape	A10b
 loader::load::pem::pem_text	SEED-SLICE
 loader::load::pemshape::pem_shape	A10b
-loader::load::pkcs8::pkcs8_fill	A11
+loader::load::pkcs8::pkcs8_fill	DOM-LEN
 loader::load::pratt::check_nodes	SEED-SLICE
 loader::load::pratt::key_cert_fill	SEED-SLICE
 loader::load::pratt::prime_listed	SEED-SLICE
