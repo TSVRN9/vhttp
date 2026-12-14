@@ -8,7 +8,9 @@
 //! `ct-front taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>...` (the secret-reach check over one
 //! run's dumps, `ctmir::taint_vd::taint_pipeline`: exit 0 when it holds, 3 when the report holds a failure, 1 on no report), or
 //! `ct-front asm=<elf> <dump.json> <out-file> <dump.json>.. -- <manifest>..` (CT-ASM over the executable's machine code,
-//! `ctasm::pipeline::asm_pipeline`: exit 0 when the report holds no `reject` line, 3 when it does, 1 on no report).
+//! `ctasm::pipeline::asm_pipeline`: exit 0 when the report holds no `reject` line, 3 when it does, 1 on no report), or
+//! `ct-front reach=<paths-file> <dump.json> <out-file> <dump.json>..` (which listed paths no code of the shipped build can
+//! run, `ctmir::reach::reach_pipeline`: one `reach <path> unreached` line each; exit 0, 1 on no report).
 use ctmir::pipeline::{pipeline, Mode};
 use std::process::exit;
 
@@ -34,6 +36,15 @@ fn main() {
                 // a reject line carries no claim; the gate fails on any (the report's line grammar, ctasm::pipeline)
                 if report.split(|&b| b == b'\n').any(|l| l.starts_with(b"reject ")) { exit(3) }
             }
+            Err(e) => die(&String::from_utf8_lossy(&e)),
+        }
+        return;
+    }
+    if let Some(paths) = args[0].strip_prefix("reach=") {
+        if args.len() < 3 { die("usage: ct-front reach=<paths-file> <dump.json> <out-file> <dump.json>..") }
+        let (paths, dumps) = (read(paths), std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>());
+        match ctmir::reach::reach_pipeline(&dumps, &paths) {
+            Ok(report) => std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2]))),
             Err(e) => die(&String::from_utf8_lossy(&e)),
         }
         return;

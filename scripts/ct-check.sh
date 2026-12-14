@@ -103,6 +103,21 @@ zarr=crypto,wire,byteq,h3,quic
 dump shipped "$shipped_crates" -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
+# The executables that build produced, from cargo's own artifact messages: the same build again, which re-checks every
+# unit's fingerprint and runs no compiler for a fresh one (so no dump is rewritten). The asm step reads exactly these, never
+# whatever the directory holds (docs/rca/2026-12-13-ctasm-stale-executable.md: a leftover binary of an old layout changed
+# the verdict).
+shipped "$driver" "$shp" "$shipped_crates" build --release --locked -q -p shell -p os --target-dir "$CT_TARGET_DIR/shipped" \
+    --message-format=json > "$shp/artifacts.json" || fail "shipped: the artifact listing build failed"
+python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    m = json.loads(l)
+    if m.get("reason") == "compiler-artifact" and m.get("executable"):
+        print(m["executable"])' "$shp/artifacts.json" | LC_ALL=C sort -u > "$shp/executables.txt" \
+    || fail "shipped: reading cargo's artifact messages failed"
+[ -s "$shp/executables.txt" ] || fail "shipped: the build produced no executable"
+while IFS= read -r x; do [ -f "$x" ] || fail "shipped: cargo names $x, which is missing"; done < "$shp/executables.txt"
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
 mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
@@ -583,22 +598,23 @@ echo "ct-check: dumps $k/$n"
 # CT-ASM (docs/design/ct-asm.md, CTASM-R15/R20): the verified ctasm::pipeline::asm_pipeline (ensures asm_report_sound) over
 # each executable of the shipped build, with every glue and crypto dump and both manifests: one line per manifest root,
 # `asm-root <path> ok stack=<d>`, `asm-root <path> absent` or `reject <path> <why>`; ct-front exits 3 on any reject line.
-# A reject is allowed only for a root of tools/ct-asm-pending.txt (`<path>\t<A10a|A10b|A11>`, the task that removes it);
+# A reject is allowed only for a root of tools/ct-asm-pending.txt (`<path>\t<task>`, the task that removes it);
 # a listed root must still reject in some executable and be a manifest root (a stale line fails), and verify.sh fails
 # while the file has a line.
 pend=${CT_ASM_PENDING:-$root/tools/ct-asm-pending.txt}
 a=$CT_OUT/asm
 rm -rf "${a:?}"
 mkdir -p "$a"
-awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A11)$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
-    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A11>"
+awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A11|DEC-HI8|SEED-SLICE|DOM-SHIFT|DOM-LEN)$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
+    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A11|DEC-HI8|SEED-SLICE|DOM-SHIFT|DOM-LEN>"
 grep -v '^#' "$pend" | cut -f1 | LC_ALL=C sort > "$a/pending.txt"
 [ -z "$(LC_ALL=C uniq -d "$a/pending.txt")" ] || fail "asm: $pend lists a root twice"
 cat "$cm" "$pm" | awk '$1 == "root" { print $2 }' | LC_ALL=C sort -u > "$a/roots.txt"
 x=$(LC_ALL=C comm -23 "$a/pending.txt" "$a/roots.txt")
 [ -z "$x" ] || fail "asm: $pend lists roots no manifest names (remove the lines): $x"
 nx=0
-for x in $(find "$CT_TARGET_DIR/shipped/release" -maxdepth 1 -type f -perm -u+x | LC_ALL=C sort); do
+# shellcheck disable=SC2013 # the paths have no spaces
+for x in $(cat "$shp/executables.txt"); do
     nx=$((nx + 1))
     o=$a/report-$(basename "$x").txt
     arc=0
@@ -606,13 +622,24 @@ for x in $(find "$CT_TARGET_DIR/shipped/release" -maxdepth 1 -type f -perm -u+x 
         "$shp/mir-quic.json" "$shp/mir-loader.json" -- "$cm" "$pm" || arc=$?
     { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$o" ] || fail "asm $x: ct-front exited $arc and wrote no report (above)"
 done
-[ "$nx" -gt 0 ] || fail "asm: no executable in $CT_TARGET_DIR/shipped/release"
+[ "$nx" -gt 0 ] || fail "asm: no executable in $shp/executables.txt"
 cat "$a"/report-*.txt | awk '$1 == "reject" { print $2 }' | LC_ALL=C sort -u > "$a/rejected.txt"
 x=$(LC_ALL=C comm -23 "$a/rejected.txt" "$a/pending.txt")
 [ -z "$x" ] || { grep -h '^reject ' "$a"/report-*.txt >&2; fail "asm: roots rejected (above) that $pend does not list: $x"; }
 x=$(LC_ALL=C comm -13 "$a/rejected.txt" "$a/pending.txt")
 [ -z "$x" ] || fail "asm: roots $pend lists that no executable rejects now (remove their lines): $x"
+# An `absent` root must be one no code of the shipped build can run (a reachable root with no symbol is a symbol the
+# matching missed, never `absent`): the verified ctmir::reach::reach_pipeline (ensures reach_report_sound) over E9's dumps
+# (os's bin and every shipped crate) walks from every entry fn, extern indicator and static along rustc's collector edges
+# and same-named or same-symbol instances, and prints `reach <path> unreached` for each listed root it never reaches.
+cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "absent" { print $2 }' | LC_ALL=C sort -u > "$a/absent.txt"
+# shellcheck disable=SC2046 # the dump paths have no spaces
+fhang $t "$front_bin" "reach=$a/absent.txt" "$shp/mir-os-bin.json" "$a/reach.txt" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    printf '%s ' "$shp/mir-$c.json"; done) || fail "asm: reach: ct-front exited non-zero (above)"
+awk '$1 == "reach" && $3 == "unreached" && NF == 3 { print $2 }' "$a/reach.txt" | LC_ALL=C sort -u > "$a/unreached.txt"
+x=$(LC_ALL=C comm -23 "$a/absent.txt" "$a/unreached.txt")
+[ -z "$x" ] || fail "asm: roots with no symbol in the image that code of the shipped build can run (the symbol matching missed them): $x"
 ok=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "ok" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
-ab=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "absent" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
+ab=$(wc -l < "$a/absent.txt" | tr -d ' ')
 pn=$(wc -l < "$a/pending.txt" | tr -d ' ')
 echo "ct-check: asm: $ok roots ok, $ab absent, $pn pending"

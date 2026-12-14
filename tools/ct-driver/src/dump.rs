@@ -515,6 +515,12 @@ impl Dump {
         let _ = sig.visit(self);
         if let Some(b) = &body {
             self.body(b)?;
+            // a reference parameter's pointee (CT-ASM's seed sizes a `&T` view by `layout_size(T)`, ctasm::seed_core)
+            for l in b.arg_locals() {
+                if let Some(RigidTy::Ref(_, e, _)) = l.ty.kind().rigid() {
+                    if !matches!(e.kind().rigid(), Some(RigidTy::Dynamic(..) | RigidTy::FnPtr(..))) { self.lay(*e) }
+                }
+            }
         }
         let (id, def, name, key) = (js!(i.def), js!(i.def.def_id()), js!(i.name()), js!(ct_key(&i)));
         let (krate, kind, body, sig) = (js!(i.def.krate().name), js!(i.kind), js!(body), js!(sig));
