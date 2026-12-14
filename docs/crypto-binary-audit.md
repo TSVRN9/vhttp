@@ -813,6 +813,16 @@ cmp $0x1,%rax | jne
 F crypto::p256::p256_public_key insns=279 jcc=1
 ```
 
+- **2026-12-14, CT-ASM A11 on phase-ctasm-a11 (base phase-sc-ctasm 0ba6a949), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Build change only (`.cargo/shipped.toml`; no source change): `-Zbuild-std=std,panic_unwind` with `compiler-builtins-mem` (the image defines `memcpy`, `memmove`, `memset`, `bcmp`; `nm -u` lists none), and `-Zplt=yes` (a call to a symbol of another crate is `R_X86_64_PLT32` instead of `call *foo@GOTPCREL(%rip)`, so LLD binds it directly). The std crates are built with the dist std's MIR flags and without the profile's `overflow-checks`. Read: all 226 functions were compared against the base's text after normalising the call form (GOT load plus `call *slot` against `call foo`) and the jump targets (every call is one byte shorter). 26 are byte-identical and 195 more are equal modulo that and a changed alignment-nop (`nopl`, `xchg %ax,%ax`, `data16 .. cs nopw`: padding between instructions, never executed as a branch) and the per-unit hash in a `.text._RN...` section symbol. Five differ beyond it, each read: `bignum::pow2_mod` (the preloaded `mov 0x0(%rip),%rbx` of `memset`'s GOT slot and `call *%rbx` are now `call memset`: one instruction fewer, same 10 conditional jumps); `rsa::rsa_pss_sha256_sign` (the GOT load of `__rust_dealloc` into `%r12` is gone, so the allocator reuses `%rax` for the `cmp %r8,%rbx | ja` operand: the same comparison of the same two values, a renamed register; 91 conditional jumps unchanged); `rsa::rsasp1` (a 512-byte stack temporary the old layout kept across its calls is gone, every `%rsp` offset below it moves by 0x200 and one `lea` is dropped; 9 conditional jumps unchanged, none depends on the key: they are the exponent-loop and range checks the structural gate pins); `siphash::token_key` (the three calls of `siphash24_16` are direct, so the callee-saved `%rbp` that held the GOT-loaded address and its push/pop go; 0 conditional jumps); `rsa::rsa_pss_sha256_sign` and `rsasp1` call `__rust_dealloc` and `memcpy` directly. No conditional jump changed its flag producer except the register rename above, and `U`/`X`/`I` lines are unchanged. The shape lines this change adds, verbatim:
+
+```
+F crypto::bignum::pow2_mod insns=126 jcc=10
+F crypto::rsa::rsa_pss_sha256_sign insns=893 jcc=91
+cmp %rax,%rbx | ja
+F crypto::rsa::rsasp1 insns=405 jcc=9
+F crypto::siphash::token_key insns=31 jcc=0
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
