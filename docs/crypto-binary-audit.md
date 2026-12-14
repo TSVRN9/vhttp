@@ -796,6 +796,23 @@ The `sext(i1)` select pattern is reachable here too: `select4`, `mont_mul`'s sub
 - **2026-12-11, COST on phase-sc-cost (base phase-sc c5412200), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed; byteq's `capvec.rs` gains `impl SlotType for (u64, u64)` and test-support helpers, and quic's codec builds its lists in `CapVec`s. All 222 function digests are equal to the base's (byte-identical normalised text); the only change is the LLVM hash suffix of the two imported `anon.57d5690d...{6,172}` constants (`I` lines), a name the import's defining unit derives from its module hash. No `U` line changed. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 - **2026-12-11, LOADER merge (phase-sc-loader e2a479d8 into phase-sc b0a385e2), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** No crypto source changed. shell's key loader moved to its own crate, `loader` (crates/loader/src/load). The digests file differs in one dependent line only: `U shell crypto::rsa::rsasp1` became `U loader crypto::rsa::rsasp1`. Per update protocol step 2, the removed `U` line was confirmed in source: shell no longer calls `rsasp1`, and its one call is now `loader::load::pratt` (pratt.rs:1689, the Pratt certificate's modular power). The call is the same code under a new crate, not inlined. All function digests and shapes are equal to the base's. `--update` was run with no other read.
 
+- **2026-12-13, CT-ASM A10a on phase-ctasm-a10a (base phase-sc-ctasm 0770b8a6), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change: `#[inline(never)]` and `pub` on the crypto manifest roots (aes128_encrypt_block, aes128_gcm_open/seal, hkdf_extract, hmac_sha256, sha256, sha256_block, siphash24_16, token_key), and `crypto::ct::declassify` is `#[inline(never)]` and bounded to integer and `bool` types (trait `Declassifiable`). Read: `declassify::<bool>` is `mov %edi,%eax; ret` and `declassify::<u64>` is `mov %rdi,%rax; ret` (identity, no branch). `gcm::tag_ne` gains one instruction: the call to `declassify::<bool>` (a `R_X86_64_PLT32` jump) replaces the inlined move; its 16 conditional jumps are unchanged. `p256_ecdh` and `p256_public_key` gain 14 and 2 instructions: each `declassify` of `scalar_in_range`, `is_zero4`, `inf` or `on_curve_fe` is now a call, and the five conditional jumps that moved (listed below) test the call's return value, a declassified public value, instead of the inlined flag producer. `hkdf_extract` and `hmac_sha256` are now thin out-of-line wrappers around the new `_work` units (`hkdf_extract_work`, `hmac_sha256_work`, 6 insns, 0 jcc), the former bodies. The two imported `anon.*` constants take a new LLVM hash suffix, and the `I` lines add the two `declassify` instances. No `U` line changed. The shape lines this change adds, verbatim:
+
+```
+F crypto::ct::declassify::<bool> insns=2 jcc=0
+F crypto::ct::declassify::<u64> insns=2 jcc=0
+F crypto::gcm::tag_ne insns=62 jcc=16
+F crypto::hkdf::hkdf_extract insns=1 jcc=0
+F crypto::hkdf::hkdf_extract_work insns=6 jcc=0
+F crypto::hmac::hmac_sha256_work insns=6 jcc=0
+F crypto::p256::p256_ecdh insns=342 jcc=8
+test %rax,%rax | je
+test %rax,%rax | je
+cmpq $0x0,0x58(%rsp) | je
+cmp $0x1,%rax | jne
+F crypto::p256::p256_public_key insns=279 jcc=1
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

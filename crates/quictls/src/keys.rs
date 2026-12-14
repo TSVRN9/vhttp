@@ -111,6 +111,7 @@ pub fn packet_keys(secret: &[u8; 32]) -> (r: PacketKeys)
 }
 
 #[ct::secret(dcid)]
+#[inline(never)]
 pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
     requires
         dcid@.len() <= quic::codes::MAX_CID_LEN,

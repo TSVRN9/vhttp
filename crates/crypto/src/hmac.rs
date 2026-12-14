@@ -181,6 +181,7 @@ pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256.
 #[ct::secret(key, msg)]
+#[inline(never)]
 pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
     requires
         key@.len() <= MAX_INPUT_LEN,

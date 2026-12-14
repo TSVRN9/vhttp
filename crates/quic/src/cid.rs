@@ -2933,6 +2933,7 @@ pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 /// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
 /// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(toks, live, tail)]
+#[inline(never)]
 pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
     requires
         toks@.len() == 16 * live@.len(),

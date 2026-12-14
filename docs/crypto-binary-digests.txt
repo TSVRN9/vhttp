@@ -53,6 +53,8 @@ f8e60a690b7ad18047fd408b4dadb9df7289fd0d66115a7d8db58cc4fbb9b9e2 crypto::bytes::
 990c8d3a025a26f9adc062d3d6f320d414be7ef1bd35bacc10a5cc1167119d02 crypto::bytes::lemma_os2ip_i2osp
 5ce86b0d0639ca10976a2a73e599621106eb46be92ae9221d5ed5b221cfa99db crypto::bytes::os2ip
 c06d4fb9b296adeb7ab902bc5192c8fd89eb40761dceb5f27851f03ad2d9cbdb crypto::bytes::xor_bytes
+4a9c7cad5f4de44d8677db286cec688d9e91bee7d57cd5fc34e5649cb61af0c1 crypto::ct::declassify::<bool>
+d0784e18bd8f82e63f911f7bbb26e8014a6a1e52a2693c8f359b0562bcfeac2b crypto::ct::declassify::<u64>
 063104e2224d9d08c3ff8aa9d3d8e3cf7ca97a53c63b9b98c8b5eea964a36c07 crypto::ecdsa::bits2octets
 e64085ecaed7fa758142e5478c400ce45f21f81952fd38d707b97036e400807a crypto::ecdsa::c_der_len
 abeeffd9f4dcbd066127c7ce3aa18a4afbfc7e62204ed715011a0ee1ad8a33cb crypto::ecdsa::c_der_serialize
@@ -97,7 +99,7 @@ ea569874aaffaec4a15a1e24a5054b63421991320524ec819d88d7c4a91f4015 crypto::gcm::gh
 9f3c955289599c82ae41ffe4d597dbe76cf80d3485dcd83ebcef508cd125b667 crypto::gcm::lemma_gctr_len
 7361c6177407b85a8cf953f8e9605063595aae7c275b4db13bd4a4c443a736c2 crypto::gcm::spec_gcm_open
 5d86b1f26aa1c25925112f61b375a631b79a9a2c464945172419985d57eba2d7 crypto::gcm::spec_gcm_seal
-f3e3f3ec0443ed7c6a57f59fab7b5adcce614ad13073f193d2d30aaa32b8af81 crypto::gcm::tag_ne
+5ffae3bef3d9de4f11c63d93e336caf98e53df5cf238094106dc80b334568db4 crypto::gcm::tag_ne
 23ad3b3a3c320bdb95df94ee7e3dbae2b7cd1c2895a71a821b4b553428900a0e crypto::gcm::zero_pad16
 452e6694e0c0f0bc84c4630da04594e088db63556db14188f61c71f2e30637ce crypto::gcm_sel::aes128_gcm_open_sel
 e4a3f8c920fd00b1d9f5a3aacff982bee4e2b3c2b4ca057d49afe169d6ac3002 crypto::gcm_sel::aes128_gcm_seal_sel
@@ -108,7 +110,8 @@ cebc4e7b41c24560ef8b5f3f692f9b9ff058e2eba732c8ccc07ee1d34e03982a crypto::gcm_sel
 a92c98aa35146a6974cc69ddfc0b61cf51a3c400153c5eec800065949fd9c3c4 crypto::gcm_sel::zeros
 46e4be1e0ad497405f0afc4515aac44b43291824fd5e645c601e42be217fa0dc crypto::hkdf::hkdf_expand
 fde6801c9c76438964dadb582cf532d9a8f19533219ca84ba4d252e81df01ed6 crypto::hkdf::hkdf_expand_work
-daeb38159e6164acfbde58e7468358abf7963b5d45aa15eb448d5049d59f0533 crypto::hkdf::hkdf_extract
+68ad3211958f7742c5f995579e9e9144b6e983f878bf389b6334c553eff22567 crypto::hkdf::hkdf_extract
+0785519ef4cf7776c4b84e812f7666edd21c0f5a0ef2a2d33e81a9b481650159 crypto::hkdf::hkdf_extract_work
 3845543c8010bfccc51832a8aa3b60562bcf881115664262c4936e63dae39b78 crypto::hkdf::hkdf_t
 dcb4f6192ffa28842814562110b3b4a43bdc7f14503a54d6116821700cc44e65 crypto::hkdf::hkdf_t_cat
 3d0c0e63f600d769a4115b2a1cb30174065007a9ee190a507522c02897af1719 crypto::hkdf::lemma_spec_hkdf_expand_len
@@ -118,6 +121,7 @@ da0eab69dcd0ba99d7b7f2801665ea51f4317bf8aa1de455f89dc760c74a2129 crypto::hmac::c
 8228465964229ce0313e65c06012cec4eda1fd25cd81f9a5bf09c336ff3a5a64 crypto::hmac::hmac_k0
 338179e69a4394bb2a07e1d459d22ecc4089fcd6e2bf2e0bce00b39a9248bdc7 crypto::hmac::hmac_sha256
 5194ac515e28a7e754edef2b9a35e0df4d01723012dcdf4488db16ed1e78cc8a crypto::hmac::hmac_sha256_core
+595c8c86dbe4ede4dd735b32e0f6ebf3f132afbab8e5b7db9788bcd101d98a49 crypto::hmac::hmac_sha256_work
 68180c9de3ccfad91deaeaa184e0d3711a771ac6c6db7c2b7d0305f806ebf955 crypto::hmac::spec_hmac_sha256
 ca31953dd298097ba62f9c825f4d9078c6c177216d04a72c1997c126295729c6 crypto::mont::add_mod
 c9e6348363c434443bbd35853db14b60205a3299d3f6e276a2a951562d90fb0e crypto::mont::eq4
@@ -137,11 +141,11 @@ e88aaa980c182975afbb03db16472731cb2f5e59cb24a9a364b7e8878ae3e680 crypto::p256::c
 9dd2976c1e4e4f480ab95c21a91fe30bcd2714c0aabbed0f25487f1c165f0aa3 crypto::p256::fmod
 d32ae98fce54799a9f010f5f7c208962e2712bfa12a9f73e15cd4fe70d02c49e crypto::p256::on_curve
 2bcb4387ff66368d4360e9fcb45ba6463c5f37c00b2b38acdfdf65cd52154fc8 crypto::p256::p256_b
-f89fcf20da2a302c704761b55410af60bb798d37a4f5fc6362e13db45b04c456 crypto::p256::p256_ecdh
+e1c75c251210721557833fe8230038b90c76844326b1ff0e5e3387ed6b909b18 crypto::p256::p256_ecdh
 e48a69c4db20955bbafef67533acd42a4ebe0546038723e4c10f1e1df455a807 crypto::p256::p256_g
 db6f6e6b2c6dd49df9bb0d4e11f26933695b3695c15937ab1f4b2797dbd0c260 crypto::p256::p256_n
 5eae1db80c9222c47f53dcd78af4585d84f6701a1aa227ee0acecbb70afd9cb2 crypto::p256::p256_p
-d66da1568e64428d67b14fda0020cd7852fa51a9c5a9f51965838c71fb0bde63 crypto::p256::p256_public_key
+71763b8acf6867671b4190f49d70e39c0b1a862e9d702ff71362128da5c5515f crypto::p256::p256_public_key
 88cfb18bffe4ae2ef1ebc52de3576517bb276576872c0812befda2e7df2b9f77 crypto::p256::point_add
 5fecfb41a9e962a1ceb7c3d9e2026942a1a49f1b350ec220aee0a8500a85dd13 crypto::p256::point_add_ct
 aa57526812d6fce4fb214df01a11d039426affcbf9352cade67388a515bdaf1f crypto::p256::scalar_in_range
@@ -252,8 +256,8 @@ I __rustc::__rust_alloc_zeroed
 I __rustc::__rust_dealloc
 I __rustc::__rust_no_alloc_shim_is_unstable_v2
 I alloc::raw_vec::handle_error
-I anon.57d5690d2a9c22d1fe155dfad7147e45.172.llvm.16155046062879604069
-I anon.57d5690d2a9c22d1fe155dfad7147e45.6.llvm.16155046062879604069
+I anon.9f5501ed2980496b11241c0bea83e28c.172.llvm.7762721900976424751
+I anon.9f5501ed2980496b11241c0bea83e28c.6.llvm.7762721900976424751
 I core::panicking::panic
 I core::panicking::panic_bounds_check
 I core::slice::index::slice_index_fail
@@ -265,6 +269,8 @@ I crypto::bignum::mont_mul_n
 I crypto::bignum::pad_be
 I crypto::bignum::pow2_mod
 I crypto::bignum::select_n
+I crypto::ct::declassify::<bool>
+I crypto::ct::declassify::<u64>
 I crypto::mont::add_mod
 I crypto::mont::load_be64
 I crypto::mont::mont_mul

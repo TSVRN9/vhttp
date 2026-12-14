@@ -213,6 +213,7 @@ pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -
 }
 
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
+#[inline(never)]
 pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: [u8; 32])
     requires
         label_ok(label@),

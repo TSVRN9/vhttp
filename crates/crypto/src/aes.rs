@@ -889,6 +889,7 @@ pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Gho
 
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt.
 #[ct::secret(key, block)]
+#[inline(never)]
 pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: [u8; 16])
     requires
         key@.len() == 16,

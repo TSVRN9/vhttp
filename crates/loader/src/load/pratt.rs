@@ -1104,6 +1104,7 @@ fn exp_at(b: &[u8], s: u64, e: u64) -> (r: u16)
 /// nodes' and factors' empty fields; kp and kq returned.
 #[ct::secret(b, ns, fs)]
 #[ct::public(l)]
+#[inline(never)]
 pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) -> (r: (Vec<u8>, Vec<u8>, Ghost<nat>))
     requires
         kc_lay_wf(*l, b@.len()),
@@ -2367,6 +2368,7 @@ proof fn lemma_shape_q_len(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>)
 /// node's factor range `nf` and the octet lengths, and every node is checked, the verdicts ANDed.
 #[ct::secret(ns, fs)] #[ct::public(nf)]
 #[verifier::spinoff_prover]
+#[inline(never)]
 pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, Ghost<nat>))
     requires
         layout_wf(ns@, fs@, nf@),
@@ -2410,6 +2412,7 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
 
 /// Some node's prime is `x`. Constant time in the nodes' octets and x's (a CT root): every node is compared.
 #[ct::secret(ns, x)]
+#[inline(never)]
 pub fn prime_listed(ns: &[Node], x: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == q_listed(ns@, ns@.len() as int, os2ip(x@)),

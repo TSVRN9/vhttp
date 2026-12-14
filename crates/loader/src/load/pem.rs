@@ -760,6 +760,7 @@ fn push_range(v: &mut Vec<u8>, b: &[u8], s: usize, e: usize) -> (r: Ghost<nat>)
 /// only moved, one unit per range and per octet.
 #[ct::secret(b)]
 #[ct::public(rs)]
+#[inline(never)]
 pub fn pem_text(b: &[u8], rs: &[(usize, usize)]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         ranges_in(rs@, b@.len() as int),
