@@ -268,19 +268,4 @@ pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, 
     assert((pre + t).take(pos + t.len()) =~= pre + t);
 }
 
-/// A copy that ends at dst's end leaves dst as its untouched prefix then src (o2 is copy_at's result on o).
-pub(crate) proof fn lemma_copy_at_end(o: Seq<u8>, o2: Seq<u8>, s: Seq<u8>, at: int)
-    requires
-        0 <= at,
-        at + s.len() == o.len(),
-        o2 == o.take(at) + s + o.skip(at + s.len()),
-    ensures
-        o2 == o.take(at) + s,
-        at == 0 ==> o2 == s,
-{
-    assert(o.skip(at + s.len()) =~= Seq::<u8>::empty());
-    assert(o2 =~= o.take(at) + s);
-    assert(o.take(0) + s =~= s);
-}
-
 } // verus!
