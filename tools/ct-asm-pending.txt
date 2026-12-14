@@ -2,10 +2,13 @@
 # <root path><TAB><blocking task>. ct-check's asm step fails on a reject of a root not listed here, on a listed root that
 # no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
 # Tasks: A10b allocating root (_into); A11 build (build-std, relaxed GOT relocations: core's panics reached through a
-# GOT slot); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
-# SEED-SLICE seed: a `&[T]` parameter with T wider than a byte (design 7 widening, coordinator's ruling); DOM-SHIFT
-# judge: shifts by an immediate drop the operand's range; DOM-LEN judge: a view's length known only through another
-# value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b triage).
+# GOT slot); DOM-SHIFT judge: shifts by an immediate drop the operand's range; DOM-LEN judge: a view's length known
+# only through another value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b
+# triage); DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4` then
+# `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only by
+# the byte extent (CT-ASM DEC-HI8 task); SEED-CAST seed: a return in rustc's `Cast` pass mode (a small aggregate in an
+# integer register, `hp_mask`'s `[u8; 5]`), outside design 7's modes (CT-ASM DEC-HI8 task). DEC-HI8 and SEED-SLICE
+# are done (COORD-CT11, COORD-CT12).
 crypto::ecdsa::p256_ecdsa_sign	A11
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
@@ -17,21 +20,22 @@ crypto::sha256::sha256	DOM-SHIFT
 crypto::sha256::sha256_block	A11
 loader::load::b64::b64_dec	A11
 loader::load::dershape::der_shape	A10b
-loader::load::pem::pem_text	SEED-SLICE
+loader::load::pem::pem_text	DOM-ELEM
 loader::load::pemshape::pem_shape	A10b
 loader::load::pkcs8::pkcs8_fill	A11
-loader::load::pratt::check_nodes	SEED-SLICE
-loader::load::pratt::key_cert_fill	SEED-SLICE
-loader::load::pratt::prime_listed	SEED-SLICE
+loader::load::pratt::check_nodes	A11
+loader::load::pratt::key_cert_fill	A11
+loader::load::pratt::prime_listed	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
 quic::cid::reset_scan	DOM-LEN
+quic::hp::hp_mask	SEED-CAST
 quic::pkt_ct::open_ct	A10b
 quic::pkt_ct::seal_ct	A10b
 quictls::keys::packet_keys	A10b
-tls::hkdf_label::derive_secret	DEC-HI8
+tls::hkdf_label::derive_secret	A11
 tls::hkdf_label::hkdf_expand_label	A10b
-tls::schedule::app_secrets	DEC-HI8
-tls::schedule::finished_key	DEC-HI8
+tls::schedule::app_secrets	A11
+tls::schedule::finished_key	A11
 tls::schedule::handshake_secrets	DOM-SHIFT
 tls::schedule::master_secret	DOM-SHIFT
-tls::schedule::verify_data	DEC-HI8
+tls::schedule::verify_data	A11

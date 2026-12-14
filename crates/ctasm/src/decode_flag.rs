@@ -209,6 +209,24 @@ fn dec_flag_at_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
     }
 }
 
+/// `decode_flag`'s encoding fact (split from it for its rlimit): the row `dec_flag_at` read at `code[at..]` is one
+/// flag instruction of length `n`, with no target for `rebase` to move.
+proof fn lemma_dec_flag_enc(code: Seq<u8>, at: nat, p: Pfx, k: nat, i: Instr, n: nat, nb: u64)
+    requires
+        at <= code.len(),
+        prefixes(code.subrange(at as int, code.len() as int)) == Some((p, k)),
+        dec_flag_at(code.subrange(at as int, code.len() as int), p, k) == Some((i, n)),
+    ensures at + n <= code.len(), encodes_flag(rebase(i, nb), code.subrange(at as int, (at + n) as int)),
+{
+    let sq = code.subrange(at as int, code.len() as int);
+    let w = code.subrange(at as int, (at + n) as int);
+    lemma_flag_len(sq, p, k);
+    lemma_flag_sub(sq, n, p, k);
+    lemma_prefixes_sub(sq, n);
+    assert(w =~= sq.subrange(0, n as int));
+    lemma_flag_kind_at(sq, p, k);
+}
+
 /// The flag instruction at `code[at..]` whose prefixes `p` end before the opcode at `code[op_at]`.
 pub fn decode_flag(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (r: Option<(Instr, usize)>)
     requires
@@ -222,19 +240,11 @@ pub fn decode_flag(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (
     match dec_flag_at_x(s, p, op_at - at) {
         None => None,
         Some((i, n)) => {
-            proof {
-                let sq = s@;
-                let k = (op_at - at) as nat;
-                let w = code@.subrange(at as int, at + n as int);
-                lemma_flag_len(sq, p, k);
-                lemma_flag_sub(sq, n as nat, p, k);
-                lemma_prefixes_sub(sq, n as nat);
-                assert(w =~= sq.subrange(0, n as int));
-                lemma_flag_kind_at(sq, p, k);
-            }
+            proof { lemma_flag_len(s@, p, (op_at - at) as nat); }
             if base as u128 + at as u128 + n as u128 > u64::MAX as u128 {
                 return None;
             }
+            proof { lemma_dec_flag_enc(code@, at as nat, p, (op_at - at) as nat, i, n as nat, (base + at + n) as u64); }
             Some((i, n))
         },
     }

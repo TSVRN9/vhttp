@@ -392,23 +392,19 @@ proof fn witness_operands(s: MState, r: Gpr, v: u64, m: Mem, next: u64)
         mapped(s, ea(s, m, next), 2) ==> (read_opnd(s, Opnd::Mem(m), Width::W2, next) matches Some((_, ev))
             && ev == seq![Leak::Rd(ea(s, m, next), 2)]),
         !s.mem.dom().contains(ea(s, m, next)) ==> read_opnd(s, Opnd::Mem(m), Width::W2, next) is None,
-{
-    if !s.mem.dom().contains(ea(s, m, next)) {
-        assert(wrap(ea(s, m, next) + 0) == ea(s, m, next));
-    }
-}
-
-/// `ah` is bits 8-15 of rax: a read gives them, a write replaces them and keeps the other 56 bits; it is a byte
-/// operand only.
-proof fn witness_high_byte(s: MState, next: u64)
-    ensures
+        // `ah` is bits 8-15 of rax: a read gives them, a write replaces them and keeps the other 56 bits; it is a
+        // byte operand only
         s.gpr.len() == 16 && s.gpr[0] == 0x1122_3344_5566_7788 ==> read_opnd(s, Opnd::RegH(Gpr::Rax), Width::W1, next)
             == Some((0x77u64, Seq::<Leak>::empty())),
         merge_gprh(0x1122_3344_5566_7788, 0xffff_ffff_ffff_ffab) == 0x1122_3344_5566_ab88,
         read_opnd(s, Opnd::RegH(Gpr::Rbx), Width::W2, next) is None,
         write_opnd(s, Opnd::RegH(Gpr::Rbx), Width::W4, 0, next) is None,
 {
+    if !s.mem.dom().contains(ea(s, m, next)) {
+        assert(wrap(ea(s, m, next) + 0) == ea(s, m, next));
+    }
 }
+
 
 /// Flags with only CF defined (0, 1) or none, for the witnesses below.
 spec fn fz() -> Flags { Flags { cf: Some(false), pf: None, af: None, zf: None, sf: None, of: None } }
