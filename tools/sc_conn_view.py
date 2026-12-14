@@ -251,7 +251,8 @@ for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'o
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
 # stream_reset pends RESET_STREAM (`conn_reset_queued`).
-STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)']
+STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)',
+                                                                       'conn_stop_kept(old, new, id)']
 STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
 # Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
 # on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.

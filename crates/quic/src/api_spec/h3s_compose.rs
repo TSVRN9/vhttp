@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 use super::conn_step::*;
+#[allow(unused_imports)]
+use crate::conn::*;
 use super::conn_view::SpecConn;
 use super::h3s_ensures::*;
 use super::h3s_view::SpecH3Server;
@@ -145,8 +147,35 @@ pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: Sp
     &&& (c1 == cb || conn_step_stream_release(cb, c1, id))
 }
 
+/// Ruling RSF-R2: at the end state `c1` the cancelled stream still has its RESET_STREAM (the code and the final size)
+/// and its STOP_SENDING pending, as `conn_reset_queued` (from `c0`) and `conn_stop_queued` (from `ca`, the state the
+/// stop step began in) say, whether or not `id` was released: stop and release keep every pending frame.
 pub open spec fn h3s_cancel_conn(c0: SpecConn, c1: SpecConn, id: u64) -> bool {
-    exists|ca: SpecConn, cb: SpecConn| #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id)
+    exists|ca: SpecConn, cb: SpecConn|
+        #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id) && conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED)
+            && conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED)
+}
+
+/// `h3s_cancel_conn`'s end-state clauses follow from the steps: `conn_step_stream_stop_sending` keeps `reset_pending`
+/// and `conn_step_stream_release` (`release_step`) every pending frame (ruling RSF-R2).
+pub proof fn lemma_cancel_pending(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64)
+    requires
+        h3s_cancel_mid(c0, ca, cb, c1, id),
+    ensures
+        conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED),
+        conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED),
+        h3s_cancel_conn(c0, c1, id),
+{
+    if c1 != cb {
+        match (cb.streams.streams, c1.streams.streams) {
+            (Some(sb), Some(s1)) => {
+                assert(conn_release_step(cb, c1, id));
+                assert forall|j: u64| #[trigger] s1.reset_pending(j) == sb.reset_pending(j) by {}
+                assert forall|j: u64| #[trigger] s1.stop_pending(j) == sb.stop_pending(j) by {}
+            },
+            _ => {},
+        }
+    }
 }
 
 /// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.

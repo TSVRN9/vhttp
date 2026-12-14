@@ -930,6 +930,7 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
     &&& conn_stop_queued(old, new, id, code)
+    &&& conn_stop_kept(old, new, id)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }

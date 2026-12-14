@@ -1115,7 +1115,7 @@ impl Streams {
     }
 
     /// ruling POLLC-R1: nothing owed (`tx_due`); in particular no RESET_STREAM and no STOP_SENDING pending on any
-    /// stream (sc-stream-reset-frame's per-call half: the next transmit with room sends them).
+    /// stream (ruling POLLC-R1's per-call half: the next transmit with room sends them).
     pub open spec fn tx_clear(&self) -> bool {
         &&& !self.tx_due()
         &&& forall|id: u64| #[trigger] self.reset_pending(id) is None

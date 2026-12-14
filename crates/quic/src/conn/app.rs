@@ -43,6 +43,7 @@ impl Connection {
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
             // ruling RSF-R1: STOP_SENDING with `code` pending (RFC 9000 §19.5).
             conn_stop_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_stop_kept(old(self).view_spec(), final(self).view_spec(), id),
             // QS-4b (G1): the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
@@ -76,6 +77,7 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             Connection::streams_quiet(*old(self), *final(self)),
             conn_stop_queued(old(self).view_spec(), final(self).view_spec(), id, code),
+            conn_stop_kept(old(self).view_spec(), final(self).view_spec(), id),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

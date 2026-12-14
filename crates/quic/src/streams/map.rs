@@ -219,6 +219,9 @@ impl Streams {
                         == b && final(self).is_removed(id))
             }),
             tx_kept_but(*old(self), *final(self), None),
+            // ruling RSF-R2: only an idle part is removed, so every stream's pending frames are as before.
+            forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
+            forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -283,6 +286,7 @@ impl Streams {
             proof {
                 lemma_gc(s0, *self, i as int, e);
                 lemma_gc_flight(s0, *self, i as int);
+                lemma_gc_pending(s0, *self, i as int);
                 // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
                 assert(s0.n_entries() == self.n_entries() + 1);
                 assert(work <= (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
@@ -337,6 +341,8 @@ impl Streams {
                         == b && final(self).is_removed(id))
             }),
             tx_kept_but(*old(self), *final(self), None),
+            forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
+            forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -399,6 +405,7 @@ impl Streams {
             proof {
                 lemma_gc(s0, *self, i as int, e);
                 lemma_gc_flight(s0, *self, i as int);
+                lemma_gc_pending(s0, *self, i as int);
                 // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
                 assert(s0.n_entries() == self.n_entries() + 1);
                 assert(b0 - bud.n() <= c_swap() + (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
