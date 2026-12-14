@@ -6,9 +6,8 @@
 # only through another value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b
 # triage); DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4` then
 # `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only by
-# the byte extent (CT-ASM DEC-HI8 task); SEED-CAST seed: a return in rustc's `Cast` pass mode (a small aggregate in an
-# integer register, `hp_mask`'s `[u8; 5]`), outside design 7's modes (CT-ASM DEC-HI8 task). DEC-HI8 and SEED-SLICE
-# are done (COORD-CT11, COORD-CT12).
+# the byte extent (CT-ASM DEC-HI8 task). DEC-HI8, SEED-SLICE and SEED-CAST (integer-class `Cast` returns) are done
+# (COORD-CT11, COORD-CT12, COORD-CT15).
 crypto::ecdsa::p256_ecdsa_sign	A11
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
@@ -28,7 +27,7 @@ loader::load::pratt::key_cert_fill	A11
 loader::load::pratt::prime_listed	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
 quic::cid::reset_scan	DOM-LEN
-quic::hp::hp_mask	SEED-CAST
+quic::hp::hp_mask	A11
 quic::pkt_ct::open_ct	A10b
 quic::pkt_ct::seal_ct	A10b
 quictls::keys::packet_keys	A10b

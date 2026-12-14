@@ -37,7 +37,7 @@ pub open spec fn in_r(l: Loc, lo: nat, hi: nat) -> bool { exists|p: nat| lo <= p
 
 /// The words an argument takes.
 pub open spec fn words(a: ArgAbi) -> nat {
-    match a { ArgAbi::Ignore => 0, ArgAbi::Direct { .. } => 1, ArgAbi::Pair { .. } => 2, ArgAbi::Indirect { .. } => 1 }
+    match a { ArgAbi::Ignore => 0, ArgAbi::Direct { .. } => 1, ArgAbi::Pair { .. } => 2, ArgAbi::Indirect { .. } => 1, ArgAbi::Cast { .. } => 0 }
 }
 
 /// The words the return takes: the sret pointer, first.
@@ -80,6 +80,8 @@ pub open spec fn step(a: ArgAbi, kd: PKind, sec: bool, n: nat) -> Option<(Seq<(L
             } else { None },
             _ => None,
         },
+        // a return mode only: an argument in it is outside §7
+        ArgAbi::Cast { .. } => None,
     }
 }
 

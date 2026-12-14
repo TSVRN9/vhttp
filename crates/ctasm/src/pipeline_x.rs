@@ -457,6 +457,7 @@ fn step_x(a: ArgAbi, kd: PKind, sec: bool, n: u64, p: &mut Vec<(Loc, u8)>, v: &m
             },
             _ => { return false; },
         },
+        ArgAbi::Cast { .. } => { return false; },
     }
     proof {
         let (sp, sv) = step(a, kd, sec, n as nat)->Some_0;

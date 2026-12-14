@@ -310,7 +310,7 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   `ctmir::pipeline::declared(m, pol, i)` marks: the `ct::secret` attributes or a `label` line, exactly what
   ct-check's `root_ok` requires to be secret (CTASM-R12).
 - **ABI.** The pass mode per parameter (`Ignore`, `Direct`, `Pair`, `Indirect`) and the return's (`Ignore`,
-  `Direct`, `Pair`, `Indirect`, the last meaning sret in `rdi`) come from rustc's own `FnAbi` of the instance. The
+  `Direct`, `Pair`, `Indirect`, the last meaning sret in `rdi`, or `Cast`) come from rustc's own `FnAbi` of the instance. The
   symbol comes from rustc's mangled name of the instance. Both are delivered through ct-dump, the MIR channel
   (premise iv). `tools/ct-driver/src/dump.rs` emits `fn_abi` and `mangled` per instance (Task A8; `ctasm::seed_abi`
   maps them to these modes), which changes the content of TRUSTED rows "CT front end: the MIR dump" and "CT front end: the JSON and
@@ -323,7 +323,12 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   - `Pair` takes two;
   - `Ignore` takes none.
 
-  A root whose FnAbi holds any other mode (`Cast`, a float or vector class) is rejected.
+  A return in `Cast` mode (COORD-CT15) is accepted only for an integer-class `CastTarget` (no prefix registers, one
+  uniform `Integer` unit, no `pad_i32`) of at most 16 bytes: rustc returns its bytes in `rax`, then `rdx`
+  (`seed_abi::ret_abi`). It takes no argument word and seeds nothing: the claim (§10) is about the leak trace, so no
+  part of the judge reads the return registers' taint, and the return's labels are ct-check's MIR-level obligation.
+  A parameter in `Cast` mode, a `Cast` of a float or vector class, with a prefix, or wider than 16 bytes, and any
+  other mode, is rejected.
 - **Views.** A `&T`/`&mut T` parameter gives view `k`:
   - its pointer is `Pub`, of kind `Ptr(view k)`;
   - its length is `size_of::<T>()` from the dumped layout (`RefSized`), or, for a slice `&[T]` or a `&str`

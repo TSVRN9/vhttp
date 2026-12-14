@@ -22,9 +22,11 @@ use vstd::prelude::*;
 verus! {
 
 /// rustc's `PassMode` for one argument or the return, sizes in bytes (rustc_target `abi::call`). `Pair` is a
-/// ScalarPair in two registers (a slice's pointer and length); `Indirect` is by pointer (sret for the return).
+/// ScalarPair in two registers (a slice's pointer and length); `Indirect` is by pointer (sret for the return). `Cast`
+/// is a return only (COORD-CT15): a small aggregate of `size <= 16` bytes cast to integer registers (rax, then rdx;
+/// `seed_abi::ret_abi`), which, like `Direct` and `Pair`, takes no argument word.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum ArgAbi { Ignore, Direct { size: u64 }, Pair { a: u64, b: u64 }, Indirect { size: u64 } }
+pub enum ArgAbi { Ignore, Direct { size: u64 }, Pair { a: u64, b: u64 }, Indirect { size: u64 }, Cast { size: u64 } }
 
 /// rustc's FnAbi of a root instance and its mangled symbol name, as ct-dump delivers them.
 pub struct FnAbi { pub args: Vec<ArgAbi>, pub ret: ArgAbi, pub symbol: Vec<u8> }
