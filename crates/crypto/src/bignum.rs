@@ -968,39 +968,42 @@ proof fn lemma_os2ip_zeros(n: nat)
     }
 }
 
-#[ct::secret(b)] #[ct::public(len)]
-pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+/// `out[..len]` := `b` as `len` big-endian octets (its value kept), the rest unchanged: `b`'s low `len` octets, or `b`
+/// after the zeros `out[..len]` already holds (the caller's fresh buffer; no allocation, CTASM-R17).
+#[ct::secret(b, out)] #[ct::public(len)]
+pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
     requires
         os2ip(b@) < pow(256, len as nat),
+        len <= old(out)@.len(),
+        forall|i: int| 0 <= i < len ==> old(out)@[i] == 0u8,
     ensures
-        r.0@.len() == len,
-        os2ip(r.0@) == os2ip(b@),
-        r.1@ == c_pad_be(b@.len(), len as nat),
+        final(out)@.len() == old(out)@.len(),
+        os2ip(final(out)@.take(len as int)) == os2ip(b@),
+        w@ == c_pad_be(b@.len(), len as nat),
 {
-    // Made at its final length: every branch writes len octets (the zero prefix is vec!'s fill).
-    let mut r: Vec<u8> = vec![0u8; len];
+    // the zero fill of len octets is the caller's, charged here as before
     let ghost mut work: nat = len as nat;
-    let ghost r0 = r@;
+    let ghost r0 = out@;
     // ct: branch on public lengths
     if b.len() >= len {
         let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
         proof { lemma_os2ip_tail(b@, len as nat); }
-        let Ghost(wc) = copy_at(&mut r, 0, t);
-        proof { lemma_copy_at_end(r0, r@, t@, 0); work = work + wc; }
+        let Ghost(wc) = copy_at(out, 0, t);
+        proof { assert(out@.take(len as int) =~= t@); work = work + wc; }
     } else {
         let z = len - b.len();
         let ghost zs = Seq::new(z as nat, |_j: int| 0u8);
-        let Ghost(wc) = copy_at(&mut r, z, b);
+        let Ghost(wc) = copy_at(out, z, b);
         proof { work = work + wc; }
         proof {
             assert(r0.take(z as int) =~= zs);
-            lemma_copy_at_end(r0, r@, b@, z as int);
+            assert(out@.take(len as int) =~= zs + b@);
             lemma_os2ip_append(zs, b@);
             lemma_os2ip_zeros(z as nat);
             lemma_mul_basics(pow(256, b@.len()));
         }
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 // Limbs of the big-endian 8 * nl octets.
@@ -1061,7 +1064,7 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
     requires
         j < nl <= 64,
         l.len() == 64,
-        before.len() == 8 * nl,
+        before.len() >= 8 * nl,
         os2ip(before.subrange(8 * (nl - j), 8 * nl as int)) == limbs(l, j),
         ({
             let (v, off) = (l[j as int], 8 * (nl - 1 - j));
@@ -1092,69 +1095,71 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
     assert(8 * (nl - (j + 1)) == off);
 }
 
-// big-endian octets of limbs, low k octets.
+// big-endian octets of limbs, low k octets, into out (no allocation, CTASM-R17: the 8 nl octets are a stack buffer).
 #[verifier::spinoff_prover]
-#[ct::secret(l)] #[ct::public(nl, k)]
-pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: (Vec<u8>, Ghost<nat>))
+#[ct::secret(l, out)] #[ct::public(nl, k)]
+pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [u8]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
         8 * (nl - 1) < k <= 8 * nl,
         limbs(l@, nl as nat) < pow(256, k as nat),
+        old(out)@.len() == k,
     ensures
-        r.0@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
-        r.1@ == c_limbs_to_be_n(nl as nat, k as nat),
+        final(out)@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
+        w@ == c_limbs_to_be_n(nl as nat, k as nat),
 {
     let total: usize = 8 * nl;
-    // Made at their final lengths: out is the 8 * nl octets of the limbs, r their low k.
-    let mut out: Vec<u8> = vec![0u8; total];
+    // buf[..8 nl] is the 8 * nl octets of the limbs, out their low k.
+    let mut buf = [0u8; 512];
     let ghost mut work: nat = total as nat;
     let mut j: usize = 0;
     proof {
-        assert(out@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
+        assert(buf@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
     }
     // ct: loop on the public nl
     while j < nl
         invariant
             j <= nl <= 64,
             total == 8 * nl,
-            out@.len() == total,
+            buf@.len() == 512,
             work == total + j,
-            os2ip(out@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
+            os2ip(buf@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
         decreases nl - j,
     {
         let v = l[j];
         let off = 8 * (nl - 1 - j);
-        let ghost before = out@;
-        out.set(off, (v >> 56) as u8);
-        out.set(off + 1, (v >> 48) as u8);
-        out.set(off + 2, (v >> 40) as u8);
-        out.set(off + 3, (v >> 32) as u8);
-        out.set(off + 4, (v >> 24) as u8);
-        out.set(off + 5, (v >> 16) as u8);
-        out.set(off + 6, (v >> 8) as u8);
-        out.set(off + 7, v as u8);
+        let ghost before = buf@;
+        buf[off] = (v >> 56) as u8;
+        buf[off + 1] = (v >> 48) as u8;
+        buf[off + 2] = (v >> 40) as u8;
+        buf[off + 3] = (v >> 32) as u8;
+        buf[off + 4] = (v >> 24) as u8;
+        buf[off + 5] = (v >> 16) as u8;
+        buf[off + 6] = (v >> 8) as u8;
+        buf[off + 7] = v as u8;
         proof {
-            lemma_limbs_be_step(l@, nl as nat, j as nat, before, out@);
+            lemma_limbs_be_step(l@, nl as nat, j as nat, before, buf@);
         }
         j = j + 1;
         proof { work = work + 1; }
     }
     let ghost lv = limbs(l@, nl as nat);
+    let ghost ob = buf@.subrange(0, total as int);
     proof {
         assert(8 * (nl - j) == 0);
-        assert(out@.subrange(0, total as int) =~= out@);
-        assert(os2ip(out@) == lv);
-        lemma_os2ip_tail(out@, k as nat);
+        assert(os2ip(ob) == lv);
+        lemma_os2ip_tail(ob, k as nat);
     }
-    let mut r: Vec<u8> = vec![0u8; k];
-    let ghost r0 = r@;
-    let Ghost(wc) = copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), total - k, total));
+    let ghost r0 = out@;
+    let t = vstd::slice::slice_subrange(buf.as_slice(), total - k, total);
+    proof { assert(t@ =~= ob.subrange(ob.len() - k as nat, ob.len() as int)); }
+    let Ghost(wc) = copy_at(out, 0, t);
     proof {
-        lemma_copy_at_end(r0, r@, out@.subrange(out@.len() - k as nat, out@.len() as int), 0);
-        lemma_i2osp_os2ip(r@);
+        lemma_copy_at_end(r0, out@, t@, 0);
+        lemma_i2osp_os2ip(out@);
         work = work + k as nat + wc;
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 proof fn lemma_double_mod(p: int, x: int, m: int)
@@ -1262,6 +1267,19 @@ pub(crate) proof fn lemma_limbs_one(s: Seq<u64>, n: nat)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The `_into` fns on a fresh buffer of the public length, as the callers make it.
+    fn pad_be(b: &[u8], len: usize) -> (Vec<u8>, ()) {
+        let mut o = vec![0u8; len];
+        let _ = pad_be_into(b, len, &mut o);
+        (o, ())
+    }
+
+    fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (Vec<u8>, ()) {
+        let mut o = vec![0u8; k];
+        let _ = limbs_to_be_n_into(l, nl, k, &mut o);
+        (o, ())
+    }
 
     fn xorshift(s: &mut u64) -> u64 {
         *s ^= *s << 13;

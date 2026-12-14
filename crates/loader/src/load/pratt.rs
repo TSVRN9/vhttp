@@ -1687,7 +1687,8 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
             lemma_pow_increases(256, a@.len(), k as nat);
         }
     }
-    let (s, Ghost(w1)) = rsasp1(q, e, a, k);
+    let mut s: Vec<u8> = vec![0u8; k];
+    let Ghost(w1) = rsasp1(q, e, a, k, s.as_mut_slice());
     proof {
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);

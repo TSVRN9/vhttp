@@ -11,7 +11,8 @@
 //! payload length, which is the packet length minus the packet number length.
 use crypto::aes::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use crypto::bytes::copy_at;
+use vstd::slice::slice_subrange;
 
 #[allow(unused_imports)]
 use crate::header::*;
@@ -247,7 +248,7 @@ fn first_byte(b: u8, m: u8) -> (r: u8)
 /// `((p + 8 - j) >> 3) * 255`, which is 0xff for `j <= p` and 0 otherwise. The 4 bytes exist
 /// because every caller has the 20-byte sample from `o + 4`.
 #[ct::secret(buf, m, b0, p)] #[ct::public(start, o)]
-fn xor_header(buf: &mut Vec<u8>, start: usize, o: usize, m: &[u8; 5], b0: u8, p: u8)
+fn xor_header(buf: &mut [u8], start: usize, o: usize, m: &[u8; 5], b0: u8, p: u8)
     requires
         o >= 1,
         p < 4,
@@ -263,7 +264,7 @@ fn xor_header(buf: &mut Vec<u8>, start: usize, o: usize, m: &[u8; 5], b0: u8, p:
 {
     let ghost b = buf@;
     let _len = buf.len();
-    buf.set(start, b0);
+    buf[start] = b0;
     let mut i: usize = 0;
     while i < 4
         invariant
@@ -288,12 +289,12 @@ fn xor_header(buf: &mut Vec<u8>, start: usize, o: usize, m: &[u8; 5], b0: u8, p:
         let sel = (t >> 3) * 255;
         assert(i <= p ==> sel == 0xffu8);
         assert(i > p ==> sel == 0u8);
-        let x = buf.as_slice()[k];
+        let x = buf[k];
         let y = m[i + 1];
         proof {
             bv_select(x, y);
         }
-        buf.set(k, x ^ (y & sel));
+        buf[k] = x ^ (y & sel);
         i += 1;
     }
     assert(buf@ =~= b.take(start as int) + hp_xor(b.skip(start as int), o as nat, m@, b0, p as nat + 1));
@@ -302,7 +303,7 @@ fn xor_header(buf: &mut Vec<u8>, start: usize, o: usize, m: &[u8; 5], b0: u8, p:
 /// Figure 6 in place on the packet that starts at `buf[start]`, whose Packet Number field
 /// starts `pn_offset` bytes in.
 #[ct::secret(buf, hp)] #[ct::public(start, pn_offset)]
-pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]) -> (w: Ghost<nat>)
+pub fn apply_hp(buf: &mut [u8], start: usize, pn_offset: usize, hp: &[u8; 16]) -> (w: Ghost<nat>)
     requires
         pn_offset >= 1,
         start + pn_offset + 20 <= old(buf)@.len(),
@@ -319,9 +320,9 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
     let ghost w = buf@.skip(start as int);
     let _len = buf.len();
     let s = start + pn_offset + 4;
-    let (m, wm) = hp_mask(hp, slice_subrange(buf.as_slice(), s, s + 16));
+    let (m, wm) = hp_mask(hp, slice_subrange(&*buf, s, s + 16));
     assert(buf@.subrange(s as int, s + 16) =~= rfc_sample(w, pn_offset as nat));
-    let b = buf.as_slice()[start];
+    let b = buf[start];
     proof {
         bv_pn_len(b);
     }
@@ -329,7 +330,7 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
     wm
 }
 
-/// Figure 6 for removal, on a copy of the packet.
+/// Figure 6 for removal, on a copy of the packet: `remove_hp_into` on a buffer of the packet's length.
 #[ct::secret(hp)] #[ct::public(pkt, pn_offset)]
 pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, Ghost<nat>))
     requires
@@ -344,6 +345,27 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
             rfc_hp_mask(hp@, rfc_sample(pkt@, pn_offset as nat)),
         ),
 {
+    let mut u: Vec<u8> = vec![0u8; pkt.len()];
+    let w = remove_hp_into(pkt, pn_offset, hp, u.as_mut_slice());
+    (u, w)
+}
+
+/// Figure 6 for removal, into `u`, a buffer of the packet's length: the packet copied, then unmasked in place.
+#[ct::secret(hp, u)] #[ct::public(pkt, pn_offset)]
+pub fn remove_hp_into(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], u: &mut [u8]) -> (w: Ghost<nat>)
+    requires
+        pn_offset >= 1,
+        pn_offset + 20 <= pkt@.len(),
+        old(u)@.len() == pkt@.len(),
+    ensures
+        // the mask and the copy of the packet (n + 1, AEAD-R2)
+        w@ <= 36289 + pkt@.len() + 1,
+        final(u)@ == rfc_hp_remove(
+            pkt@,
+            pn_offset as nat,
+            rfc_hp_mask(hp@, rfc_sample(pkt@, pn_offset as nat)),
+        ),
+{
     hide(spec_aes128_encrypt);
     let _len = pkt.len();
     let s = pn_offset + 4;
@@ -352,8 +374,12 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
     proof {
         bv_pn_len(b0);
     }
-    let mut u = slice_to_vec(pkt);
-    xor_header(&mut u, 0, pn_offset, &m, b0, b0 & 3);
+    let ghost u0 = u@;
+    let Ghost(wc) = copy_at(u, 0, pkt);
+    proof {
+        assert(u@ =~= pkt@);
+    }
+    xor_header(u, 0, pn_offset, &m, b0, b0 & 3);
     let ghost n = (b0 & 3u8) as nat + 1;
     assert(pkt@.skip(0) =~= pkt@);
     assert(pkt@.take(0) + hp_xor(pkt@, pn_offset as nat, m@, b0, n) =~= hp_xor(
@@ -363,7 +389,7 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
         b0,
         n,
     ));
-    (u, Ghost(wm + pkt@.len() + 1))
+    Ghost(wm + wc + 1)
 }
 
 } // verus!

@@ -20,7 +20,7 @@ root crypto::p256::p256_public_key
 root crypto::p256::p256_ecdh
 root crypto::ecdsa::p256_ecdsa_sign
 # RSA (5e)
-root crypto::rsa::rsa_pss_sign_inner
+root crypto::rsa::rsa_pss_sign_inner_into
 
 # std/vstd calls are ctmir::sem's std model; the one policy call is the declassify shim
 # (crates/crypto/src/ct.rs).

@@ -609,12 +609,12 @@ pub(crate) fn gctr_write(
     nonce: &[u8],
     c0: u32,
     x: &[u8],
-    out: &mut Vec<u8>,
+    out: &mut [u8],
 ) -> (w: Ghost<nat>)
     requires
         rk_ok(rk@, key),
         nonce@.len() == 12,
-        x@.len() <= old(out)@.len() <= usize::MAX,
+        x@.len() <= old(out)@.len(),
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
         // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
@@ -624,6 +624,8 @@ pub(crate) fn gctr_write(
     hide(gf128_mul);
     hide(key_word);
     reveal(c_gctr_w);
+    // out's length is a usize
+    let ol = out.len();
     let ghost mut work: nat = 0;
     let ghost mut nb: nat = 0;
     let ghost target = gctr(key, nonce@ + i2osp(c0 as nat, 4), x@);
@@ -635,7 +637,7 @@ pub(crate) fn gctr_write(
             rk_ok(rk@, key),
             nonce@.len() == 12,
             off <= x.len(),
-            x@.len() <= old(out)@.len() <= usize::MAX,
+            x@.len() <= old(out)@.len() == ol,
             out@.len() == old(out)@.len(),
             out@.skip(off as int) == old(out)@.skip(off as int),
             out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) == target,
