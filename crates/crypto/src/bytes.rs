@@ -177,29 +177,31 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
     }
 }
 
-/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
-/// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
+/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
+/// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
+pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
     requires
-        at + src@.len() <= old(dst)@.len() <= usize::MAX,
+        at + src@.len() <= old(dst)@.len(),
     ensures
         final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
         w@ == src@.len(),
 {
+    // dst's length is a usize
+    let dl = dst.len();
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
         invariant
             j <= src@.len(),
             work == j,
-            at + src@.len() <= old(dst)@.len() <= usize::MAX,
+            at + src@.len() <= old(dst)@.len() == dl,
             dst@.len() == old(dst)@.len(),
             forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
             forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
         decreases src@.len() - j,
     {
-        dst.set(at + j, src[j]);
+        dst[at + j] = src[j];
         j += 1;
         proof { work = work + 1; }
     }
