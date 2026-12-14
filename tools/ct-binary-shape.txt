@@ -151,7 +151,7 @@ cmp %r10,%rax | jne
 cmp %rbx,%rax | jae
 dec %r8 | jne
 test %rbx,%rbx | je
-F crypto::bignum::pow2_mod insns=127 jcc=10
+F crypto::bignum::pow2_mod insns=126 jcc=10
 test %r14,%r14 | je
 test %r12,%r12 | je
 cmp %r14,%rbx | je
@@ -652,7 +652,7 @@ F crypto::rsa::mgf1_blocks insns=5 jcc=0
 F crypto::rsa::mgf1_sha256 insns=5 jcc=0
 F crypto::rsa::pow_step_ct insns=41 jcc=0
 F crypto::rsa::rsa_key_wf insns=5 jcc=0
-F crypto::rsa::rsa_pss_sha256_sign insns=899 jcc=91
+F crypto::rsa::rsa_pss_sha256_sign insns=893 jcc=91
 cmp %r15,%rax | jae
 inc %rax | jne
 test %rax,%rax | je
@@ -732,7 +732,7 @@ test %r12,%r12 | je
 test %rax,%rax | je
 cmp %rbp,%r12 | jne
 test %rax,%rax | je
-cmp %r8,%rbx | ja
+cmp %rax,%rbx | ja
 test %r15,%r15 | je
 test %rax,%rax | je
 cmp $0x20,%rcx | jb
@@ -745,7 +745,7 @@ test %r15,%r15 | je
 test %al,%al | jne
 test %rsi,%rsi | jne
 F crypto::rsa::rsa_sign_max_msg insns=5 jcc=0
-F crypto::rsa::rsasp1 insns=406 jcc=9
+F crypto::rsa::rsasp1 insns=405 jcc=9
 cmpq $0x0,0x14a8(%rsp) | je
 cmp %rcx,0x50(%rsp) | je
 cmp %rcx,0x14a8(%rsp) | jne
@@ -809,7 +809,7 @@ F crypto::siphash::sip_absorb insns=5 jcc=0
 F crypto::siphash::sip_round insns=5 jcc=0
 F crypto::siphash::siphash24_16 insns=161 jcc=0
 F crypto::siphash::siphash24_16_spec insns=5 jcc=0
-F crypto::siphash::token_key insns=36 jcc=0
+F crypto::siphash::token_key insns=31 jcc=0
 F crypto::siphash::token_key_spec insns=5 jcc=0
 F verus_builtin::get_variant_field::<crypto::p256::SpecPoint, verus_builtin::int> insns=5 jcc=0
 F verus_builtin::is_variant::<&crypto::p256::SpecPoint> insns=5 jcc=0

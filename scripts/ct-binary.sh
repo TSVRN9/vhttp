@@ -80,7 +80,7 @@ printf '%s\n' "$stamp" > "$T/ct-binary.stamp"
 # rlib_of CRATE: the one rlib the build wrote for workspace crate CRATE (-p os leaves them in deps/; the stamp wipes
 # the dir on any input change, so a second one is a stale build).
 rlib_of() {
-    set -- "$T"/release/deps/lib"$1"-*.rlib
+    set -- "$T"/x86_64-unknown-linux-gnu/release/deps/lib"$1"-*.rlib
     [ $# -eq 1 ] && [ -f "$1" ] || die "expected one rlib, found: $*"
     echo "$1"
 }
@@ -159,7 +159,7 @@ if grep_hits '^D ' "$x/refs" > /dev/null; then
 fi
 # Both below would leave --update writing a digests file with no U block.
 [ "$ndep" -gt 0 ] ||
-    err "no workspace rlib besides libcrypto's in $T/release/deps: the dependents' calls into crypto are unchecked, re-read tls's callers of crypto $recipe"
+    err "no workspace rlib besides libcrypto's in $T/x86_64-unknown-linux-gnu/release/deps: the dependents' calls into crypto are unchecked, re-read tls's callers of crypto $recipe"
 grep -q '^U tls ' "$x/refs" ||
     err "tls references no crypto:: symbol (or tls's rlib is missing): every call into crypto became inlined code, re-read tls's callers of crypto $recipe"
 
