@@ -58,6 +58,7 @@ quic pass quic::frame::parse_frame_type steps=75
 quic pass quic::pkt_ct::seal_ct steps=4682293
 quic pass quic::pkt_ct::open_ct steps=4681959
 quic pass quic::pkt_ct::open_ct steps=4236237
+quic pass quic::hp::hp_mask steps=542747
 quic pass quic::pn::pn_len_sel steps=32
 quic pass quic::pn::pn_len_sel steps=32
 quic pass quic::pn::pn_len_sel steps=32

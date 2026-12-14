@@ -23,9 +23,11 @@ pub enum Cond { O, No, B, Ae, E, Ne, Be, A, S, Ns, P, Np, L, Ge, Le, G }
 pub struct Mem { pub base: Option<Gpr>, pub index: Option<Gpr>, pub scale: u8, pub disp: i64, pub rip: bool }
 
 /// A general operand. `Imm` holds the immediate sign-extended to 64 bits as the encoding prescribes; `Xmm` is
-/// xmm0-xmm15.
+/// xmm0-xmm15. `RegH(g)` is the legacy high-byte register `ah`/`ch`/`dh`/`bh`, bits 8-15 of `g` = rax/rcx/rdx/rbx: a
+/// byte operand numbered 4-7 with no REX prefix (SDM Vol. 2 §2.2.1.2, Table 3-1), decoded only where `decode`'s rows
+/// say so.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Opnd { Reg(Gpr), Mem(Mem), Imm(i64), Xmm(u8) }
+pub enum Opnd { Reg(Gpr), Mem(Mem), Imm(i64), Xmm(u8), RegH(Gpr) }
 
 /// Two-operand ALU forms (opcode rows 00-3D, 80/81/83 /0-/7, 84/85/A8 for `Test`).
 #[derive(PartialEq, Eq, Clone, Copy)]

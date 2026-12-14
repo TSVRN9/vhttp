@@ -169,6 +169,13 @@ subset of §2.3 (CTASM-R2). The exec decoder ensures `encodes(i, code[pc..pc+len
 states that two encodings that are prefixes of the same bytes are the same instruction and length. So whatever the
 CPU decodes at `pc`, if it is in the subset, is `i`. Reviewing the spec means reading each clause against its SDM row.
 
+Byte registers (SDM Vol. 2 §2.2.1.2, Table 3-1): with a REX prefix, byte register numbers 4-7 are `spl`/`bpl`/`sil`/
+`dil` (`Opnd::Reg`); without one they are the legacy high bytes `ah`/`ch`/`dh`/`bh`, bits 8-15 of rax/rcx/rdx/rbx
+(`Opnd::RegH`, COORD-CT11). The rows LLVM emits them in, `mov r/m8, r8`/`mov r8, r/m8` (88/8A) and `movzx`/`movsx
+r, r/m8` (0F B6/BE), decode them (`decode_ops::mrm_h`); every other byte row still refuses them (`byte_reg_ok`), so a
+new use fails closed. `sem` reads and writes bits 8-15 (`merge_gprh`), and the judge moves taint lane 1 (`hi_byte`,
+`merge_h`).
+
 ### 5.3 State and step (`ctasm::sem`)
 
 The state:
@@ -303,7 +310,7 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   `ctmir::pipeline::declared(m, pol, i)` marks: the `ct::secret` attributes or a `label` line, exactly what
   ct-check's `root_ok` requires to be secret (CTASM-R12).
 - **ABI.** The pass mode per parameter (`Ignore`, `Direct`, `Pair`, `Indirect`) and the return's (`Ignore`,
-  `Direct`, `Pair`, `Indirect`, the last meaning sret in `rdi`) come from rustc's own `FnAbi` of the instance. The
+  `Direct`, `Pair`, `Indirect`, the last meaning sret in `rdi`, or `Cast`) come from rustc's own `FnAbi` of the instance. The
   symbol comes from rustc's mangled name of the instance. Both are delivered through ct-dump, the MIR channel
   (premise iv). `tools/ct-driver/src/dump.rs` emits `fn_abi` and `mangled` per instance (Task A8; `ctasm::seed_abi`
   maps them to these modes), which changes the content of TRUSTED rows "CT front end: the MIR dump" and "CT front end: the JSON and
@@ -316,11 +323,20 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   - `Pair` takes two;
   - `Ignore` takes none.
 
-  A root whose FnAbi holds any other mode (`Cast`, a float or vector class) is rejected.
+  A return in `Cast` mode (COORD-CT15) is accepted only for an integer-class `CastTarget` (no prefix registers, one
+  uniform `Integer` unit, no `pad_i32`) of at most 16 bytes: rustc returns its bytes in `rax`, then `rdx`
+  (`seed_abi::ret_abi`). It takes no argument word and seeds nothing: the claim (§10) is about the leak trace, so no
+  part of the judge reads the return registers' taint, and the return's labels are ct-check's MIR-level obligation.
+  A parameter in `Cast` mode, a `Cast` of a float or vector class, with a prefix, or wider than 16 bytes, and any
+  other mode, is rejected.
 - **Views.** A `&T`/`&mut T` parameter gives view `k`:
   - its pointer is `Pub`, of kind `Ptr(view k)`;
-  - its length is `size_of::<T>()` from the dumped layout, or for a slice the `Pair`'s second word, which is `Pub`
-    and an entry symbol;
+  - its length is `size_of::<T>()` from the dumped layout (`RefSized`), or, for a slice `&[T]` or a `&str`
+    (`RefElems { elem_size }`, `elem_size = size_of::<T>()` from the dumped layout, 1 for `str`), `count * elem_size`
+    bytes, where `count` is the `Pair`'s second word, `Pub` and an entry symbol (COORD-CT12). A slice's stride is its
+    element's size and Rust keeps `count * elem_size <= isize::MAX`; `elem_size` must be at least 1 (a slice of
+    zero-sized elements is refused). The byte slice of the first cut is the case `elem_size` 1. The count word is seeded
+    as a public number at most the view's byte length (`count <= count * elem_size`);
   - its bytes are `Sec` iff the parameter is declared secret;
   - it is writable iff `&mut`.
 

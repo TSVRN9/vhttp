@@ -166,6 +166,7 @@ pub open spec fn rd(e: Env, a: AbsSt, o: Opnd, w: Width, next: u64) -> Option<Ab
             Opnd::Reg(r) => Some(trunc(w, gpr(a, r))),
             Opnd::Imm(i) => Some(cst(w, i as int % wmod(w) as int)),
             Opnd::Xmm(x) => if x < 16 { Some(num((a.xmm[x as int] as u8) & wmask(w), full_w(w))) } else { None },
+            Opnd::RegH(r) => if w == Width::W1 { Some(hi_byte(gpr(a, r))) } else { None },
             Opnd::Mem(m) => match acc(e, a, m, next, width_bytes(w), false) {
                 Some((r, rg)) => Some(load(e, a, r, rg, w)),
                 None => None,
@@ -173,6 +174,12 @@ pub open spec fn rd(e: Env, a: AbsSt, o: Opnd, w: Width, next: u64) -> Option<Ab
         }
     }
 }
+
+/// A high-byte register's reading (`ah`..`bh`): lane 1 of the register as a byte.
+pub open spec fn hi_byte(v: AbsVal) -> AbsVal { num((v.sec >> 1u8) & 1u8, full_w(Width::W1)) }
+
+/// `merge_gprh` abstracted: lane 1 the written value's lane 0, every other lane the old value's; no range kept.
+pub open spec fn merge_h(old: AbsVal, v: AbsVal) -> AbsVal { num((old.sec & !2u8) | ((v.sec & 1u8) << 1u8), full_w(Width::W8)) }
 
 /// `merge_gpr` abstracted: a 32-bit write zero-extends, an 8- or 16-bit one keeps the upper lanes.
 pub open spec fn merge(w: Width, old: AbsVal, v: AbsVal) -> AbsVal {
@@ -209,6 +216,7 @@ pub open spec fn wr(e: Env, a: AbsSt, o: Opnd, w: Width, v: AbsVal, next: u64) -
     } else {
         match o {
             Opnd::Reg(r) => Some(set_gpr(a, r, merge(w, gpr(a, r), v))),
+            Opnd::RegH(r) => if w == Width::W1 { Some(set_gpr(a, r, merge_h(gpr(a, r), v))) } else { None },
             Opnd::Mem(m) => match acc(e, a, m, next, width_bytes(w), true) {
                 Some((r, rg)) => Some(store(a, r, rg, width_bytes(w), |j: int| bit8(v.sec, j), v, w == Width::W8)),
                 None => None,

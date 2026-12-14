@@ -13,7 +13,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{fl6, count_imm, post_sh, post_shd, sh_flags, sh_range, sh_sec};
+use crate::judge_post::{fl6, ft, count_imm, post_sh, post_shd, sh_flags, sh_range, sh_sec};
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{shift_count, wbits};
 
@@ -175,6 +175,30 @@ pub fn post_sh_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Shift, w
     }
 }
 
+/// `post_shd`'s flags (split out of `post_shd_x` for rlimit).
+fn shd_flags_x(a: &AbsState, w: Width, count: Count, s: bool) -> (f: Vec<FlagT>)
+    requires wf(a@),
+    ensures f@.len() == 6, f@ == match count_imm(count) {
+        None => fl6(FlagT::Undef, FlagT::Undef, FlagT::Undef, FlagT::Undef, FlagT::Undef, FlagT::Undef),
+        Some(k) => {
+            let t = shift_count(w, k);
+            if t == 0 { a@.flags } else { fl6(ft(s), ft(s), FlagT::Undef, ft(s), ft(s), if t == 1 { ft(s) } else { FlagT::Undef }) }
+        },
+    },
+{
+    match count_x(count) {
+        None => all_undef_x(),
+        Some(k) => {
+            let t = shift_count_x(w, k);
+            if t == 0 {
+                same_x(&a.flags)
+            } else {
+                fl6_x(ft_x(s), ft_x(s), FlagT::Undef, ft_x(s), ft_x(s), if t == 1 { ft_x(s) } else { FlagT::Undef })
+            }
+        },
+    }
+}
+
 pub fn post_shd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, w: Width, dst: Opnd, src: Gpr, count: Count, next: u64)
     -> (r: Option<AbsState>)
     requires wf(a@), ranges_ok(a@),
@@ -194,17 +218,7 @@ pub fn post_shd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, w: Width, d
         } else {
             let rcx = gpr_x(&a, Gpr::Rcx);
             let s = (p.sec | q.sec) & wmask_x(w) != 0 || (matches!(count, Count::Cl) && bit8_x(rcx.sec, 0));
-            let f = match count_x(count) {
-                None => all_undef_x(),
-                Some(k) => {
-                    let t = shift_count_x(w, k);
-                    if t == 0 {
-                        same_x(&a.flags)
-                    } else {
-                        fl6_x(ft_x(s), ft_x(s), FlagT::Undef, ft_x(s), ft_x(s), if t == 1 { ft_x(s) } else { FlagT::Undef })
-                    }
-                },
-            };
+            let f = shd_flags_x(&a, w, count, s);
             let mut a = a;
             with_flags_x(&mut a, f);
             wr_x(img, seed, depth, a, dst, w, numf_x(if s { wmask_x(w) } else { 0 }, w), next)

@@ -310,6 +310,11 @@ pub fn rd_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, o: Opnd, w: Widt
         } else {
             None
         },
+        Opnd::RegH(g) => if matches!(w, Width::W1) {
+            Some(AbsVal { sec: (gpr_x(a, g).sec >> 1u8) & 1u8, kind: Kind::Num, range: full_w_x(Width::W1) })
+        } else {
+            None
+        },
         Opnd::Mem(m) => match acc_x(img, seed, depth, a, m, next, wb_x(w), false) {
             Some((r, rg)) => Some(load_x(img, seed, depth, a, r, rg, w)),
             None => None,
@@ -515,6 +520,14 @@ pub fn wr_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, o: Opnd, w: Width
             let mut b = a;
             set_gpr_x(&mut b, g, merge_x(w, old, v));
             Some(b)
+        },
+        Opnd::RegH(g) => if matches!(w, Width::W1) {
+            let old = gpr_x(&a, g);
+            let mut b = a;
+            set_gpr_x(&mut b, g, AbsVal { sec: (old.sec & !2u8) | ((v.sec & 1u8) << 1u8), kind: Kind::Num, range: full_w_x(Width::W8) });
+            Some(b)
+        } else {
+            None
         },
         Opnd::Mem(m) => {
             let n = wb_x(w);

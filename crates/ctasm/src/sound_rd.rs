@@ -167,6 +167,7 @@ pub proof fn lemma_rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width,
                 lemma_span_mapped(e, f, s, r, q, x, n);
                 lemma_load1(e, f, a, s, r, rg, w, q, x);
             },
+            Opnd::RegH(r) => crate::sound_hb::lemma_rd1_h(f, a, s, r, wrap(f.b + nx)),
             _ => {},
         }
     }
@@ -200,6 +201,12 @@ pub proof fn lemma_rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Op
                 let x = ea(s1, m, wrap(f.b + nx));
                 let q = lemma_acc_off(e, f, a, s1, m, nx, n, false);
                 lemma_load2(e, f, a, s1, s2, r, rg, w, q, x);
+            },
+            Opnd::RegH(r) => {
+                lemma_gpr_of(r);
+                let i = gpr_index(r) as int;
+                assert(lanes_eq(a.gpr[i].sec, s1.gpr[i], s2.gpr[i]));
+                crate::sound_hb::lemma_rd2_h(a, s1, s2, r, wrap(f.b + nx));
             },
             _ => {},
         }
