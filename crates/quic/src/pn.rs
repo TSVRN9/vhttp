@@ -206,6 +206,7 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
 /// encoded size; a CT root, tools/ct-driver/manifest-parsers.txt): every candidate length is tested and, as fitting is
 /// monotone in the length, the shortest one counted out, with no branch, loop or index on the packet number.
 #[ct::secret(full, largest_acked)]
+#[inline(never)]
 pub fn pn_len_sel(full: u64, largest_acked: Option<u64>) -> (r: u8)
     requires
         full <= PN_MAX,

@@ -138,6 +138,7 @@ proof fn lemma_buf_init(z: Seq<u8>, b1: Seq<u8>, b2: Seq<u8>, info: Seq<u8>)
 
 /// RFC 5869 §2.2; verified against spec_hkdf_extract.
 #[ct::secret(salt, ikm)]
+#[inline(never)]
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
     requires
         salt@.len() <= MAX_INPUT_LEN,

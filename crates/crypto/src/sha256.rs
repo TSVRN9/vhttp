@@ -849,6 +849,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
 
 /// FIPS 180-4 §6.2.2: compress one 64-byte block into `h` (the streaming transcript's step).
 #[ct::secret(h, block)]
+#[inline(never)]
 pub fn sha256_block(h: &mut [u32; 8], block: &[u8; 64])
     ensures
         final(h)@ == sha256_compress(old(h)@, block@),
@@ -859,6 +860,7 @@ pub fn sha256_block(h: &mut [u32; 8], block: &[u8; 64])
 
 /// FIPS 180-4 §6.2; verified against spec_sha256.
 #[ct::secret(msg)]
+#[inline(never)]
 pub fn sha256(msg: &[u8]) -> (r: [u8; 32])
     requires
         msg@.len() <= MAX_INPUT_LEN,

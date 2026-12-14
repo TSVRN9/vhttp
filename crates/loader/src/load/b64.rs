@@ -353,6 +353,7 @@ fn quad(c0: u64, c1: u64, c2: u64, c3: u64, np: u64) -> (r: (u8, u8, u8, bool))
 /// The `=` count of `s`'s last group (`spec_np`): a CT root (`s` secret); its result is declared public (§3.2: the
 /// decoded length mod 3).
 #[ct::secret(s)]
+#[inline(never)]
 pub fn b64_pads(s: &[u8]) -> (r: u64)
     ensures
         r as nat == spec_np(s@),
@@ -411,6 +412,7 @@ proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q:
 /// accumulated in the returned bit.
 #[ct::secret(s)]
 #[ct::public(np)]
+#[inline(never)]
 pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
     requires
         s@.len() % 4 == 0,

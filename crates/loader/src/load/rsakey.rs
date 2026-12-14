@@ -311,6 +311,7 @@ fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
 /// branches only on the lengths, and every clause (n's top octet's too) is computed and the verdicts combined with
 /// `&`, so its work is a function of the lengths (`c_rsa_arith_ok`).
 #[ct::secret(d, p, q, kp, kq)] #[ct::public(n, e)]
+#[inline(never)]
 pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),

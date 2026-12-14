@@ -165,6 +165,7 @@ pub fn wipe32(a: &mut [u8; 32])
 
 /// `th` is Transcript-Hash(ClientHello...ServerHello).
 #[ct::secret(ecdhe)] #[ct::public(th)]
+#[inline(never)]
 pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
     ensures
         r.hs@ == spec_handshake_secret(ecdhe@),
@@ -183,6 +184,7 @@ pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
 }
 
 #[ct::secret(hs)]
+#[inline(never)]
 pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_master_secret(hs@),
@@ -196,6 +198,7 @@ pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
 
 /// `th` is Transcript-Hash(ClientHello...server Finished); returns (client, server).
 #[ct::secret(master)] #[ct::public(th)]
+#[inline(never)]
 pub fn app_secrets(master: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], [u8; 32]))
     ensures
         r.0@ == spec_hkdf_expand_label(master@, LABEL_C_AP@, th@, 32),
@@ -205,6 +208,7 @@ pub fn app_secrets(master: &[u8; 32], th: &[u8; 32]) -> (r: ([u8; 32], [u8; 32])
 }
 
 #[ct::secret(base)]
+#[inline(never)]
 pub fn finished_key(base: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_finished_key(base@),
@@ -216,6 +220,7 @@ pub fn finished_key(base: &[u8; 32]) -> (r: [u8; 32])
 
 /// `th` is Transcript-Hash(Handshake Context, Certificate*, CertificateVerify*).
 #[ct::secret(base)] #[ct::public(th)]
+#[inline(never)]
 pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_hmac_sha256(spec_finished_key(base@), th@),

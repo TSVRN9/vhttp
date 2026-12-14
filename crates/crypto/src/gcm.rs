@@ -988,6 +988,7 @@ proof fn lemma_seal_layout(c: Seq<u8>, z: Seq<u8>, o1: Seq<u8>, t: Seq<u8>, o2: 
 /// SP 800-38D §7.1 (96-bit IV, 128-bit tag); verified against spec_gcm_seal.
 #[verifier::spinoff_prover]
 #[ct::secret(key, pt)] #[ct::public(nonce, aad)]
+#[inline(never)]
 pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: Vec<u8>)
     requires
         key@.len() == 16,
@@ -1030,6 +1031,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
 
 /// SP 800-38D §7.2; verified against spec_gcm_open. The tag is checked before any plaintext is produced.
 #[ct::secret(key)] #[ct::public(nonce, aad, ct)]
+#[inline(never)]
 pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
     requires
         key@.len() == 16,

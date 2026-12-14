@@ -1132,6 +1132,7 @@ pub open spec fn c_pkcs8_fill(l: Lay8) -> nat {
 /// ECPrivateKey's version octet is 1 (RFC 5915 §3), the one content check the shape does not settle.
 #[ct::secret(b)]
 #[ct::public(l)]
+#[inline(never)]
 pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),

@@ -660,6 +660,7 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64) -> (w: Ghost<nat>)
 /// The shape of `b` (`spec_shape`): a CT root (secret `b`), one pass of fixed work per octet: 25 units (the octet,
 /// `tok_adv`'s 16 and `tok_pop`'s 8).
 #[ct::secret(b)]
+#[inline(never)]
 pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         b@.len() <= MAX_DER,

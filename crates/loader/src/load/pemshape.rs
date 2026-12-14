@@ -204,6 +204,7 @@ fn pem_oct(st: u64, c: u64) -> (r: (u64, u64))
 
 /// The shape of `b` (`spec_pem_shape`): a CT root (`b` secret), one pass of fixed work per octet.
 #[ct::secret(b)]
+#[inline(never)]
 pub fn pem_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == spec_pem_shape(b@),
