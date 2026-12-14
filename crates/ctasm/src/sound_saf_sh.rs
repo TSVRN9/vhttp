@@ -463,6 +463,29 @@ pub open spec fn sh2_post(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, n
     &&& desc(e, f, a1, sflags(t1, fl1)) && desc(e, f, a1, sflags(t2, fl2)) && agree(e, f, a1, sflags(t1, fl1), sflags(t2, fl2))
 }
 
+/// Two runs of a shift: both results lie in the written value's range (split out of `lemma_sh2_wr` for rlimit).
+#[verifier::spinoff_prover]
+pub proof fn lemma_sh2_ranges(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Shift, w: Width, dst: Opnd,
+    count: Count, sec: u8)
+    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
+        post_sh(e, a0, op, w, dst, count, nx) is Some,
+    ensures ({
+        let p = rd(e, a0, dst, w, nx)->Some_0;
+        let v = num(sec, sh_range(op, w, p, count));
+        let (x1, x2) = (read_opnd(s1, dst, w, s1.rip)->Some_0.0, read_opnd(s2, dst, w, s2.rip)->Some_0.0);
+        &&& val_ok(f, v, shift_val(op, w, x1, count_val(s1, count), s1.flags.cf == Some(true)))
+        &&& val_ok(f, v, shift_val(op, w, x2, count_val(s2, count), s2.flags.cf == Some(true)))
+    }),
+{
+    reveal(post_sh);
+    let p = rd(e, a0, dst, w, nx)->Some_0;
+    lemma_rd1_saf(e, f, a0, s1, dst, w, nx);
+    lemma_rd1_saf(e, f, a0, s2, dst, w, nx);
+    let (x1, x2) = (read_opnd(s1, dst, w, s1.rip)->Some_0.0, read_opnd(s2, dst, w, s2.rip)->Some_0.0);
+    lemma_sh_range(f, op, w, p, count, x1, count_val(s1, count), s1.flags.cf == Some(true), sec);
+    lemma_sh_range(f, op, w, p, count, x2, count_val(s2, count), s2.flags.cf == Some(true), sec);
+}
+
 /// Two runs of a shift: the writes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Shift, w: Width, dst: Opnd,
@@ -501,10 +524,7 @@ pub proof fn lemma_sh2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, n
     let (r1, r2) = (shift_val(op, w, x1, cnt1, cf1), shift_val(op, w, x2, cnt2, cf2));
     let (fl1, fl2) = (flags_shift(op, w, x1, cnt1, s1.flags), flags_shift(op, w, x2, cnt2, s2.flags));
     let v = num(sec, sh_range(op, w, p, count));
-    lemma_rd1_saf(e, f, a0, s1, dst, w, nx);
-    lemma_rd1_saf(e, f, a0, s2, dst, w, nx);
-    lemma_sh_range(f, op, w, p, count, x1, cnt1, cf1, sec);
-    lemma_sh_range(f, op, w, p, count, x2, cnt2, cf2, sec);
+    lemma_sh2_ranges(e, f, a0, s1, s2, nx, op, w, dst, count, sec);
     lemma_wr_aflags(e, a0, nf, dst, w, v, nx);
     lemma_wf2(e, f, a0, nf, s1, s2, dst, w, v, r1, r2, nx, fl1, fl2);
 }
