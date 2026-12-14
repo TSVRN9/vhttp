@@ -105,7 +105,8 @@ pub open spec fn ea(s: MState, m: Mem, next: u64) -> u64 {
 
 /// The value of operand `o` read at width `w` (at most 8 bytes; a 16-byte operand is `sem`'s SSE group's), and
 /// `Rd(address, width)` for a memory operand. A register or XMM register read at width `w` is its low `w` bytes; an
-/// immediate is the sign-extended immediate truncated to `w`. `None` if a memory byte is unmapped.
+/// immediate is the sign-extended immediate truncated to `w`; a high-byte register (a byte operand only) is bits 8-15
+/// of its GPR. `None` if a memory byte is unmapped.
 pub open spec fn read_opnd(s: MState, o: Opnd, w: Width, next: u64) -> Option<(u64, Seq<Leak>)> {
     if w == Width::W16 {
         None
@@ -114,6 +115,7 @@ pub open spec fn read_opnd(s: MState, o: Opnd, w: Width, next: u64) -> Option<(u
             Opnd::Reg(r) => Some(((s.gpr[gpr_index(r) as int] as nat % wmod(w)) as u64, seq![])),
             Opnd::Imm(i) => Some(((i as int % wmod(w) as int) as u64, seq![])),
             Opnd::Xmm(x) => Some(((s.xmm[x as int] as nat % wmod(w)) as u64, seq![])),
+            Opnd::RegH(r) => if w == Width::W1 { Some(((s.gpr[gpr_index(r) as int] as nat / 0x100 % 0x100) as u64, seq![])) } else { None },
             Opnd::Mem(m) => {
                 let a = ea(s, m, next);
                 match read_mem(s, a, width_bytes(w)) {
@@ -136,6 +138,11 @@ pub open spec fn merge_gpr(old: u64, w: Width, v: u64) -> u64 {
     }
 }
 
+/// A GPR after a write of `v` to its high byte (bits 8-15; SDM Vol. 1 §3.4.1.1): the other 56 bits unchanged.
+pub open spec fn merge_gprh(old: u64, v: u64) -> u64 {
+    (old as nat - old as nat % 0x1_0000 + (v as nat % 0x100) * 0x100 + old as nat % 0x100) as u64
+}
+
 /// The state after writing `v` to operand `o` at width `w`, and `Wr(address, width)` for a memory operand. `None`
 /// for an immediate, a 16-byte width, a memory byte that is not writable, and an XMM register: an XMM destination's
 /// untouched bits depend on the instruction (MOVD/MOVQ zero them, MOVSD xmm, xmm and PINSRW keep them; SDM Vol. 2),
@@ -150,6 +157,11 @@ pub open spec fn write_opnd(s: MState, o: Opnd, w: Width, v: u64, next: u64) -> 
                 Some((MState { rip: s.rip, gpr: s.gpr.update(i, merge_gpr(s.gpr[i], w, v)), xmm: s.xmm,
                     flags: s.flags, mem: s.mem, wr: s.wr }, seq![]))
             },
+            Opnd::RegH(r) => if w == Width::W1 {
+                let i = gpr_index(r) as int;
+                Some((MState { rip: s.rip, gpr: s.gpr.update(i, merge_gprh(s.gpr[i], v)), xmm: s.xmm,
+                    flags: s.flags, mem: s.mem, wr: s.wr }, seq![]))
+            } else { None },
             Opnd::Mem(m) => {
                 let a = ea(s, m, next);
                 match write_mem(s, a, width_bytes(w), v as nat) {
@@ -384,6 +396,18 @@ proof fn witness_operands(s: MState, r: Gpr, v: u64, m: Mem, next: u64)
     if !s.mem.dom().contains(ea(s, m, next)) {
         assert(wrap(ea(s, m, next) + 0) == ea(s, m, next));
     }
+}
+
+/// `ah` is bits 8-15 of rax: a read gives them, a write replaces them and keeps the other 56 bits; it is a byte
+/// operand only.
+proof fn witness_high_byte(s: MState, next: u64)
+    ensures
+        s.gpr.len() == 16 && s.gpr[0] == 0x1122_3344_5566_7788 ==> read_opnd(s, Opnd::RegH(Gpr::Rax), Width::W1, next)
+            == Some((0x77u64, Seq::<Leak>::empty())),
+        merge_gprh(0x1122_3344_5566_7788, 0xffff_ffff_ffff_ffab) == 0x1122_3344_5566_ab88,
+        read_opnd(s, Opnd::RegH(Gpr::Rbx), Width::W2, next) is None,
+        write_opnd(s, Opnd::RegH(Gpr::Rbx), Width::W4, 0, next) is None,
+{
 }
 
 /// Flags with only CF defined (0, 1) or none, for the witnesses below.
