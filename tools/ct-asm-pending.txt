@@ -5,9 +5,11 @@
 # carries it now); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
 # SEED-SLICE seed: a `&[T]` parameter with T wider than a byte (design 7 widening, coordinator's ruling); DOM-SHIFT
 # judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left); DOM-LEN judge: an access
-# in bounds only through a relation the domain does not keep (an index against another register that was compared with
-# the length: hmac's `key[i + 1]` under `i + 1 < len`; a length range check LLVM folds into `len - a > b - a`;
-# trip counts `(len - k) >> 4` under a min chain): a per-view lower bound passes the first loop visit only (CT-ASM DOM).
+# in bounds only through a relation the domain does not keep. CT-ASM DOM (b) keeps `len_k + c` (mod 2^64) and per-state
+# length ranges, which folds LLVM's `len - a > b - a` checks; still open: a register offset or sum compared with the
+# length, then the access through the other register (`lea c(%r)`/`lea (%a,%b)`; cmp; `(%base,%r)`: p256 load_be64,
+# b64_dec, pkcs8 copy_at, sha256 compress, hmac/hkdf key[i + 1]), and vectorized trip counts under a min chain
+# (rsa big::lt `movups`, reset_scan `shl $4` index, memcpy's `rep movsq` count).
 crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
