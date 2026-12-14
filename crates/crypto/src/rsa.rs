@@ -143,8 +143,33 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
     (s, Ghost(w0 + w1))
 }
 
+/// `rsa_pss_sign_inner_into`'s bounds for `rsasp1` (split out for rlimit): n is odd and below 256^k, and so is the
+/// encoding of em_len = ceil((bits - 1) / 8) octets, at k = ceil(bits / 8).
+proof fn lemma_sign_inner_bounds(ks: RsaKeySpec, bits: nat, ems: Seq<u8>)
+    requires
+        rsa_key_wf(ks),
+        bits == bitlen(ks.n),
+        bits >= 1,
+        ems.len() == (bits - 1 + 7) / 8,
+    ensures
+        ks.n % 2 == 1,
+        ks.n < pow(256, (bits + 7) / 8),
+        os2ip(ems) < pow(256, (bits + 7) / 8),
+{
+    let k: nat = (bits + 7) / 8;
+    lemma_wf_odd(ks);
+    lemma_bitlen_bound(ks.n);
+    lemma_pow2_256(k);
+    assert(8 * k >= bits);
+    if (8 * k) > bits { lemma_pow2_strictly_increases(bits, 8 * k); }
+    lemma_os2ip_bound(ems);
+    assert(ems.len() <= k);
+    if (ems.len() < k) { lemma_pow_increases(256, ems.len(), k); }
+}
+
 /// RFC 8017 §8.1.1 into `out`, the signature's k = ceil(bits / 8) octets, for the modulus's public bit length `bits`
 /// (`modulus_bits`): a CT root that allocates nothing (CTASM-R17). EM is a stack buffer of the largest emLen, 512.
+#[verifier::spinoff_prover]
 #[ct::secret(d, salt, msg, out)] #[ct::public(n, bits)]
 #[inline(never)]
 pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits: usize, out: &mut [u8], Ghost(ks): Ghost<RsaKeySpec>) -> (w: Ghost<nat>)
@@ -171,15 +196,11 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
     let k: usize = (bits + 7) / 8;
     proof {
         assert(ems@ =~= em@.take(em_len as int));
-        lemma_pow2_256(k as nat);
-        assert(8 * k >= bits);
-        if (8 * k) > bits { lemma_pow2_strictly_increases(bits as nat, (8 * k) as nat); }
-        lemma_os2ip_bound(ems@);
-        assert(ems@.len() <= k);
-        if (ems@.len() < k) { lemma_pow_increases(256, ems@.len(), k as nat); }
+        assert(ems@ == emsa_pss_encode(msg@, (bits - 1) as nat, salt@));
+        lemma_sign_inner_bounds(ks, bits as nat, ems@);
     }
     let Ghost(w2) = rsasp1(n, d, ems, k, out);
-    assert(out@ =~= out@.take(k as int));
+    proof { assert(out@ =~= out@.take(k as int)); }
     Ghost(w1 + w2)
 }
 
@@ -1137,7 +1158,7 @@ mod tests {
         (o, ())
     }
 
-    fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (Vec<u8>, ()) {
+    fn rsasp1_vec(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (Vec<u8>, ()) {
         let mut o = vec![0u8; k];
         let _ = super::rsasp1(n, d, em, k, &mut o);
         (o, ())
@@ -1232,7 +1253,7 @@ mod tests {
         let em = emsa_pss_encode_exec(msg, 2048, &salt).0;
         assert_eq!(em.len(), 256);
         assert_eq!(em[255], 0xbc);
-        let sig = rsasp1(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257).0;
+        let sig = rsasp1_vec(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257).0;
         assert_eq!(sig.len(), 257);
         pubk.verify(::rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha2::Sha256::digest(msg), &sig).unwrap();
         assert_eq!(recover_em(&pubk, &sig, 256), em);
@@ -1293,7 +1314,7 @@ mod tests {
                         continue;
                     }
                     let em = pkcs1_em(&hex(t.get("msg").str()), k);
-                    assert_eq!(rsasp1(&n, &d, &em, k).0, hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
+                    assert_eq!(rsasp1_vec(&n, &d, &em, k).0, hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
                     count += 1;
                 }
             }
@@ -1309,7 +1330,7 @@ mod tests {
         let m = ::rsa::hazmat::rsa_encrypt(&pubk, &s).unwrap().to_be_bytes();
         let mut want = vec![0u8; 254];
         want.extend_from_slice(&[1, 2]);
-        assert_eq!(rsasp1(&n, &d, &m, 256).0, want);
+        assert_eq!(rsasp1_vec(&n, &d, &m, 256).0, want);
     }
 
     #[test]
@@ -1319,14 +1340,14 @@ mod tests {
         assert_eq!(n[0], 0);
         assert_eq!(d[k - 1] & 1, 1);
         let zero = vec![0u8; k];
-        assert_eq!(rsasp1(&n, &d, &zero, k).0, zero);
+        assert_eq!(rsasp1_vec(&n, &d, &zero, k).0, zero);
         let mut one = zero.clone();
         one[k - 1] = 1;
-        assert_eq!(rsasp1(&n, &d, &one, k).0, one);
+        assert_eq!(rsasp1_vec(&n, &d, &one, k).0, one);
         // n is odd, so n - 1 only clears the low bit
         let mut nm1 = n[1..].to_vec();
         nm1[k - 1] -= 1;
-        assert_eq!(rsasp1(&n, &d, &nm1, k).0, nm1);
+        assert_eq!(rsasp1_vec(&n, &d, &nm1, k).0, nm1);
     }
 
     #[test]
@@ -1341,10 +1362,10 @@ mod tests {
             prefixed.extend_from_slice(&stripped);
             let mut padded = vec![0u8; k - stripped.len()];
             padded.extend_from_slice(&stripped);
-            let want = rsasp1(&n, &stripped, &m, k).0;
+            let want = rsasp1_vec(&n, &stripped, &m, k).0;
             assert_eq!(want.len(), k);
-            assert_eq!(rsasp1(&n, &prefixed, &m, k).0, want);
-            assert_eq!(rsasp1(&n, &padded, &m, k).0, want);
+            assert_eq!(rsasp1_vec(&n, &prefixed, &m, k).0, want);
+            assert_eq!(rsasp1_vec(&n, &padded, &m, k).0, want);
         }
     }
 
