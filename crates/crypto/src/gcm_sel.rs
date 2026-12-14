@@ -336,7 +336,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let m = masks(d);
     let e = w.len();
     // out's length is a usize
-    let ol = out.len();
+    let _ol = out.len();
     let n = e - lo - 1;
     // the plaintext w[s..], then d zeros, staged in out[..n]; its GCTR from inc32(J0) = nonce || [2]_32 into y[..n]
     // (SP 800-38D §7.1 step 3)
@@ -403,7 +403,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let mut j: usize = 0;
     while j < 16
         invariant
-            out@.len() == e + 16 == ol,
+            out@.len() == e + 16 == _ol,
             j <= 16,
             forall|k: int| 0 <= k < e ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
             forall|k: int| 0 <= k < j ==> #[trigger] out@[e + k] == t@[k],
@@ -484,8 +484,10 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     proof {
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
     }
+    // the verdict is a value, not a constant at each return (ct-check's MIR model has no tuple constants)
+    let ok = !ne;
     if ne {
-        return (false, Ghost(wt));
+        return (ok, Ghost(wt));
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched; C then d zeros staged in out
     let Ghost(wx) = shift_sel(w, &m, Ghost(d), lo, e, out);
@@ -513,7 +515,7 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         lemma_open_work(w@.len() as int, lo as int, n as int, wt, wx, wg, wk);
     }
     // y's buffer counts its n + 1 slots
-    (true, Ghost((wt + wx + (n as nat + 1) + wg + wk) as nat))
+    (ok, Ghost((wt + wx + (n as nat + 1) + wg + wk) as nat))
 }
 
 } // verus!

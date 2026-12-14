@@ -346,11 +346,8 @@ pub fn open_ct_into(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>, 
     proof {
         assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));
     }
-    if ok {
-        (Some((pn, b0)), Ghost(work))
-    } else {
-        (None, Ghost(work))
-    }
+    let r = if ok { Some((pn, b0)) } else { None };
+    (r, Ghost(work))
 }
 
 } // verus!

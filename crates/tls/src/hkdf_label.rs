@@ -206,7 +206,7 @@ pub fn hkdf_expand_label_into(secret: &[u8; 32], label: &[u8], context: &[u8], o
     let n = 10 + label.len() + context.len();
     let mut info = [0u8; 514];
     let Ghost(wl) = hkdf_label_into(label, context, len as u16, &mut info);
-    let is = vstd::slice::slice_subrange(info.as_slice(), 0, n);
+    let is = vstd::slice::slice_subrange(&info, 0, n);
     let mut buf = [0u8; 547];
     let Ghost(we) = hkdf_expand_into(secret.as_slice(), is, &mut buf, out);
     proof {

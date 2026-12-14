@@ -486,7 +486,11 @@ proof fn lemma_mont_final(t: int, ab: int, q: int, m: int, r: int, rr: int)
         lemma_mod_multiples_vanish(q, ab, m);
         lemma_mul_is_commutative(q, m);
     } else {
-        assert(r * rr == ab + (q - rr) * m) by { broadcast use group_mul_properties; }
+        // (t - m) rr = t rr - m rr and (q - rr) m = q m - rr m, without the broadcast group (A10b: it ran out of rlimit)
+        lemma_mul_is_distributive_sub_other_way(rr, t, m);
+        lemma_mul_is_distributive_sub_other_way(m, q, rr);
+        lemma_mul_is_commutative(m, rr);
+        assert(r * rr == ab + (q - rr) * m);
         lemma_mod_multiples_vanish(q - rr, ab, m);
         lemma_mul_is_commutative(q - rr, m);
     }
@@ -1095,7 +1099,7 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
     assert(8 * (nl - (j + 1)) == off);
 }
 
-// big-endian octets of limbs, low k octets, into out (no allocation, CTASM-R17: the 8 nl octets are a stack buffer).
+// big-endian octets of limbs, low k octets, into out[..k], the rest unchanged (no allocation, CTASM-R17: the 8 nl octets are a stack buffer).
 #[verifier::spinoff_prover]
 #[ct::secret(l, out)] #[ct::public(nl, k)]
 pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [u8]) -> (w: Ghost<nat>)
@@ -1103,9 +1107,10 @@ pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [
         1 <= nl <= 64,
         8 * (nl - 1) < k <= 8 * nl,
         limbs(l@, nl as nat) < pow(256, k as nat),
-        old(out)@.len() == k,
+        old(out)@.len() >= k,
     ensures
-        final(out)@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
+        final(out)@.len() == old(out)@.len(),
+        final(out)@.take(k as int) == i2osp(limbs(l@, nl as nat) as nat, k as nat),
         w@ == c_limbs_to_be_n(nl as nat, k as nat),
 {
     let total: usize = 8 * nl;
@@ -1151,12 +1156,12 @@ pub(crate) fn limbs_to_be_n_into(l: &[u64; 64], nl: usize, k: usize, out: &mut [
         lemma_os2ip_tail(ob, k as nat);
     }
     let ghost r0 = out@;
-    let t = vstd::slice::slice_subrange(buf.as_slice(), total - k, total);
+    let t = vstd::slice::slice_subrange(&buf, total - k, total);
     proof { assert(t@ =~= ob.subrange(ob.len() - k as nat, ob.len() as int)); }
     let Ghost(wc) = copy_at(out, 0, t);
     proof {
-        lemma_copy_at_end(r0, out@, t@, 0);
-        lemma_i2osp_os2ip(out@);
+        assert(out@.take(k as int) =~= t@);
+        lemma_i2osp_os2ip(t@);
         work = work + k as nat + wc;
     }
     Ghost(work)

@@ -245,8 +245,8 @@ pub fn hkdf_expand_into(prk: &[u8], info: &[u8], buf: &mut [u8], out: &mut [u8])
     // info is copied once into buf (TLS HkdfLabel is <= 520 bytes); a streaming HMAC would avoid the copy.
     // buf is T(i-1) | info | i; T(0) is empty, so T(1) hashes buf[32..info.len() + 33].
     // buf's length bounds info's: buf.len() is a usize
-    let bmax = buf.len();
-    assert(info@.len() + 33 <= bmax);
+    let _bmax = buf.len();
+    assert(info@.len() + 33 <= _bmax);
     let bl = info.len() + 33;
     let ghost z = buf@;
     let Ghost(wi) = copy_at(buf, 32, info);

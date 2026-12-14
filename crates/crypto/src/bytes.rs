@@ -177,6 +177,42 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
     }
 }
 
+/// `copy_at` on a `Vec`: the form for code ct-check's MIR model runs on a `Vec` (it has no `&mut Vec` to `&mut [u8]`
+/// conversion), the GCM roots' outputs.
+#[ct::secret(dst, src)] #[ct::public(at)]
+pub fn copy_at_vec(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
+    requires
+        at + src@.len() <= old(dst)@.len() <= usize::MAX,
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
+        w@ == src@.len(),
+{
+    let ghost mut work: nat = 0;
+    let mut j: usize = 0;
+    while j < src.len()
+        invariant
+            j <= src@.len(),
+            work == j,
+            at + src@.len() <= old(dst)@.len() <= usize::MAX,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases src@.len() - j,
+    {
+        dst.set(at + j, src[j]);
+        j += 1;
+        proof { work = work + 1; }
+    }
+    let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[x - at]);
+        }
+    }
+    assert(dst@ =~= want);
+    Ghost(work)
+}
+
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
 /// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
@@ -188,14 +224,14 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
         w@ == src@.len(),
 {
     // dst's length is a usize
-    let dl = dst.len();
+    let _dl = dst.len();
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
         invariant
             j <= src@.len(),
             work == j,
-            at + src@.len() <= old(dst)@.len() == dl,
+            at + src@.len() <= old(dst)@.len() == _dl,
             dst@.len() == old(dst)@.len(),
             forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
             forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],

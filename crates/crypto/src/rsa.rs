@@ -167,7 +167,7 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
     let em_len: usize = (bits - 1 + 7) / 8;
     let mut em = [0u8; 512];
     let Ghost(w1) = emsa_pss_encode_into(msg, bits - 1, salt, &mut em);
-    let ems = vstd::slice::slice_subrange(em.as_slice(), 0, em_len);
+    let ems = vstd::slice::slice_subrange(&em, 0, em_len);
     let k: usize = (bits + 7) / 8;
     proof {
         assert(ems@ =~= em@.take(em_len as int));
@@ -179,6 +179,7 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
         if (ems@.len() < k) { lemma_pow_increases(256, ems@.len(), k as nat); }
     }
     let Ghost(w2) = rsasp1(n, d, ems, k, out);
+    assert(out@ =~= out@.take(k as int));
     Ghost(w1 + w2)
 }
 
@@ -355,7 +356,7 @@ fn mgf1_into(seed: &[u8; 32], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
         proof {
             lemma_mgf1_input(z, i1, input@, seed@, w);
         }
-        let (h, Ghost(wh)) = sha256_work(input.as_slice());
+        let (h, Ghost(wh)) = sha256_work(&input);
         let ghost o = blk@;
         let Ghost(wb) = copy_at(&mut blk, c * 32, h.as_slice());
         proof {
@@ -377,7 +378,7 @@ fn mgf1_into(seed: &[u8; 32], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
             blocks == (len + 31) / 32,
     ;
     let ghost o = out@;
-    let Ghost(wc) = copy_at(out, 0, vstd::slice::slice_subrange(blk.as_slice(), 0, len));
+    let Ghost(wc) = copy_at(out, 0, vstd::slice::slice_subrange(&blk, 0, len));
     proof {
         lemma_mgf1_blocks_len(seed@, blocks as nat);
         lemma_mgf1_take(o, out@, blk@, mgf1_blocks(seed@, blocks as nat), len as int);
@@ -480,7 +481,7 @@ fn emsa_pss_encode_into(msg: &[u8], em_bits: usize, salt: &[u8], out: &mut [u8])
         assert(z =~= Seq::new(72, |_j: int| 0x00u8));
         lemma_pss_mp(z, m1, mp@, m_hash@, salt@);
     }
-    let (hh, Ghost(wh)) = sha256_work(mp.as_slice());
+    let (hh, Ghost(wh)) = sha256_work(&mp);
     let ps_len: usize = em_len - 66;
     let mut db = [0u8; 512];
     let ghost z = db@;
@@ -498,8 +499,8 @@ fn emsa_pss_encode_into(msg: &[u8], em_bits: usize, salt: &[u8], out: &mut [u8])
     proof {
         lemma_mgf1_len(hh@, (em_len - 33) as nat);
     }
-    let dbs = db.as_slice();
-    let ms = mask.as_slice();
+    let dbs: &[u8] = &db;
+    let ms: &[u8] = &mask;
     let mut j: usize = 0;
     let ghost mut wl: nat = 0;
     // ct: the loop count comes from the public em_bits
@@ -1027,7 +1028,7 @@ proof fn lemma_rsq(nl: nat)
 /// RFC 8017 §5.2.1 RSASP1, form (a): m^d mod n as k octets.
 /// nl comes from the public k. n, d and em may be any length, with leading zeros; their lengths are public: pad_be_into's copy depends on them. The exponent loop runs 8k bits whatever d's length.
 /// Also the shell loader's modular power for its primality certificates (any odd modulus of at most 512 octets).
-/// Into `out`, k octets; no allocation (CTASM-R17): the padded inputs are stack buffers of the largest 8 nl, 512.
+/// Into `out[..k]`, the rest unchanged; no allocation (CTASM-R17): the padded inputs are stack buffers of the largest 8 nl, 512.
 #[inline(never)]
 #[verifier::spinoff_prover]
 #[ct::secret(n, d, em, out)] #[ct::public(k)]
@@ -1039,9 +1040,10 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize, out: &mut [u8]) -> (w: Gh
         os2ip(n@) < pow(256, k as nat),
         os2ip(d@) < os2ip(n@),
         os2ip(em@) < pow(256, k as nat),
-        old(out)@.len() == k,
+        old(out)@.len() >= k,
     ensures
-        final(out)@ == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
+        final(out)@.len() == old(out)@.len(),
+        final(out)@.take(k as int) == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
         w@ == c_rsasp1(n@.len(), d@.len(), em@.len(), k as nat),
 {
     let nl: usize = (k + 7) / 8;
@@ -1059,9 +1061,9 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize, out: &mut [u8]) -> (w: Gh
     let Ghost(w1) = pad_be_into(n, 8 * nl, &mut n_be);
     let Ghost(w2) = pad_be_into(d, k, &mut d_be);
     let Ghost(w3) = pad_be_into(em, 8 * nl, &mut em_be);
-    let ns = vstd::slice::slice_subrange(n_be.as_slice(), 0, 8 * nl);
-    let ds = vstd::slice::slice_subrange(d_be.as_slice(), 0, k);
-    let es = vstd::slice::slice_subrange(em_be.as_slice(), 0, 8 * nl);
+    let ns = vstd::slice::slice_subrange(&n_be, 0, 8 * nl);
+    let ds = vstd::slice::slice_subrange(&d_be, 0, k);
+    let es = vstd::slice::slice_subrange(&em_be, 0, 8 * nl);
     proof {
         assert(ns@ =~= n_be@.take(8 * nl as int));
         assert(ds@ =~= d_be@.take(k as int));

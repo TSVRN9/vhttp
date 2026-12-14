@@ -1687,16 +1687,20 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
             lemma_pow_increases(256, a@.len(), k as nat);
         }
     }
-    let mut s: Vec<u8> = vec![0u8; k];
-    let Ghost(w1) = rsasp1(q, e, a, k, s.as_mut_slice());
+    // the k-octet result in a stack buffer of the largest k, 512 (no allocation; ct-check's MIR model takes no
+    // `&mut Vec` to `&mut [u8]`)
+    let mut sb = [0u8; 512];
+    let Ghost(w1) = rsasp1(q, e, a, k, &mut sb);
+    let s = vstd::slice::slice_subrange(&sb, 0, k);
     proof {
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);
         lemma_os2ip_i2osp(v as nat, k as nat);
         lemma_i2osp_len(v as nat, k as nat);
+        assert(s@ =~= sb@.take(k as int));
         assert(s@.len() == k);
     }
-    let (o, Ghost(w2)) = is_one(s.as_slice());
+    let (o, Ghost(w2)) = is_one(s);
     proof {
         assert(w1 + w2 == c_modpow_is_one(q@.len(), e@.len(), a@.len()));
     }
