@@ -326,7 +326,7 @@ fn tree_gt<V>(t: &avl::Tree<V>, k: u64) -> (r: (Option<u64>, Ghost<nat>))
 }
 
 /// `tree_gt` on the Budget API.
-fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
     requires
         avl::wf(*t),
         old(bud).n() >= avl::ht(*t) + 1,
@@ -419,6 +419,13 @@ pub(super) struct EntryMap {
     n: usize,
     /// Σ of the entries' send reservations (`val(e, 9)`, `Streams::tx_held`), kept so `send_room` is O(1).
     held: u64,
+    /// ruling POLLC-R1: the ids of the entries owing a control frame (`pend::ent_ctl`), kept exact by every swap,
+    /// insert and removal (`ix_ok`).
+    ctl: avl::Tree<()>,
+    /// The ids of the entries owing STREAM data whatever the credit (`pend::ent_own`).
+    own: avl::Tree<()>,
+    /// The ids of the entries with new STREAM bytes within their own credit (`pend::ent_dat`).
+    dat: avl::Tree<()>,
 }
 
 /// An entry's sending part, if any, is well formed and has the application streams' queue capacity.
@@ -570,7 +577,7 @@ proof fn lemma_rm_held(v: Seq<Entry>, i: int, h: int)
 }
 
 /// A descent's cost at height `h` within the map's.
-proof fn lemma_hc(c: nat, h: int)
+pub(super) proof fn lemma_hc(c: nat, h: int)
     requires
         0 <= h <= map_ht(),
     ensures
@@ -583,7 +590,7 @@ proof fn lemma_hc(c: nat, h: int)
 }
 
 /// A join's cost at the taller of two heights within the map's.
-proof fn lemma_hc2(c: nat, ha: int, hb: int)
+pub(super) proof fn lemma_hc2(c: nat, ha: int, hb: int)
     requires
         0 <= ha <= map_ht(),
         0 <= hb <= map_ht(),
@@ -594,7 +601,7 @@ proof fn lemma_hc2(c: nat, ha: int, hb: int)
 }
 
 /// `c_rm()` as its three descents.
-proof fn lemma_rm_sum()
+pub(super) proof fn lemma_rm_sum()
     ensures
         avl::c_split6() * emap_ht1() + avl::c_pop() * emap_ht1() + avl::c_join2() * emap_ht1() == c_rm(),
 {
@@ -630,8 +637,14 @@ impl View for EntryMap {
     }
 }
 
-/// A map lookup's or swap's descent: at most `map_ht()` levels.
+/// A map lookup's or swap's descent (at most `map_ht()` levels), and a swap's three updates of the pending index (ruling POLLC-R1:
+/// an insert or a removal in each set, `pend::c_ixu`).
 pub open spec fn c_swap() -> nat {
+    emap_ht1() + 3 * c_rm()
+}
+
+/// A dead map's swap (`em_swap_dead`): its descent only, the pending index being drained, not kept.
+pub open spec fn c_swap_d() -> nat {
     emap_ht1()
 }
 
@@ -650,14 +663,101 @@ pub open spec fn c_rm() -> nat {
     (avl::c_split6() + avl::c_pop() + avl::c_join2()) * emap_ht1()
 }
 
-/// The root's removal (`DeadStreams::reap`): `join2` of its subtrees.
+/// The root's removal (`DeadStreams::reap`): `join2` of its subtrees, and a key popped from each pending set (so each
+/// holds at most one key per entry left, ruling POLLC-R1).
 pub open spec fn c_rm_root() -> nat {
-    avl::c_join2() * emap_ht1()
+    (avl::c_join2() + 3 * avl::c_pop()) * emap_ht1()
 }
 
 impl EntryMap {
     /// avl's search tree, its count, and each entry under its own id.
     pub(super) closed spec fn wf(&self) -> bool {
+        &&& self.wf_core()
+        &&& self.ix_ok()
+    }
+
+    /// ruling POLLC-R1: the pending sets hold exactly the due entries' ids.
+    pub(super) closed spec fn ix_ok(&self) -> bool {
+        &&& ix_exact(self@, self.ctl, 0)
+        &&& ix_exact(self@, self.own, 1)
+        &&& ix_exact(self@, self.dat, 2)
+    }
+
+    /// A dead map (`DeadStreams`): the pending sets no longer kept, each within one key per entry so the removals drain
+    /// them.
+    pub(super) closed spec fn wf_dead(&self) -> bool {
+        &&& self.wf_core()
+        &&& avl::wf(self.ctl)
+        &&& avl::wf(self.own)
+        &&& avl::wf(self.dat)
+        &&& avl::seq(self.ctl).len() <= self.n
+        &&& avl::seq(self.own).len() <= self.n
+        &&& avl::seq(self.dat).len() <= self.n
+    }
+
+    /// The pending sets (empty tree when `None`).
+    pub(super) closed spec fn ctl_set(&self) -> avl::Tree<()> {
+        self.ctl
+    }
+
+    pub(super) closed spec fn own_set(&self) -> avl::Tree<()> {
+        self.own
+    }
+
+    pub(super) closed spec fn dat_set(&self) -> avl::Tree<()> {
+        self.dat
+    }
+
+    /// Set `kind` (`pend::ent_due`).
+    pub(super) open spec fn ix_set_of(&self, kind: int) -> avl::Tree<()> {
+        if kind == 0 {
+            self.ctl_set()
+        } else if kind == 1 {
+            self.own_set()
+        } else {
+            self.dat_set()
+        }
+    }
+
+    /// The pending sets are exact, each key an entry's id.
+    pub(super) proof fn lemma_ix(&self)
+        requires
+            self.wf(),
+        ensures
+            ix_exact(self@, self.ctl_set(), 0),
+            ix_exact(self@, self.own_set(), 1),
+            ix_exact(self@, self.dat_set(), 2),
+            forall|kind: int| ix_exact(self@, #[trigger] self.ix_set_of(kind), kind),
+    {
+    }
+
+    /// The least id at least `c` in set `kind` (0 `ent_ctl`, 1 `ent_own`, 2 `ent_dat`): one descent.
+    pub(super) fn em_ge_b(&self, kind: u8, c: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            self@.len() <= max_entries(),
+            old(bud).n() >= emap_ht1(),
+        ensures
+            r is None ==> forall|x: u64| #[trigger] avl::has_key(self.ix_set_of(kind as int), x) ==> x < c,
+            r matches Some(k) ==> avl::has_key(self.ix_set_of(kind as int), k) && c <= k && forall|x: u64|
+                #[trigger] avl::has_key(self.ix_set_of(kind as int), x) && c <= x ==> k <= x,
+            old(bud).n() - final(bud).n() <= emap_ht1(),
+    {
+        proof {
+            self.lemma_ix_ht();
+            assert(max_entries() == 203) by (compute_only);
+        }
+        if kind == 0 {
+            ix_ge_b(&self.ctl, c, Tracked(bud))
+        } else if kind == 1 {
+            ix_ge_b(&self.own, c, Tracked(bud))
+        } else {
+            ix_ge_b(&self.dat, c, Tracked(bud))
+        }
+    }
+
+    /// avl's search tree, its count, each entry under its own id, and the held sum.
+    closed spec fn wf_core(&self) -> bool {
         &&& avl::wf(self.t)
         &&& self.n == avl::seq(self.t).len()
         &&& forall|i: int| 0 <= i < avl::seq(self.t).len() ==> (#[trigger] avl::seq(self.t)[i]).0 == avl::seq(
@@ -683,7 +783,7 @@ impl EntryMap {
     /// The ids strictly increase, and the count is the entries'.
     pub(super) proof fn lemma_wf(&self)
         requires
-            self.wf(),
+            self.wf() || self.wf_dead(),
         ensures
             forall|i: int, j: int| #![trigger self@[i], self@[j]] 0 <= i < j < self@.len() ==> self@[i].id < self@[j].id,
             self.n_spec() == self@.len(),
@@ -701,7 +801,7 @@ impl EntryMap {
     /// The map's height bound.
     proof fn lemma_ht(&self)
         requires
-            self.wf(),
+            self.wf_core(),
             self@.len() <= max_entries(),
         ensures
             avl::ht(self.t) <= map_ht(),
@@ -713,15 +813,43 @@ impl EntryMap {
         assert(max_entries() == 203) by (compute_only);
     }
 
+    /// The pending sets' heights within the map's (each holds at most one key per entry).
+    proof fn lemma_ix_ht(&self)
+        requires
+            self.wf(),
+            self@.len() <= max_entries(),
+        ensures
+            avl::seq(self.ctl).len() <= self@.len(),
+            avl::seq(self.own).len() <= self@.len(),
+            avl::seq(self.dat).len() <= self@.len(),
+    {
+        self.lemma_wf();
+        lemma_ix_len(self@, self.ctl, 0);
+        lemma_ix_len(self@, self.own, 1);
+        lemma_ix_len(self@, self.dat, 2);
+    }
+
+    /// A live map leaves Open whole (`Streams::into_dead`).
+    pub(super) proof fn lemma_to_dead(&self)
+        requires
+            self.wf(),
+            self@.len() <= max_entries(),
+        ensures
+            self.wf_dead(),
+    {
+        self.lemma_ix_ht();
+    }
+
     /// No entry.
     pub(super) fn em_new() -> (r: EntryMap)
         ensures
             r.wf(),
             r@ == Seq::<Entry>::empty(),
     {
-        let r = EntryMap { t: None, n: 0, held: 0 };
+        let r = EntryMap { t: None, n: 0, held: 0, ctl: None, own: None, dat: None };
         proof {
             assert(r@ =~= Seq::<Entry>::empty());
+            assert(avl::seq(r.ctl) =~= Seq::<(u64, ())>::empty());
         }
         r
     }
@@ -730,7 +858,7 @@ impl EntryMap {
     pub(super) fn em_len(&self) -> (r: usize)
         ensures
             r == self.n_spec(),
-            self.wf() ==> r == self@.len(),
+            self.wf() || self.wf_dead() ==> r == self@.len(),
     {
         self.n
     }
@@ -837,7 +965,7 @@ impl EntryMap {
                 requires
                     c <= avl::c_get() * (avl::ht(self.t) + 1),
                     avl::ht(self.t) <= map_ht(),
-                    c_swap() == map_ht() + 1,
+                    c_swap() >= map_ht() + 1,
                     avl::c_get() == 1,
             ;
         }
@@ -860,6 +988,72 @@ impl EntryMap {
             ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             r@ <= c_swap(),
+    {
+        proof {
+            self.lemma_ht();
+            self.lemma_ix_ht();
+            self.lemma_wf();
+        }
+        let ghost s0 = avl::seq(self.t);
+        let ghost e0 = *e;
+        let ghost v0 = self@;
+        let ghost (x0, z0, y0) = (self.ctl, self.own, self.dat);
+        let ghost m0 = *self;
+        let r_in = ent_res(e);
+        let (nc, no, nd) = ent_bits(e);
+        let Ghost(c) = tree_swap(&mut self.t, k, e, Ghost(i as int));
+        proof {
+            assert(*e == v0[i as int]);
+            lemma_upd_held(v0, i as int, e0, self.held as int);
+        }
+        let r_out = ent_res(e);
+        self.held = self.held - r_out + r_in;
+        // ruling POLLC-R1: the pending sets follow the entry.
+        let (oc, oo, od) = ent_bits(e);
+        let Ghost(c1) = ix_set(&mut self.ctl, k, oc, nc);
+        let Ghost(c3) = ix_set(&mut self.own, k, oo, no);
+        let Ghost(c2) = ix_set(&mut self.dat, k, od, nd);
+        proof {
+            let s1 = avl::seq(self.t);
+            assert(s1 == s0.update(i as int, (k, e0)));
+            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
+                if j != i {
+                    assert(s1[j] == s0[j]);
+                }
+            }
+            assert(self@ =~= old(self)@.update(i as int, e0));
+            lemma_ix_swap(v0, x0, self.ctl, i as int, e0, 0);
+            lemma_ix_swap(v0, z0, self.own, i as int, e0, 1);
+            lemma_ix_swap(v0, y0, self.dat, i as int, e0, 2);
+            assert(c <= emap_ht1()) by (nonlinear_arith)
+                requires
+                    c <= avl::ht(m0.t),
+                    avl::ht(m0.t) <= map_ht(),
+                    emap_ht1() == map_ht() + 1,
+            ;
+        }
+        Ghost(c + c1 + c3 + c2)
+    }
+
+    /// A dead map's swap: the tree only (the pending sets drain at removals, `em_remove_root`).
+    pub(super) fn em_swap_dead(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry) -> (r: Ghost<nat>)
+        requires
+            old(self).wf_dead(),
+            old(self)@.len() <= max_entries(),
+            i < old(self)@.len(),
+            old(self)@[i as int].id == k,
+            old(e).id == k,
+            ent_ok(*old(e)),
+        ensures
+            final(self).wf_dead(),
+            final(self).ctl_set() == old(self).ctl_set(),
+            final(self).own_set() == old(self).own_set(),
+            final(self).dat_set() == old(self).dat_set(),
+            final(self)@ == old(self)@.update(i as int, *old(e)),
+            *final(e) == old(self)@[i as int],
+            ent_ok(*final(e)),
+            final(self).root_rank() == old(self).root_rank(),
+            r@ <= c_swap_d(),
     {
         proof {
             self.lemma_ht();
@@ -886,6 +1080,53 @@ impl EntryMap {
             assert(self@ =~= old(self)@.update(i as int, e0));
         }
         Ghost(c)
+    }
+
+    /// A dead map's swap: the tree only (the pending sets drain at removals, `em_remove_root`).
+    pub(super) fn em_swap_dead_b(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_dead(),
+            old(self)@.len() <= max_entries(),
+            i < old(self)@.len(),
+            old(self)@[i as int].id == k,
+            old(e).id == k,
+            ent_ok(*old(e)),
+            old(bud).n() >= c_swap_d(),
+        ensures
+            final(self).wf_dead(),
+            final(self).ctl_set() == old(self).ctl_set(),
+            final(self).own_set() == old(self).own_set(),
+            final(self).dat_set() == old(self).dat_set(),
+            final(self)@ == old(self)@.update(i as int, *old(e)),
+            *final(e) == old(self)@[i as int],
+            ent_ok(*final(e)),
+            final(self).root_rank() == old(self).root_rank(),
+            old(bud).n() - final(bud).n() <= c_swap_d(),
+    {
+        proof {
+            self.lemma_ht();
+        }
+        let ghost s0 = avl::seq(self.t);
+        let ghost e0 = *e;
+        let ghost v0 = self@;
+        let r_in = ent_res(e);
+        tree_swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        proof {
+            assert(*e == v0[i as int]);
+            lemma_upd_held(v0, i as int, e0, self.held as int);
+        }
+        let r_out = ent_res(e);
+        self.held = self.held - r_out + r_in;
+        proof {
+            let s1 = avl::seq(self.t);
+            assert(s1 == s0.update(i as int, (k, e0)));
+            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
+                if j != i {
+                    assert(s1[j] == s0[j]);
+                }
+            }
+            assert(self@ =~= old(self)@.update(i as int, e0));
+        }
     }
 
     /// The facts `em_insert` and `em_remove` share: the map split at `k` (absent from `b` but at its front).
@@ -915,7 +1156,7 @@ impl EntryMap {
     /// `em_insert`'s view: the halves around the new entry, each entry under its id.
     proof fn lemma_insert_view(m0: EntryMap, m1: EntryMap, a: Seq<(u64, Entry)>, b: Seq<(u64, Entry)>, e: Entry)
         requires
-            m0.wf(),
+            m0.wf_core(),
             m0@.len() <= max_entries(),
             avl::wf(m1.t),
             m1.n == m0.n + 1,
@@ -924,7 +1165,7 @@ impl EntryMap {
             avl::seq(m0.t) == a + b,
             avl::seq(m1.t) == a + seq![(e.id, e)] + b,
         ensures
-            m1.wf(),
+            m1.wf_core(),
             m1@ == m0@.insert(a.len() as int, e),
     {
         let (s0, s1) = (avl::seq(m0.t), avl::seq(m1.t));
@@ -946,14 +1187,14 @@ impl EntryMap {
     /// reservation.
     proof fn lemma_remove_view(m0: EntryMap, m1: EntryMap, a: Seq<(u64, Entry)>, b: Seq<(u64, Entry)>, x: u64, v: Entry)
         requires
-            m0.wf(),
+            m0.wf_core(),
             avl::wf(m1.t),
             m1.n == m0.n - 1,
             avl::seq(m0.t) == a + seq![(x, v)] + b,
             avl::seq(m1.t) == a + b,
             m1.held as int == m0.held - val(v, 9),
         ensures
-            m1.wf(),
+            m1.wf_core(),
             m1@ == m0@.remove(a.len() as int),
             v == m0@[a.len() as int],
     {
@@ -973,7 +1214,32 @@ impl EntryMap {
     }
 
     /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
+    /// Inserts `e`, whose entry is idle (ruling POLLC-R1: the pending sets keep).
     pub(super) fn em_insert(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
+        requires
+            old(self).wf(),
+            old(self)@.len() <= max_entries(),
+            !has_id(old(self)@, e.id),
+            ent_ok(e),
+            ent_idle(e),
+        ensures
+            final(self).wf(),
+            r.0@ <= old(self)@.len(),
+            final(self)@ == old(self)@.insert(r.0@ as int, e),
+            r.1@ <= c_ins(),
+    {
+        let ghost m0 = *self;
+        let r = self.em_ins_raw(e);
+        proof {
+            lemma_ix_insert(m0@, m0.ctl, r.0@ as int, e, 0);
+            lemma_ix_insert(m0@, m0.own, r.0@ as int, e, 1);
+            lemma_ix_insert(m0@, m0.dat, r.0@ as int, e, 2);
+        }
+        r
+    }
+
+    /// Inserts `e`, due or not: its id joins the pending sets where it is due (ruling POLLC-R1).
+    pub(super) fn em_insert_due(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
         requires
             old(self).wf(),
             old(self)@.len() <= max_entries(),
@@ -981,6 +1247,49 @@ impl EntryMap {
             ent_ok(e),
         ensures
             final(self).wf(),
+            r.0@ <= old(self)@.len(),
+            final(self)@ == old(self)@.insert(r.0@ as int, e),
+            r.1@ <= c_ins() + 3 * c_ixu(),
+    {
+        let ghost m0 = *self;
+        proof {
+            self.lemma_ix_ht();
+            if avl::has_key(self.ctl, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+            if avl::has_key(self.own, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+            if avl::has_key(self.dat, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+        }
+        let (c, o, d) = ent_bits(&e);
+        let k = e.id;
+        let (r, Ghost(c0)) = self.em_ins_raw(e);
+        let Ghost(c1) = ix_set(&mut self.ctl, k, false, c);
+        let Ghost(c3) = ix_set(&mut self.own, k, false, o);
+        let Ghost(c2) = ix_set(&mut self.dat, k, false, d);
+        proof {
+            lemma_ix_insert_due(m0@, m0.ctl, self.ctl, r@ as int, e, 0);
+            lemma_ix_insert_due(m0@, m0.own, self.own, r@ as int, e, 1);
+            lemma_ix_insert_due(m0@, m0.dat, self.dat, r@ as int, e, 2);
+        }
+        (r, Ghost(c0 + c1 + c3 + c2))
+    }
+
+    /// The insert's tree work, the pending sets untouched.
+    fn em_ins_raw(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
+        requires
+            old(self).wf_core(),
+            old(self)@.len() <= max_entries(),
+            !has_id(old(self)@, e.id),
+            ent_ok(e),
+        ensures
+            final(self).wf_core(),
+            final(self).ctl_set() == old(self).ctl_set(),
+            final(self).own_set() == old(self).own_set(),
+            final(self).dat_set() == old(self).dat_set(),
             r.0@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r.0@ as int, e),
             r.1@ <= c_ins(),
@@ -1040,6 +1349,7 @@ impl EntryMap {
             old(self)@.len() <= max_entries(),
             i < old(self)@.len(),
             old(self)@[i as int].id == k,
+            ent_idle(old(self)@[i as int]),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.remove(i as int),
@@ -1100,6 +1410,12 @@ impl EntryMap {
                     c_rm() == (avl::c_split6() + avl::c_pop() + avl::c_join2()) * (map_ht() + 1),
             ;
         }
+        proof {
+            old(self).lemma_wf();
+            lemma_ix_remove(old(self)@, self.ctl, i as int, 0);
+            lemma_ix_remove(old(self)@, self.own, i as int, 1);
+            lemma_ix_remove(old(self)@, self.dat, i as int, 2);
+        }
         (v, Ghost(cs + cp + cj))
     }
 
@@ -1125,7 +1441,7 @@ impl EntryMap {
                 requires
                     c <= avl::c_first() * (avl::ht(self.t) + 1),
                     avl::ht(self.t) <= map_ht(),
-                    c_swap() == map_ht() + 1,
+                    c_swap() >= map_ht() + 1,
                     avl::c_first() == 1,
             ;
         }
@@ -1184,7 +1500,7 @@ impl EntryMap {
     /// The root's id and rank (`DeadStreams::reap` works the root: O(1) to reach, O(log n) to remove).
     pub(super) fn em_root(&self) -> (r: (u64, Ghost<usize>))
         requires
-            self.wf(),
+            self.wf_dead(),
             self@.len() > 0,
         ensures
             r.1@ == self.root_rank(),
@@ -1206,11 +1522,11 @@ impl EntryMap {
     /// Removes the root's entry: `join2` of its subtrees.
     pub(super) fn em_remove_root(&mut self) -> (r: (Entry, Ghost<nat>))
         requires
-            old(self).wf(),
+            old(self).wf_dead(),
             old(self)@.len() > 0,
             old(self)@.len() <= max_entries(),
         ensures
-            final(self).wf(),
+            final(self).wf_dead(),
             final(self)@ == old(self)@.remove(old(self).root_rank()),
             r.0 == old(self)@[old(self).root_rank()],
             r.1@ <= c_rm_root(),
@@ -1244,15 +1560,30 @@ impl EntryMap {
         proof {
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
             Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);
-            assert(cj <= c_rm_root()) by (nonlinear_arith)
+            assert(cj <= avl::c_join2() * emap_ht1()) by (nonlinear_arith)
                 requires
                     cj <= avl::c_join2() * (vstd::math::max(avl::ht(l) as int, avl::ht(r) as int) + 1),
                     avl::ht(l) <= map_ht(),
                     avl::ht(r) <= map_ht(),
-                    c_rm_root() == avl::c_join2() * (map_ht() + 1),
+                    emap_ht1() == map_ht() + 1,
+            ;
+            assert(max_entries() == 203) by (compute_only);
+        }
+        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
+        let Ghost(c1) = ix_drop1(&mut self.ctl);
+        let Ghost(c3) = ix_drop1(&mut self.own);
+        let Ghost(c2) = ix_drop1(&mut self.dat);
+        proof {
+            assert(cj + c1 + c3 + c2 <= c_rm_root()) by (nonlinear_arith)
+                requires
+                    cj <= avl::c_join2() * emap_ht1(),
+                    c1 <= avl::c_pop() * emap_ht1(),
+                    c2 <= avl::c_pop() * emap_ht1(),
+                    c_rm_root() == (avl::c_join2() + 3 * avl::c_pop()) * emap_ht1(),
+                    c3 <= avl::c_pop() * emap_ht1(),
             ;
         }
-        (v, Ghost(cj))
+        (v, Ghost(cj + c1 + c3 + c2))
     }
 }
 
@@ -1368,18 +1699,29 @@ impl EntryMap {
     {
         proof {
             self.lemma_ht();
+            self.lemma_ix_ht();
+            self.lemma_wf();
         }
         let ghost s0 = avl::seq(self.t);
         let ghost e0 = *e;
         let ghost v0 = self@;
+        let ghost (x0, z0, y0) = (self.ctl, self.own, self.dat);
+        let ghost b0 = bud.n();
         let r_in = ent_res(e);
+        let (nc, no, nd) = ent_bits(e);
         tree_swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
         proof {
             assert(*e == v0[i as int]);
             lemma_upd_held(v0, i as int, e0, self.held as int);
+            assert(b0 - bud.n() <= emap_ht1());
         }
         let r_out = ent_res(e);
         self.held = self.held - r_out + r_in;
+        // ruling POLLC-R1: the pending sets follow the entry.
+        let (oc, oo, od) = ent_bits(e);
+        ix_set_b(&mut self.ctl, k, oc, nc, Tracked(bud));
+        ix_set_b(&mut self.own, k, oo, no, Tracked(bud));
+        ix_set_b(&mut self.dat, k, od, nd, Tracked(bud));
         proof {
             let s1 = avl::seq(self.t);
             assert(s1 == s0.update(i as int, (k, e0)));
@@ -1389,18 +1731,90 @@ impl EntryMap {
                 }
             }
             assert(self@ =~= old(self)@.update(i as int, e0));
+            lemma_ix_swap(v0, x0, self.ctl, i as int, e0, 0);
+            lemma_ix_swap(v0, z0, self.own, i as int, e0, 1);
+            lemma_ix_swap(v0, y0, self.dat, i as int, e0, 2);
         }
     }
 
+    /// `em_insert` on the Budget API.
     pub(super) fn em_insert_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf(),
             old(self)@.len() <= max_entries(),
             !has_id(old(self)@, e.id),
             ent_ok(e),
+            ent_idle(e),
             old(bud).n() >= c_ins(),
         ensures
             final(self).wf(),
+            r@ <= old(self)@.len(),
+            final(self)@ == old(self)@.insert(r@ as int, e),
+            old(bud).n() - final(bud).n() <= c_ins(),
+    {
+        let ghost m0 = *self;
+        let r = self.em_ins_raw_b(e, Tracked(bud));
+        proof {
+            lemma_ix_insert(m0@, m0.ctl, r@ as int, e, 0);
+            lemma_ix_insert(m0@, m0.own, r@ as int, e, 1);
+            lemma_ix_insert(m0@, m0.dat, r@ as int, e, 2);
+        }
+        r
+    }
+
+    /// `em_insert_due` on the Budget API.
+    pub(super) fn em_insert_due_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
+        requires
+            old(self).wf(),
+            old(self)@.len() <= max_entries(),
+            !has_id(old(self)@, e.id),
+            ent_ok(e),
+            old(bud).n() >= c_ins() + 3 * c_ixu(),
+        ensures
+            final(self).wf(),
+            r@ <= old(self)@.len(),
+            final(self)@ == old(self)@.insert(r@ as int, e),
+            old(bud).n() - final(bud).n() <= c_ins() + 3 * c_ixu(),
+    {
+        let ghost m0 = *self;
+        proof {
+            self.lemma_ix_ht();
+            if avl::has_key(self.ctl, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+            if avl::has_key(self.own, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+            if avl::has_key(self.dat, e.id) {
+                assert(has_id(m0@, e.id));
+            }
+        }
+        let (c, o, d) = ent_bits(&e);
+        let k = e.id;
+        let r = self.em_ins_raw_b(e, Tracked(bud));
+        ix_set_b(&mut self.ctl, k, false, c, Tracked(bud));
+        ix_set_b(&mut self.own, k, false, o, Tracked(bud));
+        ix_set_b(&mut self.dat, k, false, d, Tracked(bud));
+        proof {
+            lemma_ix_insert_due(m0@, m0.ctl, self.ctl, r@ as int, e, 0);
+            lemma_ix_insert_due(m0@, m0.own, self.own, r@ as int, e, 1);
+            lemma_ix_insert_due(m0@, m0.dat, self.dat, r@ as int, e, 2);
+        }
+        r
+    }
+
+    fn em_ins_raw_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
+        requires
+            old(self).wf_core(),
+            old(self)@.len() <= max_entries(),
+            !has_id(old(self)@, e.id),
+            ent_ok(e),
+            old(bud).n() >= c_ins(),
+        ensures
+            final(self).wf_core(),
+            final(self).ctl_set() == old(self).ctl_set(),
+            final(self).own_set() == old(self).own_set(),
+            final(self).dat_set() == old(self).dat_set(),
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
@@ -1464,6 +1878,7 @@ impl EntryMap {
             old(self)@.len() <= max_entries(),
             i < old(self)@.len(),
             old(self)@[i as int].id == k,
+            ent_idle(old(self)@[i as int]),
             old(bud).n() >= c_rm(),
         ensures
             final(self).wf(),
@@ -1505,6 +1920,10 @@ impl EntryMap {
         self.held = self.held - rv;
         proof {
             Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
+            old(self).lemma_wf();
+            lemma_ix_remove(old(self)@, self.ctl, i as int, 0);
+            lemma_ix_remove(old(self)@, self.own, i as int, 1);
+            lemma_ix_remove(old(self)@, self.dat, i as int, 2);
         }
         v
     }
@@ -1636,12 +2055,12 @@ impl EntryMap {
 
     pub(super) fn em_remove_root_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
         requires
-            old(self).wf(),
+            old(self).wf_dead(),
             old(self)@.len() > 0,
             old(self)@.len() <= max_entries(),
             old(bud).n() >= c_rm_root(),
         ensures
-            final(self).wf(),
+            final(self).wf_dead(),
             final(self)@ == old(self)@.remove(old(self).root_rank()),
             r == old(self)@[old(self).root_rank()],
             old(bud).n() - final(bud).n() <= c_rm_root(),
@@ -1662,13 +2081,14 @@ impl EntryMap {
             avl::lemma_join2_order(l, r, x);
             lemma2_to64();
             lemma2_to64_rest();
-            assert(avl::c_join2() * (vstd::math::max(avl::ht(l) as int, avl::ht(r) as int) + 1) <= c_rm_root())
-                by (nonlinear_arith)
+            assert(avl::c_join2() * (vstd::math::max(avl::ht(l) as int, avl::ht(r) as int) + 1) <= avl::c_join2()
+                * emap_ht1()) by (nonlinear_arith)
                 requires
                     avl::ht(l) <= map_ht(),
                     avl::ht(r) <= map_ht(),
-                    c_rm_root() == avl::c_join2() * (map_ht() + 1),
+                    emap_ht1() == map_ht() + 1,
             ;
+            assert(max_entries() == 203) by (compute_only);
         }
         let t2 = avl::join2_b(l, r, Tracked(bud));
         self.t = t2;
@@ -1679,6 +2099,10 @@ impl EntryMap {
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
+        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
+        ix_drop1_b(&mut self.ctl, Tracked(bud));
+        ix_drop1_b(&mut self.own, Tracked(bud));
+        ix_drop1_b(&mut self.dat, Tracked(bud));
         proof {
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
             Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);

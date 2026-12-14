@@ -29,6 +29,47 @@ impl Connection {
         self.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.probe_fits(k) ==> !self.probe_owed_spec(k)
     }
 
+    /// ruling POLLC-R1: an owed stream frame fits the datagram the next `poll_transmit` builds: the 1-RTT space live
+    /// with a packet number left (§12.3), the active path's MTU not failed, a record slot with the window's room
+    /// (`rec_room_ok`), and room at the active path's budget for the largest ACK, a PING and `POLL_MIN` bytes (in which
+    /// `Streams::poll_frames` always sends an owed frame).
+    pub open(super) spec fn stream_fits(&self) -> bool {
+        &&& self.live(PacketKind::OneRtt)
+        &&& self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX
+        &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
+        &&& self.rec_room_ok(PacketKind::OneRtt)
+        &&& self.room_spec(PacketKind::OneRtt, self.left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1
+            + crate::streams::POLL_MIN
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+    //# From any state that is one of "Ready", "Send", or "Data Sent", an
+    //# application can signal that it wishes to abandon transmission of
+    //# stream data.  Alternatively, an endpoint might receive a STOP_SENDING
+    //# frame from its peer.  In either case, the endpoint sends a
+    //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
+    //# state.
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
+    /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
+    /// 9000 §3.1, §3.5, §4, §13.3).
+    pub open(super) spec fn streams_out(&self) -> bool {
+        self.lc.phase_spec() is Open && self.stream_fits() ==> (self.streams matches Some(s) ==> s.tx_clear())
+    }
+
+    /// `tx_kept` keeps `stream_fits`.
+    pub(super) proof fn lemma_stream_fits_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+        ensures
+            self.stream_fits() == o.stream_fits(),
+    {
+        self.lemma_probe_kept(o);
+        assert(self.probe_fits(PacketKind::OneRtt) == o.probe_fits(PacketKind::OneRtt));
+        assert(self.header_bytes_spec(PacketKind::OneRtt) == o.header_bytes_spec(PacketKind::OneRtt));
+        self.lemma_tx_kept(o);
+    }
+
     /// A connection that is not Open owes no `poll_transmit` a probe.
     pub(super) proof fn lemma_probes_out_shut(c: Connection)
         requires
@@ -122,6 +163,8 @@ impl Connection {
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
+            // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
+            r.1 + FULL_ACK_LEN + 1 >= room,
     {
         let (mut fs, mut left) = if probe {
             let (f, l) = self.start_frames(k, room - 1, now);
@@ -185,6 +228,10 @@ impl Connection {
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
+            // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
+            // and no ack-eliciting frame, had a stream poll that found nothing owed.
+            k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
+                == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
         proof {
             reveal(Connection::tx_frame);

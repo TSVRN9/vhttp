@@ -298,7 +298,7 @@ impl Streams {
         proof {
             lemma_entries_bound(s0);
         }
-        let (Ghost(r), _) = self.entries.em_insert(e);
+        let (Ghost(r), _) = self.entries.em_insert_due(e);
         if fin {
             self.fins = Ghost(self.fins@.insert(id));
         }
@@ -748,7 +748,7 @@ impl Streams {
         requires
             old(self).wf(),
             !old(self).failed_spec(),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
@@ -756,7 +756,7 @@ impl Streams {
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
             peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -768,7 +768,7 @@ impl Streams {
         }
         let ghost s0 = *self;
         proof {
-            assert(c_ins() >= 3 * c_swap()) by (compute_only);
+            assert(3 * c_swap() >= 3 * c_ixu()) by (compute_only);
         }
         let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         let r = if found {
@@ -893,9 +893,9 @@ impl Streams {
             old(self).wf(),
             !has_id(old(self).entries@, id),
             data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
         ensures
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
             final(self).wf(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
@@ -943,7 +943,7 @@ impl Streams {
         proof {
             lemma_entries_bound(s0);
         }
-        let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
+        let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
         if fin {
             self.fins = Ghost(self.fins@.insert(id));
         }

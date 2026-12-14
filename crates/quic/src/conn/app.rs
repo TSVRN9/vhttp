@@ -171,9 +171,10 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 /// `stream_write_b`'s map work: its room lookup (`send_room_b`), `Streams::write_b`'s (two lookups, an insert and
-/// a descent) and the flush's (`flush_b`: a lookup and two swaps).
+/// a descent; the insert's pending-set updates, or the found entry's swaps, are three swaps more) and the flush's (`flush_b`: a lookup and two
+/// swaps).
 pub open spec fn c_wmap() -> nat {
-    4 * c_find() + 4 * c_swap() + c_ins()
+    4 * c_find() + 7 * c_swap() + c_ins()
 }
 
 /// `Connection::write_refused` on the streams: stream `id` takes no write of the bytes its room allows.
@@ -361,7 +362,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2 * c_swap() + c_ins(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 5 * c_swap() + c_ins(),
         ensures
             final(self).wf(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
@@ -371,7 +372,7 @@ impl Connection {
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 5
                 * c_swap() + c_ins(),
             Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
             Connection::rs_kept(*old(self), *final(self)),
@@ -396,7 +397,7 @@ impl Connection {
         requires
             old(s).wf(),
             !old(s).failed_spec(),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 2 * c_swap() + c_ins(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 5 * c_swap() + c_ins(),
         ensures
             final(s).wf(),
             !final(s).failed_spec(),
@@ -407,7 +408,7 @@ impl Connection {
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(s).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> (final(s).tx_part(id) matches Some(p)
                 && p.fin_written_spec()) == (fin && n == data@.len()),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 2
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 5
                 * c_swap() + c_ins(),
             // QS-4b: nothing written, or a write that may end `id`'s sending part by our FIN.
             *final(s) == *old(s) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None),
