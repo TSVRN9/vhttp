@@ -71,7 +71,7 @@ fn fetch(img: &Image, pc: u64) -> (r: Option<(crate::isa::Instr, usize)>) {
 
 /// Record `s` at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
 fn absorb(at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
-    let s = norm_x(s);
+    let s = crate::infer_norm::points_x(norm_x(s));
     let lb = lower_bound(at, pc);
     let mut k = lb;
     while k < at.len() && at[k].0 == pc
