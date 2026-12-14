@@ -308,19 +308,22 @@ fn stop_sending_reaps_by_pump() {
         s.on_frame_acked(f);
     }
     assert_eq!(s.open_streams(), 1);
+    // Released while the part is still queued: the entry stays until the pump has drained it (M26).
+    s.release(0);
+    assert_eq!(s.open_streams(), 1);
     let mut ev = Vec::new();
     let mut steps = 0;
     while s.stream_backlog() {
         assert!(steps < 1000, "still backlog after {steps} steps");
         assert_eq!(s.send_room(4), ROOM);
         assert_eq!(s.open_streams(), 1);
+        // The window is held until the slot is empty (M27: a reap that zeroes it with nodes left).
+        assert!(s.send_td_len(0) == Some(0) || s.send_td_window(0) > Some(0));
         let _ = s.deliver_some(4096, &mut ev);
         steps += 1;
     }
     assert!(steps >= 1, "{steps} steps");
     s.on_polled_all(&ev);
     assert_eq!(s.send_room(4), ROOM);
-    assert_eq!(s.open_streams(), 1);
-    s.release(0);
     assert_eq!(s.open_streams(), 0);
 }
