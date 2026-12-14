@@ -107,7 +107,7 @@ pub proof fn lemma_urange(lo: int, hi: int, a: u64)
 }
 
 /// A view's length in bytes (a length word is 0 in the state).
-pub open spec fn vlen(v: ArgView) -> int { match v.len { ViewLen::Fixed(n) => n as int, ViewLen::At(_) => 0 } }
+pub open spec fn vlen(v: ArgView) -> int { match v.len { ViewLen::Fixed(n) => n as int, ViewLen::At(_, _) => 0 } }
 
 /// The addresses of views `0..k`.
 pub open spec fn vdom(vs: Seq<ArgView>, k: nat) -> Set<u64>
@@ -376,7 +376,7 @@ pub proof fn lemma_views_at(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<u64>
         assert(loc_ok(vs[k].ptr, sa));
         lemma_loc_val(img, b, mem0, w0, sym, seed, d, ret, vs[k].ptr);
         lemma_locv_ptr(vs, sa, k);
-        if let ViewLen::At(l) = vs[k].len {
+        if let ViewLen::At(l, _) = vs[k].len {
             lemma_loc_val(img, b, mem0, w0, sym, seed, d, ret, l);
             lemma_locv_len(vs, sa, k);
         }
@@ -559,9 +559,9 @@ pub proof fn witness_seed_core()
 {
     reveal_with_fuel(go, 4);
     let pair = ArgAbi::Pair { a: 8, b: 8 };
-    let v0 = ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi)), secret: true, writable: false };
-    let v1 = ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx)), secret: false, writable: false };
-    let k = PKind::RefBytes { mutable: false };
+    let v0 = ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: true, writable: false };
+    let v1 = ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx), 1), secret: false, writable: false };
+    let k = PKind::RefElems { elem_size: 1, mutable: false };
     let r = seed_core(seq![pair, pair], ArgAbi::Ignore, seq![k, k], seq![true, false]);
     assert(r == Some((Seq::<(Loc, u8)>::empty(), seq![v0, v1], 0nat))) by {
         assert(loc_n(0) == Loc::Reg(Gpr::Rdi) && loc_n(1) == Loc::Reg(Gpr::Rsi) && loc_n(2) == Loc::Reg(Gpr::Rdx) && loc_n(3) == Loc::Reg(Gpr::Rcx));
@@ -572,7 +572,7 @@ pub proof fn witness_seed_core()
     // sret first
     let rs = seed_core(seq![pair], ArgAbi::Indirect { size: 32 }, seq![k], seq![false]);
     let sret = ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::Fixed(32), secret: true, writable: true };
-    let w = ArgView { ptr: Loc::Reg(Gpr::Rsi), len: ViewLen::At(Loc::Reg(Gpr::Rdx)), secret: false, writable: false };
+    let w = ArgView { ptr: Loc::Reg(Gpr::Rsi), len: ViewLen::At(Loc::Reg(Gpr::Rdx), 1), secret: false, writable: false };
     assert(rs is Some);
     assert(rs->Some_0.1 =~= seq![sret, w]);
     // a public u32, a secret u64

@@ -2,14 +2,16 @@
 # <root path><TAB><blocking task>. ct-check's asm step fails on a reject of a root not listed here, on a listed root that
 # no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
 # Tasks: A10b allocating root (_into); A11 (done: build-std with compiler-builtins-mem and -Zplt=yes, .cargo/shipped.toml; no line
-# carries it now); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
-# SEED-SLICE seed: a `&[T]` parameter with T wider than a byte (design 7 widening, coordinator's ruling); DOM-SHIFT
-# judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left); DOM-LEN judge: an access
-# in bounds only through a relation the domain does not keep. CT-ASM DOM (b) keeps `len_k + c` (mod 2^64) and per-state
-# length ranges, which folds LLVM's `len - a > b - a` checks; still open: a register offset or sum compared with the
-# length, then the access through the other register (`lea c(%r)`/`lea (%a,%b)`; cmp; `(%base,%r)`: p256 load_be64,
-# b64_dec, pkcs8 copy_at, sha256 compress, hmac/hkdf key[i + 1]), and vectorized trip counts under a min chain
-# (rsa big::lt `movups`, reset_scan `shl $4` index, memcpy's `rep movsq` count).
+# carries it now); DOM-SHIFT judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left);
+# DOM-LEN judge: an access in bounds only through a relation the domain does not keep. CT-ASM DOM (b) keeps `len_k + c`
+# (mod 2^64, a byte view's length word) and per-state length ranges, which folds LLVM's `len - a > b - a` checks; still
+# open: a register offset or sum compared with the length, then the access through the other register (`lea c(%r)` or
+# `lea (%a,%b)`; cmp; `(%base,%r)`: p256 load_be64, b64_dec, pkcs8 copy_at, sha256 compress, hmac/hkdf key[i + 1]), and
+# trip counts under a min chain (rsa big::lt `movups`, reset_scan `shl $4` index, memcpy's `rep movsq` count);
+# DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4`
+# then `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only
+# by the byte extent (CT-ASM DEC-HI8 task). DEC-HI8, SEED-SLICE and SEED-CAST (integer-class `Cast` returns) are done
+# (COORD-CT11, COORD-CT12, COORD-CT15).
 crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
@@ -21,21 +23,22 @@ crypto::sha256::sha256	DOM-LEN
 crypto::sha256::sha256_block	DOM-LEN
 loader::load::b64::b64_dec	DOM-LEN
 loader::load::dershape::der_shape	A10b
-loader::load::pem::pem_text	SEED-SLICE
+loader::load::pem::pem_text	DOM-ELEM
 loader::load::pemshape::pem_shape	A10b
 loader::load::pkcs8::pkcs8_fill	DOM-LEN
-loader::load::pratt::check_nodes	SEED-SLICE
-loader::load::pratt::key_cert_fill	SEED-SLICE
-loader::load::pratt::prime_listed	SEED-SLICE
+loader::load::pratt::check_nodes	DOM-ELEM
+loader::load::pratt::key_cert_fill	DOM-LEN
+loader::load::pratt::prime_listed	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
 quic::cid::reset_scan	DOM-LEN
+quic::hp::hp_mask	DOM-LEN
 quic::pkt_ct::open_ct	A10b
 quic::pkt_ct::seal_ct	A10b
 quictls::keys::packet_keys	A10b
-tls::hkdf_label::derive_secret	DEC-HI8
+tls::hkdf_label::derive_secret	DOM-LEN
 tls::hkdf_label::hkdf_expand_label	A10b
-tls::schedule::app_secrets	DEC-HI8
-tls::schedule::finished_key	DEC-HI8
+tls::schedule::app_secrets	DOM-LEN
+tls::schedule::finished_key	DOM-LEN
 tls::schedule::handshake_secrets	DOM-LEN
 tls::schedule::master_secret	DOM-LEN
-tls::schedule::verify_data	DEC-HI8
+tls::schedule::verify_data	DOM-LEN

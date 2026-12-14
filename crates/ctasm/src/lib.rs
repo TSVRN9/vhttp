@@ -56,6 +56,7 @@ pub mod sound_val;
 pub mod sound_acc;
 pub mod sound_rd;
 pub mod sound_wr;
+pub mod sound_hb;
 pub mod sound_opnd;
 pub mod sound_sse_lane;
 pub mod sound_sse_mem;

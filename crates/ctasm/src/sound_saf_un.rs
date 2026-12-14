@@ -170,6 +170,8 @@ pub proof fn lemma_un2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, n
 pub proof fn lemma_un2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Unary, w: Width, dst: Opnd)
     ensures core2_ok(e, f, c, Instr::Un { op, w, dst }, a0, s1, s2, nx),
 {
+    hide(read_opnd);
+    hide(write_opnd);
     let i = Instr::Un { op, w, dst };
     if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {

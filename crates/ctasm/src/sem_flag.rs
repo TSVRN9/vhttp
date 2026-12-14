@@ -132,7 +132,7 @@ proof fn witness_bt(ctx: Ctx, s: MState)
         assert(s.gpr[gpr_index(Gpr::Rax) as int] as nat == 2);
         assert(bit_loc(s, Width::W8, Opnd::Reg(Gpr::Rax), false) == Some((0int, 2nat)));
         assert(read_opnd(s, Opnd::Reg(Gpr::R12), Width::W8, s.rip) == Some((4u64, Seq::<Leak>::empty())));
-        assert(bit(4, 2));
+        assert(bit(4, 2)) by (compute);
     }
 }
 

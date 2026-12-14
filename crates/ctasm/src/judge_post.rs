@@ -64,6 +64,7 @@ pub open spec fn xop_pub(e: Env, a: AbsSt, o: Opnd, next: u64) -> bool {
         Opnd::Xmm(y) => y < 16 && a.xmm[y as int] == 0,
         Opnd::Reg(r) => gpr(a, r).sec == 0,
         Opnd::Imm(_) => true,
+        Opnd::RegH(_) => false,
         Opnd::Mem(m) => acc(e, a, m, next, 8, false) matches Some((r, rg)) && forall|j: int| 0 <= j < 8 ==> !#[trigger] mem_sec(a, r, rg, j),
     }
 }

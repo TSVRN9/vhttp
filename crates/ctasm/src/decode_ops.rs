@@ -123,6 +123,18 @@ pub open spec fn mrm(bs: Seq<u8>, at: nat, p: Pfx, w: Width, regop: bool) -> Opt
     }
 }
 
+/// The ModRM fields of a row that decodes `ah`..`bh` (CT-ASM DEC-HI8): no byte register is refused, and at `w` = W1
+/// the r/m register goes through `byte_opnd` (`mrm` at W8 is `modrm` unrestricted).
+pub open spec fn mrm_h(bs: Seq<u8>, at: nat, p: Pfx, w: Width) -> Option<(u8, Opnd, nat)> {
+    match mrm(bs, at, p, Width::W8, false) {
+        Some((reg, o, end)) => Some((reg, wopnd(p, w, o), end)),
+        None => None,
+    }
+}
+
+/// A register operand of width `w`: `byte_opnd` at W1, unchanged otherwise.
+pub open spec fn wopnd(p: Pfx, w: Width, o: Opnd) -> Opnd { if w == Width::W1 { byte_opnd(p, o) } else { o } }
+
 pub proof fn lemma_modrm_bound(bs: Seq<u8>, at: nat, p: Pfx)
     ensures modrm(bs, at, p) matches Some((_, _, l)) ==> 1 <= l && at + l <= bs.len(),
 {
@@ -266,6 +278,26 @@ pub fn mrm_x(s: &[u8], at: usize, p: Pfx, w: Width, regop: bool) -> (r: Option<(
                 Some((reg, o, at + l))
             }
         },
+        None => None,
+    }
+}
+
+pub fn wopnd_x(p: Pfx, w: Width, o: Opnd) -> (r: Opnd)
+    ensures r == wopnd(p, w, o),
+{
+    if matches!(w, Width::W1) { byte_opnd_x(p, o) } else { o }
+}
+
+/// `mrm_h` on a buffer.
+pub fn mrm_h_x(s: &[u8], at: usize, p: Pfx, w: Width) -> (r: Option<(u8, Opnd, usize)>)
+    ensures
+        match mrm_h(s@, at as nat, p, w) {
+            Some((a, b, c)) => r == Some((a, b, c as usize)),
+            None => r is None,
+        },
+{
+    match mrm_x(s, at, p, Width::W8, false) {
+        Some((reg, o, end)) => Some((reg, wopnd_x(p, w, o), end)),
         None => None,
     }
 }

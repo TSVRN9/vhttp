@@ -322,21 +322,42 @@ pub proof fn lemma_pub_at_cmp(a: AbsSt, c: Option<CmpFact>, r: Region, o: int)
 }
 
 /// `rd` ignores the recorded comparison.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rd_cmp(e: Env, a: AbsSt, c: Option<CmpFact>, o: Opnd, w: Width, nx: u64)
     ensures rd(e, AbsSt { cmp: c, ..a }, o, w, nx) == rd(e, a, o, w, nx),
 {
+    match o {
+        Opnd::Mem(m) => lemma_rd_cmp_mem(e, a, c, m, w, nx),
+        _ => {},
+    }
+}
+
+/// `lemma_rd_cmp`'s memory operand (split for its rlimit).
+pub proof fn lemma_rd_cmp_mem(e: Env, a: AbsSt, c: Option<CmpFact>, m: Mem, w: Width, nx: u64)
+    ensures rd(e, AbsSt { cmp: c, ..a }, Opnd::Mem(m), w, nx) == rd(e, a, Opnd::Mem(m), w, nx),
+{
+    lemma_acc_cmp(e, a, c, m, nx, width_bytes(w));
+    if let Some((r, rg)) = crate::judge_mem::acc(e, a, m, nx, width_bytes(w), false) {
+        lemma_load_cmp(e, a, c, r, rg, w);
+    }
+}
+
+/// `acc` (a read) ignores the recorded comparison.
+#[verifier::spinoff_prover]
+pub proof fn lemma_acc_cmp(e: Env, a: AbsSt, c: Option<CmpFact>, m: Mem, nx: u64, n: nat)
+    ensures crate::judge_mem::acc(e, AbsSt { cmp: c, ..a }, m, nx, n, false) == crate::judge_mem::acc(e, a, m, nx, n, false),
+{
     reveal(crate::judge_mem::acc);
+}
+
+/// `load` ignores the recorded comparison.
+#[verifier::spinoff_prover]
+pub proof fn lemma_load_cmp(e: Env, a: AbsSt, c: Option<CmpFact>, r: Region, rg: Range, w: Width)
+    ensures crate::judge_mem::load(e, AbsSt { cmp: c, ..a }, r, rg, w) == crate::judge_mem::load(e, a, r, rg, w),
+{
     let a2 = AbsSt { cmp: c, ..a };
-    if let Opnd::Mem(m) = o {
-        assert(crate::judge_mem::acc(e, a2, m, nx, width_bytes(w), false) == crate::judge_mem::acc(e, a, m, nx, width_bytes(w), false));
-        if let Some((r, rg)) = crate::judge_mem::acc(e, a, m, nx, width_bytes(w), false) {
-            assert forall|j: int| crate::judge_mem::mem_sec(a2, r, rg, j) == crate::judge_mem::mem_sec(a, r, rg, j) by {
-                assert(all_pub(a2, r, rg.lo + j, rg.hi + j) == all_pub(a, r, rg.lo + j, rg.hi + j)) by {
-                    assert forall|q: int| pub_at(a2, r, q) == pub_at(a, r, q) by { lemma_pub_at_cmp(a, c, r, q); }
-                }
-            }
-            assert(crate::judge_mem::load(e, a2, r, rg, w) == crate::judge_mem::load(e, a, r, rg, w));
+    assert forall|j: int| crate::judge_mem::mem_sec(a2, r, rg, j) == crate::judge_mem::mem_sec(a, r, rg, j) by {
+        assert(all_pub(a2, r, rg.lo + j, rg.hi + j) == all_pub(a, r, rg.lo + j, rg.hi + j)) by {
+            assert forall|q: int| pub_at(a2, r, q) == pub_at(a, r, q) by { lemma_pub_at_cmp(a, c, r, q); }
         }
     }
 }

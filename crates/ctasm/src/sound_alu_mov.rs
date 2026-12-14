@@ -549,6 +549,32 @@ pub proof fn k1_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: W
     let same = dst is Reg && dst == src;
     lemma_alu_val_ok_alu_mov(f, op, w, p, q, x, y, c, csec, same);
     lemma_alu_desc_alu_mov(e, f, a, s, op, w, dst, src, nx, p, q, x, y, c, csec, same);
+    k1_alu_tail_alu_mov(e, f, a, s, op, w, dst, src, nx, p, q, x, y, c);
+}
+
+/// `k1_alu_alu_mov` once the operands, carry and result are related: the flags, then the write.
+#[verifier::spinoff_prover]
+pub proof fn k1_alu_tail_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64,
+    p: AbsVal, q: AbsVal, x: u64, y: u64, c: bool)
+    requires
+        opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
+        rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q), s.rip == wrap(f.b + nx),
+        (op is Adc || op is Sbb) ==> s.flags.cf is Some,
+        read_opnd(s, dst, w, wrap(f.b + nx)) matches Some((v, _)) && v == x,
+        read_opnd(s, src, w, wrap(f.b + nx)) matches Some((v, _)) && v == y,
+        c == (if op is Adc || op is Sbb { flag_at(s.flags, 0)->Some_0 } else { false }),
+        ({
+            let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
+            let same = dst is Reg && dst == src;
+            &&& desc(e, f, alu_a1(a, op, w, dst, src, p, q, csec, same), with_flags(s, alu_flags(op, w, x, y, c, alu_val(op, w, x, y, c))))
+            &&& val_ok(f, alu_abs(op, w, p, q, csec, same), alu_val(op, w, x, y, c))
+        }),
+    ensures k1_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s),
+{
+    reveal(post_alu);
+    let n = wrap(f.b + nx);
+    let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
+    let same = dst is Reg && dst == src;
     let fv = alu_flags(op, w, x, y, c, alu_val(op, w, x, y, c));
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
@@ -789,9 +815,9 @@ pub proof fn lemma_post_alu_rd(e: Env, a: AbsSt, op: Alu, w: Width, dst: Opnd, s
     reveal(post_alu);
 }
 
-/// `k2_alu_alu_mov` once both runs' operands and carries are read and related: the results, then the flags and write.
+/// `k2_alu_alu_mov` once both runs' operands and carries are read and related: the results related.
 #[verifier::spinoff_prover]
-pub proof fn k2_alu_mid_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
+pub proof fn k2_alu_rel_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None, w != Width::W16,
@@ -810,22 +836,23 @@ pub proof fn k2_alu_mid_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
         c1 == (if op is Adc || op is Sbb { flag_at(s1.flags, 0)->Some_0 } else { false }),
         c2 == (if op is Adc || op is Sbb { flag_at(s2.flags, 0)->Some_0 } else { false }),
         !((op is Adc || op is Sbb) && a.flags[0] is Sec) ==> c1 == c2,
-    ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
+    ensures ({
+        let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
+        let same = dst is Reg && dst == src;
+        let r = alu_abs(op, w, p, q, csec, same);
+        let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
+        let t1 = with_flags(s1, alu_flags(op, w, x1, y1, c1, alu_val(op, w, x1, y1, c1)));
+        let t2 = with_flags(s2, alu_flags(op, w, x2, y2, c2, alu_val(op, w, x2, y2, c2)));
+        &&& desc(e, f, a1, t1) && desc(e, f, a1, t2) && agree(e, f, a1, t1, t2)
+        &&& lanes_eq(r.sec, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2))
+        &&& val_ok(f, r, alu_val(op, w, x1, y1, c1)) && val_ok(f, r, alu_val(op, w, x2, y2, c2))
+    }),
 {
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
     let same = dst is Reg && dst == src;
     lemma_alu_val_ok_alu_mov(f, op, w, p, q, x1, y1, c1, csec, same);
     lemma_alu_val_ok_alu_mov(f, op, w, p, q, x2, y2, c2, csec, same);
     lemma_alu_agree_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2, csec, same);
-    if op is Cmp || op is Test {
-        k2_alu_cmp_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
-    } else if op is And || op is Or || op is Xor {
-        k2_alu_logic_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
-    } else if op is Add || op is Sub {
-        k2_alu_arith_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
-    } else {
-        k2_alu_carry_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
-    }
 }
 
 #[verifier::spinoff_prover]
@@ -855,7 +882,16 @@ pub proof fn k2_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
             assert(flag_at(s1.flags, 0) == flag_at(s2.flags, 0));
         }
     }
-    k2_alu_mid_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    k2_alu_rel_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    if op is Cmp || op is Test {
+        k2_alu_cmp_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    } else if op is And || op is Or || op is Xor {
+        k2_alu_logic_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    } else if op is Add || op is Sub {
+        k2_alu_arith_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    } else {
+        k2_alu_carry_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2);
+    }
 }
 
 // ---- the group ----

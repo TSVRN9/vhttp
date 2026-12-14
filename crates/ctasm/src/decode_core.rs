@@ -72,10 +72,19 @@ pub open spec fn gpr_of(n: u8) -> Gpr {
 }
 
 /// An 8-bit register operand names `al`..`bl`, `spl`..`dil` or `r8b`..`r15b` only: without REX, numbers 4-7 are
-/// `ah`/`ch`/`dh`/`bh` (SDM Vol. 2 §2.2.1.2, Table 3-1), which the AST has no name for. Every W1 clause of a group
-/// demands this of its register operands.
+/// `ah`/`ch`/`dh`/`bh` (SDM Vol. 2 §2.2.1.2, Table 3-1). Every W1 clause of a group demands this of its register
+/// operands, except the rows that decode those through `byte_opnd` (`decode_mov`'s 88/8A and 0F B6/BE).
 pub open spec fn byte_reg_ok(p: Pfx, o: Opnd) -> bool {
     match o { Opnd::Reg(g) => p.rex is Some || gpr_index(g) < 4, _ => true }
+}
+
+/// A byte-wide register operand as the CPU reads it (SDM Vol. 2 §2.2.1.2, Table 3-1): without REX, numbers 4-7 are
+/// `ah`/`ch`/`dh`/`bh`, the high byte of rax/rcx/rdx/rbx; with REX they are `spl`..`dil` (kept as `Reg`).
+pub open spec fn byte_opnd(p: Pfx, o: Opnd) -> Opnd {
+    match o {
+        Opnd::Reg(g) => if p.rex is None && 4 <= gpr_index(g) && gpr_index(g) < 8 { Opnd::RegH(gpr_of((gpr_index(g) - 4) as u8)) } else { o },
+        _ => o,
+    }
 }
 
 /// Little-endian reads.
@@ -259,6 +268,18 @@ pub fn gpr_of_x(n: u8) -> (g: Gpr)
         0 => Gpr::Rax, 1 => Gpr::Rcx, 2 => Gpr::Rdx, 3 => Gpr::Rbx, 4 => Gpr::Rsp, 5 => Gpr::Rbp, 6 => Gpr::Rsi,
         7 => Gpr::Rdi, 8 => Gpr::R8, 9 => Gpr::R9, 10 => Gpr::R10, 11 => Gpr::R11, 12 => Gpr::R12, 13 => Gpr::R13,
         14 => Gpr::R14, _ => Gpr::R15,
+    }
+}
+
+pub fn byte_opnd_x(p: Pfx, o: Opnd) -> (r: Opnd)
+    ensures r == byte_opnd(p, o),
+{
+    match o {
+        Opnd::Reg(g) => if p.rex.is_none() {
+            match g { Gpr::Rsp => Opnd::RegH(Gpr::Rax), Gpr::Rbp => Opnd::RegH(Gpr::Rcx), Gpr::Rsi => Opnd::RegH(Gpr::Rdx),
+                Gpr::Rdi => Opnd::RegH(Gpr::Rbx), _ => o }
+        } else { o },
+        _ => o,
     }
 }
 

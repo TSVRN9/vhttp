@@ -393,6 +393,7 @@ pub fn eq_opnd(a: Opnd, b: Opnd) -> (r: bool)
             && x.disp == y.disp && x.rip == y.rip,
         (Opnd::Imm(x), Opnd::Imm(y)) => x == y,
         (Opnd::Xmm(x), Opnd::Xmm(y)) => x == y,
+        (Opnd::RegH(x), Opnd::RegH(y)) => eq_gpr(x, y),
         _ => false,
     }
 }

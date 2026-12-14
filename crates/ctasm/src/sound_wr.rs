@@ -282,6 +282,7 @@ pub proof fn lemma_wr1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width,
         match o {
             Opnd::Reg(r) => lemma_wr1_reg(e, f, a, s, r, w, v, x, nx),
             Opnd::Mem(m) => lemma_wr1_mem(e, f, a, s, m, w, v, x, nx),
+            Opnd::RegH(r) => crate::sound_hb::lemma_wr1_regh(e, f, a, s, r, v, x, nx),
             _ => {},
         }
     }
@@ -430,6 +431,7 @@ pub proof fn lemma_wr2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Op
         match o {
             Opnd::Reg(r) => lemma_wr2_reg(e, f, a, s1, s2, r, w, v, x1, x2, nx),
             Opnd::Mem(m) => lemma_wr2_mem(e, f, a, s1, s2, m, w, v, x1, x2, nx),
+            Opnd::RegH(r) => crate::sound_hb::lemma_wr2_regh(e, f, a, s1, s2, r, v, x1, x2, nx),
             _ => {},
         }
     }

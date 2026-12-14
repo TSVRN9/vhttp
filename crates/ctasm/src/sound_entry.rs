@@ -54,7 +54,7 @@ pub proof fn lemma_va(s: MState, v: ArgView)
         lv(s, v.ptr) == Some(va(s, v)->Some_0.0),
         match v.len {
             ViewLen::Fixed(n) => va(s, v)->Some_0.1 == n as nat,
-            ViewLen::At(l) => lv(s, l) is Some && va(s, v)->Some_0.1 == lv(s, l)->Some_0 as nat,
+            ViewLen::At(l, z) => lv(s, l) is Some && z >= 1 && va(s, v)->Some_0.1 == lv(s, l)->Some_0 as nat * z as nat,
         },
 {
     reveal(va);
@@ -292,7 +292,7 @@ pub proof fn lemma_regs_views(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
         let v = seed.views@[k];
         let g = seed_regs(seed, (n - 1) as nat);
         let g1 = match v.ptr { Loc::Reg(r) => g.update(gpr_index(r) as int, view_ptr(k)), _ => g };
-        let g2 = match v.len { ViewLen::At(Loc::Reg(r)) => g1.update(gpr_index(r) as int, view_len(k)), _ => g1 };
+        let g2 = match v.len { ViewLen::At(Loc::Reg(r), z) => g1.update(gpr_index(r) as int, view_len(k, z)), _ => g1 };
         assert(seed_regs(seed, n) == g2);
         lemma_views_len(seed);
         lemma_ent_basic(img, b, sym, ret, seed, d, s1, s2);
@@ -311,13 +311,16 @@ pub proof fn lemma_regs_views(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
                 }
             }
         }
-        if let ViewLen::At(Loc::Reg(r)) = v.len {
+        if let ViewLen::At(Loc::Reg(r), z) = v.len {
             let i = gpr_index(r) as int;
             lemma_lv(s1, Loc::Reg(r));
             lemma_lv(s2, Loc::Reg(r));
+            lemma_elems_le(s1.gpr[i] as nat, z as nat);
             assert(s1.gpr[i] == s2.gpr[i]);
-            lemma_wrap_id(f.views[k].1 as int);
-            assert(ptr_off(f, Region::Len(k as u64), 0, s1.gpr[i]));
+            if z == 1 {
+                lemma_wrap_id(f.views[k].1 as int);
+                assert(ptr_off(f, Region::Len(k as u64), 0, s1.gpr[i]));
+            }
             assert forall|q: int| 0 <= q < 16 implies reg_ok(f, #[trigger] g2[q], s1.gpr[q], s2.gpr[q]) by {
                 assert(reg_ok(f, g1[q], s1.gpr[q], s2.gpr[q]));
             }
@@ -331,12 +334,15 @@ pub proof fn lemma_regs_views(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
 pub proof fn lemma_view_word(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState, k: int, o: u64, len: bool)
     requires
         entries(img, b, sym, ret, seed, d, s1, s2), 0 <= k < seed.views@.len(),
-        if len { seed.views@[k].len == ViewLen::At(Loc::Stack(o)) } else { seed.views@[k].ptr == Loc::Stack(o) },
+        if len { seed.views@[k].len is At && seed.views@[k].len->At_0 == Loc::Stack(o) } else { seed.views@[k].ptr == Loc::Stack(o) },
     ensures ({
         let (p, n) = frame_of(seed, b, ret, s1).views[k];
         let a = addr(frame_of(seed, b, ret, s1), Region::Stack, o as int);
         &&& rd64(s1, a) is Some && rd64(s1, a) == rd64(s2, a)
-        &&& if len { rd64(s1, a)->Some_0 as nat == n } else { rd64(s1, a)->Some_0 == p }
+        &&& if len {
+            let z = seed.views@[k].len->At_1;
+            z >= 1 && rd64(s1, a)->Some_0 as nat * z as nat == n
+        } else { rd64(s1, a)->Some_0 == p }
     }),
 {
     let v = seed.views@[k];
@@ -346,6 +352,9 @@ pub proof fn lemma_view_word(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
     lemma_va(s2, v);
     lemma_lv(s1, Loc::Stack(o));
     lemma_lv(s2, Loc::Stack(o));
+    if len {
+        lemma_elems_le(lv(s1, Loc::Stack(o))->Some_0 as nat, v.len->At_1 as nat);
+    }
 }
 
 /// The return address slot.
@@ -370,17 +379,17 @@ pub proof fn lemma_slot_ret(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, 
 pub proof fn lemma_slot_view(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState, k: int, o: u64, len: bool)
     requires
         entries(img, b, sym, ret, seed, d, s1, s2), 0 <= k < seed.views@.len(),
-        if len { seed.views@[k].len == ViewLen::At(Loc::Stack(o)) } else { seed.views@[k].ptr == Loc::Stack(o) },
+        if len { seed.views@[k].len is At && seed.views@[k].len->At_0 == Loc::Stack(o) } else { seed.views@[k].ptr == Loc::Stack(o) },
     ensures ({
         let e = env(img, seed, d);
         let f = frame_of(seed, b, ret, s1);
-        let sl = (o as i128, if len { view_len(k) } else { view_ptr(k) });
+        let sl = (o as i128, if len { view_len(k, seed.views@[k].len->At_1) } else { view_ptr(k) });
         slot_ok(e, f, sl, s1) && slot_ok(e, f, sl, s2) && slot_eq(e, f, sl, s1, s2)
     }),
 {
     let f = frame_of(seed, b, ret, s1);
     let a = addr(f, Region::Stack, o as int);
-    let sl = (o as i128, if len { view_len(k) } else { view_ptr(k) });
+    let sl = (o as i128, if len { view_len(k, seed.views@[k].len->At_1) } else { view_ptr(k) });
     lemma_ent_basic(img, b, sym, ret, seed, d, s1, s2);
     lemma_views_len(seed);
     lemma_view_word(img, b, sym, ret, seed, d, s1, s2, k, o, len);
@@ -388,10 +397,25 @@ pub proof fn lemma_slot_view(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
     if !len {
         assert(ptr_off(f, Region::View(k as u64), 0, x));
     } else {
-        lemma_wrap_id(f.views[k].1 as int);
-        assert(ptr_off(f, Region::Len(k as u64), 0, x));
+        lemma_elems_le(x as nat, seed.views@[k].len->At_1 as nat);
+        if seed.views@[k].len->At_1 == 1 {
+            lemma_wrap_id(f.views[k].1 as int);
+            assert(ptr_off(f, Region::Len(k as u64), 0, x));
+        }
     }
     lemma_slot_word(env(img, seed, d), f, sl, s1, s2);
+}
+
+/// A slice's element count is at most its byte extent, and the extent fixes the count (elements of at least one
+/// byte).
+pub proof fn lemma_elems_le(x: nat, z: nat)
+    requires z >= 1,
+    ensures x <= x * z, forall|y: nat| #[trigger] (y * z) == x * z ==> y == x,
+{
+    assert(x <= x * z) by (nonlinear_arith) requires z >= 1;
+    assert forall|y: nat| #[trigger] (y * z) == x * z implies y == x by {
+        assert(y == x) by (nonlinear_arith) requires z >= 1, y * z == x * z;
+    }
 }
 
 /// A slot whose word is the same in both runs and described by its value.
@@ -428,8 +452,8 @@ pub proof fn lemma_seed_slots(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
         if j % 2 == 0 && vs[k].ptr is Stack {
             assert(sl == (vs[k].ptr->Stack_0 as i128, view_ptr(k)));
             lemma_slot_view(img, b, sym, ret, seed, d, s1, s2, k, vs[k].ptr->Stack_0, false);
-        } else if j % 2 == 1 && (vs[k].len matches ViewLen::At(Loc::Stack(_))) {
-            assert(sl == (vs[k].len->At_0->Stack_0 as i128, view_len(k)));
+        } else if j % 2 == 1 && (vs[k].len matches ViewLen::At(Loc::Stack(_), _)) {
+            assert(sl == (vs[k].len->At_0->Stack_0 as i128, view_len(k, vs[k].len->At_1)));
             lemma_slot_view(img, b, sym, ret, seed, d, s1, s2, k, vs[k].len->At_0->Stack_0, true);
         } else {
             assert(sl == no_slot());

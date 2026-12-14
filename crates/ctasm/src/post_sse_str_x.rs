@@ -46,17 +46,10 @@ fn aligned_x(r: Region, rg: Range) -> (b: bool)
     ensures b == aligned(r, rg),
 {
     rg.lo == rg.hi && match r {
-        Region::Stack => stk_al_x(rg.lo),
+        Region::Stack => rg.lo % 16 == 8 || rg.lo % 16 == -8,
         Region::Image => rg.lo % 16 == 0,
         _ => false,
     }
-}
-
-/// A stack offset 8 below a 16-byte boundary.
-fn stk_al_x(lo: i128) -> (b: bool)
-    ensures b == ((lo + 8) % 16 == 0),
-{
-    lo % 16 == 8 || lo % 16 == -8
 }
 
 /// `mem16`, `n <= 16` lanes read.
@@ -170,8 +163,8 @@ fn post_mov128_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, dst: Opnd, s
     }
 }
 
-/// `post_sse` for `movsd`.
-fn post_movsd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
+/// `post_sse`'s `movsd` arm (split from `post_sse_x` for its rlimit).
+fn movsd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
     -> (r: Option<AbsState>)
     requires wf(a@), ranges_ok(a@),
     ensures opt_st(r) == post_sse(env(*img, *seed, depth as nat), a@, Sse::Movsd, ps, dst, src, imm, next),
@@ -197,8 +190,8 @@ fn post_movsd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, d
     }
 }
 
-/// `post_sse` for `pinsrw`.
-fn post_pinsrw_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
+/// `post_sse`'s `pinsrw` arm (split from `post_sse_x` for its rlimit).
+fn pinsrw_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
     -> (r: Option<AbsState>)
     requires wf(a@), ranges_ok(a@),
     ensures opt_st(r) == post_sse(env(*img, *seed, depth as nat), a@, Sse::Pinsrw, ps, dst, src, imm, next),
@@ -248,8 +241,8 @@ fn post_sse_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Sse, ps: Ps
         Sse::Movq => post_movgx_x(img, seed, depth, a, dst, src, 8, next),
         Sse::Movaps | Sse::Movdqa => post_mov128_x(img, seed, depth, a, dst, src, true, next),
         Sse::Movups | Sse::Movdqu | Sse::Movupd => post_mov128_x(img, seed, depth, a, dst, src, false, next),
-        Sse::Movsd => post_movsd_x(img, seed, depth, a, ps, dst, src, imm, next),
-        Sse::Pinsrw => post_pinsrw_x(img, seed, depth, a, ps, dst, src, imm, next),
+        Sse::Movsd => movsd_x(img, seed, depth, a, ps, dst, src, imm, next),
+        Sse::Pinsrw => pinsrw_x(img, seed, depth, a, ps, dst, src, imm, next),
         Sse::Pmovmskb => match (dst, src) {
             (Opnd::Reg(_), Opnd::Xmm(y)) => if y < 16 {
                 let m = a.xmm[y as usize];

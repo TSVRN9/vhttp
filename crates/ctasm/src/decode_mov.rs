@@ -10,11 +10,11 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `mov r/m, r` (88, 89: `to_rm`) or `mov r, r/m` (8A, 8B).
+/// `mov r/m, r` (88, 89: `to_rm`) or `mov r, r/m` (8A, 8B). At W1 either register may be `ah`..`bh` (`mrm_h`).
 pub open spec fn mov_row(bs: Seq<u8>, p: Pfx, n: nat, w: Width, to_rm: bool) -> Option<(Instr, nat)> {
-    match mrm(bs, n + 1, p, w, true) {
+    match mrm_h(bs, n + 1, p, w) {
         Some((reg, rm, end)) => {
-            let r = Opnd::Reg(gpr_of(reg));
+            let r = wopnd(p, w, Opnd::Reg(gpr_of(reg)));
             Some((if to_rm { Instr::Mov { w, dst: rm, src: r } } else { Instr::Mov { w, dst: r, src: rm } }, end))
         },
         None => None,
@@ -80,14 +80,14 @@ pub open spec fn xchga_row(p: Pfx, n: nat, o: u8) -> Option<(Instr, nat)> {
 }
 
 /// `movzx` (0F B6, B7) and `movsx` (0F BE, BF) `r, r/m` with the second opcode byte `o2`: the source is 8 or 16 bits
-/// and narrower than the destination.
+/// and narrower than the destination; an 8-bit source register may be `ah`..`bh` (`mrm_h`).
 pub open spec fn movx_row(bs: Seq<u8>, p: Pfx, n: nat, o2: u8) -> Option<(Instr, nat)> {
     let src_w = if o2 & 1 == 0 { Width::W1 } else { Width::W2 };
     let w = opsz(p);
     if src_w == Width::W2 && w == Width::W2 {
         None
     } else {
-        match mrm(bs, n + 2, p, src_w, false) {
+        match mrm_h(bs, n + 2, p, src_w) {
             Some((reg, rm, end)) => Some((Instr::Movx { signed: o2 >= 0xbe, w, src_w, dst: gpr_of(reg), src: rm }, end)),
             None => None,
         }
@@ -295,9 +295,9 @@ fn mov_row_x(s: &[u8], p: Pfx, n: usize, w: Width, to_rm: bool) -> (r: Option<(I
         },
 {
     let len = s.len();
-    match mrm_x(s, n + 1, p, w, true) {
+    match mrm_h_x(s, n + 1, p, w) {
         Some((reg, rm, end)) => {
-            let r = Opnd::Reg(gpr_of_x(reg));
+            let r = wopnd_x(p, w, Opnd::Reg(gpr_of_x(reg)));
             Some((if to_rm { Instr::Mov { w, dst: rm, src: r } } else { Instr::Mov { w, dst: r, src: rm } }, end))
         },
         None => None,
@@ -407,7 +407,7 @@ fn movx_row_x(s: &[u8], p: Pfx, n: usize, o2: u8) -> (r: Option<(Instr, usize)>)
     if matches!(src_w, Width::W2) && matches!(w, Width::W2) {
         None
     } else {
-        match mrm_x(s, n + 2, p, src_w, false) {
+        match mrm_h_x(s, n + 2, p, src_w) {
             Some((reg, rm, end)) => Some((Instr::Movx { signed: o2 >= 0xbe, w, src_w, dst: gpr_of_x(reg), src: rm }, end)),
             None => None,
         }
@@ -487,8 +487,18 @@ proof fn witness_dec_mov_more() {
         src: Opnd::Reg(Gpr::Rcx) }, seq![0x48u8, 0x0fu8, 0xbfu8, 0xc1u8])) by (compute);
     assert(encodes_mov(Instr::Xchg { w: Width::W4, a: Opnd::Reg(Gpr::Rax), b: Gpr::R8 },
         seq![0x41u8, 0x90u8])) by (compute);
+    // 88 e0 is `mov %ah, %al`: register 4 without REX is ah, never spl; with REX (40 88 e0) it is spl
     assert(!encodes_mov(Instr::Mov { w: Width::W1, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rsp) },
         seq![0x88u8, 0xe0u8])) by (compute);
+    assert(encodes_mov(Instr::Mov { w: Width::W1, dst: Opnd::Reg(Gpr::Rax), src: Opnd::RegH(Gpr::Rax) },
+        seq![0x88u8, 0xe0u8])) by (compute);
+    assert(encodes_mov(Instr::Mov { w: Width::W1, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rsp) },
+        seq![0x40u8, 0x88u8, 0xe0u8])) by (compute);
+    // 88 7c 24 05 is `mov %bh, 0x5(%rsp)` (hkdf_label_w); 0f b6 cd is `movzbl %ch, %ecx`
+    assert(encodes_mov(Instr::Mov { w: Width::W1, dst: Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1,
+        disp: 5, rip: false }), src: Opnd::RegH(Gpr::Rbx) }, seq![0x88u8, 0x7cu8, 0x24u8, 0x05u8])) by (compute);
+    assert(encodes_mov(Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: Gpr::Rcx,
+        src: Opnd::RegH(Gpr::Rcx) }, seq![0x0fu8, 0xb6u8, 0xcdu8])) by (compute);
     assert(!encodes_mov(Instr::Xchg { w: Width::W4, a: Opnd::Reg(Gpr::Rax), b: Gpr::Rax }, seq![0x90u8]))
         by (compute);
     assert(!encodes_mov(Instr::Movx { signed: false, w: Width::W2, src_w: Width::W2, dst: Gpr::Rax,

@@ -196,8 +196,10 @@ pub proof fn lemma_hp_frame(pkt: Seq<u8>, pn_offset: nat, mask: Seq<u8>)
 // Exec
 // =============================================================================
 
-/// The §5.4.3 mask: the first 5 bytes of AES-128 over the sample.
+/// The §5.4.3 mask: the first 5 bytes of AES-128 over the sample (a CT root, tools/ct-driver/manifest-parsers.txt: the
+/// header-protection key reaches `aes128_encrypt_block_work` through it).
 #[ct::secret(hp, sample)]
+#[inline(never)]
 pub fn hp_mask(hp: &[u8; 16], sample: &[u8]) -> (m: ([u8; 5], Ghost<nat>))
     requires
         sample@.len() == 16,

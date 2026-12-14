@@ -121,6 +121,8 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
                 lemma_step_next(c, i, n, s2);
                 let (t1, l1) = exec_instr(c, i, u1)->Some_0;
                 let (t2, l2) = exec_instr(c, i, u2)->Some_0;
+                assert(l1 == l2 && s1.rip == s2.rip);
+                assert(!doit(i) ==> data_operands(i, u1) == data_operands(i, u2));
                 assert(at_succ(e, f, succ, 0, t1) && at_succ(e, f, succ, 0, t2) && agree(e, f, succ[0].1, t1, t2));
             }
         }
