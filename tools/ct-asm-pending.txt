@@ -2,11 +2,13 @@
 # <root path><TAB><blocking task>. ct-check's asm step fails on a reject of a root not listed here, on a listed root that
 # no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
 # Tasks: A10b allocating root (_into); A11 build (build-std, relaxed GOT relocations: core's panics reached through a
-# GOT slot); DOM-SHIFT judge: shifts by an immediate drop the operand's range; DOM-LEN judge: a view's length known
-# only through another value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b
-# triage); DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4` then
-# `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only by
-# the byte extent (CT-ASM DEC-HI8 task). DEC-HI8, SEED-SLICE and SEED-CAST (integer-class `Cast` returns) are done
+# GOT slot); DOM-SHIFT judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left);
+# DOM-LEN judge: an access in bounds only through a relation the domain does not keep (an index against another
+# register that was compared with the length: hmac's `key[i + 1]` under `i + 1 < len`; a length range check LLVM folds
+# into `len - a > b - a`; trip counts `(len - k) >> 4` under a min chain): a per-view lower bound passes the first loop
+# visit only (CT-ASM DOM); DOM-ELEM judge: an element index or offset scaled by a `&[T]` view's element size (`shl $4`
+# then `(base,idx,1)`, or an offset stepping by the size) against the view's element count, which the judge bounds only
+# by the byte extent (CT-ASM DEC-HI8 task). DEC-HI8, SEED-SLICE and SEED-CAST (integer-class `Cast` returns) are done
 # (COORD-CT11, COORD-CT12, COORD-CT15).
 crypto::ecdsa::p256_ecdsa_sign	A11
 crypto::hkdf::hkdf_expand	A10b
@@ -15,7 +17,7 @@ crypto::hmac::hmac_sha256	DOM-LEN
 crypto::p256::p256_ecdh	A11
 crypto::p256::p256_public_key	A11
 crypto::rsa::rsa_pss_sign_inner	A10b
-crypto::sha256::sha256	DOM-SHIFT
+crypto::sha256::sha256	A11
 crypto::sha256::sha256_block	A11
 loader::load::b64::b64_dec	A11
 loader::load::dershape::der_shape	A10b
@@ -35,6 +37,6 @@ tls::hkdf_label::derive_secret	A11
 tls::hkdf_label::hkdf_expand_label	A10b
 tls::schedule::app_secrets	A11
 tls::schedule::finished_key	A11
-tls::schedule::handshake_secrets	DOM-SHIFT
-tls::schedule::master_secret	DOM-SHIFT
+tls::schedule::handshake_secrets	A11
+tls::schedule::master_secret	A11
 tls::schedule::verify_data	A11

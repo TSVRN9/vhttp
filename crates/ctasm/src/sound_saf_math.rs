@@ -78,6 +78,20 @@ pub proof fn lemma_rotl_lt(w: Width, a: nat, b: nat, k: nat)
     assert((a * pow2(k)) as int % (p * q) + b as int / q < p * q);
 }
 
+/// `x <= hi < m / d` keeps `x * d` at most `hi * d`, below `m` (`sh_range`'s left shift).
+pub proof fn lemma_mul_below(x: int, hi: int, d: int, m: int)
+    requires 0 <= x <= hi, hi < m / d, 0 < d, 0 < m,
+    ensures 0 <= x * d <= hi * d, hi * d < m,
+{
+    vstd::arithmetic::mul::lemma_mul_inequality(x, hi, d);
+    vstd::arithmetic::mul::lemma_mul_inequality(hi + 1, m / d, d);
+    lemma_fundamental_div_mod(m, d);
+    lemma_mod_bound(m, d);
+    assert(0 <= x * d) by (nonlinear_arith) requires 0 <= x, 0 < d;
+    assert((hi + 1) * d == hi * d + d) by (nonlinear_arith);
+    assert((m / d) * d == d * (m / d)) by (nonlinear_arith);
+}
+
 /// `shift_val` and `shd_val` stay below the width's modulus.
 pub proof fn lemma_shift_lt(op: Shift, w: Width, v: u64, cnt: nat, cf: bool)
     requires w != Width::W16,
