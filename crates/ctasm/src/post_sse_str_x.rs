@@ -170,6 +170,71 @@ fn post_mov128_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, dst: Opnd, s
     }
 }
 
+/// `post_sse` for `movsd`.
+fn post_movsd_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
+    -> (r: Option<AbsState>)
+    requires wf(a@), ranges_ok(a@),
+    ensures opt_st(r) == post_sse(env(*img, *seed, depth as nat), a@, Sse::Movsd, ps, dst, src, imm, next),
+        r matches Some(b) ==> wf(b@) && ranges_ok(b@),
+{
+    proof { reveal(post_sse); }
+    match (dst, src) {
+        (Opnd::Xmm(x), Opnd::Xmm(y)) => if x < 16 && y < 16 {
+            let m = (a.xmm[x as usize] & 0xff00u16) | (a.xmm[y as usize] & 0x00ffu16);
+            Some(set_xmm_x(a, x, m))
+        } else { None },
+        (Opnd::Xmm(x), Opnd::Mem(m)) => if x >= 16 { None } else {
+            match acc_x(img, seed, depth, &a, m, next, 8, false) {
+                Some((r, rg)) => { let mm = mem16_x(&a, r, rg, 8); Some(set_xmm_x(a, x, mm)) },
+                None => None,
+            }
+        },
+        (Opnd::Mem(m), Opnd::Xmm(y)) => if y >= 16 { None } else {
+            let v = a.xmm[y as usize];
+            store16_x(img, seed, depth, a, m, v, 8, false, next)
+        },
+        _ => None,
+    }
+}
+
+/// `post_sse` for `pinsrw`.
+fn post_pinsrw_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
+    -> (r: Option<AbsState>)
+    requires wf(a@), ranges_ok(a@),
+    ensures opt_st(r) == post_sse(env(*img, *seed, depth as nat), a@, Sse::Pinsrw, ps, dst, src, imm, next),
+        r matches Some(b) ==> wf(b@) && ranges_ok(b@),
+{
+    proof { reveal(post_sse); }
+    match dst {
+        Opnd::Xmm(x) => if x >= 16 { None } else {
+            let k = imm % 8;
+            let lanes: Option<u16> = match src {
+                Opnd::Reg(g) => Some((gpr_x(&a, g).sec as u16) & 3u16),
+                Opnd::Mem(m) => match acc_x(img, seed, depth, &a, m, next, 2, false) {
+                    Some((r, rg)) => Some(mem16_x(&a, r, rg, 2)),
+                    None => None,
+                },
+                _ => None,
+            };
+            match lanes {
+                Some(l) => {
+                    let old = a.xmm[x as usize];
+                    let mm = build16(move |j: u16| -> (b: bool)
+                        requires j < 16
+                        ensures b == (if j as int == 2 * k as int || j as int == 2 * k as int + 1 { bit16(l, j as int - 2 * k as int) } else { bit16(old, j as int) })
+                        {
+                            if j == 2 * (k as u16) || j == 2 * (k as u16) + 1 { bit16_x(l, j - 2 * (k as u16)) } else { bit16_x(old, j) }
+                        },
+                        Ghost(|j: int| if j == 2 * k as int || j == 2 * k as int + 1 { bit16(l, j - 2 * k as int) } else { bit16(old, j) }));
+                    Some(set_xmm_x(a, x, mm))
+                },
+                None => None,
+            }
+        },
+        _ => None,
+    }
+}
+
 /// `post_sse` (opaque).
 fn post_sse_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Sse, ps: PsKind, dst: Opnd, src: Opnd, imm: u8, next: u64)
     -> (r: Option<AbsState>)
@@ -183,51 +248,8 @@ fn post_sse_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Sse, ps: Ps
         Sse::Movq => post_movgx_x(img, seed, depth, a, dst, src, 8, next),
         Sse::Movaps | Sse::Movdqa => post_mov128_x(img, seed, depth, a, dst, src, true, next),
         Sse::Movups | Sse::Movdqu | Sse::Movupd => post_mov128_x(img, seed, depth, a, dst, src, false, next),
-        Sse::Movsd => match (dst, src) {
-            (Opnd::Xmm(x), Opnd::Xmm(y)) => if x < 16 && y < 16 {
-                let m = (a.xmm[x as usize] & 0xff00u16) | (a.xmm[y as usize] & 0x00ffu16);
-                Some(set_xmm_x(a, x, m))
-            } else { None },
-            (Opnd::Xmm(x), Opnd::Mem(m)) => if x >= 16 { None } else {
-                match acc_x(img, seed, depth, &a, m, next, 8, false) {
-                    Some((r, rg)) => { let mm = mem16_x(&a, r, rg, 8); Some(set_xmm_x(a, x, mm)) },
-                    None => None,
-                }
-            },
-            (Opnd::Mem(m), Opnd::Xmm(y)) => if y >= 16 { None } else {
-                let v = a.xmm[y as usize];
-                store16_x(img, seed, depth, a, m, v, 8, false, next)
-            },
-            _ => None,
-        },
-        Sse::Pinsrw => match dst {
-            Opnd::Xmm(x) => if x >= 16 { None } else {
-                let k = imm % 8;
-                let lanes: Option<u16> = match src {
-                    Opnd::Reg(g) => Some((gpr_x(&a, g).sec as u16) & 3u16),
-                    Opnd::Mem(m) => match acc_x(img, seed, depth, &a, m, next, 2, false) {
-                        Some((r, rg)) => Some(mem16_x(&a, r, rg, 2)),
-                        None => None,
-                    },
-                    _ => None,
-                };
-                match lanes {
-                    Some(l) => {
-                        let old = a.xmm[x as usize];
-                        let mm = build16(move |j: u16| -> (b: bool)
-                            requires j < 16
-                            ensures b == (if j as int == 2 * k as int || j as int == 2 * k as int + 1 { bit16(l, j as int - 2 * k as int) } else { bit16(old, j as int) })
-                            {
-                                if j == 2 * (k as u16) || j == 2 * (k as u16) + 1 { bit16_x(l, j - 2 * (k as u16)) } else { bit16_x(old, j) }
-                            },
-                            Ghost(|j: int| if j == 2 * k as int || j == 2 * k as int + 1 { bit16(l, j - 2 * k as int) } else { bit16(old, j) }));
-                        Some(set_xmm_x(a, x, mm))
-                    },
-                    None => None,
-                }
-            },
-            _ => None,
-        },
+        Sse::Movsd => post_movsd_x(img, seed, depth, a, ps, dst, src, imm, next),
+        Sse::Pinsrw => post_pinsrw_x(img, seed, depth, a, ps, dst, src, imm, next),
         Sse::Pmovmskb => match (dst, src) {
             (Opnd::Reg(_), Opnd::Xmm(y)) => if y < 16 {
                 let m = a.xmm[y as usize];

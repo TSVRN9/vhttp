@@ -231,6 +231,9 @@ pub proof fn lemma_two_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 let (t1, l1) = exec_sse_str(ctx, i, u1)->Some_0;
                 let (t2, l2) = exec_sse_str(ctx, i, u2)->Some_0;
                 assert(ev_sse_str(s1, u1, i, l1) == ev_sse_str(s2, u2, i, l2));
+                assert(step(ctx, s1) == StepOut::Next(t1, ev_sse_str(s1, u1, i, l1)));
+                assert(step(ctx, s2) == StepOut::Next(t2, ev_sse_str(s2, u2, i, l2)));
+                assert(at_succ(e, f, succ, 0, t1) && at_succ(e, f, succ, 0, t2) && agree(e, f, succ[0].1, t1, t2));
             }
         }
     }

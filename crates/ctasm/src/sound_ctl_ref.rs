@@ -184,6 +184,7 @@ pub proof fn lemma_refine_imm_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken:
         cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_imm(a, w, x, k, rel_of(c, taken)), s),
 {
+    reveal(refine_imm);
     let rel = rel_of(c, taken);
     lemma_gpr_of(x);
     let ix = gpr_index(x) as int;
@@ -205,6 +206,7 @@ pub proof fn lemma_refine_reg_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken:
         cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_reg(a, w, x, y, rel_of(c, taken)), s),
 {
+    reveal(refine_reg);
     let rel = rel_of(c, taken);
     lemma_gpr_of(x);
     lemma_gpr_of(y);
@@ -233,6 +235,7 @@ pub proof fn lemma_refine_test_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken
         cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_test(a, w, x, rel_of(c, taken)), s),
 {
+    reveal(refine_test);
     let rel = rel_of(c, taken);
     lemma_gpr_of(x);
     let ix = gpr_index(x) as int;

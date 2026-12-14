@@ -54,7 +54,7 @@ fn imax_x(x: i128, y: i128) -> (r: i128)
 
 pub fn cut_imm_x(r: Range, rel: Rel, k: i128) -> (res: Range)
     requires n64(r), 0 <= k < two64(),
-    ensures res == cut_imm(r, rel, k as int),
+    ensures res == cut_imm(r, rel, k as int), -1 <= res.lo <= two64() && -1 <= res.hi <= two64(),
 {
     match rel {
         Rel::Lt => Range { lo: r.lo, hi: imin_x(r.hi, k - 1), lt: r.lt },
@@ -92,6 +92,7 @@ pub fn above_x(y: Range, x: Range, strict: bool) -> (r: Range)
 pub fn cut2_x(x: Range, y: Range, rel: Rel) -> (r: (Range, Range))
     requires n64(x), n64(y),
     ensures r == cut2(x, y, rel),
+        -1 <= r.0.lo <= two64() && -1 <= r.0.hi <= two64() && -1 <= r.1.lo <= two64() && -1 <= r.1.hi <= two64(),
 {
     match rel {
         Rel::Lt => (below_x(x, y, true), above_x(y, x, true)),
@@ -158,6 +159,7 @@ fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsStat
     requires wf(a@), ranges_ok(a@),
     ensures r@ == refine_imm(a@, w, x, k, rel),
 {
+    proof { reveal(refine_imm); }
     let mut b = clone_state(a);
     let vx = nvw_x(&a.lens, gpr_x(a, x), w);
     if fits_x(w, vx) {
@@ -171,6 +173,7 @@ fn refine_reg_x(a: &AbsState, w: Width, x: Gpr, y: Gpr, rel: Rel) -> (r: AbsStat
     requires wf(a@), ranges_ok(a@),
     ensures r@ == refine_reg(a@, w, x, y, rel),
 {
+    proof { reveal(refine_reg); }
     let mut b = clone_state(a);
     let vx = nvw_x(&a.lens, gpr_x(a, x), w);
     let vy = nvw_x(&a.lens, gpr_x(a, y), w);
@@ -187,6 +190,7 @@ fn refine_test_x(a: &AbsState, w: Width, x: Gpr, rel: Rel) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
     ensures r@ == refine_test(a@, w, x, rel),
 {
+    proof { reveal(refine_test); }
     let mut b = clone_state(a);
     let vx = nvw_x(&a.lens, gpr_x(a, x), w);
     if fits_x(w, vx) {

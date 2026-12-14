@@ -208,12 +208,14 @@ pub open spec fn refine(a: AbsSt, c: Cond, taken: bool) -> AbsSt {
 }
 
 /// `refine` after `cmp x, k`.
+#[verifier::opaque]
 pub open spec fn refine_imm(a: AbsSt, w: Width, x: Gpr, k: i64, rel: Rel) -> AbsSt {
     let vx = nvw(a.lens, gpr(a, x), w);
     if fits(w, vx) { put(a, x, cut_imm(vx.range, rel, k as int % wmod(w) as int)) } else { a }
 }
 
 /// `refine` after `cmp x, y`.
+#[verifier::opaque]
 pub open spec fn refine_reg(a: AbsSt, w: Width, x: Gpr, y: Gpr, rel: Rel) -> AbsSt {
     let (vx, vy) = (nvw(a.lens, gpr(a, x), w), nvw(a.lens, gpr(a, y), w));
     if fits(w, vx) && fits(w, vy) && x != y {
@@ -223,6 +225,7 @@ pub open spec fn refine_reg(a: AbsSt, w: Width, x: Gpr, y: Gpr, rel: Rel) -> Abs
 }
 
 /// `refine` after `test x, x`.
+#[verifier::opaque]
 pub open spec fn refine_test(a: AbsSt, w: Width, x: Gpr, rel: Rel) -> AbsSt {
     let vx = nvw(a.lens, gpr(a, x), w);
     if fits(w, vx) {
