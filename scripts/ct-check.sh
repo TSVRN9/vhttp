@@ -57,7 +57,7 @@ dump() {
     td=$CT_TARGET_DIR/$run
     rm -rf "${CT_OUT:?}/$run"
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
-        cargo clean --release -q -p "$c" "$@" --target-dir "$td"
+        cargo clean --release -q --target x86_64-unknown-linux-gnu -p "$c" "$@" --target-dir "$td" # the shipped config builds for this target (build-std)
     done
     shipped "$driver" "$CT_OUT/$run" "$crates" build --release --locked -q "$@" --target-dir "$td" \
         || fail "$run: dump build failed"
@@ -94,7 +94,7 @@ dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfg
 # (a subshell: an assignment before a shell function call outlives the call in POSIX sh)
 (export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
 rm -rf "${CT_OUT:?}/e9cattr"
-cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
+cargo clean --release -q --target x86_64-unknown-linux-gnu -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
 shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
     --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
 [ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
@@ -118,6 +118,7 @@ for l in open(sys.argv[1]):
     || fail "shipped: reading cargo's artifact messages failed"
 [ -s "$shp/executables.txt" ] || fail "shipped: the build produced no executable"
 while IFS= read -r x; do [ -f "$x" ] || fail "shipped: cargo names $x, which is missing"; done < "$shp/executables.txt"
+while IFS= read -r x; do shipped_mem_check "$x"; done < "$shp/executables.txt"
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
 mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
@@ -232,7 +233,7 @@ fw() {
 # fdump <name> <cargo args>: e9feat's shipped dump into $CT_OUT/e9feat-<name> (CARGO_ENCODED_RUSTFLAGS as the caller sets it)
 fdump() {
     rm -rf "${CT_OUT:?}/e9feat-$1"
-    cargo clean --release -q -p e9feat --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9feat"
+    cargo clean --release -q --target x86_64-unknown-linux-gnu -p e9feat --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9feat"
     # shellcheck disable=SC2086 # $2 is a word list
     shipped "$driver" "$CT_OUT/e9feat-$1" e9feat build --release --locked -q -p e9feat $2 --manifest-path "$fx/e9/Cargo.toml" \
         --target-dir "$CT_TARGET_DIR/e9feat" || fail "e9feat-$1: dump build failed"
