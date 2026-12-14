@@ -208,9 +208,15 @@ pub open spec fn stk_below(a: AbsSt, b: AbsSt) -> bool {
     forall|j: int| 0 <= j < b.stk.len() ==> #[trigger] stk_slot_ok(a, b.stk[j].0, b.stk[j].1)
 }
 
-/// The order of §6.2 item 4: each register, flag, lane, memory claim and stack slot of `b` holds wherever `a`'s do.
+/// Each length range of `b` contains `a`'s (one range per view in both).
+pub open spec fn le_lens(a: Seq<(i128, i128)>, b: Seq<(i128, i128)>) -> bool {
+    a.len() == b.len() && forall|k: int| 0 <= k < a.len() ==> b[k].0 <= (#[trigger] a[k]).0 && a[k].1 <= b[k].1
+}
+
+/// The order of §6.2 item 4: each register, flag, lane, memory claim, stack slot and length range of `b` holds
+/// wherever `a`'s do.
 pub open spec fn le(a: AbsSt, b: AbsSt) -> bool {
-    &&& wf(a) && wf(b)
+    &&& wf(a) && wf(b) && le_lens(a.lens, b.lens)
     &&& forall|k: int| 0 <= k < 16 ==> le_val(#[trigger] a.gpr[k], b.gpr[k])
     &&& forall|k: int| 0 <= k < 6 ==> le_flag(#[trigger] a.flags[k], b.flags[k])
     &&& forall|k: int| 0 <= k < 16 ==> le_sec16(#[trigger] a.xmm[k], b.xmm[k])
@@ -257,6 +263,20 @@ pub open spec fn join(a: AbsSt, b: AbsSt) -> AbsSt {
             (x.0, join_val(x.1, slot_at(b.stk, x.0 as int)->Some_0))),
         cmp: if a.cmp == b.cmp { a.cmp } else { None },
         depth: a.depth,
+        lens: join_lens(a.lens, b.lens, false),
+    }
+}
+
+/// The length ranges' hulls, view by view; widened, an end that moved jumps to `0` or `2^64` (a length is in
+/// `[0, 2^64)`), so a chain of states is finite. Unequal counts keep `a`'s (no `le` holds then).
+pub open spec fn join_lens(a: Seq<(i128, i128)>, b: Seq<(i128, i128)>, wide: bool) -> Seq<(i128, i128)> {
+    if a.len() != b.len() {
+        a
+    } else {
+        Seq::new(a.len(), |k: int| (
+            if b[k].0 < a[k].0 { if wide && 0 < b[k].0 { 0i128 } else { b[k].0 } } else { a[k].0 },
+            if b[k].1 > a[k].1 { if wide && two64() - 1 > b[k].1 { (two64() - 1) as i128 } else { b[k].1 } } else { a[k].1 },
+        ))
     }
 }
 
@@ -292,6 +312,7 @@ pub open spec fn widen(a: AbsSt, b: AbsSt) -> AbsSt {
         gpr: Seq::new(16, |k: int| widen_val(a.gpr[k], b.gpr[k])),
         stk: a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
             (x.0, widen_val(x.1, slot_at(b.stk, x.0 as int)->Some_0))),
+        lens: join_lens(a.lens, b.lens, true),
         ..join(a, b)
     }
 }
@@ -312,6 +333,7 @@ pub fn eq_region(a: Region, b: Region) -> (r: bool)
         (Region::View(x), Region::View(y)) => x == y,
         (Region::Stack, Region::Stack) => true,
         (Region::Image, Region::Image) => true,
+        (Region::Len(x), Region::Len(y)) => x == y,
         _ => false,
     }
 }
@@ -428,7 +450,7 @@ pub fn clone_state(a: &crate::taint::AbsState) -> (r: crate::taint::AbsState)
         i += 1;
     }
     let r = AbsState { gpr: clone_vec(&a.gpr), flags: clone_vec(&a.flags), xmm: clone_vec(&a.xmm), mem, stk: clone_vec(&a.stk),
-        cmp: a.cmp, depth: a.depth };
+        cmp: a.cmp, depth: a.depth, lens: clone_vec(&a.lens) };
     proof { assert(r@.mem =~= a@.mem); }
     r
 }
@@ -626,6 +648,57 @@ pub fn stk_le_x(a: &AbsState, b: &AbsState) -> (r: bool)
     true
 }
 
+/// `le_lens(a, b)`.
+pub fn le_lens_x(a: &Vec<(i128, i128)>, b: &Vec<(i128, i128)>) -> (r: bool)
+    ensures r == le_lens(a@, b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut k = 0;
+    while k < a.len()
+        invariant k <= a.len(), a.len() == b.len(),
+            forall|k2: int| 0 <= k2 < k ==> b@[k2].0 <= (#[trigger] a@[k2]).0 && a@[k2].1 <= b@[k2].1,
+        decreases a.len() - k,
+    {
+        if !(b[k].0 <= a[k].0 && a[k].1 <= b[k].1) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The joined (or widened) length ranges hold wherever either side's do.
+pub proof fn lemma_join_lens(a: Seq<(i128, i128)>, b: Seq<(i128, i128)>, wide: bool)
+    requires a.len() == b.len(),
+    ensures le_lens(a, join_lens(a, b, wide)), le_lens(b, join_lens(a, b, wide)),
+{
+}
+
+/// `join_lens(a, b, wide)`.
+pub fn join_lens_x(a: &Vec<(i128, i128)>, b: &Vec<(i128, i128)>, wide: bool) -> (r: Vec<(i128, i128)>)
+    ensures r@ == join_lens(a@, b@, wide), a@.len() == b@.len() ==> le_lens(a@, r@) && le_lens(b@, r@),
+{
+    if a.len() != b.len() {
+        return clone_vec(a);
+    }
+    let mut r: Vec<(i128, i128)> = Vec::new();
+    let mut k = 0;
+    while k < a.len()
+        invariant k <= a.len(), a.len() == b.len(), r@.len() == k,
+            forall|k2: int| 0 <= k2 < k ==> #[trigger] r@[k2] == (
+                if b@[k2].0 < a@[k2].0 { if wide && 0 < b@[k2].0 { 0i128 } else { b@[k2].0 } } else { a@[k2].0 },
+                if b@[k2].1 > a@[k2].1 { if wide && 0xffff_ffff_ffff_ffffi128 > b@[k2].1 { 0xffff_ffff_ffff_ffffi128 } else { b@[k2].1 } } else { a@[k2].1 }),
+        decreases a.len() - k,
+    {
+        let lo = if b[k].0 < a[k].0 { if wide && 0 < b[k].0 { 0 } else { b[k].0 } } else { a[k].0 };
+        let hi = if b[k].1 > a[k].1 { if wide && 0xffff_ffff_ffff_ffffi128 > b[k].1 { 0xffff_ffff_ffff_ffffi128 } else { b[k].1 } } else { a[k].1 };
+        r.push((lo, hi));
+        k += 1;
+    }
+    proof { assert(r@ =~= join_lens(a@, b@, wide)); lemma_join_lens(a@, b@, wide); }
+    r
+}
+
 /// `le(a, b)`.
 pub fn le_x(a: &AbsState, b: &AbsState) -> (r: bool)
     ensures r == le(a@, b@),
@@ -657,7 +730,7 @@ pub fn le_x(a: &AbsState, b: &AbsState) -> (r: bool)
         if a.xmm[k] & !b.xmm[k] != 0 { return false; }
         k += 1;
     }
-    if !pub_le_x(a, b) || !stk_le_x(a, b) {
+    if !pub_le_x(a, b) || !stk_le_x(a, b) || !le_lens_x(&a.lens, &b.lens) {
         return false;
     }
 
@@ -810,7 +883,8 @@ pub fn join_x(a: &AbsState, b: &AbsState, wide: bool) -> (r: AbsState)
         i += 1;
     }
     let cmp = if eq_cmp(a.cmp, b.cmp) { a.cmp } else { None };
-    let r = AbsState { gpr, flags, xmm, mem, stk, cmp, depth: a.depth };
+    let lens = join_lens_x(&a.lens, &b.lens, wide);
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp, depth: a.depth, lens };
     proof {
         assert(a@.stk.take(a.stk@.len() as int) =~= a@.stk);
         assert(r@.mem =~= a@.mem.map_values(|t: RegT| RegT { region: t.region, ivs: t.ivs.map_values(|x: (i128, i128, bool)|

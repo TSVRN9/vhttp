@@ -46,10 +46,17 @@ fn aligned_x(r: Region, rg: Range) -> (b: bool)
     ensures b == aligned(r, rg),
 {
     rg.lo == rg.hi && match r {
-        Region::Stack => rg.lo % 16 == 8 || rg.lo % 16 == -8,
+        Region::Stack => stk_al_x(rg.lo),
         Region::Image => rg.lo % 16 == 0,
         _ => false,
     }
+}
+
+/// A stack offset 8 below a 16-byte boundary.
+fn stk_al_x(lo: i128) -> (b: bool)
+    ensures b == ((lo + 8) % 16 == 0),
+{
+    lo % 16 == 8 || lo % 16 == -8
 }
 
 /// `mem16`, `n <= 16` lanes read.

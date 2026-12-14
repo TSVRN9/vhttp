@@ -63,7 +63,7 @@ fn ptr_x(r: Region) -> (v: AbsVal)
 fn vlen_x(k: u64) -> (v: AbsVal)
     ensures v == view_len(k as int),
 {
-    AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: U64_MAX, lt: Some((Sym::ViewLen(k), 1)) } }
+    AbsVal { sec: 0, kind: Kind::Ptr(Region::Len(k)), range: Range { lo: 0, hi: 0, lt: None } }
 }
 
 /// `judge::seed_regs(seed, |views|)`.
@@ -261,11 +261,22 @@ pub fn seed_state_x(seed: &Seed) -> (r: AbsState)
         if m < 6 { flags.push(FlagT::Undef); }
         m += 1;
     }
-    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0 };
+    let mut lens: Vec<(i128, i128)> = Vec::new();
+    let mut k = 0;
+    while k < seed.views.len()
+        invariant k <= seed.views.len(), lens@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] lens@[j] == seed_len(seed.views@[j]),
+        decreases seed.views.len() - k,
+    {
+        lens.push(match seed.views[k].len { ViewLen::Fixed(n) => (n as i128, n as i128), ViewLen::At(_) => (0, 0x8000_0000_0000) });
+        k += 1;
+    }
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0, lens };
     proof {
         let s = seed_state(*seed);
         assert(r@.flags =~= s.flags);
         assert(r@.xmm =~= s.xmm);
+        assert(r@.lens =~= s.lens);
         assert(r@.mem =~= s.mem) by {
             broadcast use crate::taint_ops::lemma_view_mem, crate::taint_ops::lemma_view_mem_len;
             assert forall|k: int| 0 <= k < r@.mem.len() implies #[trigger] r@.mem[k] == s.mem[k] by {

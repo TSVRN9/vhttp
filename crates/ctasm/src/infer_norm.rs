@@ -63,7 +63,7 @@ pub fn points_x(s: AbsState) -> (r: AbsState) {
         stk.push((s.stk[k].0, point_x(s.stk[k].1)));
         k += 1;
     }
-    AbsState { gpr, flags: s.flags, xmm: s.xmm, mem: s.mem, stk, cmp: s.cmp, depth: s.depth }
+    AbsState { gpr, flags: s.flags, xmm: s.xmm, mem: s.mem, stk, cmp: s.cmp, depth: s.depth, lens: s.lens }
 }
 
 /// `s` with its region claims in normal form; the registers, flags, stack slots and the rest are moved unchanged.
@@ -95,7 +95,7 @@ pub fn norm_x(s: AbsState) -> (r: AbsState) {
         if ivs.len() > 0 { mem.push(RegionTaint { region: r, ivs }); }
         i += 1;
     }
-    AbsState { gpr: s.gpr, flags: s.flags, xmm: s.xmm, mem, stk: s.stk, cmp: s.cmp, depth: s.depth }
+    AbsState { gpr: s.gpr, flags: s.flags, xmm: s.xmm, mem, stk: s.stk, cmp: s.cmp, depth: s.depth, lens: s.lens }
 }
 
 } // verus!

@@ -40,7 +40,7 @@ verus! {
 pub proof fn lemma_store_keeps(a: AbsSt, r: Region, rg: Range, n: nat, sec: spec_fn(int) -> bool, v: AbsVal, slot: bool)
     ensures ({
         let a2 = store(a, r, rg, n, sec, v, slot);
-        a2.gpr == a.gpr && a2.flags == a.flags && a2.xmm == a.xmm && a2.cmp == a.cmp
+        a2.gpr == a.gpr && a2.flags == a.flags && a2.xmm == a.xmm && a2.cmp == a.cmp && a2.lens == a.lens
     }),
 {
     reveal(store);

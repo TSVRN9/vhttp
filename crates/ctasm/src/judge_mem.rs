@@ -77,14 +77,57 @@ pub open spec fn scale_val(v: AbsVal, s: u8) -> AbsVal {
     }
 }
 
+/// `v` read as a `w`-wide number under the length ranges `l` (DOM-LEN): a length-relative value `len_k + o` whose
+/// every reading stays in `[0, 2^64)` is the number in `[lo_k + o.lo, hi_k + o.hi]` below `len_k + o.hi + 1`; one
+/// that may wrap is, at width 8, any 64-bit number; anything else is itself.
+pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
+    match v.kind {
+        Kind::Ptr(Region::Len(k)) => if k < l.len() && 0 <= l[k as int].0 + v.range.lo
+            && l[k as int].0 + v.range.lo <= l[k as int].1 + v.range.hi && l[k as int].1 + v.range.hi < two64()
+            && i64::MIN <= v.range.hi < i64::MAX {
+            num(v.sec, Range { lo: (l[k as int].0 + v.range.lo) as i128, hi: (l[k as int].1 + v.range.hi) as i128,
+                lt: Some((Sym::ViewLen(k), (v.range.hi + 1) as i64)) })
+        } else if w == Width::W8 {
+            num(v.sec, full_w(Width::W8))
+        } else {
+            v
+        },
+        _ => v,
+    }
+}
+
+/// A length-relative value (`len_k + o`).
+pub open spec fn is_len(v: AbsVal) -> bool { v.kind matches Kind::Ptr(Region::Len(_)) }
+
+/// A pointer into memory (not a length).
+pub open spec fn is_mptr(v: AbsVal) -> bool { v.kind is Ptr && !is_len(v) }
+
+/// `m`'s base and index registers as read from `g` (a missing one is `0`).
+pub open spec fn ea_b0(g: Seq<AbsVal>, m: Mem) -> AbsVal { match m.base { Some(r) => g[gpr_index(r) as int], None => cst(Width::W8, 0) } }
+
+pub open spec fn ea_i0(g: Seq<AbsVal>, m: Mem) -> AbsVal { match m.index { Some(r) => g[gpr_index(r) as int], None => cst(Width::W8, 0) } }
+
+/// The base term: a length added to a pointer is the number it reads as under `l` (DOM-LEN).
+#[verifier::opaque]
+pub open spec fn ea_base(g: Seq<AbsVal>, l: Seq<(i128, i128)>, m: Mem) -> AbsVal {
+    if is_len(ea_b0(g, m)) && is_mptr(ea_i0(g, m)) { nvw(l, ea_b0(g, m), Width::W8) } else { ea_b0(g, m) }
+}
+
+/// The index term, scaled, read like the base.
+#[verifier::opaque]
+pub open spec fn ea_idx(g: Seq<AbsVal>, l: Seq<(i128, i128)>, m: Mem) -> AbsVal {
+    match m.index {
+        Some(_) => scale_val(if is_len(ea_i0(g, m)) && is_mptr(ea_b0(g, m)) { nvw(l, ea_i0(g, m), Width::W8) } else { ea_i0(g, m) }, m.scale),
+        None => cst(Width::W8, 0),
+    }
+}
+
 /// The 64-bit value of `m`'s effective address (`sem_core::ea`): a RIP-relative operand is an exact image offset.
 pub open spec fn abs_ea(a: AbsSt, m: Mem, next: u64) -> AbsVal {
     if m.rip {
         ptr_at(Region::Image, next + m.disp)
     } else {
-        let b = match m.base { Some(r) => gpr(a, r), None => cst(Width::W8, 0) };
-        let x = match m.index { Some(r) => scale_val(gpr(a, r), m.scale), None => cst(Width::W8, 0) };
-        add_val(Width::W8, add_val(Width::W8, b, x), cst(Width::W8, m.disp as int % two64()))
+        add_val(Width::W8, add_val(Width::W8, ea_base(a.gpr, a.lens, m), ea_idx(a.gpr, a.lens, m)), cst(Width::W8, m.disp as int % two64()))
     }
 }
 
@@ -102,7 +145,16 @@ pub open spec fn span_ok(e: Env, r: Region, xlo: int, ehi: int, elt: Option<(Sym
             || (elt matches Some((Sym::ViewLen(j), c)) && j == k && c <= 1)),
         Region::Image => !wr && exists|s: int| #![trigger e.img.segs@[s]] 0 <= s < e.img.segs@.len()
             && e.img.segs@[s].vaddr as int <= xlo && ehi <= e.img.segs@[s].vaddr as int + e.img.segs@[s].memsz as int,
+        Region::Len(_) => false,
     }
+}
+
+/// The bytes `[x, e)` with `x >= xlo` and `e <= ehi` lie inside view `r` (writable if `wr`) because `ehi` is at most
+/// the low end of the view's length range in `a` (DOM-LEN).
+#[verifier::opaque]
+pub open spec fn span_len(e: Env, l: Seq<(i128, i128)>, r: Region, xlo: int, ehi: int, wr: bool) -> bool {
+    r matches Region::View(k) && k < e.seed.views@.len() && k < l.len()
+        && (wr ==> e.seed.views@[k as int].writable) && 0 <= xlo && ehi <= l[k as int].0
 }
 
 /// An `n`-byte access at `m`: its address is public and a pointer whose every possible span is inside its region.
@@ -111,7 +163,8 @@ pub open spec fn span_ok(e: Env, r: Region, xlo: int, ehi: int, elt: Option<(Sym
 pub open spec fn acc(e: Env, a: AbsSt, m: Mem, next: u64, n: nat, wr: bool) -> Option<(Region, Range)> {
     let v = abs_ea(a, m, next);
     match v.kind {
-        Kind::Ptr(r) => if v.sec == 0 && span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), wr) {
+        Kind::Ptr(r) => if v.sec == 0 && (span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), wr)
+            || span_len(e, a.lens, r, v.range.lo as int, v.range.hi + n, wr)) {
             Some((r, v.range))
         } else {
             None

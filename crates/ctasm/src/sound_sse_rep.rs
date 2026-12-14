@@ -153,6 +153,7 @@ pub proof fn lemma_rep_span(e: Env, f: Frame, s: MState, p: AbsVal, c: AbsVal, e
                     && e.img.segs@[sg].vaddr as int <= p.range.lo as int && ehi <= e.img.segs@[sg].vaddr as int + e.img.segs@[sg].memsz as int;
                 lemma_span_image(e, f, s, sg, o, x, n);
             },
+            Region::Len(_) => {},
         }
     }
     o
@@ -218,7 +219,7 @@ pub proof fn lemma_rep_kept(e: Env, f: Frame, s: MState, m: Map<u64, u8>, r: Reg
 pub proof fn lemma_rep_desc(e: Env, f: Frame, a: AbsSt, s: MState, a1: AbsSt, g: Seq<u64>, m: Map<u64, u8>,
     r: Region, o: int, x: u64, n: nat, lo: i128, h: int)
     requires desc(e, f, a, s), a.cmp is None, a1.gpr.len() == 16, a1.flags == a.flags, a1.xmm == a.xmm, a1.cmp == a.cmp,
-        a1.stk == (if r is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && lo < s.0 + 8)) } else { a.stk }),
+        a1.lens == a.lens, a1.stk == (if r is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && lo < s.0 + 8)) } else { a.stk }),
         g.len() == 16, forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a1.gpr[k], g[k]),
         m.dom() == s.mem.dom(), forall|y: u64| !(x <= y < x + n) ==> #[trigger] m[y] == s.mem[y],
         n > 0 ==> wreg(e, r) && span_at(e, f, r, o, x, n) && mapped(s, x, n) && lo <= o && o + n <= h,
@@ -519,7 +520,7 @@ pub proof fn lemma_rep_shape(e: Env, a: AbsSt, w: Width, movs: bool)
             let p = if movs { all_pub(a, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
             let h = di.range.hi + c.range.hi * ebi;
             let lo = di.range.lo;
-            &&& a1.gpr.len() == 16 && a1.flags == a.flags && a1.xmm == a.xmm && a1.cmp == a.cmp
+            &&& a1.gpr.len() == 16 && a1.flags == a.flags && a1.xmm == a.xmm && a1.cmp == a.cmp && a1.lens == a.lens
             &&& a1.mem == (if p { a.mem } else { cut_region(a.mem, rd, lo, h as i128) })
             &&& a1.stk == (if rd is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && lo < s.0 + 8)) } else { a.stk })
             &&& a1.gpr == (if movs {

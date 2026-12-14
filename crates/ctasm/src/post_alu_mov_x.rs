@@ -138,6 +138,21 @@ fn alu_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Alu, w: Width, d
     }
     let csec = carry && matches!(a.flags[0], FlagT::Sec);
     let same = matches!(dst, Opnd::Reg(_)) && eq_opnd(dst, src);
+    alu_tail_x(img, seed, depth, a, op, w, dst, src, p, q, csec, same, next)
+}
+
+/// `post_alu` once both operands are read: the result, the flags, the comparison and the write.
+fn alu_tail_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Alu, w: Width, dst: Opnd, src: Opnd, p: AbsVal, q: AbsVal,
+    csec: bool, same: bool, next: u64) -> (r: Option<AbsState>)
+    requires wf(a@), ranges_ok(a@), w != Width::W16, vok(p), vok(q),
+    ensures
+        opt_st(r) == ({
+            let r = alu_abs(op, w, p, q, csec, same);
+            let a1 = AbsSt { flags: alu_fl(op, w, p, q, csec, same, r), cmp: fact(op, w, dst, src), ..a@ };
+            if op is Cmp || op is Test { Some(a1) } else { wr(env(*img, *seed, depth as nat), a1, dst, w, r, next) }
+        }),
+        r matches Some(b) ==> wf(b@) && ranges_ok(b@),
+{
     let r = alu_abs_x(op, w, p, q, csec, same);
     let f = alu_fl_x(op, w, p, q, csec, same, r);
     let fc = fact_x(op, w, dst, src);

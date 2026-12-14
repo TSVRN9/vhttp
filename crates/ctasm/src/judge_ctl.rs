@@ -160,27 +160,78 @@ pub open spec fn cut2(x: Range, y: Range, rel: Rel) -> (Range, Range) {
 
 pub open spec fn with_range(v: AbsVal, r: Range) -> AbsVal { AbsVal { range: r, ..v } }
 
-/// `a` on the edge where `c` is `taken`, refined by its `CmpFact`: only number registers whose `w`-wide reading is
-/// themselves.
+/// `[x.lo - o.hi + q 2^64, x.hi - o.lo + q 2^64]` inside `[l.0, l.1]`.
+pub open spec fn len_iv(l: (i128, i128), o: Range, x: Range, q: int) -> (int, int) {
+    (imax(l.0 as int, x.lo - o.hi + q * two64()), imin(l.1 as int, x.hi - o.lo + q * two64()))
+}
+
+/// A length `len` in `l` whose value `len + o` (mod 2^64, `o` in `o`'s range) reads in `x`'s range: `len` is
+/// `x - o + q 2^64` for one `q` in `-1..=1` (`|o| < 2^64`, `0 <= len < 2^64`), so the hull of the three windows that
+/// meet `l`; `l` itself if `o` is wider or none meets (the edge is then dead).
+pub open spec fn len_cut(l: (i128, i128), o: Range, x: Range) -> (i128, i128) {
+    let (a0, b0) = len_iv(l, o, x, -1);
+    let (a1, b1) = len_iv(l, o, x, 0);
+    let (a2, b2) = len_iv(l, o, x, 1);
+    if !(-two64() < o.lo && o.lo <= o.hi && o.hi < two64()) || (a0 > b0 && a1 > b1 && a2 > b2) {
+        l
+    } else {
+        (
+            (if a0 <= b0 { a0 } else if a1 <= b1 { a1 } else { a2 }) as i128,
+            (if a2 <= b2 { b2 } else if a1 <= b1 { b1 } else { b0 }) as i128,
+        )
+    }
+}
+
+/// Register `r` given its value reads in `rg`: a number takes the range; a length-relative value becomes the number
+/// in `rg` (its `nvw` reading, refined) and also cuts its view's length range.
+pub open spec fn put(a: AbsSt, r: Gpr, rg: Range) -> AbsSt {
+    let v = gpr(a, r);
+    match v.kind {
+        Kind::Ptr(Region::Len(k)) => {
+            let a1 = set_gpr(a, r, num(v.sec, rg));
+            if k < a.lens.len() { AbsSt { lens: a.lens.update(k as int, len_cut(a.lens[k as int], v.range, rg)), ..a1 } } else { a1 }
+        },
+        _ => set_gpr(a, r, with_range(v, rg)),
+    }
+}
+
+/// `a` on the edge where `c` is `taken`, refined by its `CmpFact`: only registers whose `w`-wide reading (`nvw`)
+/// is a number that is itself.
 pub open spec fn refine(a: AbsSt, c: Cond, taken: bool) -> AbsSt {
     let rel = rel_of(c, taken);
     match a.cmp {
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits(w, gpr(a, x)) {
-            set_gpr(a, x, with_range(gpr(a, x), cut_imm(gpr(a, x).range, rel, k as int % wmod(w) as int)))
-        } else { a },
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => if fits(w, gpr(a, x)) && fits(w, gpr(a, y)) && x != y {
-            let (rx, ry) = cut2(gpr(a, x).range, gpr(a, y).range, rel);
-            set_gpr(set_gpr(a, x, with_range(gpr(a, x), rx)), y, with_range(gpr(a, y), ry))
-        } else { a },
-        Some(CmpFact::Test { w, a: x }) => if fits(w, gpr(a, x)) {
-            match rel {
-                Rel::Eq => set_gpr(a, x, with_range(gpr(a, x), cut_imm(gpr(a, x).range, Rel::Eq, 0))),
-                Rel::Ne => set_gpr(a, x, with_range(gpr(a, x), cut_imm(gpr(a, x).range, Rel::Ge, 1))),
-                _ => a,
-            }
-        } else { a },
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => refine_imm(a, w, x, k, rel),
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg(a, w, x, y, rel),
+        Some(CmpFact::Test { w, a: x }) => refine_test(a, w, x, rel),
         _ => a,
     }
+}
+
+/// `refine` after `cmp x, k`.
+pub open spec fn refine_imm(a: AbsSt, w: Width, x: Gpr, k: i64, rel: Rel) -> AbsSt {
+    let vx = nvw(a.lens, gpr(a, x), w);
+    if fits(w, vx) { put(a, x, cut_imm(vx.range, rel, k as int % wmod(w) as int)) } else { a }
+}
+
+/// `refine` after `cmp x, y`.
+pub open spec fn refine_reg(a: AbsSt, w: Width, x: Gpr, y: Gpr, rel: Rel) -> AbsSt {
+    let (vx, vy) = (nvw(a.lens, gpr(a, x), w), nvw(a.lens, gpr(a, y), w));
+    if fits(w, vx) && fits(w, vy) && x != y {
+        let (rx, ry) = cut2(vx.range, vy.range, rel);
+        put(put(a, x, rx), y, ry)
+    } else { a }
+}
+
+/// `refine` after `test x, x`.
+pub open spec fn refine_test(a: AbsSt, w: Width, x: Gpr, rel: Rel) -> AbsSt {
+    let vx = nvw(a.lens, gpr(a, x), w);
+    if fits(w, vx) {
+        match rel {
+            Rel::Eq => put(a, x, cut_imm(vx.range, Rel::Eq, 0)),
+            Rel::Ne => put(a, x, cut_imm(vx.range, Rel::Ge, 1)),
+            _ => a,
+        }
+    } else { a }
 }
 
 } // verus!
