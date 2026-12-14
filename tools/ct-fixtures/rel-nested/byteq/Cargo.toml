@@ -1,0 +1,5 @@
+# A wrong byteq stub: a `tick` nested in a fn `budget` (def path `::budget::tick`, parent a fn).
+[package]
+name = "byteq"
+version = "0.1.0"
+edition = "2021"

@@ -4,6 +4,7 @@
 //! held. The first writer of a position wins; delivery hands over the run from `base` in one exact `CapVec`. Every op
 //! returns its cost (9b1 D1's ghost convention): `insert` O(d + PAGE), plus the slot vector once; `deliver(max)`
 //! O(max + max/PAGE).
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -20,6 +21,29 @@ broadcast use vstd::set_lib::range_set_properties;
 /// The largest stream receive window our transport parameters may give (D11): `local_tp_ok` bounds
 /// `initial_max_stream_data_*` by it, so a ring has at most `NP_MAX` slots.
 pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
+
+/// The connection receive window our transport parameters advertise at most (`initial_max_data`): 1 MiB, ngtcp2's
+/// server-example default (quinn leaves it unbounded and quiche leaves it to the embedder; a ring's per-stream window
+/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `Connection::lemma_mem` (T7) bounds the receive rings by it.
+pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
+
+
+/// The receive windows `local_tp_ok` allows: the connection's (`initial_max_data` at most `LOCAL_MAX_DATA`) and the
+/// three streams' (`MAX_RECV_WINDOW`). Closed and one conjunct, so `Connection::wf` carries a single opaque fact
+/// (`lemma_local_windows_ok` opens it).
+pub closed spec fn local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64) -> bool {
+    &&& data <= LOCAL_MAX_DATA
+    &&& window_ok(bidi_local)
+    &&& window_ok(bidi_remote)
+    &&& window_ok(uni)
+}
+
+pub proof fn lemma_local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64)
+    ensures
+        local_windows_ok(data, bidi_local, bidi_remote, uni) == (data <= LOCAL_MAX_DATA && bidi_local
+            <= MAX_RECV_WINDOW && bidi_remote <= MAX_RECV_WINDOW && uni <= MAX_RECV_WINDOW),
+{
+}
 
 /// Positions per page.
 pub const PAGE: u64 = 256;
@@ -265,24 +289,28 @@ proof fn lemma_walk(lo: nat, pos: nat, end: nat, q: nat, nxt: nat)
     }
 }
 
-/// `insert_bytes`'s total: the slot vector, then at most `3·d + 521` per page met.
-proof fn lemma_insert_cost(work: nat, w0: nat, d: nat, n: nat, m: nat)
+/// `insert_bytes`'s total: the slot vector (`w0`, at most `2·s`), then at most `3·d + 1033` per page met; the per-page
+/// slack of `c_ri()` holds the slot vector's `s` slot writes.
+proof fn lemma_insert_cost(work: nat, w0: nat, d: nat, n: nat, m: nat, s: nat)
     requires
         n <= d,
         m * 256 <= n + 510,
-        work <= w0 + 3 * n + 521 * m,
+        work <= w0 + 3 * n + 1033 * m,
+        w0 <= 2 * s,
+        s <= NP_MAX,
     ensures
-        work <= w0 + c_ri() * (d + 2 * (PAGE as nat)),
+        work <= s + c_ri() * (d + 2 * (PAGE as nat)),
 {
 }
 
-/// `deliver`'s total: the scan, the buffer, then at most `3·k + 9` per page met.
+/// `deliver`'s total: the scan, the buffer (an allocation and its `k` zero-filled slots, ruling R8), then at most
+/// `3·k + 9` per page met.
 proof fn lemma_deliver_cost(work: nat, max: nat, k: nat, c0: nat, m: nat)
     requires
         k <= max,
         c0 <= max + 1,
         m * 256 <= k + 510,
-        work <= c0 + 1 + 3 * k + 9 * m,
+        work <= c0 + 1 + k + 3 * k + 9 * m,
     ensures
         work <= c_rd() * (max + max / (PAGE as nat) + 2),
 {
@@ -355,21 +383,19 @@ proof fn lemma_take_step(m: Map<nat, u8>, base: nat, pos: nat, nxt: nat, o: Seq<
     assert(o + run(from(m, pos), pos, (nxt - pos) as nat) =~= run(m, base, (nxt - base) as nat));
 }
 
-/// `PAGE` positions: `bytes` and their `have` flags; `held` counts the flags set.
+/// `PAGE` positions: `bytes` and their `have` flags (an inline bitmap, CMEM-R3); `held` counts the flags set.
 pub struct Page {
     bytes: CapVec<u8>,
-    have: CapVec<bool>,
+    have: crate::bits::Bits256,
     held: u16,
 }
 
 impl Page {
     spec fn ok(&self) -> bool {
         &&& self.bytes.wf()
-        &&& self.have.wf()
         &&& self.bytes@.len() == 256
         &&& self.have@.len() == 256
         &&& self.bytes.cap() == 256
-        &&& self.have.cap() == 256
         &&& self.held as nat == count(self.have@)
     }
 
@@ -414,7 +440,7 @@ impl Page {
                 work <= 3 * (i - lo),
             decreases hi - i,
         {
-            if !*self.have.index(i) {
+            if !self.have.get(i) {
                 self.bytes.set(i, src[j + (i - lo)]);
                 proof {
                     lemma_count_set(self.have@, i as int, true);
@@ -499,34 +525,29 @@ impl Page {
     }
 }
 
-/// A page of zeros with no flag set.
+/// A page of zeros with no flag set: its buffer (an allocation and its 256 zero-filled slots, ruling R8), 256 pushes,
+/// the flag words and the box; charged at the bound set when the flags were a second buffer (CMEM-R3 kept it).
 fn new_page() -> (r: (Box<Page>, Ghost<nat>))
     ensures
         r.0.ok(),
         r.0.have@ == Seq::new(256, |_x: int| false),
-        r.1@ <= 515,
+        r.1@ <= 1027,
 {
-    let ghost mut work: nat = 2;
+    let ghost mut work: nat = 514;
     let mut bytes: CapVec<u8> = CapVec::new(256);
-    let mut have: CapVec<bool> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
     let mut i: usize = 0;
     while i < 256
         invariant
             bytes.wf(),
-            have.wf(),
             bytes.cap() == 256,
-            have.cap() == 256,
             i <= 256,
             bytes@.len() == i,
-            have@ == Seq::new(i as nat, |_x: int| false),
-            work == 2 + 2 * i,
+            have@ == Seq::new(256, |_x: int| false),
+            work == 514 + 2 * i,
         decreases 256 - i,
     {
         bytes.push(0);
-        have.push(false);
-        proof {
-            assert(have@ =~= Seq::new((i + 1) as nat, |_x: int| false));
-        }
         i = i + 1;
         proof {
             work = work + 2;
@@ -1261,7 +1282,7 @@ impl Ring {
                             lemma_dm(p as nat);
                             assert(self.pg(self.rel(p as nat)) is Some);
                         }
-                        *g.have.index((p % PAGE) as usize)
+                        g.have.get((p % PAGE) as usize)
                     },
                     None => false,
                 }
@@ -1283,7 +1304,8 @@ impl Ring {
         }
     }
 
-    /// The slot vector, all `None`: `np + 1` units, once per stream.
+    /// The slot vector, all `None`: `2·np + 1` units (the allocation, its `np` slot writes and `np` pushes), once per
+    /// stream.
     fn alloc_slots(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).inv(),
@@ -1294,7 +1316,7 @@ impl Ring {
             final(self).base == old(self).base,
             final(self).w == old(self).w,
             final(self).view() == old(self).view(),
-            r@ <= NP_MAX,
+            r@ <= 2 * NP_MAX,
     {
         let ghost mut work: nat = 1;
         let np = self.np;
@@ -1307,6 +1329,9 @@ impl Ring {
             self.lemma_none();
         }
         let mut v: CapVec<Option<Box<Page>>> = CapVec::new(np);
+        proof {
+            work = work + np as nat;
+        }
         let mut i: usize = 0;
         while i < np
             invariant
@@ -1315,7 +1340,7 @@ impl Ring {
                 i <= np <= 257,
                 v@.len() == i,
                 forall|k: int| 0 <= k < i ==> v@[k] is None,
-                work == 1 + i,
+                work == 1 + np + i,
             decreases np - i,
         {
             v.push(None);
@@ -1349,7 +1374,7 @@ impl Ring {
             final(self).first == old(self).first,
             final(self).np == old(self).np,
             final(self).view() == put(old(self).view(), a as nat, off as nat, data@.subrange(0, b - off)),
-            r@ <= 3 * (b - a) + 520,
+            r@ <= 3 * (b - a) + 1032,
     {
         let ghost mut work: nat = 0;
         let s = self.slot(a);
@@ -1470,9 +1495,9 @@ impl Ring {
                 self.view() == put(old(self).view(), old(self).base as nat, off as nat, data@.subrange(0, pos - off)),
                 pos > lo && pos < end ==> pos as nat % 256 == 0,
                 met(lo as nat, pos as nat) * 256 <= pos - lo + 510,
-                work <= w0 + 3 * (pos - lo) + 521 * met(lo as nat, pos as nat),
+                work <= w0 + 3 * (pos - lo) + 1033 * met(lo as nat, pos as nat),
                 w0 <= if old(self).slots_none() {
-                    NP_MAX as nat
+                    2 * NP_MAX as nat
                 } else {
                     0
                 },
@@ -1500,7 +1525,11 @@ impl Ring {
         }
         proof {
             assert(data@.subrange(0, end - off) =~= data@);
-            lemma_insert_cost(work, w0, data@.len(), (end - lo) as nat, met(lo as nat, end as nat));
+            lemma_insert_cost(work, w0, data@.len(), (end - lo) as nat, met(lo as nat, end as nat), if old(self).slots_none() {
+                NP_MAX as nat
+            } else {
+                0
+            });
             self.lemma_mem();
         }
         Ghost(work)
@@ -1681,7 +1710,7 @@ impl Ring {
         let (k, Ghost(c0)) = self.scan(max);
         proof {
             self.lemma_inv_facts();
-            work = work + c0 + 1;
+            work = work + c0 + 1 + k as nat;
         }
         let mut out: CapVec<u8> = CapVec::new(k as usize);
         let end = self.base + k;
@@ -1712,7 +1741,7 @@ impl Ring {
                 out@.len() == pos - base,
                 pos > base && pos < end ==> pos as nat % 256 == 0,
                 met(base as nat, pos as nat) * 256 <= pos - base + 510,
-                work <= c0 + 1 + 3 * (pos - base) + 9 * met(base as nat, pos as nat),
+                work <= c0 + 1 + k + 3 * (pos - base) + 9 * met(base as nat, pos as nat),
             decreases end - pos,
         {
             let q = pos / PAGE;
@@ -1768,19 +1797,819 @@ impl Ring {
     }
 }
 
-/// Dropping a ring: its pages' three buffers each and the slot vector (`NP_MAX` bounds the slots, so the pages).
+/// Dropping a ring: its slot vector's slots each visited, its pages' three buffers each, and the vector (`NP_MAX`
+/// bounds the slots, so the pages).
 pub open spec fn c_rfree() -> nat {
-    3 * NP_MAX as nat + 1
+    4 * NP_MAX as nat + 1
+}
+
+/// Dropping a ring that holds no page (`pages() == 0`): its slot vector's slots each visited, and the vector.
+pub open spec fn c_rempty() -> nat {
+    NP_MAX as nat + 1
+}
+
+// ---- T7: the ring's bytes ----
+
+/// A page's box (`size_of::<Page>()`, checked by rustc below); its byte buffer is counted at its capacity.
+pub const PAGE_BOX_BYTES: usize = 72;
+
+/// One slot of a ring's slot vector (`Option<Box<Page>>`, checked by rustc below).
+pub const SLOT_BYTES: usize = 8;
+
+/// The most bytes one allocated page takes: its box and its `PAGE`-byte buffer.
+pub open spec fn page_bytes() -> nat {
+    PAGE_BOX_BYTES as nat + PAGE as nat
+}
+
+/// The allocated pages of slots `s`.
+spec fn nsome(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        nsome(s.drop_last()) + if s.last() is Some {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// T7: an allocated page's bytes: its box and its byte buffer's capacity (CMEM-R1: every field named, so a field
+/// added later needs a term here).
+spec fn page_heap(p: Page) -> nat {
+    let Page { bytes, have: _, held: _ } = p;
+    PAGE_BOX_BYTES as nat + bytes.cap()
+}
+
+/// The bytes the allocated pages of slots `s` take: each one's box and its buffer's capacity.
+spec fn slots_bytes(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        slots_bytes(s.drop_last()) + match s.last() {
+            Some(b) => page_heap(*b),
+            None => 0,
+        }
+    }
+}
+
+proof fn lemma_nsome_cat(a: Seq<Option<Box<Page>>>, b: Seq<Option<Box<Page>>>)
+    ensures
+        nsome(a + b) == nsome(a) + nsome(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_nsome_cat(a, b.drop_last());
+    }
+}
+
+/// Every allocated page's buffer has `PAGE` bytes, so the pages take `page_bytes()` each.
+proof fn lemma_slots_bytes(s: Seq<Option<Box<Page>>>)
+    requires
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]) is Some ==> s[i]->0.bytes.cap() == 256,
+    ensures
+        slots_bytes(s) == nsome(s) * page_bytes(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() && (#[trigger] d[i]) is Some implies d[i]->0.bytes.cap() == 256 by {
+            assert(d[i] == s[i]);
+        }
+        lemma_slots_bytes(d);
+        assert(s.last() == s[s.len() - 1]);
+        assert(page_bytes() == 328);
+        assert(s.drop_last() == d);
+        if s.last() is Some {
+            assert(s.last()->0.bytes.cap() == 256);
+            assert(nsome(s) == nsome(d) + 1);
+            assert(slots_bytes(s) == slots_bytes(d) + 328);
+            assert(nsome(d) * 328 + 328 == (nsome(d) + 1) * 328) by (nonlinear_arith);
+        } else {
+            assert(nsome(s) == nsome(d));
+            assert(slots_bytes(s) == slots_bytes(d));
+        }
+    } else {
+        assert(slots_bytes(s) == 0);
+        assert(nsome(s) == 0);
+    }
+}
+
+impl Ring {
+    /// T7: the bytes the ring holds: its slot vector at its capacity, and each allocated page's box and buffer.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let Ring { base: _, first: _, np: _, w: _, slots } = *self;
+        match slots {
+            Some(v) => v.cap() * (SLOT_BYTES as nat) + slots_bytes(v@),
+            None => 0,
+        }
+    }
+
+    /// The pages of relative pages `[0, k)` are the allocated slots of the vector read from `first` on.
+    proof fn lemma_npages_rot(&self, v: CapVec<Option<Box<Page>>>, k: nat)
+        requires
+            self.inv(),
+            self.slots == Some(v),
+            k <= self.np,
+        ensures
+            self.npages(k) == nsome((v@.skip(self.first as int) + v@.take(self.first as int)).take(k as int)),
+        decreases k,
+    {
+        let rot = v@.skip(self.first as int) + v@.take(self.first as int);
+        if k > 0 {
+            self.lemma_npages_rot(v, (k - 1) as nat);
+            let j = (k - 1) as nat;
+            assert(rot.take(k as int).drop_last() =~= rot.take(j as int));
+            assert(rot.take(k as int).last() == rot[j as int]);
+            assert(rot[j as int] == v@[self.sl(j) as int]);
+        }
+    }
+
+    /// The ring's bytes: at most a full slot vector and `page_bytes()` per allocated page.
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= (NP_MAX * SLOT_BYTES) as nat + self.pages() * page_bytes(),
+    {
+        if let Some(v) = self.slots {
+            let f = self.first as int;
+            let n = self.np as int;
+            let rot = v@.skip(f) + v@.take(f);
+            assert(rot.len() == n);
+            assert forall|i: int| 0 <= i < v@.len() && (#[trigger] v@[i]) is Some implies v@[i]->0.bytes.cap() == 256 by {
+                let j: nat = if i >= f { (i - f) as nat } else { (i + n - f) as nat };
+                assert(self.sl(j) == i);
+                assert(self.pg(j) is Some);
+            }
+            lemma_slots_bytes(v@);
+            self.lemma_npages_rot(v, self.np as nat);
+            assert(rot.take(n) =~= rot);
+            assert(v@ =~= v@.take(f) + v@.skip(f));
+            lemma_nsome_cat(v@.take(f), v@.skip(f));
+            lemma_nsome_cat(v@.skip(f), v@.take(f));
+            assert(self.np as nat <= NP_MAX) by {
+                assert(self.w <= MAX_RECV_WINDOW);
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(self.w as int + 255, 0x1_0000int + 255, 256);
+                assert((0x1_0000int + 255) / 256 == 256) by (compute_only);
+            }
+            assert(nsome(v@) == nsome(rot));
+            assert(self.pages() == nsome(rot));
+            assert(slots_bytes(v@) == self.pages() * page_bytes());
+            assert(v.cap() * (SLOT_BYTES as nat) <= (NP_MAX * SLOT_BYTES) as nat) by (nonlinear_arith)
+                requires
+                    v.cap() <= NP_MAX,
+            ;
+        }
+    }
+}
+
+// ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
+// `bud`; the old fns above stay for the callers that have not converted.
+
+fn new_page_b(Tracked(bud): Tracked<&mut Budget>) -> (r: Box<Page>)
+    requires
+        old(bud).n() >= 1027,
+    ensures
+        r.ok(),
+        r.have@ == Seq::new(256, |_x: int| false),
+        old(bud).n() - final(bud).n() <= 1027,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 514);
+    let mut bytes: CapVec<u8> = CapVec::new(256);
+    let have = crate::bits::Bits256::new();
+    let mut i: usize = 0;
+    while i < 256
+        invariant
+            bytes.wf(),
+            bytes.cap() == 256,
+            i <= 256,
+            bytes@.len() == i,
+            have@ == Seq::new(256, |_x: int| false),
+            b0 >= 1027,
+            b0 - bud.n() == 514 + 2 * i,
+        decreases 256 - i,
+    {
+        tick(Tracked(bud), 2);
+        bytes.push(0);
+        i = i + 1;
+    }
+    proof {
+        lemma_count_false(256);
+    }
+    tick(Tracked(bud), 1);
+    Box::new(Page { bytes, have, held: 0 })
+}
+
+impl Page {
+    fn write_new_b(&mut self, lo: usize, hi: usize, src: &[u8], j: usize, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).ok(),
+            lo <= hi <= 256,
+            j + (hi - lo) <= src.len(),
+            old(bud).n() >= 3 * (hi - lo),
+        ensures
+            final(self).ok(),
+            final(self).have@ == Seq::new(256, |x: int| old(self).have@[x] || (lo <= x < hi)),
+            final(self).bytes@ == Seq::new(
+                256,
+                |x: int|
+                    if old(self).have@[x] || !(lo <= x < hi) {
+                        old(self).bytes@[x]
+                    } else {
+                        src@[j + x - lo]
+                    },
+            ),
+            old(bud).n() - final(bud).n() <= 3 * (hi - lo),
+    {
+        let ghost b0 = bud.n();
+        let mut i = lo;
+        while i < hi
+            invariant
+                self.ok(),
+                lo <= i <= hi <= 256,
+                j + (hi - lo) <= src.len(),
+                old(self).have@.len() == 256,
+                self.have@ == Seq::new(256, |x: int| old(self).have@[x] || (lo <= x < i)),
+                self.bytes@ == Seq::new(
+                    256,
+                    |x: int|
+                        if old(self).have@[x] || !(lo <= x < i) {
+                            old(self).bytes@[x]
+                        } else {
+                            src@[j + x - lo]
+                        },
+                ),
+                b0 >= 3 * (hi - lo),
+                b0 - bud.n() <= 3 * (i - lo),
+            decreases hi - i,
+        {
+            tick(Tracked(bud), 3);
+            if !self.have.get(i) {
+                self.bytes.set(i, src[j + (i - lo)]);
+                proof {
+                    lemma_count_set(self.have@, i as int, true);
+                    lemma_count_le(self.have@.update(i as int, true));
+                }
+                self.have.set(i, true);
+                self.held = self.held + 1;
+            }
+            proof {
+                assert(self.have@ =~= Seq::new(256, |x: int| old(self).have@[x] || (lo <= x < i + 1)));
+                assert(self.bytes@ =~= Seq::new(
+                    256,
+                    |x: int|
+                        if old(self).have@[x] || !(lo <= x < i + 1) {
+                            old(self).bytes@[x]
+                        } else {
+                            src@[j + x - lo]
+                        },
+                ));
+            }
+            i = i + 1;
+        }
+    }
+
+    fn take_held_b(&mut self, lo: usize, hi: usize, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).ok(),
+            lo <= hi <= 256,
+            forall|x: int| lo <= x < hi ==> old(self).have@[x],
+            old(out).wf(),
+            old(out)@.len() + (hi - lo) <= old(out).cap(),
+            old(bud).n() >= 3 * (hi - lo),
+        ensures
+            final(self).ok(),
+            final(self).bytes@ == old(self).bytes@,
+            final(self).have@ == Seq::new(256, |x: int| old(self).have@[x] && !(lo <= x < hi)),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@ == old(out)@ + old(self).bytes@.subrange(lo as int, hi as int),
+            old(bud).n() - final(bud).n() <= 3 * (hi - lo),
+    {
+        let ghost b0 = bud.n();
+        let mut i = lo;
+        while i < hi
+            invariant
+                self.ok(),
+                lo <= i <= hi <= 256,
+                forall|x: int| lo <= x < hi ==> old(self).have@[x],
+                old(self).have@.len() == 256,
+                self.bytes@ == old(self).bytes@,
+                self.have@ == Seq::new(256, |x: int| old(self).have@[x] && !(lo <= x < i)),
+                out.wf(),
+                out.cap() == old(out).cap(),
+                old(out)@.len() + (hi - lo) <= old(out).cap(),
+                out@ == old(out)@ + old(self).bytes@.subrange(lo as int, i as int),
+                b0 >= 3 * (hi - lo),
+                b0 - bud.n() <= 3 * (i - lo),
+            decreases hi - i,
+        {
+            tick(Tracked(bud), 3);
+            out.push(*self.bytes.index(i));
+            proof {
+                assert(old(self).bytes@.subrange(lo as int, i + 1) == old(self).bytes@.subrange(
+                    lo as int,
+                    i as int,
+                ).push(old(self).bytes@[i as int]));
+                lemma_count_set(self.have@, i as int, false);
+            }
+            self.have.set(i, false);
+            self.held = self.held - 1;
+            proof {
+                assert(self.have@ =~= Seq::new(256, |x: int| old(self).have@[x] && !(lo <= x < i + 1)));
+            }
+            i = i + 1;
+        }
+    }
+}
+
+impl Ring {
+    fn alloc_slots_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).inv(),
+            old(self).slots is None,
+            old(bud).n() >= 2 * NP_MAX,
+        ensures
+            final(self).inv(),
+            final(self).slots is Some,
+            final(self).base == old(self).base,
+            final(self).w == old(self).w,
+            final(self).view() == old(self).view(),
+            old(bud).n() - final(bud).n() <= 2 * NP_MAX,
+    {
+        let ghost b0 = bud.n();
+        let np = self.np;
+        proof {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(
+                (self.w + 255) as int,
+                (MAX_RECV_WINDOW + 255) as int,
+                256,
+            );
+            self.lemma_none();
+        }
+        tick(Tracked(bud), 1 + np as u64);
+        let mut v: CapVec<Option<Box<Page>>> = CapVec::new(np);
+        let mut i: usize = 0;
+        while i < np
+            invariant
+                v.wf(),
+                v.cap() == np,
+                i <= np <= 257,
+                v@.len() == i,
+                forall|k: int| 0 <= k < i ==> v@[k] is None,
+                b0 >= 2 * NP_MAX,
+                b0 - bud.n() == 1 + np + i,
+            decreases np - i,
+        {
+            tick(Tracked(bud), 1);
+            v.push(None);
+            i = i + 1;
+        }
+        self.slots = Some(v);
+        proof {
+            assert forall|j: nat| #[trigger] self.pg(j) is None by {}
+            assert(self.view() =~= Map::<nat, u8>::empty());
+        }
+    }
+
+    fn fill_page_b(&mut self, a: u64, b: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).inv(),
+            old(self).slots is Some,
+            old(self).base <= a < b <= old(self).base + old(self).w,
+            a / 256 == (b - 1) as nat / 256,
+            off <= a,
+            b <= off + data@.len() <= VARINT_MAX,
+            old(bud).n() >= 3 * (b - a) + 1032,
+        ensures
+            final(self).inv(),
+            final(self).slots is Some,
+            final(self).base == old(self).base,
+            final(self).w == old(self).w,
+            final(self).first == old(self).first,
+            final(self).np == old(self).np,
+            final(self).view() == put(old(self).view(), a as nat, off as nat, data@.subrange(0, b - off)),
+            old(bud).n() - final(bud).n() <= 3 * (b - a) + 1032,
+    {
+        let s = self.slot(a);
+        let q = a / PAGE;
+        let ghost j0 = self.rel(a as nat);
+        proof {
+            lemma_dm(a as nat);
+            lemma_dm((b - 1) as nat);
+        }
+        let lo = (a - q * PAGE) as usize;
+        let hi = (b - q * PAGE) as usize;
+        let mut v = self.slots.take().unwrap();
+        let mut cur: Option<Box<Page>> = None;
+        v.set_and_swap(s, &mut cur);
+        let mut g = match cur {
+            Some(g) => {
+                proof {
+                    assert(old(self).pg(j0) is Some);
+                }
+                g
+            },
+            None => new_page_b(Tracked(bud)),
+        };
+        let ghost g0 = *g;
+        g.write_new_b(lo, hi, data, (a - off) as usize, Tracked(bud));
+        tick(Tracked(bud), 2);
+        let mut back = Some(g);
+        let ghost x = back;
+        v.set_and_swap(s, &mut back);
+        self.slots = Some(v);
+        proof {
+            assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
+            Ring::lemma_put(*old(self), *self, j0, x);
+            Ring::lemma_fill_page(
+                *old(self),
+                *self,
+                j0,
+                g0,
+                *x.unwrap(),
+                a as nat,
+                b as nat,
+                off as nat,
+                data@,
+            );
+        }
+    }
+
+    pub fn insert_bytes_b(&mut self, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            off + data@.len() <= old(self).base_spec() + old(self).window(),
+            off + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_ri() * (data@.len() + 2 * PAGE) + (if old(self).slots_none() {
+                NP_MAX as nat
+            } else {
+                0
+            }),
+        ensures
+            final(self).wf(),
+            final(self).base_spec() == old(self).base_spec(),
+            final(self).window() == old(self).window(),
+            final(self).view() == put(old(self).view(), old(self).base_spec(), off as nat, data@),
+            old(bud).n() - final(bud).n() <= c_ri() * (data@.len() + 2 * PAGE) + (if old(self).slots_none() {
+                NP_MAX as nat
+            } else {
+                0
+            }),
+    {
+        hide(Ring::inv);
+        hide(Ring::view);
+        hide(Ring::mem_ok);
+        hide(put);
+        let ghost b0 = bud.n();
+        let end = off + data.len() as u64;
+        let lo = if off < self.base {
+            self.base
+        } else {
+            off
+        };
+        if lo >= end {
+            proof {
+                lemma_put_none(old(self).view(), old(self).base as nat, off as nat, data@);
+            }
+            return;
+        }
+        let ghost s = if old(self).slots_none() {
+            NP_MAX as nat
+        } else {
+            0
+        };
+        proof {
+            assert(c_ri() == 8 && PAGE == 256 && NP_MAX == 258);
+        }
+        if self.slots.is_none() {
+            self.alloc_slots_b(Tracked(bud));
+        }
+        let ghost w0 = 2 * s;
+        let mut pos = lo;
+        proof {
+            lemma_put_none(old(self).view(), old(self).base as nat, off as nat, data@.subrange(0, lo - off));
+        }
+        while pos < end
+            invariant
+                self.inv(),
+                self.slots is Some,
+                self.base == old(self).base,
+                self.w == old(self).w,
+                lo == if off < old(self).base {
+                    old(self).base
+                } else {
+                    off
+                },
+                lo <= pos <= end,
+                end == off + data@.len(),
+                end <= self.base + self.w,
+                end <= VARINT_MAX,
+                self.view() == put(old(self).view(), old(self).base as nat, off as nat, data@.subrange(0, pos - off)),
+                pos > lo && pos < end ==> pos as nat % 256 == 0,
+                met(lo as nat, pos as nat) * 256 <= pos - lo + 510,
+                b0 >= s + c_ri() * (data@.len() + 2 * PAGE),
+                s == if old(self).slots_none() {
+                    NP_MAX as nat
+                } else {
+                    0
+                },
+                w0 == 2 * s,
+                b0 - bud.n() <= w0 + 3 * (pos - lo) + 1033 * met(lo as nat, pos as nat),
+            decreases end - pos,
+        {
+            let q = pos / PAGE;
+            proof {
+                lemma_dm(pos as nat);
+            }
+            let nb = (q + 1) * PAGE;
+            let nxt = if nb < end {
+                nb
+            } else {
+                end
+            };
+            proof {
+                lemma_walk(lo as nat, pos as nat, end as nat, q as nat, nxt as nat);
+                // The budget left covers this step: the bound after it still fits the total.
+                lemma_insert_cost(
+                    (w0 + 3 * (nxt - lo) + 1033 * met(lo as nat, nxt as nat)) as nat,
+                    w0,
+                    data@.len(),
+                    (nxt - lo) as nat,
+                    met(lo as nat, nxt as nat),
+                    s,
+                );
+            }
+            tick(Tracked(bud), 1);
+            self.fill_page_b(pos, nxt, off, data, Tracked(bud));
+            proof {
+                lemma_put_step(old(self).view(), old(self).base as nat, off as nat, data@, pos as nat, nxt as nat);
+            }
+            pos = nxt;
+        }
+        proof {
+            assert(data@.subrange(0, end - off) =~= data@);
+            self.lemma_mem();
+        }
+    }
+
+    fn take_page_b(&mut self, a: u64, b: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).inv(),
+            old(self).base <= a < b <= old(self).base + old(self).w,
+            a / 256 == (b - 1) as nat / 256,
+            forall|p: nat| a <= p < b ==> old(self).view().contains_key(p),
+            forall|p: nat| old(self).view().contains_key(p) ==> p >= a,
+            old(out).wf(),
+            old(out)@.len() + (b - a) <= old(out).cap(),
+            old(bud).n() >= 3 * (b - a) + 8,
+        ensures
+            final(self).inv(),
+            final(self).base == old(self).base,
+            final(self).w == old(self).w,
+            final(self).first == old(self).first,
+            final(self).np == old(self).np,
+            final(self).slots is Some,
+            final(self).view() == from(old(self).view(), b as nat),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@ == old(out)@ + run(old(self).view(), a as nat, (b - a) as nat),
+            old(bud).n() - final(bud).n() <= 3 * (b - a) + 8,
+    {
+        hide(Ring::view);
+        hide(from);
+        hide(run);
+        let s = self.slot(a);
+        let q = a / PAGE;
+        let ghost j0 = self.rel(a as nat);
+        proof {
+            lemma_dm(a as nat);
+            lemma_dm((b - 1) as nat);
+        }
+        let lo = (a - q * PAGE) as usize;
+        let hi = (b - q * PAGE) as usize;
+        let ghost g0 = old(self).pg(j0).unwrap();
+        proof {
+            old(self).lemma_take_src(a as nat, b as nat);
+        }
+        let mut v = self.slots.take().unwrap();
+        let mut cur: Option<Box<Page>> = None;
+        v.set_and_swap(s, &mut cur);
+        let mut g = cur.unwrap();
+        g.take_held_b(lo, hi, out, Tracked(bud));
+        tick(Tracked(bud), 2);
+        proof {
+            lemma_count_le(g.have@);
+        }
+        let ghost g1 = *g;
+        if g.held == 0 {
+            // Dropping `g` frees the page's three buffers.
+            self.slots = Some(v);
+            tick(Tracked(bud), 3);
+            proof {
+                Ring::lemma_put(*old(self), *self, j0, None);
+            }
+        } else {
+            let mut back = Some(g);
+            let ghost x = back;
+            v.set_and_swap(s, &mut back);
+            self.slots = Some(v);
+            proof {
+                assert(self.slots.unwrap()@ =~= old(self).slots.unwrap()@.update(s as int, x));
+                Ring::lemma_put(*old(self), *self, j0, x);
+            }
+        }
+        proof {
+            Ring::lemma_take_page(*old(self), *self, j0, g0, g1, a as nat, b as nat);
+        }
+    }
+
+    fn scan_b(&self, max: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.inv(),
+            old(bud).n() >= max + 1,
+        ensures
+            r <= max,
+            r <= self.w,
+            forall|p: nat| self.base <= p < self.base + r ==> self.view().contains_key(p),
+            r < max ==> !self.view().contains_key((self.base + r) as nat),
+            old(bud).n() - final(bud).n() <= max + 1,
+    {
+        let ghost b0 = bud.n();
+        let mut k: u64 = 0;
+        let mut go = true;
+        while go && k < max && k < self.w
+            invariant
+                self.inv(),
+                k <= max,
+                k <= self.w,
+                forall|p: nat| self.base <= p < self.base + k ==> self.view().contains_key(p),
+                !go ==> k < max && !self.view().contains_key((self.base + k) as nat),
+                b0 >= max + 1,
+                b0 - bud.n() <= k + if go {
+                    0nat
+                } else {
+                    1nat
+                },
+            decreases (max - k) as int + if go {
+                1int
+            } else {
+                0int
+            },
+        {
+            tick(Tracked(bud), 1);
+            if self.has(self.base + k) {
+                k = k + 1;
+            } else {
+                go = false;
+            }
+        }
+        k
+    }
+
+    pub fn deliver_b(&mut self, max: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
+        ensures
+            final(self).wf(),
+            final(self).window() == old(self).window(),
+            r.wf(),
+            r.cap() == r@.len(),
+            r@.len() <= max,
+            forall|p: nat|
+                old(self).base_spec() <= p < old(self).base_spec() + r@.len() ==> old(self).view().contains_key(p),
+            r@.len() < max ==> !old(self).view().contains_key(old(self).base_spec() + r@.len()),
+            r@ == run(old(self).view(), old(self).base_spec(), r@.len()),
+            final(self).base_spec() == old(self).base_spec() + r@.len(),
+            final(self).view() == from(old(self).view(), old(self).base_spec() + r@.len()),
+            old(bud).n() - final(bud).n() <= c_rd() * (max + max as nat / (PAGE as nat) + 2),
+    {
+        hide(Ring::inv);
+        hide(Ring::view);
+        hide(Ring::mem_ok);
+        hide(from);
+        hide(run);
+        let ghost b0 = bud.n();
+        let ghost b00 = bud.n();
+        proof {
+            assert(c_rd() == 16 && PAGE == 256);
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(0, max as int, 256);
+        }
+        let k = self.scan_b(max, Tracked(bud));
+        let ghost c0: nat = (max + 1) as nat;
+        proof {
+            self.lemma_inv_facts();
+        }
+        tick(Tracked(bud), 1 + k);
+        let mut out: CapVec<u8> = CapVec::new(k as usize);
+        let end = self.base + k;
+        let ghost base = self.base;
+        let mut pos = self.base;
+        proof {
+            old(self).lemma_from_base();
+            lemma_run_empty(old(self).view(), base as nat);
+            if k > 0 {
+                old(self).lemma_of_view((base + k - 1) as nat);
+            }
+        }
+        while pos < end
+            invariant
+                self.inv(),
+                self.base == base,
+                self.w == old(self).w,
+                base == old(self).base,
+                base <= pos <= end,
+                end == base + k,
+                k <= self.w,
+                end <= VARINT_MAX,
+                forall|p: nat| base <= p < end ==> old(self).view().contains_key(p),
+                self.view() == from(old(self).view(), pos as nat),
+                out.wf(),
+                out.cap() == k,
+                out@ == run(old(self).view(), base as nat, (pos - base) as nat),
+                out@.len() == pos - base,
+                pos > base && pos < end ==> pos as nat % 256 == 0,
+                met(base as nat, pos as nat) * 256 <= pos - base + 510,
+                k <= max,
+                c0 == max + 1,
+                b0 >= c_rd() * (max + max as nat / (PAGE as nat) + 2),
+                b0 - bud.n() <= c0 + 1 + k + 3 * (pos - base) + 9 * met(base as nat, pos as nat),
+            decreases end - pos,
+        {
+            let q = pos / PAGE;
+            proof {
+                lemma_dm(pos as nat);
+                // QS-4b: stated here so `nb` and `lemma_walk` do not depend on the solver unfolding `PAGE` (C11,
+                // docs/rca/2026-11-16-smt-order-fragility.md: this failed after edits outside ring.rs).
+                assert(PAGE == 256 && q == pos as nat / 256 && (q + 1) * 256 <= pos + 256);
+            }
+            let nb = (q + 1) * PAGE;
+            let nxt = if nb < end {
+                nb
+            } else {
+                end
+            };
+            proof {
+                lemma_walk(base as nat, pos as nat, end as nat, q as nat, nxt as nat);
+                lemma_from_run(old(self).view(), base as nat, pos as nat, end as nat);
+                lemma_deliver_cost(
+                    (c0 + 1 + k + 3 * (nxt - base) + 9 * met(base as nat, nxt as nat)) as nat,
+                    max as nat,
+                    k as nat,
+                    c0,
+                    met(base as nat, nxt as nat),
+                );
+            }
+            let ghost o0 = out@;
+            tick(Tracked(bud), 1);
+            self.take_page_b(pos, nxt, &mut out, Tracked(bud));
+            proof {
+                lemma_take_step(old(self).view(), base as nat, pos as nat, nxt as nat, o0);
+            }
+            pos = nxt;
+        }
+        proof {
+            lemma_from_run(old(self).view(), base as nat, end as nat, end as nat);
+        }
+        self.rebase(end);
+        proof {
+            lemma_deliver_cost(
+                (c0 + 1 + k + 3 * k + 9 * met(base as nat, end as nat)) as nat,
+                max as nat,
+                k as nat,
+                c0,
+                met(base as nat, end as nat),
+            );
+            self.lemma_mem();
+        }
+        out
+    }
 }
 
 } // verus!
 
+// T7: the sizes `Ring::heap_bytes` counts.
+const _: () = assert!(core::mem::size_of::<Page>() <= PAGE_BOX_BYTES);
+const _: () = assert!(core::mem::size_of::<Option<Box<Page>>>() <= SLOT_BYTES);
+
+#[cfg(feature = "test-support")]
 impl Ring {
     /// Test support: the pages allocated.
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         match &self.slots {
-            Some(v) => v.as_slice().iter().filter(|s| s.is_some()).count(),
+            Some(v) => (0..v.len()).filter(|&i| v.index(i).is_some()).count(),
             None => 0,
         }
     }

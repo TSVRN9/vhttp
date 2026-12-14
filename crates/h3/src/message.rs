@@ -7,6 +7,7 @@ use crate::codes::H3_MESSAGE_ERROR;
 // Read only by `validate_request`'s requires, erased by a plain `cargo build`.
 #[allow(unused_imports)]
 use crate::limits::MAX_FIELD_SECTION_SIZE;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 // `fields_view` is ghost, erased by a plain `cargo build`.
 #[allow(unused_imports)]
@@ -102,7 +103,7 @@ pub open spec fn lit_method() -> Seq<u8> {
     seq![58u8, 109u8, 101u8, 116u8, 104u8, 111u8, 100u8]
 }
 
-fn x_method() -> (r: [u8; 7])
+pub(crate) fn x_method() -> (r: [u8; 7])
     ensures
         r@ == lit_method(),
 {
@@ -115,7 +116,7 @@ pub open spec fn lit_scheme() -> Seq<u8> {
     seq![58u8, 115u8, 99u8, 104u8, 101u8, 109u8, 101u8]
 }
 
-fn x_scheme() -> (r: [u8; 7])
+pub(crate) fn x_scheme() -> (r: [u8; 7])
     ensures
         r@ == lit_scheme(),
 {
@@ -128,7 +129,7 @@ pub open spec fn lit_authority() -> Seq<u8> {
     seq![58u8, 97u8, 117u8, 116u8, 104u8, 111u8, 114u8, 105u8, 116u8, 121u8]
 }
 
-fn x_authority() -> (r: [u8; 10])
+pub(crate) fn x_authority() -> (r: [u8; 10])
     ensures
         r@ == lit_authority(),
 {
@@ -141,7 +142,7 @@ pub open spec fn lit_path() -> Seq<u8> {
     seq![58u8, 112u8, 97u8, 116u8, 104u8]
 }
 
-fn x_path() -> (r: [u8; 5])
+pub(crate) fn x_path() -> (r: [u8; 5])
     ensures
         r@ == lit_path(),
 {
@@ -154,7 +155,7 @@ pub open spec fn lit_connection() -> Seq<u8> {
     seq![99u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8]
 }
 
-fn x_connection() -> (r: [u8; 10])
+pub(crate) fn x_connection() -> (r: [u8; 10])
     ensures
         r@ == lit_connection(),
 {
@@ -167,7 +168,7 @@ pub open spec fn lit_keep_alive() -> Seq<u8> {
     seq![107u8, 101u8, 101u8, 112u8, 45u8, 97u8, 108u8, 105u8, 118u8, 101u8]
 }
 
-fn x_keep_alive() -> (r: [u8; 10])
+pub(crate) fn x_keep_alive() -> (r: [u8; 10])
     ensures
         r@ == lit_keep_alive(),
 {
@@ -180,7 +181,7 @@ pub open spec fn lit_proxy_connection() -> Seq<u8> {
     seq![112u8, 114u8, 111u8, 120u8, 121u8, 45u8, 99u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8]
 }
 
-fn x_proxy_connection() -> (r: [u8; 16])
+pub(crate) fn x_proxy_connection() -> (r: [u8; 16])
     ensures
         r@ == lit_proxy_connection(),
 {
@@ -193,7 +194,7 @@ pub open spec fn lit_transfer_encoding() -> Seq<u8> {
     seq![116u8, 114u8, 97u8, 110u8, 115u8, 102u8, 101u8, 114u8, 45u8, 101u8, 110u8, 99u8, 111u8, 100u8, 105u8, 110u8, 103u8]
 }
 
-fn x_transfer_encoding() -> (r: [u8; 17])
+pub(crate) fn x_transfer_encoding() -> (r: [u8; 17])
     ensures
         r@ == lit_transfer_encoding(),
 {
@@ -206,7 +207,7 @@ pub open spec fn lit_upgrade() -> Seq<u8> {
     seq![117u8, 112u8, 103u8, 114u8, 97u8, 100u8, 101u8]
 }
 
-fn x_upgrade() -> (r: [u8; 7])
+pub(crate) fn x_upgrade() -> (r: [u8; 7])
     ensures
         r@ == lit_upgrade(),
 {
@@ -219,7 +220,7 @@ pub open spec fn lit_te() -> Seq<u8> {
     seq![116u8, 101u8]
 }
 
-fn x_te() -> (r: [u8; 2])
+pub(crate) fn x_te() -> (r: [u8; 2])
     ensures
         r@ == lit_te(),
 {
@@ -232,7 +233,7 @@ pub open spec fn lit_trailers() -> Seq<u8> {
     seq![116u8, 114u8, 97u8, 105u8, 108u8, 101u8, 114u8, 115u8]
 }
 
-fn x_trailers() -> (r: [u8; 8])
+pub(crate) fn x_trailers() -> (r: [u8; 8])
     ensures
         r@ == lit_trailers(),
 {
@@ -245,7 +246,7 @@ pub open spec fn lit_cookie() -> Seq<u8> {
     seq![99u8, 111u8, 111u8, 107u8, 105u8, 101u8]
 }
 
-fn x_cookie() -> (r: [u8; 6])
+pub(crate) fn x_cookie() -> (r: [u8; 6])
     ensures
         r@ == lit_cookie(),
 {
@@ -258,7 +259,7 @@ pub open spec fn lit_host() -> Seq<u8> {
     seq![104u8, 111u8, 115u8, 116u8]
 }
 
-fn x_host() -> (r: [u8; 4])
+pub(crate) fn x_host() -> (r: [u8; 4])
     ensures
         r@ == lit_host(),
 {
@@ -271,7 +272,7 @@ pub open spec fn lit_content_length() -> Seq<u8> {
     seq![99u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8]
 }
 
-fn x_content_length() -> (r: [u8; 14])
+pub(crate) fn x_content_length() -> (r: [u8; 14])
     ensures
         r@ == lit_content_length(),
 {
@@ -284,7 +285,7 @@ pub open spec fn lit_connect() -> Seq<u8> {
     seq![67u8, 79u8, 78u8, 78u8, 69u8, 67u8, 84u8]
 }
 
-fn x_connect() -> (r: [u8; 7])
+pub(crate) fn x_connect() -> (r: [u8; 7])
     ensures
         r@ == lit_connect(),
 {
@@ -297,7 +298,7 @@ pub open spec fn lit_http() -> Seq<u8> {
     seq![104u8, 116u8, 116u8, 112u8]
 }
 
-fn x_http() -> (r: [u8; 4])
+pub(crate) fn x_http() -> (r: [u8; 4])
     ensures
         r@ == lit_http(),
 {
@@ -310,7 +311,7 @@ pub open spec fn lit_https() -> Seq<u8> {
     seq![104u8, 116u8, 116u8, 112u8, 115u8]
 }
 
-fn x_https() -> (r: [u8; 5])
+pub(crate) fn x_https() -> (r: [u8; 5])
     ensures
         r@ == lit_https(),
 {
@@ -366,12 +367,12 @@ pub fn eq_bytes_w(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases a.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         if a[i] != b[i] {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -400,7 +401,6 @@ pub open spec fn tchar_lc_spec(b: u8) -> bool {
         || (97 <= b && b <= 122)
 }
 
-#[verifier::when_used_as_spec(tchar_lc_spec)]
 pub fn tchar_lc(b: u8) -> (r: bool)
     ensures
         r == tchar_lc_spec(b),
@@ -415,7 +415,6 @@ pub open spec fn vchar_spec(b: u8) -> bool {
     (0x21 <= b && b <= 0x7e) || b >= 0x80
 }
 
-#[verifier::when_used_as_spec(vchar_spec)]
 pub fn vchar(b: u8) -> (r: bool)
     ensures
         r == vchar_spec(b),
@@ -465,12 +464,12 @@ pub fn field_name_ok_w(n: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases n.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         if !tchar_lc(n[i]) {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -509,12 +508,12 @@ pub fn field_value_ok_w(v: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases v.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         if !(vchar(v[i]) || v[i] == 32 || v[i] == 9) {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -577,7 +576,7 @@ pub open spec fn find_name(s: Fields, name: Seq<u8>) -> Option<int>
     }
 }
 
-proof fn lemma_find_name(s: Fields, name: Seq<u8>)
+pub(crate) proof fn lemma_find_name(s: Fields, name: Seq<u8>)
     ensures
         match find_name(s, name) {
             Some(k) => 0 <= k < s.len() && s[k].0 == name,
@@ -1004,7 +1003,14 @@ pub open spec fn resp_header_ok(h: (Seq<u8>, Seq<u8>)) -> bool {
 /// A `content-length` header, if that is what `h` is: none on a 204; a valid value always;
 /// equal to `body_len` except on a HEAD response or a 304.
 pub open spec fn resp_cl_ok(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, head: bool) -> bool {
-    h.0 == lit_content_length() ==> status != 204 && cl_valid(h.1) && (head || status == 304
+    resp_cl_ok_f(h, body_len, status, head, true)
+}
+
+/// `resp_cl_ok` for a response whose body is sent in pieces (`fin` false: the body is the first piece, the rest follows
+/// in `send_body` calls, so the content-length is not compared with it; ruling CIFH-R1, as quiche's `send_response`
+/// and quinn's `send_response` do not compare it either).
+pub open spec fn resp_cl_ok_f(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, head: bool, fin: bool) -> bool {
+    h.0 == lit_content_length() ==> status != 204 && cl_valid(h.1) && (head || status == 304 || !fin
         || digits_val(h.1) == body_len)
 }
 
@@ -1017,13 +1023,19 @@ pub open spec fn resp_cl_ok(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, h
 /// content-length as `resp_cl_ok` allows, and no content for HEAD, 204, 205 or 304 (RFC 9110
 /// §9.3.2, §15.3.5, §15.3.6, §15.4.5).
 pub open spec fn valid_response(r: SpecResponse, head: bool) -> bool {
+    valid_response_f(r, head, true)
+}
+
+/// `valid_response` for a response sent in pieces when `fin` is false (`resp_cl_ok_f`).
+pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> bool {
     &&& 200 <= r.status <= 599
     &&& forall|i: int|
-        0 <= i < r.headers.len() ==> resp_header_ok(#[trigger] r.headers[i]) && resp_cl_ok(
+        0 <= i < r.headers.len() ==> resp_header_ok(#[trigger] r.headers[i]) && resp_cl_ok_f(
             r.headers[i],
             r.body.len() as int,
             r.status,
             head,
+            fin,
         )
     &&& (head || r.status == 204 || r.status == 205 || r.status == 304) ==> r.body.len() == 0
 }
@@ -1237,7 +1249,7 @@ fn syntax_ok_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if !((p || nm) && vl) {
             proof {
-                // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                // the iteration's charges are in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + 1, work);
             }
             return (false, Ghost(work));
@@ -1270,7 +1282,7 @@ fn pseudo_first_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         decreases fields.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         proof {
@@ -1287,7 +1299,7 @@ fn pseudo_first_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
                 }
             }
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1357,7 +1369,7 @@ fn no_conn_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if cs || (te && !tr) {
             proof {
-                // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                // the iteration's charges are in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + 11, work);
             }
             return (false, Ghost(work));
@@ -1412,13 +1424,13 @@ fn parse_cl_w(v: &[u8]) -> (r: (Option<u64>, Ghost<nat>))
         decreases v.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         let b = v[i];
         if b < 48 || b > 57 {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (None, Ghost(work));
@@ -1434,7 +1446,7 @@ fn parse_cl_w(v: &[u8]) -> (r: (Option<u64>, Ghost<nat>))
                 assert(v@.take(v@.len() as int) =~= v@);
             }
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (None, Ghost(work));
@@ -1529,7 +1541,7 @@ fn cl_ok_x(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
             }
             if !ok {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, we + 15 + cq + wp, work);
                 }
                 return (false, Ghost(work));
@@ -1622,7 +1634,7 @@ fn eq_ci_x(s: &[u8], lit: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases s.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         let c = if 65 <= s[i] && s[i] <= 90 {
@@ -1632,7 +1644,7 @@ fn eq_ci_x(s: &[u8], lit: &[u8]) -> (r: (bool, Ghost<nat>))
         };
         if c != lit[i] {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1676,12 +1688,12 @@ fn no_at_x(s: &[u8]) -> (r: (bool, Ghost<nat>))
         decreases s.len() - i,
     {
         proof {
-            // this iteration's unit, charged before any exit in it (rca-early-return-cost)
+            // this iteration's unit, charged before any exit in it (sc-budget-unticked)
             work = work + 1;
         }
         if s[i] == 64 {
             proof {
-                // this iteration's unit is in what the exit returns (rca-early-return-cost)
+                // this iteration's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid((i + 1) as nat, 1, work);
             }
             return (false, Ghost(work));
@@ -1793,7 +1805,7 @@ fn authority_ok_x(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (boo
 fn request_authority_x(a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == request_authority(opt_view(a), opt_view(h)),
-        r.1@ <= olen(opt_view(a)) + olen(opt_view(h)) + 1,
+        r.1@ <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
 {
     match a {
         Some(x) => copy_bytes(x),
@@ -1916,7 +1928,7 @@ pub proof fn lemma_section_expansion(b: Seq<u8>, budget: u64)
 fn copy_line(f: &FieldLine) -> (r: (FieldLine, Ghost<nat>))
     ensures
         r.0@ == f@,
-        r.1@ == f.name@.len() + f.value@.len() + 2,
+        r.1@ == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
     let mut n = CapVec::new(f.name.len());
     let Ghost(cn) = n.push_slice(f.name.as_slice());
@@ -1924,7 +1936,8 @@ fn copy_line(f: &FieldLine) -> (r: (FieldLine, Ghost<nat>))
     let Ghost(cv) = v.push_slice(f.value.as_slice());
     assert(n@ =~= f.name@);
     assert(v@ =~= f.value@);
-    (FieldLine { name: n.into_vec(), value: v.into_vec() }, Ghost(cn + cv + 2))
+    // the two allocations and their zero-fills (ruling R8), then the copies
+    (FieldLine { name: n.into_vec(), value: v.into_vec() }, Ghost(cn + cv + 2 + f.name@.len() + f.value@.len()))
 }
 
 proof fn lemma_cookie_not_pseudo()
@@ -1935,7 +1948,7 @@ proof fn lemma_cookie_not_pseudo()
 }
 
 /// The first `name` in `s.push(x)`.
-proof fn lemma_find_name_push(s: Fields, x: (Seq<u8>, Seq<u8>), name: Seq<u8>)
+pub(crate) proof fn lemma_find_name_push(s: Fields, x: (Seq<u8>, Seq<u8>), name: Seq<u8>)
     ensures
         find_name(s.push(x), name) == match find_name(s, name) {
             Some(k) => Some(k),
@@ -2092,10 +2105,12 @@ proof fn lemma_join_step(s: Fields, i: int)
     lemma_find_name_push(skel(p), x, lit_cookie());
 }
 
-/// The cost constant of `build_headers`.
+/// The cost constant of `build_headers` (22 since Task 15: `out`'s slots are written by `CapVec::new` and the blank
+/// ones dropped by `into_vec`'s cut, 2 per line; 24 since R8: each copied byte is zero-filled first, `merged`'s
+/// `tot <= bytes + 2·lines` bytes too).
 #[verifier::inline]
 spec fn c_bh() -> nat {
-    20
+    24
 }
 
 /// The per-line cost constant of `cookie_scan`.
@@ -2167,7 +2182,12 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
     let (tot, Ghost(w1)) = cookie_scan(fields);
     let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
     let mut merged: CapVec<u8> = CapVec::new(tot);
-    let ghost mut work: nat = w1 + 2;
+    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
+    // `new`, each blank one dropped by `into_vec`'s cut.
+    let ghost mut work: nat = w1 + 2 + tot as nat + 2 * fields@.len();
+    proof {
+        lemma_ctotal_le(fv);
+    }
     let ck = x_cookie();
     let semi = x_semi();
     let mut first: Option<usize> = None;
@@ -2193,7 +2213,7 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
             ) && cjoin(fv.take(i as int)) == Some(merged@),
             first matches Some(k) ==> forall|j: int|
                 0 <= j < out@.len() && j != k ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
-            work <= w1 + 2 + 12 * i + fields_bytes(fv.take(i as int)),
+            work <= w1 + 2 + tot + 2 * fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
         decreases fields.len() - i,
     {
         let f = &fields[i];
@@ -2258,7 +2278,8 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
             let ghost old_out = out@;
             out.set(k, FieldLine { name: nm.into_vec(), value: merged.into_vec() });
             proof {
-                work = work + 1 + cn;
+                // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
+                work = work + 7 + cn;
                 assert(fields_view(out@) =~= skel(fv).update(k as int, (lit_cookie(), cjoin(fv)->0)));
             }
         },
@@ -2305,7 +2326,7 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
             Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
         },
         r.0 matches Err(c) ==> connect_allowed_err(opt_view(av), c),
-        r.1@ <= 3 * olen(opt_view(av)) + 3,
+        r.1@ <= 4 * olen(opt_view(av)) + 3,
 {
     match av {
         Some(auth) => {
@@ -2410,7 +2431,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
             opt_view(hv),
             c,
         ),
-        r.1@ <= 36 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+        r.1@ <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
     let ghost fv = fields_view(fields@);
     proof {
@@ -2441,7 +2462,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
 }
 
 /// The cost constant of `validate_request`: `common_ok_x` (360), five `find_first`s with their literals (95), and
-/// `request_x` (36), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
+/// `request_x` (40 since R8: its copies zero-fill first), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
 #[verifier::inline]
 pub open spec fn c_vr() -> nat {
     500
@@ -2547,7 +2568,7 @@ pub fn validate_trailers(fields: &[FieldLine]) -> (r: (bool, Ghost<nat>))
         }
         if is_pseudo_x(&f.name) || !nm || !vl || cs || te {
             proof {
-                // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                // the iteration's charges are in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid(w_it, w1 + w2 + w3 + w4 + 3, work);
             }
             return (false, Ghost(work));
@@ -2649,6 +2670,1245 @@ pub fn check_response(r: &Response, head: bool) -> (ok: bool)
         assert forall|k: int| 0 <= k < r@.headers.len() implies resp_header_ok(
             #[trigger] r@.headers[k],
         ) && resp_cl_ok(r@.headers[k], r@.body.len() as int, r@.status, head) by {
+            assert(r@.headers[k] == r.headers@[k]@);
+        }
+    }
+    true
+}
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// =============================================================================
+
+/// `eq_bytes_w` on the Budget API.
+pub fn eq_bytes_w_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_eq() * ((if a@.len() <= b@.len() {
+            a@.len()
+        } else {
+            b@.len()
+        }) + 1),
+    ensures
+        r == (a@ == b@),
+        old(bud).n() - final(bud).n() <= c_eq() * ((if a@.len() <= b@.len() {
+            a@.len()
+        } else {
+            b@.len()
+        }) + 1),
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+            b0 == old(bud).n(),
+            b0 >= a@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases a.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// `field_name_ok_w` on the Budget API.
+pub fn field_name_ok_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= n@.len() + 1,
+    ensures
+        r == valid_field_name(n@),
+        old(bud).n() - final(bud).n() <= n@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if n.len() == 0 {
+        return false;
+    }
+    let mut i = 0;
+    while i < n.len()
+        invariant
+            i <= n.len(),
+            forall|k: int| 0 <= k < i ==> tchar_lc_spec(#[trigger] n@[k]),
+            b0 == old(bud).n(),
+            b0 >= n@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases n.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if !tchar_lc(n[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `field_value_ok_w` on the Budget API.
+pub fn field_value_ok_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= v@.len() + 1,
+    ensures
+        r == valid_field_value(v@),
+        old(bud).n() - final(bud).n() <= v@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if v.len() == 0 {
+        return true;
+    }
+    if !vchar(v[0]) || !vchar(v[v.len() - 1]) {
+        return false;
+    }
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            forall|k: int| 0 <= k < i ==> vchar_spec(#[trigger] v@[k]) || v@[k] == 32 || v@[k] == 9,
+            b0 == old(bud).n(),
+            b0 >= v@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases v.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if !(vchar(v[i]) || v[i] == 32 || v[i] == 9) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn find_first_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
+    requires
+        lit@.len() <= 17,
+        old(bud).n() >= c_find() * fields@.len() + 1,
+    ensures
+        match r {
+            Some(k) => k < fields.len() && find_name(fields_view(fields@), lit@) == Some(k as int),
+            None => find_name(fields_view(fields@), lit@) == None::<int>,
+        },
+        old(bud).n() - final(bud).n() <= c_find() * fields@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    let mut r: Option<usize> = None;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            lit@.len() <= 17,
+            match r {
+                Some(k) => k < i && find_name(fields_view(fields@).take(i as int), lit@) == Some(
+                    k as int,
+                ),
+                None => find_name(fields_view(fields@).take(i as int), lit@) == None::<int>,
+            },
+            b0 == old(bud).n(),
+            b0 >= c_find() * fields@.len() + 1,
+            b0 - bud.n() <= c_find() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            let t = fields_view(fields@).take(i as int + 1);
+            assert(t.drop_last() =~= fields_view(fields@).take(i as int));
+            assert(t.last() == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        if r.is_none() {
+            let e = eq_bytes_w_b(&fields[i].name, lit, Tracked(bud));
+            if e {
+                r = Some(i);
+            }
+        }
+        i += 1;
+    }
+    assert(fields_view(fields@).take(fields.len() as int) =~= fields_view(fields@));
+    r
+}
+
+fn count_x_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    requires
+        lit@.len() <= 17,
+        old(bud).n() >= c_find() * fields@.len() + 1,
+    ensures
+        r == count_name(fields_view(fields@), lit@),
+        old(bud).n() - final(bud).n() <= c_find() * fields@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    let mut c: usize = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            lit@.len() <= 17,
+            c <= i,
+            c == count_name(fields_view(fields@).take(i as int), lit@),
+            b0 == old(bud).n(),
+            b0 >= c_find() * fields@.len() + 1,
+            b0 - bud.n() <= c_find() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            let t = fields_view(fields@).take(i as int + 1);
+            assert(t.drop_last() =~= fields_view(fields@).take(i as int));
+            assert(t.last() == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        let e = eq_bytes_w_b(&fields[i].name, lit, Tracked(bud));
+        if e {
+            c += 1;
+        }
+        i += 1;
+    }
+    assert(fields_view(fields@).take(fields.len() as int) =~= fields_view(fields@));
+    c
+}
+
+/// The four compares and their literals (29 bytes written).
+fn is_request_pseudo_x_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 62,
+    ensures
+        r == request_pseudo(n@),
+        old(bud).n() - final(bud).n() <= 62,
+{
+    tick(Tracked(bud), 29);
+    let a = eq_bytes_w_b(n, &x_method(), Tracked(bud));
+    let b = eq_bytes_w_b(n, &x_scheme(), Tracked(bud));
+    let c = eq_bytes_w_b(n, &x_authority(), Tracked(bud));
+    let d = eq_bytes_w_b(n, &x_path(), Tracked(bud));
+    a || b || c || d
+}
+
+fn is_conn_specific_x_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_conn(),
+    ensures
+        r == conn_specific(n@),
+        old(bud).n() - final(bud).n() <= c_conn(),
+{
+    tick(Tracked(bud), 60);
+    let a = eq_bytes_w_b(n, &x_connection(), Tracked(bud));
+    let b = eq_bytes_w_b(n, &x_keep_alive(), Tracked(bud));
+    let c = eq_bytes_w_b(n, &x_proxy_connection(), Tracked(bud));
+    let d = eq_bytes_w_b(n, &x_transfer_encoding(), Tracked(bud));
+    let e = eq_bytes_w_b(n, &x_upgrade(), Tracked(bud));
+    a || b || c || d || e
+}
+
+fn syntax_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == fields_syntax_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> (request_pseudo((#[trigger] fv[k]).0) || valid_field_name(fv[k].0))
+                    && valid_field_value(fv[k].1),
+            b0 == old(bud).n(),
+            b0 >= c_syn() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_syn() * (fields_bytes(fv.take(i as int)) + i) + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 1);
+        let p = is_request_pseudo_x_b(&f.name, Tracked(bud));
+        let nm = if p {
+            p
+        } else {
+            field_name_ok_w_b(&f.name, Tracked(bud))
+        };
+        let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+        if !((p || nm) && vl) {
+            return false;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+fn pseudo_first_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= fields@.len() + 1,
+    ensures
+        r == pseudo_first(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut seen = false;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            b0 == old(bud).n(),
+            b0 >= fields@.len() + 1,
+            b0 - bud.n() == i + 1,
+            seen == exists|k: int| 0 <= k < i && !is_pseudo((#[trigger] fv[k]).0),
+            forall|a: int, b: int|
+                0 <= a < b < i && !is_pseudo((#[trigger] fv[a]).0) ==> !is_pseudo(
+                    (#[trigger] fv[b]).0,
+                ),
+        decreases fields.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        let p = is_pseudo_x(&fields[i].name);
+        if p && seen {
+            proof {
+                let a = choose|k: int| 0 <= k < i && !is_pseudo((#[trigger] fv[k]).0);
+                assert(!pseudo_first(fv)) by {
+                    if pseudo_first(fv) {
+                        assert(0 <= a < i as int && !is_pseudo(fv[a].0));
+                    }
+                }
+            }
+            return false;
+        }
+        if !p {
+            seen = true;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn pseudo_once_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_once() * (fields@.len() + 1),
+    ensures
+        r == pseudo_once(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_once() * (fields@.len() + 1),
+{
+    tick(Tracked(bud), 33);
+    let a = count_x_b(fields, &x_method(), Tracked(bud));
+    let b = count_x_b(fields, &x_scheme(), Tracked(bud));
+    let c = count_x_b(fields, &x_authority(), Tracked(bud));
+    let d = count_x_b(fields, &x_path(), Tracked(bud));
+    let e = count_x_b(fields, &x_host(), Tracked(bud));
+    a <= 1 && b <= 1 && c <= 1 && d <= 1 && e <= 1
+}
+
+fn no_conn_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_noconn() * fields@.len() + 1,
+    ensures
+        r == no_conn_fields(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_noconn() * fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> !conn_specific((#[trigger] fv[k]).0) && (fv[k].0 == lit_te()
+                    ==> fv[k].1 == lit_trailers()),
+            b0 == old(bud).n(),
+            b0 >= c_noconn() * fields@.len() + 1,
+            b0 - bud.n() <= c_noconn() * i + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 11);
+        let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+        let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+        let tr = eq_bytes_w_b(&f.value, &x_trailers(), Tracked(bud));
+        if cs || (te && !tr) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `parse_cl_w` on the Budget API.
+fn parse_cl_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    requires
+        old(bud).n() >= v@.len() + 1,
+    ensures
+        match r {
+            Some(x) => cl_valid(v@) && x as int == digits_val(v@),
+            None => !cl_valid(v@),
+        },
+        old(bud).n() - final(bud).n() <= v@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut acc: u64 = 0;
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            b0 == old(bud).n(),
+            b0 >= v@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int| 0 <= k < i ==> 48 <= #[trigger] v@[k] && v@[k] <= 57,
+            acc as int == digits_val(v@.take(i as int)),
+        decreases v.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        let b = v[i];
+        if b < 48 || b > 57 {
+            return None;
+        }
+        let d = (b - 48) as u64;
+        proof {
+            assert(v@.take(i as int + 1).drop_last() =~= v@.take(i as int));
+        }
+        if acc > (u64::MAX - d) / 10 {
+            proof {
+                assert(acc as int * 10 + d as int >= 0x1_0000_0000_0000_0000);
+                lemma_digits_mono(v@, i as int + 1, v@.len() as int);
+                assert(v@.take(v@.len() as int) =~= v@);
+            }
+            return None;
+        }
+        acc = acc * 10 + d;
+        i += 1;
+    }
+    assert(v@.take(v.len() as int) =~= v@);
+    if v.len() == 0 {
+        None
+    } else {
+        Some(acc)
+    }
+}
+
+fn cl_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == cl_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    let first = find_first_b(fields, &x_content_length(), Tracked(bud));
+    proof {
+        lemma_find_name(fv, lit_content_length());
+    }
+    tick(Tracked(bud), 14);
+    let k = match first {
+        None => return true,
+        Some(k) => k,
+    };
+    proof {
+        assert(fv[k as int] == fields@[k as int]@);
+    }
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            k < fields.len(),
+            fv == fields_view(fields@),
+            find_name(fv, lit_content_length()) == Some(k as int),
+            lookup(fv, lit_content_length()) == Some(fv[k as int].1),
+            forall|j: int|
+                0 <= j < i && (#[trigger] fv[j]).0 == lit_content_length() ==> cl_valid(fv[j].1)
+                    && fv[j].1 == fv[k as int].1,
+            b0 == old(bud).n(),
+            b0 >= c_clok() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_find() * fields.len() + 15 + 32 * i + 2 * fields_bytes(fv.take(i as int)),
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 15);
+        let e = eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud));
+        if e {
+            let pc = parse_cl_w_b(&f.value, Tracked(bud));
+            let ok = match pc {
+                Some(_) => eq_bytes_w_b(&f.value, &fields[k].value, Tracked(bud)),
+                None => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+fn common_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == common_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let a = syntax_ok_x_b(fields, Tracked(bud));
+    if !a {
+        return false;
+    }
+    let b = pseudo_first_x_b(fields, Tracked(bud));
+    if !b {
+        return false;
+    }
+    let c = pseudo_once_x_b(fields, Tracked(bud));
+    if !c {
+        return false;
+    }
+    let d = no_conn_x_b(fields, Tracked(bud));
+    if !d {
+        return false;
+    }
+    cl_ok_x_b(fields, Tracked(bud))
+}
+
+fn eq_ci_x_b(s: &[u8], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= (if s@.len() <= lit@.len() {
+            s@.len()
+        } else {
+            lit@.len()
+        }) + 1,
+    ensures
+        r == eq_ci(s@, lit@),
+        old(bud).n() - final(bud).n() <= s@.len() + 1,
+        old(bud).n() - final(bud).n() <= lit@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if s.len() != lit.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            s@.len() == lit@.len(),
+            b0 == old(bud).n(),
+            b0 >= s@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int|
+                0 <= k < i ==> (if 65 <= #[trigger] s@[k] && s@[k] <= 90 {
+                    (s@[k] + 32) as u8
+                } else {
+                    s@[k]
+                }) == lit@[k],
+        decreases s.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        let c = if 65 <= s[i] && s[i] <= 90 {
+            s[i] + 32
+        } else {
+            s[i]
+        };
+        if c != lit[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `is_http_scheme` on the Budget API.
+pub fn is_http_scheme_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 20,
+    ensures
+        r == http_scheme(s@),
+        old(bud).n() - final(bud).n() <= 20,
+{
+    tick(Tracked(bud), 4);
+    let a = eq_ci_x_b(s, &x_http(), Tracked(bud));
+    if a {
+        return true;
+    }
+    tick(Tracked(bud), 5);
+    eq_ci_x_b(s, &x_https(), Tracked(bud))
+}
+
+fn no_at_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= s@.len() + 1,
+    ensures
+        r == no_at(s@),
+        old(bud).n() - final(bud).n() <= s@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            b0 == old(bud).n(),
+            b0 >= s@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int| 0 <= k < i ==> (#[trigger] s@[k]) != 64u8,
+        decreases s.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if s[i] == 64 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 2 * a@.len() + 2,
+    ensures
+        r == authority_form(a@),
+        old(bud).n() - final(bud).n() <= 2 * a@.len() + 2,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = a.len();
+    while i > 0 && 48 <= a[i - 1] && a[i - 1] <= 57
+        invariant
+            i <= a.len(),
+            b0 == old(bud).n(),
+            b0 >= 2 * a@.len() + 2,
+            b0 - bud.n() == a.len() - i + 1,
+            forall|k: int| i <= k < a.len() ==> is_digit(#[trigger] a@[k]),
+        decreases i,
+    {
+        tick(Tracked(bud), 1);
+        i -= 1;
+    }
+    proof {
+        lemma_trailing_digits(a@, i as int);
+    }
+    if i < a.len() && i >= 2 && a[i - 1] == 58 {
+        no_at_x_b(a, Tracked(bud))
+    } else {
+        false
+    }
+}
+
+fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+    ensures
+        r == authority_ok(scheme@, opt_view(a), opt_view(h)),
+        old(bud).n() - final(bud).n() <= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+{
+    tick(Tracked(bud), 9);
+    let e1 = eq_ci_x_b(scheme, &x_http(), Tracked(bud));
+    let e2 = eq_ci_x_b(scheme, &x_https(), Tracked(bud));
+    if !(e1 || e2) {
+        return true;
+    }
+    match (a, h) {
+        (None, None) => false,
+        (Some(x), None) => if x.len() > 0 {
+            no_at_x_b(x, Tracked(bud))
+        } else {
+            false
+        },
+        (None, Some(y)) => if y.len() > 0 {
+            no_at_x_b(y, Tracked(bud))
+        } else {
+            false
+        },
+        (Some(x), Some(y)) => if x.len() > 0 {
+            let eq = eq_bytes_w_b(x, y, Tracked(bud));
+            if eq {
+                no_at_x_b(x, Tracked(bud))
+            } else {
+                false
+            }
+        } else {
+            false
+        },
+    }
+}
+
+fn request_authority_x_b(a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bud).n() >= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
+    ensures
+        r@ == request_authority(opt_view(a), opt_view(h)),
+        old(bud).n() - final(bud).n() <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
+{
+    match a {
+        Some(x) => copy_bytes_b(x, Tracked(bud)),
+        None => match h {
+            Some(y) => copy_bytes_b(y, Tracked(bud)),
+            None => {
+                tick(Tracked(bud), 1);
+                Vec::new()
+            },
+        },
+    }
+}
+
+/// `copy_line` on the Budget API.
+fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLine)
+    requires
+        old(bud).n() >= 2 * (f.name@.len() + f.value@.len()) + 2,
+    ensures
+        r@ == f@,
+        old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
+{
+    // the two allocations and their zero-fills (ruling R8), then the copies
+    tick(Tracked(bud), 1);
+    if f.name.len() > 0 {
+        tick(Tracked(bud), f.name.len() as u64);
+    }
+    let mut n = CapVec::new(f.name.len());
+    let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
+    tick(Tracked(bud), 1);
+    if f.value.len() > 0 {
+        tick(Tracked(bud), f.value.len() as u64);
+    }
+    let mut v = CapVec::new(f.value.len());
+    let Ghost(_cv) = v.push_slice_b(f.value.as_slice(), Tracked(bud));
+    assert(n@ =~= f.name@);
+    assert(v@ =~= f.value@);
+    FieldLine { name: n.into_vec(), value: v.into_vec() }
+}
+
+fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    requires
+        fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
+        old(bud).n() >= c_scan() * fields@.len() + 1,
+    ensures
+        r == cookie_total(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_scan() * fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_ctotal_le(fv);
+    }
+    let ck = x_cookie();
+    let mut t: usize = 0;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            ck@ == lit_cookie(),
+            ctotal(fv) <= usize::MAX,
+            t == ctotal(fv.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= c_scan() * fields@.len() + 1,
+            b0 - bud.n() <= c_scan() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            lemma_join_step(fv, i as int);
+            lemma_take_le(fv, i as int + 1);
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        let c = eq_bytes_w_b(fields[i].name.as_slice(), &ck, Tracked(bud));
+        if c {
+            t = t + fields[i].value.len() + 2;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    if t >= 2 {
+        t - 2
+    } else {
+        0
+    }
+}
+
+/// `build_headers` on the Budget API.
+fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
+    requires
+        fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
+        old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        fields_view(r@) == request_headers(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    proof {
+        lemma_ctotal_le(fv);
+    }
+    let tot = cookie_scan_b(fields, Tracked(bud));
+    let ghost w1 = b0 - bud.n();
+    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
+    // `new`, each blank one dropped by `into_vec`'s cut.
+    tick(Tracked(bud), 2);
+    if tot > 0 {
+        tick(Tracked(bud), tot as u64);
+    }
+    if fields.len() > 0 {
+        tick(Tracked(bud), 2 * fields.len() as u64);
+    }
+    let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
+    let mut merged: CapVec<u8> = CapVec::new(tot);
+    let ck = x_cookie();
+    let semi = x_semi();
+    let mut first: Option<usize> = None;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            ck@ == lit_cookie(),
+            semi@ == lit_semi(),
+            tot == cookie_total(fv),
+            out.wf(),
+            out.cap() == fields.len(),
+            merged.wf(),
+            merged.cap() == tot,
+            out@.len() <= i,
+            out@.len() == skel(fv.take(i as int)).len(),
+            first is None ==> cjoin(fv.take(i as int)) is None && merged@ == Seq::<u8>::empty(),
+            first is None ==> forall|j: int|
+                0 <= j < out@.len() ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
+            first matches Some(k) ==> k < out@.len() && find_name(skel(fv.take(i as int)), lit_cookie()) == Some(
+                k as int,
+            ) && cjoin(fv.take(i as int)) == Some(merged@),
+            first matches Some(k) ==> forall|j: int|
+                0 <= j < out@.len() && j != k ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
+            b0 == old(bud).n(),
+            b0 >= c_bh() * (fields_bytes(fv) + fields@.len() + 1),
+            tot <= fields_bytes(fv) + 2 * fields@.len(),
+            w1 <= c_scan() * fields@.len() + 1,
+            b0 - bud.n() <= w1 + 2 + tot + 2 * fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        let ghost p = fv.take(i as int);
+        let ghost q = fv.take(i as int + 1);
+        proof {
+            lemma_join_step(fv, i as int);
+            lemma_take_le(fv, i as int + 1);
+            lemma_fb_take(fv, i as int);
+            assert(fv[i as int] == f@);
+        }
+        tick(Tracked(bud), 1);
+        let c = eq_bytes_w_b(f.name.as_slice(), &ck, Tracked(bud));
+        if is_pseudo_x(&f.name) {
+        } else if !c {
+            let l = copy_line_b(f, Tracked(bud));
+            out.push(l);
+        } else {
+            let ghost fst = first is None;
+            match first {
+                None => {
+                    out.push(FieldLine { name: Vec::new(), value: Vec::new() });
+                    first = Some(out.len() - 1);
+                },
+                Some(_) => {
+                    let Ghost(_c2) = merged.push_slice_b(&semi, Tracked(bud));
+                },
+            }
+            let Ghost(_cv) = merged.push_slice_b(f.value.as_slice(), Tracked(bud));
+            proof {
+                if fst {
+                    assert(merged@ =~= f.value@);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(fv.take(fields.len() as int) =~= fv);
+        lemma_skel_cookie(fv);
+        lemma_headers_join(fv);
+    }
+    match first {
+        Some(k) => {
+            // Exactly full: pass 1's T is the join's length.
+            assert(merged@.len() == tot);
+            // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
+            tick(Tracked(bud), 7);
+            let mut nm = CapVec::new(6);
+            let Ghost(_cn) = nm.push_slice_b(&ck, Tracked(bud));
+            assert(nm@ =~= lit_cookie());
+            let ghost old_out = out@;
+            out.set(k, FieldLine { name: nm.into_vec(), value: merged.into_vec() });
+            proof {
+                assert(fields_view(out@) =~= skel(fv).update(k as int, (lit_cookie(), cjoin(fv)->0)));
+            }
+        },
+        None => {
+            proof {
+                assert(fields_view(out@) =~= skel(fv));
+            }
+        },
+    }
+    out.into_vec()
+}
+
+/// `connect_x` on the Budget API.
+fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<RequestHead, u64>)
+    requires
+        old(bud).n() >= 4 * olen(opt_view(av)) + 3,
+    ensures
+        match r {
+            Ok(h) => opt_view(av) matches Some(a) && authority_form(a) && h@ == SpecRequestHead::Connect {
+                authority: a,
+            },
+            Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
+        },
+        r matches Err(c) ==> connect_allowed_err(opt_view(av), c),
+        old(bud).n() - final(bud).n() <= 4 * olen(opt_view(av)) + 3,
+{
+    match av {
+        Some(auth) => {
+            let af = authority_form_x_b(auth, Tracked(bud));
+            if af {
+                let a2 = copy_bytes_b(auth, Tracked(bud));
+                Ok(RequestHead::Connect { authority: a2 })
+            } else {
+                Err(H3_MESSAGE_ERROR)
+            }
+        },
+        None => {
+            tick(Tracked(bud), 1);
+            Err(H3_MESSAGE_ERROR)
+        },
+    }
+}
+
+/// `request_x` on the Budget API.
+fn request_x_b(
+    fields: &[FieldLine],
+    m: usize,
+    sc: usize,
+    pa: usize,
+    av: Option<&[u8]>,
+    hv: Option<&[u8]>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: Result<RequestHead, u64>)
+    requires
+        m < fields.len(),
+        sc < fields.len(),
+        pa < fields.len(),
+        fields_bytes(fields_view(fields@)) + 32 * fields@.len() <= MAX_FIELD_SECTION_SIZE,
+        olen(opt_view(av)) <= fields_bytes(fields_view(fields@)),
+        olen(opt_view(hv)) <= fields_bytes(fields_view(fields@)),
+        old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        ({
+            let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
+            let (a, h) = (opt_view(av), opt_view(hv));
+            let ok = meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h);
+            match r {
+                Ok(hd) => ok && hd@ == SpecRequestHead::Request(
+                    SpecRequest {
+                        method: meth,
+                        scheme,
+                        authority: request_authority(a, h),
+                        path,
+                        headers: request_headers(fields_view(fields@)),
+                    },
+                ),
+                Err(c) => c == H3_MESSAGE_ERROR && !ok,
+            }
+        }),
+        r matches Err(c) ==> request_allowed_err(
+            fields@[m as int].value@,
+            fields@[sc as int].value@,
+            fields@[pa as int].value@,
+            opt_view(av),
+            opt_view(hv),
+            c,
+        ),
+        old(bud).n() - final(bud).n() <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    proof {
+        assert(fv[m as int] == fields@[m as int]@);
+        assert(fv[sc as int] == fields@[sc as int]@);
+        assert(fv[pa as int] == fields@[pa as int]@);
+        lemma_fb_elem(fv, m as int);
+        lemma_fb_elem(fv, sc as int);
+        lemma_fb_elem(fv, pa as int);
+    }
+    let scheme = fields[sc].value.as_slice();
+    if !(fields[m].value.len() > 0 && scheme.len() > 0 && fields[pa].value.len() > 0) {
+        tick(Tracked(bud), 1);
+        return Err(H3_MESSAGE_ERROR);
+    }
+    let aok = authority_ok_x_b(scheme, av, hv, Tracked(bud));
+    if !aok {
+        return Err(H3_MESSAGE_ERROR);
+    }
+    let headers = build_headers_b(fields, Tracked(bud));
+    let method = copy_bytes_b(&fields[m].value, Tracked(bud));
+    let sch = copy_bytes_b(scheme, Tracked(bud));
+    let authority = request_authority_x_b(av, hv, Tracked(bud));
+    let path = copy_bytes_b(&fields[pa].value, Tracked(bud));
+    Ok(RequestHead::Request(Request { method, scheme: sch, authority, path, headers }))
+}
+
+/// `validate_request` on the Budget API.
+pub fn validate_request_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<RequestHead, u64>)
+    requires
+        fields_bytes(fields_view(fields@)) + 32 * fields@.len() <= MAX_FIELD_SECTION_SIZE,
+        old(bud).n() >= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        match r {
+            Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
+            Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),
+        },
+        old(bud).n() - final(bud).n() <= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ok = common_ok_x_b(fields, Tracked(bud));
+    if !ok {
+        return Err(H3_MESSAGE_ERROR);
+    }
+    tick(Tracked(bud), 33);
+    let mi = find_first_b(fields, &x_method(), Tracked(bud));
+    let si = find_first_b(fields, &x_scheme(), Tracked(bud));
+    let ai = find_first_b(fields, &x_authority(), Tracked(bud));
+    let pi = find_first_b(fields, &x_path(), Tracked(bud));
+    let hi = find_first_b(fields, &x_host(), Tracked(bud));
+    let m = match mi {
+        Some(m) => m,
+        None => return Err(H3_MESSAGE_ERROR),
+    };
+    let av = value_at(fields, ai);
+    proof {
+        assert(forall|k: int| 0 <= k < fields.len() ==> fv[k] == (#[trigger] fields@[k])@);
+        if let Some(a) = ai {
+            lemma_fb_elem(fv, a as int);
+        }
+    }
+    tick(Tracked(bud), 7);
+    let isc = eq_bytes_w_b(&fields[m].value, &x_connect(), Tracked(bud));
+    if isc {
+        if si.is_none() && pi.is_none() {
+            return connect_x_b(av, Tracked(bud));
+        }
+        return Err(H3_MESSAGE_ERROR);
+    }
+    match (si, pi) {
+        (Some(s), Some(p)) => {
+            let hv = value_at(fields, hi);
+            proof {
+                if let Some(h) = hi {
+                    lemma_fb_elem(fv, h as int);
+                }
+            }
+            request_x_b(fields, m, s, p, av, hv, Tracked(bud))
+        },
+        _ => Err(H3_MESSAGE_ERROR),
+    }
+}
+
+/// `validate_trailers` on the Budget API.
+pub fn validate_trailers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == rfc_validate_trailers(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> !is_pseudo((#[trigger] fv[k]).0) && valid_field_name(fv[k].0)
+                    && valid_field_value(fv[k].1) && !conn_specific(fv[k].0) && fv[k].0 != lit_te(),
+            b0 == old(bud).n(),
+            b0 >= c_tr() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_tr() * (fields_bytes(fv.take(i as int)) + i) + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 3);
+        let nm = field_name_ok_w_b(&f.name, Tracked(bud));
+        let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+        let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+        let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+        if is_pseudo_x(&f.name) || !nm || !vl || cs || te {
+            return false;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+/// `content_length` on the Budget API.
+pub fn content_length_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    requires
+        old(bud).n() >= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == rfc_content_length(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let fi = find_first_b(fields, &x_content_length(), Tracked(bud));
+    tick(Tracked(bud), 14);
+    match fi {
+        Some(k) => {
+            proof {
+                assert(fields_view(fields@)[k as int] == fields@[k as int]@);
+                lemma_fb_elem(fields_view(fields@), k as int);
+            }
+            parse_cl_w_b(&fields[k].value, Tracked(bud))
+        },
+        None => None,
+    }
+}
+
+/// `resp_header_ok_x` on the Budget API: the four checks, always all run.
+fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= f.name@.len() + f.value@.len() + 130,
+    ensures
+        r == resp_header_ok(f@),
+        old(bud).n() - final(bud).n() <= f.name@.len() + f.value@.len() + 130,
+{
+    let nm = field_name_ok_w_b(&f.name, Tracked(bud));
+    let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+    let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+    let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+    nm && !is_pseudo_x(&f.name) && vl && !cs && !te && f.name.len() as u64 <= PREFIX_INT_MAX
+        && f.value.len() as u64 <= PREFIX_INT_MAX
+}
+
+/// `resp_cl_ok_x` on the Budget API.
+fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r:
+    bool)
+    requires
+        old(bud).n() >= f.value@.len() + 16,
+    ensures
+        r == resp_cl_ok_f(f@, body_len as int, status, head, fin),
+        old(bud).n() - final(bud).n() <= f.value@.len() + 16,
+{
+    if !eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud)) {
+        return true;
+    }
+    if status == 204 {
+        return false;
+    }
+    match parse_cl_w_b(&f.value, Tracked(bud)) {
+        Some(x) => head || status == 304 || !fin || x == body_len as u64,
+        None => false,
+    }
+}
+
+/// `check_response` on the Budget API: at most ten ticks per byte of the headers' size (name + value + 32 per line).
+pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        old(bud).n() >= 10 * lines_size(fields_view(r.headers@)) + 2,
+    ensures
+        ok == valid_response_f(r@, head, fin),
+        old(bud).n() - final(bud).n() <= 10 * lines_size(fields_view(r.headers@)) + 2,
+{
+    let ghost b0 = bud.n();
+    let ghost fv = fields_view(r.headers@);
+    proof {
+        lemma_ls_nonneg(fv);
+    }
+    tick(Tracked(bud), 1);
+    if r.status < 200 || r.status > 599 {
+        return false;
+    }
+    if (head || r.status == 204 || r.status == 205 || r.status == 304) && r.body.len() > 0 {
+        return false;
+    }
+    proof {
+        assert(fv.take(0) =~= Fields::empty());
+        assert(lines_size(Fields::empty()) == 0);
+    }
+    let mut i = 0;
+    while i < r.headers.len()
+        invariant
+            i <= r.headers.len(),
+            fv == fields_view(r.headers@),
+            forall|k: int|
+                0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok_f(
+                    r.headers@[k]@,
+                    r.body@.len() as int,
+                    r.status,
+                    head,
+                    fin,
+                ),
+            b0 == old(bud).n(),
+            b0 >= 10 * lines_size(fv) + 2,
+            b0 - bud.n() <= 1 + 10 * lines_size(fv.take(i as int)),
+        decreases r.headers.len() - i,
+    {
+        let f = &r.headers[i];
+        proof {
+            assert(fv.len() == r.headers@.len());
+            assert(fv[i as int] == f@);
+            assert(fv.take(i as int + 1).drop_last() =~= fv.take(i as int));
+            assert(fv.take(i as int + 1).last() == f@);
+            lemma_ls_take(fv, i as int + 1);
+        }
+        tick(Tracked(bud), 1);
+        let a = resp_header_ok_x_b(f, Tracked(bud));
+        let c = resp_cl_ok_x_b(f, r.body.len(), r.status, head, fin, Tracked(bud));
+        if !a || !c {
+            proof {
+                assert(r@.headers[i as int] == r.headers@[i as int]@);
+                assert(!valid_response_f(r@, head, fin)) by {
+                    if valid_response_f(r@, head, fin) {
+                        assert(resp_header_ok(r@.headers[i as int]));
+                        assert(resp_cl_ok_f(r@.headers[i as int], r@.body.len() as int, r@.status, head, fin));
+                    }
+                }
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(fv.len() == r.headers@.len());
+        assert(fv.take(r.headers@.len() as int) =~= fv);
+        assert forall|k: int| 0 <= k < r@.headers.len() implies resp_header_ok(#[trigger] r@.headers[k])
+            && resp_cl_ok_f(r@.headers[k], r@.body.len() as int, r@.status, head, fin) by {
             assert(r@.headers[k] == r.headers@[k]@);
         }
     }

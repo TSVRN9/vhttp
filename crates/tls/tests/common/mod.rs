@@ -445,21 +445,18 @@ pub fn ecdsa() -> tls::config::SigningKey {
 
 pub fn rsa() -> tls::config::SigningKey {
     let b = || vec![1u8];
-    tls::config::SigningKey::Rsa(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() })
+    tls::config::SigningKey::Rsa(tls::config::RsaKey(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() }))
 }
 
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
 pub fn dummy_cfg(keys: Vec<(tls::config::SigningKey, Vec<u16>)>) -> tls::config::ServerConfig {
-    tls::config::ServerConfig {
-        chains: keys
-            .into_iter()
-            .map(|(key, chain_schemes)| tls::config::CertChain {
-                der: vec![vec![0x30, 0x00]],
-                chain_schemes,
-                key,
-            })
+    tls::config::build_config(
+        keys.into_iter()
+            .map(|(key, chain_schemes)| tls::config::CertChain { der: vec![vec![0x30, 0x00]], chain_schemes, key })
             .collect(),
-    }
+    )
+    .0
+    .unwrap()
 }
 
 // Fixtures: scratch/fx-4b-t4 (gen.sh + ext.py); the certificates are self-signed leaves.
@@ -484,23 +481,28 @@ pub fn rsa_key() -> crypto::rsa::RsaPrivateKey {
 
 /// The real fixtures as one-chain configs.
 pub fn rsa_cfg() -> tls::config::ServerConfig {
-    tls::config::ServerConfig {
-        chains: vec![tls::config::CertChain {
-            der: vec![RSA_CERT.to_vec()],
-            chain_schemes: vec![],
-            key: tls::config::SigningKey::Rsa(rsa_key()),
-        }],
-    }
+    tls::config::build_config(vec![tls::config::CertChain {
+        der: vec![RSA_CERT.to_vec()],
+        chain_schemes: vec![],
+        key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
+    }])
+    .0
+    .unwrap()
 }
 
 pub fn ecdsa_cfg() -> tls::config::ServerConfig {
-    tls::config::ServerConfig {
-        chains: vec![tls::config::CertChain {
-            der: vec![ECDSA_CERT.to_vec()],
-            chain_schemes: vec![],
-            key: tls::config::SigningKey::EcdsaP256(ECDSA_D),
-        }],
-    }
+    ecdsa_cfg_schemes(vec![])
+}
+
+/// The ECDSA fixture chain with `chain_schemes` (`ServerConfig` is built only by `build_config`).
+pub fn ecdsa_cfg_schemes(chain_schemes: Vec<u16>) -> tls::config::ServerConfig {
+    tls::config::build_config(vec![tls::config::CertChain {
+        der: vec![ECDSA_CERT.to_vec()],
+        chain_schemes,
+        key: tls::config::SigningKey::EcdsaP256(ECDSA_D),
+    }])
+    .0
+    .unwrap()
 }
 
 /// One length assert per vector (sha256 prefixes were checked when the vectors were copied).
@@ -530,4 +532,19 @@ fn vectors_intact() {
     assert_eq!(ECDSA_CERT.len(), 425);
     assert_eq!(RSA_CERT.len(), 821);
     assert_eq!(RSA_N.len(), 256);
+}
+
+/// `on_crypto_cv`'s events appended to `ev` (tests only: the glue reads the `CapVec` in place).
+pub fn on_crypto_vec(
+    hs: &mut tls::server::ServerHandshake<'_>,
+    level: tls::flight::Level,
+    data: &[u8],
+    rand: &[u8; tls::codes::TLS_RAND_LEN],
+    ev: &mut Vec<tls::flight::TlsEvent>,
+) -> Result<(), u64> {
+    let (r, mut evs) = hs.on_crypto_cv(level, data, rand);
+    for i in 0..evs.len() {
+        ev.push(evs.replace(i, tls::flight::TlsEvent::Complete));
+    }
+    r
 }

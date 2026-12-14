@@ -365,6 +365,23 @@ fn has_key(v: &Vec<(Vec<u8>, Json)>, k: &Vec<u8>) -> bool {
     false
 }
 
+/// parse_obj's step: the object's bytes up to field `v.last()` print as its fields.
+proof fn lemma_obj_field_push(bs: Seq<u8>, i: int, p: int, q: int, k: int, v0: Seq<(Vec<u8>, Json)>, v: Seq<(Vec<u8>, Json)>)
+    requires
+        0 <= i < p < q < k <= bs.len(),
+        bs.subrange(i, p) == seq![b'{'] + print_fields(v0) + sep(v0.len()),
+        bs.subrange(p, q) == print_str(v.last().0@),
+        bs[q] == b':',
+        bs.subrange(q + 1, k) == print(v.last().1),
+        v.len() == v0.len() + 1,
+        v.subrange(0, v0.len() as int) == v0,
+    ensures
+        bs.subrange(i, k) == seq![b'{'] + print_fields(v),
+{
+    assert(bs.subrange(i, k) =~= bs.subrange(i, p) + bs.subrange(p, q) + seq![b':'] + bs.subrange(q + 1, k));
+    assert(bs.subrange(i, k) =~= seq![b'{'] + print_fields(v));
+}
+
 /// An object starting at `b[i] == '{'`; a repeated key is rejected.
 fn parse_obj(b: &[u8], i: usize, d: usize) -> (r: Option<(Json, usize)>)
     requires i < b.len(), b[i as int] == b'{',
@@ -387,16 +404,14 @@ fn parse_obj(b: &[u8], i: usize, d: usize) -> (r: Option<(Json, usize)>)
     {
         let (key, q) = match parse_str(b, p) { Some(x) => x, None => { return None; } };
         if q >= b.len() || b[q] != b':' { return None; }
-        // ponytail: linear scan per key, quadratic per object; rustc_public objects are structs with few keys.
+        // Linear scan per key, quadratic per object; rustc_public objects are structs with few keys.
         if has_key(&v, &key) { return None; }
         let (x, k) = match parse_value(b, q + 1, d - 1) { Some(x) => x, None => { return None; } };
         let ghost v0 = v@;
         v.push((key, x));
         proof {
             assert(v@.subrange(0, v0.len() as int) =~= v0);
-            assert(b@.subrange(i as int, k as int) =~= b@.subrange(i as int, p as int) + b@.subrange(p as int, q as int)
-                + seq![b':'] + b@.subrange(q + 1, k as int));
-            assert(b@.subrange(i as int, k as int) =~= seq![b'{'] + print_fields(v@));
+            lemma_obj_field_push(b@, i as int, p as int, q as int, k as int, v0, v@);
         }
         if k >= b.len() { return None; }
         if b[k] == b',' {

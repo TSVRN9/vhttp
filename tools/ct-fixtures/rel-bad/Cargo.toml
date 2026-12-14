@@ -1,0 +1,5 @@
+# Task 16 (FD-6) review R3 fixture: a second `byteq` stub whose tick has another signature, in its own workspace so the
+# rel fixtures' stub does not move. Built only by scripts/ct-check.sh's costrel run, under ct-driver.
+[workspace]
+members = ["byteq", "ct_rel_bad"]
+resolver = "2"

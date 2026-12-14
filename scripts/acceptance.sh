@@ -44,7 +44,7 @@ fi
 # shellcheck disable=SC2086 # $extra is `--old-baseline FILE` or empty
 python3 -I "$here/tools/acceptance.py" "$@" $extra
 parsed=$(python3 -I "$here/tools/acceptance.py" --count "$@" | tail -n 1)
-indep=$(find "$root/crates" -name '*.rs' -not -path '*/target/*' -not -path "$root/crates/crypto/src/*" | LC_ALL=C sort | xargs -r -d '\n' awk '
+indep=$(find "$root/crates" -name '*.rs' -not -path '*/target/*' -not -path "$root/crates/crypto/src/*" -not -path "$root/crates/ctcore/*" -not -path "$root/crates/ctmir/*" | LC_ALL=C sort | xargs -r -d '\n' awk '
     FNR == 1 { on = 0 }
     /^verus! *\{/ { on = 1; next }
     /^\} *\/\/ *verus!/ { on = 0; next }

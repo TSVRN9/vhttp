@@ -6,7 +6,7 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 
 verus! {
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct KeyShareEntry {
     pub group: u16,
     pub key_exchange: Vec<u8>,

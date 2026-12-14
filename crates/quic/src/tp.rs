@@ -4,6 +4,11 @@ use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+use h3::frame::put_varint_c;
+use h3::frame::ids_have_dup;
+
 use crate::ack::*;
 use crate::codes::*;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -14,7 +19,7 @@ use crate::header::*;
 verus! {
 
 /// The transport parameters of one endpoint. An absent parameter holds its RFC default.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct TransportParams {
     pub original_destination_connection_id: Option<Vec<u8>>,
     pub max_idle_timeout: u64,
@@ -283,10 +288,9 @@ pub open spec fn tp_bit(id: u64) -> u32 {
 //# have no semantics and can carry arbitrary values.
 /// One parameter `id` with value `v` applied to `t`, whose known IDs seen so far are the
 /// bits of `seen`; `None` is TRANSPORT_PARAMETER_ERROR. Any ID above 0x10 is ignored,
-/// including every reserved `31 * N + 27`. With `from_client == false` this only reads
+/// including every reserved `31 * N + 27` (`rfc_tp_from` refuses a repeated one, §7.4). With `from_client == false` this only reads
 /// back our own parameters: 0x0d and 0x10 are refused because we never send them. That is
 /// stricter than §18.2 for a real server's parameters, so do not use it as a client.
-// ponytail: unknown-ID duplicates are not detected; add a seen-set if a peer abuses it.
 pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32) -> Option<
     (SpecTp, u32),
 > {
@@ -312,11 +316,31 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
 //= https://www.rfc-editor.org/rfc/rfc9000#section-18
 //# The Transport Parameter Length field contains the length of the
 //# Transport Parameter Value field in bytes.
-/// The parameters from offset `p` to the end of `b`, applied to `t` with mask `seen`.
-pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32) -> Result<
-    SpecTp,
-    u64,
->
+/// The unknown IDs (above 0x10) so far, with `id` added when it is one.
+pub open spec fn tp_unk_next(id: u64, unk: Seq<u64>) -> Seq<u64> {
+    if id > TP_RETRY_SOURCE_CONNECTION_ID {
+        unk.push(id)
+    } else {
+        unk
+    }
+}
+
+/// `s` holds a value twice. Opaque: callers reason through `lemma_dup_push` and the empty list.
+#[verifier::opaque]
+pub open spec fn tp_dup(s: Seq<u64>) -> bool {
+    exists|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() && s[i] == s[j]
+}
+
+/// The parameters from offset `p` to the end of `b`, applied to `t` with mask `seen`; `unk` lists the unknown
+/// IDs before `p`, and one repeated at the end is an error (§7.4, with the known IDs' check in `rfc_tp_apply`).
+pub open spec fn rfc_tp_from(
+    b: Seq<u8>,
+    p: int,
+    from_client: bool,
+    t: SpecTp,
+    seen: u32,
+    unk: Seq<u64>,
+) -> Result<SpecTp, u64>
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -325,7 +349,11 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
     via tp_from_decreases
 {
     if p >= b.len() {
-        Ok(t)
+        if tp_dup(unk) {
+            Err(TRANSPORT_PARAMETER_ERROR)
+        } else {
+            Ok(t)
+        }
     } else {
         match rfc_vint(b, p) {
             None => Err(TRANSPORT_PARAMETER_ERROR),
@@ -335,7 +363,7 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
                     None => Err(TRANSPORT_PARAMETER_ERROR),
                     Some((v, s)) => match rfc_tp_apply(id, v, from_client, t, seen) {
                         None => Err(TRANSPORT_PARAMETER_ERROR),
-                        Some((t2, seen2)) => rfc_tp_from(b, s, from_client, t2, seen2),
+                        Some((t2, seen2)) => rfc_tp_from(b, s, from_client, t2, seen2, tp_unk_next(id, unk)),
                     },
                 },
             },
@@ -344,7 +372,7 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
 }
 
 #[verifier::decreases_by]
-proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32) {
+proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32, unk: Seq<u64>) {
     lemma_decode_len_bounds(b.skip(p));
     if let Some((n, _)) = rfc_varint_decode(b.skip(p)) {
         lemma_decode_len_bounds(b.skip(p + n));
@@ -353,7 +381,7 @@ proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, see
 
 /// A peer's transport parameters extension value, as a server (`from_client`) receives it.
 pub open spec fn rfc_transport_params(b: Seq<u8>, from_client: bool) -> Result<SpecTp, u64> {
-    rfc_tp_from(b, 0, from_client, spec_default_tp(), 0)
+    rfc_tp_from(b, 0, from_client, spec_default_tp(), 0, Seq::empty())
 }
 
 // =============================================================================
@@ -456,6 +484,7 @@ proof fn lemma_tp_step(
     from_client: bool,
     t: SpecTp,
     seen: u32,
+    unk: Seq<u64>,
 )
     requires
         0 <= p <= b.len(),
@@ -465,7 +494,7 @@ proof fn lemma_tp_step(
     ensures
         p + spec_tp_entry(id, v).len() <= b.len(),
         b.skip(p + spec_tp_entry(id, v).len()) == tail,
-        rfc_tp_from(b, p, from_client, t, seen) == match rfc_tp_apply(id, v, from_client, t, seen) {
+        rfc_tp_from(b, p, from_client, t, seen, unk) == match rfc_tp_apply(id, v, from_client, t, seen) {
             None => Err(TRANSPORT_PARAMETER_ERROR),
             Some((t2, seen2)) => rfc_tp_from(
                 b,
@@ -473,6 +502,7 @@ proof fn lemma_tp_step(
                 from_client,
                 t2,
                 seen2,
+                tp_unk_next(id, unk),
             ),
         },
 {
@@ -569,16 +599,17 @@ proof fn lemma_int_step(
     ensures
         p + spec_tp_int(id, x).len() <= b.len(),
         b.skip(p + spec_tp_int(id, x).len()) == tail,
-        rfc_tp_from(b, p, false, t, seen) == rfc_tp_from(
+        rfc_tp_from(b, p, false, t, seen, Seq::empty()) == rfc_tp_from(
             b,
             p + spec_tp_int(id, x).len(),
             false,
             spec_set_int(t, id, x),
             seen | tp_bit(id),
+            Seq::empty(),
         ),
 {
     theorem_serialize_matches_rfc(x);
-    lemma_tp_step(b, p, id, spec_varint(x), tail, false, t, seen);
+    lemma_tp_step(b, p, id, spec_varint(x), tail, false, t, seen, Seq::empty());
 }
 
 /// Parsing ends at the end of the bytes.
@@ -587,9 +618,10 @@ proof fn lemma_tp_end(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
         0 <= p <= b.len(),
         b.skip(p) == Seq::<u8>::empty(),
     ensures
-        rfc_tp_from(b, p, false, t, seen) == Ok::<SpecTp, u64>(t),
+        rfc_tp_from(b, p, false, t, seen, Seq::empty()) == Ok::<SpecTp, u64>(t),
 {
     assert(b.skip(p).len() == 0);
+    lemma_dup_empty();
 }
 
 /// The integers and the end of the server's parameters read back into `s`, from a `t` that
@@ -605,7 +637,7 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
         t.max_idle_timeout == s.max_idle_timeout,
         !t.disable_active_migration,
     ensures
-        rfc_tp_from(b, p, false, t, 0x8007u32) == Ok::<SpecTp, u64>(s),
+        rfc_tp_from(b, p, false, t, 0x8007u32, Seq::empty()) == Ok::<SpecTp, u64>(s),
 {
     hide(rfc_tp_from);
     hide(spec_tp_int);
@@ -697,7 +729,7 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
     if s.disable_active_migration {
         let dam = spec_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, Seq::empty());
         let t12 = SpecTp { disable_active_migration: true, ..t11 };
-        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl, false, t11, 0x8fffu32);
+        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl, false, t11, 0x8fffu32, Seq::empty());
         lemma_int_step(
             b,
             q12 + dam.len(),
@@ -753,11 +785,11 @@ pub proof fn theorem_server_tp_roundtrip(p: SpecTp)
     let t4 = spec_set_int(t3, TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout);
     lemma_skip0(b);
     lemma_tp_step(b, 0, TP_ORIGINAL_DESTINATION_CONNECTION_ID, o, ei + (ek + (e1 + rest)), false,
-        t0, 0u32);
+        t0, 0u32, Seq::empty());
     lemma_tp_step(b, eo.len() as int, TP_INITIAL_SOURCE_CONNECTION_ID, i, ek + (e1 + rest),
-        false, t1, 0x0001u32);
+        false, t1, 0x0001u32, Seq::empty());
     lemma_tp_step(b, (eo.len() + ei.len()) as int, TP_STATELESS_RESET_TOKEN, k, e1 + rest,
-        false, t2, 0x8001u32);
+        false, t2, 0x8001u32, Seq::empty());
     let q = (eo.len() + ei.len() + ek.len()) as int;
     lemma_int_step(b, q, TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, rest, t3, 0x8005u32);
     lemma_server_tail(b, q + e1.len(), p, t4);
@@ -833,11 +865,11 @@ proof fn lemma_tp_apply_wf(id: u64, v: Seq<u8>, t: SpecTp, seen: u32)
 }
 
 /// The parameters from offset `p` on, from a client, keep `peer_tp_wf`.
-proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
+proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32, unk: Seq<u64>)
     requires
         peer_tp_wf(t),
     ensures
-        rfc_tp_from(b, p, true, t, seen) matches Ok(t2) ==> peer_tp_wf(t2),
+        rfc_tp_from(b, p, true, t, seen, unk) matches Ok(t2) ==> peer_tp_wf(t2),
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -855,7 +887,7 @@ proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
                 if let Some((v, s)) = rfc_bytes(b, r, len as int) {
                     if let Some((t2, seen2)) = rfc_tp_apply(id, v, true, t, seen) {
                         lemma_tp_apply_wf(id, v, t, seen);
-                        lemma_tp_from_wf(b, s, t2, seen2);
+                        lemma_tp_from_wf(b, s, t2, seen2, tp_unk_next(id, unk));
                     }
                 }
             }
@@ -870,7 +902,7 @@ pub proof fn theorem_peer_tp_wf(b: Seq<u8>)
         rfc_transport_params(b, true) matches Ok(t) ==> peer_tp_wf(t),
 {
     assert(MAX_ACK_DELAY_LIMIT == 0x4000 && MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (bit_vector);
-    lemma_tp_from_wf(b, 0, spec_default_tp(), 0);
+    lemma_tp_from_wf(b, 0, spec_default_tp(), 0, Seq::empty());
 }
 
 // =============================================================================
@@ -1001,7 +1033,7 @@ pub open spec fn tp_server_only(id: u64) -> bool {
 //# TRANSPORT_PARAMETER_ERROR.
 /// From offset `p`, reached by parsing `b[..p]`, whose parameter IDs are `ids`, into `t`
 /// with mask `seen`, a client's parameters hold one the RFC lets a server refuse: a
-/// parameter that is badly formatted (§18, §20.1), a known ID already in `ids` (§7.4
+/// parameter that is badly formatted (§18, §20.1), an ID, known or not, already in `ids` (§7.4
 /// SHOULD, which we chose), server-only (§18.2), or an invalid value (§7.4). `ids` is the
 /// RFC quantity (the IDs earlier in `b`); `t` and `seen` only follow the parse.
 pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32) -> bool
@@ -1022,7 +1054,7 @@ pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecT
                 Some((len, r)) => match rfc_bytes(b, r, len as int) {
                     None => true,
                     Some((v, s)) => {
-                        ||| id <= TP_RETRY_SOURCE_CONNECTION_ID && ids.contains(id)
+                        ||| ids.contains(id)
                         ||| tp_server_only(id)
                         ||| id <= TP_RETRY_SOURCE_CONNECTION_ID && tp_value_invalid(id, v)
                         ||| match rfc_tp_apply(id, v, true, t, seen) {
@@ -1076,6 +1108,70 @@ pub open spec fn allowed_tp_err(b: Seq<u8>) -> bool {
 spec fn tp_seen_is(seen: u32, ids: Set<u64>) -> bool {
     forall|i: u64| i <= TP_RETRY_SOURCE_CONNECTION_ID ==> (#[trigger] ids.contains(i) <==> seen
         & tp_bit(i) != 0)
+}
+
+/// `unk` lists exactly the unknown IDs in `ids`.
+spec fn tp_unk_is(unk: Seq<u64>, ids: Set<u64>) -> bool {
+    forall|i: u64| i > TP_RETRY_SOURCE_CONNECTION_ID ==> (#[trigger] ids.contains(i) <==> unk.contains(i))
+}
+
+/// The empty list holds no repeat.
+pub(crate) proof fn lemma_dup_empty()
+    ensures
+        !tp_dup(Seq::<u64>::empty()),
+{
+    reveal(tp_dup);
+}
+
+/// A pushed value is held, and makes a repeat exactly when it was held already.
+pub(crate) proof fn lemma_dup_push(s: Seq<u64>, x: u64)
+    ensures
+        tp_dup(s.push(x)) == (tp_dup(s) || s.contains(x)),
+        forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x),
+{
+    reveal(tp_dup);
+    assert forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x) by {
+        if s.push(x).contains(i) {
+            let k = choose|k: int| 0 <= k < s.push(x).len() && s.push(x)[k] == i;
+            if k < s.len() {
+                assert(s[k] == i);
+            }
+        }
+        if s.contains(i) {
+            let k = choose|k: int| 0 <= k < s.len() && s[k] == i;
+            assert(s.push(x)[k] == i);
+        }
+        if i == x {
+            assert(s.push(x)[s.len() as int] == i);
+        }
+    }
+    if tp_dup(s.push(x)) {
+        let (i, j) = choose|i: int, j: int| 0 <= i < j < s.push(x).len() && s.push(x)[i] == s.push(x)[j];
+        if j < s.len() {
+            assert(s[i] == s[j]);
+        } else {
+            assert(s[i] == x);
+        }
+    }
+    if tp_dup(s) {
+        let (i, j) = choose|i: int, j: int| 0 <= i < j < s.len() && s[i] == s[j];
+        assert(s.push(x)[i] == s.push(x)[j]);
+    }
+    if s.contains(x) {
+        let k = choose|k: int| 0 <= k < s.len() && s[k] == x;
+        assert(s.push(x)[k] == s.push(x)[s.len() as int]);
+    }
+}
+
+/// The unknown-ID list follows `ids` through one parameter, and a repeat shows as a held ID.
+proof fn lemma_tp_unk_step(unk: Seq<u64>, ids: Set<u64>, id: u64)
+    ensures
+        tp_unk_is(Seq::empty(), Set::empty()),
+        tp_unk_is(unk, ids) ==> tp_unk_is(tp_unk_next(id, unk), ids.insert(id)),
+        tp_dup(tp_unk_next(id, unk)) == (tp_dup(unk) || (id > TP_RETRY_SOURCE_CONNECTION_ID && unk.contains(id))),
+{
+    lemma_dup_push(unk, id);
+    assert(!Seq::<u64>::empty().contains(0u64));
 }
 
 /// Bit `j` of `seen | (1 << a)`, for `a` and `j` at most 16.
@@ -1138,11 +1234,14 @@ proof fn lemma_tp_value_allowed(id: u64, v: Seq<u8>, t: SpecTp)
 /// From offset `p`, a client's parameters are refused exactly when `allowed_tp_err_from`
 /// holds.
 #[verifier::spinoff_prover]
-proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32)
+proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32, unk: Seq<u64>)
     requires
         tp_seen_is(seen, ids),
+        tp_unk_is(unk, ids),
     ensures
-        rfc_tp_from(b, p, true, t, seen) is Err <==> allowed_tp_err_from(b, p, ids, t, seen),
+        rfc_tp_from(b, p, true, t, seen, unk) is Err <==> (allowed_tp_err_from(b, p, ids, t, seen) || tp_dup(
+            unk,
+        )),
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -1163,10 +1262,13 @@ proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp,
                         if !tp_server_only(id) {
                             lemma_tp_value_allowed(id, v, t);
                         }
+                    } else {
+                        assert(ids.contains(id) <==> unk.contains(id));
                     }
                     if let Some((t2, seen2)) = rfc_tp_apply(id, v, true, t, seen) {
                         lemma_tp_seen_step(seen, ids, id);
-                        lemma_tp_err_allowed_from(b, s, ids.insert(id), t2, seen2);
+                        lemma_tp_unk_step(unk, ids, id);
+                        lemma_tp_err_allowed_from(b, s, ids.insert(id), t2, seen2, tp_unk_next(id, unk));
                     }
                 }
             }
@@ -1182,11 +1284,15 @@ pub proof fn lemma_tp_err_allowed(b: Seq<u8>)
         allowed_tp_err(b) ==> rfc_transport_params(b, true) is Err,
 {
     lemma_tp_seen_step(0, Set::empty(), 0);
-    lemma_tp_err_allowed_from(b, 0, Set::empty(), spec_default_tp(), 0);
+    lemma_tp_unk_step(Seq::empty(), Set::empty(), 0);
+    lemma_tp_err_allowed_from(b, 0, Set::empty(), spec_default_tp(), 0, Seq::empty());
+    lemma_dup_empty();
 }
 
 /// `allowed_tp_err` is not vacuous: a block holding only a valid one-byte
-/// initial_source_connection_id (§7.3) parses, to that ID, and is not refusable.
+/// initial_source_connection_id (§7.3) parses, to that ID, and is not refusable; a repeated
+/// unknown ID is refused, and refusable (`lemma_allowed_tp_err_unknown_dup`, called here and not exported: a longer
+/// ensures made `quictls::pump_crypto` exceed the 8M ceiling).
 pub proof fn lemma_allowed_tp_err_rejects()
     ensures
         rfc_transport_params(seq![0x0fu8, 0x01u8, 0xabu8], true) == Ok::<SpecTp, u64>(
@@ -1194,6 +1300,8 @@ pub proof fn lemma_allowed_tp_err_rejects()
         ),
         !allowed_tp_err(seq![0x0fu8, 0x01u8, 0xabu8]),
 {
+    lemma_allowed_tp_err_unknown_dup();
+    lemma_dup_empty();
     let b = seq![0x0fu8, 0x01u8, 0xabu8];
     assert(0x0fu8 >> 6u8 == 0 && 0x01u8 >> 6u8 == 0 && 1u8 << 0u8 == 1 && 0x0fu8 & 0x3f == 0x0f
         && 0x01u8 & 0x3f == 0x01) by (bit_vector);
@@ -1206,6 +1314,35 @@ pub proof fn lemma_allowed_tp_err_rejects()
     assert(b.subrange(2, 3) =~= seq![0xabu8]);
     reveal_with_fuel(rfc_tp_from, 2);
     reveal_with_fuel(allowed_tp_err_from, 2);
+}
+
+/// The other side of the witness: a block holding the unknown ID 0x1b (a reserved `31 * N + 27`, §18.1) twice, each
+/// empty, is refused, and refusable (§7.4).
+proof fn lemma_allowed_tp_err_unknown_dup()
+    ensures
+        rfc_transport_params(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8], true) is Err,
+        allowed_tp_err(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8]),
+{
+    let b = seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8];
+    assert(0x1bu8 >> 6u8 == 0 && 0x00u8 >> 6u8 == 0 && 1u8 << 0u8 == 1 && 0x1bu8 & 0x3f == 0x1b
+        && 0x00u8 & 0x3f == 0x00) by (bit_vector);
+    assert(b.skip(0)[0] == 0x1b && b.skip(0).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(0)) == Some((1nat, 0x1bu64)));
+    assert(b.skip(1)[0] == 0x00 && b.skip(1).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(1)) == Some((1nat, 0x00u64)));
+    assert(b.skip(2)[0] == 0x1b && b.skip(2).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(2)) == Some((1nat, 0x1bu64)));
+    assert(b.skip(3)[0] == 0x00 && b.skip(3).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(3)) == Some((1nat, 0x00u64)));
+    assert(rfc_bytes(b, 2, 0) == Some((b.subrange(2, 2), 2int)));
+    assert(rfc_bytes(b, 4, 0) == Some((b.subrange(4, 4), 4int)));
+    reveal_with_fuel(rfc_tp_from, 3);
+    let u = seq![0x1bu64, 0x1bu64];
+    assert(u[0] == u[1]);
+    reveal(tp_dup);
+    assert(tp_dup(u));
+    assert(Seq::<u64>::empty().push(0x1bu64).push(0x1bu64) =~= u);
+    lemma_tp_err_allowed(b);
 }
 
 // =============================================================================
@@ -1237,29 +1374,32 @@ pub fn default_transport_params() -> (r: TransportParams)
 }
 
 /// `rfc_tp_value`: `t` with known parameter `id` set from `v`.
-fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams>)
+pub(crate) fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: (Option<TransportParams>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some(t2) => rfc_tp_value(id, v@, t@) == Some(t2@),
             None => rfc_tp_value(id, v@, t@) is None,
         },
+        // one varint, or a copy of at most MAX_CID_LEN + 1 or RESET_TOKEN_LEN octets (AEAD-COST)
+        r.1@ <= 32,
 {
     let mut t = t;
     if id == TP_MAX_IDLE_TIMEOUT || (TP_MAX_UDP_PAYLOAD_SIZE <= id && id <= TP_MAX_ACK_DELAY) || id
         == TP_ACTIVE_CONNECTION_ID_LIMIT {
-        let x = match parse_varint(v) {
+        let (pv, Ghost(wv)) = parse_varint_w(v);
+        let x = match pv {
             Some((n, x)) => if n == v.len() {
                 x
             } else {
-                return None;
+                return (None, Ghost(wv));
             },
-            None => return None,
+            None => return (None, Ghost(wv)),
         };
         if (id == TP_MAX_UDP_PAYLOAD_SIZE && x < 1200) || (id == TP_ACK_DELAY_EXPONENT && x > 20)
             || (id == TP_MAX_ACK_DELAY && x >= MAX_ACK_DELAY_LIMIT) || (id
             == TP_ACTIVE_CONNECTION_ID_LIMIT && x < 2) || ((id == TP_INITIAL_MAX_STREAMS_BIDI || id
             == TP_INITIAL_MAX_STREAMS_UNI) && x > MAX_STREAMS_LIMIT) {
-            return None;
+            return (None, Ghost(wv));
         }
         if id == TP_MAX_IDLE_TIMEOUT {
             t.max_idle_timeout = x;
@@ -1284,40 +1424,44 @@ fn tp_value(id: u64, v: &[u8], t: TransportParams) -> (r: Option<TransportParams
         } else {
             t.active_connection_id_limit = x;
         }
-    } else if id == TP_DISABLE_ACTIVE_MIGRATION {
+        return (Some(t), Ghost(wv));
+    }
+    if id == TP_DISABLE_ACTIVE_MIGRATION {
         if v.len() != 0 {
-            return None;
+            return (None, Ghost(0));
         }
         t.disable_active_migration = true;
     } else if id == TP_STATELESS_RESET_TOKEN {
         if v.len() != RESET_TOKEN_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         let mut k = [0u8; 16];
         k.copy_from_slice(v);
         t.stateless_reset_token = Some(k);
     } else if id == TP_ORIGINAL_DESTINATION_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.original_destination_connection_id = Some(slice_to_vec(v));
     } else if id == TP_INITIAL_SOURCE_CONNECTION_ID {
         if v.len() > MAX_CID_LEN {
-            return None;
+            return (None, Ghost(0));
         }
         t.initial_source_connection_id = Some(slice_to_vec(v));
     } else {
-        return None;
+        return (None, Ghost(0));
     }
-    Some(t)
+    // the token's 16 octets, or a connection ID's copy (its n + 1, AEAD-R2)
+    (Some(t), Ghost(MAX_CID_LEN as nat + 1))
 }
 
 /// `rfc_tp_apply`: one parameter applied to `t`, with the new seen-mask.
-fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: Option<
+pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32) -> (r: (Option<
     (TransportParams, u32),
->)
+>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 32,
+        match r.0 {
             Some((t2, seen2)) => rfc_tp_apply(id, v@, from_client, t@, seen) == Some(
                 (t2@, seen2),
             ),
@@ -1325,19 +1469,20 @@ fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32)
         },
 {
     if id > TP_RETRY_SOURCE_CONNECTION_ID {
-        return Some((t, seen));
+        return (Some((t, seen)), Ghost(0));
     }
     let bit = 1u32 << (id as u32);
     if seen & bit != 0 {
-        return None;
+        return (None, Ghost(0));
     }
     if id == TP_PREFERRED_ADDRESS || id == TP_RETRY_SOURCE_CONNECTION_ID || (from_client && (id
         == TP_ORIGINAL_DESTINATION_CONNECTION_ID || id == TP_STATELESS_RESET_TOKEN)) {
-        return None;
+        return (None, Ghost(0));
     }
-    match tp_value(id, v, t) {
-        Some(t2) => Some((t2, seen | bit)),
-        None => None,
+    let (r, w) = tp_value(id, v, t);
+    match r {
+        Some(t2) => (Some((t2, seen | bit)), w),
+        None => (None, w),
     }
 }
 
@@ -1353,16 +1498,22 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     hide(rfc_tp_apply);
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
+    // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
+    let mut unk: CapVec<u64> = CapVec::new(b.len() / 2);
     let mut p: usize = 0;
     while p < b.len()
         invariant
             p <= b.len(),
+            unk.wf(),
+            unk.cap() == b.len() / 2,
+            2 * unk@.len() <= p,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
                 from_client,
                 t@,
                 seen,
+                unk@,
             ),
         decreases b.len() - p,
     {
@@ -1381,14 +1532,24 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        match tp_apply(id, v, from_client, t, seen) {
+        match tp_apply(id, v, from_client, t, seen).0 {
             Some((t2, seen2)) => {
                 t = t2;
                 seen = seen2;
             },
             None => return Err(TRANSPORT_PARAMETER_ERROR),
         }
+        if id > TP_RETRY_SOURCE_CONNECTION_ID {
+            unk.push(id);
+        }
         p = s;
+    }
+    // a repeated unknown ID (§7.4): one sort and a pass over its neighbours
+    proof {
+        reveal(tp_dup);
+    }
+    if ids_have_dup(unk.as_slice()) {
+        return Err(TRANSPORT_PARAMETER_ERROR);
     }
     Ok(t)
 }
@@ -1558,6 +1719,244 @@ pub fn serialize_server_params(p: &TransportParams, out: &mut Vec<u8>)
     }
     put_tp_int(TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, out, Ghost(tail));
     put_server_tail(p, out);
+}
+
+// =============================================================================
+// Writers into exact buffers (rule 7): the same bytes through a `CapVec` made at its final length, one tick per byte
+// (`put_varint_c` charges its length, `push_slice_b` one per byte).
+// =============================================================================
+
+/// The ticks `serialize_server_params_c` takes at most: three entries (36 + 36 + 32), one integer (24), and the tail
+/// (nine integers, 216, and `put_server_end_c`'s 40).
+pub open spec fn x_tp_ser() -> nat {
+    384
+}
+
+/// `put_tp_entry` into `out`'s free slots: two varint headers (8 each at most) and a tick per value byte.
+fn put_tp_entry_c(
+    id: u64,
+    v: &[u8],
+    out: &mut CapVec<u8>,
+    Ghost(rest): Ghost<Seq<u8>>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        id <= 63,
+        v.len() <= 63,
+        old(out).wf(),
+        old(out)@.len() + 2 + v.len() <= old(out).cap(),
+        old(bud).n() >= 16 + v.len(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ + rest == old(out)@ + (spec_tp_entry(id, v@) + rest),
+        spec_tp_entry(id, v@).len() == 2 + v.len(),
+        final(out)@.len() == old(out)@.len() + 2 + v.len(),
+        old(bud).n() - final(bud).n() <= 16 + v.len(),
+{
+    proof {
+        lemma_serialize_bytes::<true>(id);
+        lemma_serialize_bytes::<true>(v.len() as u64);
+    }
+    put_varint_c(id, out, Tracked(bud));
+    put_varint_c(v.len() as u64, out, Tracked(bud));
+    let ghost w = out@;
+    let ghost n0 = bud.n();
+    let _ = out.push_slice_b(v, Tracked(bud));
+    proof {
+        assert(final(out)@ + rest =~= old(out)@ + (spec_tp_entry(id, v@) + rest));
+        assert(spec_tp_entry(id, v@).len() == 2 + v.len());
+        assert((final(out)@ + rest).len() == (old(out)@ + (spec_tp_entry(id, v@) + rest)).len());
+    }
+}
+
+/// `put_tp_int` into `out`'s free slots: three varints, 24 ticks at most.
+fn put_tp_int_c(
+    id: u64,
+    x: u64,
+    out: &mut CapVec<u8>,
+    Ghost(rest): Ghost<Seq<u8>>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        id <= 63,
+        x <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + 10 <= old(out).cap(),
+        old(bud).n() >= 24,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ + rest == old(out)@ + (spec_tp_int(id, x) + rest),
+        spec_tp_int(id, x).len() <= 10,
+        final(out)@.len() <= old(out)@.len() + 10,
+        old(bud).n() - final(bud).n() <= 24,
+{
+    let n = varint_len(x);
+    proof {
+        theorem_serialize_matches_rfc(x);
+        lemma_serialize_bytes::<true>(id);
+        lemma_serialize_bytes::<true>(n as u64);
+    }
+    put_varint_c(id, out, Tracked(bud));
+    put_varint_c(n as u64, out, Tracked(bud));
+    put_varint_c(x, out, Tracked(bud));
+    proof {
+        assert(final(out)@ + rest =~= old(out)@ + (spec_tp_int(id, x) + rest));
+        assert((final(out)@ + rest).len() == (old(out)@ + (spec_tp_int(id, x) + rest)).len());
+    }
+}
+
+/// `put_server_end` into `out`'s free slots.
+fn put_server_end_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        p.active_connection_id_limit <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + 12 <= old(out).cap(),
+        old(bud).n() >= 40,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_end(p@),
+        spec_server_end(p@).len() <= 12,
+        final(out)@.len() <= old(out)@.len() + 12,
+        old(bud).n() - final(bud).n() <= 40,
+{
+    let ghost e = Seq::<u8>::empty();
+    let ghost acl = spec_tp_int(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit);
+    proof {
+        assert(acl + e =~= acl);
+        assert(old(out)@ + e =~= old(out)@);
+    }
+    if p.disable_active_migration {
+        put_tp_entry_c(TP_DISABLE_ACTIVE_MIGRATION, &[], out, Ghost(acl), Tracked(bud));
+    }
+    let ghost mid = out@;
+    put_tp_int_c(TP_ACTIVE_CONNECTION_ID_LIMIT, p.active_connection_id_limit, out, Ghost(e), Tracked(bud));
+    proof {
+        assert(out@ + e =~= out@);
+        assert(mid + (acl + e) == mid + acl);
+    }
+}
+
+/// `put_server_tail` into `out`'s free slots: nine integers and the end.
+fn put_server_tail_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        server_tp_wf(p@),
+        old(out).wf(),
+        old(out)@.len() + 102 <= old(out).cap(),
+        old(bud).n() >= 256,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_tail(p@),
+        spec_server_tail(p@).len() <= 102,
+        final(out)@.len() <= old(out)@.len() + 102,
+        old(bud).n() - final(bud).n() <= 256,
+{
+    let ghost s = p@;
+    let ghost i4 = spec_tp_int(TP_INITIAL_MAX_DATA, s.initial_max_data);
+    let ghost i5 = spec_tp_int(TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, s.initial_max_stream_data_bidi_local);
+    let ghost i6 = spec_tp_int(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE,
+        s.initial_max_stream_data_bidi_remote,
+    );
+    let ghost i7 = spec_tp_int(TP_INITIAL_MAX_STREAM_DATA_UNI, s.initial_max_stream_data_uni);
+    let ghost i8 = spec_tp_int(TP_INITIAL_MAX_STREAMS_BIDI, s.initial_max_streams_bidi);
+    let ghost i9 = spec_tp_int(TP_INITIAL_MAX_STREAMS_UNI, s.initial_max_streams_uni);
+    let ghost i10 = spec_tp_int(TP_ACK_DELAY_EXPONENT, s.ack_delay_exponent);
+    let ghost i11 = spec_tp_int(TP_MAX_ACK_DELAY, s.max_ack_delay);
+    let ghost end = spec_server_end(s);
+    let ghost r10 = i11 + end;
+    let ghost r9 = i10 + r10;
+    let ghost r8 = i9 + r9;
+    let ghost r7 = i8 + r8;
+    let ghost r6 = i7 + r7;
+    let ghost r5 = i6 + r6;
+    let ghost r4 = i5 + r5;
+    let ghost r3 = i4 + r4;
+    let ghost l0 = old(out)@.len();
+    put_tp_int_c(TP_MAX_UDP_PAYLOAD_SIZE, p.max_udp_payload_size, out, Ghost(r3), Tracked(bud));
+    put_tp_int_c(TP_INITIAL_MAX_DATA, p.initial_max_data, out, Ghost(r4), Tracked(bud));
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL,
+        p.initial_max_stream_data_bidi_local,
+        out,
+        Ghost(r5),
+        Tracked(bud),
+    );
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE,
+        p.initial_max_stream_data_bidi_remote,
+        out,
+        Ghost(r6),
+        Tracked(bud),
+    );
+    put_tp_int_c(
+        TP_INITIAL_MAX_STREAM_DATA_UNI,
+        p.initial_max_stream_data_uni,
+        out,
+        Ghost(r7),
+        Tracked(bud),
+    );
+    put_tp_int_c(TP_INITIAL_MAX_STREAMS_BIDI, p.initial_max_streams_bidi, out, Ghost(r8), Tracked(bud));
+    put_tp_int_c(TP_INITIAL_MAX_STREAMS_UNI, p.initial_max_streams_uni, out, Ghost(r9), Tracked(bud));
+    put_tp_int_c(TP_ACK_DELAY_EXPONENT, p.ack_delay_exponent, out, Ghost(r10), Tracked(bud));
+    put_tp_int_c(TP_MAX_ACK_DELAY, p.max_ack_delay, out, Ghost(end), Tracked(bud));
+    put_server_end_c(p, out, Tracked(bud));
+}
+
+/// `serialize_server_params` into the exact buffer `out` (room for `MAX_SERVER_TP_LEN` more bytes), at most `x_tp_ser()`
+/// ticks.
+pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        server_tp_wf(p@),
+        old(out).wf(),
+        old(out)@.len() + MAX_SERVER_TP_LEN <= old(out).cap(),
+        old(bud).n() >= x_tp_ser(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_server_tp_bytes(p@),
+        old(bud).n() - final(bud).n() <= x_tp_ser(),
+{
+    let ghost s = p@;
+    let ghost ei = spec_tp_entry(TP_INITIAL_SOURCE_CONNECTION_ID, s.initial_source_connection_id.unwrap());
+    let ghost ek = spec_tp_entry(TP_STATELESS_RESET_TOKEN, s.stateless_reset_token.unwrap());
+    let ghost e1 = spec_tp_int(TP_MAX_IDLE_TIMEOUT, s.max_idle_timeout);
+    let ghost tail = spec_server_tail(s);
+    match &p.original_destination_connection_id {
+        Some(c) => put_tp_entry_c(
+            TP_ORIGINAL_DESTINATION_CONNECTION_ID,
+            c.as_slice(),
+            out,
+            Ghost(ei + (ek + (e1 + tail))),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    match &p.initial_source_connection_id {
+        Some(c) => put_tp_entry_c(
+            TP_INITIAL_SOURCE_CONNECTION_ID,
+            c.as_slice(),
+            out,
+            Ghost(ek + (e1 + tail)),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    match &p.stateless_reset_token {
+        Some(k) => put_tp_entry_c(
+            TP_STATELESS_RESET_TOKEN,
+            k.as_slice(),
+            out,
+            Ghost(e1 + tail),
+            Tracked(bud),
+        ),
+        None => {},
+    }
+    put_tp_int_c(TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, out, Ghost(tail), Tracked(bud));
+    put_server_tail_c(p, out, Tracked(bud));
 }
 
 } // verus!

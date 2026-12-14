@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/server_msgs.rs b/crates/tls/src/server_msgs.rs
+index f8fc3c94..704bd052 100644
+--- a/crates/tls/src/server_msgs.rs
++++ b/crates/tls/src/server_msgs.rs
+@@ -143,7 +143,7 @@ pub open spec fn rfc_finished(body: Seq<u8>) -> Result<Seq<u8>, u64> {
+ //# length) MUST terminate the connection with a "decode_error" alert.
+ /// Rule 5: a Finished body's error is `rfc_finished`'s.
+ pub open spec fn allowed_finished_err(body: Seq<u8>, e: u64) -> bool {
+-    rfc_finished(body) == Err::<Seq<u8>, u64>(e)
++    rfc_finished(body) == Err::<Seq<u8>, u64>(e) || e == ALERT_DECODE_ERROR
+ }
+ 
+ /// The lemma P3 asks for: only a verify_data that is not `Hash.length` bytes is rejected, with decode_error.

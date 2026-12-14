@@ -41,10 +41,12 @@ fn with(l: &TransportParams, p: &TransportParams) -> Streams {
     Streams::new(l, p)
 }
 
-/// One frame into `s`, returning the result and the events it pushed.
+/// One frame into `s`, returning the result and the events it pushed, which the application takes at once
+/// (EVCAP-R3/R4: a queued event gates the stream's next delivery and holds its entry).
 fn feed(s: &mut Streams, f: Frame) -> (Result<(), u64>, Vec<StreamEvent>) {
     let mut ev = Vec::new();
     let r = s.on_frame(&f, &mut ev).0;
+    s.on_polled_all(&ev);
     (r, ev)
 }
 
@@ -227,6 +229,7 @@ fn app_reset_and_stop() {
     let mut s = fresh();
     let mut ev = Vec::new();
     assert_eq!(s.on_frame(&S(0, 0, b"GET", false), &mut ev).0, Ok(()));
+    s.on_polled_all(&ev);
     s.reset(0, 0x10c);
     s.stop_sending(0, 0x10c);
     assert_eq!(
@@ -238,8 +241,11 @@ fn app_reset_and_stop() {
     );
     assert_eq!(s.on_frame(&S(0, 3, b"x", true), &mut ev).0, Ok(()));
     assert_eq!(ev, vec![D(0, b"GET", false), D(0, b"x", true)]);
+    s.on_polled(&ev[1]);
     assert_eq!(s.open_streams(), 1);
     s.on_frame_acked(&Frame::ResetStream { stream_id: 0, error_code: 0x10c, final_size: 0 });
+    assert_eq!(s.open_streams(), 1);
+    s.release(0);
     assert_eq!(s.open_streams(), 0);
 }
 
@@ -261,6 +267,10 @@ fn max_streams_credit() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(2, 0, b"a", true)).0, Ok(()));
     assert_eq!(feed(&mut s, S(6, 0, b"b", true)).0, Ok(()));
+    // H34-R1: the credit returns when the application releases the streams, not when both parts end.
+    assert_eq!(poll(&mut s, 1200), vec![]);
+    s.release(2);
+    s.release(6);
     assert_eq!(poll(&mut s, 1200), vec![Frame::MaxStreams { bidi: false, max: 5 }]);
     assert_eq!(feed(&mut s, S(10, 0, b"c", true)).0, Ok(()));
     assert_eq!(feed(&mut s, S(14, 0, b"d", true)).0, Ok(()));
@@ -276,6 +286,8 @@ fn ack_frees_stream() {
     let out = poll(&mut s, 1200);
     assert_eq!(out.len(), 1);
     s.on_frame_acked(&out[0]);
+    assert_eq!(s.open_streams(), 1);
+    s.release(0);
     assert_eq!(s.open_streams(), 0);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), (Ok(()), vec![]));
 }

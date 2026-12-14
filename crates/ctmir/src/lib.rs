@@ -3,15 +3,9 @@
 //! `mir` mirrors the rustc_public types the dump holds, and `schema` decodes a parsed dump into
 //! them against `decode_*`, serde's derive conventions as a spec.
 #![allow(unused_braces)]
-use vstd::prelude::*;
-
-verus! {
-
-// x86-64 (the dump's layouts are)
-global size_of usize == 8;
-
-} // verus!
-
+// The proofs hold for any width; what they are about (P-MIR, the binary audit) is 64-bit.
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("ctmir requires a 64-bit pointer width (it reads x86-64 MIR dumps, P-MIR's model)");
 pub mod eval;
 pub mod eval_const;
 pub mod eval_run;
@@ -44,3 +38,29 @@ pub mod sim_run;
 pub mod sim_stmt;
 pub mod text;
 pub mod vectors;
+// E9 (Task 16, FD-6), last: a module added before the others reorders every query's declarations
+pub mod e9;
+pub mod e9_check;
+pub mod e9_cong;
+pub mod e9_cong_mir;
+pub mod e9_cong_run;
+pub mod e9_lex;
+pub mod e9_rec;
+pub mod e9_run;
+pub mod e9_view;
+pub mod e9_feat;
+// the secret-reach check (docs/rca/2026-12-07-ct-scope-unlisted-reach.md), last for the same reason
+pub mod sem_heap;
+pub mod taint;
+pub mod taint_x;
+pub mod taint_run;
+pub mod taint_flow;
+pub mod taint_len;
+pub mod taint_lw;
+pub mod taint_org;
+pub mod taint_kind;
+pub mod taint_kx;
+pub mod taint_acc;
+pub mod taint_ax;
+pub mod taint_heap;
+pub mod taint_vd;

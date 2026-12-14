@@ -11,7 +11,22 @@ use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::*;
 use quic::protect::*;
-use quic::route::CidUpdate;
+use quic::tp::TransportParams;
+use vstd::prelude::Tracked;
+
+// The shipped (budgeted) pipeline, each with a fresh budget (QC-6b: the unbudgeted twins are gone).
+fn accept_datagram(d: &[u8], path: u64, now: u64, rand: &[u8; 129], tp: &TransportParams, keys: &[Option<KeyPair>; 3]) -> (Option<Connection>, ()) {
+    (accept_datagram_b(d, path, now, rand, tp, keys, Tracked::assume_new()), ())
+}
+fn receive(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &[Option<KeyPair>; 3]) {
+    receive_b(c, d, path, now, rand, keys, Tracked::assume_new())
+}
+fn refeed_one_rtt(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &[Option<KeyPair>; 3]) {
+    refeed_one_rtt_b(c, d, path, now, rand, keys, Tracked::assume_new())
+}
+fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>) -> Option<u64> {
+    transmit_b(c, now, keys, out, Tracked::assume_new())
+}
 
 /// Server view: Initial keys only.
 const K: [Option<KeyPair>; 3] = [Some(KeyPair { rx: CLIENT, tx: SERVER }), None, None];
@@ -76,7 +91,7 @@ fn accepted_a2() -> Connection {
 
 /// Decrypts the server's datagram with the client's keys.
 fn client_open(out: &[u8]) -> Vec<Frame> {
-    match unprotect(out, &KC, &NL) {
+    match unprotect(out, &KC, &NL).0 {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
             p.frames
@@ -86,7 +101,7 @@ fn client_open(out: &[u8]) -> Vec<Frame> {
 }
 
 fn ack(largest: u64) -> Frame {
-    Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![], ecn: None })
+    Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None })
 }
 
 #[test]
@@ -113,7 +128,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &KC, &NL), Ok((Some(want), 39)));
+    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 39)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }
@@ -182,7 +197,7 @@ fn receive_counts_undecryptable() {
     d.extend(S1);
     d.extend([0, 0, 0x44, 0x9e]);
     d.resize(1200, 0);
-    assert_eq!(unprotect(&d, &K, &NL), Ok((None, 1200)));
+    assert_eq!(unprotect(&d, &K, &NL).0, Ok((None, 1200)));
     receive(&mut c, &d, 0, 5, &rnd(2), &K);
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
     assert_eq!(c.phase(), Phase::Open);
@@ -206,7 +221,7 @@ fn one_rtt_gated_until_complete() {
     let c2 = accept_datagram(&[d.clone(), bad.clone()].concat(), 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
     assert_eq!(c2.phase(), Phase::Open);
     c.on_peer_params(&ptp(), 10);
-    c.on_handshake_complete(b"h3", 10, &rnd(3));
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     assert!(c.handshake_complete());
     receive(&mut c, &bad, 0, 10, &rnd(2), &K1);
     assert_eq!(c.phase(), Phase::Closing);
@@ -219,9 +234,8 @@ fn timeout_settles() {
     let mut out = Vec::new();
     while transmit(&mut c, 0, &K, &mut out).is_some() {}
     let t = c.next_timeout().unwrap();
-    c.on_timeout(t, &rnd(4));
-    let mut v: Vec<CidUpdate> = Vec::new();
-    c.poll_cid_updates(&mut v);
+    c.on_timeout_b(t, &rnd(4), Tracked::assume_new());
+    let _v = c.poll_cid_updates_b(Tracked::assume_new());
     let mut n = 0;
     while transmit(&mut c, t, &K, &mut out).is_some() {
         n += 1;
@@ -289,7 +303,7 @@ fn gated(d: &[u8]) -> Connection {
 fn refeed_after_complete() {
     let d = hs_then_1rtt(&L0);
     let mut c = gated(&d);
-    c.on_handshake_complete(b"h3", 10, &rnd(3));
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     refeed_one_rtt(&mut c, &d, 0, 10, &rnd(4), &K2);
     assert_eq!(c.largest_pn(PacketKind::OneRtt), Some(0));
     assert_eq!(c.phase(), Phase::Open);
@@ -311,7 +325,7 @@ fn refeed_before_complete_is_noop() {
 fn refeed_other_dcid_ignored() {
     let d = hs_then_1rtt(&rnd(3)[0..8]);
     let mut c = gated(&d);
-    c.on_handshake_complete(b"h3", 10, &rnd(3));
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     refeed_one_rtt(&mut c, &d, 0, 10, &rnd(4), &K2);
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);
     // The same packet alone is processed: its CID is active.
@@ -351,7 +365,7 @@ fn crypto_end_tracks_received() {
 fn refeed_in_closing_sends_nothing() {
     let d = hs_then_1rtt(&L0);
     let mut c = gated(&d);
-    c.on_handshake_complete(b"h3", 10, &rnd(3));
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     let mut buf = Vec::new();
     while transmit(&mut c, 10, &K2, &mut buf).is_some() {}
     c.close(0, true, &[], 11);

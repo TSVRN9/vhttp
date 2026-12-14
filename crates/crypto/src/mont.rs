@@ -67,7 +67,7 @@ pub(crate) proof fn bv_split128(x: u128) by (bit_vector)
 }
 
 // a * b + c + d as (low, high) limbs.
-#[cfg_attr(ct_check, ct::secret(a, b, c, d))]
+#[ct::secret(a, b, c, d)]
 pub(crate) fn mac(a: u64, b: u64, c: u64, d: u64) -> (r: (u64, u64))
     ensures
         r.0 as int + r.1 as int * 0x1_0000_0000_0000_0000 == a as int * b as int + c as int + d as int,
@@ -155,8 +155,144 @@ proof fn lemma_chain4(
     assert(w * w * w * w * w == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000);
 }
 
+// The CIOS quotient digit clears the low limb: z = 0 in z + d0 * 2^64 = q * m0 + s0.
+proof fn lemma_z_zero(s0: int, mp: int, m0: int, q: int, z: int, d0: int)
+    requires
+        0 <= s0,
+        0 <= mp,
+        0 <= m0,
+        (m0 * mp + 1) % 0x1_0000_0000_0000_0000 == 0,
+        q == (s0 * mp) % 0x1_0000_0000_0000_0000,
+        z + d0 * 0x1_0000_0000_0000_0000 == q * m0 + s0,
+        0 <= z < 0x1_0000_0000_0000_0000,
+    ensures
+        z == 0,
+{
+    lemma_q_zero(s0, mp, m0);
+    assert(z + d0 * 0x1_0000_0000_0000_0000 == s0 + q * m0);
+    lemma_mod_multiples_vanish(d0, z, 0x1_0000_0000_0000_0000int);
+    lemma_small_mod(z as nat, 0x1_0000_0000_0000_0000nat);
+}
+
+// The first carry chain of a CIOS row: s0..s5 is t + ai * B.
+proof fn lemma_row_s(t: [u64; 5], ai: u64, b: [u64; 4], s: [u64; 5], s5: u64, c: [u64; 4])
+    requires
+        s[0] as int + c[0] as int * 0x1_0000_0000_0000_0000 == ai as int * b[0] as int + t[0] as int + 0,
+        s[1] as int + c[1] as int * 0x1_0000_0000_0000_0000 == ai as int * b[1] as int + t[1] as int + c[0] as int,
+        s[2] as int + c[2] as int * 0x1_0000_0000_0000_0000 == ai as int * b[2] as int + t[2] as int + c[1] as int,
+        s[3] as int + c[3] as int * 0x1_0000_0000_0000_0000 == ai as int * b[3] as int + t[3] as int + c[2] as int,
+        s[4] as int + s5 as int * 0x1_0000_0000_0000_0000 == t[4] as int + c[3] as int,
+    ensures
+        s[0] as int + s[1] as int * 0x1_0000_0000_0000_0000 + s[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + s[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s[4] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s5 as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v5(t) + ai as int * v4(b),
+{
+    lemma_mul4(ai as int, b);
+    lemma_chain4(
+        ai as int * b[0] as int,
+        ai as int * b[1] as int,
+        ai as int * b[2] as int,
+        ai as int * b[3] as int,
+        t[0] as int,
+        t[1] as int,
+        t[2] as int,
+        t[3] as int,
+        t[4] as int,
+        s[0] as int,
+        s[1] as int,
+        s[2] as int,
+        s[3] as int,
+        s[4] as int,
+        s5 as int,
+        c[0] as int,
+        c[1] as int,
+        c[2] as int,
+        c[3] as int,
+    );
+}
+
+// The second carry chain of a CIOS row: (s0..s4 + q * M) / 2^64 is u0..u3, y5 (its low limb is 0).
+proof fn lemma_row_u(m: [u64; 4], q: u64, s: [u64; 5], u: [u64; 4], y5: u64, d: [u64; 4])
+    requires
+        0 + d[0] as int * 0x1_0000_0000_0000_0000 == q as int * m[0] as int + s[0] as int + 0,
+        u[0] as int + d[1] as int * 0x1_0000_0000_0000_0000 == q as int * m[1] as int + s[1] as int + d[0] as int,
+        u[1] as int + d[2] as int * 0x1_0000_0000_0000_0000 == q as int * m[2] as int + s[2] as int + d[1] as int,
+        u[2] as int + d[3] as int * 0x1_0000_0000_0000_0000 == q as int * m[3] as int + s[3] as int + d[2] as int,
+        u[3] as int + y5 as int * 0x1_0000_0000_0000_0000 == s[4] as int + d[3] as int,
+    ensures
+        u[0] as int * 0x1_0000_0000_0000_0000 + u[1] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + u[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + u[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + y5 as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000
+            == q as int * v4(m) + s[0] as int + s[1] as int * 0x1_0000_0000_0000_0000 + s[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + s[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s[4] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000,
+{
+    lemma_mul4(q as int, m);
+    lemma_chain4(
+        q as int * m[0] as int,
+        q as int * m[1] as int,
+        q as int * m[2] as int,
+        q as int * m[3] as int,
+        s[0] as int,
+        s[1] as int,
+        s[2] as int,
+        s[3] as int,
+        s[4] as int,
+        0,
+        u[0] as int,
+        u[1] as int,
+        u[2] as int,
+        u[3] as int,
+        y5 as int,
+        d[0] as int,
+        d[1] as int,
+        d[2] as int,
+        d[3] as int,
+    );
+}
+
+// The two carry chains of one CIOS row (s: t + ai * B, then u: (s + q * M) / 2^64) close into
+// r * 2^64 == t + ai * B + q * M with r = [u0, u1, u2, u3, s5 + y5] < 2M.
+proof fn lemma_row_close(
+    t: [u64; 5],
+    ai: u64,
+    b: [u64; 4],
+    m: [u64; 4],
+    q: u64,
+    s: [u64; 5],
+    s5: u64,
+    c: [u64; 4],
+    u: [u64; 4],
+    y5: u64,
+    d: [u64; 4],
+)
+    requires
+        v4(b) < v4(m),
+        v5(t) < 2 * v4(m),
+        s[0] as int + c[0] as int * 0x1_0000_0000_0000_0000 == ai as int * b[0] as int + t[0] as int + 0,
+        s[1] as int + c[1] as int * 0x1_0000_0000_0000_0000 == ai as int * b[1] as int + t[1] as int + c[0] as int,
+        s[2] as int + c[2] as int * 0x1_0000_0000_0000_0000 == ai as int * b[2] as int + t[2] as int + c[1] as int,
+        s[3] as int + c[3] as int * 0x1_0000_0000_0000_0000 == ai as int * b[3] as int + t[3] as int + c[2] as int,
+        s[4] as int + s5 as int * 0x1_0000_0000_0000_0000 == t[4] as int + c[3] as int,
+        0 + d[0] as int * 0x1_0000_0000_0000_0000 == q as int * m[0] as int + s[0] as int + 0,
+        u[0] as int + d[1] as int * 0x1_0000_0000_0000_0000 == q as int * m[1] as int + s[1] as int + d[0] as int,
+        u[1] as int + d[2] as int * 0x1_0000_0000_0000_0000 == q as int * m[2] as int + s[2] as int + d[1] as int,
+        u[2] as int + d[3] as int * 0x1_0000_0000_0000_0000 == q as int * m[3] as int + s[3] as int + d[2] as int,
+        u[3] as int + y5 as int * 0x1_0000_0000_0000_0000 == s[4] as int + d[3] as int,
+    ensures
+        s5 + y5 <= 1,
+        v5([u[0], u[1], u[2], u[3], (s5 + y5) as u64]) * 0x1_0000_0000_0000_0000 == v5(t) + ai as int * v4(b) + q as int * v4(m),
+        v5([u[0], u[1], u[2], u[3], (s5 + y5) as u64]) < 2 * v4(m),
+{
+    lemma_row_s(t, ai, b, s, s5, c);
+    lemma_row_u(m, q, s, u, y5, d);
+    lemma_mul_upper_bound(ai as int, 0xffff_ffff_ffff_ffff, v4(b), v4(m));
+    lemma_mul_upper_bound(q as int, 0xffff_ffff_ffff_ffff, v4(m), v4(m));
+    lemma_mul_nonnegative(ai as int, v4(b));
+    lemma_mul_nonnegative(q as int, v4(m));
+    let total = v5(t) + ai as int * v4(b) + q as int * v4(m);
+    assert(total < 2 * v4(m) * 0x1_0000_0000_0000_0000);
+    assert(s5 as int + y5 as int <= 1);
+    let r = [u[0], u[1], u[2], u[3], (s5 + y5) as u64];
+    assert(v5(r) * 0x1_0000_0000_0000_0000 == total);
+}
+
 // One CIOS row: r * 2^64 == t + ai * B + q * M, with r < 2M.
-#[cfg_attr(ct_check, ct::secret(t, ai, b), ct::public(m, mp))]
+#[ct::secret(t, ai, b)] #[ct::public(m, mp)]
 // `z` is read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
 #[verifier::spinoff_prover]
@@ -183,30 +319,6 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     proof {
         bv_split128(x);
         lemma_fundamental_div_mod(x as int, 0x1_0000_0000_0000_0000int);
-        lemma_mul4(ai as int, b);
-    }
-    proof {
-        lemma_chain4(
-            ai as int * b[0] as int,
-            ai as int * b[1] as int,
-            ai as int * b[2] as int,
-            ai as int * b[3] as int,
-            t[0] as int,
-            t[1] as int,
-            t[2] as int,
-            t[3] as int,
-            t[4] as int,
-            s0 as int,
-            s1 as int,
-            s2 as int,
-            s3 as int,
-            s4 as int,
-            s5 as int,
-            c0 as int,
-            c1 as int,
-            c2 as int,
-            c3 as int,
-        );
     }
     proof {
         lemma_mac_bound(s0 as int, mp as int, 0, 0);
@@ -218,13 +330,8 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     let q: u64 = pr as u64;
     let (z, d0) = mac(q, m[0], s0, 0);
     proof {
-        lemma_q_zero(s0 as int, mp as int, m[0] as int);
+        lemma_z_zero(s0 as int, mp as int, m[0] as int, q as int, z as int, d0 as int);
     }
-    proof {
-        lemma_mod_multiples_vanish(d0 as int, z as int, 0x1_0000_0000_0000_0000int);
-        lemma_small_mod(z as nat, 0x1_0000_0000_0000_0000nat);
-    }
-    assert(z == 0);
     let (u0, d1) = mac(q, m[1], s1, d0);
     let (u1, d2) = mac(q, m[2], s2, d1);
     let (u2, d3) = mac(q, m[3], s3, d2);
@@ -234,39 +341,10 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     proof {
         bv_split128(y);
         lemma_fundamental_div_mod(y as int, 0x1_0000_0000_0000_0000int);
-        lemma_mul4(q as int, m);
-        lemma_chain4(
-            q as int * m[0] as int,
-            q as int * m[1] as int,
-            q as int * m[2] as int,
-            q as int * m[3] as int,
-            s0 as int,
-            s1 as int,
-            s2 as int,
-            s3 as int,
-            s4 as int,
-            z as int,
-            u0 as int,
-            u1 as int,
-            u2 as int,
-            u3 as int,
-            y5 as int,
-            d0 as int,
-            d1 as int,
-            d2 as int,
-            d3 as int,
-        );
-        lemma_mul_upper_bound(ai as int, 0xffff_ffff_ffff_ffff, v4(b), v4(m));
-        lemma_mul_upper_bound(q as int, 0xffff_ffff_ffff_ffff, v4(m), v4(m));
-        lemma_mul_nonnegative(ai as int, v4(b));
-        lemma_mul_nonnegative(q as int, v4(m));
+        lemma_row_close(t, ai, b, m, q, [s0, s1, s2, s3, s4], s5, [c0, c1, c2, c3], [u0, u1, u2, u3], y5, [d0, d1, d2, d3]);
     }
-    let ghost total = v5(t) + ai as int * v4(b) + q as int * v4(m);
-    assert(total < 2 * v4(m) * 0x1_0000_0000_0000_0000);
-    assert(s5 as int + y5 as int <= 1);
     let u4: u64 = s5 + y5;
     let r = [u0, u1, u2, u3, u4];
-    assert(v5(r) * 0x1_0000_0000_0000_0000 == total);
     (r, Ghost(q as int))
 }
 
@@ -284,7 +362,7 @@ pub(crate) proof fn bv_sel(x: u64, y: u64, b: u64) by (bit_vector)
 }
 
 // a - b - bin as (low limb, borrow).
-#[cfg_attr(ct_check, ct::secret(a, b, bin))]
+#[ct::secret(a, b, bin)]
 pub(crate) fn sbb(a: u64, b: u64, bin: u64) -> (r: (u64, u64))
     requires
         bin <= 1,
@@ -408,7 +486,7 @@ proof fn lemma_sub_chain(
 }
 
 // Montgomery product: r < m and r * 2^256 == a * b (mod m).
-#[cfg_attr(ct_check, ct::secret(a, b), ct::public(m, mp))]
+#[ct::secret(a, b)] #[ct::public(m, mp)]
 // The row quotients and `d4` are read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
 #[verifier::spinoff_prover]
@@ -426,24 +504,7 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
     let (t, q3) = mont_step(t3, a[3], *b, *m, mp);
     let ghost qq = q0@ + q1@ * 0x1_0000_0000_0000_0000 + q2@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
     proof {
-        lemma_acc4(
-            a[0] as int * v4(*b),
-            a[1] as int * v4(*b),
-            a[2] as int * v4(*b),
-            a[3] as int * v4(*b),
-            q0@ * v4(*m),
-            q1@ * v4(*m),
-            q2@ * v4(*m),
-            q3@ * v4(*m),
-            v5(t1),
-            v5(t2),
-            v5(t3),
-            v5(t),
-        );
-        lemma_distr4(v4(*b), a[0] as int, a[1] as int, a[2] as int, a[3] as int);
-        lemma_distr4(v4(*m), q0@, q1@, q2@, q3@);
-        lemma_mul_is_commutative(v4(*a), v4(*b));
-        lemma_mul_is_commutative(qq, v4(*m));
+        lemma_mont_rows(*a, v4(*b), v4(*m), q0@, q1@, q2@, q3@, v5(t1), v5(t2), v5(t3), v5(t));
     }
     assert(v5(t) * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v4(*a) * v4(*b) + qq * v4(*m));
     let (d0, e0) = sbb(t[0], m[0], 0);
@@ -499,8 +560,26 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
     r
 }
 
+// The four CIOS rows accumulate a * b + q * m, q the rows' quotients as one 256-bit number.
+proof fn lemma_mont_rows(a: [u64; 4], b: int, m: int, q0: int, q1: int, q2: int, q3: int, t1: int, t2: int, t3: int, t4: int)
+    requires
+        t1 * 0x1_0000_0000_0000_0000 == a[0] as int * b + q0 * m,
+        t2 * 0x1_0000_0000_0000_0000 == t1 + a[1] as int * b + q1 * m,
+        t3 * 0x1_0000_0000_0000_0000 == t2 + a[2] as int * b + q2 * m,
+        t4 * 0x1_0000_0000_0000_0000 == t3 + a[3] as int * b + q3 * m,
+    ensures
+        t4 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v4(a) * b + (q0 + q1 * 0x1_0000_0000_0000_0000 + q2 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000) * m,
+{
+    let qq = q0 + q1 * 0x1_0000_0000_0000_0000 + q2 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
+    lemma_acc4(a[0] as int * b, a[1] as int * b, a[2] as int * b, a[3] as int * b, q0 * m, q1 * m, q2 * m, q3 * m, t1, t2, t3, t4);
+    lemma_distr4(b, a[0] as int, a[1] as int, a[2] as int, a[3] as int);
+    lemma_distr4(m, q0, q1, q2, q3);
+    lemma_mul_is_commutative(v4(a), b);
+    lemma_mul_is_commutative(qq, m);
+}
+
 // a + b + cin as (low limb, carry).
-#[cfg_attr(ct_check, ct::secret(a, b, cin))]
+#[ct::secret(a, b, cin)]
 fn adc(a: u64, b: u64, cin: u64) -> (r: (u64, u64))
     requires
         cin <= 1,
@@ -517,7 +596,7 @@ fn adc(a: u64, b: u64, cin: u64) -> (r: (u64, u64))
 }
 
 // 4-limb add with carry out.
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 fn add4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ensures
         r.1 <= 1,
@@ -554,7 +633,7 @@ fn add4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
 }
 
 // 4-limb subtract with borrow out: the shared constant-time compare and subtract.
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ensures
         r.1 <= 1,
@@ -591,7 +670,7 @@ pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
 }
 
 // Masked 4-limb select: b == 1 picks x, b == 0 picks y.
-#[cfg_attr(ct_check, ct::secret(b, x, y))]
+#[ct::secret(b, x, y)]
 pub(crate) fn select4(b: u64, x: &[u64; 4], y: &[u64; 4]) -> (r: [u64; 4])
     requires
         b <= 1,
@@ -640,7 +719,7 @@ proof fn bv_xor_eq(x: u64, y: u64) by (bit_vector)
 }
 
 // 1 iff v4(a) == 0, without branching.
-#[cfg_attr(ct_check, ct::secret(a))]
+#[ct::secret(a)]
 pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -654,7 +733,7 @@ pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
 }
 
 // 1 iff a == b limb for limb, without branching.
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -676,7 +755,7 @@ pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
 }
 
 // (a + b) mod m for a, b < m: add, then a masked conditional subtract.
-#[cfg_attr(ct_check, ct::secret(a, b), ct::public(m))]
+#[ct::secret(a, b)] #[ct::public(m)]
 pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),
@@ -705,7 +784,7 @@ pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
 }
 
 // (a - b) mod m (Euclidean) for a, b < m: subtract, then a masked conditional add of m.
-#[cfg_attr(ct_check, ct::secret(a, b), ct::public(m))]
+#[ct::secret(a, b)] #[ct::public(m)]
 pub(crate) fn sub_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),
@@ -922,9 +1001,34 @@ pub(crate) proof fn bv_bit_u8(b: u8, k: u8) by (bit_vector)
 {
 }
 
+// The squaring half of one exponent bit (split out of mont_pow for the rlimit).
+proof fn lemma_pow_bit_sq(r: int, r0: int, m: int, rr: int, ri: int, xd: int, ev: nat, hi: nat, byte: u8, k: u8)
+    requires
+        k < 8,
+        m > 1,
+        (rr * ri) % m == 1,
+        (r * rr) % m == (r0 * r0) % m,
+        mdec(r0, m, ri) == pow(xd, ev) % m,
+        ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
+    ensures
+        mdec(r, m, ri) == pow(xd, 2 * ev) % m,
+        ((byte >> ((7 - k) as u8)) & 1) <= 1,
+        ((pow(xd, 2 * ev) % m) * xd) % m == pow(xd, 2 * ev + 1) % m,
+        2 * ev + (((byte >> ((7 - k) as u8)) & 1) as nat)
+            == hi * pow2((k + 1) as nat) + ((byte as u32) >> ((7 - k) as u32)),
+{
+    lemma_mdec_mul(r, r0, r0, m, rr, ri);
+    lemma_pow_step(xd, ev, m);
+    bv_bit_u8(byte, k);
+    lemma_pow2_unfold((k + 1) as nat);
+    assert(hi * pow2((k + 1) as nat) == 2 * (hi * pow2(k as nat))) by {
+        broadcast use group_mul_properties;
+    }
+}
+
 // x^e in Montgomery form, by square-and-multiply over the public big-endian exponent e.
-#[cfg_attr(ct_check, ct::secret(x), ct::public(e, m, mp, one))]
-// ponytail: plain square-and-multiply over the public exponent, 256 squarings + popcount(e) multiplies (≈12 µs per fe_inv, release, Task 8 p256_speed median: 6.1 ms per scalar mult / 512 point ops of one inversion each); upgrade: a fixed addition chain (~115 fewer multiplies) with one exponent-arithmetic proof per step
+#[ct::secret(x)] #[ct::public(e, m, mp, one)]
+// Plain square-and-multiply over the public exponent: 256 squarings + popcount(e) multiplies (about 12 µs per fe_inv, release, Task 8 p256_speed median: 6.1 ms per scalar mult / 512 point ops of one inversion each). A fixed addition chain saves about 115 multiplies and needs one exponent-arithmetic proof per step.
 pub(crate) fn mont_pow(
     x: &[u64; 4],
     e: &[u8; 32],
@@ -932,16 +1036,19 @@ pub(crate) fn mont_pow(
     mp: u64,
     one: &[u64; 4],
     Ghost(ri): Ghost<int>,
-) -> (r: [u64; 4])
+) -> (res: ([u64; 4], Ghost<nat>))
     requires
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         (0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 * ri) % v4(*m) == 1,
         v4(*x) < v4(*m),
         v4(*one) == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int % v4(*m),
     ensures
-        v4(r) < v4(*m),
-        mdec(v4(r), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        v4(res.0) < v4(*m),
+        mdec(v4(res.0), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        res.1@ == 288,
 {
+    // work (SH-COST): one unit per iteration of the 32 x 8 loop; the multiplies are loop free
+    let ghost mut work: nat = 0;
     let ghost mm = v4(*m);
     let ghost xd = mdec(v4(*x), mm, ri);
     proof {
@@ -964,6 +1071,7 @@ pub(crate) fn mont_pow(
             xd == mdec(v4(*x), mm, ri),
             v4(r) < mm,
             mdec(v4(r), mm, ri) == pow(xd, os2ip(e@.take(j as int))) % mm,
+            work == 9 * j,
         decreases 32 - j,
     {
         let byte = e[j];
@@ -986,18 +1094,13 @@ pub(crate) fn mont_pow(
                 v4(r) < mm,
                 ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
                 mdec(v4(r), mm, ri) == pow(xd, ev) % mm,
+                work == 9 * j + k,
             decreases 8 - k,
         {
             let ghost r0 = r;
             r = mont_mul(&r, &r, m, mp);
             proof {
-                lemma_mdec_mul(v4(r), v4(r0), v4(r0), mm, 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, ri);
-                lemma_pow_step(xd, ev, mm);
-                bv_bit_u8(byte, k);
-                lemma_pow2_unfold((k + 1) as nat);
-                assert(hi * pow2((k + 1) as nat) == 2 * (hi * pow2(k as nat))) by {
-                    broadcast use group_mul_properties;
-                }
+                lemma_pow_bit_sq(v4(r), v4(r0), mm, 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, ri, xd, ev, hi, byte, k);
             }
             let bit = (byte >> (7 - k)) & 1;
             // ct: branch on a bit of the public exponent
@@ -1009,7 +1112,11 @@ pub(crate) fn mont_pow(
                 }
             }
             proof {
+                assert(bit as nat == (((byte >> ((7 - k) as u8)) & 1) as nat));
+                assert(bit == 0 ==> mdec(v4(r), mm, ri) == pow(xd, 2 * ev) % mm);
+                assert(bit == 1 ==> mdec(v4(r), mm, ri) == pow(xd, 2 * ev + 1) % mm);
                 ev = 2 * ev + bit as nat;
+                work = work + 1;
             }
             k = k + 1;
         }
@@ -1017,13 +1124,14 @@ pub(crate) fn mont_pow(
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
             assert(t.last() == byte);
+            work = work + 1;
         }
         j = j + 1;
     }
     proof {
         assert(e@.take(32) =~= e@);
     }
-    r
+    (r, Ghost(work))
 }
 
 // 256^4 and 256^8 as literals.
@@ -1072,7 +1180,7 @@ proof fn lemma_os2ip_be8(s: Seq<u8>)
 }
 
 // The u64 whose big-endian bytes are b[off..off + 8].
-#[cfg_attr(ct_check, ct::secret(b), ct::public(off))]
+#[ct::secret(b)] #[ct::public(off)]
 pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
     requires
         off + 8 <= b@.len(),
@@ -1090,7 +1198,7 @@ pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
 }
 
 // Limbs of the big-endian 32-octet integer b[off..off + 32].
-#[cfg_attr(ct_check, ct::secret(b), ct::public(off))]
+#[ct::secret(b)] #[ct::public(off)]
 pub(crate) fn limbs_from_be(b: &[u8], off: usize) -> (r: [u64; 4])
     requires
         off + 32 <= b@.len(),
@@ -1118,7 +1226,7 @@ pub(crate) fn limbs_from_be(b: &[u8], off: usize) -> (r: [u64; 4])
 }
 
 // I2OSP(v4(l), 32): the limbs as 32 big-endian octets.
-#[cfg_attr(ct_check, ct::secret(l))]
+#[ct::secret(l)]
 pub(crate) fn limbs_to_be(l: &[u64; 4]) -> (r: [u8; 32])
     ensures
         r@ == i2osp(v4(*l) as nat, 32),

@@ -1,0 +1,888 @@
+#!/usr/bin/env python3
+"""sc_conn_view.py [--check] SRC OUTDIR: transcribe `Connection`'s spec vocabulary over `SpecConn` (scaffold SC-3, design §9.10).
+
+Not a gate and carries no guarantee: it writes Verus source, which Verus then checks like any other. It reads the
+`quic::conn` sources (SRC: a file, or the conn/ directory once it is split), takes the spec fns the 19 op relations
+(`Connection::<op>_ensures`) reach, and rewrites each over the view by field substitution only:
+  - a `Connection` receiver's field `f` becomes `<v>.<domain>.f` (DOMAIN below), a Vec or Ghost field loses its `@`
+    (the view holds its view);
+  - `Connection`/`Self` become `SpecConn`; a method keeps its name, a free fn its name;
+  - the op relations themselves, the `wf` family and pub free fns that never mention `Connection` are not copied
+    (the relations are written by hand in conn_step.rs; the free fns are imported).
+It also writes the bridge between the two (QC-9, T24C-3): api_spec/conn_vocab/unfold.rs (each closed `v_f` equals its
+body) and SRC/bridge.rs (`Connection::view_spec` and, per accessor, `c.view_spec().v_f(a) == c.f(a)`).
+`--check` (quick.sh, verify.sh) regenerates every output in memory and fails on any difference from the tree. It
+carries no guarantee: Verus proves every bridge lemma, so a stale transcription fails there too; the check names the
+cause (rerun the tool) instead of a failed proof.
+"""
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sc_vrename import vrename  # noqa: E402
+
+NAMES = ([], [])  # SpecConn's methods and the transcribed free fns, set by main: every one is renamed `v_<name>`
+
+# Connection's fields, by SpecConn domain (design §9.10: lc, close, out_log, crypto, streams, paths, cids, rec, live,
+# plus the handshake's ids/parameters and the packet-number spaces). `pend` is not in the view: `settled` (part of the
+# trait's `wf`) empties it at every pub call's boundary.
+DOMAIN = {
+    'now': 'now',  # top-level
+    'hs_path': 'hs', 'ids': 'hs', 'local_tp': 'hs', 'peer_tp': 'hs', 'hs_done': 'hs',
+    'paths': 'paths', 'chal_used': 'paths', 'spin': 'paths',
+    'lc': 'lc', 'idle': 'lc',
+    'recv_i': 'spaces', 'recv_h': 'spaces', 'recv_1': 'spaces',
+    'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
+    'live_i': 'live', 'live_h': 'live', 'complete': 'live',
+    'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
+    'streams': 'streams', 'dead': 'streams', 'events': 'streams',
+    'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
+    'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
+    'out_log': None, 'polled': None,
+}
+# View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
+# (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
+VIRTUAL = {'sent_i': 'pns_of(self.rs.store(PacketKind::Initial))',
+           'sent_h': 'pns_of(self.rs.store(PacketKind::Handshake))',
+           'sent_1': 'pns_of(self.rs.store(PacketKind::OneRtt))'}
+# View fields outside DOMAIN (CONN-IF, ruling QC6A2-R10): the budgeted chain's recovery `rs`, by its D18 view, so
+# `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
+# transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
+# every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
+EXTRA_VIEW = {'rs': 'Some(self.rs.view())'}
+# Per op, the fields its body may write: the frame is every other field (`frame_of`). QC-6b froze these when it deleted
+# the pre-cutover chain, whose bodies they were read from (`writes`, plus CONN-IF's QC6A2-R10: `backlog_step` pumps the
+# recovery backlog, whose acknowledged and lost HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update
+# `hs_done`, `local_cids` and `peer_cids`, RFC 9000 §13.3). Each frame is a public promise the fill proves on the
+# budgeted twin: a set here only shrinks by a proof, and an op not listed takes `writes` of its `_b` body (or its own).
+FRAME_WRITES = {
+    'backlog_step': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'local_cids', 'peer_cids', 'streams'},
+    'close': {'dead', 'lc', 'now', 'streams'},
+    'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
+    'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
+    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
+    'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
+    'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
+    'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
+    'poll_stream_events': {'events', 'streams'},
+    'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'stream_release': {'streams'},
+    'stream_reset': {'streams'},
+    'stream_stop_sending': {'streams'},
+    'stream_write': {'streams'},
+}
+# Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
+FIELDS_ALL = set()
+OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
+# Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
+VIEW_ARGS = {
+    'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
+                  ('count_ch(p.frames@)', 'count_ch(p.frames)')],
+    'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
+}
+SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
+        'pieces_with', 'pend_empty', 'rs_view'}
+# QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
+# chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
+RS_VIEW = re.compile(r'\.rs_view\(\)')
+
+SPEC = re.compile(r'^(\s*)(#\[verifier::opaque\]\s*)?(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn (\w+)')
+
+
+def generated(path):
+    """A file this tool writes (the bridge in conn/): never read back as source."""
+    with open(path) as f:
+        return f.readline().startswith('//! GENERATED by tools/sc_conn_view.py')
+
+
+def read_src(p):
+    if os.path.isdir(p):
+        # mod.rs first: its `use` block is the one header() copies (the children hold only `use super::*`, T10)
+        fs = sorted((f for f in os.listdir(p) if f.endswith('.rs') and not generated(os.path.join(p, f))),
+                    key=lambda f: (f != 'mod.rs', f))
+        return '\n'.join(open(os.path.join(p, f)).read() for f in fs)
+    return open(p).read()
+
+
+def defs_of(lines):
+    d = {}
+    i = 0
+    while i < len(lines):
+        m = SPEC.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        name = m.group(7)
+        a = i
+        # doc comments and attributes above
+        while a > 0 and (lines[a - 1].strip().startswith('///') or lines[a - 1].strip().startswith('#[')
+                         or lines[a - 1].strip().startswith('//')):
+            a -= 1
+        j, depth, started = i, 0, False
+        while j < len(lines):
+            depth += lines[j].count('{') - lines[j].count('}')
+            if '{' in lines[j]:
+                started = True
+            if started and depth <= 0:
+                break
+            j += 1
+        method = len(m.group(1)) > 0
+        if name not in d:
+            d[name] = (method, lines[a:j + 1], m.group(3) is not None and m.group(4) is None)
+        i = j + 1
+    return d
+
+
+def closure(d):
+    # the op relations, and the API-level relations' extra vocabulary (next_timeout's)
+    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed']
+    seen, st = set(), list(roots)
+    while st:
+        n = st.pop()
+        if n in seen or n in SKIP:
+            continue
+        seen.add(n)
+        for m in re.finditer(r'\b(\w+)\(', '\n'.join(d[n][1])):
+            c = m.group(1)
+            if c in d and c not in seen and c != n:
+                st.append(c)
+    return seen
+
+
+def code_sub(ln, pat, rep):
+    """`re.sub` on the code part of a line only: comments (RFC quotes above all) keep their text."""
+    i = ln.find('//')
+    return re.sub(pat, rep, ln) if i < 0 else re.sub(pat, rep, ln[:i]) + ln[i:]
+
+
+def rewrite(name, method, text):
+    sig = ' '.join(text)
+    recv = {'self'} if method else set()
+    for m in re.finditer(r'(\w+): (?:&)?Connection\b', sig):
+        recv.add(m.group(1))
+    out = []
+    for ln in text:
+        for r in recv:
+            for f, e in VIRTUAL.items():
+                ln = ln.replace(e.replace('self.', r + '.'), '%s.%s.%s' % (r, DOMAIN[f], f))
+        for r in recv:
+            for m in re.finditer(r'\b%s\.(\w+)\b(?!\s*\()' % re.escape(r), ln.split('//')[0]):
+                if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) != 'pend':
+                    sys.exit('sc_conn_view: %s reads Connection.%s, which has no SpecConn domain (add it to DOMAIN and '
+                             'SpecConn, or to VIRTUAL)' % (name, m.group(1)))
+        for r in recv:
+            def sub(m):
+                f = m.group(1)
+                dom = DOMAIN[f]
+                if dom is None:
+                    path = '%s.%s' % (r, f)  # a top-level field of the view
+                elif f == 'now':
+                    path = '%s.now' % r
+                else:
+                    path = '%s.%s.%s' % (r, dom, f)
+                return path + ('' if f in VIEWED else (m.group(2) or ''))
+            ln = re.sub(r'\b%s\.(%s)\b(@)?(?!\s*\()' % (re.escape(r), '|'.join(DOMAIN)), sub, ln)
+        ln = code_sub(ln, RS_VIEW, '.rs')
+        ln = code_sub(ln, r'\bConnection\b', 'SpecConn')
+        ln = code_sub(ln, r'\bSelf::', 'SpecConn::')
+        ln = ln.replace('crate::', 'crate::')
+        out.append(ln)
+    if method:
+        out = [l[4:] if l.startswith('    ') else l for l in out]
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The step relations: `Connection::<op>_ensures` over the view, with the op's frame.
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Inputs by their views (the relation is stated over what the composition above has: SpecPlain, Seq<u8>, ...).
+PARAMS = [
+    ('packets: Vec<PlainPacket>', 'packets: Seq<SpecPlain>'),
+    ('error: Option<(u64, PlainPacket)>', 'error: Option<(u64, SpecPlain)>'),
+    ('first: &PlainPacket', 'first: SpecPlain'),
+    ('local_tp: &TransportParams', 'local_tp: TransportParams'),
+    ('tp: &TransportParams', 'tp: TransportParams'),
+    ('rand: &[u8; RAND_LEN]', 'rand: Seq<u8>'),
+    ('tail: &[u8; 16]', 'tail: Seq<u8>'),
+    ('data: &[u8]', 'data: Seq<u8>'),
+    ('alpn: &[u8]', 'alpn: Seq<u8>'),
+    ('reason: &[u8]', 'reason: Seq<u8>'),
+    ('old_out: CapVec<u8>', 'old_out: Seq<u8>'),
+    ('new_out: CapVec<u8>', 'new_out: Seq<u8>'),
+    ('old_out: Vec<StreamEvent>', 'old_out: Seq<StreamEvent>'),
+    ('new_out: Vec<StreamEvent>', 'new_out: Seq<StreamEvent>'),
+    ('old_out: Vec<CidUpdate>', 'old_out: Seq<CidUpdate>'),
+    ('new_out: Vec<CidUpdate>', 'new_out: Seq<CidUpdate>'),
+    ('r: Option<OutDatagram>', 'r: Option<SpecOutDatagram>'),
+    ('r: Option<Connection>', 'r: Option<SpecConn>'),
+]
+TEXT = [
+    ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
+    ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
+    ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
+]
+# Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
+# (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
+DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_out\.wf\(\)$',
+                                r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$')]
+
+
+# QS-4b (G1, conn/stream_count.rs): per op, the stream-count relations ConnApi's step adds, over the relation's
+# parameters. The op's pub fn ensures each over the views (as it does its frame) and `lemma_step_<op>` requires it so.
+# on_datagram, poll_transmit and on_timeout carry theirs separately (QC-6a2/6a3).
+STREAMS_STEP = {
+    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
+    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)',
+                     'conn_reset_queued(old, new, id, code)'],
+}
+# CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
+# keeps them or closes them (its close paths).
+for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
+    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+# CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
+# Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
+# stream_reset pends RESET_STREAM (`conn_reset_queued`).
+STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)',
+                                                                       'conn_stop_kept(old, new, id)']
+STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
+# Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
+# on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.
+# Ruling H34F-R14: on_datagram's appended events weigh at most the packets' load (a STREAM frame delivers at most its
+# own length, `Deliver { max: data.len() }`; buffered bytes beyond wait for backlog_step's `deliver_some`).
+STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
+                               'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
+STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
+# its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
+STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
+    'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
+# Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
+# taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
+STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
+# CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
+REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
+# CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
+# or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
+# budgeted chain writes it in sends, ACKs, the pump and discards, so only this relation speaks of it.
+for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_teardown', 'on_datagram',
+            'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
+            'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
+            'stream_write'):
+    REC_STEP[_op] = ['conn_rec_kept(old, new)']
+# N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
+PATHS_STEP = {
+    'accept': ['conn_accept_paths(r, path)'],
+    'on_datagram': ['conn_paths_within(old, new, path)'],
+    'on_timeout': ['conn_paths_kept(old, new)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
+}
+# N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
+# keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
+CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
+                                                                           'on_handshake_complete')}
+CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
+# N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
+# for a fresh log (then the log was valid), and appends token updates only after the log.
+CIDS_STEP['poll_cid_updates'] = [
+    'new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)',
+    'new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })',
+    'old.cids.dirty_g == 0 && log_fresh(old.cids.routed_g, old.cids.cid_updates) ==> route_valid(old.cids.routed_g, '
+    'old.cids.cid_updates)',
+    'forall|i: int| old_out.len() + old.cids.cid_updates.len() <= i < new_out.len() ==> (#[trigger] new_out[i]) '
+    'is AddToken || new_out[i] is RemoveToken',
+    'new_out.len() <= old_out.len() + old.cids.cid_updates.len() + 2 * PEER_CID_CAP',
+]
+
+
+def conjuncts(body):
+    """The `&&&` conjuncts of a relation body (lines between the signature and the closing brace), each with the
+    comment lines above it."""
+    out, cur, com = [], None, []
+    for ln in body:
+        st = ln.strip()
+        if st.startswith('&&& '):
+            if cur is not None:
+                out.append(cur)
+            cur = (com, [ln])
+            com = []
+        elif st.startswith('//') and (cur is None or True) and not st.startswith('//#') and not st.startswith('//='):
+            com.append(ln)
+        else:
+            if cur is None:
+                com.append(ln)
+            else:
+                cur[1].extend(com)
+                com = []
+                cur[1].append(ln)
+    if cur is not None:
+        out.append(cur)
+    return out, com
+
+
+def step_of(name, text, frames):
+    op = name[:-len('_ensures')]
+    t = '\n'.join(text)
+    i = t.index('{')
+    sig, body = t[:i], t[i + 1:t.rindex('}')]
+    for a, b in PARAMS:
+        sig = sig.replace(a, b)
+    sig = re.sub(r',\s*r: Ghost<nat>,', ',', sig)
+    sig = re.sub(r',\s*r: Ghost<nat>\)', ')', sig)
+    sig = re.sub(r'pub open spec fn \w+_ensures', 'pub open spec fn conn_step_' + op, sig)
+    sig = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in sig.split('\n') if not l.strip().startswith('///'))
+    sig = '\n'.join(l[4:] if l.startswith('    ') else l for l in sig.split('\n'))
+    cs, tail = conjuncts([l for l in body.split('\n') if l.strip()])
+    kept = []
+    for com, lines in cs:
+        j = '\n'.join(lines)
+        first = j.strip()[4:].strip()
+        flat = ' '.join(x.strip() for x in lines)[4:]
+        if any(d.search(first) if d.pattern.startswith('^') else d.search(flat) for d in DROP):
+            continue
+        for a, b in TEXT:
+            j = j.replace(a, b)
+        j = '\n'.join(code_sub(l, r'\bConnection\b', 'SpecConn') for l in j.split('\n'))
+        kept.append('\n'.join(l[4:] if l.startswith('    ') else l for l in com + j.split('\n')))
+    fr = frames.get(op)
+    if fr is not None:
+        kept.append('    // The frame (design §9.10): every field the op never writes.\n    &&& frame_%s(old, new)' % op)
+    if op in STREAMS_STEP:
+        kept.append('    // QS-4b (G1): the streams\' step and the peer limits (conn/stream_count.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in STREAMS_STEP[op]))
+    if op in REC_STEP:
+        kept.append('    // CONN-IF (QC6A2-R10): the recovery pump\'s progress (conn/rec_view.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in REC_STEP[op]))
+    if op in PATHS_STEP:
+        kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in CIDS_STEP:
+        kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
+    doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
+          '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
+    return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Frames: per op, the fields its body (and every `Connection` method it calls on `self`) never writes. The write set is
+# over-approximated (a `&mut self` fn that assigns a field, calls a method on it, indexes it, or borrows it `&mut`), so
+# the frame can only be weaker than the truth; the fill that implements ConnApi proves it.
+# ---------------------------------------------------------------------------------------------------------------------
+FIELDS = list(DOMAIN) + ['pend', 'rs']
+
+
+def exec_fns(src_):
+    fns = {}
+    pat = re.compile(r'^(\s*)(pub(\([a-z]+\))? )?fn (\w+)\s*[(<]')
+    i = 0
+    while i < len(src_):
+        m = pat.match(src_[i])
+        if not m:
+            i += 1
+            continue
+        ind, n = m.group(1), m.group(4)
+        j = i
+        while j < len(src_) and not (src_[j] == ind + '{' or (src_[j].startswith(ind + ')') and src_[j].rstrip().endswith('{'))
+                                     or (j == i and src_[j].rstrip().endswith(') {'))):
+            j += 1
+        if j >= len(src_):
+            i += 1
+            continue
+        sig = '\n'.join(src_[i:j + 1])
+        k, d = j, 0
+        while k < len(src_):
+            d += src_[k].count('{') - src_[k].count('}')
+            if d <= 0:
+                break
+            k += 1
+        fns.setdefault(n, []).append((sig, '\n'.join(src_[j:k + 1])))
+        i = k + 1
+    return fns
+
+
+def writes(fns, n, seen):
+    if n in seen:
+        return set()
+    seen.add(n)
+    w = set()
+    for sig, b in fns.get(n, []):
+        if '&mut self' not in sig:
+            continue
+        for f in FIELDS:
+            if re.search(r'self\.%s\b\s*(=[^=]|\.\w+\s*(::<[^>]*>)?\s*\(|\[|\.\w+\s*=[^=])' % f, b) \
+                    or re.search(r'&mut self\.%s\b' % f, b):
+                w.add(f)
+        for c in re.findall(r'self\.(\w+)\s*\(', b) + re.findall(r'Self::(\w+)\s*\(', b):
+            if c in fns:
+                w |= writes(fns, c, seen)
+    return w
+
+
+def frame_of(op, w):
+    """`frame_<op>(old, new)`: each domain none of whose fields `op` writes is equal; within a written domain, each
+    unwritten field."""
+    cl = []
+    doms = {}
+    for f, d in DOMAIN.items():
+        doms.setdefault(d if d is not None else f, []).append(f)
+    for d, fs in doms.items():
+        if d in ('now',) or fs == [d] and DOMAIN[d] is None:
+            if d not in w:
+                cl.append('    &&& new.%s == old.%s' % (d, d))
+            continue
+        if not any(f in w for f in fs):
+            cl.append('    &&& new.%s == old.%s' % (d, d))
+        else:
+            cl.extend('    &&& new.%s.%s == old.%s.%s' % (d, f, d, f) for f in fs if f not in w)
+    body = '\n'.join(cl) if cl else '    true'
+    return ('/// `%s` writes none of these (tools/sc_conn_view.py, from its body; ConnApi\'s fill proves it).\n'
+            'pub open spec fn frame_%s(old: SpecConn, new: SpecConn) -> bool {\n%s\n}\n' % (op, op, body))
+
+
+def emit(path, text, check, rename=True):
+    if rename:
+        text = vrename(text, NAMES[0], NAMES[1], ['self', 'o', 'c', 'old', 'new'])
+    if check:
+        if not os.path.exists(path) or open(path).read() != text:
+            print('sc_conn_view: %s differs from the transcription (rerun without --check)' % path, file=sys.stderr)
+            return False
+        return True
+    open(path, 'w').write(text)
+    return True
+
+
+def header(lines, what, frees=(), conn_names=()):
+    o = ['//! GENERATED by tools/sc_conn_view.py from quic::conn (do not edit by hand; rerun the tool): ' + what,
+         'use vstd::prelude::*;', '', 'use super::conn_view::*;']
+    if 'step' in what:
+        o += ['#[allow(unused_imports)]', 'use super::conn_vocab::*;', '#[allow(unused_imports)]', 'use super::conn_paths::*;']
+        # the transcribed free fns by name, so they win over `crate::conn::*`'s `Connection` versions
+        o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use super::conn_vocab::{%s};' % ', '.join(frees)]
+    o += ['#[allow(unused_imports)]', 'use crate::conn::*;']
+    if conn_names:
+        # quic::conn's own free spec fns by name: some (`covers`) shadow a glob the source also imports
+        o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use crate::conn::{%s};' % ', '.join(conn_names)]
+    # the source's own imports (its crate-relative globs), so every name in a copied body resolves as it did there
+    for ln in lines[:200]:
+        if ln.startswith('verus!'):
+            break
+        # conn_view's names come in through the glob above (a copied `use` would drop its `#[cfg]`)
+        if re.match(r'use (crate|byteq|wire)::', ln) and not ln.startswith('use crate::api_spec::conn_view::'):
+            o += ['#[allow(unused_imports)]', ln]
+    if 'step' in what:
+        o += ['#[allow(unused_imports)]', 'use crate::datagram::SpecPlain;']
+    return o + ['', 'verus! {', '']
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The bridge (T24-C ruling T24C-3, fill QC-9): the vocabulary is `closed` in api_spec::conn_vocab and `Connection`'s
+# originals are closed or `open(super)` in conn, so no module sees both bodies. Two generated halves meet in the middle:
+#   - api_spec/conn_vocab/unfold.rs (a child of the vocabulary, which sees its bodies): per `v_f`, `lemma_unfold_v_f`,
+#     `v_f` equals its body (over other `v_*` names);
+#   - conn/bridge.rs (a child of conn, which sees Connection's bodies and fields): `view_spec`, the field-by-field
+#     packing into `SpecConn` (DOMAIN), and per `v_f`, `lemma_bridge_f`: for every connection and argument,
+#     `c.view_spec().v_f(a) == c.f(a)`, proved by `f`'s unfold and its callees' bridges (call-DAG order).
+# The vocabulary stays closed (S8 finding 4): only a proof that calls a bridge lemma sees an equality.
+# ---------------------------------------------------------------------------------------------------------------------
+STRUCT = {'hs': 'SpecHs', 'paths': 'SpecPaths', 'lc': 'SpecLifecycle', 'spaces': 'SpecSpaces', 'live': 'SpecLive',
+          'crypto': 'SpecCrypto', 'streams': 'SpecStreams', 'cids': 'SpecCids'}
+
+
+def split_top(s):
+    out, cur, d = [], '', 0
+    for ch in s:
+        if ch in '(<[':
+            d += 1
+        elif ch in ')>]':
+            d -= 1
+        if ch == ',' and d == 0:
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur)
+    return [x.strip() for x in out if x.strip()]
+
+
+def sig_parts(lines):
+    """(name, method, [(param, type)], decreases, body lines) of a spec fn's text, comments dropped."""
+    s = next(i for i, l in enumerate(lines) if SPEC.match(l))
+    code = [l.split('//')[0].rstrip() for l in lines[s:]]
+    code = [l for l in code if l.strip()]
+    t = '\n'.join(code)
+    m = re.search(r'spec fn (\w+)\(', t)
+    i, j, d = m.end(), m.end(), 1
+    while d:
+        d += (t[j] == '(') - (t[j] == ')')
+        j += 1
+    ps = split_top(t[i:j - 1])
+    method = bool(ps) and ps[0] == '&self'
+    params = [tuple(x.strip() for x in p.split(':', 1)) for p in ps if p != '&self']
+    rest = t[j:]
+    k = rest.index('{')
+    dec = re.search(r'decreases\s+(.*?),?\s*$', rest[:k], re.S)
+    body = rest[k + 1:rest.rindex('}')].split('\n')
+    body = [l for l in body if l.strip()]
+    ind = min(len(l) - len(l.lstrip()) for l in body)
+    return m.group(1), method, params, dec.group(1) if dec else None, [l[ind:] for l in body]
+
+
+def callees(body, names, me):
+    out = []
+    for m in re.finditer(r'\bv_(\w+)\(', '\n'.join(body)):
+        n = m.group(1)
+        if n in names and n != me and n not in out:
+            out.append(n)
+    return out
+
+
+def unfold_file(vdefs):
+    o = ['//! GENERATED by tools/sc_conn_view.py from the vocabulary above (do not edit by hand; rerun the tool): each',
+         '//! closed accessor of `SpecConn` equals its body. A child of the vocabulary module, so it sees the closed bodies;',
+         '//! conn/bridge.rs, which sees `Connection`\'s, joins the two (T24C-3).',
+         'use vstd::prelude::*;', '', 'use super::super::conn_view::*;', 'use super::*;', '', 'verus! {', '']
+    for n, (method, params, dec, body) in vdefs.items():
+        args = ', '.join(p for p, _ in params)
+        sig = ', '.join(['this: SpecConn'] * method + ['%s: %s' % p for p in params])
+        call = ('this.v_%s(%s)' if method else 'v_%s(%s)') % (n, args)
+        b = [code_sub(l, r'\bself\b', 'this') for l in body]
+        o += ['/// `v_%s`\'s body.' % n, '#[verifier::spinoff_prover]', 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
+              '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
+        if n in OPAQUE:
+            o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
+        o += ['}', '']
+    o.append('} // verus!')
+    return '\n'.join(o) + '\n'
+
+
+def conn_paths(src):
+    """Each conn free spec fn's path from a child of conn: `super::<file>::f`, or `super::f` for mod.rs."""
+    out = {}
+    for f in sorted(os.listdir(src)):
+        if not f.endswith('.rs') or generated(os.path.join(src, f)):
+            continue
+        for ln in open(os.path.join(src, f)).read().split('\n'):
+            m = SPEC.match(ln)
+            if m and not m.group(1):
+                out.setdefault(m.group(7), 'super::' if f == 'mod.rs' else 'super::%s::' % f[:-3])
+    return out
+
+
+def bridge_arg(name, ctype, vtype):
+    """(quantified variable, its vocabulary argument, its `Connection` argument)."""
+    if vtype == 'SpecConn':
+        return '%s: Connection' % name, '%s.view_spec()' % name, name
+    if ctype == '&PlainPacket' and vtype == 'SpecPlain':
+        return '%s: PlainPacket' % name, '%s@' % name, '&%s' % name
+    if ctype == 'Seq<Frame>' and vtype == 'Seq<SpecFrame>':
+        return '%s: Seq<Frame>' % name, 'frames_view(%s)' % name, name
+    if ctype != vtype:
+        sys.exit('sc_conn_view: no bridge for %s: %s (vocabulary %s)' % (name, ctype, vtype))
+    return '%s: %s' % (name, ctype), name, name
+
+
+def bridge_file(vdefs, cdefs, paths, steps=()):
+    names = set(vdefs)
+    # call-DAG order: callees first
+    order, seen = [], set()
+
+    def visit(n, stack):
+        if n in seen:
+            return
+        if n in stack:
+            sys.exit('sc_conn_view: the vocabulary is recursive through %s' % n)
+        for c in callees(vdefs[n][3], names, n):
+            visit(c, stack | {n})
+        seen.add(n)
+        order.append(n)
+    for n in sorted(vdefs):
+        visit(n, set())
+    o = ['//! GENERATED by tools/sc_conn_view.py from quic::conn (do not edit by hand; rerun the tool): `view_spec`, a',
+         '//! connection\'s `SpecConn`, and per vocabulary accessor the bridge `c.view_spec().v_f(a) == c.f(a)` (T24C-3).',
+         '//! A child of conn, so it sees `Connection`\'s fields and bodies; each bridge uses the vocabulary\'s unfold',
+         '//! (api_spec/conn_vocab/unfold.rs) and its callees\' bridges.',
+         '#![allow(unused_imports)]', 'use vstd::prelude::*;', '', 'use super::*;', 'use crate::api_spec::conn_view::*;',
+         'use crate::api_spec::conn_vocab::*;', 'use crate::api_spec::conn_step::*;', '#[cfg(verus_keep_ghost)]',
+         'use crate::api_spec::conn_vocab::unfold::*;',
+         '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build',
+         'use crate::api_spec::conn_vocab::{%s};' % ', '.join('v_' + n for n in sorted(vdefs) if not vdefs[n][0]),
+         '', 'verus! {', '', 'impl Connection {',
+         '    /// The connection\'s view (design §9.10): each domain packs its fields, Vec and Ghost fields by their views;',
+         '    /// `pend` is not in it (`settled` empties it at every pub call\'s boundary).',
+         '    pub open(super) spec fn view_spec(&self) -> SpecConn {', '        SpecConn {']
+    doms = {}
+    for f, dm in DOMAIN.items():
+        doms.setdefault(dm if dm is not None else f, []).append(f)
+    for dm, fs in doms.items():
+        val = lambda f: VIRTUAL[f] if f in VIRTUAL else 'self.%s%s' % (f, '@' if f in VIEWED else '')
+        if dm in STRUCT:
+            o.append('            %s: %s { %s },' % (dm, STRUCT[dm], ', '.join('%s: %s' % (f, val(f)) for f in fs)))
+        else:
+            o.append('            %s: %s,' % (dm, val(fs[0])))
+    o += ['            %s: %s,' % (f, e) for f, e in EXTRA_VIEW.items()]
+    o += ['        }', '    }', '}', '']
+    for n in order:
+        method, vparams, dec, body = vdefs[n]
+        cname, cmethod, cparams, _, _ = cdefs[n]
+        if cmethod != method or len(cparams) != len(vparams):
+            sys.exit('sc_conn_view: %s and v_%s differ in shape' % (cname, n))
+        qs, va, ca = (['cn: Connection'] if method else []), [], []
+        for (pn, ct), (pn2, vt) in zip(cparams, vparams):
+            q, a, b = bridge_arg(pn, ct, vt)
+            qs.append(q)
+            va.append(a)
+            ca.append(b)
+        lhs = ('cn.view_spec().v_%s(%s)' if method else 'v_%s(%s)') % (n, ', '.join(va))
+        rhs = ('cn.%s(%s)' % (n, ', '.join(ca))) if method else '%s%s(%s)' % (paths[n], n, ', '.join(ca))
+        # both sides trigger: a relation reads either under its own binders (`forall|k| .. ack_term(k)`)
+        trig = '#![trigger %s] #![trigger %s]' % (lhs, rhs)
+        stmt = 'forall|%s| %s %s == %s' % (', '.join(qs), trig, lhs, rhs)
+        unf = 'lemma_unfold_v_%s(%s)' % (n, ', '.join((['cn.view_spec()'] if method else []) + va))
+        o += ['/// `v_%s` is `%s` on the view.' % (n, n), '#[verifier::spinoff_prover]',
+              'pub(super) proof fn lemma_bridge_%s()' % n, '    ensures', '        %s,' % stmt]
+        if dec is not None:
+            # a recursive accessor: by induction on its decreasing measure (one today: count_ch over a frame list)
+            if n != 'count_ch':
+                sys.exit('sc_conn_view: no induction template for the recursive v_%s' % n)
+            o += ['{', '    assert forall|s: Seq<Frame>| %s %s == %s by {' % (trig, lhs, rhs),
+                  '        lemma_bridge_count_ch_at(s);', '    }', '}', '',
+                  '/// `lemma_bridge_count_ch` at one list, by induction on its length.', '#[verifier::spinoff_prover]',
+                  'pub(super) proof fn lemma_bridge_count_ch_at(s: Seq<Frame>)', '    ensures',
+                  '        v_count_ch(frames_view(s)) == super::helpers::count_ch(s),', '    decreases s.len(),', '{',
+                  '    lemma_unfold_v_count_ch(frames_view(s));', '    if s.len() > 0 {',
+                  '        assert(frames_view(s).drop_last() =~= frames_view(s.drop_last()));',
+                  '        lemma_bridge_count_ch_at(s.drop_last());', '    }', '}', '']
+            continue
+        o.append('{')
+        o += ['    lemma_bridge_%s();' % c for c in callees(body, set(vdefs), n)]
+        o.append('    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs))
+        if n in OPAQUE:
+            # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
+            o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
+        o.append('        %s;' % unf)
+        # a value holding closures (`rx_rec_req`): each closure field equal by extensionality
+        for f in re.findall(r'(\w+): \|\w+: [^|]+\|', '\n'.join(body) if isinstance(body, list) else body):
+            o.append('        assert(%s.%s =~= %s.%s);' % (lhs, f, rhs, f))
+        o += ['    }', '}', '']
+    o += list(steps)
+    o.append('} // verus!')
+    return '\n'.join(o) + '\n'
+
+
+# Per op, its relation from today's ensures (the adequacy of the bridge): `Connection::<op>_ensures` and the op's frame
+# give `conn_step_<op>` over the views. The step relation is that ensures with `v_` names (less `wf`, `settled` and the
+# cost), so the proof is the bridges of the names it reads. `ConnApi`'s fill calls it after each op.
+STEP_ARG = {
+    '&PlainPacket': '%s@', 'Vec<PlainPacket>': 'crate::protect::plains_view(%s@)',
+    'Option<(u64, PlainPacket)>': 'crate::protect::error_view(%s)', '&TransportParams': '*%s',
+    '&[u8; RAND_LEN]': '%s@', '&[u8; 16]': '%s@', '&[u8]': '%s@', 'CapVec<u8>': '%s@', 'Vec<StreamEvent>': '%s@',
+    'Vec<CidUpdate>': '%s@', 'Option<OutDatagram>': 'match %s { Some(d) => Some(d@), None => None }',
+    'Option<Connection>': 'match %s { Some(c) => Some(c.view_spec()), None => None }',
+}
+
+
+def step_lemmas(d, step_text, frames, names):
+    sdefs = defs_of(step_text.split('\n'))
+    o = []
+    for n in sorted(x for x in d if x.endswith('_ensures')):
+        op = n[:-len('_ensures')]
+        _, _, cps, _, _ = sig_parts(d[n][1])
+        _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + op][1])
+        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
+        if len(cps_kept) != len(vps):
+            sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
+        args = []
+        for (pn, ct), (_, vt) in zip(cps_kept, vps):
+            if ct == 'Connection' and vt == 'SpecConn':
+                args.append('%s.view_spec()' % pn)
+            elif ct == vt:
+                args.append(pn)
+            elif ct in STEP_ARG:
+                args.append(STEP_ARG[ct] % pn)
+            else:
+                sys.exit('sc_conn_view: no view for %s: %s (relation %s)' % (pn, ct, vt))
+        req = ['        Connection::%s(%s),' % (n, ', '.join(p for p, _ in cps))]
+        if op in frames:
+            req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
+        sub = {vn: a for (vn, _), a in zip(vps, args)}
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + CIDS_STEP.get(op, []):
+            req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
+        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
+              'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
+             ['    ensures', '        conn_step_%s(%s),' % (op, ', '.join(args)), '{']
+        o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
+        o += ['}', '']
+    return o
+
+
+def vocab_defs(text):
+    """The vocabulary's defs (name less `v_`): (method, params, decreases, body)."""
+    out = {}
+    lines = text.split('\n')
+    for n, (method, tx, _) in defs_of(lines).items():
+        if not n.startswith('v_'):
+            continue
+        for l in tx:
+            a_ = l.strip()
+            if a_ == '#[verifier::opaque]':
+                OPAQUE.add(n[2:])
+            elif a_.startswith('#[verifier') or a_.startswith('#![verifier'):
+                # an attribute the unfold and bridge lemmas do not model: refuse it rather than emit unprovable lemmas
+                # (docs/rca/2026-12-07-conn-view-opaque.md)
+                sys.exit('sc_conn_view: %s carries %s, which the generated lemmas do not model' % (n, a_))
+        name, m, params, dec, body = sig_parts(tx)
+        out[n[2:]] = (m, params, dec, body)
+    return out
+
+
+# SAT-OPEN (ruling SATO-R3): the requires that exclude an Open connection. A method with one is witnessed only by
+# `conn_sat` (its Closing view); every other method's relations need a witness from an Open view too.
+EXCLUDES_OPEN = ('!(old(self).view().v_phase_spec() is Open)', 'conn_droppable(self.view())')
+
+
+def spec_body(text, name):
+    """The text of spec fn `name` in `text`, up to its closing brace at column 0."""
+    i = text.find('pub open spec fn %s(' % name)
+    if i < 0:
+        sys.exit('sc_conn_view: api/conn.rs has no `pub open spec fn %s`' % name)
+    return text[i:text.index('\n}\n', i)]
+
+
+def sat_cover(outdir):
+    """Every relation `ConnApi`'s methods name (`conn_step_<op>`, `next_timeout_ok`, `conn_droppable`) is witnessed by
+    `conn_sat` (a Closing view) and, unless the method's requires excludes Open, by the `conn_sat_open*` family (an
+    Open view), so no Open-state clause holds only vacuously in `sat` (docs/rca/2026-12-07-sat-open-vacuous.md)."""
+    p = os.path.join(outdir, '..', 'api', 'conn.rs')
+    try:
+        t = open(p).read()
+    except OSError as e:
+        sys.exit('sc_conn_view: cannot read %s for the sat coverage check: %s' % (p, e))
+    code = re.sub(r'//[^\n]*', '', t)
+    i = code.index('pub trait ConnApi')
+    trait = code[i:code.index('\n}\n', i)]
+    closing = spec_body(code, 'conn_sat')
+    opens = [m.group(1) for m in re.finditer(r'pub open spec fn (conn_sat_open\w*)\(', code)]
+    if 'conn_sat_open' not in opens:
+        sys.exit('sc_conn_view: api/conn.rs has no `conn_sat_open` (the Open witness)')
+    open_text = '\n'.join(spec_body(code, n) for n in opens)
+    bad = []
+    for m in re.finditer(r'\n    fn (\w+)\((.*?)(?=\n    fn |\Z)', trait, re.S):
+        name, body = m.group(1), m.group(2)
+        req = body.split('ensures')[0]
+        rels = sorted(set(re.findall(r'\b(conn_step_\w+|next_timeout_ok|conn_droppable)\(', body)))
+        for r in rels:
+            if not re.search(r'\b%s\(' % r, closing):
+                bad.append('%s: %s has no witness in conn_sat' % (name, r))
+            if not any(x in req for x in EXCLUDES_OPEN) and not re.search(r'\b%s\(' % r, open_text):
+                bad.append('%s: %s has no Open-state witness in %s' % (name, r, '/'.join(opens)))
+    if bad:
+        sys.exit('sc_conn_view: ConnApi relations without a sat witness:\n  ' + '\n  '.join(bad))
+
+
+def main():
+    check = '--check' in sys.argv
+    a = [x for x in sys.argv[1:] if x != '--check']
+    src, outdir = a
+    lines = read_src(src).split('\n')
+    st = '\n'.join(lines)
+    i = st.index('pub struct Connection {')
+    FIELDS_ALL.update(re.findall(r'^    (\w+):', st[i:st.index('\n}', i)], re.M))
+    d = defs_of(lines)
+    closure_all = closure(d)
+    keep = sorted(n for n in closure_all if not n.endswith('_ensures'))
+    methods, frees = [], []
+    for n in keep:
+        method, text, pub = d[n]
+        if not method and pub and 'Connection' not in '\n'.join(text):
+            continue
+        body = rewrite(n, method, text)
+        for a_, b_ in VIEW_ARGS.get(n, []):
+            j = '\n'.join(body)
+            if a_ not in j:
+                sys.exit('sc_conn_view: %s no longer has %r' % (n, a_))
+            body = j.replace(a_, b_).split('\n')
+        body = [re.sub(r'^(\s*)(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn',
+                       # T10 turned conn's `closed` spec fns into `open(super)` (child modules see the body); the view keeps them closed
+                       lambda m: m.group(1) + 'pub ' + (m.group(4) or 'open ').replace('open(self) ', 'open ').replace('open(super) ', 'closed ').replace('open(crate) ', 'open ')
+                       + 'spec fn', l) if SPEC.match(l) else l for l in body]
+        (methods if method else frees).append(body)
+    local = {re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees}
+    conn_names = sorted(n for n, (m, t, pub) in d.items() if not m and pub and n not in local
+                        and not n.endswith('_ensures') and n in closure_all)
+    NAMES[0].extend(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in methods)
+    NAMES[1].extend(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
+    o = header(lines, "`Connection`'s spec vocabulary that the op relations read, over `SpecConn`\n"
+               "//! (field substitution only).", (), conn_names)
+    o.append('impl SpecConn {')
+    for b in methods:
+        o.extend('    ' + l if l else l for l in b)
+        o.append('')
+    if o[-1] == '':
+        o.pop()
+    o += ['}', '']
+    for b in frees:
+        o.extend(b)
+        o.append('')
+    o.append('} // verus!')
+    # A child module sees the closed bodies (Rust privacy): ConnApi's satisfiability lemmas live there (Task 20).
+    o += ['', '/// `ConnApi`\'s satisfiability lemmas (api/conn.rs `sat_ConnApi`), which read the closed bodies above.',
+          '#[cfg(verus_keep_ghost)]', 'pub mod sat;',
+          '', '/// The composition lemmas over the closed bodies above (transitivity, `keeps_later` opened; Task 23).',
+          '#[cfg(verus_keep_ghost)]', 'pub mod trans;',
+          '', '/// Each closed accessor above equals its body (the vocabulary\'s half of the bridge; tools/sc_conn_view.py).',
+          '#[cfg(verus_keep_ghost)]', 'pub mod unfold;']
+    vtext = vrename('\n'.join(o) + '\n', NAMES[0], NAMES[1], ['self', 'o', 'c', 'old', 'new'])
+    ok = emit(os.path.join(outdir, 'conn_vocab.rs'), vtext, check, rename=False)
+    vdefs = vocab_defs(vtext)
+    cdefs = {n: sig_parts(d[n][1]) for n in vdefs}
+    ok = emit(os.path.join(outdir, 'conn_vocab', 'unfold.rs'), unfold_file(vdefs), check, rename=False) and ok
+
+    # the step relations and their frames
+    fns = exec_fns(lines)
+    ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(FRAME_WRITES):
+        if op not in ops:
+            sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
+    # `accept` builds a connection: no old view to frame against.
+    def write_set(op):
+        if op in FRAME_WRITES:
+            return FRAME_WRITES[op]
+        w = writes(fns, op + '_b' if op + '_b' in fns else op, set())
+        # VIRTUAL: a body that writes `rs` may move its stores' packet numbers.
+        return w | set(VIRTUAL) if 'rs' in w else w
+    frames = {op: frame_of(op, write_set(op)) for op in ops
+              if (op in FRAME_WRITES or op in fns or op + '_b' in fns) and op != 'accept'}
+    free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
+    o = header(lines, "`ConnApi`'s step relations: `Connection::<op>_ensures` over `SpecConn`, with\n"
+               "//! each op's frame (design §9.10).", free_names, [n for n in conn_names if n not in free_names])
+    for op in ops:
+        if op in frames:
+            o.append(frames[op])
+        o.append(step_of(op + '_ensures', d[op + '_ensures'][1], frames))
+    o.append('} // verus!')
+    stext = vrename('\n'.join(o) + '\n', NAMES[0], NAMES[1], ['self', 'o', 'c', 'old', 'new'])
+    ok = emit(os.path.join(outdir, 'conn_step.rs'), stext, check, rename=False) and ok
+    if os.path.isdir(src):
+        steps = step_lemmas(d, stext, frames, set(vdefs))
+        ok = emit(os.path.join(src, 'bridge.rs'), bridge_file(vdefs, cdefs, conn_paths(src), steps), check,
+                  rename=False) and ok
+    sat_cover(outdir)
+    if not ok:
+        sys.exit(1)
+    print('sc_conn_view: %s %d methods, %d free fns, %d relations' % ('ok' if check else 'wrote', len(methods),
+                                                                       len(frees), len(ops)))
+
+
+if __name__ == '__main__':
+    main()

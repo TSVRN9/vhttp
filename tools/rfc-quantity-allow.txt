@@ -3,6 +3,10 @@
 #                                            source text (comments and annotations included): any edit to them
 #                                            fails until the vouches below are re-reviewed and the digest is updated
 #                                            (python3 -I tools/rfc_quantity.py --print-digest ROOT, run deliberately)
+#   Every ROOT, FN and CALLEE is a path-independent key (tools/acceptance.py pinned_keys: crate::Type::fn, or
+#   crate::fn for a free fn whose name is unique in its crate), and the digest hashes those keys, so a fn moved
+#   between modules keeps its lines and its digest (owner 2026-12-03). A pinned spec or proof fn's free-fn callees
+#   join the digest too, transitively.
 #   pin<TAB>ROOT<TAB>FN                    FN's text (any fn, exec included) joins ROOT's digest: text a vouch's reason
 #                                            relies on outside the walk (what the model pushes, an invariant, a wf tie)
 #   call<TAB>ROOT<TAB>CALLER<TAB>CALLEE<TAB>REASON  CALLEE is an RFC spec fn, not followed from CALLER under ROOT
@@ -10,107 +14,202 @@
 #                                                  quantity the reason names
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
-root	quic::crypto_stream::crypto_allowed_err	bcc5d15e26a97a3d3d8849932cc9756b9756d8d7f82fb80215c0ab5fc4288099
-root	quic::recv_stream::recv_allowed_err	fc06c2be6eef72864d1897778683853a0eace09a3904407736cc2519098e0702
-root	quic::tp::allowed_tp_err	00825bb5f0ee687737b52913893166ec56e38839b9908efaccb79a40aa958dff
-root	quic::tp::allowed_tp_err_from	897e3fd606b35f770fee348b3adf2eaffdab6b8d30f2206641b46079c54ceb14
-root	quictls::server::tp_allowed_err	3a9636c51990246d9d434cd941f14454024940a53e81af576829cfc94ea74278
-root	quictls::server::superseded_allowed_err	ff54e6e2df0c2a6b8d02d8ca1a36291494177322d59ff2dc01203de30bac6fa6
-root	quictls::server::key_changes_allowed_err	b87ee603c4985015d33af86928918fe18db6f1c6b199e8bc0c3c6242f1de40e3
-root	h3::qpack::field_section::line_allowed_err	f036ffd3c4b413d52a999fe6d5faf852e95e6541fad7bca1963f37c797af1a16
-root	h3::message::connect_allowed_err	04f9eadb96674fdd863e8192d9f6d60068931dd4c9d97716d3439f638c63d8cf
-root	h3::message::request_allowed_err	9b2695f3d6f1c48794f8409828ccdeb55bbadcddc70f4daeb2821f49b6356f06
-pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto
-pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto_c
-pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::retire
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_data
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_reset
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_inv
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::RecvStream::wf
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::RecvStream::on_data
-pin	quic::recv_stream::recv_allowed_err	quic::recv_stream::RecvStream::data_gate
-name	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::crypto_allowed_err	c	the error code on_crypto returns (on_crypto_c's, which conn calls since 9b2 Task 10d: on_crypto is on_crypto_c without its cost, one ensures), compared with the RFC's CRYPTO_BUFFER_EXCEEDED (RFC 9000 §20.1)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_allowed_err	c	the error code on_data returns, compared with the RFC's FINAL_SIZE_ERROR and FLOW_CONTROL_ERROR (RFC 9000 §20.1)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_allowed_err	off	the STREAM frame's Offset field (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::recv_allowed_err	len	the STREAM frame's Length, the byte count of its Stream Data (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::final_size_trigger	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::flow_trigger	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_after	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::final_size_trigger	fin	the STREAM frame's FIN bit, recv_allowed_err's fin (RFC 9000 §19.8)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_after	fin	the STREAM frame's FIN bit, recv_allowed_err's fin (RFC 9000 §19.8)
-call	quic::recv_stream::recv_allowed_err	quic::recv_stream::final_size_trigger	quic::recv_stream::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
-call	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_after	quic::recv_stream::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
-call	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_before	quic::recv_stream::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
-call	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	quic::frame::rfc_vint	the variable-length integer at offset p of b, decoded by rfc_varint_decode, with the offset after it (RFC 9000 §16)
-call	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	quic::frame::rfc_vint	the variable-length integer at offset p of b, decoded by rfc_varint_decode, with the offset after it (RFC 9000 §16)
-call	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	quic::frame::rfc_bytes	the len bytes at offset p of b, if b has them, with the offset after them (RFC 9000 §18)
-call	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	quic::frame::rfc_bytes	the len bytes at offset p of b, if b has them, with the offset after them (RFC 9000 §18)
-call	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	quic::tp::rfc_tp_apply	the code's per-parameter step over (t, seen); here its result only decides Some => walk on, None => false, so a wrong t or seen can make the predicate false (a proof failure), never true; the duplicate rule reads ids, not seen (RFC 9000 §7.4, §18.2)
-call	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	quic::tp::rfc_tp_apply	the code's per-parameter step over (t, seen); here its result only decides Some => walk on, None => false, so a wrong t or seen can make the predicate false (a proof failure), never true; the duplicate rule reads ids, not seen (RFC 9000 §7.4, §18.2)
-name	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	b	the client's transport_parameters extension value, allowed_tp_err's b (RFC 9000 §18)
-name	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	b	the client's transport_parameters extension value, allowed_tp_err's b (RFC 9000 §18)
-name	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	p	an offset into b reached by parsing b's (ID, length, value) tuples from 0 (RFC 9000 §18)
-name	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	p	an offset into b reached by parsing b's (ID, length, value) tuples from 0 (RFC 9000 §18)
-name	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	id	a Transport Parameter ID, the varint rfc_vint decodes from b at p (RFC 9000 §18)
-name	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	id	a Transport Parameter ID, the varint rfc_vint decodes from b at p (RFC 9000 §18)
-name	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	ids	the IDs of the parameters in b before p: Set::empty() at 0, plus each id walked past (RFC 9000 §7.4)
-name	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	ids	the IDs of the parameters in b before p: Set::empty() at 0, plus each id walked past (RFC 9000 §7.4)
-name	quic::tp::allowed_tp_err	quic::tp::allowed_tp_err_from	len	a Transport Parameter Length, the varint rfc_vint decodes from b after the ID (RFC 9000 §18)
-name	quic::tp::allowed_tp_err_from	quic::tp::allowed_tp_err_from	len	a Transport Parameter Length, the varint rfc_vint decodes from b after the ID (RFC 9000 §18)
-call	quic::tp::allowed_tp_err	quic::tp::tp_value_invalid	wire::varint::rfc_varint_decode	the variable-length integer at the front of v, as (bytes consumed, value) (RFC 9000 §16)
-call	quic::tp::allowed_tp_err_from	quic::tp::tp_value_invalid	wire::varint::rfc_varint_decode	the variable-length integer at the front of v, as (bytes consumed, value) (RFC 9000 §16)
-name	quic::tp::allowed_tp_err	quic::tp::tp_value_invalid	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
-name	quic::tp::allowed_tp_err_from	quic::tp::tp_value_invalid	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
-name	quic::tp::allowed_tp_err	quic::tp::tp_value_invalid	v	the Transport Parameter Value bytes from b, allowed_tp_err_from's v (RFC 9000 §18)
-name	quic::tp::allowed_tp_err_from	quic::tp::tp_value_invalid	v	the Transport Parameter Value bytes from b, allowed_tp_err_from's v (RFC 9000 §18)
-name	quic::tp::allowed_tp_err	quic::tp::tp_value_invalid	n	the bytes rfc_varint_decode consumed from v (RFC 9000 §16)
-name	quic::tp::allowed_tp_err_from	quic::tp::tp_value_invalid	n	the bytes rfc_varint_decode consumed from v (RFC 9000 §16)
-name	quic::tp::allowed_tp_err	quic::tp::tp_value_invalid	x	the integer rfc_varint_decode read from v (RFC 9000 §16)
-name	quic::tp::allowed_tp_err_from	quic::tp::tp_value_invalid	x	the integer rfc_varint_decode read from v (RFC 9000 §16)
-name	quic::tp::allowed_tp_err	quic::tp::tp_server_only	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
-name	quic::tp::allowed_tp_err_from	quic::tp::tp_server_only	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::final_size_trigger	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_after	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
-name	quic::recv_stream::recv_allowed_err	quic::recv_stream::credit_before	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
-call	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::ooo_held	quic::crypto_stream::ooo_received	the positions received past the in-order end once the frame (off, d) is in: rfc_received over inserted_frames() plus the frame, filtered past rfc_contiguous. inserted_frames() holds every non-empty CRYPTO frame on_crypto accepted since the last retire that reaches past the read offset (frames below it and empty frames add no bytes; pinned: on_crypto, and on_crypto_c whose body it is (9b2 Task 10d), push exactly such a frame's (offset, data), and nothing on its error path), and retire's one record of zeros covers [0, end), all below the in-order end it sets, so it never enters the set: the data received in out-of-order CRYPTO frames (RFC 9000 §7.5, §19.6)
-call	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::ooo_runs	quic::crypto_stream::ooo_received	the positions received past the in-order end once the frame (off, d) is in: rfc_received over inserted_frames() plus the frame, filtered past rfc_contiguous. inserted_frames() holds every non-empty CRYPTO frame on_crypto accepted since the last retire that reaches past the read offset (frames below it and empty frames add no bytes; pinned: on_crypto, and on_crypto_c whose body it is (9b2 Task 10d), push exactly such a frame's (offset, data), and nothing on its error path), and retire's one record of zeros covers [0, end), all below the in-order end it sets, so it never enters the set: the data received in out-of-order CRYPTO frames (RFC 9000 §7.5, §19.6)
-call	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::ooo_runs	quic::frags::runs	the number of maximal runs of consecutive positions in a set of positions, a fn of the set alone (starts, run_start), here of the out-of-order CRYPTO positions received (RFC 9000 §7.5); MAX_CRYPTO_RANGES is our named limit over it
-name	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::crypto_allowed_err	len	the CRYPTO frame's Length, the byte count of its Crypto Data (RFC 9000 §19.6)
-pin	quictls::server::tp_allowed_err	quic::conn::Connection::accept
-pin	quictls::server::tp_allowed_err	quic::conn::Connection::client_scid_len
-call	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	quic::tp::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::tp::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)
-call	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	quic::tp::rfc_transport_params	the client-direction parse of b (RFC 9000 §18). Its Err arm is conjoined here with allowed_tp_err(b), so a wrong Err can make the predicate false (a proof failure), never true (lemma_tp_err_allowed proves Err <==> allowed_tp_err); on Ok the one read is the parsed initial_source_connection_id, set by rfc_tp_value from the value bytes of the one 0x0f parameter in b (a duplicate is Err) (RFC 9000 §18.2); T5-M8 (server-direction parse) is the semantic catch
-name	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	t.initial_source_connection_id	the value of the client's initial_source_connection_id transport parameter in b (RFC 9000 §18.2), compared with the Source Connection ID of its first Initial (RFC 9000 §7.3)
-pin	quictls::server::superseded_allowed_err	quictls::server::QuicServer::core_ok
-pin	quictls::server::key_changes_allowed_err	quictls::server::QuicServer::core_ok
-pin	quictls::server::superseded_allowed_err	quictls::server::QuicServer::leave_initial
-pin	quictls::server::superseded_allowed_err	quictls::server::QuicServer::on_secrets
-pin	quictls::server::superseded_allowed_err	quictls::server::QuicServer::on_complete
-pin	quictls::server::key_changes_allowed_err	quictls::server::QuicServer::feed
-pin	quictls::server::key_changes_allowed_err	quictls::server::QuicServer::feed_tls
-call	quictls::server::superseded_allowed_err	quictls::server::superseded_allowed_err	quictls::server::past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: Connection::crypto_received is CryptoStream::received, rfc_received over hist, the stream's insertion history (on_crypto pushes every non-empty frame it accepts that reaches past the read offset, and nothing on its error path; empty frames and frames below the read offset add no position; retire, at a space's discard and at crypto_drop, keeps hist, moving the unread bytes to a teardown slot), a trace of inputs and not a running summary (T5-M11 kills a re-anchor of the history): data that extends past end in that flow (RFC 9001 §4.1.3)
-call	quictls::server::key_changes_allowed_err	quictls::server::tls_unconsumed	quictls::server::past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: Connection::crypto_received is CryptoStream::received, rfc_received over hist, the stream's insertion history (on_crypto pushes every non-empty frame it accepts that reaches past the read offset, and nothing on its error path; empty frames and frames below the read offset add no position; retire, at a space's discard and at crypto_drop, keeps hist, moving the unread bytes to a teardown slot), a trace of inputs and not a running summary (T5-M11 kills a re-anchor of the history): data that extends past end in that flow (RFC 9001 §4.1.3)
-name	quictls::server::superseded_allowed_err	quictls::server::superseded_allowed_err	s.level	TLS's receive level: Initial until on_secrets installs Handshake keys (Secrets { Handshake }) or on_complete 1-RTT keys (Complete), the only writes; so !(level is Initial) is Initial being a previously installed encryption level (RFC 9001 §4.1.3)
-name	quictls::server::superseded_allowed_err	quictls::server::superseded_allowed_err	s.init_end	the end of the Initial data received when TLS left Initial: leave_initial (on_secrets, on_complete) sets it from initial_end, the end of what the connection had received (every received byte below it, the byte before it received), and core_ok keeps init_rx's history below it, init_rx's history within the connection's and init_end == fed_i (T5-M6, M6b, M6c, M13 kill re-anchors): the end of previously received data in that flow (RFC 9001 §4.1.3)
-name	quictls::server::key_changes_allowed_err	quictls::server::tls_unconsumed	s.hs	TLS's handshake state, read only through spec_reader, TLS's reader at that level (RFC 9001 §4.1.3 'not consumed')
-call	quictls::server::key_changes_allowed_err	quictls::server::tls_unconsumed	tls::server::spec_reader	TLS's reader at level l: the CRYPTO bytes TLS has been handed at l (on_crypto) and not yet consumed as a whole handshake message: data TLS has not consumed (RFC 9001 §4.1.3)
-call	quictls::server::key_changes_allowed_err	quictls::server::key_changes_allowed_err	quictls::server::spec_key_events	whether ev, the events of one TLS call, gives Handshake keys (Secrets { Handshake }) and whether it gives 1-RTT keys (Complete): TLS providing keys for a higher encryption level (RFC 9001 §4.1.3)
-name	quictls::server::key_changes_allowed_err	quictls::server::tls_fed	l	the encryption level whose data is checked, Level::Initial or Level::Handshake as key_changes_allowed_err passes it through tls_unconsumed (RFC 9001 §4.1.3)
-name	quictls::server::key_changes_allowed_err	quictls::server::tls_fed	s.fed_i	the CRYPTO bytes of that level handed to TLS's on_crypto so far: feed adds exactly the bytes crypto_read returned (at most max of them, D6), which feed_tls passes to on_crypto (T5-M16), and core_ok ties it to the level's read offset while the space is live and open (T5-M14, T5-M15), so TLS has been given [0, it) of the stream: the end of what TLS can have consumed (RFC 9001 §4.1.3)
-name	quictls::server::key_changes_allowed_err	quictls::server::tls_fed	s.fed_h	the CRYPTO bytes of that level handed to TLS's on_crypto so far: feed adds exactly the bytes crypto_read returned (at most max of them, D6), which feed_tls passes to on_crypto (T5-M16), and core_ok ties it to the level's read offset while the space is live and open (T5-M14, T5-M15), so TLS has been given [0, it) of the stream: the end of what TLS can have consumed (RFC 9001 §4.1.3)
-pin	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::decode_lines_bounded
-pin	h3::message::connect_allowed_err	h3::message::validate_request
-pin	h3::message::request_allowed_err	h3::message::validate_request
-call	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::rfc_field_line	the field line representation at the front of b, decoded as RFC 9204 transcribes it at dynamic table capacity 0: None when no valid representation decodes (RFC 9204 §4.5, §2.2.3, §3.1, §7.4)
-call	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::field_line_size	a field line's size, its name and value lengths plus 32 bytes of overhead (RFC 9114 §4.2.2)
-name	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::line_allowed_err	e	the error the field-line decoder returns: a QPACK connection error code, or the field section exceeding its size limit (RFC 9204 §2.2.3, RFC 9114 §4.2.2)
-name	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::line_allowed_err	c	the error code in that QPACK error, compared with the RFC's QPACK_DECOMPRESSION_FAILED (RFC 9204 §6)
-name	h3::qpack::field_section::line_allowed_err	h3::qpack::field_section::line_allowed_err	left	what remains of the field section size limit the server imposes (MAX_FIELD_SECTION_SIZE, advertised as SETTINGS_MAX_FIELD_SECTION_SIZE) after the lines before this one: decode_lines_bounded (pinned) proves the loop invariant left == budget - lines_size(acc), lines_size being the sum of field_line_size over the lines decoded so far, and lines_bounded_inv ties it to rfc_field_lines_bounded; mutant 9b3-A4 (left charged without the 32 bytes) is refused (RFC 9114 §4.2.2)
-call	h3::message::connect_allowed_err	h3::message::connect_allowed_err	h3::message::authority_form	the CONNECT authority-form, uri-host ":" port with no userinfo (RFC 9114 §4.4, RFC 9110 §7.1)
-name	h3::message::connect_allowed_err	h3::message::connect_allowed_err	a	the :authority pseudo-header field's value, if present, as validate_request passes it from lookup (RFC 9114 §4.4)
-name	h3::message::connect_allowed_err	h3::message::connect_allowed_err	c	the error code connect_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
-call	h3::message::request_allowed_err	h3::message::request_allowed_err	h3::message::authority_ok	the authority requirements on :authority and Host for the request's scheme (RFC 9114 §4.3.1)
-name	h3::message::request_allowed_err	h3::message::request_allowed_err	meth	the :method pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
-name	h3::message::request_allowed_err	h3::message::request_allowed_err	scheme	the :scheme pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
-name	h3::message::request_allowed_err	h3::message::request_allowed_err	path	the :path pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
-name	h3::message::request_allowed_err	h3::message::request_allowed_err	c	the error code request_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
+root	quic::crypto_allowed_err	66659f429b6003915e805bf648050cadc18eb73f0c49a01079ea46cdb1e35be6
+root	quic::recv_allowed_err	4b589af141296f101a12c4848b28f1645099d296b67e91ed096751c69cf7bfb5
+root	quic::allowed_tp_err	2232844e8f34c1389a9f6da022265a3be441aedf646dc6c66417327b9d17a631
+root	quic::allowed_tp_err_from	f687e957953061544a597adf5efba14895e953f2c717b7b5fffceeb82bb3adce
+root	h3::line_allowed_err	585c0ea8ecbee43ab81a3c854c7a3b637bcc13ebeb51cdf050fe7ec740ee1c86
+root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
+root	h3::request_allowed_err	e3ac4ac67069d22f1daa3c1ea86e7e58c1dfa75c2a90a2667b771cd355e2d899
+root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
+root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
+root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
+root	quic::allowed_ack_largest_err	24e79bd2c4f3faced647a5e203730096fe7d763b022f591cc0262405e83dc881
+pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
+pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto_c
+pin	quic::crypto_allowed_err	quic::CryptoStream::retire
+pin	quic::recv_allowed_err	quic::recv_data
+pin	quic::recv_allowed_err	quic::recv_reset
+pin	quic::recv_allowed_err	quic::recv_inv
+pin	quic::recv_allowed_err	quic::RecvStream::wf
+pin	quic::recv_allowed_err	quic::RecvStream::on_data
+pin	quic::recv_allowed_err	quic::RecvStream::data_gate
+name	quic::crypto_allowed_err	quic::crypto_allowed_err	c	the error code on_crypto returns (on_crypto_c's, which conn calls since 9b2 Task 10d: on_crypto is on_crypto_c without its cost, one ensures), compared with the RFC's CRYPTO_BUFFER_EXCEEDED (RFC 9000 §20.1)
+name	quic::recv_allowed_err	quic::recv_allowed_err	c	the error code on_data returns, compared with the RFC's FINAL_SIZE_ERROR and FLOW_CONTROL_ERROR (RFC 9000 §20.1)
+name	quic::recv_allowed_err	quic::recv_allowed_err	off	the STREAM frame's Offset field (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::recv_allowed_err	len	the STREAM frame's Length, the byte count of its Stream Data (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::final_size_trigger	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::flow_trigger	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::recv_stream::credit_after	end	the STREAM frame's offset plus data length, off + len at every call (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::final_size_trigger	fin	the STREAM frame's FIN bit, recv_allowed_err's fin (RFC 9000 §19.8)
+name	quic::recv_allowed_err	quic::recv_stream::credit_after	fin	the STREAM frame's FIN bit, recv_allowed_err's fin (RFC 9000 §19.8)
+call	quic::recv_allowed_err	quic::final_size_trigger	quic::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
+call	quic::recv_allowed_err	quic::recv_stream::credit_after	quic::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
+call	quic::recv_allowed_err	quic::credit_before	quic::largest_received_offset	the largest received offset of the (offset, data) frames it is given: the largest offset plus data length, an empty frame's offset included (RFC 9000 §19.10, §19.8); what it is given here, s.ins, is vouched by this root's s.ins name lines
+call	quic::allowed_tp_err	quic::allowed_tp_err_from	quic::rfc_vint	the variable-length integer at offset p of b, decoded by rfc_varint_decode, with the offset after it (RFC 9000 §16)
+call	quic::allowed_tp_err_from	quic::allowed_tp_err_from	quic::rfc_vint	the variable-length integer at offset p of b, decoded by rfc_varint_decode, with the offset after it (RFC 9000 §16)
+call	quic::allowed_tp_err	quic::allowed_tp_err_from	quic::rfc_bytes	the len bytes at offset p of b, if b has them, with the offset after them (RFC 9000 §18)
+call	quic::allowed_tp_err_from	quic::allowed_tp_err_from	quic::rfc_bytes	the len bytes at offset p of b, if b has them, with the offset after them (RFC 9000 §18)
+call	quic::allowed_tp_err	quic::allowed_tp_err_from	quic::rfc_tp_apply	the code's per-parameter step over (t, seen); here its result only decides Some => walk on, None => false, so a wrong t or seen can make the predicate false (a proof failure), never true; the duplicate rule reads ids, not seen (RFC 9000 §7.4, §18.2)
+call	quic::allowed_tp_err_from	quic::allowed_tp_err_from	quic::rfc_tp_apply	the code's per-parameter step over (t, seen); here its result only decides Some => walk on, None => false, so a wrong t or seen can make the predicate false (a proof failure), never true; the duplicate rule reads ids, not seen (RFC 9000 §7.4, §18.2)
+name	quic::allowed_tp_err	quic::allowed_tp_err_from	b	the client's transport_parameters extension value, allowed_tp_err's b (RFC 9000 §18)
+name	quic::allowed_tp_err_from	quic::allowed_tp_err_from	b	the client's transport_parameters extension value, allowed_tp_err's b (RFC 9000 §18)
+name	quic::allowed_tp_err	quic::allowed_tp_err_from	p	an offset into b reached by parsing b's (ID, length, value) tuples from 0 (RFC 9000 §18)
+name	quic::allowed_tp_err_from	quic::allowed_tp_err_from	p	an offset into b reached by parsing b's (ID, length, value) tuples from 0 (RFC 9000 §18)
+name	quic::allowed_tp_err	quic::allowed_tp_err_from	id	a Transport Parameter ID, the varint rfc_vint decodes from b at p (RFC 9000 §18)
+name	quic::allowed_tp_err_from	quic::allowed_tp_err_from	id	a Transport Parameter ID, the varint rfc_vint decodes from b at p (RFC 9000 §18)
+name	quic::allowed_tp_err	quic::allowed_tp_err_from	ids	the IDs of the parameters in b before p: Set::empty() at 0, plus each id walked past (RFC 9000 §7.4)
+name	quic::allowed_tp_err_from	quic::allowed_tp_err_from	ids	the IDs of the parameters in b before p: Set::empty() at 0, plus each id walked past (RFC 9000 §7.4)
+name	quic::allowed_tp_err	quic::allowed_tp_err_from	len	a Transport Parameter Length, the varint rfc_vint decodes from b after the ID (RFC 9000 §18)
+name	quic::allowed_tp_err_from	quic::allowed_tp_err_from	len	a Transport Parameter Length, the varint rfc_vint decodes from b after the ID (RFC 9000 §18)
+call	quic::allowed_tp_err	quic::tp_value_invalid	wire::rfc_varint_decode	the variable-length integer at the front of v, as (bytes consumed, value) (RFC 9000 §16)
+call	quic::allowed_tp_err_from	quic::tp_value_invalid	wire::rfc_varint_decode	the variable-length integer at the front of v, as (bytes consumed, value) (RFC 9000 §16)
+name	quic::allowed_tp_err	quic::tp_value_invalid	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
+name	quic::allowed_tp_err_from	quic::tp_value_invalid	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
+name	quic::allowed_tp_err	quic::tp_value_invalid	v	the Transport Parameter Value bytes from b, allowed_tp_err_from's v (RFC 9000 §18)
+name	quic::allowed_tp_err_from	quic::tp_value_invalid	v	the Transport Parameter Value bytes from b, allowed_tp_err_from's v (RFC 9000 §18)
+name	quic::allowed_tp_err	quic::tp_value_invalid	n	the bytes rfc_varint_decode consumed from v (RFC 9000 §16)
+name	quic::allowed_tp_err_from	quic::tp_value_invalid	n	the bytes rfc_varint_decode consumed from v (RFC 9000 §16)
+name	quic::allowed_tp_err	quic::tp_value_invalid	x	the integer rfc_varint_decode read from v (RFC 9000 §16)
+name	quic::allowed_tp_err_from	quic::tp_value_invalid	x	the integer rfc_varint_decode read from v (RFC 9000 §16)
+name	quic::allowed_tp_err	quic::tp_server_only	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
+name	quic::allowed_tp_err_from	quic::tp_server_only	id	a Transport Parameter ID from b, allowed_tp_err_from's id (RFC 9000 §18.2)
+name	quic::recv_allowed_err	quic::final_size_trigger	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
+name	quic::recv_allowed_err	quic::recv_stream::credit_after	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
+name	quic::recv_allowed_err	quic::credit_before	s.ins	the (offset, data) of every STREAM frame received while the stream is in Recv, SizeKnown or DataRecvd, a trace of inputs (the exec side keeps re.inserted() == s.ins), not a running summary; recv_inv gives state is Recv <==> final_size is None, so the frames it leaves out (those arriving in DataRead or ResetRead) come only once the final size is known, which this fn prefers or which dominates the comparison (largest_received_offset(ins) <= high <= counted == final size); RESET_STREAM carries no data, its final size enters through final_size: the RFC's frames received for the largest received offset (RFC 9000 §19.10, §4.5)
+call	quic::crypto_allowed_err	quic::ooo_held	quic::ooo_received	the positions received past the in-order end once the frame (off, d) is in: rfc_received over inserted_frames() plus the frame, filtered past rfc_contiguous. inserted_frames() holds every non-empty CRYPTO frame on_crypto accepted since the last retire that reaches past the read offset (frames below it and empty frames add no bytes; pinned: on_crypto, and on_crypto_c whose body it is (9b2 Task 10d), push exactly such a frame's (offset, data), and nothing on its error path), and retire's one record of zeros covers [0, end), all below the in-order end it sets, so it never enters the set: the data received in out-of-order CRYPTO frames (RFC 9000 §7.5, §19.6)
+call	quic::crypto_allowed_err	quic::ooo_runs	quic::ooo_received	the positions received past the in-order end once the frame (off, d) is in: rfc_received over inserted_frames() plus the frame, filtered past rfc_contiguous. inserted_frames() holds every non-empty CRYPTO frame on_crypto accepted since the last retire that reaches past the read offset (frames below it and empty frames add no bytes; pinned: on_crypto, and on_crypto_c whose body it is (9b2 Task 10d), push exactly such a frame's (offset, data), and nothing on its error path), and retire's one record of zeros covers [0, end), all below the in-order end it sets, so it never enters the set: the data received in out-of-order CRYPTO frames (RFC 9000 §7.5, §19.6)
+call	quic::crypto_allowed_err	quic::ooo_runs	quic::runs	the number of maximal runs of consecutive positions in a set of positions, a fn of the set alone (starts, run_start), here of the out-of-order CRYPTO positions received (RFC 9000 §7.5); MAX_CRYPTO_RANGES is our named limit over it
+call	quic::crypto_allowed_err	quic::crypto_allowed_err	quic::held_after	the positions the level holds once the frame (off, d) is in (CMEM-R2b): rfc_received over inserted_frames() plus the frame, filtered at or past base_spec(), the read offset up to which the TLS layer has taken the in-order bytes. inserted_frames() is as for ooo_held (every non-empty frame on_crypto accepted since the last retire, nothing on its error path; retire's zeros lie below the base it sets), so this counts every byte the level buffers, in order and unread or out of order: the buffer whose excess RFC 9000 §7.5 lets an endpoint refuse with CRYPTO_BUFFER_EXCEEDED, capped at MAX_CRYPTO_HELD = MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD (FLOOR-R2, as quinn, quiche and ngtcp2 cap out-of-order bytes and bound in-order bytes by one datagram's worth more), so one datagram's in-order bytes never trip it; the §7.5 floor of 4096 out-of-order bytes is lemma_crypto_floor_held's for a level with room for the frame (held + len <= MAX_CRYPTO_HELD), and Connection::on_crypto_frame_b's end to end (FLOOR-R3: Err implies crypto_floor_exceeded)
+name	quic::crypto_allowed_err	quic::crypto_allowed_err	len	the CRYPTO frame's Length, the byte count of its Crypto Data (RFC 9000 §19.6)
+pin	h3::line_allowed_err	h3::decode_lines_bounded
+pin	h3::connect_allowed_err	h3::validate_request
+pin	h3::request_allowed_err	h3::validate_request
+call	h3::line_allowed_err	h3::line_allowed_err	h3::rfc_field_line	the field line representation at the front of b, decoded as RFC 9204 transcribes it at dynamic table capacity 0: None when no valid representation decodes (RFC 9204 §4.5, §2.2.3, §3.1, §7.4)
+call	h3::line_allowed_err	h3::line_allowed_err	h3::field_line_size	a field line's size, its name and value lengths plus 32 bytes of overhead (RFC 9114 §4.2.2)
+name	h3::line_allowed_err	h3::line_allowed_err	e	the error the field-line decoder returns: a QPACK connection error code, or the field section exceeding its size limit (RFC 9204 §2.2.3, RFC 9114 §4.2.2)
+name	h3::line_allowed_err	h3::line_allowed_err	c	the error code in that QPACK error, compared with the RFC's QPACK_DECOMPRESSION_FAILED (RFC 9204 §6)
+name	h3::line_allowed_err	h3::line_allowed_err	left	what remains of the field section size limit the server imposes (MAX_FIELD_SECTION_SIZE, advertised as SETTINGS_MAX_FIELD_SECTION_SIZE) after the lines before this one: decode_lines_bounded (pinned) proves the loop invariant left == budget - lines_size(acc), lines_size being the sum of field_line_size over the lines decoded so far, and lines_bounded_inv ties it to rfc_field_lines_bounded; mutant 9b3-A4 (left charged without the 32 bytes) is refused (RFC 9114 §4.2.2)
+call	h3::connect_allowed_err	h3::connect_allowed_err	h3::authority_form	the CONNECT authority-form, uri-host ":" port with no userinfo (RFC 9114 §4.4, RFC 9110 §7.1)
+name	h3::connect_allowed_err	h3::connect_allowed_err	a	the :authority pseudo-header field's value, if present, as validate_request passes it from lookup (RFC 9114 §4.4)
+name	h3::connect_allowed_err	h3::connect_allowed_err	c	the error code connect_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
+call	h3::request_allowed_err	h3::request_allowed_err	h3::authority_ok	the authority requirements on :authority and Host for the request's scheme (RFC 9114 §4.3.1)
+name	h3::request_allowed_err	h3::request_allowed_err	meth	the :method pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
+name	h3::request_allowed_err	h3::request_allowed_err	scheme	the :scheme pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
+name	h3::request_allowed_err	h3::request_allowed_err	path	the :path pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
+name	h3::request_allowed_err	h3::request_allowed_err	c	the error code request_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
+name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	d	the server's ephemeral private scalar, the private value behind its KeyShareEntry (RFC 8446 §4.2.8)
+name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	peer	the client's KeyShareEntry.key_exchange for secp256r1 (RFC 8446 §4.2.8, §4.2.8.2)
+name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	e	the alert code flight_kx returns, compared with RFC 8446's internal_error and illegal_parameter codes (RFC 8446 §6.2)
+name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	group	the NamedGroup of the client's KeyShareEntry that the key exchange uses (RFC 8446 §4.2.8, §4.2.7), compared with x25519 and x448, the curves RFC 8446 §7.4.2's all-zero abort names
+name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	z	the (EC)DHE shared secret of RFC 8446 §7.4.2, checked for the all-zero value
+name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	i	an octet position in the shared secret z (RFC 8446 §7.4.2, "the all-zero value")
+call	tls::allowed_tls_err	tls::allowed_tls_err	tls::spec_on_crypto	the handshake's outcome for this input, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site there; a failed handshake repeats its alert, RFC 8446 §6.2)
+call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::valid_response_f	a well-formed response, RFC 9114 §4.1.2's malformed conditions and §4.3.2's :status, as the message spec transcribes them
+call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::fits_peer	the peer's SETTINGS_MAX_FIELD_SECTION_SIZE rule, RFC 9114 §4.2.2
+call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line)
+call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+call	h3::allowed_h3_response_err	h3::h3_resp_too_long	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line)
+call	h3::allowed_h3_response_err	h3::h3_resp_too_long	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	h3::allowed_h3_response_err	h3::allowed_h3_response_err	id	the request stream the response is sent on, send_response's stream_id at its one call site (RFC 9114 §4.1: a response on the same stream as the request)
+name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.headers	the response's header fields (RFC 9114 §4.3.2), whose count the exec encoder must index
+name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.body	the response's content, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16)
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	h3::allowed_h3_response_err	h3::h3_resp_wire_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); with the HEADERS frame it must fit in memory to be sent (RFC 9114 §4.1)
+call	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	h3::allowed_h3_response_err	h3's acceptance predicate for a refused response, its own root (RFC 9114 §4.1, §4.1.2, §4.2.2, RFC 9000 §10.2.1, §16)
+name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	e	the refusal send_response returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
+name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
+call	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	quic::allowed_h3s_send_err	the glue's acceptance predicate for a refused response, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
+name	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
+name	tls::allowed_tls_err	tls::allowed_tls_err	e	the alert on_crypto fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+root	tls::allowed_tls_err	9ffa7ce5e7eeac0f3eb9c83bc3bf653d5f2ed4eac7edc162d4a36e2d6fc7755e
+call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
+name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
+name	tls::allowed_flight_err	tls::allowed_flight_err	e	the alert the flight fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_negotiate_err	tls::allowed_negotiate_err	tls::rfc_negotiate	the server's negotiation over the ClientHello and its certificate chains, each alert cited at its branch there (RFC 8446 §4.1.1, §4.2.8, §4.4.3, §9.1; RFC 9001 §8.1)
+name	tls::allowed_negotiate_err	tls::allowed_negotiate_err	e	the alert the negotiation fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_frame_err	tls::allowed_frame_err	tls::rfc_next_message	the next handshake message's framing over the bytes received at the level (RFC 8446 §4: a message of another type is unexpected_message; RFC 9001 §4.1.3 and RFC 9000 §7.5: a length past the buffer limit is crypto_buffer_exceeded)
+name	tls::allowed_frame_err	tls::allowed_frame_err	e	the alert or transport error the framing fails with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or CRYPTO_BUFFER_EXCEEDED (RFC 9000 §20.1)
+call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHello a server accepts, or the alert for the first failing check, each cited at its branch there (RFC 8446 §6, §4.1.2, §4.2.1, §9.2, Appendix D.2; RFC 9001 §8.2, §8.4)
+name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
+call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
+name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
+root	tls::allowed_step_err	a3c13d9002ab6844df76aa3e4891e28abdb42bf0468ff5664932c5763bddaf52
+call	tls::ch2_allowed_err	tls::ch2_allowed_err	tls::spec_ch2_same	CH2 repeats CH1 as RFC 8446 §4.1.2 requires: every ClientHello field but the key shares, and every extension but key_share, early_data, cookie and pre_shared_key (§4.1.2 bullets) and padding (RFC 7685 §3 lets the padding length change), each cited at its site in server.rs
+name	tls::ch2_allowed_err	tls::ch2_allowed_err	e	the alert CH2 is refused with, illegal_parameter (RFC 8446 §4.1.2 MUST NOT modify, §6.2 alert codes; 0x100 plus the AlertDescription, as tls::codes encodes alerts)
+root	tls::ch2_allowed_err	5774690378dcbdd6e575f88d5d313198e4c77395addf7ec9cdb9ebeccc04d871
+root	tls::allowed_flight_err	572ae0056dc758de23b8f843b2f60e4c1ed364f5abef44b50175ff14742e7bca
+root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e579d5b86b7587e471b
+root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
+root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
+root	tls::allowed_finished_err	61f46bb399ffe07491ca78a7e87f41bdb8c32cab149537bbbba59f5b64968dce
+call	loader::load::allowed_key_err	loader::load::allowed_key_err	loader::load::spec_key	the operator's key file read as RFC 5208 §5's PrivateKeyInfo holding RFC 5915 §3's ECPrivateKey on P-256 (RFC 5480 §2.1.1.1) or RFC 8017 A.1.2's RSAPrivateKey, whose clauses RFC 8017 §3.1-3.2 state, primality certified (load::pratt); the key RFC 8446 §4.4.2.2 requires the end-entity certificate to carry, each refusal the clause it misses
+name	loader::load::allowed_key_err	loader::load::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
+call	loader::load::allowed_chain_err	loader::load::allowed_chain_err	loader::load::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
+name	loader::load::allowed_chain_err	loader::load::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
+name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	id	the request stream the body is sent on, send_body's stream_id (RFC 9114 §4.1: DATA on the stream of the response's HEADERS)
+name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a HEAD response carries content (RFC 9110 §9.3.2)
+name	h3::allowed_h3_body_err	h3::h3_body_too_long	d	the body piece, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16); with its frame header it must fit in memory to be sent
+call	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	h3::allowed_h3_body_err	h3's acceptance predicate for a refused body piece, its own root (RFC 9114 §4.1, RFC 9000 §10.2.1, §16)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	e	the refusal send_body returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	d	the body piece offered, of which the glue takes a chunk and h3 judges that part (RFC 9000 §4.1: the rest waits with the application until flow control admits it)
+name	quic::allowed_h3s_body_err	quic::h3s_body_taken	d	the piece's length, of which the glue takes at most one chunk (RFC 9000 §4.1: the rest waits with the application)
+call	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	quic::allowed_h3s_body_err	the glue's acceptance predicate for a refused body piece, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
+name	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
+call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame the glue holds
+call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
+root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
+root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
+root	loader::load::allowed_load_err	2b77eba3b6047bddf2c1cb77e3f04f2508cb3c8f9b75092cdcf704d1ad408d9c
+root	h3::allowed_h3_response_err	11af7d82f97d7f9dc57c746ce62310f58d6e476d387ebaaf9a1d887be7c09c60
+root	quic::allowed_h3s_send_err	fe53295f7084a7b0b91dabb653723c81b9a5aae25d9dd14d5a459bc06c0f6499
+root	quictls::allowed_qs_send_err	d1e55c3d98bf7e1241dac8f609b121b47b7c8963d3f07a11edd6ef54a81ca027
+root	h3::allowed_h3_body_err	ac077dc950feb443372feff2df6070e8770eea91d353333c50a89d0a5ecc59dd
+root	quic::allowed_h3s_body_err	74be2c26df2edfaf9aee7c54f1ec8edd79e50f3d680c8cc15c2f9569dc4f0ea2
+root	quictls::allowed_qs_body_err	0cd5642e70bc2772d5d219dcd4e42d5bc3658f8099f741bfd97482b87955adbc
+call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
+call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_skip	the rest of an unknown frame's payload, skipped by its Length (RFC 9114 §7.1, §9)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_data	the rest of a DATA frame's payload, content counted against content-length (RFC 9114 §7.2.1, §4.1.2)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_headers	a complete HEADERS payload in its phase: decoded (RFC 9204 §4.5), then validated (RFC 9114 §4.1.2, §4.3.1)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_req	RFC 9114 §4.1's frame sequence from the frame boundary after the HEADERS frame
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::cut	a FIN inside a frame, RFC 9114 §7.1's H3_FRAME_ERROR
+name	h3::allowed_req_err	h3::allowed_req_err	e	the error the caller reports, compared with the one the request stream's spec reports for the same bytes and FIN (RFC 9114 §4.1, §4.1.2, §7.1)
+name	h3::allowed_hdr_err	h3::allowed_hdr_err	e	the error the decoder reports for the complete HEADERS payload, compared with the one the spec reports for it (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::allowed_rest_err	b	the stream's bytes after the state's position, as received in this call (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	t	any continuation of the stream: the error is one every later byte and FIN still report (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	e	the error the step reports, compared with the one the spec reports from that state (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::rest2	m	where the next byte falls: at a frame boundary, or n bytes before the end of the current frame's payload by its type and Length (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	acc	the events the request spec has accumulated before this HEADERS frame (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	b	the stream's bytes after those of the HEADERS payload already received (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come by the frame's Length (RFC 9114 §7.1, §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
+root	h3::allowed_req_err	b647fe9b10ce1482bb08160f3dceab08a66f39d20bd8a6d367872e41884757c0
+root	h3::allowed_rest_err	6744de7284f25665958de2ae3b06ac11a623cd40560ea3375708518ccc4b25ce
+root	h3::allowed_hdr_err	981b8cebbd749170e55e3e64dbefbf748debaaeb0098dada0a11691d679d0d2f
+call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
+name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
+root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
+call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
+name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)
+call	quic::stream_check_allowed_err	quic::stream_check_allowed_err	quic::rfc_stream_frame_check	the direction, creation and limit table of RFC 9000 §19.4, §19.5, §19.8, §19.10, §19.13 and §4.6 over the frame's stream ID, each row cited at its site; its reads are the frame's stream ID and the IDs we opened and the limits we sent (StreamIds), which RFC 9000 §4.6 and §2.1 name
+call	h3::control_header_allowed_err	h3::control_header_allowed_err	h3::rfc_control_header_error	the error RFC 9114 §6.2.1, §7.1 and §7.2 give a control-stream frame from its type and length alone (each rule cited at its site), the SETTINGS cap being our limit (RFC 9114 §7.2.4.1, h3::limits)
+call	tls::pick_allowed_err	tls::pick_allowed_err	tls::ch_pick	rfc_client_hello's steps 2-10 in its order over the ClientHello's parsed fields and extension results (RFC 8446 §4.1.2, §4.2, §9.2; each alert cited in client_hello.rs, theorem in ch_machine)
+name	quic::h3s_pump::allowed_h3s_wire_err	quic::h3s_pump::allowed_h3s_wire_err	c	h3's error code for the close, an HTTP/3 error code (RFC 9114 §8.1)
+name	quic::h3s_pump::allowed_h3s_wire_err	quic::h3s_pump::allowed_h3s_wire_err	r	the code CONNECTION_CLOSE carries, a 62-bit application error code (RFC 9000 §20, §19.19)
+root	quic::stream_check_allowed_err	c1d89963c855b0a9b39576aaaa569b8753f2da87bf476426cbc49ead46366fc7
+root	quic::h3s_pump::allowed_h3s_wire_err	ec0fb8851fd72d559585dab5c60984d34558db36bdfe55b860d375df882986cc
+root	quic::h3_server_api::allowed_h3s_start_err	e026f61527ca2ffc7a5804504511c0a238a6148cc3d0418d441df5fdd57ae0ed
+root	h3::control_header_allowed_err	3aa5468758a8bfafde222454f3d2e7ec1fd4818020cbb1e6a55953ff82c30b88
+root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
+call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
+root	shell::allowed_refuse_err	ee447d9c1cbf87d859915f56111ff6fa5598268774f54eebae5ec3a971d7acd0

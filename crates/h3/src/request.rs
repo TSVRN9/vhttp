@@ -6,6 +6,7 @@
 //! payload still arriving (skipped, or passed on as content), and the invariant `split_ok`: for
 //! every future suffix `t`, the spec of `all + t` is the spec of `buf + t` resumed from the
 //! machine's state, with the events emitted so far (body chunks concatenated) as accumulator.
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::queue::ByteQueue;
 use vstd::prelude::*;
@@ -25,6 +26,10 @@ pub enum ReqEvent {
     Body(Vec<u8>),
     Trailers(Vec<FieldLine>),
     End,
+}
+
+impl byteq::capvec::SlotType for ReqEvent {
+
 }
 
 pub enum SpecReqEvent {
@@ -49,7 +54,7 @@ impl View for ReqEvent {
 }
 
 /// A connection error or a stream error, with its code.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum ReqError {
     Connection(u64),
     Stream(u64),
@@ -430,7 +435,16 @@ pub open spec fn rfc_request_stream(bytes: Seq<u8>, fin: bool) -> (
 /// Bound on a live stream's unconsumed bytes: a frame header (at most 16 bytes) plus a HEADERS
 /// payload of at most MAX_FIELD_SECTION_SIZE; DATA and unknown payloads are never buffered.
 /// Equal to `16 + MAX_FIELD_SECTION_SIZE`; the bound proof fails if that limit outgrows it.
-pub const REQ_BUF_CAP: usize = 65552;
+pub const REQ_BUF_CAP: usize = 32784;
+
+/// The advertised SETTINGS_MAX_FIELD_SECTION_SIZE (the decoder's budget) and the stream buffer's cap are one quantity:
+/// the cap is a header plus the advertised size (MH-R1), so a request whose field section fits the advertised size
+/// is never refused for buffer room.
+pub proof fn lemma_req_buf_cap_tied()
+    ensures
+        REQ_BUF_CAP as int == 16 + MAX_FIELD_SECTION_SIZE as int,
+{
+}
 
 /// What the bytes after `buf` belong to: frames, or the rest of a payload that is skipped
 /// (unknown frame) or passed on as content (DATA).
@@ -441,7 +455,7 @@ enum Mode {
 }
 
 /// The stream after `n` more bytes of an unknown payload are skipped.
-spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
@@ -453,7 +467,7 @@ spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: boo
 }
 
 /// The stream after `n` more bytes of a DATA payload (`rfc_req`'s DATA case).
-spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
@@ -572,14 +586,14 @@ proof fn lemma_bodies_trans(a: int, e1: Seq<ReqEvent>, e2: Seq<ReqEvent>)
     }
 }
 
-proof fn lemma_push_all_push(acc: Seq<SpecReqEvent>, s: Seq<SpecReqEvent>, x: SpecReqEvent)
+pub(crate) proof fn lemma_push_all_push(acc: Seq<SpecReqEvent>, s: Seq<SpecReqEvent>, x: SpecReqEvent)
     ensures
         push_all(acc, s.push(x)) == add_event(push_all(acc, s), x),
 {
     assert(s.push(x).drop_last() =~= s);
 }
 
-proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2: Seq<SpecReqEvent>)
+pub(crate) proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2: Seq<SpecReqEvent>)
     ensures
         push_all(acc, s1 + s2) == push_all(push_all(acc, s1), s2),
     decreases s2.len(),
@@ -593,7 +607,7 @@ proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2
     }
 }
 
-proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
+pub(crate) proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
     ensures
         add_body(add_body(a, x), y) == add_body(a, x + y),
 {
@@ -614,7 +628,7 @@ proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
 
 /// One request-stream frame whose header is complete, followed by anything.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_at(
+pub(crate) proof fn lemma_frame_at(
     b: Seq<u8>,
     ph: Phase,
     acc: Seq<SpecReqEvent>,
@@ -657,7 +671,7 @@ proof fn lemma_frame_at(
 }
 
 /// Skipping `d` bytes of a pending unknown payload.
-proof fn lemma_skip_discard(
+pub(crate) proof fn lemma_skip_discard(
     p: Seq<u8>,
     n: u64,
     ph: Phase,
@@ -678,7 +692,7 @@ proof fn lemma_skip_discard(
     }
 }
 
-proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
+pub(crate) proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
     ensures
         rfc_skip(b, 0, ph, acc, f) == rfc_req(b, ph, acc, f),
 {
@@ -686,7 +700,7 @@ proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
 }
 
 /// Passing on `d` bytes of a pending DATA payload that the content-length still allows.
-proof fn lemma_data_discard(
+pub(crate) proof fn lemma_data_discard(
     p: Seq<u8>,
     n: u64,
     ph: Phase,
@@ -737,7 +751,7 @@ proof fn lemma_data_discard(
 }
 
 /// Content past the content-length: an error once it is present, whatever follows.
-proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, t: Seq<u8>, f: bool)
+pub(crate) proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, t: Seq<u8>, f: bool)
     requires
         data_over(ph, min_len(n, p)),
     ensures
@@ -751,7 +765,7 @@ proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, 
     assert((p + t).take(r as int) =~= p.take(r as int));
 }
 
-proof fn lemma_data_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
+pub(crate) proof fn lemma_data_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
     requires
         ph is Body,
     ensures
@@ -855,30 +869,45 @@ pub const MAX_REQ_EVENTS: usize = 4;
 
 /// The cost constant of `headers_frame`: the decode (`c_sec`), then `validate_request` and `content_length` (or
 /// `validate_trailers`) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
-/// (`lemma_section_expansion`): 264 + 77·(500 + 20 + 2) = 40,458, rounded up with the constants.
+/// (`lemma_section_expansion`): 308 + 77·(500 + 20 + 2) = 40,502, rounded up with the constants.
 #[verifier::inline]
 spec fn c_hf() -> nat {
-    41000
+    40900
 }
 
 /// The cost constant of one step (`step_cost`): a HEADERS frame's `c_hf`, its header parse (at most 16 bytes, 17) and
 /// the Body it returns first.
 #[verifier::inline]
 spec fn c_st() -> nat {
-    41020
+    40920
 }
 
 /// The cost constant of `run`: a step and its loop iteration.
 #[verifier::inline]
 spec fn c_run() -> nat {
-    41021
+    40921
 }
 
-/// The cost constant of `advance`, per byte of `data` it moves: `2·c_run() + 34` (`run` on the bytes, the rescan of the
-/// partial frame header it keeps, `top_up`'s or the tail's push).
+/// `advance`'s potential per held byte while the call goes on: `run`'s on it, and 3 more that no push spends since the
+/// queue's capacity is fixed (the byteq fill): kept as slack so `c_frame()`, which callers read, holds.
+#[verifier::inline]
+spec fn c_pot() -> nat {
+    40924
+}
+
+/// The cost constant of `advance`, per byte of `data` it moves: `2·c_run() + 234` (`run` on the bytes, the rescan of
+/// the partial frame header it keeps, `top_up`'s or the tail's push (2 per byte added, plus the header parse; the 64 and
+/// 3 per byte it allowed for a migrating queue's new buffer are slack since the byteq fill), and the potential `c_pot()`
+/// keeps for the bytes it holds).
 #[verifier::inline]
 spec fn c_it() -> nat {
     82076
+}
+
+/// `RequestStream::new`'s cost: its frame buffer's allocation and `2·REQ_BUF_CAP` zero-filled bytes (ruling R8), charged
+/// by the caller that opens the stream.
+pub open spec fn c_req_new() -> nat {
+    2 * (REQ_BUF_CAP as nat) + 1
 }
 
 /// `on_data`'s cost per byte given: `advance` and its loop iteration (`c_it() + 1`), rounded up.
@@ -887,10 +916,121 @@ pub open spec fn c_req() -> nat {
     82080
 }
 
-/// `on_data`'s cost per byte held before the call (the `F` term): the frame a call completes from `buf` is run once.
+/// `on_data`'s cost per byte held before the call (the `F` term): the frame a call completes from `buf` is run once,
+/// at `c_pot()` (whose 3 per byte, once a migrating push's refill, is slack since the byteq fill).
 #[verifier::inline]
 pub open spec fn c_frame() -> nat {
     41021
+}
+
+/// The credit for the one body buffer a call may still make (`step_data`'s `CapVec::new(r.len() + more)`, whose zero-fill
+/// costs `n`, ruling R8): the `n` bytes the call has not consumed, while no body is pending and the trailers have not
+/// begun (a body is made only in `Body`, and a flushed one leaves `Trailers`).
+#[verifier::opaque]
+spec fn fill_credit(b: Option<CapVec<u8>>, ph: Phase, n: nat) -> nat {
+    if b is None && !(ph is Trailers) {
+        n
+    } else {
+        0
+    }
+}
+
+proof fn lemma_fc_mono(b: Option<CapVec<u8>>, ph: Phase, x: nat, y: nat)
+    requires
+        x <= y,
+    ensures
+        fill_credit(b, ph, x) <= fill_credit(b, ph, y),
+        fill_credit(b, ph, x) <= x,
+{
+    reveal(fill_credit);
+}
+
+/// `run`'s return at a partial frame: the work so far, the step, and the credit left.
+proof fn lemma_run_none(w_it: nat, w: nat, pos: nat, fill: nat, q1: nat, q2: nat, q3: nat, q0: nat)
+    requires
+        w_it <= c_run() * pos + fill,
+        fill + q1 <= q0,
+        w + q2 <= c_st() + q1,
+        q3 <= q2,
+    ensures
+        w_it + w + 1 + q3 <= c_run() * (pos + 1) + q0,
+{
+}
+
+/// A step's charge `w` within its bound `sb` and the body credit, from `q1` before to `q2` after (`q2 <= q1` when `keep`).
+proof fn lemma_step_charge(w: nat, sb: nat, q1: nat, q2: nat, keep: bool)
+    requires
+        w <= sb,
+        keep ==> q2 <= q1,
+    ensures
+        keep ==> w + q2 <= sb + q1,
+        w <= sb + q1,
+{
+}
+
+/// A step that makes no body and leaves none pending only in `Body` (`step_frame`) keeps or loses the credit.
+proof fn lemma_fc_frame(b1: Option<CapVec<u8>>, ph1: Phase, b2: Option<CapVec<u8>>, ph2: Phase, n: nat)
+    requires
+        b2 is None && !(ph2 is Trailers) ==> b1 is None && !(ph1 is Trailers),
+    ensures
+        fill_credit(b2, ph2, n) <= fill_credit(b1, ph1, n),
+{
+    reveal(fill_credit);
+}
+
+/// `advance`'s cost `w` over `m` bytes moved, from `b0` held bytes to `b1` and the body credit `f0` to `f1`: against
+/// the potential `c_pot()` per held byte while the call goes on (`go`), `c_run()` at its last step.
+#[verifier::opaque]
+spec fn adv_cost(w: nat, b0: nat, b1: nat, f0: nat, f1: nat, m: nat, go: bool) -> bool {
+    &&& w + c_run() * b1 + f1 <= c_pot() * b0 + c_it() * m + f0
+    &&& go ==> w + c_pot() * b1 + f1 <= c_pot() * b0 + c_it() * m + f0
+}
+
+/// `advance`'s charge when `buf` held bytes: `top_up` (`wt`), `run` over `buf` (`wr`, consuming `n`), `drop_front`
+/// (`wd`) and 1, against the potential. A call that goes on (`go`) kept at most 16 bytes or none it held.
+proof fn lemma_adv_buf(wt: nat, wr: nat, wd: nat, bl: nat, k: nat, n: nat, f0: nat, f1: nat, go: bool)
+    requires
+        1 <= k,
+        wt <= 2 * k + 18,
+        wr + f1 <= c_run() * (n + 1) + f0,
+        wd <= 2,
+        n <= bl + k,
+        n == 0 || n > bl,
+        go && n == 0 ==> bl + k <= 16,
+    ensures
+        adv_cost(wt + wr + wd + 1, bl, (bl + k - n) as nat, f0, f1, k, go),
+{
+    reveal(adv_cost);
+}
+
+proof fn lemma_shape_empty()
+    ensures
+        buf_shape(Seq::<u8>::empty()),
+{
+    lemma_frame_header_bounds(Seq::<u8>::empty());
+}
+
+/// A buffer `buf_shape` allows is no complete frame: one of at most 16 bytes or a complete frame is the former.
+proof fn lemma_held_small(b: Seq<u8>)
+    requires
+        buf_shape(b),
+        b.len() <= 16 || (rfc_frame_header(b) matches Some((h, _, len)) && b.len() == h + len),
+    ensures
+        b.len() <= 16,
+{
+}
+
+/// `advance`'s charge with nothing held: `run` over `data[j..]` (`wr`, consuming `n`), the tail's push (`wp`, `t`
+/// bytes into an empty buffer) and 1.
+proof fn lemma_adv_empty(wr: nat, wp: nat, n: nat, t: nat, f0: nat, f1: nat)
+    requires
+        1 <= n + t,
+        wr + f1 <= c_run() * (n + 1) + f0,
+        wp <= 2 * t,
+    ensures
+        adv_cost(wr + wp + 1, 0, t, f0, f1, n + t, false),
+{
+    reveal(adv_cost);
 }
 
 /// The bytes a step consumed: `k`, none for a partial frame, all of `r` (of `len` bytes) for an error.
@@ -905,11 +1045,29 @@ spec fn used(res: Result<Option<usize>, ReqError>, len: nat) -> nat {
 /// A step's cost: `c_st` per byte consumed, `c_st` for a step that consumes nothing, `c_st` per byte of `r` (plus one)
 /// for one that fails.
 spec fn step_cost(res: Result<Option<usize>, ReqError>, w: nat, len: nat) -> bool {
+    w <= step_bound(res, len)
+}
+
+spec fn step_bound(res: Result<Option<usize>, ReqError>, len: nat) -> nat {
     match res {
-        Ok(Some(k)) => w <= c_st() * (k as nat),
-        Ok(None) => w <= c_st(),
-        Err(_) => w <= c_st() * (len + 1),
+        Ok(Some(k)) => c_st() * (k as nat),
+        Ok(None) => c_st(),
+        Err(_) => c_st() * (len + 1),
     }
+}
+
+/// A complete frame header stays that header when bytes follow it.
+pub proof fn lemma_header_extend(q: Seq<u8>, t: Seq<u8>)
+    requires
+        rfc_frame_header(q) is Some,
+    ensures
+        rfc_frame_header(q + t) == rfc_frame_header(q),
+{
+    let n1 = rfc_varint_decode(q).unwrap().0;
+    lemma_decode_prefix(q, t);
+    lemma_decode_len_bounds(q);
+    assert((q + t).skip(n1 as int) =~= q.skip(n1 as int) + t);
+    lemma_decode_prefix(q.skip(n1 as int), t);
 }
 
 /// The content this call has passed on and not yet returned as a `Body` event.
@@ -1142,7 +1300,7 @@ proof fn lemma_headers_rest(
     }
 }
 
-fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
+pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
     ensures
         r == rfc_req_header_error(*ph, ty, len),
 {
@@ -1239,6 +1397,7 @@ fn headers_frame(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>) -> (r:
 fn flush(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>) -> (r: Ghost<nat>)
     requires
         old(events).wf(),
+        room(*old(body), 0),
         pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
     ensures
         *final(body) is None,
@@ -1379,8 +1538,16 @@ fn step_data(
         *final(ph) is Body,
         res.0 matches Ok(Some(k)) ==> room(*final(body), (r@.len() - k + more) as nat),
         room(*final(body), 0),
-        step_cost(res.0, res.1@, r@.len()),
+        *old(body) is Some ==> *final(body) is Some,
+        fill_credit(*final(body), *final(ph), (r@.len() + more) as nat) <= fill_credit(
+            *old(body),
+            *old(ph),
+            (r@.len() + more) as nat,
+        ),
+        res.1@ + fill_credit(*final(body), *final(ph), (r@.len() + more) as nat) <= step_bound(res.0, r@.len())
+            + fill_credit(*old(body), *old(ph), (r@.len() + more) as nat),
 {
+    reveal(fill_credit);
     let ghost ph0 = *ph;
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);
@@ -1415,7 +1582,8 @@ fn step_data(
             Some(b) => b,
             None => {
                 proof {
-                    work = work + 1;
+                    // the allocation and its zero-fill (ruling R8), paid from `fill_credit`
+                    work = work + 1 + (r@.len() + more) as nat;
                 }
                 CapVec::new(r.len() + more)
             },
@@ -1506,6 +1674,9 @@ fn step_frame(
         ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * used(res.0, r@.len()),
         res.0 matches Ok(Some(k)) ==> lo < k,
         step_cost(res.0, res.1@, r@.len()),
+        res.0 is Ok && *final(body) is None && !(*final(ph) is Trailers) ==> *old(body) is None && !(*old(
+            ph,
+        ) is Trailers),
 {
     hide(rfc_headers);
     hide(push_all);
@@ -1653,12 +1824,17 @@ fn run(
             Ok(n) => {
                 &&& ev_ok(final(events)@, base, final(events).cap(), *final(ph), *final(body))
                 &&& room(*final(body), more as nat)
-                &&& r.1@ <= c_run() * (n + 1)
+                &&& r.1@ + fill_credit(*final(body), *final(ph), more as nat) <= c_run() * (n + 1) + fill_credit(
+                    *old(body),
+                    *old(ph),
+                    (s@.len() - lo + more) as nat,
+                )
+                &&& (n == 0 || n > lo)
                 &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * n
             },
             Err(_) => {
                 &&& err_ok(final(events)@, base, *final(body))
-                &&& r.1@ <= c_run() * (s@.len() + 1)
+                &&& r.1@ <= c_run() * (s@.len() + 1) + fill_credit(*old(body), *old(ph), (s@.len() - lo + more) as nat)
                 &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * s@.len()
             },
         },
@@ -1667,6 +1843,11 @@ fn run(
     let ghost ph0 = *ph;
     let ghost ev0 = events@;
     let ghost p0 = pend(*body);
+    let ghost b0 = *body;
+    let ghost q0 = fill_credit(b0, ph0, (s@.len() - lo + more) as nat);
+    // the bytes not yet consumed (`lo` at least: the held ones are never content), and the body credit spent so far
+    let ghost mut remx: nat = (s@.len() - lo + more) as nat;
+    let ghost mut fill: nat = 0;
     let ghost mut acc = acc0;
     let ghost mut work: nat = 0;
     let mut pos: usize = 0;
@@ -1693,8 +1874,14 @@ fn run(
             buf_shape(s@.take(lo)),
             pos < lo ==> pos == 0 && *mode is Frames,
             s@.len() - lo + more <= usize::MAX,
-            room(*body, (s@.len() - (if pos < lo { lo } else { pos as int }) + more) as nat),
-            work <= c_run() * pos,
+            pos < lo ==> remx == s@.len() - lo + more,
+            pos >= lo ==> remx == s@.len() - pos + more,
+            room(*body, remx),
+            b0 == *old(body),
+            q0 == fill_credit(b0, ph0, (s@.len() - lo + more) as nat),
+            pos == 0 || pos > lo,
+            fill + fill_credit(*body, *ph, remx) <= q0,
+            work <= c_run() * pos + fill,
             ev_lines(views(events@.skip(ev0.len() as int))) <= 77 * pos,
             forall|t: Seq<u8>, f: bool| #[trigger]
                 rest(m0, ph0, add_body(acc0, p0), s@ + t, f) == rest(
@@ -1713,6 +1900,8 @@ fn run(
         let ghost acc1 = acc;
         let ghost ev1 = events@;
         let ghost b1 = *body;
+        let ghost rem: nat = remx;
+        let ghost q1 = fill_credit(b1, ph1, rem);
         proof {
             assert(r@ =~= s@.skip(pos as int));
         }
@@ -1736,6 +1925,18 @@ fn run(
             Mode::Data(_) => step_data(r, ph, mode, body, more, Ghost(acc)),
         };
         proof {
+            if m1 is Data {
+                assert(rem == r@.len() + more);
+            } else {
+                if m1 is Frames && res is Ok {
+                    lemma_fc_frame(b1, ph1, *body, *ph, rem);
+                }
+                lemma_step_charge(w, step_bound(res, r@.len()), q1, fill_credit(*body, *ph, rem), res is Ok);
+            }
+            // the step's charge, its body buffer's zero-fill paid from `fill_credit`
+            assert(res is Ok ==> w + fill_credit(*body, *ph, rem) <= step_bound(res, r@.len()) + q1);
+            assert(res is Ok ==> fill_credit(*body, *ph, rem) <= q1);
+            assert(w <= step_bound(res, r@.len()) + q1);
             if !(m1 is Frames) {
                 lemma_no_event(ev1, acc1);
                 assert(events@ == ev1);
@@ -1757,15 +1958,17 @@ fn run(
         match res {
             Err(e) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, w + 1, work);
                 }
                 return (Err(e), Ghost(work));
             },
             Ok(None) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, w + 1, work);
+                    lemma_fc_mono(*body, *ph, more as nat, rem);
+                    lemma_run_none(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);
                 }
                 return (Ok(pos), Ghost(work));
             },
@@ -1788,6 +1991,11 @@ fn run(
                             f,
                         ));
                     }
+                    lemma_fc_mono(*body, *ph, (s@.len() - (pos + k) + more) as nat, rem);
+                    let ghost q2 = fill_credit(*body, *ph, rem);
+                    // the credit this step spent
+                    fill = (fill + q1 - q2) as nat;
+                    remx = (s@.len() - (pos + k) + more) as nat;
                 }
                 pos = pos + k;
             },
@@ -1825,7 +2033,7 @@ pub open spec fn fed(
     &&& bodies_from(e1@, e0@.len() as int)
     &&& rfc_request_stream(s1.all(), fin) == (concat_bodies(s1.emitted()), err_of(r))
     // `c_frame()·s0.buffered()` is F, linear in the completed frame: F's excess over d is carryover
-    // cat-C15-stream-parse (9b5).
+    // cat-C15-stream-parse (9b5). No push copies the held bytes: the queue's capacity is fixed at `new`.
     &&& cost <= c_req() * (data.len() + 16) + c_frame() * s0.buffered()
     &&& ev_lines(views(e1@.skip(e0@.len() as int))) <= 77 * (data.len() + 16 + s0.buffered())
     &&& nbody(views(e1@.skip(e0@.len() as int))) <= 1
@@ -1847,6 +2055,7 @@ pub struct RequestStream {
 /// and with `buf` empty while a payload is pending.
 spec fn ready(s: RequestStream, acc: Seq<SpecReqEvent>) -> bool {
     &&& s.buf.wf()
+    &&& s.buf.cap() == REQ_BUF_CAP
     &&& mode_ok(s.mode, s.phase)
     &&& split_ok(s.all@, acc, s.mode, s.phase, s.buf@)
     &&& settled(s.mode, s.phase, acc, s.buf@)
@@ -1943,6 +2152,7 @@ impl RequestStream {
         &&& !self.done ==> ready(*self, concat_bodies(self.emitted@))
     }
 
+    /// One allocation: the frame buffer at its fixed `REQ_BUF_CAP` (cost `c_req_new()`, constant, charged by the caller).
     pub fn new() -> (r: Self)
         ensures
             r.wf(),
@@ -1951,10 +2161,11 @@ impl RequestStream {
             !r.done(),
             r.buffered() == 0,
     {
+        assert(REQ_BUF_CAP <= byteq::queue::MAX_QUEUE) by (compute);
         let r = RequestStream {
             phase: Phase::AwaitHeaders,
             mode: Mode::Frames,
-            buf: ByteQueue::new(),
+            buf: ByteQueue::new(REQ_BUF_CAP),
             done: false,
             all: Ghost(Seq::empty()),
             emitted: Ghost(Seq::empty()),
@@ -1991,17 +2202,6 @@ impl RequestStream {
             r == self.buffered(),
     {
         self.buf.len()
-    }
-
-    /// A stream still taking data holds fewer than REQ_BUF_CAP bytes: the cap of the entry points' `F` term (one
-    /// HEADERS frame at most).
-    pub proof fn lemma_buffered(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.buffered() < REQ_BUF_CAP,
-    {
     }
 
     /// Feeds the next `data` (`fin`: the stream ends after it). Afterwards the cumulative events,
@@ -2043,6 +2243,7 @@ impl RequestStream {
             lemma_tally_empty();
             assert(self.emitted@ + Seq::<SpecReqEvent>::empty() =~= self.emitted@);
             assert(all0 + data@.take(0) =~= all0);
+            lemma_fc_mono(body, self.phase, data@.len(), data@.len());
         }
         while j < data.len()
             invariant
@@ -2060,7 +2261,13 @@ impl RequestStream {
                 events.cap() == old(events).cap(),
                 ev_ok(events@, base, events.cap(), self.phase, body),
                 room(body, (data@.len() - j) as nat),
-                work + c_run() * self.buf@.len() <= c_run() * b0 + c_it() * j + j,
+                work + c_run() * self.buf@.len() + fill_credit(body, self.phase, (data@.len() - j) as nat) <= c_pot()
+                    * b0 + c_it() * j + j + data@.len(),
+                j < data@.len() ==> work + c_pot() * self.buf@.len() + fill_credit(
+                    body,
+                    self.phase,
+                    (data@.len() - j) as nat,
+                ) <= c_pot() * b0 + c_it() * j + j + data@.len(),
                 ev_lines(views(events@.skip(ev0.len() as int))) + 77 * self.buf@.len() <= 77 * b0 + 77 * j,
             decreases data@.len() - j,
         {
@@ -2069,10 +2276,11 @@ impl RequestStream {
             let ghost e1 = events@;
             let (res, Ghost(w)) = self.advance(data, j, events, &mut body, Ghost(base));
             proof {
+                reveal(adv_cost);
                 lemma_bodies_trans(ev0.len() as int, e1, events@);
                 lemma_grew_trans(*old(self), s1, *self, ev0, e1, events@);
                 lemma_tally(e1, events@, ev0.len() as int);
-                // this iteration's charge, before the exits after it (rca-early-return-cost)
+                // this iteration's charge, before the exits after it (sc-budget-unticked)
                 work = work + w + 1;
             }
             match res {
@@ -2090,7 +2298,7 @@ impl RequestStream {
                     }
                     self.done = true;
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, w + 1, work);
                     }
                     return (Err(e), Ghost(work + wb));
@@ -2156,6 +2364,7 @@ impl RequestStream {
     fn emit_body(&mut self, events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>) -> (r: Ghost<nat>)
         requires
             old(events).wf(),
+            room(*old(body), 0),
             pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
         ensures
             *final(body) is None,
@@ -2230,8 +2439,15 @@ impl RequestStream {
                     &&& ready(*final(self), acc_of(*final(self), pend(*final(body))))
                     &&& ev_ok(final(events)@, base, final(events).cap(), final(self).phase, *final(body))
                     &&& room(*final(body), (data@.len() - j2) as nat)
-                    &&& r.1@ + c_run() * final(self).buf@.len() <= c_run() * old(self).buf@.len() + c_it() * (j2
-                        - j)
+                    &&& adv_cost(
+                        r.1@,
+                        old(self).buf@.len(),
+                        final(self).buf@.len(),
+                        fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                        fill_credit(*final(body), final(self).phase, (data@.len() - j2) as nat),
+                        (j2 - j) as nat,
+                        j2 < data@.len(),
+                    )
                     &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
                         + 77 * final(self).buf@.len() <= 77 * old(self).buf@.len() + 77 * (j2 - j)
                 },
@@ -2244,18 +2460,24 @@ impl RequestStream {
                         )
                     &&& err_ok(final(events)@, base, *final(body))
                     &&& base + MAX_REQ_EVENTS <= final(events).cap()
-                    &&& r.1@ <= c_run() * old(self).buf@.len() + c_it() * (data@.len() - j)
+                    &&& r.1@ <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
+                        *old(body),
+                        old(self).phase,
+                        (data@.len() - j) as nat,
+                    )
                     &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
                         <= 77 * old(self).buf@.len() + 77 * (data@.len() - j)
                 },
             },
     {
+        hide(rfc_frame_header);
         let ghost em1 = self.emitted@;
         let ghost ev1 = events@;
         let ghost acc = concat_bodies(em1);
         let ghost m1 = self.mode;
         let ghost ph1 = self.phase;
         let ghost a1 = add_body(acc, pend(*body));
+        let ghost b_in = *body;
         if self.buf.len() == 0 {
             let s = slice_subrange(data, j, data.len());
             let ghost all1 = self.all@;
@@ -2264,6 +2486,7 @@ impl RequestStream {
                 assert(self.buf@ + s@ =~= s@);
                 assert(s@ =~= data@.subrange(j as int, data@.len() as int));
                 assert(s@.take(0) =~= Seq::<u8>::empty());
+                lemma_shape_empty();
             }
             let (res, Ghost(wr)) = run(
                 s,
@@ -2301,10 +2524,20 @@ impl RequestStream {
                         assert(tail@ =~= s@.skip(n as int));
                         lemma_buf_bound(tail@);
                     }
+                    // It fits: the queue is empty and `tail` is under REQ_BUF_CAP (`lemma_buf_bound`); 2 per byte.
                     let Ghost(wp) = self.buf.push_slice(tail);
                     proof {
                         assert(self.buf@ =~= s@.skip(n as int));
                         lemma_run_ok(all1 + s@, a1, m1, ph1, s@, self.mode, self.phase, a2, n);
+                        assert(wp == 2 * tail@.len());
+                        lemma_adv_empty(
+                            wr,
+                            wp,
+                            n as nat,
+                            tail@.len(),
+                            fill_credit(b_in, ph1, (data@.len() - j) as nat),
+                            fill_credit(*body, self.phase, 0),
+                        );
                     }
                     (Ok(data.len()), Ghost(wr + wp + 1))
                 },
@@ -2354,6 +2587,23 @@ impl RequestStream {
                     proof {
                         lemma_run_ok(all2, a1, m1, ph1, b, self.mode, self.phase, a2, n);
                         lemma_buf_bound(self.buf@);
+                        // A call that goes on keeps at most 16 bytes or only bytes of this call: a complete frame
+                        // is no buffer `buf_shape` allows, so `run` consumed past the held bytes.
+                        if j + k < data.len() && n == 0 {
+                            assert(b.skip(0) =~= b);
+                            lemma_held_small(b);
+                        }
+                        lemma_adv_buf(
+                            wt,
+                            wr,
+                            wd,
+                            b0.len(),
+                            k as nat,
+                            n as nat,
+                            fill_credit(b_in, ph1, (data@.len() - j) as nat),
+                            fill_credit(*body, self.phase, (data@.len() - (j + k)) as nat),
+                            j + k < data.len(),
+                        );
                     }
                     (Ok(j + k), Ghost(wt + wr + wd + 1))
                 },
@@ -2367,6 +2617,7 @@ impl RequestStream {
     fn top_up(&mut self, data: &[u8], j: usize) -> (r: (usize, Ghost<nat>))
         requires
             old(self).buf.wf(),
+            old(self).buf.cap() == REQ_BUF_CAP,
             buf_shape(old(self).buf@),
             old(self).buf@.len() > 0,
             j < data@.len(),
@@ -2380,7 +2631,13 @@ impl RequestStream {
             final(self).mode == old(self).mode,
             final(self).emitted@ == old(self).emitted@,
             final(self).done == old(self).done,
-            r.1@ <= 7 * r.0 + 24,
+            final(self).buf.cap() == old(self).buf.cap(),
+            // the header parse (at most 17), the push (2 per byte) and 1: no term in the bytes held
+            r.1@ <= 2 * r.0 + 18,
+            // a call that goes on holds a full frame header (at most 16 bytes) or a complete frame
+            r.0 < data@.len() - j ==> final(self).buf@.len() <= 16 || (rfc_frame_header(final(self).buf@) matches Some(
+                (h, _, len),
+            ) && final(self).buf@.len() == h + len),
     {
         proof {
             lemma_frame_header_bounds(self.buf@);
@@ -2411,9 +2668,1345 @@ impl RequestStream {
             need
         };
         let piece = slice_subrange(data, j, j + k);
+        let ghost q0 = q@;
+        // It fits: `buf` plus `piece` is at most one frame header or one HEADERS frame (REQ_BUF_CAP).
         let Ghost(wp) = self.buf.push_slice(piece);
         self.all = Ghost(self.all@ + piece@);
+        proof {
+            if k < avail {
+                if let FrameHeader::Complete { len, hdr_len, .. } = fh {
+                    lemma_header_extend(q0, piece@);
+                }
+            }
+        }
         (k, Ghost(wp + ch + 1))
+    }
+}
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// A step's, `run`'s and `advance`'s spends are ints (`old(bud).n() - final(bud).n()`), so the lemmas below are the
+// nat ones over ints.
+// =============================================================================
+
+spec fn step_cost_b(res: Result<Option<usize>, ReqError>, w: int, len: nat) -> bool {
+    w <= step_bound(res, len)
+}
+
+proof fn lemma_run_none_b(w_it: int, w: int, pos: nat, fill: nat, q1: nat, q2: nat, q3: nat, q0: nat)
+    requires
+        w_it <= c_run() * pos + fill,
+        fill + q1 <= q0,
+        w + q2 <= c_st() + q1,
+        q3 <= q2,
+    ensures
+        w_it + w + 1 + q3 <= c_run() * (pos + 1) + q0,
+{
+}
+
+proof fn lemma_step_charge_b(w: int, sb: nat, q1: nat, q2: nat, keep: bool)
+    requires
+        w <= sb,
+        keep ==> q2 <= q1,
+    ensures
+        keep ==> w + q2 <= sb + q1,
+        w <= sb + q1,
+{
+}
+
+#[verifier::opaque]
+spec fn adv_cost_b(w: int, b0: nat, b1: nat, f0: nat, f1: nat, m: nat, go: bool) -> bool {
+    &&& w + c_run() * b1 + f1 <= c_pot() * b0 + c_it() * m + f0
+    &&& go ==> w + c_pot() * b1 + f1 <= c_pot() * b0 + c_it() * m + f0
+}
+
+proof fn lemma_adv_buf_b(wt: int, wr: int, wd: int, bl: nat, k: nat, n: nat, f0: nat, f1: nat, go: bool)
+    requires
+        1 <= k,
+        wt <= 2 * k + 18,
+        wr + f1 <= c_run() * (n + 1) + f0,
+        wd <= 2,
+        n <= bl + k,
+        n == 0 || n > bl,
+        go && n == 0 ==> bl + k <= 16,
+    ensures
+        adv_cost_b(wt + wr + wd + 1, bl, (bl + k - n) as nat, f0, f1, k, go),
+{
+    reveal(adv_cost_b);
+}
+
+proof fn lemma_adv_empty_b(wr: int, wp: int, n: nat, t: nat, f0: nat, f1: nat)
+    requires
+        1 <= n + t,
+        wr + f1 <= c_run() * (n + 1) + f0,
+        wp <= 2 * t,
+    ensures
+        adv_cost_b(wr + wp + 1, 0, t, f0, f1, n + t, false),
+{
+    reveal(adv_cost_b);
+}
+/// `headers_frame` on the Budget API.
+fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ReqError>)
+    requires
+        p@.len() <= MAX_FIELD_SECTION_SIZE,
+        old(events).wf(),
+        old(events)@.len() < old(events).cap(),
+        old(bud).n() >= c_hf() * (p@.len() + 1),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        match r {
+            Ok(()) => {
+                &&& final(events)@ == old(events)@.push(final(events)@.last())
+                &&& rfc_headers(*old(ph), p@) == Ok::<(SpecReqEvent, Phase), ReqError>(
+                    (final(events)@.last()@, *final(ph)),
+                )
+                &&& *old(ph) is AwaitHeaders ==> *final(ph) is Body
+                &&& *old(ph) is Body ==> *final(ph) is Trailers
+                &&& !(final(events)@.last()@ is BodyBytes)
+                &&& ev_line(final(events)@.last()@) <= 77 * p@.len()
+            },
+            Err(e) => {
+                &&& final(events)@ == old(events)@
+                &&& rfc_headers(*old(ph), p@) == Err::<(SpecReqEvent, Phase), ReqError>(e)
+            },
+        },
+        old(bud).n() - final(bud).n() <= c_hf() * (p@.len() + 1),
+{
+    let dec = decode_field_section_bounded_b(p, MAX_FIELD_SECTION_SIZE, Tracked(bud));
+    let fields = match dec {
+        Ok(f) => f,
+        Err(BoundedError::Qpack(c)) => return Err(ReqError::Connection(c)),
+        Err(BoundedError::OverBudget) => return Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+    };
+    proof {
+        lemma_section_size(p@, MAX_FIELD_SECTION_SIZE);
+        lemma_section_expansion(p@, MAX_FIELD_SECTION_SIZE);
+        lemma_validate_lines(fields_view(fields@));
+        assert(fields_view(fields@).len() == fields@.len());
+    }
+    // The decoded lines' bytes and count, at most 77 per encoded byte; freeing the lines costs 2n + 1.
+    let ghost x: nat = fields_bytes(fields_view(fields@)) + fields@.len() + 1;
+    proof {
+        assert(x <= 77 * p@.len() + 1);
+    }
+    match *ph {
+        Phase::AwaitHeaders => {
+            let vr = validate_request_b(fields.as_slice(), Tracked(bud));
+            match vr {
+                Ok(h) => {
+                    let cl = content_length_b(fields.as_slice(), Tracked(bud));
+                    events.push(ReqEvent::Head(h));
+                    *ph = Phase::Body { cl_left: cl };
+                    // the free of the decoded lines
+                    tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                    Ok(())
+                },
+                Err(_) => {
+                    tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                    Err(ReqError::Stream(H3_MESSAGE_ERROR))
+                },
+            }
+        },
+        Phase::Body { cl_left } => {
+            let vt = validate_trailers_b(fields.as_slice(), Tracked(bud));
+            if vt {
+                events.push(ReqEvent::Trailers(fields));
+                *ph = Phase::Trailers { cl_left };
+                tick(Tracked(bud), 1);
+                Ok(())
+            } else {
+                tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+                Err(ReqError::Stream(H3_MESSAGE_ERROR))
+            }
+        },
+        Phase::Trailers { .. } => {
+            tick(Tracked(bud), 2 * fields.len() as u64 + 1);
+            Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
+        },
+    }
+}
+
+/// `flush` on the Budget API.
+fn flush_b(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(events).wf(),
+        room(*old(body), 0),
+        pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
+        old(bud).n() >= 1,
+    ensures
+        *final(body) is None,
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        pend(*old(body)).len() == 0 ==> final(events)@ == old(events)@,
+        pend(*old(body)).len() > 0 ==> final(events)@ == old(events)@.push(final(events)@.last())
+            && final(events)@.last()@ == SpecReqEvent::BodyBytes(pend(*old(body))) && body_nonempty(
+            final(events)@.last(),
+        ),
+        old(bud).n() - final(bud).n() <= 1,
+{
+    let mut cur: Option<CapVec<u8>> = None;
+    core::mem::swap(&mut cur, body);
+    match cur {
+        Some(b) => {
+            if b.len() > 0 {
+                events.push(ReqEvent::Body(b.into_vec()));
+            }
+            tick(Tracked(bud), 1);
+        },
+        None => {},
+    }
+}
+
+/// `step_skip` on the Budget API.
+fn step_skip_b(
+    r: &[u8],
+    Ghost(ph): Ghost<Phase>,
+    mode: &mut Mode,
+    Ghost(acc): Ghost<Seq<SpecReqEvent>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (res: Result<Option<usize>, ReqError>)
+    requires
+        mode_ok(*old(mode), ph),
+        *old(mode) is Unknown,
+        r@.len() > 0,
+        old(bud).n() >= c_st() * (r@.len() + 1),
+    ensures
+        stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
+        res is Ok && res->Ok_0 is Some,
+        step_cost_b(res, old(bud).n() - final(bud).n(), r@.len()),
+{
+    tick(Tracked(bud), 1);
+    let n = match *mode {
+        Mode::Unknown(n) => n,
+        _ => 0,
+    };
+    let d: usize = if n < r.len() as u64 {
+        n as usize
+    } else {
+        r.len()
+    };
+    *mode = if n == d as u64 {
+        Mode::Frames
+    } else {
+        Mode::Unknown(n - d as u64)
+    };
+    proof {
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rest(Mode::Unknown(n), ph, acc, r@ + t, f) == rest(*mode, ph, acc, r@.skip(d as int) + t, f) by {
+            lemma_skip_discard(r@, n, ph, acc, d as nat, t, f);
+            if n == d as u64 {
+                lemma_skip_zero(r@.skip(d as int) + t, ph, acc, f);
+            }
+        }
+    }
+    Ok(Some(d))
+}
+
+/// `step_data` on the Budget API: passes on the next bytes of a DATA payload, or the bytes the content-length still allows and then
+/// H3_MESSAGE_ERROR, into the call's one pending `body`, made at its first byte with room for the `r.len() + more`
+/// bytes this call has not consumed.
+fn step_data_b(
+    r: &[u8],
+    ph: &mut Phase,
+    mode: &mut Mode,
+    body: &mut Option<CapVec<u8>>,
+    more: usize,
+    Ghost(acc): Ghost<Seq<SpecReqEvent>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (res: Result<Option<usize>, ReqError>)
+    requires
+        mode_ok(*old(mode), *old(ph)),
+        *old(mode) is Data,
+        old(bud).n() >= c_st() * (r@.len() + 1) + fill_credit(*old(body), *old(ph), (r@.len() + more) as nat),
+        r@.len() > 0,
+        r@.len() + more <= usize::MAX,
+        room(*old(body), (r@.len() + more) as nat),
+    ensures
+        stepped(
+            r@,
+            *old(mode),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            *final(mode),
+            *final(ph),
+            add_body(acc, pend(*final(body))),
+            res,
+        ),
+        !(res matches Ok(None)),
+        *final(ph) is Body,
+        res matches Ok(Some(k)) ==> room(*final(body), (r@.len() - k + more) as nat),
+        room(*final(body), 0),
+        *old(body) is Some ==> *final(body) is Some,
+        fill_credit(*final(body), *final(ph), (r@.len() + more) as nat) <= fill_credit(
+            *old(body),
+            *old(ph),
+            (r@.len() + more) as nat,
+        ),
+        (old(bud).n() - final(bud).n()) + fill_credit(*final(body), *final(ph), (r@.len() + more) as nat) <= step_bound(res, r@.len())
+            + fill_credit(*old(body), *old(ph), (r@.len() + more) as nat),
+{
+    reveal(fill_credit);
+    let ghost ph0 = *ph;
+    let ghost m0 = *mode;
+    let ghost p0 = pend(*body);
+    let ghost a0 = add_body(acc, p0);
+    let n = match *mode {
+        Mode::Data(n) => n,
+        _ => 0,
+    };
+    let d: usize = if n < r.len() as u64 {
+        n as usize
+    } else {
+        r.len()
+    };
+    let over: Option<u64> = match *ph {
+        Phase::Body { cl_left: Some(c) } => if d as u64 > c {
+            Some(c)
+        } else {
+            None
+        },
+        _ => None,
+    };
+    // The bytes passed on: those the content-length still allows when the payload's exceed it.
+    let c: usize = match over {
+        Some(c) => c as usize,
+        None => d,
+    };
+    tick(Tracked(bud), 1);
+    if c > 0 {
+        let mut cur: Option<CapVec<u8>> = None;
+        core::mem::swap(&mut cur, body);
+        let mut b = match cur {
+            Some(b) => b,
+            None => {
+                // the allocation and its zero-fill (ruling R8), paid from `fill_credit`
+                tick(Tracked(bud), 1);
+                if r.len() + more > 0 {
+                    tick(Tracked(bud), (r.len() + more) as u64);
+                }
+                CapVec::new(r.len() + more)
+            },
+        };
+        let Ghost(_wp) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));
+        *body = Some(b);
+    }
+    proof {
+        assert(pend(*body) =~= p0 + r@.take(c as int));
+        lemma_add_body_assoc(acc, p0, r@.take(c as int));
+    }
+    if over.is_some() {
+        proof {
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rest(m0, ph0, a0, r@ + t, f) == (add_body(acc, pend(*body)), Some(ReqError::Stream(H3_MESSAGE_ERROR))) by {
+                lemma_data_over(r@, n, ph0, a0, t, f);
+            }
+        }
+        return Err(ReqError::Stream(H3_MESSAGE_ERROR));
+    }
+    if let Phase::Body { cl_left: Some(c) } = *ph {
+        *ph = Phase::Body { cl_left: Some(c - d as u64) };
+    }
+    *mode = if n == d as u64 {
+        Mode::Frames
+    } else {
+        Mode::Data(n - d as u64)
+    };
+    proof {
+        let a1 = add_body(acc, pend(*body));
+        assert(*ph == sub_cl(ph0, d as u64));
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rest(m0, ph0, a0, r@ + t, f) == rest(*mode, *ph, a1, r@.skip(d as int) + t, f) by {
+            lemma_data_discard(r@, n, ph0, a0, d as nat, t, f);
+            if n == d as u64 {
+                lemma_data_zero(r@.skip(d as int) + t, *ph, a1, f);
+            }
+        }
+    }
+    Ok(Some(d))
+}
+
+/// `step_frame` on the Budget API: the frame at the front of `r`, dispatched on its type before any payload is touched: an
+/// error from the header alone, a DATA or unknown header (its payload follows in a `Mode`), a
+/// complete HEADERS frame (the pending content returned first), or `Ok(None)` for a partial header or partial HEADERS
+/// frame. The header is parsed from `r`'s first 16 bytes at most (N5). `lo`: `r`'s first `lo` bytes are a buffer
+/// `buf_shape` allows, so a step that consumes ends after them.
+fn step_frame_b(
+    r: &[u8],
+    ph: &mut Phase,
+    mode: &mut Mode,
+    events: &mut CapVec<ReqEvent>,
+    body: &mut Option<CapVec<u8>>,
+    Ghost(acc): Ghost<Seq<SpecReqEvent>>,
+    Ghost(base): Ghost<nat>,
+    Ghost(lo): Ghost<int>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (res: Result<Option<usize>, ReqError>)
+    requires
+        *old(mode) is Frames,
+        old(bud).n() >= c_st() * (r@.len() + 1),
+        r@.len() > 0,
+        old(events).wf(),
+        ev_ok(old(events)@, base, old(events).cap(), *old(ph), *old(body)),
+        room(*old(body), 0),
+        0 <= lo <= r@.len(),
+        buf_shape(r@.take(lo)),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        final(events)@.len() >= old(events)@.len(),
+        final(events)@.take(old(events)@.len() as int) == old(events)@,
+        stepped(
+            r@,
+            *old(mode),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            *final(mode),
+            *final(ph),
+            add_body(push_all(acc, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
+            res,
+        ),
+        bodies_from(final(events)@, old(events)@.len() as int),
+        *final(body) == *old(body) || *final(body) is None,
+        res is Ok ==> ev_ok(final(events)@, base, final(events).cap(), *final(ph), *final(body)),
+        res is Err ==> err_ok(final(events)@, base, *final(body)),
+        ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * used(res, r@.len()),
+        res matches Ok(Some(k)) ==> lo < k,
+        step_cost_b(res, old(bud).n() - final(bud).n(), r@.len()),
+        res is Ok && *final(body) is None && !(*final(ph) is Trailers) ==> *old(body) is None && !(*old(
+            ph,
+        ) is Trailers),
+{
+    hide(rfc_headers);
+    hide(push_all);
+    hide(rfc_frame_header);
+    let ghost ph0 = *ph;
+    let ghost ev0 = events@;
+    let ghost p0 = pend(*body);
+    let ghost a0 = add_body(acc, p0);
+    proof {
+        lemma_no_event(ev0, acc);
+    }
+    let m = if r.len() < 16 {
+        r.len()
+    } else {
+        16
+    };
+    let hp = slice_subrange(r, 0, m);
+    proof {
+        assert(hp@ =~= r@.take(m as int));
+        lemma_header_take(r@, m as int);
+    }
+    let fh = parse_frame_header_w_b(hp, Tracked(bud));
+    let (ty, len, hdr_len) = match fh {
+        FrameHeader::Incomplete => {
+            proof {
+                assert forall|f: bool| #[trigger]
+                    rest(*mode, *ph, a0, r@, f) == finish(*mode, *ph, a0, r@.len(), f) by {}
+            }
+            return Ok(None);
+        },
+        FrameHeader::Complete { ty, len, hdr_len } => (ty, len, hdr_len),
+    };
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_frame_header_bounds(r@);
+        lemma_header_lo(r@, lo);
+    }
+    if let Some(e) = req_header_error(ph, ty, len) {
+        proof {
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rest(*mode, ph0, a0, r@ + t, f) == (a0, Some(e)) by {
+                lemma_frame_at(r@, ph0, a0, hdr_len as nat, ty, len, t, f);
+            }
+            lemma_err_ok(ev0, base, events.cap(), ph0, *body);
+        }
+        return Err(e);
+    }
+    if ty == FRAME_HEADERS {
+        let avail = r.len() - hdr_len;
+        if len > avail as u64 {
+            proof {
+                assert forall|f: bool| #[trigger]
+                    rest(*mode, *ph, a0, r@, f) == finish(*mode, *ph, a0, r@.len(), f) by {
+                    assert(r@.skip(hdr_len as int).len() < len);
+                }
+            }
+            return Ok(None);
+        }
+        let end = hdr_len + len as usize;
+        let payload = slice_subrange(r, hdr_len, end);
+        flush_b(events, body, Tracked(bud));
+        let ghost ev1 = events@;
+        proof {
+            lemma_concat_merge(acc, ev0, ev1, ev0.len() as int, p0);
+            lemma_headers_rest(r@, ph0, a0, hdr_len as nat, len, rfc_headers(ph0, payload@));
+        }
+        let hr = headers_frame_b(payload, ph, events, Tracked(bud));
+        proof {
+            if hr is Ok {
+                lemma_flush_push(acc, ev0, ev1, events@, p0);
+            }
+            lemma_tally(ev0, events@, base as int);
+        }
+        return match hr {
+            Err(e) => Err(e),
+            Ok(()) => Ok(Some(end)),
+        };
+    }
+    let ghost m0 = *mode;
+    *mode = if len == 0 {
+        Mode::Frames
+    } else if ty == FRAME_DATA {
+        Mode::Data(len)
+    } else {
+        Mode::Unknown(len)
+    };
+    proof {
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rest(m0, ph0, a0, r@ + t, f) == rest(*mode, *ph, a0, r@.skip(hdr_len as int) + t, f) by {
+            lemma_frame_at(r@, ph0, a0, hdr_len as nat, ty, len, t, f);
+            if len == 0 {
+                if ty == FRAME_DATA {
+                    lemma_data_zero(r@.skip(hdr_len as int) + t, *ph, a0, f);
+                } else {
+                    lemma_skip_zero(r@.skip(hdr_len as int) + t, *ph, a0, f);
+                }
+            }
+        }
+    }
+    Ok(Some(hdr_len))
+}
+
+/// `run` on the Budget API: consumes `s` from `(mode, ph)`: payload bytes are skipped or passed on straight from `s` into the call's one
+/// pending `body`, complete frames are processed, and it stops at a partial frame header or a partial HEADERS frame,
+/// returning where. `more`: the bytes of this call after `s`. `lo`: `s`'s first `lo` bytes are the buffer the call
+/// began with, never content.
+fn run_b(
+    s: &[u8],
+    ph: &mut Phase,
+    mode: &mut Mode,
+    events: &mut CapVec<ReqEvent>,
+    body: &mut Option<CapVec<u8>>,
+    more: usize,
+    Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+    Ghost(base): Ghost<nat>,
+    Ghost(lo): Ghost<int>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: Result<usize, ReqError>)
+    requires
+        mode_ok(*old(mode), *old(ph)),
+        old(bud).n() >= c_run() * (s@.len() + 1) + fill_credit(*old(body), *old(ph), (s@.len() - lo + more) as nat),
+        old(events).wf(),
+        ev_ok(old(events)@, base, old(events).cap(), *old(ph), *old(body)),
+        0 <= lo <= s@.len(),
+        buf_shape(s@.take(lo)),
+        lo > 0 ==> *old(mode) is Frames,
+        s@.len() - lo + more <= usize::MAX,
+        room(*old(body), (s@.len() - lo + more) as nat),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        final(events)@.len() >= old(events)@.len(),
+        final(events)@.take(old(events)@.len() as int) == old(events)@,
+        ran(
+            s@,
+            *old(mode),
+            *old(ph),
+            add_body(acc0, pend(*old(body))),
+            *final(mode),
+            *final(ph),
+            add_body(push_all(acc0, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
+            r,
+        ),
+        bodies_from(final(events)@, old(events)@.len() as int),
+        room(*final(body), 0),
+        match r {
+            Ok(n) => {
+                &&& ev_ok(final(events)@, base, final(events).cap(), *final(ph), *final(body))
+                &&& room(*final(body), more as nat)
+                &&& (old(bud).n() - final(bud).n()) + fill_credit(*final(body), *final(ph), more as nat) <= c_run() * (n + 1) + fill_credit(
+                    *old(body),
+                    *old(ph),
+                    (s@.len() - lo + more) as nat,
+                )
+                &&& (n == 0 || n > lo)
+                &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * n
+            },
+            Err(_) => {
+                &&& err_ok(final(events)@, base, *final(body))
+                &&& old(bud).n() - final(bud).n() <= c_run() * (s@.len() + 1) + fill_credit(*old(body), *old(ph), (s@.len() - lo + more) as nat)
+                &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int))) <= 77 * s@.len()
+            },
+        },
+{
+    let ghost m0 = *mode;
+    let ghost ph0 = *ph;
+    let ghost ev0 = events@;
+    let ghost p0 = pend(*body);
+    let ghost b0 = *body;
+    let ghost q0 = fill_credit(b0, ph0, (s@.len() - lo + more) as nat);
+    // the bytes not yet consumed (`lo` at least: the held ones are never content), and the body credit spent so far
+    let ghost mut remx: nat = (s@.len() - lo + more) as nat;
+    let ghost mut fill: nat = 0;
+    let ghost mut acc = acc0;
+    let ghost bs0 = bud.n();
+    let ghost mut work: int = 0;
+    let mut pos: usize = 0;
+    proof {
+        assert(s@.skip(0) =~= s@);
+        lemma_no_event(ev0, acc0);
+    }
+    while pos < s.len()
+        invariant
+            ev0 == old(events)@,
+            m0 == *old(mode),
+            ph0 == *old(ph),
+            p0 == pend(*old(body)),
+            pos <= s@.len(),
+            mode_ok(*mode, *ph),
+            events.wf(),
+            events.cap() == old(events).cap(),
+            events@.len() >= ev0.len(),
+            events@.take(ev0.len() as int) == ev0,
+            acc == push_all(acc0, views(events@.skip(ev0.len() as int))),
+            bodies_from(events@, ev0.len() as int),
+            ev_ok(events@, base, events.cap(), *ph, *body),
+            0 <= lo <= s@.len(),
+            buf_shape(s@.take(lo)),
+            pos < lo ==> pos == 0 && *mode is Frames,
+            s@.len() - lo + more <= usize::MAX,
+            pos < lo ==> remx == s@.len() - lo + more,
+            pos >= lo ==> remx == s@.len() - pos + more,
+            room(*body, remx),
+            b0 == *old(body),
+            q0 == fill_credit(b0, ph0, (s@.len() - lo + more) as nat),
+            pos == 0 || pos > lo,
+            fill + fill_credit(*body, *ph, remx) <= q0,
+            bs0 == old(bud).n(),
+            bs0 >= c_run() * (s@.len() + 1) + q0,
+            work == bs0 - bud.n(),
+            work <= c_run() * pos + fill,
+            ev_lines(views(events@.skip(ev0.len() as int))) <= 77 * pos,
+            forall|t: Seq<u8>, f: bool| #[trigger]
+                rest(m0, ph0, add_body(acc0, p0), s@ + t, f) == rest(
+                    *mode,
+                    *ph,
+                    add_body(acc, pend(*body)),
+                    s@.skip(pos as int) + t,
+                    f,
+                ),
+        decreases s@.len() - pos,
+    {
+        let ghost w_it: int = work;
+        let r = slice_subrange(s, pos, s.len());
+        // this iteration's own unit
+        tick(Tracked(bud), 1);
+        let ghost m1 = *mode;
+        let ghost ph1 = *ph;
+        let ghost acc1 = acc;
+        let ghost ev1 = events@;
+        let ghost b1 = *body;
+        let ghost rem: nat = remx;
+        let ghost q1 = fill_credit(b1, ph1, rem);
+        proof {
+            assert(r@ =~= s@.skip(pos as int));
+        }
+        let ghost bi = bud.n();
+        let res = match *mode {
+            Mode::Frames => {
+                let ghost l: int = if pos < lo {
+                    lo
+                } else {
+                    0
+                };
+                proof {
+                    if pos < lo {
+                        assert(r@ =~= s@);
+                    } else {
+                        assert(r@.take(0) =~= Seq::<u8>::empty());
+                    }
+                }
+                step_frame_b(r, ph, mode, events, body, Ghost(acc), Ghost(base), Ghost(l), Tracked(bud))
+            },
+            Mode::Unknown(_) => step_skip_b(r, Ghost(*ph), mode, Ghost(add_body(acc, pend(*body))), Tracked(bud)),
+            Mode::Data(_) => step_data_b(r, ph, mode, body, more, Ghost(acc), Tracked(bud)),
+        };
+        proof {
+            let w: int = bi - bud.n();
+            if m1 is Data {
+                assert(rem == r@.len() + more);
+            } else {
+                if m1 is Frames && res is Ok {
+                    lemma_fc_frame(b1, ph1, *body, *ph, rem);
+                }
+                lemma_step_charge_b(w, step_bound(res, r@.len()), q1, fill_credit(*body, *ph, rem), res is Ok);
+            }
+            // the step's charge, its body buffer's zero-fill paid from `fill_credit`
+            assert(res is Ok ==> w + fill_credit(*body, *ph, rem) <= step_bound(res, r@.len()) + q1);
+            assert(res is Ok ==> fill_credit(*body, *ph, rem) <= q1);
+            assert(w <= step_bound(res, r@.len()) + q1);
+            if !(m1 is Frames) {
+                lemma_no_event(ev1, acc1);
+                assert(events@ == ev1);
+                if res is Err {
+                    lemma_err_ok(events@, base, events.cap(), *ph, *body);
+                }
+            }
+            lemma_tally(ev1, events@, ev0.len() as int);
+            lemma_views_split(ev1, events@, ev0.len() as int);
+            lemma_bodies_trans(ev0.len() as int, ev1, events@);
+            lemma_push_all_append(
+                acc0,
+                views(ev1.skip(ev0.len() as int)),
+                views(events@.skip(ev1.len() as int)),
+            );
+            acc = push_all(acc1, views(events@.skip(ev1.len() as int)));
+            work = bs0 - bud.n();
+        }
+        match res {
+            Err(e) => {
+                return Err(e);
+            },
+            Ok(None) => {
+                proof {
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
+                    let w: int = work - w_it - 1;
+                    lemma_fc_mono(*body, *ph, more as nat, rem);
+                    lemma_run_none_b(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);
+                }
+                return Ok(pos);
+            },
+            Ok(Some(k)) => {
+                proof {
+                    assert(r@.skip(k as int) =~= s@.skip(pos + k));
+                    assert forall|t: Seq<u8>, f: bool| #[trigger]
+                        rest(m0, ph0, add_body(acc0, p0), s@ + t, f) == rest(
+                            *mode,
+                            *ph,
+                            add_body(acc, pend(*body)),
+                            s@.skip(pos + k) + t,
+                            f,
+                        ) by {
+                        assert(rest(m1, ph1, add_body(acc1, pend(b1)), r@ + t, f) == rest(
+                            *mode,
+                            *ph,
+                            add_body(acc, pend(*body)),
+                            r@.skip(k as int) + t,
+                            f,
+                        ));
+                    }
+                    lemma_fc_mono(*body, *ph, (s@.len() - (pos + k) + more) as nat, rem);
+                    let ghost q2 = fill_credit(*body, *ph, rem);
+                    // the credit this step spent
+                    fill = (fill + q1 - q2) as nat;
+                    remx = (s@.len() - (pos + k) + more) as nat;
+                }
+                pos = pos + k;
+            },
+        }
+    }
+    proof {
+        assert(s@.skip(pos as int) =~= Seq::<u8>::empty());
+        lemma_settled_empty(*mode, *ph, add_body(acc, pend(*body)));
+    }
+    Ok(pos)
+}
+
+
+impl RequestStream {
+    /// `emit_body` on the Budget API.
+    fn emit_body_b(&mut self, events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(events).wf(),
+            room(*old(body), 0),
+            pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
+            old(bud).n() >= 1,
+        ensures
+            *final(body) is None,
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            final(events)@.len() <= old(events)@.len() + 1,
+            pend(*old(body)).len() == 0 ==> final(events)@.len() == old(events)@.len(),
+            ev_lines(views(final(events)@.skip(old(events)@.len() as int))) == 0,
+            nbody(views(final(events)@.skip(old(events)@.len() as int))) <= if *old(body) is Some {
+                1nat
+            } else {
+                0nat
+            },
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            bodies_from(final(events)@, old(events)@.len() as int),
+            concat_bodies(final(self).emitted@) == acc_of(*old(self), pend(*old(body))),
+            ready(*old(self), acc_of(*old(self), pend(*old(body)))) ==> ready(
+                *final(self),
+                concat_bodies(final(self).emitted@),
+            ),
+            final(self).all == old(self).all,
+            final(self).buf == old(self).buf,
+            final(self).phase == old(self).phase,
+            final(self).mode == old(self).mode,
+            final(self).done == old(self).done,
+            old(bud).n() - final(bud).n() <= 1,
+    {
+        let ghost e0 = events@;
+        let ghost p = pend(*body);
+        let ghost a = concat_bodies(self.emitted@);
+        flush_b(events, body, Tracked(bud));
+        let ghost v = views(events@.skip(e0.len() as int));
+        proof {
+            lemma_concat_merge(a, e0, events@, e0.len() as int, p);
+            lemma_no_event(e0, a);
+            lemma_push_all_append(Seq::empty(), self.emitted@, v);
+        }
+        self.emitted = Ghost(self.emitted@ + v);
+    }
+
+    /// `advance_b`'s step when `buf` holds bytes: tops it up from `data[j..]`, runs over it, and drops what it consumed (split from `advance_b` for the proof budget).
+    #[verifier::spinoff_prover]
+    fn advance_buf_b(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        events: &mut CapVec<ReqEvent>,
+        body: &mut Option<CapVec<u8>>,
+        Ghost(base): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            old(self).buf@.len() > 0,
+            old(bud).n() >= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
+                *old(body),
+                old(self).phase,
+                (data@.len() - j) as nat,
+            ),
+            ready(*old(self), acc_of(*old(self), pend(*old(body)))),
+            !old(self).done,
+            j < data@.len(),
+            old(events).wf(),
+            ev_ok(old(events)@, base, old(events).cap(), old(self).phase, *old(body)),
+            room(*old(body), (data@.len() - j) as nat),
+        ensures
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            bodies_from(final(events)@, old(events)@.len() as int),
+            !final(self).done,
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            room(*final(body), 0),
+            match r {
+                Ok(j2) => {
+                    &&& j < j2 <= data@.len()
+                    &&& final(self).all@ == old(self).all@ + data@.subrange(j as int, j2 as int)
+                    &&& ready(*final(self), acc_of(*final(self), pend(*final(body))))
+                    &&& ev_ok(final(events)@, base, final(events).cap(), final(self).phase, *final(body))
+                    &&& room(*final(body), (data@.len() - j2) as nat)
+                    &&& adv_cost_b(
+                        old(bud).n() - final(bud).n(),
+                        old(self).buf@.len(),
+                        final(self).buf@.len(),
+                        fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                        fill_credit(*final(body), final(self).phase, (data@.len() - j2) as nat),
+                        (j2 - j) as nat,
+                        j2 < data@.len(),
+                    )
+                    &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
+                        + 77 * final(self).buf@.len() <= 77 * old(self).buf@.len() + 77 * (j2 - j)
+                },
+                Err(e) => {
+                    &&& final(self).all@ == old(self).all@ + data@.skip(j as int)
+                    &&& forall|f: bool| #[trigger]
+                        rfc_request_stream(final(self).all@, f) == (
+                            acc_of(*final(self), pend(*final(body))),
+                            Some(e),
+                        )
+                    &&& err_ok(final(events)@, base, *final(body))
+                    &&& base + MAX_REQ_EVENTS <= final(events).cap()
+                    &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
+                        *old(body),
+                        old(self).phase,
+                        (data@.len() - j) as nat,
+                    )
+                    &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
+                        <= 77 * old(self).buf@.len() + 77 * (data@.len() - j)
+                },
+            },
+    {
+        hide(rfc_frame_header);
+        let ghost em1 = self.emitted@;
+        let ghost ev1 = events@;
+        let ghost acc = concat_bodies(em1);
+        let ghost m1 = self.mode;
+        let ghost ph1 = self.phase;
+        let ghost a1 = add_body(acc, pend(*body));
+        let ghost b_in = *body;
+        let ghost b0 = self.buf@;
+        let ghost all0 = self.all@;
+        let ghost bt = bud.n();
+        let k = self.top_up_b(data, j, Tracked(bud));
+        let ghost wt: int = bt - bud.n();
+        let ghost all2 = self.all@;
+        let ghost b = self.buf@;
+        proof {
+            lemma_split_append(all0, a1, m1, ph1, b0, data@.subrange(j as int, j + k));
+            assert(b.take(b0.len() as int) =~= b0);
+        }
+        let more = data.len() - (j + k);
+        let ghost bi = bud.n();
+        let res = run_b(
+            self.buf.as_slice(),
+            &mut self.phase,
+            &mut self.mode,
+            events,
+            body,
+            more,
+            Ghost(acc),
+            Ghost(base),
+            Ghost(b0.len() as int),
+            Tracked(bud),
+        );
+        let ghost wr: int = bi - bud.n();
+        let ghost v = views(events@.skip(ev1.len() as int));
+        let ghost a2 = add_body(push_all(acc, v), pend(*body));
+        self.emitted = Ghost(em1 + v);
+        proof {
+            lemma_push_all_append(Seq::empty(), em1, v);
+            assert(acc_of(*self, pend(*body)) == a2);
+        }
+        match res {
+            Err(e) => {
+                let ghost t = data@.skip(j + k);
+                self.all = Ghost(all2 + t);
+                proof {
+                    lemma_run_err(all2, a1, m1, ph1, b, a2, e);
+                    assert(all2 + t =~= old(self).all@ + data@.skip(j as int));
+                    assert forall|f: bool| #[trigger] rfc_request_stream(all2 + t, f) == (a2, Some(e)) by {}
+                }
+                tick(Tracked(bud), 1);
+                Err(e)
+            },
+            Ok(n) => {
+                let ghost bd = bud.n();
+                let Ghost(_wd0) = self.buf.drop_front_b(n, Tracked(bud));
+                let ghost wd: int = bd - bud.n();
+                proof {
+                    lemma_run_ok(all2, a1, m1, ph1, b, self.mode, self.phase, a2, n);
+                    lemma_buf_bound(self.buf@);
+                    // A call that goes on keeps at most 16 bytes or only bytes of this call: a complete frame
+                    // is no buffer `buf_shape` allows, so `run` consumed past the held bytes.
+                    if j + k < data.len() && n == 0 {
+                        assert(b.skip(0) =~= b);
+                        lemma_held_small(b);
+                    }
+                    lemma_adv_buf_b(
+                        wt,
+                        wr,
+                        wd,
+                        b0.len(),
+                        k as nat,
+                        n as nat,
+                        fill_credit(b_in, ph1, (data@.len() - j) as nat),
+                        fill_credit(*body, self.phase, (data@.len() - (j + k)) as nat),
+                        j + k < data.len(),
+                    );
+                }
+                tick(Tracked(bud), 1);
+                Ok(j + k)
+            },
+        }
+    }
+
+    /// `advance` on the Budget API: one step through `data[j..]`: with `buf` empty, runs straight over `data[j..]` and keeps
+    /// its unconsumed tail; otherwise moves just enough of `data` into `buf` to complete its
+    /// frame header or HEADERS frame, then runs over `buf` and drops what it consumed.
+    #[verifier::spinoff_prover]
+    fn advance_b(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        events: &mut CapVec<ReqEvent>,
+        body: &mut Option<CapVec<u8>>,
+        Ghost(base): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            old(bud).n() >= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
+                *old(body),
+                old(self).phase,
+                (data@.len() - j) as nat,
+            ),
+            ready(*old(self), acc_of(*old(self), pend(*old(body)))),
+            !old(self).done,
+            j < data@.len(),
+            old(events).wf(),
+            ev_ok(old(events)@, base, old(events).cap(), old(self).phase, *old(body)),
+            room(*old(body), (data@.len() - j) as nat),
+        ensures
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            bodies_from(final(events)@, old(events)@.len() as int),
+            !final(self).done,
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            room(*final(body), 0),
+            match r {
+                Ok(j2) => {
+                    &&& j < j2 <= data@.len()
+                    &&& final(self).all@ == old(self).all@ + data@.subrange(j as int, j2 as int)
+                    &&& ready(*final(self), acc_of(*final(self), pend(*final(body))))
+                    &&& ev_ok(final(events)@, base, final(events).cap(), final(self).phase, *final(body))
+                    &&& room(*final(body), (data@.len() - j2) as nat)
+                    &&& adv_cost_b(
+                        old(bud).n() - final(bud).n(),
+                        old(self).buf@.len(),
+                        final(self).buf@.len(),
+                        fill_credit(*old(body), old(self).phase, (data@.len() - j) as nat),
+                        fill_credit(*final(body), final(self).phase, (data@.len() - j2) as nat),
+                        (j2 - j) as nat,
+                        j2 < data@.len(),
+                    )
+                    &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
+                        + 77 * final(self).buf@.len() <= 77 * old(self).buf@.len() + 77 * (j2 - j)
+                },
+                Err(e) => {
+                    &&& final(self).all@ == old(self).all@ + data@.skip(j as int)
+                    &&& forall|f: bool| #[trigger]
+                        rfc_request_stream(final(self).all@, f) == (
+                            acc_of(*final(self), pend(*final(body))),
+                            Some(e),
+                        )
+                    &&& err_ok(final(events)@, base, *final(body))
+                    &&& base + MAX_REQ_EVENTS <= final(events).cap()
+                    &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
+                        *old(body),
+                        old(self).phase,
+                        (data@.len() - j) as nat,
+                    )
+                    &&& ev_lines(views(final(events)@.skip(old(events)@.len() as int)))
+                        <= 77 * old(self).buf@.len() + 77 * (data@.len() - j)
+                },
+            },
+    {
+        hide(rfc_frame_header);
+        let ghost em1 = self.emitted@;
+        let ghost ev1 = events@;
+        let ghost acc = concat_bodies(em1);
+        let ghost m1 = self.mode;
+        let ghost ph1 = self.phase;
+        let ghost a1 = add_body(acc, pend(*body));
+        let ghost b_in = *body;
+        if self.buf.len() == 0 {
+            let s = slice_subrange(data, j, data.len());
+            let ghost all1 = self.all@;
+            proof {
+                lemma_split_append(all1, a1, m1, ph1, self.buf@, s@);
+                assert(self.buf@ + s@ =~= s@);
+                assert(s@ =~= data@.subrange(j as int, data@.len() as int));
+                assert(s@.take(0) =~= Seq::<u8>::empty());
+                lemma_shape_empty();
+            }
+            let ghost bi = bud.n();
+            let res = run_b(
+                s,
+                &mut self.phase,
+                &mut self.mode,
+                events,
+                body,
+                0,
+                Ghost(acc),
+                Ghost(base),
+                Ghost(0),
+                Tracked(bud),
+            );
+            let ghost wr: int = bi - bud.n();
+            let ghost v = views(events@.skip(ev1.len() as int));
+            let ghost a2 = add_body(push_all(acc, v), pend(*body));
+            self.emitted = Ghost(em1 + v);
+            self.all = Ghost(all1 + s@);
+            proof {
+                lemma_push_all_append(Seq::empty(), em1, v);
+                assert(acc_of(*self, pend(*body)) == a2);
+            }
+            match res {
+                Err(e) => {
+                    proof {
+                        lemma_run_err(all1 + s@, a1, m1, ph1, s@, a2, e);
+                        assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
+                        assert forall|f: bool| #[trigger] rfc_request_stream(self.all@, f) == (a2, Some(e)) by {
+                            assert(rfc_request_stream(self.all@ + Seq::empty(), f) == (a2, Some(e)));
+                        }
+                    }
+                    tick(Tracked(bud), 1);
+                    Err(e)
+                },
+                Ok(n) => {
+                    let tail = slice_subrange(s, n, s.len());
+                    proof {
+                        assert(tail@ =~= s@.skip(n as int));
+                        lemma_buf_bound(tail@);
+                    }
+                    // It fits: the queue is empty and `tail` is under REQ_BUF_CAP (`lemma_buf_bound`); 2 per byte.
+                    let ghost bp = bud.n();
+                    let Ghost(wp0) = self.buf.push_slice_b(tail, Tracked(bud));
+                    let ghost wp: int = bp - bud.n();
+                    proof {
+                        assert(self.buf@ =~= s@.skip(n as int));
+                        lemma_run_ok(all1 + s@, a1, m1, ph1, s@, self.mode, self.phase, a2, n);
+                        assert(wp == 2 * tail@.len());
+                        lemma_adv_empty_b(
+                            wr,
+                            wp,
+                            n as nat,
+                            tail@.len(),
+                            fill_credit(b_in, ph1, (data@.len() - j) as nat),
+                            fill_credit(*body, self.phase, 0),
+                        );
+                    }
+                    tick(Tracked(bud), 1);
+                    Ok(data.len())
+                },
+            }
+        } else {
+            self.advance_buf_b(data, j, events, body, Ghost(base), Tracked(bud))
+        }
+    }
+
+    /// `top_up` on the Budget API: appends `data[j..j + k]` to a non-empty `buf`, with `k` just enough to complete its frame
+    /// header (at most 16 bytes in all) or its HEADERS frame (at most REQ_BUF_CAP bytes in all). The header is parsed
+    /// from `buf`'s first 16 bytes at most (N5).
+    fn top_up_b(&mut self, data: &[u8], j: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            old(bud).n() >= 2 * (data@.len() - j) + 18,
+            old(self).buf.wf(),
+            old(self).buf.cap() == REQ_BUF_CAP,
+            buf_shape(old(self).buf@),
+            old(self).buf@.len() > 0,
+            j < data@.len(),
+        ensures
+            0 < r <= data@.len() - j,
+            final(self).buf.wf(),
+            final(self).buf@ == old(self).buf@ + data@.subrange(j as int, j + r),
+            final(self).all@ == old(self).all@ + data@.subrange(j as int, j + r),
+            final(self).buf@.len() <= REQ_BUF_CAP,
+            final(self).phase == old(self).phase,
+            final(self).mode == old(self).mode,
+            final(self).emitted@ == old(self).emitted@,
+            final(self).done == old(self).done,
+            final(self).buf.cap() == old(self).buf.cap(),
+            // the header parse (at most 17), the push (2 per byte) and 1: no term in the bytes held
+            old(bud).n() - final(bud).n() <= 2 * r + 18,
+            // a call that goes on holds a full frame header (at most 16 bytes) or a complete frame
+            r < data@.len() - j ==> final(self).buf@.len() <= 16 || (rfc_frame_header(final(self).buf@) matches Some(
+                (h, _, len),
+            ) && final(self).buf@.len() == h + len),
+    {
+        proof {
+            lemma_frame_header_bounds(self.buf@);
+            lemma_buf_bound(self.buf@);
+        }
+        let bl = self.buf.len();
+        let q = self.buf.as_slice();
+        let m = if bl < 16 {
+            bl
+        } else {
+            16
+        };
+        let hp = slice_subrange(q, 0, m);
+        proof {
+            assert(hp@ =~= q@.take(m as int));
+            lemma_header_take(q@, m as int);
+        }
+        // The header parse's proved cost: at most c_fhdr() (17).
+        let fh = parse_frame_header_w_b(hp, Tracked(bud));
+        let need: usize = match fh {
+            FrameHeader::Incomplete => 16 - bl,
+            FrameHeader::Complete { len, hdr_len, .. } => hdr_len + len as usize - bl,
+        };
+        let avail = data.len() - j;
+        let k = if avail < need {
+            avail
+        } else {
+            need
+        };
+        let piece = slice_subrange(data, j, j + k);
+        let ghost q0 = q@;
+        // It fits: `buf` plus `piece` is at most one frame header or one HEADERS frame (REQ_BUF_CAP).
+        let Ghost(_wp) = self.buf.push_slice_b(piece, Tracked(bud));
+        self.all = Ghost(self.all@ + piece@);
+        proof {
+            if k < avail {
+                if let FrameHeader::Complete { len, hdr_len, .. } = fh {
+                    lemma_header_extend(q0, piece@);
+                }
+            }
+        }
+        tick(Tracked(bud), 1);
+        k
+    }
+
+    /// `on_data` on the Budget API: feeds the next `data` (`fin`: the stream ends after it). Afterwards the cumulative events,
+    /// with body chunks concatenated, and the error are exactly `rfc_request_stream` of every
+    /// byte received, so they don't depend on how the bytes were chunked. A call returns at most
+    /// MAX_REQ_EVENTS events, its content in one Body, and costs at most `c_req()` per byte given plus `c_frame()` per
+    /// byte held before it (the frame it may complete from them).
+    pub fn on_data_b(&mut self, data: &[u8], fin: bool, events: &mut CapVec<ReqEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        (),
+        ReqError,
+    >)
+        requires
+            old(bud).n() >= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
+            old(self).wf(),
+            !old(self).done(),
+            old(events).wf(),
+            old(events)@.len() + MAX_REQ_EVENTS <= old(events).cap(),
+        ensures
+            fed(*old(self), *final(self), data@, fin, *old(events), *final(events), r, 0),
+            old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
+    {
+        hide(rfc_req);
+        hide(rfc_skip);
+        hide(rfc_data);
+        hide(rfc_headers);
+        hide(ready);
+        hide(push_all);
+        hide(ev_lines);
+        hide(nbody);
+        let ghost all0 = self.all@;
+        let ghost ev0 = events@;
+        let ghost base = ev0.len();
+        let ghost b0 = self.buf@.len();
+        let mut body: Option<CapVec<u8>> = None;
+        let ghost bs0 = bud.n();
+        let ghost mut work: int = 0;
+        let mut j: usize = 0;
+        proof {
+            assert(events@.take(ev0.len() as int) =~= ev0);
+            assert(events@.skip(ev0.len() as int) =~= Seq::<ReqEvent>::empty());
+            assert(views(Seq::<ReqEvent>::empty()) =~= Seq::<SpecReqEvent>::empty());
+            lemma_tally_empty();
+            assert(self.emitted@ + Seq::<SpecReqEvent>::empty() =~= self.emitted@);
+            assert(all0 + data@.take(0) =~= all0);
+            lemma_fc_mono(body, self.phase, data@.len(), data@.len());
+        }
+        while j < data.len()
+            invariant
+                j <= data@.len(),
+                !self.done,
+                ready(*self, acc_of(*self, pend(body))),
+                all0 == old(self).all@,
+                ev0 == old(events)@,
+                base == ev0.len(),
+                b0 == old(self).buf@.len(),
+                self.all@ == all0 + data@.take(j as int),
+                grew(*old(self), *self, ev0, events@),
+                bodies_from(events@, ev0.len() as int),
+                events.wf(),
+                events.cap() == old(events).cap(),
+                ev_ok(events@, base, events.cap(), self.phase, body),
+                room(body, (data@.len() - j) as nat),
+                bs0 == old(bud).n(),
+                bs0 >= c_req() * (data@.len() + 16) + c_frame() * b0,
+                work == bs0 - bud.n(),
+                work + c_run() * self.buf@.len() + fill_credit(body, self.phase, (data@.len() - j) as nat) <= c_pot()
+                    * b0 + c_it() * j + j + data@.len(),
+                j < data@.len() ==> work + c_pot() * self.buf@.len() + fill_credit(
+                    body,
+                    self.phase,
+                    (data@.len() - j) as nat,
+                ) <= c_pot() * b0 + c_it() * j + j + data@.len(),
+                ev_lines(views(events@.skip(ev0.len() as int))) + 77 * self.buf@.len() <= 77 * b0 + 77 * j,
+            decreases data@.len() - j,
+        {
+            let ghost w_it: int = work;
+            let ghost s1 = *self;
+            let ghost e1 = events@;
+            // this iteration's own unit
+            tick(Tracked(bud), 1);
+            let res = self.advance_b(data, j, events, &mut body, Ghost(base), Tracked(bud));
+            proof {
+                reveal(adv_cost_b);
+                lemma_bodies_trans(ev0.len() as int, e1, events@);
+                lemma_grew_trans(*old(self), s1, *self, ev0, e1, events@);
+                lemma_tally(e1, events@, ev0.len() as int);
+                work = bs0 - bud.n();
+            }
+            match res {
+                Err(e) => {
+                    proof {
+                        assert(all0 + data@.take(j as int) + data@.skip(j as int) =~= all0 + data@);
+                    }
+                    let ghost s2 = *self;
+                    let ghost e2 = events@;
+                    let ghost bw = bud.n();
+                    self.emit_body_b(events, &mut body, Tracked(bud));
+                    proof {
+                        lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
+                        lemma_bodies_trans(ev0.len() as int, e2, events@);
+                        lemma_tally(e2, events@, ev0.len() as int);
+                    }
+                    self.done = true;
+                    return Err(e);
+                },
+                Ok(j2) => {
+                    proof {
+                        assert(all0 + data@.take(j as int) + data@.subrange(j as int, j2 as int)
+                            =~= all0 + data@.take(j2 as int));
+                    }
+                    j = j2;
+                },
+            }
+        }
+        let ghost e2 = events@;
+        let ghost s2 = *self;
+        self.emit_body_b(events, &mut body, Tracked(bud));
+        proof {
+            lemma_grew_trans(*old(self), s2, *self, ev0, e2, events@);
+            lemma_bodies_trans(ev0.len() as int, e2, events@);
+            lemma_tally(e2, events@, ev0.len() as int);
+            work = bs0 - bud.n();
+        }
+        let ghost acc = concat_bodies(self.emitted@);
+        proof {
+            assert(data@.take(j as int) =~= data@);
+            lemma_ready_end(*self, acc, fin);
+        }
+        if !fin {
+            return Ok(());
+        }
+        self.done = true;
+        let frames = match self.mode {
+            Mode::Frames => true,
+            _ => false,
+        };
+        if !frames || self.buf.len() > 0 {
+            tick(Tracked(bud), 1);
+            return Err(ReqError::Connection(H3_FRAME_ERROR));
+        }
+        let cl = match self.phase {
+            Phase::AwaitHeaders => {
+                tick(Tracked(bud), 1);
+                return Err(ReqError::Stream(H3_REQUEST_INCOMPLETE));
+            },
+            Phase::Body { cl_left } => cl_left,
+            Phase::Trailers { cl_left } => cl_left,
+        };
+        if let Some(left) = cl {
+            if left != 0 {
+                tick(Tracked(bud), 1);
+                return Err(ReqError::Stream(H3_MESSAGE_ERROR));
+            }
+        }
+        let ghost e3 = events@;
+        events.push(ReqEvent::End);
+        proof {
+            lemma_views_push(e3, ev0.len() as int, ReqEvent::End);
+            lemma_tally_push(views(e3.skip(ev0.len() as int)), SpecReqEvent::End);
+            lemma_push_all_push(Seq::empty(), self.emitted@, SpecReqEvent::End);
+            assert(old(self).emitted@ + views(e3.skip(ev0.len() as int)).push(SpecReqEvent::End)
+                =~= self.emitted@.push(SpecReqEvent::End));
+        }
+        self.emitted = Ghost(self.emitted@.push(SpecReqEvent::End));
+        tick(Tracked(bud), 2);
+        Ok(())
     }
 }
 

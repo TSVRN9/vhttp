@@ -1,0 +1,767 @@
+//! `QuicServerApi` (SC-1b, design §7.1, §9.3): one QUIC+TLS+HTTP/3 connection's frozen contract, today's
+//! `quictls::server::QuicServer`, to be implemented as `QuicServerG<C: ConnApi, T: TlsApi, H: H3Api, S: H3ServerApi>`
+//! (fills QT-*), which reaches the connection and h3 only through `S`. It is stated over the view `SpecQuicServer`
+//! (api_spec/qs_view.rs). Each method ensures its step relation: Task 19's (`accepted_ok`, `receive_step`,
+//! `transmit_step`, `timeout_step`, `pump_step`, `respond_step`, api_spec/qs_step.rs), or, for the calls Task 19 left
+//! without one, `qs_poll_cids_step`, `qs_reset_step` and `qs_retire_step` below, each today's ensures with its
+//! composition through `H3ServerApi` and its frame. Events come back by move.
+//!
+//! Named fills, not stated here (S19's split; each a strengthening §7.5 allows): `accepted_ok`'s Retry clauses
+//! (§9.11, SH-9/QT; `accept` takes no `RetryInfo` until that type exists), the TLS transcript relation inside
+//! `receive_step` (QT-*), `pump_step`'s composition (QT-*).
+//!
+//! The satisfiability witnesses (§7.3) are relative to the connection's, as `H3ServerApi`'s are: each `sat_qs_*`
+//! takes as premises the connection-level facts `ConnApi`'s witness (Task 20) supplies.
+use vstd::prelude::*;
+
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_view::*;
+use crate::glue::{Rand, TlsCall};
+#[cfg(verus_keep_ghost)]  // N9 and N11 (SCT-R10): the shell's `QsNeeds::lemma_issues` and `lemma_routed`, one call each
+pub use crate::cids::{lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
+use byteq::budget::Budget;
+use byteq::capvec::CapVec;
+use h3::message::{Response, SpecResponse};
+use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+use quic::api_spec::conn_view::SpecConn;
+#[allow(unused_imports)]
+use quic::api_spec::conn_vocab::*;
+use quic::api_spec::h3s_compose::*;
+use quic::api_spec::h3s_view::SpecH3Server;
+use quic::codes::MAX_CID_LEN;
+use quic::conn::{B_PUMP, RAND_LEN};
+use quic::datagram::{PathId, MAX_DATAGRAM};
+use quic::h3_server_api::SendError;
+use quic::h3s_event::AppEvent;
+use quic::h3_server_api::*;
+use quic::payload::PacketKind;
+use quic::route::CidUpdate;
+use quic::tp::TransportParams;
+use tls::api_spec::SpecTls;
+use tls::config::ServerConfig;
+use tls::flight::Level;
+// Spec fns: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
+use h3::api::cost_log2;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{fields_size, resp_fields};
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_droppable;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pipe_receive_step;
+
+verus! {
+
+/// `Rand`'s view.
+pub open spec fn qs_rand(r: Rand) -> SpecRand {
+    SpecRand { conn: r.conn@, refeed: r.refeed@, complete: r.complete@, tls: r.tls@ }
+}
+
+/// What callers may use of `wf`: no 1-RTT key outlives a failed handshake, the CRYPTO memory bound (D6), three key
+/// slots, and the glue's own invariant.
+pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
+    &&& v.v_one_rtt_forgotten()
+    &&& v_crypto_held_ok(v.v_conn_spec())
+    &&& v.keys.len() == 3
+    &&& h3s_inv(v.h3s)
+}
+
+/// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
+/// key slots move.
+pub open spec fn qs_poll_cids_step(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>) -> bool {
+    &&& qs_ensures_poll_cid_updates(old, new, Seq::empty(), out)
+    &&& qs_h3s_only(old, new)
+    &&& conn_step_poll_cid_updates(old.h3s.conn, new.h3s.conn, Seq::empty(), out)
+    &&& h3s_conn_only(old.h3s, new.h3s)
+}
+
+/// `on_reset_candidate(tail, now) -> ev`: today's ensures; the connection's step on the tail, then h3's `pump`; only
+/// the glue and the key slots move.
+#[verifier::opaque]
+pub open spec fn qs_reset_step(
+    old: SpecQuicServer,
+    tail: Seq<u8>,
+    now: u64,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+) -> bool {
+    &&& qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev)
+    // N6: one pump's events.
+    &&& ev.len() <= qs_ev_cap()
+    &&& qs_h3s_only(old, new)
+    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev)
+}
+
+/// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
+/// measure not raised); only the glue and the key slots move.
+pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
+    &&& qs_ensures_retire_closed(old, new)
+    &&& qs_h3s_only(old, new)
+    // N7 (COORD-R3): the paths kept.
+    &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
+    &&& h3s_held_ok(new.h3s)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+/// When `send_response` may refuse (rule 5): where the glue may (`allowed_h3s_send_err`: `Busy` while earlier output
+/// waits for send room, `Rejected` where h3 may refuse or the response is over what the glue holds at once).
+pub open spec fn allowed_qs_send_err(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool, e: SendError) -> bool {
+    allowed_h3s_send_err(v.h3s, id, r, fin, e)
+}
+
+/// `allowed_qs_send_err` is not vacuous: with nothing waiting, `Busy` is refused.
+proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool)
+    requires
+        v.h3s.pending.len() == 0,
+    ensures
+        !allowed_qs_send_err(v, id, r, fin, SendError::Busy),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+/// When `send_body` may refuse (rule 5): where the glue may (`allowed_h3s_body_err`).
+pub open spec fn allowed_qs_body_err(v: SpecQuicServer, id: u64, d: Seq<u8>, e: SendError) -> bool {
+    allowed_h3s_body_err(v.h3s, id, d, e)
+}
+
+/// `allowed_qs_body_err` is not vacuous: with nothing waiting, `Busy` is refused.
+proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8>)
+    requires
+        v.h3s.pending.len() == 0,
+    ensures
+        !allowed_qs_body_err(v, id, d, SendError::Busy),
+{
+}
+
+/// Cost constants (§7.5: set with headroom, at most the shell turn's per unit, at least `H3ServerApi`'s and the
+/// TLS step's; a fill may lower one, never raise it without a ruling): per byte, per call, per tree level.
+/// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one call makes of `H3ServerApi`'s and `TlsApi`'s calls
+/// (`compose::lemma_qs_cost_covers`).
+pub closed spec fn c_qs_byte() -> nat {
+    0x200_0000
+}
+
+/// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
+/// terms, not unit data: `H3ServerApi::pump`'s and `crypto_drop`'s `B_PUMP` flush (`c_h3s_byte · B_PUMP` each) and the
+/// CRYPTO writes of TLS's flights (`TLS_SEND_MAX` bytes at `c_h3s_byte`), within the shell's `x_unit`.
+pub closed spec fn c_qs_unit() -> nat {
+    0x20_0000_0000
+}
+
+pub closed spec fn c_qs_level() -> nat {
+    0x1_0000
+}
+
+/// The memory one connection holds at most, TLS, h3 and the glue included (T7): the shell's per-slot reservation.
+/// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
+/// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
+pub closed spec fn mem_qs() -> nat {
+    0x184_0000
+}
+
+/// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+pub proof fn lemma_qs_cost_values()
+    ensures
+        c_qs_byte() == 0x200_0000,
+        c_qs_unit() == 0x20_0000_0000,
+        c_qs_level() == 0x1_0000,
+        mem_qs() == 0x184_0000,
+{
+}
+
+pub open spec fn x_qs_call(n: nat) -> nat {
+    c_qs_unit() + c_qs_level() * (cost_log2(n) + 1)
+}
+
+/// `d` bytes taken or produced, on a state of size `n`.
+pub open spec fn x_qs_bytes(d: nat, n: nat) -> nat {
+    c_qs_byte() * (d + 1) + x_qs_call(n)
+}
+
+/// The stream events the connection holds for h3 (fed at this call's `pump`).
+pub open spec fn qs_events(v: SpecQuicServer) -> nat {
+    h3s_pending_events(v.h3s)
+}
+
+/// N4's bound: one unit per queued stream event (`EV_CAP`) and their payload bytes (`EV_DATA_CAP`).
+pub open spec fn qs_events_cap() -> nat {
+    quic::streams::EV_CAP as nat + quic::streams::EV_DATA_CAP as nat
+}
+
+pub open spec fn x_qs_accept(d: nat) -> nat {
+    x_qs_bytes(d, 0) + mem_qs()
+}
+
+/// `pump_backlog`: `B_PUMP` teardown nodes, `B_PUMP` CRYPTO bytes to TLS, the stash refed, h3 fed, `B_PUMP` flushed.
+pub open spec fn x_qs_pump(v: SpecQuicServer, n: nat) -> nat {
+    x_qs_bytes(3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + qs_events(v), n)
+}
+
+pub open spec fn x_qs_respond(r: SpecResponse, n: nat) -> nat {
+    x_qs_bytes(fields_size(resp_fields(r)) as nat + r.body.len() + B_PUMP as nat, n)
+}
+
+/// `send_body`: the piece taken (at most `H3S_BODY_CHUNK` bytes) and a flush.
+pub open spec fn x_qs_body(d: nat, n: nat) -> nat {
+    x_qs_bytes(quic::h3_server_api::h3s_body_taken(d) + B_PUMP as nat, n)
+}
+
+pub trait QuicServerApi<'a>: Sized {
+    spec fn view(&self) -> SpecQuicServer;
+
+    spec fn wf(&self) -> bool;
+
+    spec fn mem_len(&self) -> nat;
+
+    /// What callers may use of `wf`.
+    proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            qs_inv(self.view()),
+            self.mem_len() <= mem_qs(),
+            // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
+            qs_events(self.view()) <= qs_events_cap(),
+            self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
+            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads.
+            quic::api::conn::conn_inv(self.view().v_conn_spec()),
+    ;
+
+    /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).
+    fn accept(
+        cfg: &'a ServerConfig,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        r: &Rand,
+        tp: &TransportParams,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Option<Self>, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            old(b).n() >= x_qs_accept(d@.len() as nat),
+        ensures
+            res.1.wf(),
+            match res.0 {
+                Some(q) => q.wf() && q.view().tls.cfg == cfg@ && accepted_ok(
+                    d@,
+                    path,
+                    now,
+                    qs_rand(*r),
+                    *tp,
+                    Some(q.view()),
+                    res.1@,
+                ),
+                None => accepted_ok(d@, path, now, qs_rand(*r), *tp, None, res.1@),
+            },
+            old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
+    ;
+
+    /// A datagram routed to this connection: the pipeline, TLS, the refeed, the stash, h3 (T2's per-datagram step).
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+        CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
+            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+    ;
+
+    /// The next datagram, protected under the keys held: its path and bytes, by move.
+    fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            r.1.wf(),
+            transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
+            old(b).n() - final(b).n() <= x_qs_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+    ;
+
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+        AppEvent,
+    >)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+    ;
+
+    /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.
+    fn pump_backlog(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        CapVec<AppEvent>,
+        Ghost<(nat, nat, nat)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_pump(old(self).view(), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            res.0.wf(),
+            pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
+            old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+    ;
+
+    /// The response head and its first body piece (`H3ServerApi::send_response`); `fin` ends it.
+    fn send_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        Result<(), SendError>,
+        CapVec<AppEvent>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_respond(resp@, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            res.1.wf(),
+            respond_step(old(self).view(), id, resp@, fin, final(self).view(), res.1@, res.0),
+            res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, fin, e),
+            old(b).n() - final(b).n() <= x_qs_respond(resp@, old(self).mem_len()),
+    ;
+
+    /// More of a response's body (`H3ServerApi::send_body`): returns how many bytes were taken.
+    fn send_body(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        Result<usize, SendError>,
+        CapVec<AppEvent>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(data@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            res.1.wf(),
+            send_body_step(old(self).view(), id, data@, fin, final(self).view(), res.1@, res.0),
+            res.0 matches Err(e) ==> allowed_qs_body_err(old(self).view(), id, data@, e),
+            old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
+    ;
+
+    /// The routing updates (RFC 9000 §5.1), by move.
+    fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(
+                old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
+                old(self).mem_len(),
+            ),
+        ensures
+            final(self).wf(),
+            out.wf(),
+            qs_poll_cids_step(old(self).view(), final(self).view(), out@),
+            old(b).n() - final(b).n() <= x_qs_bytes(
+                old(self).view().v_conn_spec().v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
+                old(self).mem_len(),
+            ),
+    ;
+
+    /// A stateless reset candidate's last 16 bytes (RFC 9000 §10.3.1).
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+        AppEvent,
+    >)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
+            qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
+            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// 9b4 D9: a Closed connection's live structures to its teardown slots, in O(1).
+    fn retire(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            qs_retire_step(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
+    ;
+
+    /// What is left drops in O(1): nothing is backlogged, and the connection is `conn_droppable` (Closed, retired, its
+    /// collections empty), so the drop frees only the fixed buffers (rule 7).
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            !self.view().v_has_backlog_spec(),
+            conn_droppable(self.view().v_conn_spec()),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            next_timeout_ok(self.view().v_conn_spec(), r),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N1 (UNITS-C): the connection reached Closed (RFC 9000 §10.2), in O(1).
+    fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_conn_spec().v_phase_spec() is Closed),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
+    fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (!self.view().v_has_backlog_spec() && conn_droppable(self.view().v_conn_spec())),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`H3ServerApi::next_request`).
+    fn next_request(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(u64, &h3::head::SecRequest)>)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            (r is Some) == h3s_req_due(self.view().h3s),
+            r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
+                && p.1.wf(),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+}
+
+// =====================================================================================================================
+// Satisfiability (design §7.3), relative to the connection's
+// =====================================================================================================================
+
+/// A connection's view around glue view `h` and handshake view `t`: no key held, TLS at Initial, nothing fed, no
+/// stash, no TLS call logged.
+pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
+    SpecQuicServer {
+        h3s: h,
+        tls: t,
+        keys: seq![None, None, None],
+        level: Level::Initial,
+        init_end: 0,
+        fed_i: 0,
+        fed_h: 0,
+        init_rx: h.conn,
+        stash: None,
+        log: Seq::<TlsCall>::empty(),
+    }
+}
+
+/// N8 (UNITS-C; teardown ends, rule 7): a Closed connection the shell has retired (`retire`), whose backlog it has
+/// drained (`pump_backlog`) and whose CID updates it has polled since it closed (no update left, the reset tokens in
+/// step: none once Closed, RFC 9000 §10.2) is droppable: `drop_empty`'s requires hold. `conn_inv` is `lemma_wf`'s.
+pub proof fn lemma_drained_droppable(v: SpecQuicServer)
+    requires
+        qs_inv(v),
+        quic::api::conn::conn_inv(v.v_conn_spec()),
+        v.v_conn_spec().v_phase_spec() is Closed,
+        v.v_conn_spec().v_closed_retired(),
+        !v.v_has_backlog_spec(),
+        v.v_conn_spec().v_updates_spec().len() == 0,
+        v.v_conn_spec().v_tokens_in_sync(),
+    ensures
+        !v.v_has_backlog_spec(),
+        conn_droppable(v.v_conn_spec()),
+{
+    let c = v.v_conn_spec();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_registered(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::OneRtt);
+    let reg = c.cids.tokens_registered;
+    if reg.len() > 0 {
+        assert(reg.contains(reg[0]));
+    }
+}
+
+/// `lemma_wf`'s invariant holds of a view, wherever the connection meets the CRYPTO memory bound.
+pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
+    requires
+        v_crypto_held_ok(c),
+    ensures
+        r == qs_around(h3s_around(c), t),
+        qs_inv(r),
+{
+    sat_h3s_fresh(c);
+    qs_around(h3s_around(c), t)
+}
+
+/// `accept`: refusing the datagram (no connection, no event) always meets `accepted_ok`.
+pub proof fn sat_qs_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::empty()),
+{
+    reveal(accepted_ok);
+}
+
+/// `transmit` with nothing to send, wherever `poll_transmit` is.
+pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) -> (r: (SpecQuicServer, SpecQuicServer))
+    requires
+        conn_step_poll_transmit(c, c2, now, None),
+        v_crypto_held_ok(c),
+        v_crypto_held_ok(c2),
+    ensures
+        qs_inv(r.0) && qs_inv(r.1),
+        transmit_step(r.0, now, r.1, None, Seq::empty()),
+{
+    let (h, h2) = sat_h3s_transmit(c, c2, now, None);
+    let q = sat_qs_inv(c, t);
+    let q2 = sat_qs_inv(c2, t);
+    let q2 = SpecQuicServer { h3s: h2, ..q };
+    assert(h3s_step_transmit(q.h3s, q2.h3s, now, None));
+    reveal(transmit_step);
+    (q, q2)
+}
+
+/// `on_timeout`, wherever `Connection::on_timeout` is and its result cannot carry h3 yet.
+pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, rand: Seq<u8>) -> (r: (
+    SpecQuicServer,
+    SpecQuicServer,
+))
+    requires
+        conn_step_on_timeout(c, c1, now, rand),
+        h3s_conn_refl(c1),
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        v_crypto_held_ok(c),
+        v_crypto_held_ok(c1),
+    ensures
+        qs_inv(r.0) && qs_inv(r.1),
+        timeout_step(r.0, now, rand, r.1, Seq::empty()),
+{
+    let (h, h1) = sat_h3s_on_timeout(c, c1, now, rand);
+    let q = sat_qs_inv(c, t);
+    sat_qs_inv(c1, t);
+    let q1 = SpecQuicServer { h3s: h1, ..q };
+    reveal(timeout_step);
+    (q, q1)
+}
+
+/// `send_response` while earlier output waits: refused `Busy`, nothing moves.
+pub proof fn sat_qs_send_response(c: SpecConn, t: SpecTls, id: u64, resp: SpecResponse, fin: bool) -> (r: SpecQuicServer)
+    requires
+        h3s_conn_refl(c),
+        v_crypto_held_ok(c),
+    ensures
+        qs_inv(r),
+        respond_step(r, id, resp, fin, r, Seq::empty(), Err(SendError::Busy)),
+        allowed_qs_send_err(r, id, resp, fin, SendError::Busy),
+{
+    let h = sat_h3s_send_response(c, id, resp, fin);
+    sat_qs_inv(c, t);
+    let q = SpecQuicServer { h3s: h, ..qs_around(h3s_around(c), t) };
+    reveal(respond_step);
+    q
+}
+
+/// `send_body` while earlier output waits: refused `Busy`, nothing moves.
+pub proof fn sat_qs_send_body(c: SpecConn, t: SpecTls, id: u64, data: Seq<u8>, fin: bool) -> (r: SpecQuicServer)
+    requires
+        h3s_conn_refl(c),
+        v_crypto_held_ok(c),
+    ensures
+        qs_inv(r),
+        send_body_step(r, id, data, fin, r, Seq::empty(), Err(SendError::Busy)),
+        allowed_qs_body_err(r, id, data, SendError::Busy),
+{
+    let h = sat_h3s_send_body(c, id, data, fin);
+    sat_qs_inv(c, t);
+    let q = SpecQuicServer { h3s: h, ..qs_around(h3s_around(c), t) };
+    reveal(send_body_step);
+    q
+}
+
+/// `pump_backlog` on a connection with no backlog (not open, no teardown pending): nothing moves.
+pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: SpecQuicServer)
+    requires
+        v_crypto_held_ok(c),
+        !(c.v_phase_spec() is Open),
+        !c.v_td_pending(),
+        !quic::conn::v_rec_backlog(c),
+    ensures
+        q == qs_around(h3s_around(c), t),
+        qs_inv(q),
+        pump_step(q, now, r, q, Seq::empty(), (0, 0, 1)),
+{
+    let q = sat_qs_inv(c, t);
+    reveal(pump_step);
+    q
+}
+
+/// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
+pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
+    SpecQuicServer,
+    SpecQuicServer,
+))
+    requires
+        pipe_receive_step(c0, seq![None, None, None], d, path, now, r.conn, c1),
+        v_crypto_held_ok(c0),
+        v_crypto_held_ok(c1),
+        v_loads_ok(c1),
+        c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        h3s_conn_refl(c1),
+    ensures
+        qs_inv(res.0) && qs_inv(res.1),
+        receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
+{
+    let (h0, h1) = sat_h3s_receive(c0, seq![None, None, None], d, path, now, r.conn, c1);
+    sat_h3s_pump(c1);
+    let old = sat_qs_inv(c0, t);
+    sat_qs_inv(c1, t);
+    let s1 = SpecQuicServer { h3s: h1, ..old };
+    let new = SpecQuicServer { stash: stash_after(s1, d, path), ..s1 };
+    assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
+    assert(receive_mid(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1));
+    reveal(receive_step);
+    (old, new)
+}
+
+/// `poll_cid_updates`, wherever the connection's is.
+pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out: Seq<CidUpdate>) -> (r: (
+    SpecQuicServer,
+    SpecQuicServer,
+))
+    requires
+        conn_step_poll_cid_updates(c, c2, Seq::empty(), out),
+        v_crypto_held_ok(c),
+        v_crypto_held_ok(c2),
+        v_drained_kept(c2, c),
+    ensures
+        qs_inv(r.0) && qs_inv(r.1),
+        qs_poll_cids_step(r.0, r.1, out),
+{
+    let q = sat_qs_inv(c, t);
+    sat_qs_inv(c2, t);
+    let h2 = sat_h3s_forward(q.h3s, c2);
+    (q, SpecQuicServer { h3s: h2, ..q })
+}
+
+/// `on_reset_candidate`, wherever the connection's is and its result cannot carry h3 yet.
+pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, tail: Seq<u8>, now: u64) -> (r: (
+    SpecQuicServer,
+    SpecQuicServer,
+))
+    requires
+        conn_step_on_reset_candidate(c, c1, tail, now),
+        h3s_conn_refl(c1),
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        v_crypto_held_ok(c),
+        v_crypto_held_ok(c1),
+    ensures
+        qs_inv(r.0) && qs_inv(r.1),
+        qs_ensures_on_reset_candidate(r.0, r.1, tail, now, Seq::empty(), Seq::empty()),
+        qs_reset_step(r.0, tail, now, r.1, Seq::empty()),
+{
+    let q = sat_qs_inv(c, t);
+    let q1 = sat_qs_inv(c1, t);
+    let m = sat_h3s_pump(c1);
+    let q1 = SpecQuicServer { h3s: m, ..q };
+    assert(conn_step_on_reset_candidate(q.h3s.conn, m.conn, tail, now) && h3s_conn_only(q.h3s, m) && h3s_step_pump(
+        m,
+        q1.h3s,
+        Seq::empty(),
+        Seq::empty(),
+    ));
+    reveal(qs_reset_step);
+    (q, q1)
+}
+
+/// `retire` on a connection that is not Closed, or already retired: nothing moves.
+pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
+    requires
+        v_crypto_held_ok(c),
+        c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+    ensures
+        r == qs_around(h3s_around(c), t),
+        qs_inv(r),
+        qs_retire_step(r, r),
+{
+    sat_qs_inv(c, t)
+}
+
+/// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
+/// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
+/// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
+/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
+/// (its ensures is the view's backlog, the connection's part through the glue's getter),
+/// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
+/// whose timer step `ConnApi`'s witness supplies.
+#[allow(non_snake_case)]
+pub proof fn sat_QuicServerApi(c: SpecConn, ct: SpecConn, t: SpecTls, now: u64, rnd: SpecRand, resp: SpecResponse)
+    requires
+        v_crypto_held_ok(c),
+        h3s_conn_refl(c),
+        !(c.v_phase_spec() is Open),
+        !c.v_td_pending(),
+        !quic::conn::v_rec_backlog(c),
+        c.v_phase_spec() is Closed ==> c.v_closed_retired(),
+        conn_step_on_timeout(c, ct, now, rnd.conn),
+        h3s_conn_refl(ct),
+        !(ct.v_live(PacketKind::OneRtt) && ct.v_phase_spec() is Open),
+        v_crypto_held_ok(ct),
+    ensures
+        qs_inv(qs_around(h3s_around(c), t)),
+        pump_step(qs_around(h3s_around(c), t), now, rnd, qs_around(h3s_around(c), t), Seq::empty(), (0, 0, 1)),
+        qs_retire_step(qs_around(h3s_around(c), t), qs_around(h3s_around(c), t)),
+{
+    sat_qs_inv(c, t);
+    sat_qs_pump(c, t, now, rnd);
+    sat_qs_retire(c, t);
+    sat_qs_on_timeout(c, ct, t, now, rnd.conn);
+}
+
+} // verus!

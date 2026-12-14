@@ -1,10 +1,12 @@
 byteq: vstd
-crypto: vstd
+crypto: byteq vstd
 ctcore: vstd
 ctmir: ctcore vstd
 h3: byteq vest_lib vstd wire
 quic: byteq crypto h3 vest_lib vstd wire
-quictls: crypto h3 quic tls vstd
-server: h3 libc quic quictls tls
+quictls: byteq crypto h3 quic tls vstd
 tls: byteq crypto vstd
-wire: vest_lib vstd
+wire: byteq vest_lib vstd
+loader: crypto tls vstd
+shell: byteq crypto h3 loader quic quictls tls vstd
+os: libc loader shell

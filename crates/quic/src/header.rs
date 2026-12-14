@@ -14,14 +14,14 @@ use crate::pn::*;
 
 verus! {
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum LongType {
     Initial,
     ZeroRtt,
     Handshake,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Header {
     /// A version 1 long header. `packet_end = pn_offset + Length` ends this packet within a
     /// datagram that may coalesce several.

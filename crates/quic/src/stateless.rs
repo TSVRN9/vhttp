@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 use crate::codes::*;
 use crate::header::*;
+use crypto::bytes::copy_at;
 
 verus! {
 
@@ -88,20 +89,22 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
     }
     match parse_long_header(datagram) {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
-            let mut out: Vec<u8> = Vec::new();
-            out.push(0xc0);
-            out.push(0);
-            out.push(0);
-            out.push(0);
-            out.push(0);
-            out.push(scid.len() as u8);
-            put_slice(scid.as_slice(), &mut out);
-            out.push(dcid.len() as u8);
-            put_slice(dcid.as_slice(), &mut out);
-            out.push(0);
-            out.push(0);
-            out.push(0);
-            out.push(1);
+            // Created at its final length (design §6.6): 6 + |scid| + 1 + |dcid| + 4 bytes.
+            let sl = scid.len();
+            let dl = dcid.len();
+            proof {
+                let d = datagram@[5] as int;
+                assert(dl == d);
+                assert(sl == datagram@[6 + d] as int);
+                assert(dl <= 255 && sl <= 255);
+            }
+            let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
+            out.set(0, 0xc0);
+            out.set(5, sl as u8);
+            copy_at(&mut out, 6, scid.as_slice());
+            out.set(6 + sl, dl as u8);
+            copy_at(&mut out, 7 + sl, dcid.as_slice());
+            out.set(10 + sl + dl, 1);
             proof {
                 assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0)
                     by (compute_only);
@@ -152,6 +155,6 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
 //# An endpoint MUST ensure that every Stateless Reset that it sends is
 //# smaller than the packet that triggered it, unless it maintains state
 //# sufficient to prevent looping.
-// ponytail: stateless reset sending: add the builder back with the 3x-size ensures when 3d sends resets
+// Stateless Reset sending is absent (carryover sc-cf-stateless-reset); the builder returns with the 3x-size ensures.
 
 } // verus!

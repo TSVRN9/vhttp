@@ -3,6 +3,7 @@ use crate::codes::*;
 use crate::config::*;
 use crypto::ecdsa::*;
 use crypto::rsa::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -27,31 +28,102 @@ pub open spec fn spec_cv_raw(key: SpecSigningKey, m: Seq<u8>, salt: Seq<u8>) -> 
             Some(rs) => Some(spec_ecdsa_der(rs)),
             None => None,
         },
-        SpecSigningKey::Rsa(k) => Some(spec_rsassa_pss_sign(k, m, salt)),
+        SpecSigningKey::Rsa(k) => Some(spec_rsassa_pss_sign(k.0, m, salt)),
     }
 }
 
-/// `None` for an invalid ECDSA scalar, or a signature over 0xffff octets.
+/// `None` for an invalid ECDSA scalar or no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS` attempts. A
+/// well-formed key's signature is at most `CV_SIG_MAX` octets (`lemma_cv_sig_len`), so it always fits the u16 vector.
 pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>) -> Option<
     Seq<u8>,
 > {
-    let sig = spec_cv_raw(key, spec_cv_content(th), salt);
-    match sig {
-        // ponytail: unreachable (DER <= 72 B, PSS <= 512 B); a length lemma over der_uint_content/i2osp removes the guard.
-        Some(s) if s.len() > 0xffff => None,
-        _ => sig,
+    spec_cv_raw(key, spec_cv_content(th), salt)
+}
+
+/// The longest CertificateVerify signature: RSA-PSS at the 4096-bit modulus `rsa_key_wf` allows (512 octets); ECDSA's
+/// DER is at most 72.
+pub const CV_SIG_MAX: usize = 512;
+
+/// The minimal octets of os2ip(t) are no longer than t (for t nonempty). Here, not in crypto, so crypto's pinned object
+/// code (docs/crypto-binary-digests.txt) does not move for a proof.
+proof fn lemma_min_octets_len(t: Seq<u8>)
+    requires
+        t.len() >= 1,
+    ensures
+        min_octets(crypto::bytes::os2ip(t)).len() <= t.len(),
+    decreases t.len(),
+{
+    let x = crypto::bytes::os2ip(t);
+    if x >= 256 {
+        let p = t.drop_last();
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(
+            x as int,
+            256,
+            crypto::bytes::os2ip(p) as int,
+            t.last() as int,
+        );
+        if p.len() == 0 {
+            assert(crypto::bytes::os2ip(p) == 0);
+        } else {
+            lemma_min_octets_len(p);
+        }
     }
 }
 
-pub fn cv_content(th: &[u8; 32]) -> (r: Vec<u8>)
+/// `spec_ecdsa_der` of a 64-octet (r, s) is at most 72 octets: each INTEGER's contents are at most 33.
+proof fn lemma_ecdsa_der_max(sig: Seq<u8>)
+    requires
+        sig.len() == 64,
     ensures
-        r@ == spec_cv_content(th@),
+        spec_ecdsa_der(sig).len() <= 72,
 {
-    let mut r: Vec<u8> = Vec::new();
+    lemma_min_octets_len(sig.subrange(0, 32));
+    lemma_min_octets_len(sig.subrange(32, 64));
+}
+
+pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
+    requires
+        key_wf(key),
+    ensures
+        spec_cv_signature(key, th, salt) matches Some(s) ==> s.len() <= CV_SIG_MAX,
+{
+    let m = spec_cv_content(th);
+    match key {
+        SpecSigningKey::EcdsaP256(d) => {
+            if let Some(rs) = spec_ecdsa_p256_sha256_sign(d, m) {
+                let h1 = crypto::sha256::spec_sha256(m);
+                let i = choose|i: nat| i < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(d, h1, i);
+                let k = rfc6979_k(d, h1, i);
+                crypto::bytes::lemma_i2osp_len(ecdsa_r(k), 32);
+                crypto::bytes::lemma_i2osp_len(ecdsa_s(crypto::bytes::os2ip(d), ecdsa_h(h1), k), 32);
+                lemma_ecdsa_der_max(rs);
+            }
+        },
+        SpecSigningKey::Rsa(k) => {
+            crypto::bytes::lemma_i2osp_len(
+                (vstd::arithmetic::power::pow(crypto::bytes::os2ip(
+                    crypto::rsa::emsa_pss_encode(m, (crypto::rsa::bitlen(k.0.n) - 1) as nat, salt),
+                ) as int, k.0.d) % (k.0.n as int)) as nat,
+                (crypto::rsa::bitlen(k.0.n) + 7) / 8,
+            );
+        },
+    }
+}
+
+pub fn cv_content(th: &[u8; 32]) -> (res: (Vec<u8>, Ghost<nat>))
+    ensures
+        res.0@ == spec_cv_content(th@),
+        res.0@.len() == 130,
+        res.1@ == c_cv_content(),
+{
+    // One exact buffer (9b4 T11): 64 spaces, the context string, the separator, the hash.
+    let mut r: CapVec<u8> = CapVec::new(130);
     let mut i: usize = 0;
     while i < 64
         invariant
             i <= 64,
+            r.wf(),
+            r.cap() == 130,
             r@ == Seq::new(i as nat, |_j| 0x20u8),
         decreases 64 - i,
     {
@@ -59,34 +131,60 @@ pub fn cv_content(th: &[u8; 32]) -> (r: Vec<u8>)
         i += 1;
         assert(r@ =~= Seq::new(i as nat, |_j| 0x20u8));
     }
-    r.extend_from_slice(&CV_SERVER_CONTEXT);
+    let Ghost(w1) = r.push_slice(&CV_SERVER_CONTEXT);
     r.push(0x00);
-    r.extend_from_slice(th);
+    let Ghost(w2) = r.push_slice(th);
     assert(r@ =~= spec_cv_content(th@));
-    r
+    (r.into_vec(), Ghost((131 + 64 + w1 + w2) as nat))
 }
 
-fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
+/// `cv_content`'s work (one unit per loop iteration, `CapVec::new(c)` charged c + 1): the buffer of 130, the 64-space fill,
+/// the 33-octet context and the 32-octet hash.
+pub open spec fn c_cv_content() -> nat {
+    131 + 64 + 33 + 32
+}
+
+fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
         content@.len() == 130,
     ensures
-        r.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
+        r.0.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
+        r.1@ <= c_sign_ecdsa(),
 {
     hide(spec_ecdsa_p256_sha256_sign);
-    let sg = p256_ecdsa_sign(d, content);
+    let (sg, w) = p256_ecdsa_sign(d, content);
     match sg {
         None => {
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) is None);
-            None
+            (None, w)
         },
         Some(rs) => {
-            let mut der = Vec::new();
-            serialize_ecdsa_der(&rs, &mut der);
+            proof {
+                lemma_ecdsa_der_len(rs@);
+            }
+            let (dl, Ghost(w1)) = ecdsa_der_len(&rs);
+            let mut der: CapVec<u8> = CapVec::new(dl);
+            let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der);
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
-            Some(der)
+            (Some(der.into_vec()), Ghost((w@ + w1 + (dl + 1) + w2) as nat))
         },
     }
+}
+
+fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        key_wf(SpecSigningKey::Rsa(k@)),
+        content@.len() == 130,
+    ensures
+        r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
+        r.1@ <= c_rsa_sign_max(),
+{
+    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt);
+    proof {
+        lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
+    }
+    (s, Ghost(w))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
@@ -97,31 +195,57 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
 //# MUST NOT be used in any signatures of CertificateVerify messages.
 /// The two key kinds sign with `ecdsa_secp256r1_sha256` (SHA-256) and `rsa_pss_rsae_sha256`
 /// (RSASSA-PSS, SHA-256) only. `salt` is ignored for ECDSA (RFC 6979).
-pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec<u8>, u64>)
+#[verifier::spinoff_prover]
+pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
         key_wf(key@),
     ensures
-        r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
-        r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
-        r is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
+        res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
+        res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.1@ <= c_sign_pk(),
 {
-    let content = cv_content(th);
-    let sig: Vec<u8> = match key {
+    let (content, Ghost(wc)) = cv_content(th);
+    let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
+            proof {
+                lemma_sign_ecdsa_le();
+            }
             match sign_ecdsa(d, &content) {
-                Some(s) => s,
-                None => return Err(ALERT_INTERNAL_ERROR),
+                (Some(s), w) => (s, Ghost(wc + w@)),
+                (None, w) => return (Err(ALERT_INTERNAL_ERROR), Ghost(wc + w@)),
             }
         },
-        SigningKey::Rsa(k) => rsa_pss_sha256_sign(k, &content, salt),
+        SigningKey::Rsa(k) => {
+            let (s, Ghost(w)) = sign_rsa(k, &content, salt);
+            (s, Ghost(wc + w))
+        },
     };
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
-    if sig.len() > 0xffff {
-        return Err(ALERT_INTERNAL_ERROR);
-    }
-    Ok(sig)
+    (Ok(sig), w)
+}
+
+/// `sign_ecdsa`'s work: `p256_ecdsa_sign` on the 130-octet content, `ecdsa_der_len`, the exact buffer (`CapVec::new(n)`
+/// charged n + 1 at most 73) and `serialize_ecdsa_der_cap`.
+pub open spec fn c_sign_ecdsa() -> nat {
+    c_p256_ecdsa_sign(130) + c_der_len() + 73 + c_der_serialize()
+}
+
+/// ECDSA's total is under the RSA-4096 total `c_sign_pk` bounds (the two constants are numerals once unfolded).
+#[verifier::spinoff_prover]
+proof fn lemma_sign_ecdsa_le()
+    ensures
+        c_cv_content() + c_sign_ecdsa() <= c_sign_pk(),
+{
+    assert(c_cv_content() + c_sign_ecdsa() <= c_sign_pk()) by (compute);
+}
+
+/// The most work `sign_cv` does (its Ghost result): `cv_content`, then ECDSA P-256's `c_sign_ecdsa` or, at the largest key
+/// `rsa_key_wf` admits, `c_rsa_sign_max`. The sum of its parts: no allowance.
+pub open spec fn c_sign_pk() -> nat {
+    c_cv_content() + c_rsa_sign_max()
 }
 
 } // verus!

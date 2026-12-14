@@ -6,7 +6,7 @@ verus! {
 
 pub const STATIC_TABLE_LEN: u64 = 99;
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum StaticMatch {
     Exact(u64),
     Name(u64),
@@ -358,7 +358,7 @@ pub fn find_static(name: &[u8], value: &[u8]) -> (r: StaticMatch)
 {
     let mut first_name: Option<u64> = None;
     let mut i: u64 = 0;
-    // ponytail: linear scan over 99 entries; switch to a name-indexed match if profiling shows it
+    // Linear scan over the 99 static entries.
     while i < 99
         invariant
             i <= 99,

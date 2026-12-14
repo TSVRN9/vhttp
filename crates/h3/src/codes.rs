@@ -50,7 +50,6 @@ pub open spec fn is_grease_spec(v: u64) -> bool {
     v >= 0x21 && (v - 0x21) % 0x1f == 0
 }
 
-#[verifier::when_used_as_spec(is_grease_spec)]
 pub fn is_grease(v: u64) -> (r: bool)
     ensures
         r == is_grease_spec(v),
@@ -65,7 +64,6 @@ pub open spec fn is_h2_reserved_frame_spec(t: u64) -> bool {
     t == 0x02 || t == 0x06 || t == 0x08 || t == 0x09
 }
 
-#[verifier::when_used_as_spec(is_h2_reserved_frame_spec)]
 pub fn is_h2_reserved_frame(t: u64) -> (r: bool)
     ensures
         r == is_h2_reserved_frame_spec(t),
@@ -81,7 +79,6 @@ pub open spec fn is_h2_reserved_setting_spec(id: u64) -> bool {
     id == 0x02 || id == 0x03 || id == 0x04 || id == 0x05
 }
 
-#[verifier::when_used_as_spec(is_h2_reserved_setting_spec)]
 pub fn is_h2_reserved_setting(id: u64) -> (r: bool)
     ensures
         r == is_h2_reserved_setting_spec(id),

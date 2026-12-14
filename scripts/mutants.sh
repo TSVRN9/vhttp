@@ -9,8 +9,8 @@ set -o pipefail
 #   run     in throwaway `git worktree`s of HEAD (never the caller's tree; MUTANTS_JOBS of them, default 4, each taking
 #           every MUTANTS_JOBS-th row), for each row: the unmutated fn verifies
 #           and its named tests pass; then with the patch applied alone, each path dependency it touches still verifies
-#           whole on its own (`cargo verus focus` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
-#           dependency's proof would pass as a kill here), `cargo verus focus -- --verify-only-module
+#           whole on its own (`cargo verus focus -- --no-cheating` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
+#           dependency's proof would pass as a kill here), `cargo verus focus -- --no-cheating --verify-only-module
 #           <module> --verify-function <fn>` reports >= 1 error and a postcondition/precondition/assertion/loop-invariant
 #           block matching <regex> with no rlimit text, and every named test prints `test <name> ... FAILED`. `focus`
 #           verifies only the crate (plain `verify -- ARGS` passes ARGS to the dependencies too). `verus --version`
@@ -19,6 +19,8 @@ set -o pipefail
 #           line naming the pinned Verus; a run of some ids only prints. Last step on a branch before merging. It refuses
 #           a MUTANTS_JOBS that is not a positive integer and an output dir whose .lock another run (or the orphaned
 #           workers of a killed one) holds.
+#   rekey   regenerate every patch that applies only with an offset or fuzz, keeping it only when its +/- lines are
+#           unchanged (a patch whose change itself moved is refused and named: re-review it by hand); then `check`.
 #   verify  what verify.sh runs: `check`, and at main's tip (every commit there, merge or not) the gate
 #           (tools/mutants.py gate): the committed run file names this commit's crates/ + root Cargo.toml, Cargo.lock,
 #           rust-toolchain.toml and the pinned Verus with every id passing; then a full `run --out` and `mutants.py same`
@@ -57,7 +59,11 @@ one() {
     # cargo verus decides freshness by content (blake3) and ignores verus args, so an unchanged crate would be a cached
     # no-op that verifies nothing: clean it first (tools/mutants.py also fails a log without a results line).
     (cd "$wt" && cargo clean -q -p "$2" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "cargo clean -p $2 failed" > "$1.log"; return 0; }
-    (cd "$wt/crates/$2" && cargo verus focus -- --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
+    vf=$("$root/scripts/verus-features.sh" "$2") || { echo "verus-features.sh $2 failed" > "$1.log"; : > "$1.json"; return 0; }
+    # a method (Type::m) matches by its end, so a budgeted twin Type::m_b is no second match; a free fn is a unique substring
+    case $4 in *::*) vfn="*$4" ;; *) vfn=$4 ;; esac
+    # shellcheck disable=SC2086
+    (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$vfn" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
 
@@ -67,7 +73,9 @@ deps() {
     [ "$2" = - ] && return 0
     for d in $(printf '%s\n' "$2" | tr ',' ' '); do
         (cd "$wt" && cargo clean -q -p "$d" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.dep-$d.clean-cargo.log" 2>&1 || { echo "cargo clean -p $d failed"; return 1; }
-        (cd "$wt/crates/$d" && cargo verus focus -- --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
+        vf=$("$root/scripts/verus-features.sh" "$d") || return 1
+        # shellcheck disable=SC2086
+        (cd "$wt/crates/$d" && cargo verus focus $vf -- --no-cheating --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
         mpy depok "$1.dep-$d" "$d" 2>&1 || return 1
     done
 }
@@ -273,6 +281,27 @@ verify() {
     fi
 }
 
+rekey() {
+    bad=0 n=0
+    for p in "$root"/tools/mutants/*.patch; do
+        e=$(git -C "$root" apply --check -v "$p" 2>&1) || { echo "mutants.sh rekey: $(basename "$p") does not apply; regenerate it by hand" >&2; bad=1; continue; }
+        printf '%s\n' "$e" | grep -qiE 'offset|fuzz' || continue
+        fs=$(sed -n 's|^+++ b/||p' "$p")  # every file the patch touches (paths carry no spaces)
+        for f in $fs; do cp "$root/$f" "$root/$f.rekey"; done
+        # diff against the files as they were before the patch (a temporary index holding them), not against HEAD's copy
+        idx=$(mktemp) && cp "$(git -C "$root" rev-parse --git-path index)" "$idx"
+        GIT_INDEX_FILE=$idx git -C "$root" add -- $fs
+        git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- $fs > "$p.new"
+        rm -f "$idx"
+        for f in $fs; do mv "$root/$f.rekey" "$root/$f"; done
+        if [ "$(grep '^[-+][^-+]' "$p")" = "$(grep '^[-+][^-+]' "$p.new")" ]; then mv "$p.new" "$p"; n=$((n + 1))
+        else rm -f "$p.new"; echo "mutants.sh rekey: $(basename "$p")'s changed lines differ after regeneration; by hand" >&2; bad=1; fi
+    done
+    echo "mutants.sh rekey: $n patch(es) re-offset"
+    [ $bad = 0 ] || exit 1
+    check
+}
+
 # One braced block, parsed whole before it runs: sh reads a script as it goes, so an edit to this file during a long
 # run would otherwise be executed from the middle (seen in the first full run).
 {
@@ -281,7 +310,8 @@ verify() {
     run) shift; run "$@" ;;
     worker) [ $# -eq 4 ] || fail "usage: mutants.sh worker WT ROWS RES (run's own)"; shift; worker "$@" ;;
     verify) verify ;;
-    *) fail "usage: mutants.sh check | run [--out FILE] [id..] | verify" ;;
+    rekey) rekey ;;
+    *) fail "usage: mutants.sh check | rekey | run [--out FILE] [id..] | verify" ;;
     esac
     exit
 }

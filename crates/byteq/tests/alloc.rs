@@ -1,6 +1,7 @@
 //! 9b2 D3: a `CapVec` allocates once, at `new`, with the capacity it was asked for, and never reallocates; a
-//! `ByteQueue` allocates only where D4's branches say.
+//! `ByteQueue` allocates its fixed mirrored buffer once, at `new` (scaffold spec §6.6); 9b5: `into_bytes`, `Chunks`.
 use byteq::capvec::CapVec;
+use byteq::chunks::Chunks;
 use byteq::queue::ByteQueue;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -83,38 +84,31 @@ fn capvec_allocs_exact() {
     let c2 = counts();
     assert_eq!(c2[0] - c0[0], 3, "into_vec and drop allocate nothing");
     assert_eq!(c2[3] - c0[3], 3, "each allocation freed once");
-    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>(), "the ghost capacity takes no space");
+    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>() + std::mem::size_of::<usize>(), "a Vec and the fill count");
 }
 
 #[test]
-fn queue_new_allocates_nothing() {
+fn queue_new_allocates_once() {
     let c0 = counts();
-    let q = ByteQueue::new();
+    let q = ByteQueue::new(100);
+    let e = ByteQueue::new(0);
     let c1 = counts();
-    assert_eq!(c1[0] - c0[0], 0, "new allocates nothing");
-    assert_eq!((q.len(), q.as_slice(), q.caps()), (0, &[][..], (0, 0)));
+    assert_eq!(c1[0] - c0[0], 1, "new(c) is one allocation; new(0) none");
+    assert_eq!(c1[1] - c0[1], 200, "of 2·c bytes, the mirrored buffer");
+    assert_eq!((q.len(), q.as_slice(), q.capacity(), e.capacity()), (0, &[][..], 100, 0));
+    assert!(q.allocated() >= 200);
 }
 
 #[test]
 fn take_and_drop_zero() {
-    let mut q = ByteQueue::new();
+    let mut q = ByteQueue::new(8);
     let c0 = counts();
     let (t, _) = q.take_front(0);
     let _ = q.drop_front(0);
     let c1 = counts();
     assert_eq!(c1[0] - c0[0], 0, "take_front(0) and drop_front(0) allocate nothing");
     assert_eq!(c1[2] - c0[2], 0, "no realloc");
-    assert_eq!((t.len(), q.len(), q.caps()), (0, 0, (0, 0)));
-}
-
-/// The cap of the buffer a push would have made last: `b` while migrating, else `a`.
-fn newest_cap(q: &ByteQueue) -> usize {
-    let (a, b) = q.caps();
-    if b != 0 {
-        b
-    } else {
-        a
-    }
+    assert_eq!((t.len(), q.len()), (0, 0));
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -124,26 +118,29 @@ enum Op {
     Drop(usize),
 }
 
-/// The queue under test beside its `VecDeque` model and `P`, the largest length plus push since the model was last empty.
+/// The queue under test beside its `VecDeque` model.
 struct Run {
     q: ByteQueue,
     m: std::collections::VecDeque<u8>,
-    p: usize,
+    cap: usize,
 }
 
 impl Run {
-    fn new() -> Run {
-        Run { q: ByteQueue::new(), m: std::collections::VecDeque::with_capacity(1 << 16), p: 0 }
+    fn new(cap: usize) -> Run {
+        Run { q: ByteQueue::new(cap), m: std::collections::VecDeque::with_capacity(1 << 16), cap }
     }
 
-    /// Runs `op` (a push takes `src[..d]`) and checks it: the view equals the model, no realloc, and the allocations
-    /// are exactly those of D4's branch: one queue buffer of `max(64, 3·S)` bytes (`S` the length after the push)
-    /// when a new buffer became the newest one (a swap only moves `b` into `a`), plus `take_front`'s exact `n` bytes.
-    fn op(&mut self, op: Op, src: &[u8]) {
-        let (caps0, new0, len0) = (self.q.caps(), self.q.newest(), self.q.len());
+    /// Runs `op` (a push takes `src[..d]`) and checks it: the view equals the model, the buffer never moves, nothing
+    /// reallocates, the only allocation is `take_front`'s exact `n` bytes, and a push is refused exactly when it does
+    /// not fit.
+    fn op(&mut self, op: Op, src: &[u8]) -> bool {
+        let new0 = self.q.newest();
         let c0 = counts();
+        let mut refused = false;
         let got = match op {
             Op::Push(d) => {
+                refused = !self.q.fits(d);
+                assert_eq!(refused, self.m.len() + d > self.cap, "{op:?}: fits exactly when it fits");
                 let _ = self.q.push_slice(&src[..d]);
                 None
             }
@@ -154,19 +151,16 @@ impl Run {
             }
         };
         let c1 = counts();
-        let fresh = self.q.newest() != new0 && newest_cap(&self.q) != 0;
         let out = if let Op::Take(n) = op { n } else { 0 };
+        assert_eq!(self.q.newest(), new0, "{op:?}: the buffer is never replaced");
         assert_eq!(c1[2] - c0[2], 0, "{op:?}: no realloc");
-        assert_eq!(c1[0] - c0[0], fresh as usize + (out > 0) as usize, "{op:?}: the branch's allocations, caps {caps0:?} -> {:?}", self.q.caps());
-        assert_eq!(c1[1] - c0[1], if fresh { newest_cap(&self.q) } else { 0 } + out, "{op:?}: allocated bytes");
-        if fresh {
-            assert!(matches!(op, Op::Push(_)), "{op:?}: only a push allocates a queue buffer");
-            assert_eq!(newest_cap(&self.q), 64.max(3 * self.q.len()), "{op:?}: a new buffer is max(MIN_CAP, 3·S)");
-        }
+        assert_eq!(c1[0] - c0[0], (out > 0) as usize, "{op:?}: only take_front allocates");
+        assert_eq!(c1[1] - c0[1], out, "{op:?}: allocated bytes");
         match op {
             Op::Push(d) => {
-                self.m.extend(&src[..d]);
-                self.p = self.p.max(len0 + d);
+                if !refused {
+                    self.m.extend(&src[..d]);
+                }
             }
             Op::Take(n) => {
                 let t: Vec<u8> = self.m.drain(..n).collect();
@@ -176,14 +170,9 @@ impl Run {
                 self.m.drain(..n);
             }
         }
-        if self.m.is_empty() {
-            self.p = 0;
-            assert_eq!(self.q.caps(), (0, 0), "{op:?}: a drained queue holds no buffer");
-        }
         assert!(self.q.as_slice().iter().eq(self.m.iter()), "{op:?}: view equals the model");
         assert_eq!(self.q.len(), self.m.len());
-        let (a, b) = self.q.caps();
-        assert!(a + b <= 2 * 64.max(3 * self.p), "{op:?}: requested {a} + {b} within 2·max(64, 3·{})", self.p);
+        refused
     }
 }
 
@@ -196,11 +185,12 @@ fn xorshift(x: &mut u64) -> u64 {
 
 #[test]
 fn queue_model_random() {
-    let (mut migs, mut swaps) = (0, 0);
+    let (mut refusals, mut wraps) = (0, 0);
     for seed in 1..=8u64 {
         let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let mut r = Run::new();
+        let mut r = Run::new(500 + 37 * seed as usize);
         let mut src = [0u8; 300];
+        let mut pushed = 0usize;
         for _ in 0..20_000 {
             let v = xorshift(&mut x);
             let op = match v % 5 {
@@ -213,82 +203,97 @@ fn queue_model_random() {
                 3 => Op::Take((v >> 8) as usize % (r.m.len() + 1)),
                 _ => Op::Drop((v >> 8) as usize % (r.m.len() + 1)),
             };
-            let b0 = r.q.caps().1;
-            r.op(op, &src);
-            let b1 = r.q.caps().1;
-            migs += (b1 != 0 && b1 != b0) as usize;
-            swaps += (b0 != 0 && b1 == 0 && r.q.len() > 0) as usize;
+            let before = pushed / r.cap;
+            if r.op(op, &src) {
+                refusals += 1;
+            } else if let Op::Push(d) = op {
+                pushed += d;
+            }
+            wraps += (pushed / r.cap != before) as usize;
         }
     }
-    assert!(migs > 100 && swaps > 100, "the runs migrate and swap ({migs}, {swaps})");
-}
-
-#[test]
-fn consume_during_migration_then_swap() {
-    let src: [u8; 100] = core::array::from_fn(|i| i as u8 ^ 0x5a);
-    let mut r = Run::new();
-    r.op(Op::Push(100), &src);
-    assert_eq!(r.q.caps(), (300, 0), "case 4 from empty");
-    r.op(Op::Push(40), &src);
-    assert_eq!(r.q.caps(), (300, 0), "case 2: 140 <= 150");
-    r.op(Op::Push(20), &src);
-    assert_eq!(r.q.caps(), (300, 480), "case 3: a migration into 3·160");
-    r.op(Op::Drop(70), &src);
-    r.op(Op::Take(10), &src);
-    assert_eq!(r.q.caps(), (300, 480), "consuming keeps the migration");
-    // 60 of 160 copied: R = 100 falls by 2 per 1-byte push (3 copied, 1 appended), so the 50th push swaps.
-    for k in 1..=50 {
-        r.op(Op::Push(1), &src[k..]);
-        assert_eq!(r.q.caps(), if k < 50 { (300, 480) } else { (480, 0) }, "push {k}");
-    }
-    r.op(Op::Push(1), &src);
-    assert_eq!(r.q.caps(), (480, 0));
+    assert!(refusals > 100 && wraps > 100, "the runs refuse and wrap ({refusals}, {wraps})");
 }
 
 #[test]
 fn push_empty_is_noop() {
-    let src = [7u8; 160];
-    let mut r = Run::new();
-    r.op(Op::Push(0), &src);
-    assert_eq!(r.q.caps(), (0, 0));
-    r.op(Op::Push(100), &src);
-    r.op(Op::Push(40), &src);
-    r.op(Op::Push(20), &src);
-    assert_eq!(r.q.caps(), (300, 480), "migrating");
-    let c0 = counts();
-    r.op(Op::Push(0), &src);
-    assert_eq!(counts()[0] - c0[0], 0, "push_slice(&[]) allocates nothing");
-    assert_eq!(r.q.caps(), (300, 480));
+    let mut q = ByteQueue::new(4);
+    let _ = q.push_slice(&[]);
+    assert_eq!(q.len(), 0);
+    let _ = q.push_slice(&[1, 2, 3, 4]);
+    assert!(!q.fits(1), "full");
+    let _ = q.push_slice(&[5]);
+    assert_eq!(q.as_slice(), &[1, 2, 3, 4], "a refused push changes nothing");
+    assert!(q.fits(0), "an empty push fits a full queue");
 }
 
+/// 9b5 D4: `into_bytes` hands over the buffer by move, cut to the bytes, with nothing allocated.
 #[test]
-fn boundary_sizes() {
-    let src: [u8; 64] = core::array::from_fn(|i| 200 - i as u8);
-    // (d, caps after): from ca = 64 holding 10 bytes, C/2 = 32.
-    for (d, caps) in [(22, (64, 0)), (23, (99, 0)), (32, (126, 0)), (33, (129, 0))] {
-        let mut r = Run::new();
-        r.op(Op::Push(10), &src);
-        assert_eq!(r.q.caps(), (64, 0));
-        r.op(Op::Push(d), &src[10..]);
-        assert_eq!(r.q.caps(), caps, "d = {d}: L_a + d == C/2 is case 2, d <= C/2 case 3 (all copied: swap), d > C/2 case 4");
+fn into_bytes_moves() {
+    let mut q = ByteQueue::new(16);
+    let _ = q.push_slice(b"hello");
+    let c0 = counts();
+    let (v, _) = q.into_bytes();
+    let c1 = counts();
+    assert_eq!(v, b"hello");
+    assert_eq!((c1[0] - c0[0], c1[2] - c0[2]), (0, 0), "no allocation, no realloc");
+}
+
+/// 9b5 O4: MAX_LINES pushes allocate the outer slots once and one chunk per CHUNK, never realloc; `get` and `replace_w` read
+/// and write in place.
+#[test]
+fn chunks_push_get() {
+    let n = byteq::chunks::MAX_LINES;
+    let c0 = counts();
+    let mut c = Chunks::<u64>::new();
+    assert_eq!(counts()[0] - c0[0], 0, "new allocates nothing");
+    for i in 0..n {
+        let _ = c.push_w(7 * i as u64);
+        assert_eq!(c.len(), i + 1);
     }
+    let c1 = counts();
+    assert_eq!(c1[0] - c0[0], 1 + n.div_ceil(byteq::chunks::CHUNK), "the outer slots, then one chunk per 32");
+    assert_eq!(c1[1] - c0[1], byteq::chunks::MAX_CHUNKS * std::mem::size_of::<byteq::capvec::Slot<CapVec<u64>>>() + n.div_ceil(byteq::chunks::CHUNK) * byteq::chunks::CHUNK * 8, "exact capacities");
+    assert_eq!((c1[2] - c0[2], c1[3] - c0[3]), (0, 0), "no realloc, no free");
+    for i in 0..n {
+        assert_eq!(*c.get(i), 7 * i as u64);
+    }
+    let (old, _) = c.replace_w(1000, 1);
+    assert_eq!((old, *c.get(1000), *c.get(999), *c.get(1001)), (7000, 1, 6993, 7007));
+    assert_eq!(counts()[0] - c1[0], 0, "replace_w allocates nothing");
 }
 
+/// 9b5 F14: `free_some_w(k)` drops at most `k` elements a call (each a 1-byte `CapVec<u8>`, so each drop is one free), plus
+/// at most the emptied chunk and the outer slots, keeps a prefix, and frees everything by the end.
 #[test]
-fn drained_queue_holds_nothing() {
-    let src = [3u8; 160];
-    let mut r = Run::new();
-    r.op(Op::Push(100), &src);
-    r.op(Op::Push(40), &src);
-    r.op(Op::Push(20), &src);
-    assert_eq!(r.q.caps(), (300, 480), "migrating: two buffers");
-    let c0 = counts();
-    r.op(Op::Drop(160), &src);
-    assert_eq!(counts()[3] - c0[3], 2, "draining frees both buffers");
-    assert_eq!(r.q.caps(), (0, 0));
-    // The peak restarts: a 10-byte push gets max(MIN_CAP, 3·10), not 3·160.
-    r.op(Op::Push(10), &src);
-    assert_eq!(r.q.caps(), (64, 0));
-    r.op(Op::Take(10), &src);
-    assert_eq!(r.q.caps(), (0, 0));
+fn chunks_free_some() {
+    for k in [1, 5, 32, 100] {
+        let n: usize = 1000;
+        let c0 = counts();
+        let mut c = Chunks::<CapVec<u8>>::new();
+        for i in 0..n {
+            let mut v = CapVec::new(1);
+            let _ = v.push_slice(&[i as u8]);
+            let _ = c.push_w(v);
+        }
+        let made = counts()[0] - c0[0];
+        assert_eq!(made, n + 1 + n.div_ceil(32));
+        loop {
+            let (len0, d0) = (c.len(), counts()[3]);
+            let (done, _) = c.free_some_w(k);
+            let freed = counts()[3] - d0;
+            assert!(len0 - c.len() <= k && len0 > c.len(), "k = {k}: dropped {} of {len0}", len0 - c.len());
+            assert!(freed <= k + 2, "k = {k}: {freed} frees in one call");
+            assert!((0..c.len()).all(|i| c.get(i).as_slice() == [i as u8]), "k = {k}: a prefix stays");
+            if done {
+                break;
+            }
+        }
+        assert_eq!(c.len(), 0);
+        assert_eq!(counts()[3] - c0[3], made, "k = {k}: every allocation freed");
+        let d0 = counts()[3];
+        assert!(c.free_some_w(k).0, "empty stays empty");
+        drop(c);
+        assert_eq!(counts()[3], d0, "an emptied list holds nothing");
+    }
 }

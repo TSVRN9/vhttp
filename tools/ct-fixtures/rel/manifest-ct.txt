@@ -1,0 +1,6 @@
+# CT manifest for the relative-cost fixtures' dump (TRUSTED grammar: crates/ctmir/src/policy.rs), read by
+# scripts/ct-check.sh: the end-to-end SecretTick witness.
+translate-crate byteq
+translate-crate verus_builtin
+label ct_rel::rel_secret_tick secret(k)
+root ct_rel::rel_secret_tick

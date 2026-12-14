@@ -280,7 +280,8 @@ pub fn close_spaces(
     v
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Phase {
     Open,
     Closing,
@@ -358,12 +359,12 @@ impl Lifecycle {
     }
 
     pub closed spec fn within_budget(&self, n: u64) -> bool {
-        n <= self.budget.budget()
+        n <= self.budget.budget_spec()
     }
 
     /// The closing state's send decision, as the RFC states it.
     pub closed spec fn may_send_spec(&self, n: u64) -> bool {
-        self.phase is Closing && self.owed && (!self.first_sent || n <= self.budget.budget())
+        self.phase is Closing && self.owed && (!self.first_sent || n <= self.budget.budget_spec())
     }
 
     pub fn new() -> (r: Lifecycle)
@@ -381,7 +382,6 @@ impl Lifecycle {
         }
     }
 
-    #[verifier::when_used_as_spec(phase_spec)]
     pub fn phase(&self) -> (r: Phase)
         ensures
             r == self.phase_spec(),
@@ -389,12 +389,27 @@ impl Lifecycle {
         self.phase
     }
 
-    #[verifier::when_used_as_spec(deadline_spec)]
     pub fn deadline(&self) -> (r: Option<u64>)
         ensures
             r == self.deadline_spec(),
     {
         self.deadline
+    }
+
+    /// T7: the close's reason phrase, the one buffer the lifecycle owns.
+    pub open spec fn heap_bytes(&self) -> nat {
+        match self.close_spec() {
+            Some((_, _, r)) => r.len(),
+            None => 0,
+        }
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= 64,
+    {
     }
 
     pub fn close_info(&self) -> (r: &Option<(bool, u64, Vec<u8>)>)
@@ -439,7 +454,7 @@ impl Lifecycle {
             amp_ok(final(self).budget_trace()),
     {
         if let Phase::Open = self.phase {
-            // ponytail: 64-byte reason cap.
+            // Reason phrases are cut to 64 bytes.
             let k = if reason.len() > 64 {
                 64
             } else {
@@ -491,7 +506,7 @@ impl Lifecycle {
         self.phase = Phase::Closed;
     }
 
-    // ponytail: byte cap only, one reply per datagram; a doubling reply threshold if closing floods matter.
+    // Byte cap only, one reply per datagram (no doubling reply threshold).
     /// A datagram of `n` bytes arrived while closing: it counts toward the budget and a
     /// close is owed in reply.
     pub fn on_recv_closing(&mut self, n: u64)
@@ -530,7 +545,6 @@ impl Lifecycle {
     //# MUST NOT send further packets.
     /// A close of `n` bytes may be sent now: only while Closing, only when owed, and after
     /// the first send within the closing budget.
-    #[verifier::when_used_as_spec(may_send_spec)]
     pub fn may_send_close(&self, n: u64) -> (r: bool)
         requires
             self.wf(),

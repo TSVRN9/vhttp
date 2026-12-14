@@ -130,7 +130,7 @@ pub open spec fn local_text(names: Seq<Seq<u8>>, x: nat) -> Seq<u8> {
     } else { b"_"@ + digits(x) }
 }
 
-/// `Val` is the parameter's name, `Len` is `len(name)`, `Gap` is `sat(a - b)`, the saturating
+/// `Val` is the parameter's name, `Len` is `len(name)`, `Elems` is `elems(name)`, `Gap` is `sat(a - b)`, the saturating
 /// difference.
 pub open spec fn atom_text_spec(a: Atom, names: Seq<Seq<u8>>) -> Seq<u8>
     decreases a,
@@ -139,6 +139,7 @@ pub open spec fn atom_text_spec(a: Atom, names: Seq<Seq<u8>>) -> Seq<u8>
         Atom::Const(c) => digits(c as nat),
         Atom::Val(x, _) => local_text(names, x as nat),
         Atom::Len(x) => b"len("@ + local_text(names, x as nat) + b")"@,
+        Atom::Elems(x) => b"elems("@ + local_text(names, x as nat) + b")"@,
         Atom::Gap(x, y) => b"sat("@ + atom_text_spec(*x, names) + b" - "@ + atom_text_spec(*y, names) + b")"@,
     }
 }
@@ -209,6 +210,14 @@ pub fn atom_text(a: &Atom, names: &Vec<Vec<u8>>) -> (r: Vec<u8>)
         Atom::Len(x) => {
             let mut out = Vec::new();
             put(&mut out, b"len(");
+            let t = local_text_exec(names, *x);
+            put(&mut out, t.as_slice());
+            put(&mut out, b")");
+            out
+        },
+        Atom::Elems(x) => {
+            let mut out = Vec::new();
+            put(&mut out, b"elems(");
             let t = local_text_exec(names, *x);
             put(&mut out, t.as_slice());
             put(&mut out, b")");

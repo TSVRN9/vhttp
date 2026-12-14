@@ -1,0 +1,262 @@
+//! `H3ServerApi`'s step relations (design §9.6, §9.10, controller's call): each composes the connection's step
+//! (`conn_step_*`, pipe_step.rs) with the glue's own ensures (h3s_ensures.rs, today's `H3Server` text), with the
+//! frame: what the op does not name is unchanged. Composed relations are opaque (spike S8, finding 4).
+use vstd::prelude::*;
+
+use super::conn_step::*;
+#[allow(unused_imports)]
+use crate::conn::*;
+use super::conn_view::SpecConn;
+use super::h3s_ensures::*;
+use super::h3s_view::SpecH3Server;
+use super::pipe_step::*;
+use crate::aead::SpecKeyPair;
+use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
+use crate::h3_server_api::SendError;
+use crate::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3_server_api::h3s_body_taken;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_event::app_grew;
+#[allow(unused_imports)]
+use super::conn_vocab::*;
+use h3::conn::SpecOutput;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::{body_piece_outs, writes_on};
+use h3::message::SpecResponse;
+use h3::codes::H3_REQUEST_CANCELLED;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::conn_paths::conn_paths_kept;
+verus! {
+
+/// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
+/// connection call `H3ServerApi` forwards for the TLS glue (`crypto_read`, `crypto_write`, `on_peer_params`,
+/// `on_handshake_complete`, `on_tls_alert`, `poll_cid_updates`, `close`) is `conn_step_<op>(old.conn, new.conn, ..)`
+/// with this frame.
+pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
+    new == (SpecH3Server { conn: new.conn, ..old })
+}
+
+/// `pump`: H3Server's ensures, and the reset-id set (9b4 D12) is not its to change.
+#[verifier::opaque]
+pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& h3s_ensures_pump(old, new, a0, a1)
+    &&& new.reset_ids == old.reset_ids
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
+}
+
+/// `on_datagram`: the connection's step on the packets, then `pump` from there.
+pub open spec fn h3s_on_datagram_mid(
+    old: SpecH3Server,
+    m: SpecH3Server,
+    new: SpecH3Server,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+) -> bool {
+    &&& conn_step_on_datagram(old.conn, m.conn, path, datagram_len, packets, error, now, rand)
+    &&& h3s_conn_only(old, m)
+    &&& h3s_step_pump(m, new, a0, a1)
+}
+
+#[verifier::opaque]
+pub open spec fn h3s_step_on_datagram(
+    old: SpecH3Server,
+    new: SpecH3Server,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+) -> bool {
+    &&& h3s_ensures_on_datagram(old, new, path, datagram_len, packets, error, now, rand, a0, a1)
+    &&& exists|m: SpecH3Server| #[trigger]
+        h3s_on_datagram_mid(old, m, new, path, datagram_len, packets, error, now, rand, a0, a1)
+}
+
+/// `on_timeout`: the connection's timers, then `pump`.
+#[verifier::opaque]
+pub open spec fn h3s_step_on_timeout(
+    old: SpecH3Server,
+    new: SpecH3Server,
+    now: u64,
+    rand: Seq<u8>,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+) -> bool {
+    &&& h3s_ensures_on_timeout(old, new, now, rand, a0, a1)
+    &&& exists|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.conn, m.conn, now, rand) && h3s_conn_only(old, m)
+        && h3s_step_pump(m, new, a0, a1)
+}
+
+/// `transmit`: the connection's `poll_transmit` (protection is `QuicServerApi`'s, under its keys); nothing else moves.
+#[verifier::opaque]
+pub open spec fn h3s_step_transmit(old: SpecH3Server, new: SpecH3Server, now: u64, r: Option<SpecOutDatagram>) -> bool {
+    &&& conn_step_poll_transmit(old.conn, new.conn, now, r)
+    &&& h3s_conn_only(old, new)
+}
+
+/// `send_response`: H3Server's ensures; the reset-id set is not its to change.
+#[verifier::opaque]
+pub open spec fn h3s_step_send_response(
+    old: SpecH3Server,
+    new: SpecH3Server,
+    id: u64,
+    resp: SpecResponse,
+    fin: bool,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+    r: Result<(), SendError>,
+) -> bool {
+    &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
+    &&& new.reset_ids == old.reset_ids
+    // C34 (ruling COORD-R6): a response not refused `Busy` answers the request: its held head goes, and h3 no longer
+    // lets it be answered (ruling REJ-R1: nothing is left owed).
+    &&& r != Err::<(), SendError>(SendError::Busy) ==> new.held == old.held.remove(id) && (!new.h3.v_req_answerable(id)
+        || new.h3.v_closed())
+    &&& r == Err::<(), SendError>(SendError::Busy) ==> new.held == old.held
+    // ruling REJ-R1: a refused response to a request h3 let the application answer cancels the
+    // request (RFC 9114 §4.1.1): the transport resets the stream and stops its receiving part, H3_REQUEST_CANCELLED.
+    &&& r == Err::<(), SendError>(SendError::Rejected) && !old.h3.v_closed() && old.h3.v_req_answerable(id)
+        ==> h3s_cancel_conn(old.conn, new.conn, id)
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# When a server abandons a response after partial processing, it SHOULD abort its response stream with the error
+//# code H3_REQUEST_CANCELLED.
+/// ruling REJ-R1: the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
+/// "abruptly terminating any directions of a stream that are still open"): our sending part reset and the peer's
+/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it. Ruling RSF-R1: the reset step
+/// leaves RESET_STREAM with H3_REQUEST_CANCELLED pending for `id` unless its sending part was already reset or finished
+/// (`conn_reset_queued`), and the stop step a STOP_SENDING with it while data may still arrive (`conn_stop_queued`).
+pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64) -> bool {
+    &&& conn_step_stream_reset(c0, ca, id, H3_REQUEST_CANCELLED)
+    &&& conn_step_stream_stop_sending(ca, cb, id, H3_REQUEST_CANCELLED)
+    &&& (c1 == cb || conn_step_stream_release(cb, c1, id))
+}
+
+/// Ruling RSF-R2: at the end state `c1` the cancelled stream still has its RESET_STREAM (the code and the final size)
+/// and its STOP_SENDING pending, as `conn_reset_queued` (from `c0`) and `conn_stop_queued` (from `ca`, the state the
+/// stop step began in) say, whether or not `id` was released: stop and release keep every pending frame.
+pub open spec fn h3s_cancel_conn(c0: SpecConn, c1: SpecConn, id: u64) -> bool {
+    exists|ca: SpecConn, cb: SpecConn|
+        #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id) && conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED)
+            && conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED)
+}
+
+/// `h3s_cancel_conn`'s end-state clauses follow from the steps: `conn_step_stream_stop_sending` keeps `reset_pending`
+/// and `conn_step_stream_release` (`release_step`) every pending frame (ruling RSF-R2).
+pub proof fn lemma_cancel_pending(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64)
+    requires
+        h3s_cancel_mid(c0, ca, cb, c1, id),
+    ensures
+        conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED),
+        conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED),
+        h3s_cancel_conn(c0, c1, id),
+{
+    if c1 != cb {
+        match (cb.streams.streams, c1.streams.streams) {
+            (Some(sb), Some(s1)) => {
+                assert(conn_release_step(cb, c1, id));
+                assert forall|j: u64| #[trigger] s1.reset_pending(j) == sb.reset_pending(j) by {}
+                assert forall|j: u64| #[trigger] s1.stop_pending(j) == sb.stop_pending(j) by {}
+            },
+            _ => {},
+        }
+    }
+}
+
+/// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.
+pub open spec fn h3s_body_piece(a: Seq<SpecOutput>, id: u64, data: Seq<u8>, fin: bool, n: usize) -> bool {
+    body_piece_outs(a, id, data.take(n as int), fin && n == data.len())
+}
+
+/// `send_body` (ruling H34-R5, as quiche's `send_body` and quinn's `write`): at most `H3S_BODY_CHUNK` bytes of `data`
+/// are taken, and their count returned; h3 is given those bytes, with FIN only if they are all of `data` (`fin`); a
+/// refusal logs nothing. Refused `Busy` (h3 not called) while earlier output waits, as `send_response`. Hand-written:
+/// the old `H3Server` has no `send_body`, so no generated stand-in exists.
+#[verifier::opaque]
+pub open spec fn h3s_step_send_body(
+    old: SpecH3Server,
+    new: SpecH3Server,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+    r: Result<usize, SendError>,
+) -> bool {
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& new.v_started_spec() == old.v_started_spec()
+    &&& app_grew(a0, a1)
+    &&& r is Err && r->Err_0 == SendError::Busy ==> new.v_h3_spec() == old.v_h3_spec()
+        && new.v_conn_spec() == old.v_conn_spec() && !old.v_idle_spec()
+    &&& old.v_idle_spec() == !(r is Err && r->Err_0 == SendError::Busy)
+    // h3's piece is what was logged: the bytes taken, FIN with the last; a refusal logs nothing.
+    &&& r is Ok ==> r->Ok_0 == h3s_body_taken(data.len()) && exists|a: Seq<SpecOutput>|
+        #[trigger] h3s_body_piece(a, id, data, fin, r->Ok_0)
+            && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
+    &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
+    &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
+    // N9 (SCT-R10): no connection call it makes touches the CIDs.
+    &&& new.v_conn_spec().cids == old.v_conn_spec().cids
+    &&& new.reset_ids == old.reset_ids
+    // N7 (COORD-R3): the connection's paths kept.
+    &&& conn_paths_kept(old.conn, new.conn)
+}
+
+#[verifier::opaque]
+pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& h3s_ensures_shutdown(old, new, a0, a1)
+    &&& new.reset_ids == old.reset_ids
+}
+
+/// `pipeline::receive` on the connection (the first half of `QuicServerApi::receive`): only the connection moves.
+#[verifier::opaque]
+pub open spec fn h3s_step_receive(
+    old: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    new: SpecH3Server,
+) -> bool {
+    &&& pipe_receive_step(old.conn, keys, d, path, now, rand, new.conn)
+    &&& h3s_conn_only(old, new)
+}
+
+/// `pipeline::refeed_one_rtt` on the connection: only the connection moves.
+#[verifier::opaque]
+pub open spec fn h3s_step_refeed(
+    old: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    new: SpecH3Server,
+) -> bool {
+    &&& refeed_step(old.conn, keys, d, path, now, rand, new.conn)
+    &&& h3s_conn_only(old, new)
+}
+
+/// The connection's view, for callers that only name the glue's.
+pub open spec fn h3s_conn(s: SpecH3Server) -> SpecConn {
+    s.conn
+}
+
+} // verus!

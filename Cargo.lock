@@ -62,6 +62,7 @@ dependencies = [
 name = "byteq"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "vstd",
 ]
 
@@ -131,6 +132,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
+ "byteq",
  "hkdf",
  "hmac",
  "p256",
@@ -324,6 +326,7 @@ name = "h3"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "h3",
  "vest_lib",
  "vstd",
  "wire",
@@ -390,6 +393,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "loader"
+version = "0.1.0"
+dependencies = [
+ "crypto",
+ "tls",
+ "vstd",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -403,6 +415,15 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "os"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "loader",
+ "shell",
+]
 
 [[package]]
 name = "p256"
@@ -469,6 +490,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "quic",
  "vest_lib",
  "vstd",
  "wire",
@@ -478,9 +500,11 @@ dependencies = [
 name = "quictls"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "crypto",
  "h3",
  "quic",
+ "quictls",
  "ring",
  "rustls",
  "tls",
@@ -630,20 +654,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "server"
-version = "0.1.0"
-dependencies = [
- "crypto",
- "h3",
- "libc",
- "quic",
- "quictls",
- "ring",
- "rustls",
- "tls",
-]
-
-[[package]]
 name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -652,6 +662,22 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shell"
+version = "0.1.0"
+dependencies = [
+ "byteq",
+ "crypto",
+ "h3",
+ "loader",
+ "quic",
+ "quictls",
+ "ring",
+ "rustls",
+ "tls",
+ "vstd",
 ]
 
 [[package]]
@@ -717,6 +743,7 @@ dependencies = [
  "crypto",
  "ring",
  "rustls",
+ "tls",
  "vstd",
 ]
 
@@ -905,6 +932,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 name = "wire"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "vest_lib",
  "vstd",
 ]

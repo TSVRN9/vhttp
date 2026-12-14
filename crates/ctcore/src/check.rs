@@ -342,6 +342,8 @@ pub fn check_intr(b: &Body, l: &FnLab, k: &Intrinsic, args: &Vec<Operand>, dst: 
         Intrinsic::GhostUnit => true,
         Intrinsic::VecNew => n == 0,
         Intrinsic::VecWithCapacity => n == 1 && !sec_operand(b, l, &args[0]),
+        Intrinsic::VecFromElem => n == 2 && !sec_operand(b, l, &args[0]) && !sec_operand(b, l, &args[1]) && !is_mut_op(b, &args[0]),
+        Intrinsic::VecTruncate => n == 2 && !sec_operand(b, l, &args[1]),
         Intrinsic::VecPush => n == 2 && !is_mut_op(b, &args[1])
             && (!sec_operand(b, l, &args[1]) || sec_operand(b, l, &args[0])),
         Intrinsic::VecExtendFromSlice => n == 2 && (!sec_operand(b, l, &args[1]) || sec_operand(b, l, &args[0])),
@@ -404,6 +406,7 @@ pub fn check_term(p: &Program, ls: &Vec<FnLab>, f: usize, t: &Term) -> (r: bool)
                 j += 1;
             }
             check_place(b, l, dst) && (!gl.locals[0] || l.locals[dst.local])
+                && !(matches!(gb.mark, Mark::Tick) && args.len() > 1 && sec_operand(b, l, &args[1]))
         },
         Term::Call(Callee::Intr(k), args, dst, _) => check_intr(b, l, k, args, dst),
         Term::Return => true,

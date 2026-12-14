@@ -15,13 +15,22 @@ fn data(s: &mut RecvStream, off: u64, d: &[u8], fin: bool, room: u64) -> Out {
     if r.is_ok() {
         let _ = s.deliver(d.len() as u64, &mut ev);
     }
+    poll(s, &ev);
     (r, ev)
+}
+
+/// The application polls what was delivered (H34F-R15), so the stream delivers again and its credit returns.
+fn poll(s: &mut RecvStream, ev: &[StreamEvent]) {
+    for _ in ev {
+        s.take();
+    }
 }
 
 /// A delivery of at most `max` bytes (`pump_backlog`'s).
 fn deliver(s: &mut RecvStream, max: u64) -> Vec<StreamEvent> {
     let mut ev = Vec::new();
     let _ = s.deliver(max, &mut ev);
+    poll(s, &ev);
     ev
 }
 

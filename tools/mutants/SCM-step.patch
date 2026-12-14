@@ -1,0 +1,12 @@
+diff --git a/crates/tls/src/hs_exec.rs b/crates/tls/src/hs_exec.rs
+index 8d9415a..cb18bdb 100644
+--- a/crates/tls/src/hs_exec.rs
++++ b/crates/tls/src/hs_exec.rs
+@@ -274,6 +274,7 @@ pub open spec fn allowed_step_err(
+     e: u64,
+ ) -> bool {
+     spec_step(cfg, tp, s, m, rand) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
++        || e == ALERT_ILLEGAL_PARAMETER
+ }
+ 
+ /// `allowed_step_err` is not vacuous: once the handshake is complete, a message is unexpected_message only.

@@ -169,19 +169,20 @@ fn eval_panic() {
 /// The timing probe: `CT_DUMP_DIR` is a ct-check output dir; `CT_PROBE_EXTRA` optionally names a
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
 /// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same
-/// vector (recorded at 65500e1). Arguments are shaped
+/// vector (recorded at 65500e1; p256_public_key re-pinned by Task 16 (FD-6): GhostNew row deleted, body translated, each
+/// `Ghost::assume_new_fallback` call now runs its one-block body). Arguments are shaped
 /// by hand: a non-`Shr` value at a `&` parameter is wrapped in `Shr`.
 #[test]
 #[ignore]
 fn eval_probe() {
     let dir = std::env::var("CT_DUMP_DIR").expect("CT_DUMP_DIR");
-    let m = dec(&std::fs::read(format!("{dir}/crypto/mir-crypto.json")).unwrap());
+    let m = dec(&std::fs::read(format!("{dir}/shipped/mir-crypto.json")).unwrap());
     let pol = ctmir::policy::parse_manifests(&vec![std::fs::read("../../tools/ct-driver/manifest.txt").unwrap()]).unwrap();
     let tb = tabs(&m).unwrap();
     let st = std::fs::read_to_string("../../tools/ct-driver/selftest.txt").unwrap();
     let mut lines: Vec<(String, Option<u64>)> = vec![
-        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(9591)),
-        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(149653114)),
+        (st.lines().find(|l| l.starts_with("crypto::sha256::sha256 616263 ")).unwrap().into(), Some(9614)),
+        (st.lines().find(|l| l.starts_with("crypto::p256::p256_public_key 0000000000000000000000000000000000000000000000000000000000000003 ")).unwrap().into(), Some(150440592)),
     ];
     if let Ok(p) = std::env::var("CT_PROBE_EXTRA") {
         let want = std::env::var("CT_PROBE_EXTRA_STEPS").ok().map(|s| s.parse::<u64>().unwrap());
@@ -199,9 +200,7 @@ fn eval_probe() {
             if shr && !matches!(x, CVal::Shr(_)) { CVal::Shr(Box::new(clone(x))) } else { clone(x) }
         }).collect();
         let slots: Vec<CVal> = args.iter().map(|_| CVal::Unit).collect();
-        let t0 = std::time::Instant::now();
         let e = mir_eval(&m, &tb, &pol, i, &args, &slots, FUEL);
-        let dt = t0.elapsed();
         let (kind, n, ret) = match &e {
             Ev::Done(fr, n) => ("Done", *n, show(&fr.locals[0])),
             Ev::Panic => ("Panic", 0, String::new()),
@@ -209,7 +208,7 @@ fn eval_probe() {
             Ev::GaveUp => ("GaveUp", 0, String::new()),
         };
         let ret = if ret.len() > 60 { format!("{}..", &ret[..60]) } else { ret };
-        println!("probe {path} mir={kind} steps={n} time={:.2}s ret={ret}", dt.as_secs_f64());
+        println!("probe {path} mir={kind} steps={n} ret={ret}");
         if let Some(w) = want { assert_eq!((kind, n), ("Done", *w), "{path}: MIR steps differ from core's"); }
     }
 }

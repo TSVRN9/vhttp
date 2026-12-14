@@ -149,6 +149,26 @@ fn ambiguous_across_roots() {
     }
 }
 
+/// The shipped (Erase-mode) build's dumps carry Verus spec/proof items with no instance whose names hold `::<`
+/// (`<impl SpecParser for QuicVarInt<MINIMAL>>::spec_parse`): a generic item may be any root that keeps its head and
+/// tail (rel.rs `item_may_be`), but a ghost one never is.
+#[test]
+fn ghost_item_is_no_root_candidate() {
+    let mut m = dec(TINY);
+    let def = m.items[0].def;
+    let item = |name: &str, attr: &str| Item { def, name: v(name), inst: None, attrs: vec![v(attr)] };
+    m.items.push(item("tiny::<impl Spec<A>>::call", "#[verus::internal(spec)]"));
+    m.items.push(item("tiny::<impl Spec<A>>::call", "#[verus::internal(proof)]"));
+    assert!(lower(&m, &pol0(), b"tiny::call", &mut Vec::new()).is_ok(), "ghost items are skipped");
+    m.items.push(item("tiny::<impl Spec<A>>::spec_f", "#[inline]"));
+    assert!(lower(&m, &pol0(), b"tiny::call", &mut Vec::new()).is_ok(), "a generic item whose tail the root lacks is no candidate");
+    m.items.push(item("tiny::<impl Spec<A>>::call", "#[inline]"));
+    match lower(&m, &pol0(), b"tiny::call", &mut Vec::new()) {
+        Err(es) => assert!(es.iter().any(|e| matches!(e, Reject::Root { msg, .. } if s(msg).contains("root is ambiguous")))),
+        Ok(_) => panic!("a generic non-ghost item must keep the root ambiguous"),
+    }
+}
+
 /// Probe (Task 5 C2): label inference and `ctcore::explain` on the new `pos_drop_secret_option`
 /// program, the root's parameter declared secret, then with the glue's parameter declared secret.
 /// `CT_T5_OUT=<dir> cargo test -p ctmir --release --test lower -- --ignored probe_secret_option --nocapture`.
@@ -166,7 +186,7 @@ fn probe_secret_option() {
             K::SecretSwitch => "SecretSwitch".into(), K::SecretAssert => "SecretAssert".into(), K::SecretIndex => "SecretIndex".into(),
             K::SecretDivOperand => "SecretDivOperand".into(), K::SecretShift => "SecretShift".into(), K::SecretAlloc => "SecretAlloc".into(),
             K::SecretRange => "SecretRange".into(), K::ArgLabel(j) => format!("ArgLabel({j})"), K::RetLabel => "RetLabel".into(),
-            K::MutLabel => "MutLabel".into(), K::NotWf => "NotWf".into(), K::Recursion => "Recursion".into(), K::InferFailed => "InferFailed".into(),
+            K::MutLabel => "MutLabel".into(), K::NotWf => "NotWf".into(), K::Recursion => "Recursion".into(), K::InferFailed => "InferFailed".into(), K::SecretTick => "SecretTick".into(),
         }
     };
     for glue_secret in [None, Some(false), Some(true)] {

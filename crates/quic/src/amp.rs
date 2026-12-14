@@ -143,6 +143,19 @@ impl AmpBudget {
         }
     }
 
+    /// Before validation, bytes received and not yet spent threefold leave a budget (`budget_spec` at its definition).
+    pub proof fn lemma_budget_open(&self)
+        requires
+            self.wf(),
+            !validated_in(self.trace()),
+            sent_sum(self.trace()) < 3 * recv_sum(self.trace()),
+            recv_sum(self.trace()) <= u64::MAX / 4,
+        ensures
+            self.budget_spec() > 0,
+            self.budget_spec() == 3 * recv_sum(self.trace()) - sent_sum(self.trace()),
+    {
+    }
+
     pub fn new() -> (r: AmpBudget)
         ensures
             r.wf(),
@@ -188,7 +201,6 @@ impl AmpBudget {
     }
 
     /// How many more bytes may be sent now.
-    #[verifier::when_used_as_spec(budget_spec)]
     pub fn budget(&self) -> (b: u64)
         requires
             self.wf(),
@@ -223,7 +235,7 @@ impl AmpBudget {
     pub fn on_sent(&mut self, n: u64)
         requires
             old(self).wf(),
-            n <= old(self).budget(),
+            n <= old(self).budget_spec(),
         ensures
             final(self).wf(),
             final(self).trace() == old(self).trace().push(AmpEv::Sent(n as nat)),

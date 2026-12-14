@@ -39,7 +39,7 @@ pub const MIN_PN_AND_PAYLOAD: usize = 4;
 // =============================================================================
 
 /// A received packet after decryption: the header fields and the parsed frames.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct PlainPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -47,6 +47,65 @@ pub struct PlainPacket {
     pub token: Vec<u8>,
     pub pn: u64,
     pub frames: Vec<Frame>,
+}
+
+impl Clone for PlainPacket {
+    fn clone(&self) -> (r: PlainPacket) {
+        PlainPacket {
+            kind: self.kind,
+            dcid: self.dcid.clone(),
+            scid: self.scid.clone(),
+            token: self.token.clone(),
+            pn: self.pn,
+            frames: self.frames.clone(),
+        }
+    }
+}
+
+/// A packet is its own `CapVec` slot (a `Plain` type): `Rx`'s packet list is built in an exact buffer.
+impl byteq::capvec::Elem for PlainPacket {
+    type S = PlainPacket;
+
+    open spec fn get(s: PlainPacket) -> Option<PlainPacket> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: PlainPacket) -> bool {
+        true
+    }
+
+    fn blank() -> (s: PlainPacket) {
+        PlainPacket {
+            kind: PacketKind::Initial,
+            dcid: Vec::new(),
+            scid: Vec::new(),
+            token: Vec::new(),
+            pn: 0,
+            frames: Vec::new(),
+        }
+    }
+
+    proof fn lemma_cloned(a: PlainPacket, b: PlainPacket) {
+    }
+
+    fn put(x: PlainPacket) -> (s: PlainPacket) {
+        x
+    }
+
+    fn peek(s: &PlainPacket) -> (r: &PlainPacket) {
+        s
+    }
+
+    fn take(s: &mut PlainPacket) -> (r: PlainPacket) {
+        let mut r = <PlainPacket as byteq::capvec::Elem>::blank();
+        core::mem::swap(s, &mut r);
+        r
+    }
+}
+
+impl byteq::capvec::Plain for PlainPacket {
+    proof fn lemma_get(s: PlainPacket) {
+    }
 }
 
 pub struct SpecPlain {
@@ -89,7 +148,7 @@ pub open spec fn plain_wf(p: SpecPlain) -> bool {
 
 /// A packet to protect and send. `padding` zero bytes (PADDING frames) follow the frames;
 /// `spin` is the 1-RTT spin bit, ignored for long headers.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -130,7 +189,7 @@ impl View for OutPacket {
 }
 
 /// The packets of one UDP datagram, in order, on path `path`.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutDatagram {
     pub path: PathId,
     pub packets: Vec<OutPacket>,
@@ -287,6 +346,7 @@ proof fn lemma_pad_one(p: SpecOutPacket, x: nat)
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacket)
     requires
         0 <= i < s.len(),
@@ -294,6 +354,7 @@ proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacke
         packets_len(s.update(i, q)) + out_packet_len(s[i]) == packets_len(s) + out_packet_len(q),
     decreases s.len(),
 {
+    hide(out_packet_len);
     let u = s.update(i, q);
     if i == s.len() - 1 {
         assert(u.drop_last() =~= s.drop_last());
@@ -401,8 +462,7 @@ pub proof fn lemma_pad_exact(s: Seq<SpecOutPacket>, i: int, target: nat)
 // Executable code
 // =============================================================================
 
-// ponytail: measures frames by serializing them into a scratch buffer (at most 16 KiB of our
-// own frames, never peer-sized); a per-variant frame_len if 3e profiles this as hot.
+// Measures frames by serializing them into a scratch buffer (at most 16 KiB of our own frames, never peer-sized); a per-variant frame_len would avoid the copy.
 fn frames_byte_len(frames: &Vec<Frame>, kind: PacketKind) -> (n: usize)
     requires
         frames.len() >= 1,

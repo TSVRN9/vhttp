@@ -1,6 +1,6 @@
 # CT manifest for crates/crypto (TRUSTED; grammar in crates/ctmir/src/policy.rs).
 # Paths are ct_keys: the resolved instance name with every `::<..>` generic-argument list removed.
-# Labels come from #[cfg_attr(ct_check, ct::secret(..), ct::public(..))] on the fn itself. Only
+# Labels come from #[ct::secret(..)] #[ct::public(..)] on the fn itself. Only
 # secret(..) is enforced; public(..) is a declaration, not a checked guarantee (sound for CT).
 
 # CT roots (spec §Labels and declassification).
@@ -8,9 +8,13 @@ root crypto::aes::aes128_encrypt_block
 root crypto::gcm::aes128_gcm_seal
 root crypto::gcm::aes128_gcm_open
 root crypto::sha256::sha256
+root crypto::sha256::sha256_block
 root crypto::hmac::hmac_sha256
 root crypto::hkdf::hkdf_extract
 root crypto::hkdf::hkdf_expand
+# SipHash-2-4 (CR-5): the reset-token index's keyed PRF (quic route, design §9.4, fill QR-2).
+root crypto::siphash::siphash24_16
+root crypto::siphash::token_key
 # P-256 (5c): every P-256 declassify site is reached from these three.
 root crypto::p256::p256_public_key
 root crypto::p256::p256_ecdh
@@ -21,3 +25,7 @@ root crypto::rsa::rsa_pss_sign_inner
 # std/vstd calls are ctmir::sem's std model; the one policy call is the declassify shim
 # (crates/crypto/src/ct.rs).
 declassify crypto::ct::declassify
+
+# Task 16 (FD-6, F7): vstd::prelude::Ghost::assume_new_fallback has no std row; its body (verus_builtin, encoded
+# cross-crate since #[inline(always)]) is translated like any fn, one instance per T (lower_term::bind).
+translate-crate verus_builtin

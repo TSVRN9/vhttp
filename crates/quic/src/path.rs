@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 use vstd::slice::slice_to_vec;
 
+use crate::smallq::SmallQ;
 use crate::amp::*;
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -12,10 +13,10 @@ use crate::lifecycle::*;
 
 verus! {
 
-// ponytail: paths never evicted. `Connection` adds a path only for a packet that passes its gate, so
+// Paths are never evicted. `Connection` adds a path only for a packet that passes its gate, so
 // spoofed garbage and replays take no slot, but an on-path attacker racing first copies of authentic
-// packets from other addresses still can, and then a 5th distinct path is dropped uncounted. Evict
-// a non-active unvalidated path to close it (one with logged sends conflicts with `wf_amp`).
+// packets from other addresses still can, and then a 5th distinct path is dropped uncounted
+// (carryover sc-cf-path-evict).
 pub const MAX_PATHS: usize = 4;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.9
@@ -26,7 +27,8 @@ pub const MAX_PATHS: usize = 4;
 /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
 pub const MAX_RESPONSES: usize = 4;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PathState {
     Unvalidated,
     Validating,
@@ -51,7 +53,7 @@ pub struct Path {
     /// and CONNECTION_CLOSE may be sent on it.
     mtu_failed: bool,
     /// PATH_RESPONSE data owed, oldest first.
-    responses: Vec<[u8; 8]>,
+    responses: SmallQ<[u8; 8]>,
     /// The peer CID we send with on this path; None: nothing may be sent there (§9.5).
     dcid: Option<Vec<u8>>,
     /// Our CID the peer last used on this path.
@@ -227,7 +229,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
 }
 
 spec fn path_wf(p: Path) -> bool {
-    p.amp.wf() && path_ok(p@)
+    p.amp.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
 }
 
 spec fn tcount(s: Seq<Path>) -> nat
@@ -278,7 +280,51 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
     &&& forall|q: PathId| q != id ==> #[trigger] b.path(q) == a.path(q)
 }
 
+/// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
+pub const PATH_BYTES: usize = 152;
+
+/// T7: a path's bytes past its slot: its PATH_RESPONSE ring (MAX_RESPONSES slots of 16 bytes, allocated at once) and its two CIDs.
+pub open spec fn path_heap(p: SpecPath) -> nat {
+    16 * (MAX_RESPONSES as nat) + match p.dcid {
+        Some(c) => c.len(),
+        None => 0,
+    } + match p.peer_used {
+        Some(c) => c.len(),
+        None => 0,
+    }
+}
+
+/// T7: the most bytes the paths hold.
+pub open spec fn paths_mem() -> nat {
+    (MAX_PATHS as nat) * (PATH_BYTES as nat + 16 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat))
+}
+
 impl Paths {
+    /// T7: the vector's slots and each path's own buffers.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= paths_mem(),
+    {
+        let m = 16 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat);
+        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| path_heap(p@))(
+            #[trigger] self.paths@[i],
+        ) <= m by {
+            assert(path_wf(self.paths@[i]));
+        }
+        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| path_heap(p@), m);
+        let n = self.paths@.len();
+        assert((PATH_BYTES as nat) * n + n * m <= (MAX_PATHS as nat) * (PATH_BYTES as nat + m)) by (nonlinear_arith)
+            requires
+                n <= MAX_PATHS,
+        ;
+    }
+
     pub closed spec fn ids(&self) -> Seq<PathId> {
         self.paths@.map_values(|p: Path| p.id)
     }
@@ -586,7 +632,7 @@ impl Paths {
             challenge_owed: false,
             mtu_ok: false,
             mtu_failed: false,
-            responses: Vec::new(),
+            responses: SmallQ::new(MAX_RESPONSES),
             dcid: None,
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
@@ -620,7 +666,6 @@ impl Paths {
         r
     }
 
-    #[verifier::when_used_as_spec(index_spec)]
     pub fn index(&self, id: PathId) -> (r: Option<usize>)
         requires
             self.wf(),
@@ -723,6 +768,24 @@ impl Paths {
     }
 
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
+    /// Path `id`'s budget is open while, unvalidated, it received more than a third of what it sent (§8.1).
+    pub proof fn lemma_budget_open(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            !validated_in(self.path(id).amp_trace),
+            sent_sum(self.path(id).amp_trace) < 3 * recv_sum(self.path(id).amp_trace),
+            recv_sum(self.path(id).amp_trace) <= u64::MAX / 4,
+        ensures
+            self.path(id).budget > 0,
+            self.path(id).budget == 3 * recv_sum(self.path(id).amp_trace) - sent_sum(self.path(id).amp_trace),
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        self.paths@[i].amp.lemma_budget_open();
+    }
+
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
             old(self).wf(),
@@ -748,7 +811,6 @@ impl Paths {
     }
 
     /// How many bytes may be sent on path `id` now.
-    #[verifier::when_used_as_spec(budget_spec)]
     pub fn budget(&self, id: PathId) -> (b: u64)
         requires
             self.wf(),
@@ -927,8 +989,7 @@ impl Paths {
         }
         let ghost t = self.paths[i as int].responses_taken@;
         let ghost r0 = self.paths[i as int].responses@;
-        // ponytail: shifts at most MAX_RESPONSES - 1 elements.
-        let x = self.paths[i].responses.remove(0);
+        let x = self.paths[i].responses.pop_front();
         self.paths[i].responses_taken = Ghost(t.push(x));
         proof {
             assert(t.push(x) + r0.drop_first() =~= t + r0);
@@ -1036,6 +1097,7 @@ impl Paths {
     /// A PATH_RESPONSE with `data` arrived, on whatever path: it validates the path whose sent
     /// challenge it answers (the lowest such entry), and that path's MTU when the challenge's
     /// datagram reached 1200 bytes.
+    #[verifier::spinoff_prover]
     pub fn on_response(&mut self, data: [u8; 8]) -> (r: Option<PathId>)
         requires
             old(self).wf(),
@@ -1401,7 +1463,6 @@ impl Paths {
         best
     }
 
-    #[verifier::when_used_as_spec(active_spec)]
     pub fn active(&self) -> (r: PathId)
         ensures
             r == self.active_spec(),
@@ -1425,7 +1486,6 @@ impl Paths {
         self.active = id;
     }
 
-    #[verifier::when_used_as_spec(last_validated_spec)]
     pub fn last_validated(&self) -> (r: Option<PathId>)
         ensures
             r == self.last_validated_spec(),
@@ -1433,7 +1493,6 @@ impl Paths {
         self.last_validated
     }
 
-    #[verifier::when_used_as_spec(state_spec)]
     pub fn state(&self, id: PathId) -> (r: PathState)
         requires
             self.wf(),
@@ -1528,7 +1587,6 @@ impl Paths {
 
     /// Path `id`'s MTU is validated: by the handshake, or by an answered challenge whose
     /// datagram reached 1200 bytes.
-    #[verifier::when_used_as_spec(mtu_ok_spec)]
     pub fn mtu_ok(&self, id: PathId) -> (r: bool)
         requires
             self.wf(),
@@ -1546,7 +1604,6 @@ impl Paths {
 
     /// Path `id`'s MTU probe expired: it cannot carry 1200 bytes. 3d2's send gate sends only
     /// probes and CONNECTION_CLOSE on it (§14.2, cited there), and never keeps it active.
-    #[verifier::when_used_as_spec(mtu_failed_spec)]
     pub fn mtu_failed(&self, id: PathId) -> (r: bool)
         requires
             self.wf(),
@@ -1617,6 +1674,7 @@ impl Paths {
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl Paths {
     /// Test support: the allocated capacities of the path list and of path `id`'s response
     /// list. Verus models `Vec` length, not capacity (TRUSTED.md).
@@ -1625,9 +1683,11 @@ impl Paths {
         let mut r = 0;
         for p in &self.paths {
             if p.id == id {
-                r = p.responses.capacity();
+                r = p.responses.cap();
             }
         }
         (self.paths.capacity(), r)
     }
 }
+
+const _: () = assert!(core::mem::size_of::<Path>() <= PATH_BYTES);

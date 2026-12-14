@@ -25,6 +25,7 @@ pub const EXT_SERVER_NAME: u16 = 0;  // server_name
 pub const EXT_SUPPORTED_GROUPS: u16 = 10;  // supported_groups
 pub const EXT_SIGNATURE_ALGORITHMS: u16 = 13;  // signature_algorithms
 pub const EXT_ALPN: u16 = 16;  // application_layer_protocol_negotiation
+pub const EXT_PADDING: u16 = 21;  // padding (RFC 7685)
 pub const EXT_PRE_SHARED_KEY: u16 = 41;  // pre_shared_key
 pub const EXT_EARLY_DATA: u16 = 42;  // early_data
 pub const EXT_SUPPORTED_VERSIONS: u16 = 43;  // supported_versions
@@ -63,6 +64,8 @@ pub const HT_MESSAGE_HASH: u8 = 254;  // message_hash
 
 // NamedGroup (RFC 8446 §4.2.7)
 pub const SECP256R1: u16 = 0x0017;  // secp256r1
+pub const X25519: u16 = 0x001D;  // x25519 (RFC 8446 §4.2.7); never negotiated here, named by rfc_dh_zero_abort
+pub const X448: u16 = 0x001E;  // x448 (RFC 8446 §4.2.7); never negotiated here, named by rfc_dh_zero_abort
 
 // SignatureScheme (RFC 8446 §4.2.3)
 pub const ECDSA_SECP256R1_SHA256: u16 = 0x0403;  // ecdsa_secp256r1_sha256
@@ -92,7 +95,7 @@ pub const LABEL_FINISHED: [u8; 8] = *b"finished";
 // CertificateVerify context string (RFC 8446 §4.4.3)
 pub const CV_SERVER_CONTEXT: [u8; 33] = *b"TLS 1.3, server CertificateVerify";
 
-// ponytail: largest legal ClientHello is ~131 KiB; every observed client is < 2 KiB (curl 1532 B with an ML-KEM share); raise if a client needs more.
+// The handshake reader holds one whole message, so this is its buffer: 64 KiB, above the 4096 bytes RFC 9000 §7.5 requires every endpoint to buffer (`theorem_hs_floor`). A larger message is refused with CRYPTO_BUFFER_EXCEEDED, as §7.5 prescribes for an endpoint that does not expand its buffer (ruling CCF-R5, docs/rca/2026-12-08-clienthello-size.md); the largest legal ClientHello is about 131 KiB.
 pub const MAX_HS_BODY: usize = 1 << 16;
 
 } // verus!

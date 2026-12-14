@@ -9,8 +9,17 @@
 #   selftest            scope's rules on a fixed workspace.
 import json, os, re, sys
 
-WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt')  # every crate depends on these
-CT = {'crypto', 'wire', 'h3', 'quic', 'ctcore', 'ctmir'}  # crates scripts/ct-check.sh dumps or is built from
+WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt', '.cargo/config.toml',
+         '.cargo/shipped.toml')  # every crate depends on these (.cargo: every build's env, the shipped build's flags)
+# crates scripts/ct-check.sh dumps (E9 dumps every shipped crate: ct-lib.sh's shipped_crates, read from there so the two
+# cannot drift) or is built from (ctcore, ctmir)
+def _shipped():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts', 'ct-lib.sh'), encoding='utf-8') as f:
+        m = re.search(r'^shipped_crates=([a-z0-9_,]+)$', f.read(), re.M)
+    if not m:
+        raise SystemExit('quick: scripts/ct-lib.sh has no shipped_crates= line')
+    return set(m.group(1).split(','))
+CT = _shipped() | {'ctcore', 'ctmir'}
 
 
 def die(m):
@@ -60,13 +69,23 @@ def scope(deps, paths, up=None):
     extra = []
     if hit & CT or any(p.startswith(('tools/ct-', 'scripts/ct-')) for p in paths):
         extra.append('ct')
-    if 'crypto' in hit or any(p in ('scripts/ct-binary.sh', 'docs/crypto-binary-digests.txt') for p in paths):
+    # ct-binary also digests the crypto fns each direct dependent calls (its U block), so a dependent's change runs it
+    if hit & ({'crypto'} | {n for n, ds in deps.items() if 'crypto' in ds}) or any(p in ('scripts/ct-binary.sh', 'scripts/ct-structure.sh', 'scripts/ct-inline-lint.sh',
+                                    'docs/crypto-binary-digests.txt') for p in paths):
         extra.append('binary')
-    if 'server' in hit or 'scripts/interop.sh' in paths:
+    if 'os' in hit or 'scripts/interop.sh' in paths:
         extra.append('interop')
     if any(p.startswith(('scripts/', 'tools/')) for p in paths):
         extra.append('demos')
     return crates, extra
+
+
+def is_mine(name, crate, fn=None):
+    """A row of the target: Verus names an impl method by its type's path, not the module its `impl` sits in
+    (quictls::qsg::QuicServerG::receive is written in qsg/receive.rs), so rows are matched by crate, and by
+    the fn's own path suffix for one fn. --verify-only-module (and --verify-function) already restrict the crate's rows
+    to the target, and a dependency built in the run prints its own object, whose rows name that crate."""
+    return name.startswith(crate + '::') and (fn is None or name == crate + '::' + fn or name.endswith('::' + fn))
 
 
 def check(base, crate, mod, fn=None):
@@ -110,7 +129,7 @@ def check(base, crate, mod, fn=None):
         bad = [e.get('function') for e in rows if e.get('success') is not True]
         if bad:
             die('%s.json: FAIL rows %s' % (base, ' '.join(map(str, bad))))
-        mine = [e for e in rows if (e.get('function') == want if want else str(e.get('function')).startswith('%s::%s::' % (crate, mod)))]
+        mine = [e for e in rows if is_mine(str(e.get('function')), crate, fn)]
         if mine and isinstance(v.get('verified'), int) and v['verified'] >= 1:
             hit = v['verified']
     if not hit:
@@ -123,32 +142,50 @@ def check(base, crate, mod, fn=None):
 
 
 def selftest():
-    deps = {'byteq': set(), 'wire': set(), 'crypto': set(), 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'byteq', 'wire'},
+    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'byteq', 'wire'},
             'tls': {'byteq', 'crypto'}, 'quic': {'byteq', 'crypto', 'h3', 'wire'}, 'quictls': {'crypto', 'h3', 'quic', 'tls'},
-            'server': {'h3', 'quic', 'quictls', 'tls'}}
+            'os': {'h3', 'quic', 'quictls', 'tls'}}
     # dev edges: ctcore's tests use ctmir (a cycle with ctmir's normal edge), tls's tests use wire
     up = {n: ds | {'ctcore': {'ctmir'}, 'tls': {'wire'}}.get(n, set()) for n, ds in deps.items()}
     cases = [
-        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'quictls', 'server'], ['ct', 'interop']),
-        (['crates/quictls/src/server.rs'], ['quictls', 'server'], ['interop']),
-        (['crates/byteq/src/capvec.rs'], ['byteq', 'h3', 'tls', 'quic', 'quictls', 'server'], ['ct', 'interop']),
-        (['crates/byteq/src/avl.rs'], ['byteq', 'h3', 'tls', 'quic', 'quictls', 'server'], ['ct', 'interop']),
+        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'quictls', 'os'], ['ct', 'binary', 'interop']),
+        (['crates/quictls/src/glue.rs'], ['quictls', 'os'], ['ct', 'binary', 'interop']),
+        # tls, quictls and os are E9-dumped and hold glue CT roots: a change there runs ct-check (SH-CT's gap)
+        (['crates/tls/src/server.rs'], ['tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
+        # a crypto dependent's change can add or drop a U line of ct-binary's digests (VN-B's quic copy_at call)
+        (['crates/quic/src/stateless.rs'], ['quic', 'quictls', 'os'], ['ct', 'binary', 'interop']),
+        (['crates/h3/src/frame.rs'], ['h3', 'quic', 'quictls', 'os'], ['ct', 'binary', 'interop']),
+        (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
+        (['crates/byteq/src/avl.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
-        (['crates/crypto/src/sha256.rs'], ['crypto', 'tls', 'quic', 'quictls', 'server'], ['ct', 'binary', 'interop']),
+        (['crates/crypto/src/sha256.rs'], ['crypto', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['Cargo.lock'], order(deps), ['ct', 'binary', 'interop']),
+        (['.cargo/shipped.toml'], order(deps), ['ct', 'binary', 'interop']),
         (['docs/roadmap.md', 'crates/nosuch/x.rs'], [], []),
         (['scripts/rlimit-gate.sh'], [], ['demos']),
         (['tools/ct-front/src/main.rs'], [], ['ct', 'demos']),
+        (['scripts/ct-structure.sh'], [], ['ct', 'binary', 'demos']),
     ]
     dev = [
-        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'tls', 'quic', 'quictls', 'server'], ['ct', 'interop']),
+        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
         (['crates/ctmir/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
     ]
     for paths, want_c, want_x, *u in cases + [(p, c, x, up) for p, c, x in dev]:
         got = scope(deps, paths, *u)
         if got != (want_c, want_x):
             die('selftest: scope %s gave %s, want %s' % (paths, got, (want_c, want_x)))
-    print('quick: scope selftest ok (%d cases)' % (len(cases) + len(dev)))
+    rows = [
+        ('quictls::qsg::QuicServerG::receive', 'quictls', None, True),  # impl method in qsg/receive.rs
+        ('quic::conn::Connection::on_timeout_b', 'quic', 'Connection::on_timeout_b', True),  # written in conn/timers.rs
+        ('quic::frags::insert::fill_b', 'quic', None, True),
+        ('byteq::avl::split_b', 'quic', None, False),  # a dependency's row
+        ('quic::conn::Connection::on_timeout', 'quic', 'Connection::on_timeout_b', False),
+        ('quicx::a::f', 'quic', None, False),
+    ]
+    for name, crate, fn, want in rows:
+        if is_mine(name, crate, fn) != want:
+            die('selftest: is_mine(%s, %s, %s) is %s, want %s' % (name, crate, fn, not want, want))
+    print('quick: scope selftest ok (%d cases), row selftest ok (%d)' % (len(cases) + len(dev), len(rows)))
 
 
 a = sys.argv[1:]

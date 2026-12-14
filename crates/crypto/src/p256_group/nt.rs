@@ -20,7 +20,7 @@ verus! {
 // ---------------------------------------------------------------------------------------------
 
 /// a^e mod q by square-and-multiply on e / 2, reducing mod q at every step.
-pub(crate) open spec fn powmod(a: int, e: nat, q: int) -> int
+pub open spec fn powmod(a: int, e: nat, q: int) -> int
     decreases e,
 {
     if e == 0 {
@@ -37,7 +37,7 @@ pub(crate) open spec fn powmod(a: int, e: nat, q: int) -> int
 }
 
 /// r^e over nat (a local power, so that `compute_only` never touches vstd `pow`).
-pub(crate) open spec fn npow(r: nat, e: nat) -> nat
+pub open spec fn npow(r: nat, e: nat) -> nat
     decreases e,
 {
     if e == 0 {
@@ -48,7 +48,7 @@ pub(crate) open spec fn npow(r: nat, e: nat) -> nat
 }
 
 /// Product of fs[j].0 ^ fs[j].1 for j in [i, |fs|).
-pub(crate) open spec fn prod_from(fs: Seq<(nat, nat)>, i: nat) -> nat
+pub open spec fn prod_from(fs: Seq<(nat, nat)>, i: nat) -> nat
     decreases fs.len() - i,
 {
     if i >= fs.len() {
@@ -59,12 +59,12 @@ pub(crate) open spec fn prod_from(fs: Seq<(nat, nat)>, i: nat) -> nat
 }
 
 /// Product of r_i ^ e_i over the factor list fs.
-pub(crate) open spec fn prod_pow(fs: Seq<(nat, nat)>) -> nat {
+pub open spec fn prod_pow(fs: Seq<(nat, nat)>) -> nat {
     prod_from(fs, 0)
 }
 
 /// For every j in [i, |fs|), with r = fs[j].0: r > 1, r | q - 1 and a^((q - 1) / r) != 1 mod q.
-pub(crate) open spec fn lucas_fs_ok(q: nat, a: int, fs: Seq<(nat, nat)>, i: nat) -> bool
+pub open spec fn lucas_fs_ok(q: nat, a: int, fs: Seq<(nat, nat)>, i: nat) -> bool
     decreases fs.len() - i,
 {
     if i >= fs.len() {
@@ -77,7 +77,7 @@ pub(crate) open spec fn lucas_fs_ok(q: nat, a: int, fs: Seq<(nat, nat)>, i: nat)
 }
 
 /// Lucas certificate for q with witness a and the factorization fs of q - 1.
-pub(crate) open spec fn lucas_ok(q: nat, a: int, fs: Seq<(nat, nat)>) -> bool {
+pub open spec fn lucas_ok(q: nat, a: int, fs: Seq<(nat, nat)>) -> bool {
     q > 2 && prod_pow(fs) == q - 1 && powmod(a, (q - 1) as nat, q as int) == 1 && lucas_fs_ok(
         q,
         a,
@@ -157,7 +157,7 @@ pub(crate) open spec fn gcd(a: nat, b: nat) -> nat
 // ---------------------------------------------------------------------------------------------
 
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_powmod(a: int, e: nat, q: int)
+pub proof fn lemma_powmod(a: int, e: nat, q: int)
     requires
         q > 1,
     ensures
@@ -766,7 +766,7 @@ proof fn lemma_lucas_onto(q: nat, a: int, fs: Seq<(nat, nat)>, x: int) -> (i: na
 
 /// Lucas: a certificate with prime factors proves q prime and Fermat's little theorem mod q.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_lucas(q: nat, a: int, fs: Seq<(nat, nat)>)
+pub proof fn lemma_lucas(q: nat, a: int, fs: Seq<(nat, nat)>)
     requires
         lucas_ok(q, a, fs),
         forall|i: int| 0 <= i < fs.len() ==> is_prime(#[trigger] fs[i].0),

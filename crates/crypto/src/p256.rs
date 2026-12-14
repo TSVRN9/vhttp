@@ -195,66 +195,88 @@ pub open spec fn spec_p256_ecdh(d: Seq<u8>, peer: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// SEC 1 v2 §3.2.1 step 2 (Q = dG, §2.3.3 uncompressed); verified against spec_p256_public_key (dG != O by the Phase 5d group lemmas).
-#[cfg_attr(ct_check, ct::secret(d))]
-pub fn p256_public_key(d: &[u8]) -> (r: Option<[u8; 65]>)
+#[inline(never)]
+#[ct::secret(d)]
+pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
     requires
         d@.len() == 32,
     ensures
-        r.deep_view() == spec_p256_public_key(d@),
+        r.0.deep_view() == spec_p256_public_key(d@),
+        r.1@ == (if r.0 is Some { c_p256_public_key() } else { 0 }),
 {
     hide(point_add);
     hide(scalar_mult);
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
     if !crate::ct::declassify(scalar_in_range(d)) {
-        return None;
+        return (None, Ghost(0));
     }
     proof {
         lemma_g_on_curve();
     }
-    let q = scalar_mult_ct(d, &g_point());
+    let (q, Ghost(w1)) = scalar_mult_ct(d, &g_point());
     proof {
         crate::p256_group::lemma_scalar_mult_g_nonzero(os2ip(d@));
     }
-    let e = sec1_encode_affine(&q);
+    let (e, Ghost(w2)) = sec1_encode_affine(&q);
     assert(e.deep_view() =~= e@);
-    Some(e)
+    (Some(e), Ghost(w1 + w2))
+}
+
+/// `p256_public_key`'s work for a valid scalar (SH-COST; one unit per loop iteration): `scalar_mult_ct`'s
+/// `c_scalar_mult` and the 32 octets of the encoding. A constant: the scalar is 32 octets.
+pub open spec fn c_p256_public_key() -> nat {
+    c_scalar_mult() + 32
+}
+
+/// `scalar_mult_ct`: 32 octets of 8 bits, each bit two point additions of one inversion (`mont_pow`'s 288).
+pub open spec fn c_scalar_mult() -> nat {
+    32 * (1 + 8 * (1 + 2 * 288))
 }
 
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
-#[cfg_attr(ct_check, ct::secret(d), ct::public(peer))]
-pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: Option<[u8; 32]>)
+#[inline(never)]
+#[ct::secret(d)] #[ct::public(peer)]
+pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     requires
         d@.len() == 32,
     ensures
-        r.deep_view() == spec_p256_ecdh(d@, peer@),
+        r.0.deep_view() == spec_p256_ecdh(d@, peer@),
+        r.1@ <= c_p256_ecdh(),
+        r.0 is Some ==> r.1@ == c_p256_ecdh(),
 {
     hide(point_add);
     hide(scalar_mult);
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
     if !crate::ct::declassify(scalar_in_range(d)) {
-        return None;
+        return (None, Ghost(0));
     }
     // ct: branch on public input
     let pt = match sec1_decode_exec(peer) {
         Some(pt) => pt,
-        None => return None,
+        None => return (None, Ghost(0)),
     };
-    let q = scalar_mult_ct(d, &pt);
+    let (q, Ghost(w)) = scalar_mult_ct(d, &pt);
     // ct: declassify P = O (ECDH failure is a public outcome, D8)
     if crate::ct::declassify(q.inf) == 1 {
-        return None;
+        return (None, Ghost(w));
     }
     let z = fe_to_be(&q.x);
     assert(z.deep_view() =~= z@);
-    Some(z)
+    (Some(z), Ghost(w))
+}
+
+/// `p256_ecdh`'s work when the peer's point decodes and d is valid (SH-COST; one unit per loop iteration): the
+/// `scalar_mult_ct`, the only loop on its path. An invalid d or an undecodable peer costs 0.
+pub open spec fn c_p256_ecdh() -> nat {
+    c_scalar_mult()
 }
 
 // 1 <= os2ip(d) < n: the borrow of d - n, masked with d != 0.
 // ct: the result feeds only the caller's declassified (public) None outcome
 #[inline(never)]
-#[cfg_attr(ct_check, ct::secret(d))]
+#[ct::secret(d)]
 pub(crate) fn scalar_in_range(d: &[u8]) -> (r: bool)
     requires
         d@.len() == 32,
@@ -406,7 +428,7 @@ pub(crate) proof fn lemma_mul_one(x: int, y: int)
 }
 
 // fe(r) == fmod(fe(a) * fe(b)).
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 fn fe_mul(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
     requires
         fe_ok(a),
@@ -426,7 +448,7 @@ fn fe_mul(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
 }
 
 // fe(r) == fmod(fe(a) + fe(b)).
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 fn fe_add(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
     requires
         fe_ok(a),
@@ -446,7 +468,7 @@ fn fe_add(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
 }
 
 // fe(r) == fmod(fe(a) - fe(b)).
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 fn fe_sub(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
     requires
         fe_ok(a),
@@ -466,13 +488,14 @@ fn fe_sub(a: [u64; 4], b: [u64; 4]) -> (r: [u64; 4])
 }
 
 // fe(r) == finv(fe(a)) == fe(a)^(p - 2) mod p (Fermat).
-#[cfg_attr(ct_check, ct::secret(a))]
-fn fe_inv(a: [u64; 4]) -> (r: [u64; 4])
+#[ct::secret(a)]
+fn fe_inv(a: [u64; 4]) -> (r: ([u64; 4], Ghost<nat>))
     requires
         fe_ok(a),
     ensures
-        fe_ok(r),
-        fe(r) == finv(fe(a)),
+        fe_ok(r.0),
+        fe(r.0) == finv(fe(a)),
+        r.1@ == 288,
 {
     proof {
         lemma_mont_consts_p();
@@ -531,7 +554,7 @@ fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
 }
 
 // I2OSP(fe(a), 32): decode (multiply by 1), then the limbs as big-endian octets.
-#[cfg_attr(ct_check, ct::secret(a))]
+#[ct::secret(a)]
 pub(crate) fn fe_to_be(a: &[u64; 4]) -> (r: [u8; 32])
     ensures
         r@ == i2osp(fe(*a) as nat, 32),
@@ -549,7 +572,7 @@ pub(crate) fn fe_to_be(a: &[u64; 4]) -> (r: [u8; 32])
 }
 
 // 1 iff fe(a) == fe(b), without branching.
-#[cfg_attr(ct_check, ct::secret(a, b))]
+#[ct::secret(a, b)]
 fn fe_eq(a: [u64; 4], b: [u64; 4]) -> (r: u64)
     requires
         fe_ok(a),
@@ -568,7 +591,7 @@ fn fe_eq(a: [u64; 4], b: [u64; 4]) -> (r: u64)
 }
 
 // 1 iff fe(a) == 0, without branching.
-#[cfg_attr(ct_check, ct::secret(a))]
+#[ct::secret(a)]
 fn fe_is_zero(a: [u64; 4]) -> (r: u64)
     requires
         fe_ok(a),
@@ -621,7 +644,10 @@ proof fn bv_and01(a: u64, b: u64) by (bit_vector)
 }
 
 // Masked point select: b == 1 picks p, b == 0 picks q.
-#[cfg_attr(ct_check, ct::secret(b, p, q))]
+// Not inlined, its mask from ct_mask: with `0u64.wrapping_sub(b)` inlined into scalar_mult_ct's bit loop, release
+// builds turned the `inf` select into a branch on the scalar bit (docs/rca/2026-12-09-scalar-bit-branch.md).
+#[inline(never)]
+#[ct::secret(b, p, q)]
 fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
     requires
         b <= 1,
@@ -632,12 +658,39 @@ fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
             *q
         }),
 {
-    let mask = 0u64.wrapping_sub(b);
-    let inf = (p.inf & mask) | (q.inf & !mask);
+    let m = crate::bignum::ct_mask(b);
+    let x = [
+        (p.x[0] & m) | (q.x[0] & !m),
+        (p.x[1] & m) | (q.x[1] & !m),
+        (p.x[2] & m) | (q.x[2] & !m),
+        (p.x[3] & m) | (q.x[3] & !m),
+    ];
+    let y = [
+        (p.y[0] & m) | (q.y[0] & !m),
+        (p.y[1] & m) | (q.y[1] & !m),
+        (p.y[2] & m) | (q.y[2] & !m),
+        (p.y[3] & m) | (q.y[3] & !m),
+    ];
+    let inf = (p.inf & m) | (q.inf & !m);
     proof {
         bv_sel(p.inf, q.inf, b);
+        bv_sel(p.x[0], q.x[0], b);
+        bv_sel(p.x[1], q.x[1], b);
+        bv_sel(p.x[2], q.x[2], b);
+        bv_sel(p.x[3], q.x[3], b);
+        bv_sel(p.y[0], q.y[0], b);
+        bv_sel(p.y[1], q.y[1], b);
+        bv_sel(p.y[2], q.y[2], b);
+        bv_sel(p.y[3], q.y[3], b);
+        if b == 1 {
+            assert(x =~= p.x);
+            assert(y =~= p.y);
+        } else {
+            assert(x =~= q.x);
+            assert(y =~= q.y);
+        }
     }
-    AffPt { x: select4(b, &p.x, &q.x), y: select4(b, &p.y, &q.y), inf }
+    AffPt { x, y, inf }
 }
 
 // The doubling num/den (rule 5) give the spec's lambda: 3 x1 x1 - 3 over 2 y1.
@@ -693,16 +746,18 @@ proof fn lemma_point_add_xy(l: int, x1: int, y1: int, x2: int, x3: int, s: int, 
 }
 
 // SEC 1 v2 §2.2.1 rules 1-5 with masks: one inversion, no branch on the points.
-// ponytail: affine, one Fermat inversion (384 Montgomery multiplies) per point op, ≈6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms); upgrade: Jacobian or RCB complete formulas once FLT for p and the formula identities are proven (Phase 5d)
-#[cfg_attr(ct_check, ct::secret(a, b))]
+// Affine coordinates, one Fermat inversion (384 Montgomery multiplies) per point op, about 6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms). Jacobian or RCB complete formulas need FLT for p and the formula identities proved (Phase 5d).
+#[inline(never)]
+#[ct::secret(a, b)]
 #[verifier::spinoff_prover]
-fn point_add_ct(a: &AffPt, b: &AffPt) -> (r: AffPt)
+fn point_add_ct(a: &AffPt, b: &AffPt) -> (res: (AffPt, Ghost<nat>))
     requires
         pt_ok(*a),
         pt_ok(*b),
     ensures
-        pt_ok(r),
-        pt_view(r) == point_add(pt_view(*a), pt_view(*b)),
+        pt_ok(res.0),
+        pt_view(res.0) == point_add(pt_view(*a), pt_view(*b)),
+        res.1@ == 288,
 {
     hide(finv);
     hide(fe);
@@ -722,7 +777,8 @@ fn point_add_ct(a: &AffPt, b: &AffPt) -> (r: AffPt)
     let dch = fe_sub(b.x, a.x);
     let num = select4(eqx, &ndbl, &nch);
     let den = select4(eqx, &ddbl, &dch);
-    let lambda = fe_mul(num, fe_inv(den));
+    let (inv, Ghost(w)) = fe_inv(den);
+    let lambda = fe_mul(num, inv);
     let x3 = fe_sub(fe_sub(fe_mul(lambda, lambda), a.x), b.x);
     let d13 = fe_sub(a.x, x3);
     let y3 = fe_sub(fe_mul(lambda, d13), a.y);
@@ -740,7 +796,7 @@ fn point_add_ct(a: &AffPt, b: &AffPt) -> (r: AffPt)
     }
     let sum = AffPt { x: x3, y: y3, inf: o };
     let t = sel_pt(b.inf, a, &sum);  // rule 2: b == O
-    sel_pt(a.inf, b, &t)  // rule 1: a == O
+    (sel_pt(a.inf, b, &t), Ghost(w))  // rule 1: a == O
 }
 
 // fmod(fmod(fmod(fmod(x x) x) - fmod(3 x)) + b) is the spec's fmod(x x x - 3 x + b).
@@ -759,7 +815,7 @@ proof fn lemma_curve_rhs(x: int, b: int, r: int)
 
 // SEC 1 v2 §2.3.4 step 3.5: y y == x x x - 3 x + b (mod p), in the spec's association (D8).
 // ct: peer input only (x, y are secret-labeled only because fe_from_be's limbs come from secret-labeled helpers)
-#[cfg_attr(ct_check, ct::secret(x, y))]
+#[ct::secret(x, y)]
 fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
     requires
         fe_ok(x),
@@ -811,16 +867,18 @@ fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
 }
 
 // SEC 1 v2 §2.3.3 step 3: 0x04 || FE2OSP(x) || FE2OSP(y).
-#[cfg_attr(ct_check, ct::secret(p))]
-fn sec1_encode_affine(p: &AffPt) -> (r: [u8; 65])
+#[ct::secret(p)]
+fn sec1_encode_affine(p: &AffPt) -> (res: ([u8; 65], Ghost<nat>))
     requires
         pt_ok(*p),
         p.inf == 0,
     ensures
-        r@ == sec1_encode(pt_view(*p)),
+        res.0@ == sec1_encode(pt_view(*p)),
+        res.1@ == 32,
 {
     hide(point_add);
     hide(scalar_mult);
+    let ghost mut work: nat = 0;
     let xb = fe_to_be(&p.x);
     let yb = fe_to_be(&p.y);
     let mut r = [0u8; 65];
@@ -833,11 +891,13 @@ fn sec1_encode_affine(p: &AffPt) -> (r: [u8; 65])
             r@[0] == 0x04,
             forall|j: int| 0 <= j < i ==> #[trigger] r@[1 + j] == xb@[j],
             forall|j: int| 0 <= j < i ==> #[trigger] r@[33 + j] == yb@[j],
+            work == i,
         decreases 32 - i,
     {
         r[1 + i] = xb[i];
         r[33 + i] = yb[i];
         i += 1;
+        proof { work = work + 1; }
     }
     let ghost e = seq![0x04u8] + xb@ + yb@;
     assert forall|k: int| 0 <= k < 65 implies #[trigger] r@[k] == e[k] by {
@@ -848,7 +908,7 @@ fn sec1_encode_affine(p: &AffPt) -> (r: [u8; 65])
         }
     }
     assert(r@ =~= e);
-    r
+    (r, Ghost(work))
 }
 
 // SP 800-186 §3.2.1.3 G in Montgomery form.
@@ -871,13 +931,48 @@ pub(crate) proof fn lemma_g_on_curve()
     lemma_p256_consts();
 }
 
+// One double-and-add-always step of scalar_mult_ct: the doubling D = ev P + ev P is (2 ev) P and
+// A = P + D is (2 ev + 1) P.
+proof fn lemma_ladder_points(ev: nat, pv: SpecPoint)
+    requires
+        pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
+    ensures
+        point_add(scalar_mult(ev, pv), scalar_mult(ev, pv)) == scalar_mult((2 * ev) as nat, pv),
+        point_add(pv, scalar_mult((2 * ev) as nat, pv)) == scalar_mult((2 * ev + 1) as nat, pv),
+{
+    hide(point_add);
+    crate::p256_group::lemma_scalar_mult_double(ev, pv);
+    // one unfold: (2 ev + 1) P = P + (2 ev) P
+    assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
+}
+
+// The scalar prefix after bit b of byte: ev' = 2 ev + bit.
+proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
+    requires
+        b < 8,
+        ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
+    ensures
+        ((byte >> (7 - b)) & 1) <= 1,
+        (2 * ev + ((byte >> (7 - b)) & 1)) as nat == hi * pow2((b + 1) as nat) + ((byte as u32) >> ((8 - (b + 1))
+            as u32)),
+{
+    bv_bit_u8(byte, b);
+    lemma_pow2_unfold((b + 1) as nat);
+    let (p, p1) = (pow2(b as nat), pow2((b + 1) as nat));
+    assert(hi * p1 == 2 * (hi * p)) by (nonlinear_arith)
+        requires
+            p1 == 2 * p,
+    ;
+}
+
 // SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and
 // A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
 // big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
-// ponytail: 256 doublings + 256 additions, all affine with one inversion each; upgrade: a fixed window or a Montgomery ladder on projective coordinates once 5d's RCB formulas are wired to exec
-#[cfg_attr(ct_check, ct::secret(k, pt))]
+// 256 doublings + 256 additions, all affine with one inversion each. A fixed window or a Montgomery ladder on projective coordinates needs 5d's RCB formulas wired to exec.
+#[inline(never)]
+#[ct::secret(k, pt)]
 #[verifier::spinoff_prover]
-pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
+pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     requires
         k@.len() == 32,
         pt_ok(*pt),
@@ -886,14 +981,20 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
             pt_view(*pt)->1,
         )),
     ensures
-        pt_ok(r),
-        pt_view(r) == scalar_mult(os2ip(k@), pt_view(*pt)),
+        pt_ok(res.0),
+        pt_view(res.0) == scalar_mult(os2ip(k@), pt_view(*pt)),
+        res.1@ == c_scalar_mult(),
 {
     hide(point_add);
     hide(finv);
+    hide(scalar_mult);
+    let ghost mut work: nat = 0;
     let ghost pv = pt_view(*pt);
     proof {
         assert(k@.take(0) =~= Seq::<u8>::empty());
+        assert(scalar_mult(0, pv) == SpecPoint::Infinity) by {
+            reveal_with_fuel(scalar_mult, 1);
+        }
     }
     let mut r = AffPt { x: [0; 4], y: [0; 4], inf: 1 };
     let mut j: usize = 0;
@@ -906,6 +1007,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
             pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
             pt_ok(r),
             pt_view(r) == scalar_mult(os2ip(k@.take(j as int)), pv),
+            work == 4617 * j,
         decreases 32 - j,
     {
         let byte = k[j];
@@ -925,26 +1027,15 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
                 pt_ok(r),
                 ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
                 pt_view(r) == scalar_mult(ev, pv),
+                work == 4617 * j + 577 * b,
             decreases 8 - b,
         {
             proof {
-                crate::p256_group::lemma_scalar_mult_double(ev, pv);
+                lemma_ladder_points(ev, pv);
+                lemma_ladder_bits(hi, ev, byte, b);
             }
-            let d = point_add_ct(&r, &r);
-            let a = point_add_ct(pt, &d);
-            proof {
-                // one unfold: (2 ev + 1) P = P + (2 ev) P
-                assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
-                assert(scalar_mult((2 * ev + 1) as nat, pv) == point_add(
-                    pv,
-                    scalar_mult((2 * ev) as nat, pv),
-                ));
-                bv_bit_u8(byte, b);
-                lemma_pow2_unfold((b + 1) as nat);
-                assert(hi * pow2((b + 1) as nat) == 2 * (hi * pow2(b as nat))) by {
-                    broadcast use group_mul_properties;
-                }
-            }
+            let (d, Ghost(w1)) = point_add_ct(&r, &r);
+            let (a, Ghost(w2)) = point_add_ct(pt, &d);
             // ct: bit of the secret scalar, shifted out by the public amount 7 - b; no branch
             let bit = ((byte >> (7 - b)) & 1) as u64;
             r = sel_pt(bit, &a, &d);
@@ -955,6 +1046,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
                     assert(pt_view(r) == scalar_mult((2 * ev) as nat, pv));
                 }
                 ev = (2 * ev + bit) as nat;
+                work = work + 1 + w1 + w2;
             }
             b = b + 1;
         }
@@ -962,13 +1054,15 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
             let t = k@.take(j + 1);
             assert(t.drop_last() =~= k@.take(j as int));
             assert(t.last() == byte);
+            work = work + 1;
         }
         j = j + 1;
     }
     proof {
         assert(k@.take(32) =~= k@);
+        assert(c_scalar_mult() == 4617 * 32);
     }
-    r
+    (r, Ghost(work))
 }
 
 } // verus!
@@ -1237,7 +1331,7 @@ mod tests {
     fn group_add_vectors() {
         for (i, (x, y)) in ADD_TEST_VECTORS.iter().enumerate() {
             let k = i as u64 + 1;
-            let r = scalar_mult_ct(&scalar(k), &g_point());
+            let r = scalar_mult_ct(&scalar(k), &g_point()).0;
             assert_eq!(r.inf, 0, "k = {}", k);
             assert_eq!(&fe_to_be(&r.x), x, "x, k = {}", k);
             assert_eq!(&fe_to_be(&r.y), y, "y, k = {}", k);
@@ -1247,7 +1341,7 @@ mod tests {
     #[test]
     fn group_mul_vectors() {
         for (k, x, y) in MUL_TEST_VECTORS.iter() {
-            let r = scalar_mult_ct(k, &g_point());
+            let r = scalar_mult_ct(k, &g_point()).0;
             assert_eq!(r.inf, 0, "k = {:02x?}", k);
             assert_eq!(&fe_to_be(&r.x), x, "x, k = {:02x?}", k);
             assert_eq!(&fe_to_be(&r.y), y, "y, k = {:02x?}", k);
@@ -1259,7 +1353,7 @@ mod tests {
         let mut k = P256_N;
         k[31] -= 1;
         let g = g_point();
-        let r = scalar_mult_ct(&k, &g);
+        let r = scalar_mult_ct(&k, &g).0;
         assert_eq!(r.inf, 0);
         assert_eq!(fe_to_be(&r.x), P256_GX);
         // p - Gy, as 0 - Gy in GF(p).
@@ -1269,7 +1363,7 @@ mod tests {
 
     #[test]
     fn zero_is_infinity() {
-        assert_eq!(scalar_mult_ct(&[0u8; 32], &g_point()).inf, 1);
+        assert_eq!(scalar_mult_ct(&[0u8; 32], &g_point()).0.inf, 1);
     }
 
     #[test]
@@ -1277,7 +1371,7 @@ mod tests {
         // R = O; R = G + R, i.e. the spec's scalar_mult(k, G) = point_add(G, scalar_mult(k - 1, G)).
         let mut r = AffPt { x: [0; 4], y: [0; 4], inf: 1 };
         for (k, (x, y)) in ADD_TEST_VECTORS.iter().enumerate() {
-            r = point_add_ct(&g_point(), &r);
+            r = point_add_ct(&g_point(), &r).0;
             assert_eq!(r.inf, 0, "k = {}", k + 1);
             assert_eq!(&fe_to_be(&r.x), x, "x, k = {}", k + 1);
             assert_eq!(&fe_to_be(&r.y), y, "y, k = {}", k + 1);
@@ -1297,7 +1391,7 @@ mod tests {
             [0xfffffffffffffffe, 0x00000000ffffffff, 0, 0xffffffff00000001],
         ];
         for x in xs {
-            assert_eq!(fe_mul(x, fe_inv(x)), ONE_MONT, "x = {:x?}", x);
+            assert_eq!(fe_mul(x, fe_inv(x).0), ONE_MONT, "x = {:x?}", x);
         }
     }
 }

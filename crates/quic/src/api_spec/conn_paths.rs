@@ -1,0 +1,45 @@
+//! N7 (ruling COORD-R3): the paths a connection holds, over its view. `accept` holds its first path only,
+//! `on_datagram` adds at most the path it was given, and every other op keeps them; a datagram goes out only on a path
+//! held (RFC 9000 §9: a server sends only on a path it has received on, aud-s6). Paths are never removed (no op
+//! abandons one: a failed validation falls back to another path and keeps the failed one, RFC 9000 §8.2.4, §9.3.2).
+use vstd::prelude::*;
+
+use super::conn_view::SpecConn;
+use crate::datagram::{PathId, SpecOutDatagram};
+
+verus! {
+
+/// The paths the connection holds.
+pub open spec fn conn_paths(v: SpecConn) -> Set<PathId> {
+    v.paths.paths.ids().to_set()
+}
+
+/// `conn_paths` holds exactly the paths `has` names.
+pub proof fn lemma_conn_paths(v: SpecConn)
+    ensures
+        forall|q: PathId| #[trigger] conn_paths(v).contains(q) == v.paths.paths.has(q),
+{
+    v.paths.paths.ids().to_set_ensures();
+}
+
+/// A step keeps the paths held.
+pub open spec fn conn_paths_kept(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] new.paths.paths.has(q) == old.paths.paths.has(q)
+}
+
+/// A step holds at most path `p` more.
+pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> bool {
+    forall|q: PathId| #[trigger] new.paths.paths.has(q) ==> old.paths.paths.has(q) || q == p
+}
+
+/// A datagram sent goes out on a path held before the send.
+pub open spec fn conn_sent_held(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    r matches Some(d) ==> old.paths.paths.has(d.path)
+}
+
+/// An accepted connection holds its first path only.
+pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
+    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+}
+
+} // verus!

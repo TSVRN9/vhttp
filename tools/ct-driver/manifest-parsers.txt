@@ -1,11 +1,52 @@
-# Parser-only lines (8b), loaded after manifest.txt by the parser runs of scripts/ct-check.sh
-# only, so crypto's runs never see them.
+# Lines loaded after manifest.txt by the parser runs (8b) and the glue runs (9t3) of scripts/ct-check.sh only, so
+# crypto's runs never see them.
 # Parser crates (8b cost targets: wire, h3, quic). Their bodies reach wire's and vest_lib's;
-# ct-check.sh compiles wire with -Zalways-encode-mir (CT_ENCODE_MIR) so its bodies are dumped, and
+# the shipped build compiles wire with -Zalways-encode-mir (.cargo/shipped.toml) so its bodies are dumped, and
 # vest_lib's come from rustc's cross-crate encoding.
 translate-crate wire
-# byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir and dumped (ct-check.sh) so its bodies resolve.
+# byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir (.cargo/shipped.toml) and dumped so its bodies resolve.
 translate-crate byteq
 translate-crate vest_lib
 # vest_lib's Ghost fallback returns a ghost value: a call that returns () and does nothing.
 ghost vest_lib::prelude::Ghost::assume_new_fallback
+# CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
+# protection (RFC 9001 §9.5) and reset-token compares (RFC 9000 §10.3.1). scripts/ct-check.sh checks each crate's
+# roots in a run of its own (ct-lib.sh roots_for), with the label lines of the crates it calls (ct-lib.sh ct_labels);
+# crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
+translate-crate crypto
+translate-crate tls
+root tls::hs_exec::ct_eq32
+root tls::hkdf_label::hkdf_expand_label
+root tls::hkdf_label::derive_secret
+root tls::schedule::handshake_secrets
+root tls::schedule::master_secret
+root tls::schedule::app_secrets
+root tls::schedule::finished_key
+root tls::schedule::verify_data
+root quictls::keys::packet_keys
+root quictls::keys::initial_keys
+root quic::pkt_ct::seal_ct
+root quic::pkt_ct::open_ct
+root quic::pn::pn_len_sel
+root quic::cid::reset_scan
+root quic::route::ct_eq_token
+# shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq
+# secret, the certificate's shape (node count, octet lengths, each node's factor range) public. shell is the dumped
+# crate of its run; it calls crypto::rsa::rsasp1 (crypto's labels, ct-lib.sh ct_labels).
+root loader::load::pratt::check_nodes
+root loader::load::pratt::prime_listed
+root loader::load::rsakey::rsa_arith_ok
+# shell's key-file parse (SH-LOAD): the DER shape pass (`der_shape`: b secret, its output the shape, which the parse on
+# it, pkcs8_lay and key_cert_lay, reads as public) and the copies at the shape's ranges (`pkcs8_fill`, `key_cert_fill`:
+# b secret, the layout public; pkcs8_fill also returns the ECPrivateKey version check, the accept bit).
+root loader::load::dershape::der_shape
+root loader::load::pkcs8::pkcs8_fill
+root loader::load::pratt::key_cert_fill
+# shell's PEM decode (SH-COST-PEM): the PEM shape pass (`pem_shape`: b secret, its output the shape, which the line scan
+# `pem::pem_step` reads as public), the block text at the text lines' ranges (`pem_text`: b secret, the ranges public),
+# the pad count (`b64_pads`: the characters secret, its result declared public, the decoded length mod 3) and the decode
+# (`b64_dec`: the characters secret, the pad count public; the alphabet and pad-bit checks masked into the returned bit).
+root loader::load::pemshape::pem_shape
+root loader::load::pem::pem_text
+root loader::load::b64::b64_pads
+root loader::load::b64::b64_dec

@@ -572,19 +572,24 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
     let u8_or_pair = u8_ || pair;
     if bytes_eq(key, b"std::vec::Vec::new") && u8_or_pair { Some(StdFn::VecNew) }
     else if bytes_eq(key, b"std::vec::Vec::with_capacity") && u8_ { Some(StdFn::VecWithCapacity) }
+    else if bytes_eq(key, b"std::vec::from_elem") && u8_ { Some(StdFn::VecFromElem) }
+    else if bytes_eq(key, b"std::vec::Vec::truncate") && u8_ { Some(StdFn::VecTruncate) }
     else if bytes_eq(key, b"std::vec::Vec::push") && u8_or_pair { Some(StdFn::VecPush) }
     else if bytes_eq(key, b"std::vec::Vec::extend_from_slice") && u8_ { Some(StdFn::VecExtendFromSlice) }
     else if bytes_eq(key, b"std::vec::Vec::as_slice") && u8_ { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"std::array::<impl [u8; 16]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 32]>::as_slice")
-        || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice") { Some(StdFn::ArrayAsSlice) }
+        || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice")
+        || bytes_eq(key, b"std::array::<impl [u8; 4]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 5]>::as_slice")
+        || bytes_eq(key, b"std::array::<impl [u8; 12]>::as_slice") { Some(StdFn::ArrayAsSlice) }
     else if bytes_eq(key, b"std::vec::Vec::len") && u8_or_pair { Some(StdFn::VecLen) }
-    else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
+    else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set")
+        || bytes_eq(key, b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
     else if bytes_eq(key, b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index") { Some(StdFn::VecIndex) }
     else if bytes_eq(key, b"vstd::slice::slice_subrange") && u8_ { Some(StdFn::SliceSubrange) }
     else if bytes_eq(key, b"vstd::slice::slice_to_vec") && u8_ { Some(StdFn::SliceToVec) }
     else if bytes_eq(key, b"core::num::<impl u32>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if bytes_eq(key, b"core::num::<impl u64>::wrapping_sub") { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if bytes_eq(key, b"vstd::prelude::Ghost::assume_new_fallback") { Some(StdFn::GhostNew) }
+    else if bytes_eq(key, b"core::num::<impl u64>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
     else { None }
 }
 
@@ -592,6 +597,7 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
 /// `Unsupported`, as the old type-arg guard said, rather than `Unresolved`).
 pub fn std_key(key: &[u8]) -> bool {
     bytes_eq(key, b"std::vec::Vec::new") || bytes_eq(key, b"std::vec::Vec::with_capacity") || bytes_eq(key, b"std::vec::Vec::push")
+    || bytes_eq(key, b"std::vec::from_elem") || bytes_eq(key, b"std::vec::Vec::truncate")
     || bytes_eq(key, b"std::vec::Vec::extend_from_slice") || bytes_eq(key, b"std::vec::Vec::as_slice")
     || bytes_eq(key, b"std::vec::Vec::len") || bytes_eq(key, b"vstd::slice::slice_subrange") || bytes_eq(key, b"vstd::slice::slice_to_vec")
 }

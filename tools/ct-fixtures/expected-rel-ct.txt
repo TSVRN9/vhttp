@@ -1,0 +1,1 @@
+reject ct_rel::rel_secret_tick ArgLabel,SecretTick

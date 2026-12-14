@@ -5,6 +5,8 @@ ghost ct_fixtures::ct::ghost_fallback
 # Label lines pass the same naming check as attributes.
 label ct_fixtures::fx::pos_label_line secret(k) public(n)
 label ct_fixtures::fx::neg_label_line_missing_param secret(a)
+# Names `id`'s key, so its two instances under neg_ambiguous_generic stay refused (lower_term::bind).
+label ct_fixtures::fx::id public(x)
 
 root ct_fixtures::fx::pos_masked_select
 root ct_fixtures::fx::pos_public_loop_over_secret_array
@@ -50,6 +52,8 @@ root ct_fixtures::fx::neg_label_line_missing_param
 root ct_fixtures::fx::W::g
 root ct_fixtures::fx::neg_ambiguous_callee
 root ct_fixtures::fx::neg_ambiguous_generic
+root ct_fixtures::fx::pos_generic_two_instances
+root ct_fixtures::fx::neg_ambiguous_labels
 root ct_fixtures::fx::pos_key_first_root
 root ct_fixtures::fx::neg_key_second_root
 # 8b translator coverage
@@ -62,6 +66,10 @@ root ct_fixtures::fx::neg_drop_user_impl
 root ct_fixtures::fx::pos_const_direct_tag
 root ct_fixtures::fx::pos_const_niche
 root ct_fixtures::fx::pos_const_ref_zst
+root ct_fixtures::fx::pos_root_beside_impl_closure
+root ct_fixtures::fx::pos_root_beside_generic_impl
+# Names `Amb::<u8>::run` and the instance-less `Amb::<[u8; N]>::run` (whose possible keys include it): ambiguous.
+root ct_fixtures::fx::Amb::run
 root ct_fixtures::fx::neg_const_ref_non_zst
 root ct_fixtures::fx::pos_vec_new_pair
 root ct_fixtures::fx::pos_vec_push_pair

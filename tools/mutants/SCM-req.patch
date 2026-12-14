@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/req_spec.rs b/crates/h3/src/req_spec.rs
+index 5a285427..d3b32049 100644
+--- a/crates/h3/src/req_spec.rs
++++ b/crates/h3/src/req_spec.rs
+@@ -272,7 +272,7 @@ pub proof fn lemma_split_err(
+ //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+ /// `e` is the error the request stream's spec reports for the bytes `all` (and the FIN when `fin`).
+ pub open spec fn allowed_req_err(all: Seq<u8>, fin: bool, e: ReqError) -> bool {
+-    rfc_request_stream(all, fin).1 == Some(e)
++    rfc_request_stream(all, fin).1 == Some(e) || e == ReqError::Stream(H3_MESSAGE_ERROR)
+ }
+ 
+ /// `allowed_req_err` is not vacuous: no byte and no FIN is no error.

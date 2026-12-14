@@ -28,7 +28,10 @@ their dependents (dev-dependents too), their tests, the cheap gates, and ct-chec
 `scripts/quick.sh quic/frags` (a module) or `scripts/quick.sh quic/conn/Connection::accept` (one fn) runs Verus alone.
 Each step prints its time. A quick run is not a gate and vouches for no commit; only a clean verify.sh run does.
 
-`cargo build` and `cargo test` work with plain stable Rust.
+`cargo build` and `cargo test` work with the pinned toolchain (`.cargo/config.toml` lets rustc accept crypto's `ct` tool
+registration). The shipped server is not a plain `cargo build --release`: it is the analysed build, Verus's Erase mode with
+`-Zinline-mir=no` under the MIR dumper (`.cargo/shipped.toml`, `scripts/ct-lib.sh`'s `shipped`); `scripts/ct-binary.sh`
+builds it as `target/ct-binary/release/server`.
 
 ## Requirements coverage (Duvet)
 

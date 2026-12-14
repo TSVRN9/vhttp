@@ -89,7 +89,7 @@ pub proof fn lemma_read_local(fr: Frame, pl: Place, x: usize)
 /// `x := v` for an empty-projection place.
 pub proof fn lemma_assign_local(fr: Frame, pl: Place, x: usize, v: Val)
     requires local(pl, x), (x as nat) < fr.locals.len(),
-    ensures assign(fr, pl, v).0 == (Frame { locals: fr.locals.update(x as int, v), slots: fr.slots }),
+    ensures assign(fr, pl, v).0 == (with_locals(fr, fr.locals.update(x as int, v))),
 {
     lemma_read_local(fr, pl, x);
     assert(local_loc(x as nat).path.len() == 0);
@@ -286,6 +286,21 @@ proof fn lemma_ok_param(p: Program, ls: Seq<FnLab>)
         ls[f as int].locals@.len() == p.fns@[f as int].locals@.len() && ok_body(p, ls, f) by { assert(f == 0); }
 }
 
+/// `sanity_theorem_loop`'s entry premises: one `Int` argument, one `Unit` slot.
+proof fn lemma_loop_entry(p: Program, n: u128)
+    requires prog_param(p),
+    ensures entry_plc(p, 0, seq![Val::Int(n)], seq![Val::Unit]), vals_len_ok(seq![Val::Int(n)]), vals_len_ok(seq![Val::Unit]),
+        init_entry(p, 0, seq![Val::Int(n)], seq![Val::Unit]).locals[1] == Val::Int(n),
+{
+    let (args, slots) = (seq![Val::Int(n)], seq![Val::Unit]);
+    assert(entry_plc(p, 0, args, slots)) by {
+        assert forall|j: int| 0 <= j < 1 && !(p.fns@[0].locals@[1 + j] is Mut) implies no_mut(#[trigger] args[j]) by { assert(args[0] == Val::Int(n)); }
+        assert forall|j: int| 0 <= j < 1 implies no_mut(#[trigger] slots[j]) by { assert(slots[0] == Val::Unit); }
+    }
+    assert(vals_len_ok(args)) by { assert forall|i: int| 0 <= i < args.len() implies len_ok(#[trigger] args[i]) by { assert(args[0] == Val::Int(n)); } }
+    assert(vals_len_ok(slots)) by { assert forall|i: int| 0 <= i < slots.len() implies len_ok(#[trigger] slots[i]) by { assert(slots[0] == Val::Unit); } }
+}
+
 /// End to end: `theorem_cost`'s premises discharged on `while i < n`, all-public labels, a concrete `Int` argument.
 pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<Option<Poly>>, n: u128, fuel: nat)
     requires
@@ -296,17 +311,13 @@ pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<
         run_fn(p, 0, init_entry(p, 0, seq![Val::Int(n)], seq![Val::Unit]), fuel).unwrap().2
             <= 4 * val_nat(IntTy::Usize, Val::Int(n)) + 5,
 {
+    hide(init_entry);
     let (args, slots) = (seq![Val::Int(n)], seq![Val::Unit]);
     lemma_ok_param(p, ls);
     sanity_cert_loop_param(p, c, sums);
     let certs = seq![c];
     assert forall|g: int| 0 <= g < p.fns@.len() && sums[g] is Some implies cert_for(p, g as nat, certs[g], sums) by { assert(g == 0); }
-    assert(entry_plc(p, 0, args, slots)) by {
-        assert forall|j: int| 0 <= j < 1 && !(p.fns@[0].locals@[1 + j] is Mut) implies no_mut(#[trigger] args[j]) by { assert(args[0] == Val::Int(n)); }
-        assert forall|j: int| 0 <= j < 1 implies no_mut(#[trigger] slots[j]) by { assert(slots[0] == Val::Unit); }
-    }
-    assert(vals_len_ok(args)) by { assert forall|i: int| 0 <= i < args.len() implies len_ok(#[trigger] args[i]) by { assert(args[0] == Val::Int(n)); } }
-    assert(vals_len_ok(slots)) by { assert forall|i: int| 0 <= i < slots.len() implies len_ok(#[trigger] slots[i]) by { assert(slots[0] == Val::Unit); } }
+    lemma_loop_entry(p, n);
     theorem_cost(p, ls, certs, sums, 0, args, slots, fuel, c.blocks@[0].pot);
     let e = init_entry(p, 0, args, slots);
     lemma_p_lin(e, c.blocks@[0].pot, vu(1), 4, 5);
@@ -348,7 +359,7 @@ proof fn lemma_b0_len(p: Program, c: Cert, sums: Seq<Option<Poly>>, fr: Frame)
         assert(len_ok(v1));
         lemma_elems_len_ok(fr, v1);
         let n = elems(fr, v1).len();
-        let f1 = Frame { locals: fr.locals.update(4, Val::Int(n as u128)), slots: fr.slots };
+        let f1 = with_locals(fr, fr.locals.update(4, Val::Int(n as u128)));
         lemma_assign_local(fr, d, 4, Val::Int(n as u128));
         lemma_assign_local(f1, d2, 2, Val::Int(0));
         let fr1 = exec_stmts(blk.stmts@, 0, fr).0;
@@ -425,11 +436,11 @@ proof fn lemma_post_double_ref(p: Program, ls: Seq<FnLab>, fr: Frame) -> (n: nat
     if let Stmt::Assign(d4, Rvalue::Len(q5)) = blk.stmts@[1] {
     if let Stmt::Assign(d2, _) = blk.stmts@[2] {
         lemma_read_deref(fr, q);
-        let f1 = Frame { locals: fr.locals.update(5, w), slots: fr.slots };
+        let f1 = with_locals(fr, fr.locals.update(5, w));
         lemma_assign_local(fr, d5, 5, w);
         lemma_read_local(f1, q5, 5);
         assert(elems(f1, w) == elems(fr, w));
-        let f2 = Frame { locals: f1.locals.update(4, Val::Int(n as u128)), slots: f1.slots };
+        let f2 = with_locals(f1, f1.locals.update(4, Val::Int(n as u128)));
         lemma_assign_local(f1, d4, 4, Val::Int(n as u128));
         lemma_assign_local(f2, d2, 2, Val::Int(0));
     } } }

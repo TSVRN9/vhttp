@@ -221,7 +221,7 @@ proof fn lemma_mwb_len(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>, cs: Seq<V
     }
 }
 
-proof fn lemma_leaf_len(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: GenericArgs, dty: Option<Ty>, vs: Seq<Val>, fr: Frame)
+pub proof fn lemma_leaf_len(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: GenericArgs, dty: Option<Ty>, vs: Seq<Val>, fr: Frame)
     ensures leaf_call(m, pol, key, gargs, dty, vs, fr) matches Some((_, f, _, _)) ==> f.locals.len() == fr.locals.len(),
 {
 }

@@ -7,7 +7,7 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{binop, read_at, write_at, Event, Frame, Loc, Root, Val, PE};
+use ctcore::sem::{binop, mk_frame, read_at, with_locals, write_at, Event, Frame, Loc, Root, Val, PE};
 #[cfg(verus_keep_ghost)]
 use ctcore::syntax::{BinOp as COp, IntTy as CTy};
 #[cfg(verus_keep_ghost)]
@@ -107,9 +107,9 @@ fn body(blocks: Vec<BasicBlock>, locals: Vec<LocalDecl>, arg_count: usize) -> (b
 }
 
 fn inst(id: InstanceDef, b: Body) -> (x: Inst)
-    ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0,
+    ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0, x.krate@.len() == 0,
 {
-    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), kind: InstanceKind::Item, body: Some(b), fn_sig: None }
+    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), path: Vec::new(), parent_kind: None, kind: InstanceKind::Item, body: Some(b), fn_sig: None }
 }
 
 fn krate(insts: Vec<Inst>, calls: Vec<Call>, drops: Vec<DropRow>, tys: Vec<TyRow>, adts: Vec<Adt>, layouts: Vec<LayoutRow>) -> (m: MirCrate)
@@ -249,7 +249,7 @@ proof fn tiny_s1_ok(m: MirCrate)
     requires tiny_ok(m),
     ensures stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[1]),
 {
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     let ops = tb(m).blocks@[0].statements@[1].kind->Assign_1->Aggregate_1@;
     tiny_const(m, fr, ops[0], 1, false);
     tiny_const(m, fr, ops[1], 2, false);
@@ -263,7 +263,7 @@ proof fn tiny_s45_ok(m: MirCrate, pol: CallPolicy)
     ensures stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[4]), stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[5]),
         term_ok(m, pol, tb(m), tb(m).blocks@[0].terminator.kind),
 {
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     let ss0 = tb(m).blocks@[0].statements@;
     tiny_tys(m);
     tiny_const(m, fr, bin_y(ss0[4]), 3, true);
@@ -292,7 +292,7 @@ proof fn tiny_bb1_ok(m: MirCrate, pol: CallPolicy)
 {
     reveal(block_ok);
     let b = tb(m);
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     tiny_tys(m);
     let ss1 = b.blocks@[1].statements@;
     tiny_const(m, fr, bin_y(ss1[1]), 2, false);
@@ -325,17 +325,30 @@ proof fn tiny_const(m: MirCrate, fr: Frame, op: Operand, x: u8, wide: bool)
     requires tiny_ok(m), if wide { cint(op, 1, b8(x)) } else { cint(op, 2, b1(x)) },
     ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
 {
+    if wide { tiny_const_wide(m, fr, op, x) } else { tiny_const_narrow(m, fr, op, x) }
+}
+
+proof fn tiny_const_wide(m: MirCrate, fr: Frame, op: Operand, x: u8)
+    requires tiny_ok(m), cint(op, 1, b8(x)),
+    ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
+{
     tiny_tys(m);
     reveal_with_fuel(find_from, 7);
     reveal_with_fuel(le, 9);
-    let c = op->Constant_0;
-    let a = c.const_.kind->Allocated_0;
-    if wide {
-        assert(le(a, 7, 1) == Some(0nat));
-        assert(le(a, 0, 8) == Some(x as nat));
-    } else {
-        assert(le(a, 0, 1) == Some(x as nat));
-    }
+    let a = op->Constant_0.const_.kind->Allocated_0;
+    assert(le(a, 7, 1) == Some(0nat));
+    assert(le(a, 0, 8) == Some(x as nat));
+}
+
+proof fn tiny_const_narrow(m: MirCrate, fr: Frame, op: Operand, x: u8)
+    requires tiny_ok(m), cint(op, 2, b1(x)),
+    ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
+{
+    tiny_tys(m);
+    reveal_with_fuel(find_from, 7);
+    reveal_with_fuel(le, 9);
+    let a = op->Constant_0.const_.kind->Allocated_0;
+    assert(le(a, 0, 1) == Some(x as nat));
 }
 
 proof fn tiny_read_local(m: MirCrate, fr: Frame, op: Operand, l: nat)
@@ -344,7 +357,7 @@ proof fn tiny_read_local(m: MirCrate, fr: Frame, op: Operand, l: nat)
 {
 }
 
-pub open spec fn put_local(fr: Frame, l: nat, v: Val) -> Frame { Frame { locals: fr.locals.update(l as int, v), slots: fr.slots } }
+pub open spec fn put_local(fr: Frame, l: nat, v: Val) -> Frame { with_locals(fr, fr.locals.update(l as int, v)) }
 
 proof fn tiny_store0(fr: Frame, p: Place, l: nat, v: Val)
     requires local0(p, l), l < fr.locals.len(),
@@ -544,7 +557,7 @@ proof fn tiny_bb1_stmts(m: MirCrate, fr: Frame, a: Seq<Val>, i: u128)
 pub open spec fn tiny_args(a: Seq<Val>, i: u128) -> Seq<Val> { seq![Val::Shr(Box::new(Val::Arr(a))), Val::Int(i)] }
 
 pub open spec fn tiny_fr0(a: Seq<Val>, i: u128) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Shr(Box::new(Val::Arr(a))), Val::Int(i), Val::Unit, Val::Unit, Val::Unit, Val::Unit], slots: seq![] }
+    mk_frame(seq![Val::Unit, Val::Shr(Box::new(Val::Arr(a))), Val::Int(i), Val::Unit, Val::Unit, Val::Unit, Val::Unit], seq![])
 }
 
 proof fn tiny_entry(m: MirCrate, a: Seq<Val>, i: u128)
@@ -583,6 +596,7 @@ proof fn tiny_run_bb1(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, fuel: 
 }
 
 /// bb0's Assert(move _6, true): `_6 == 1`, so `Cond(1)` and on to bb1; cost 1.
+#[verifier::spinoff_prover] // own query 0.32-0.50M (base in-crate <= 0.53M); in the shared process it drifted to 1.18M
 proof fn tiny_term0(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, fuel: nat)
     requires tiny_ok(m),
     ensures step_term(m, pol, tb(m), tb(m).blocks@[0].terminator.kind, fr_a(tiny_fr0(a, i), i), fuel)
@@ -812,7 +826,7 @@ pub proof fn fact_niche(m: MirCrate, a: Allocation)
 
 pub open spec fn callc_ok(m: MirCrate) -> bool {
     m.insts@.len() == 2 && m.insts@[0].id == 0 && m.insts@[1].id == 1 && m.insts@[0].kind is Item && m.insts@[1].kind is Item
-    && m.insts@[0].body is Some && m.insts@[1].body is Some && m.insts@[1].key@.len() == 0
+    && m.insts@[0].body is Some && m.insts@[1].body is Some && m.insts@[1].key@.len() == 0 && m.insts@[1].krate@.len() == 0
     && m.tys@.len() == 3 && m.tys@[0].id == 2 && (m.tys@[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8)))
     && m.tys@[1].id == 4 && (m.tys@[1].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 2 && mu is Mut)
     && m.tys@[2].id == 10 && (m.tys@[2].kind matches TyKind::RigidTy(RigidTy::Tuple(ts)) && ts@.len() == 0)
@@ -877,8 +891,8 @@ pub fn call_crate() -> (m: MirCrate) ensures callc_ok(m) {
 pub open spec fn l1() -> Loc { Loc { root: Root::Local(1), path: seq![] } }
 pub open spec fn s0() -> Loc { Loc { root: Root::Slot(0), path: seq![] } }
 
-pub open spec fn cfr_in(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Mut(s0())], slots: seq![Val::Int(x)] } }
-pub open spec fn cfr_out() -> Frame { Frame { locals: seq![unit_val(), Val::Mut(s0())], slots: seq![Val::Int(7)] } }
+pub open spec fn cfr_in(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Mut(s0())], seq![Val::Int(x)]) }
+pub open spec fn cfr_out() -> Frame { mk_frame(seq![unit_val(), Val::Mut(s0())], seq![Val::Int(7)]) }
 
 /// The callee's `(*_1) = 7`: `_1` holds `Mut(Slot(0))`, so the write lands in slot 0. Cost 1.
 proof fn callee_stmt(m: MirCrate, x: u128)
@@ -928,8 +942,8 @@ proof fn tiny_const_any(m: MirCrate, fr: Frame, op: Operand, x: u8)
     assert(dfuel(m) > 0) by (nonlinear_arith) requires dfuel(m) == (m.tys@.len() + 1) * (m.allocs@.len() + 1);
 }
 
-pub open spec fn call_fr1(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Int(x), Val::Mut(l1())], slots: seq![] } }
-pub open spec fn call_fr2() -> Frame { Frame { locals: seq![unit_val(), Val::Int(7), Val::Mut(l1())], slots: seq![] } }
+pub open spec fn call_fr1(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Int(x), Val::Mut(l1())], seq![]) }
+pub open spec fn call_fr2() -> Frame { mk_frame(seq![unit_val(), Val::Int(7), Val::Mut(l1())], seq![]) }
 
 /// The empty key names no std-model row.
 proof fn call_not_std(m: MirCrate, g: GenericArgs)
@@ -937,6 +951,8 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
 {
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);
+    assert(b"std::vec::from_elem"@.len() > 0);
+    assert(b"std::vec::Vec::truncate"@.len() > 0);
     assert(b"std::vec::Vec::push"@.len() > 0);
     assert(b"std::vec::Vec::extend_from_slice"@.len() > 0);
     assert(b"std::vec::Vec::as_slice"@.len() > 0);
@@ -944,14 +960,18 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
     assert(b"std::array::<impl [u8; 32]>::as_slice"@.len() > 0);
     assert(b"std::array::<impl [u8; 64]>::as_slice"@.len() > 0);
     assert(b"std::array::<impl [u8; 128]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 4]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 5]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 12]>::as_slice"@.len() > 0);
     assert(b"std::vec::Vec::len"@.len() > 0);
     assert(b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@.len() > 0);
+    assert(b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@.len() > 0);
     assert(b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@.len() > 0);
     assert(b"vstd::slice::slice_subrange"@.len() > 0);
     assert(b"vstd::slice::slice_to_vec"@.len() > 0);
     assert(b"core::num::<impl u32>::wrapping_add"@.len() > 0);
     assert(b"core::num::<impl u64>::wrapping_sub"@.len() > 0);
-    assert(b"vstd::prelude::Ghost::assume_new_fallback"@.len() > 0);
+    assert(b"core::num::<impl u64>::wrapping_add"@.len() > 0);
 }
 
 /// `()` (ty 10) is unit-like, with the canonical value `Unit`; `u8` and `&mut u8` are not.
@@ -982,10 +1002,18 @@ proof fn callee_block_ok(m: MirCrate, pol: CallPolicy)
     ensures block_ok(m, pol, m.insts@[1].body->Some_0, (m.insts@[1].body->Some_0).blocks@[0]),
 {
     reveal(block_ok);
+    callee_stmt0_ok(m);
+}
+
+/// The callee's one statement passes `stmt_ok`.
+proof fn callee_stmt0_ok(m: MirCrate)
+    requires callc_ok(m),
+    ensures stmt_ok(m, m.insts@[1].body->Some_0, (m.insts@[1].body->Some_0).blocks@[0].statements@[0]),
+{
     reveal_with_fuel(find_from, 4);
     let f = m.insts@[1].body->Some_0;
     let fs = f.blocks@[0].statements@[0];
-    tiny_const_any(m, Frame { locals: seq![], slots: seq![] }, fs.kind->Assign_1->Use_0, 7);
+    tiny_const_any(m, mk_frame(seq![], seq![]), fs.kind->Assign_1->Use_0, 7);
     let ps = (fs.kind->Assign_0).projection@;
     assert(rigid(m, 4) matches Some(RigidTy::Ref(_, p, mu)) && p == 2 && mu is Mut);
     assert(!(rigid(m, 2) matches Some(RigidTy::Str)));
@@ -1034,7 +1062,7 @@ proof fn call_enter(m: MirCrate, x: u128)
     assert(mir_entry(m, 1, vs, seq![Val::Int(x)]).locals =~= cfr_in(x).locals);
 }
 
-pub open spec fn call_fw() -> Frame { Frame { locals: seq![unit_val(), Val::Int(7), Val::Mut(l1())], slots: seq![] } }
+pub open spec fn call_fw() -> Frame { mk_frame(seq![unit_val(), Val::Int(7), Val::Mut(l1())], seq![]) }
 
 /// Leaving f: its return value is `Unit` (a `()` body never writes `_0`); slot 0 (7) is written
 /// back to the caller's `_1`.
@@ -1071,6 +1099,8 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
     tiny_store0(fr, t->Call_destination, 0, Val::Unit);
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
+    lemma_key_plain(m.insts@[1]);
+    ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
     call_not_std(m, m.calls@[0].args);
     assert(!is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
     call_enter(m, x);
@@ -1083,7 +1113,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
 }
 
-pub open spec fn call_fr0(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Int(x), Val::Unit], slots: seq![] } }
+pub open spec fn call_fr0(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Int(x), Val::Unit], seq![]) }
 
 /// The caller's `_2 = &mut _1`: `Mut` of `_1`'s location. Cost 1.
 proof fn caller_stmt(m: MirCrate, x: u128)
@@ -1117,14 +1147,38 @@ pub proof fn fact_mut_call(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     call_unit(m);
     caller_blocks_ok(m, pol);
     assert(mir_entry(m, 0, seq![Val::Int(x)], seq![]).locals =~= call_fr0(x).locals);
+    call_bb0(m, pol, x, fuel);
+}
+
+/// The caller's run from bb0: the call (`call_term`), then bb1.
+proof fn call_bb0(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
+    requires callc_ok(m), fuel >= 2, !pol.declassify.contains(Seq::<u8>::empty()), !pol.ghost_unit.contains(Seq::<u8>::empty()),
+    ensures run_block(m, pol, m.insts@[0].body->Some_0, 0, call_fr0(x), fuel) == Out::Done(call_fr2(), Seq::<Event>::empty(), 5nat),
+{
+    let c = m.insts@[0].body->Some_0;
+    let e = Seq::<Event>::empty();
+    assert(e + e =~= e);
+    assert(e + e + e =~= e);
+    call_unit(m);
+    caller_blocks_ok(m, pol);
     caller_stmt(m, x);
     assert(exec_stmts(m, c, call_fr0(x), c.blocks@[0].statements@, 0) == Some((call_fr0(x), e, 0nat)));
     assert(exec_stmts(m, c, call_fr0(x), c.blocks@[0].statements@, 1) == Some((call_fr1(x), e, 1nat)));
     call_term(m, pol, x, fuel);
+    call_bb1(m, pol, (fuel - 1) as nat);
+}
+
+/// The caller's bb1 (`_0 = ..; return`) from the frame after the call.
+proof fn call_bb1(m: MirCrate, pol: CallPolicy, fuel: nat)
+    requires callc_ok(m), fuel >= 1, !pol.declassify.contains(Seq::<u8>::empty()), !pol.ghost_unit.contains(Seq::<u8>::empty()),
+    ensures run_block(m, pol, m.insts@[0].body->Some_0, 1, call_fr2(), fuel) == Out::Done(call_fr2(), Seq::<Event>::empty(), 1nat),
+{
+    let c = m.insts@[0].body->Some_0;
+    let e = Seq::<Event>::empty();
+    assert(e + e =~= e);
+    caller_blocks_ok(m, pol);
     assert(exec_stmts(m, c, call_fr2(), c.blocks@[1].statements@, 0) == Some((call_fr2(), e, 0nat)));
-    assert(step_term(m, pol, c, c.blocks@[1].terminator.kind, call_fr2(), (fuel - 1) as nat) == Step::Stop(Out::Done(call_fr2(), e, 1nat)));
-    assert(run_block(m, pol, c, 1, call_fr2(), (fuel - 1) as nat) == Out::Done(call_fr2(), e, 1nat));
-    assert(run_block(m, pol, c, 0, call_fr0(x), fuel) == Out::Done(call_fr2(), e, 5nat));
+    assert(step_term(m, pol, c, c.blocks@[1].terminator.kind, call_fr2(), fuel) == Step::Stop(Out::Done(call_fr2(), e, 1nat)));
 }
 
 // ================================================================== 5. the event order of a projection
@@ -1298,9 +1352,41 @@ proof fn direct_le(a: Allocation)
     requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
     ensures le(a, 0, 8) == Some(7nat), le(a, 8, 8) == Some(9nat),
 {
+    direct_le_lo(a);
+    direct_le_hi(a);
+}
+
+proof fn direct_le_lo(a: Allocation)
+    requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 0, 8) == Some(7nat),
+{
     reveal_with_fuel(le, 9);
     assert(le(a, 7, 1) == Some(0nat));
+}
+
+proof fn direct_le_hi(a: Allocation)
+    requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 8, 8) == Some(9nat),
+{
+    reveal_with_fuel(le, 9);
     assert(le(a, 15, 1) == Some(0nat));
+}
+
+/// `fact_direct`'s variant selection: tag 7 picks variant 1.
+proof fn direct_sel(m: MirCrate, a: Allocation)
+    requires direct_ok(m), a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures adt_sel(m.adts@[0], m.layouts@[0].shape, a, 0) == Some((1nat, (m.layouts@[0].shape.variants->Multiple_variants)@[1].offsets@)),
+        le(a, 0, 8) == Some(7nat), le(a, 8, 8) == Some(9nat),
+{
+    reveal_with_fuel(find_from, 3);
+    vstd::arithmetic::power2::lemma2_to64();
+    vstd::arithmetic::power2::lemma2_to64_rest();
+    direct_le(a);
+    let row = m.adts@[0];
+    let p = |v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(64) as int) == 7int;
+    assert(!p(row.variants@[0]));
+    assert(p(row.variants@[1]));
+    assert(tag_variant(row, TagEncoding::Direct, 7, 64) == Some(1nat));
 }
 
 /// **Fact 3c.** The `Direct`-tagged constant decodes to `Adt(1, [Int(9)])`, 1 node.
@@ -1311,15 +1397,10 @@ pub proof fn fact_direct(m: MirCrate, a: Allocation)
     reveal_with_fuel(find_from, 3);
     vstd::arithmetic::power2::lemma2_to64();
     vstd::arithmetic::power2::lemma2_to64_rest();
-    direct_le(a);
     let row = m.adts@[0];
     let l = m.layouts@[0].shape;
-    let p = |v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(64) as int) == 7int;
-    assert(!p(row.variants@[0]));
-    assert(p(row.variants@[1]));
-    assert(tag_variant(row, TagEncoding::Direct, 7, 64) == Some(1nat));
     let os = (l.variants->Multiple_variants)@[1].offsets@;
-    assert(adt_sel(row, l, a, 0) == Some((1nat, os)));
+    direct_sel(m, a);
     assert(rd_int(a, 8, CTy::U64) == Some(9u128));
     assert(dec(m, 13, a, 8, 2) == Some((Val::Int(9), 0nat)));
     let fs = row.variants@[1].fields@;
@@ -1542,15 +1623,22 @@ pub fn empty_crate() -> (m: MirCrate) ensures empty_ok(m) {
 }
 
 /// **Fact 3g.**
+/// `fact_empty_array_ref`'s pointer bytes.
+proof fn empty_le(a: Allocation)
+    requires a.bytes@ == b8(1), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 7, 1) == Some(0nat), le(a, 0, 8) is Some,
+{
+    reveal_with_fuel(le, 9);
+    assert(le(a, 7, 1) == Some(0nat));
+}
+
 pub proof fn fact_empty_array_ref(m: MirCrate, a: Allocation)
     requires empty_ok(m), a.bytes@ == b8(1), a.provenance.ptrs@.len() == 0,
     ensures dec(m, 40, a, 0, dfuel(m)) == Some((Val::Shr(Box::new(Val::Arr(seq![]))), 1nat)), charged(m, 40),
 {
     reveal_with_fuel(find_from, 4);
-    reveal_with_fuel(le, 9);
+    empty_le(a);
     prov_none(a, 0);
-    assert(le(a, 7, 1) == Some(0nat));
-    assert(le(a, 0, 8) is Some);
     assert(is_zst(m, 41));
     assert(const_usize(m, 0) == Some(0u64));
     assert(tfuel(m) == 4);
@@ -1608,8 +1696,8 @@ fn call_to(fn_ty: Ty, args: Vec<Operand>, dest: Place, target: usize) -> (t: Ter
     TerminatorKind::Call { func: zst_fn(fn_ty), args, destination: dest, target: Some(target), unwind: Json::Null }
 }
 
-fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@ {
-    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), kind: InstanceKind::Item, body: None, fn_sig: None }
+fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@, x.krate@.len() == 0 {
+    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), path: Vec::new(), parent_kind: None, kind: InstanceKind::Item, body: None, fn_sig: None }
 }
 
 pub fn order_crate() -> (m: MirCrate) ensures order_ok(m) {
@@ -1653,7 +1741,7 @@ pub fn order_crate() -> (m: MirCrate) ensures order_ok(m) {
 }
 
 pub open spec fn order_fr(a: Seq<Val>, i: u128, x: u128, g: Val) -> Frame {
-    Frame { locals: seq![unit_val(), Val::Arr(a), Val::Int(i), Val::Int(x), g], slots: seq![] }
+    mk_frame(seq![unit_val(), Val::Arr(a), Val::Int(i), Val::Int(x), g], seq![])
 }
 
 /// **Fact 4b.** The declassify call with an `Index` destination: `[Declass(Int(x)), Idx(i)]`.
@@ -1663,19 +1751,48 @@ pub proof fn fact_call_order(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128,
         == Step::Jump(1, order_fr(a.update(i as int, Val::Int(x)), i, x, g), seq![Event::Declass(Val::Int(x)), Event::Idx(i)], 1nat),
 {
     reveal_with_fuel(find_from, 3);
-    reveal_with_fuel(eval_ops, 2);
-    reveal_with_fuel(write_at, 2);
-    let b = m.insts@[0].body->Some_0;
-    let t = b.blocks@[0].terminator.kind;
-    let fr = order_fr(a, i, x, g);
+    order_call_args(m, a, i, x, g);
+    order_call_dest(m, a, i, x, g);
     let e = Seq::<Event>::empty();
-    let dest = t->Call_destination;
+    assert(e + seq![Event::Declass(Val::Int(x))] + seq![Event::Idx(i)] =~= seq![Event::Declass(Val::Int(x)), Event::Idx(i)]);
+}
+
+/// Fact 4b's arguments: bb0's callee is instance 1 (key empty), and its one argument `copy _3` gives `Int(x)`, no events.
+proof fn order_call_args(m: MirCrate, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m),
+    ensures ({
+        let t = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind;
+        &&& callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args))
+        &&& m.insts@[1].key@ =~= Seq::<u8>::empty()
+        &&& eval_ops(m, order_fr(a, i, x, g), t->Call_args@, 1) == Some((seq![Val::Int(x)], Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 3);
+    reveal_with_fuel(eval_ops, 2);
+    let t = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind;
+    let e = Seq::<Event>::empty();
     assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
-    assert(eval_ops(m, fr, t->Call_args@, 1) == Some((seq![Val::Int(x)], e, 0nat))) by {
+    assert(eval_ops(m, order_fr(a, i, x, g), t->Call_args@, 1) == Some((seq![Val::Int(x)], e, 0nat))) by {
         assert(seq![].push(Val::Int(x)) =~= seq![Val::Int(x)]);
         assert(e + e =~= e);
     };
+}
+
+/// Fact 4b's destination: `_1[_2]` evaluates to `_1[i]` with `Idx(i)`, and storing `Int(x)` there updates `a` at `i`.
+proof fn order_call_dest(m: MirCrate, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m), (i as nat) < a.len(),
+    ensures ({
+        let dest = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind->Call_destination;
+        let l = Loc { root: Root::Local(1), path: seq![PE::Index(i as nat)] };
+        &&& eval_place(order_fr(a, i, x, g), dest) == Some((PRes::At(l), seq![Event::Idx(i)]))
+        &&& store(order_fr(a, i, x, g), l, Val::Int(x)) == Some(order_fr(a.update(i as int, Val::Int(x)), i, x, g))
+    }),
+{
+    reveal_with_fuel(write_at, 2);
+    let fr = order_fr(a, i, x, g);
+    let e = Seq::<Event>::empty();
+    let dest = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind->Call_destination;
     let l = Loc { root: Root::Local(1), path: seq![PE::Index(i as nat)] };
     assert(places(fr, PRes::At(Loc { root: Root::Local(1), path: seq![] }), dest.projection@, 0)
         == Some((PRes::At(Loc { root: Root::Local(1), path: seq![] }), e)));
@@ -1687,7 +1804,6 @@ pub proof fn fact_call_order(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128,
     };
     let fr2 = order_fr(a.update(i as int, Val::Int(x)), i, x, g);
     assert(store(fr, l, Val::Int(x)) == Some(fr2)) by { assert(fr.locals.update(1, Val::Arr(a.update(i as int, Val::Int(x)))) =~= fr2.locals); };
-    assert(e + seq![Event::Declass(Val::Int(x))] + seq![Event::Idx(i)] =~= seq![Event::Declass(Val::Int(x)), Event::Idx(i)]);
 }
 
 pub open spec fn g_val() -> Val { Val::Adt(0, seq![Val::Adt(0, seq![])]) }
@@ -1711,22 +1827,51 @@ proof fn order_g(m: MirCrate)
     assert(!has_arr(m, 30, 3));
 }
 
+/// Fact 4c's lookups: the ghost call's callee, its (empty) arguments and its destination's type and store.
+proof fn fact_ghost_lookups(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m), pol.ghost_unit.contains(g_key()), !pol.declassify.contains(g_key()),
+    ensures ({
+        let b = m.insts@[0].body->Some_0;
+        let t = b.blocks@[1].terminator.kind;
+        let fr = order_fr(a, i, x, g);
+        &&& callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args))
+        &&& eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), Seq::<Event>::empty(), 0nat))
+        &&& place_ty(m, b, t->Call_destination) == Some(30usize)
+        &&& eval_place(fr, t->Call_destination) == Some((PRes::At(Loc { root: Root::Local(4), path: seq![] }), Seq::<Event>::empty()))
+        &&& store(fr, Loc { root: Root::Local(4), path: seq![] }, Val::Unit) == Some(put_local(fr, 4, Val::Unit))
+        &&& is_leaf(m, pol, m.insts@[2].key@, m.calls@[1].args)
+        &&& leaf_call(m, pol, m.insts@[2].key@, m.calls@[1].args, Some(30usize), Seq::<Val>::empty(), fr)
+            == Some((Val::Unit, fr, Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 3);
+    let b = m.insts@[0].body->Some_0;
+    let t = b.blocks@[1].terminator.kind;
+    let fr = order_fr(a, i, x, g);
+    order_g(m);
+    assert(callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args)));
+    assert(eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), Seq::<Event>::empty(), 0nat)));
+    tiny_store0(fr, t->Call_destination, 4, Val::Unit);
+    assert(place_ty(m, b, t->Call_destination) == Some(30usize));
+}
+
 /// **Fact 4c.** The ghost call writes the canonical `Unit` for G, with no events, cost 1.
 pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u128, g: Val, fuel: nat)
     requires order_ok(m), pol.ghost_unit.contains(g_key()), !pol.declassify.contains(g_key()),
     ensures step_term(m, pol, m.insts@[0].body->Some_0, (m.insts@[0].body->Some_0).blocks@[1].terminator.kind, order_fr(a, i, x, g), fuel)
         == Step::Jump(2, order_fr(a, i, x, Val::Unit), Seq::<Event>::empty(), 1nat),
 {
-    reveal_with_fuel(find_from, 3);
+    // fact_ghost_lookups states the leaf call's result: its definitions (and body_call's, the arm not taken) stay out
+    // of this query (merge drift: 7.56M on seed 3 at the Task 15/16 merge, 4.49M before).
+    hide(leaf_call);
+    hide(is_leaf);
+    hide(body_call);
+    hide(std_model);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);
     let e = Seq::<Event>::empty();
-    order_g(m);
-    assert(callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args)));
-    assert(eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), e, 0nat)));
-    tiny_store0(fr, t->Call_destination, 4, Val::Unit);
-    assert(place_ty(m, b, t->Call_destination) == Some(30usize));
+    fact_ghost_lookups(m, pol, a, i, x, g);
     let fr2 = order_fr(a, i, x, Val::Unit);
     assert(put_local(fr, 4, Val::Unit) == fr2) by { assert(fr.locals.update(4, Val::Unit) =~= fr2.locals); };
     assert(e + e + e =~= e);
@@ -1816,13 +1961,6 @@ pub proof fn fact_zst_const_unit(m: MirCrate, c: ConstOperand)
 {
 }
 
-/// **Fact 7c.** `Ghost::assume_new_fallback` (the std row) gives `Unit` at a type without an array.
-pub proof fn fact_ghost_new_unit(m: MirCrate, t: Ty, vs: Seq<Val>, fr: Frame)
-    requires zst_dest(m, t), !ul_arr(m, t),
-    ensures std_apply(m, StdFn::GhostNew, Some(t), vs, fr) == Some((Val::Unit, fr, Seq::<Event>::empty(), 0nat)),
-{
-}
-
 /// **Fact 7d.** A decoded `()` is `Unit`.
 pub proof fn fact_dec_unit(m: MirCrate, t: Ty, a: Allocation, off: nat, fuel: nat)
     requires fuel > 0, rigid(m, t) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 0,
@@ -1895,7 +2033,7 @@ pub open spec fn root_body(b: Body) -> bool {
 pub open spec fn ext_ok(m: MirCrate) -> bool {
     m.insts@.len() == 4 && m.insts@[0].id == 0 && m.insts@[1].id == 1 && m.insts@[2].id == 2 && m.insts@[3].id == 3
     && m.insts@[0].kind is Item && m.insts@[2].kind is Item && m.insts@[3].kind is Item
-    && m.insts@[1].key@ == ext_key() && m.insts@[2].key@.len() == 0
+    && m.insts@[1].key@ == ext_key() && m.insts@[2].key@.len() == 0 && m.insts@[2].krate@.len() == 0
     && (m.insts@[0].body matches Some(b) && b.arg_count == 1 && ext_body(b, 2, 1))
     && (m.insts@[2].body matches Some(b) && b.arg_count == 2 && ext_body(b, 1, 2))
     && (m.insts@[3].body matches Some(b) && root_body(b))
@@ -2022,9 +2160,37 @@ proof fn ext_tys(m: MirCrate)
     assert(unit_like(m, 24, 9, true) is None);
     assert(b"std::vec::Vec::new"@.len() == 18);
     assert(b"std::vec::Vec::with_capacity"@.len() == 28);
+    assert(b"std::vec::from_elem"@.len() == 19);
+    assert(b"std::vec::Vec::truncate"@.len() == 23);
     assert(b"std::vec::Vec::push"@.len() == 19);
     assert(ext_key().len() == 32);
     assert(is_u8(garg0(m, m.calls@[0].args)));
+}
+
+/// bb0's two statements pass the subset gate.
+proof fn ext_b0_stmts_ok(m: MirCrate, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+    ensures stmt_ok(m, b, b.blocks@[0].statements@[0]), stmt_ok(m, b, b.blocks@[0].statements@[1]),
+{
+    ext_tys(m);
+    let ss = b.blocks@[0].statements@;
+    assert(stmt_ok(m, b, ss[0]));
+    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
+}
+
+/// bb0's call terminator passes the subset gate.
+#[verifier::spinoff_prover]
+proof fn ext_b0_term_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+        !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
+    ensures term_ok(m, pol, b, b.blocks@[0].terminator.kind),
+{
+    reveal_with_fuel(find_from, 9);
+    ext_tys(m);
+    let t = b.blocks@[0].terminator.kind;
+    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
+    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
+    assert(ops_ok(m, b, t->Call_args@));
 }
 
 /// f's and h's blocks pass the static subset gate.
@@ -2033,22 +2199,14 @@ proof fn ext_blocks_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
         !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
     ensures block_ok(m, pol, b, b.blocks@[0]), block_ok(m, pol, b, b.blocks@[1]),
 {
+    ext_b0_stmts_ok(m, b, a, v);
+    ext_b0_term_ok(m, pol, b, a, v);
     reveal(block_ok);
-    reveal_with_fuel(find_from, 9);
     ext_tys(m);
-    let ss = b.blocks@[0].statements@;
-    assert(stmt_ok(m, b, ss[0]));
-    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
-    assert(stmt_ok(m, b, ss[1]));
-    let t = b.blocks@[0].terminator.kind;
-    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
-    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
-    assert(ops_ok(m, b, t->Call_args@));
-    assert(term_ok(m, pol, b, t));
 }
 
 pub open spec fn ext_out(fr: Frame) -> Frame {
-    Frame { locals: fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))).update(0, Val::Unit), slots: fr.slots }
+    with_locals(fr, fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))).update(0, Val::Unit))
 }
 
 /// bb0's statements: `_4 = &_a` and the Unsize cast, both `Shr(Arr([]))`; 2 steps.
@@ -2056,7 +2214,7 @@ proof fn ext_stmts(m: MirCrate, b: Body, a: nat, v: nat, fr: Frame)
     requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1), fr.locals.len() == 5,
         fr.locals[a as int] == Val::Arr(seq![]),
     ensures exec_stmts(m, b, fr, b.blocks@[0].statements@, 2)
-        == Some((Frame { locals: fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))), slots: fr.slots },
+        == Some((with_locals(fr, fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![]))))),
             Seq::<Event>::empty(), 2nat)),
 {
     reveal(exec_stmt);
@@ -2091,7 +2249,7 @@ proof fn ext_run(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat, fr: Fram
     ext_stmts(m, b, a, v, fr);
     let e = Seq::<Event>::empty();
     let r = Val::Shr(Box::new(Val::Arr(seq![])));
-    let f2 = Frame { locals: fr.locals.update(4, r).update(3, r), slots: fr.slots };
+    let f2 = with_locals(fr, fr.locals.update(4, r).update(3, r));
     ext_call(m, pol, b, a, v, f2, n, xs, fuel);
     assert(put_local(f2, 0, Val::Unit) == ext_out(fr));
     assert(e + e =~= e);
@@ -2145,8 +2303,7 @@ proof fn ext_call(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat, f2: Fra
 pub open spec fn s_at(n: nat) -> Loc { Loc { root: Root::Slot(n), path: seq![] } }
 
 pub open spec fn cea_out(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Shr(Box::new(Val::Arr(seq![]))), Val::Shr(Box::new(Val::Arr(seq![])))],
-        slots: seq![Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Shr(Box::new(Val::Arr(seq![]))), Val::Shr(Box::new(Val::Arr(seq![])))], seq![Val::Arr(xs)])
 }
 
 /// **Fact 8a (CE-A).** f completes, with the Vec unchanged: its never-assigned `[u8; 0]` local
@@ -2164,7 +2321,7 @@ pub proof fn fact_ce_a(m: MirCrate, pol: CallPolicy, args: Seq<Val>, xs: Seq<Val
 }
 
 pub open spec fn cea_in(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Unit, Val::Unit], slots: seq![Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Unit, Val::Unit], seq![Val::Arr(xs)])
 }
 
 /// f's entry frame: `_1` the slot location; the never-assigned `_2: [u8; 0]` is `Arr([])`.
@@ -2212,10 +2369,10 @@ proof fn root_blocks_ok(m: MirCrate, pol: CallPolicy)
     assert(term_ok(m, pol, c, t));
 }
 
-pub open spec fn ceb_root(xs: Seq<Val>) -> Frame { Frame { locals: seq![Val::Unit, Val::Mut(s_at(0))], slots: seq![Val::Arr(xs)] } }
+pub open spec fn ceb_root(xs: Seq<Val>) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(s_at(0))], seq![Val::Arr(xs)]) }
 
 pub open spec fn ceb_h0(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Arr(seq![]), Val::Mut(s_at(1)), Val::Unit, Val::Unit], slots: seq![Val::Unit, Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Arr(seq![]), Val::Mut(s_at(1)), Val::Unit, Val::Unit], seq![Val::Unit, Val::Arr(xs)])
 }
 
 /// The root's call: the `ZeroSized` argument is `Arr([])`; h runs (4 steps) and its slot is
@@ -2255,6 +2412,20 @@ proof fn ceb_ops(m: MirCrate, pol: CallPolicy, xs: Seq<Val>)
     }),
 {
     reveal_with_fuel(find_from, 9);
+    ceb_ops_eval(m, xs);
+    call_not_std(m, m.calls@[1].args);
+    assert(m.insts@[2].key@ =~= Seq::<u8>::empty());
+}
+
+/// `ceb_ops`'s operand evaluation, on its own.
+proof fn ceb_ops_eval(m: MirCrate, xs: Seq<Val>)
+    requires ext_ok(m),
+    ensures ({
+        let t = (m.insts@[3].body->Some_0).blocks@[0].terminator.kind;
+        eval_ops(m, ceb_root(xs), t->Call_args@, 2) == Some((seq![Val::Arr(seq![]), Val::Mut(s_at(0))], Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 9);
     ext_tys(m);
     let t = (m.insts@[3].body->Some_0).blocks@[0].terminator.kind;
     let e = Seq::<Event>::empty();
@@ -2266,8 +2437,6 @@ proof fn ceb_ops(m: MirCrate, pol: CallPolicy, xs: Seq<Val>)
         assert(seq![Val::Arr(seq![])] =~= seq![].push(Val::Arr(seq![])));
         assert(vs =~= seq![Val::Arr(seq![])].push(Val::Mut(s_at(0))));
     };
-    call_not_std(m, m.calls@[1].args);
-    assert(m.insts@[2].key@ =~= Seq::<u8>::empty());
 }
 
 pub open spec fn ceb_vs() -> Seq<Val> { seq![Val::Arr(seq![]), Val::Mut(s_at(0))] }
@@ -2320,6 +2489,8 @@ proof fn ceb_body(m: MirCrate, pol: CallPolicy, xs: Seq<Val>, fuel: nat)
     hide(args_ok);
     hide(call_slots);
     hide(return_to);
+    lemma_key_plain(m.insts@[2]);
+    ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, ceb_vs());
     ceb_enter(m, xs);
     ceb_leave(m, xs);
     ceb_hrun(m, pol, xs, (fuel - 1) as nat);
@@ -2422,12 +2593,11 @@ pub proof fn fact_unit_arr_index(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq
     assert(read_at(u, l1.path) == Val::Unit);
 }
 
-/// **Fact 8e.** A ghost result (the std row and a `ghost` policy key) at `[T; 0]` is `Arr([])`.
+/// **Fact 8e.** A ghost result (a `ghost` policy key) at `[T; 0]` is `Arr([])`.
 pub proof fn fact_ghost_arr(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericArgs, t: Ty, vs: Seq<Val>, fr: Frame)
     requires m.tys@.len() >= 1, rigid(m, t) matches Some(RigidTy::Array(_, n)) && const_usize(m, n.id) == Some(0u64), zst_dest(m, t),
         pol.ghost_unit.contains(key), !pol.declassify.contains(key),
-    ensures std_apply(m, StdFn::GhostNew, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
-        leaf_call(m, pol, key, g, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
+    ensures leaf_call(m, pol, key, g, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
 {
     arr0_ul(m, t);
 }
@@ -2604,15 +2774,13 @@ pub proof fn fact_drop_forms(m: MirCrate, pol: CallPolicy, b: Body, fr: Frame, p
 /// **Fact 8h-7 (std rows).** No std row takes a unit-like value. `std_model` admits only `u8` and
 /// `(u64, u64)` elements, so the rows that store an argument as it is (`VecPush`'s `vs[1]`,
 /// `VecSet`'s `vs[2]`) never get one; every other argument is read through `shr_arr`, `mut_arr`
-/// or `int_arg`, which reject both forms (and `&` of either) alike; `Ghost::assume_new_fallback`
-/// ignores its arguments.
+/// or `int_arg`, which reject both forms (and `&` of either) alike.
 pub proof fn fact_std_forms(m: MirCrate, t: Ty, fr: Frame, l: Loc)
     requires zst_dest(m, t), load(fr, l) == Some(Val::Unit) || load(fr, l) == Some(Val::Adt(0, seq![])),
     ensures shr_arr(Val::Shr(Box::new(Val::Unit))) is None, shr_arr(Val::Shr(Box::new(Val::Adt(0, seq![])))) is None,
         shr_arr(Val::Unit) is None, shr_arr(Val::Adt(0, seq![])) is None,
         mut_arr(fr, Val::Mut(l)) is None, mut_arr(fr, Val::Unit) is None, mut_arr(fr, Val::Adt(0, seq![])) is None,
         int_arg(Val::Unit) is None, int_arg(Val::Adt(0, seq![])) is None,
-        std_apply(m, StdFn::GhostNew, Some(t), seq![Val::Unit], fr) == std_apply(m, StdFn::GhostNew, Some(t), seq![Val::Adt(0, seq![])], fr),
 {
 }
 

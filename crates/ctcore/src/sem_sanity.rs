@@ -16,7 +16,7 @@ pub open spec fn local(pl: Place, x: usize) -> bool { pl.local == x && pl.proj@.
 
 pub open spec fn slot0() -> Loc { Loc { root: Root::Slot(0), path: seq![] } }
 
-pub open spec fn fr1(v: Val) -> Frame { Frame { locals: seq![v], slots: seq![] } }
+pub open spec fn fr1(v: Val) -> Frame { mk_frame(seq![v], seq![]) }
 
 /// `_0 = const n_u8; return`
 pub open spec fn ret_const(blk: Block, n: u128) -> bool {
@@ -121,8 +121,8 @@ pub proof fn sanity_index_emits_idx(p: Program)
         p.fns@[0].blocks@[0].term == Term::Return,
     ensures ({
         let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
-        run_fn(p, 0, Frame { locals: seq![Val::Unit, a, Val::Int(1)], slots: seq![] }, 1)
-            == Some((Frame { locals: seq![Val::Int(20), a, Val::Int(1)], slots: seq![] }, seq![Event::Idx(1)], 2nat))
+        run_fn(p, 0, mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]), 1)
+            == Some((mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]), seq![Event::Idx(1)], 2nat))
     }),
 {
     hide(run_from);
@@ -132,26 +132,42 @@ pub proof fn sanity_index_emits_idx(p: Program)
     hide(call_leave);
     let e = Seq::<Event>::empty();
     let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
-    let fr = Frame { locals: seq![Val::Unit, a, Val::Int(1)], slots: seq![] };
-    let f1 = Frame { locals: seq![Val::Int(20), a, Val::Int(1)], slots: seq![] };
+    let fr = mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]);
+    let f1 = mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]);
     let ss = p.fns@[0].blocks@[0].stmts@;
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::Idx(1)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        if let Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) = ss[0] {
-            let ps = src.proj@;
-            let l1 = Loc { root: Root::Local(1), path: seq![PE::Index(1)] };
-            assert(step(fr, Cur::L(local_loc(1)), ps[0]) == (Cur::L(l1), seq![Event::Idx(1)]));
-            assert(walk(fr, ps, 1, Cur::L(l1)) == (Cur::L(l1), e));
-            assert(walk(fr, ps, 0, Cur::L(local_loc(1))) == (Cur::L(l1), seq![Event::Idx(1)]));
-            assert(read_at(get(a, PE::Index(1)), l1.path.drop_first()) == Val::Int(20));
-            assert(read_place(fr, src) == (Val::Int(20), seq![Event::Idx(1)]));
-            assert(walk(fr, d.proj@, 0, Cur::L(local_loc(0))) == (Cur::L(local_loc(0)), e));
-        }
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::Idx(1)]);
+        lemma_index_stmt(ss[0]);
         assert(seq![Event::Idx(1)] + e =~= seq![Event::Idx(1)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::Idx(1)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_index_emits_idx`'s statement: `_1[_2]` reads 20 into `_0` and emits `Idx(1)`.
+proof fn lemma_index_stmt(s: Stmt)
+    requires
+        s matches Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) && local(d, 0) && src.local == 1 && src.proj@ == seq![Proj::Index(2)],
+    ensures ({
+        let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
+        exec_stmt(mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]), s) == (mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]), seq![Event::Idx(1)])
+    }),
+{
+    let e = Seq::<Event>::empty();
+    let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
+    let fr = mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]);
+    let f1 = mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]);
+    if let Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) = s {
+        let ps = src.proj@;
+        let l1 = Loc { root: Root::Local(1), path: seq![PE::Index(1)] };
+        assert(step(fr, Cur::L(local_loc(1)), ps[0]) == (Cur::L(l1), seq![Event::Idx(1)]));
+        assert(walk(fr, ps, 1, Cur::L(l1)) == (Cur::L(l1), e));
+        assert(walk(fr, ps, 0, Cur::L(local_loc(1))) == (Cur::L(l1), seq![Event::Idx(1)]));
+        assert(read_at(get(a, PE::Index(1)), l1.path.drop_first()) == Val::Int(20));
+        assert(read_place(fr, src) == (Val::Int(20), seq![Event::Idx(1)]));
+        assert(walk(fr, d.proj@, 0, Cur::L(local_loc(0))) == (Cur::L(local_loc(0)), e));
+    }
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::Idx(1)]);
 }
 
 /// `_0 = Bin(op, U32, _1, _2); return`
@@ -164,7 +180,7 @@ pub open spec fn bin_prog(p: Program, op: BinOp) -> bool {
     &&& p.fns@[0].blocks@[0].term == Term::Return
 }
 
-pub open spec fn fr3(a: Val, b: Val, c: Val) -> Frame { Frame { locals: seq![a, b, c], slots: seq![] } }
+pub open spec fn fr3(a: Val, b: Val, c: Val) -> Frame { mk_frame(seq![a, b, c], seq![]) }
 
 /// `_0 = _1 / _2` with 7 and 2 emits `DivOps(7, 2)`; the quotient stays symbolic.
 pub proof fn sanity_div_emits_operands(p: Program)
@@ -181,13 +197,25 @@ pub proof fn sanity_div_emits_operands(p: Program)
     let fr = fr3(Val::Unit, Val::Int(7), Val::Int(2));
     let f1 = fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2));
     let ss = p.fns@[0].blocks@[0].stmts@;
+    div_stmt(ss[0]);
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::DivOps(7, 2)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::DivOps(7, 2)]);
         assert(seq![Event::DivOps(7, 2)] + Seq::<Event>::empty() =~= seq![Event::DivOps(7, 2)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::DivOps(7, 2)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_div_emits_operands`'s statement.
+proof fn div_stmt(s: Stmt)
+    requires s matches Stmt::Assign(d, Rvalue::Bin(o, IntTy::U32, Operand::Copy(a), Operand::Copy(b)))
+        && o == BinOp::Div && local(d, 0) && local(a, 1) && local(b, 2),
+    ensures exec_stmt(fr3(Val::Unit, Val::Int(7), Val::Int(2)), s)
+        == (fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2)), seq![Event::DivOps(7, 2)]),
+{
+    let fr = fr3(Val::Unit, Val::Int(7), Val::Int(2));
+    let f1 = fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2));
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::DivOps(7, 2)]);
 }
 
 /// `_0 = _1 << _2` with 1 and 3 emits `Shamt(3)`; the result stays symbolic.
@@ -205,13 +233,25 @@ pub proof fn sanity_shift_emits_amount(p: Program)
     let fr = fr3(Val::Unit, Val::Int(1), Val::Int(3));
     let f1 = fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3));
     let ss = p.fns@[0].blocks@[0].stmts@;
+    shift_stmt(ss[0]);
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::Shamt(3)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::Shamt(3)]);
         assert(seq![Event::Shamt(3)] + Seq::<Event>::empty() =~= seq![Event::Shamt(3)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::Shamt(3)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_shift_emits_amount`'s statement.
+proof fn shift_stmt(s: Stmt)
+    requires s matches Stmt::Assign(d, Rvalue::Bin(o, IntTy::U32, Operand::Copy(a), Operand::Copy(b)))
+        && o == BinOp::Shl && local(d, 0) && local(a, 1) && local(b, 2),
+    ensures exec_stmt(fr3(Val::Unit, Val::Int(1), Val::Int(3)), s)
+        == (fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3)), seq![Event::Shamt(3)]),
+{
+    let fr = fr3(Val::Unit, Val::Int(1), Val::Int(3));
+    let f1 = fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3));
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::Shamt(3)]);
 }
 
 /// 2 blocks, 3 statements: 3 statements + 2 terminators = 5 steps.
@@ -248,9 +288,9 @@ pub proof fn sanity_steps_count(p: Program)
     assert(run_from(p, 0, 0, fr1(Val::Unit), 2) == Some((fr1(Val::Int(3)), e, 5nat))) by { reveal(run_from); }
 }
 
-pub open spec fn fr4(a: Val, b: Val, c: Val) -> Frame { Frame { locals: seq![a, b, c, Val::Unit], slots: seq![] } }
+pub open spec fn fr4(a: Val, b: Val, c: Val) -> Frame { mk_frame(seq![a, b, c, Val::Unit], seq![]) }
 
-pub open spec fn wb_cf(x: u128) -> Frame { Frame { locals: seq![Val::Unit, Val::Mut(slot0())], slots: seq![Val::Int(x)] } }
+pub open spec fn wb_cf(x: u128) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Int(x)]) }
 
 /// `_2 = &mut _1`
 proof fn wb_refmut(st: Stmt)
@@ -333,6 +373,18 @@ proof fn wb_callee(p: Program)
     assert(run_from(p, 1, 0, wb_cf(0), 1) == Some((wb_cf(7), e, 2nat))) by { reveal(run_from); }
 }
 
+/// Caller bb1's `_0 = _1` after the write-back.
+proof fn wb_bb1_stmt(st: Stmt)
+    requires st matches Stmt::Assign(d, Rvalue::Use(Operand::Copy(s))) && local(d, 0) && local(s, 1),
+    ensures exec_stmt(fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), st)
+        == (fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    let (fc, fd) = (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))));
+    assert(exec_stmt(fc, st).0.locals =~= fd.locals);
+    assert(e + e =~= e);
+}
+
 /// Caller bb1 `_0 = _1; return` after the write-back.
 proof fn wb_bb1(p: Program)
     requires
@@ -353,16 +405,25 @@ proof fn wb_bb1(p: Program)
     let e = Seq::<Event>::empty();
     let (fc, fd) = (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))));
     let s1 = p.fns@[0].blocks@[1].stmts@;
-    assert(exec_stmt(fc, s1[0]) == (fd, e)) by {
-        reveal(exec_stmt);
-        assert(exec_stmt(fc, s1[0]).0.locals =~= fd.locals);
-        assert(e + e =~= e);
-    }
+    wb_bb1_stmt(s1[0]);
     assert(exec_stmts(s1, 0, fc) == (fd, e)) by {
         reveal_with_fuel(exec_stmts, 2);
         assert(e + e =~= e);
     }
     assert(run_from(p, 0, 1, fc, 1) == Some((fd, e, 2nat))) by { reveal(run_from); }
+}
+
+/// Leaving the callee: slot 0 (7) written back to `_1`, `_3 := ()`.
+proof fn wb_leave(dst: Place)
+    requires local(dst, 3),
+    ensures call_leave(fr4(Val::Unit, Val::Int(0), Val::Mut(local_loc(1))), wb_cf(7), seq![Some(local_loc(1))], dst)
+        == (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty()),
+{
+    let (fb, fc) = (fr4(Val::Unit, Val::Int(0), Val::Mut(local_loc(1))), fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))));
+    let wb = seq![Some(local_loc(1))];
+    assert(write_back(fb, wb_cf(7).slots, wb.drop_last()) == fb);
+    assert(write_back(fb, wb_cf(7).slots, wb).locals =~= fc.locals);
+    assert(call_leave(fb, wb_cf(7), wb, dst).0.locals =~= fc.locals);
 }
 
 /// Caller fn 0: `_1 = 0; _2 = &mut _1; _3 = f1(_2) -> bb1`, `bb1: _0 = _1; return`.
@@ -385,6 +446,7 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
         p.fns@[1].blocks@[0].stmts@[0] matches Stmt::Assign(d, Rvalue::Use(Operand::Const(IntTy::U8, 7)))
             && d.local == 1 && d.proj@ == seq![Proj::Deref],
         p.fns@[1].blocks@[0].term == Term::Return,
+        p.fns@[1].mark is Plain,
     ensures
         run_fn(p, 0, fr4(Val::Unit, Val::Unit, Val::Unit), 2)
             == Some((fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty(), 7nat)),
@@ -395,6 +457,7 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
+    hide(call_ev);
     let e = Seq::<Event>::empty();
     let m1 = Val::Mut(local_loc(1));
     let (fr, fb, fc) = (fr4(Val::Unit, Val::Unit, Val::Unit), fr4(Val::Unit, Val::Int(0), m1), fr4(Val::Unit, Val::Int(7), m1));
@@ -402,16 +465,11 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
     wb_callee(p);
     wb_bb1(p);
     if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(call_ev(p, 1, fb, args@) == e) by { lemma_call_ev(p, 1, fb, args@); }
         wb_enter(p, args@);
-        assert(call_leave(fb, wb_cf(7), seq![Some(local_loc(1))], dst) == (fc, e)) by {
-            reveal(call_leave);
-            let wb = seq![Some(local_loc(1))];
-            assert(write_back(fb, wb_cf(7).slots, wb.drop_last()) == fb);
-            assert(write_back(fb, wb_cf(7).slots, wb).locals =~= fc.locals);
-            assert(call_leave(fb, wb_cf(7), wb, dst).0.locals =~= fc.locals);
-        }
+        wb_leave(dst);
     }
-    assert(e + e + e + e + e =~= e);
+    assert(e + e + e + e + e + e =~= e);
     assert(run_from(p, 0, 0, fr, 2) == Some((fr4(Val::Int(7), Val::Int(7), m1), e, 7nat))) by { reveal(run_from); }
 }
 
@@ -515,7 +573,54 @@ pub open spec fn intr_prog(p: Program, k: Intrinsic) -> bool {
 
 pub open spec fn intr_args(p: Program) -> Seq<Operand> { p.fns@[0].blocks@[0].term->Call_1@ }
 
-pub open spec fn fr2(a: Val, b: Val, slots: Seq<Val>) -> Frame { Frame { locals: seq![a, b], slots } }
+pub open spec fn fr2(a: Val, b: Val, slots: Seq<Val>) -> Frame { mk_frame(seq![a, b], slots) }
+
+/// `run_fn` of an `intr_prog` whose intrinsic step gives `(f2, ev, 0)`: both blocks are statement-free.
+proof fn intr_run(p: Program, k: Intrinsic, fr: Frame, f2: Frame, ev: Seq<Event>)
+    requires
+        intr_prog(p, k),
+        exec_intr(k, fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2) == Some((f2, ev, 0nat)),
+    ensures run_fn(p, 0, fr, 2) == Some((f2, ev, 2nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + ev + e =~= ev);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
+}
+
+/// The intrinsic step of `sanity_push_appends`.
+proof fn push_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1)])]),
+        local(dst, 0),
+        args.len() == 2,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::U8, 9),
+    ensures
+        exec_intr(Intrinsic::VecPush, fr, args, dst)
+            == Some((fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]), Seq::<Event>::empty(), 0nat)),
+{
+    lemma_eff_push(fr, op_vals(fr, args));
+    let e = Seq::<Event>::empty();
+    let f2 = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a).1 == e); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
+    assert(seq![Val::Int(1)] + seq![Val::Int(9)] =~= seq![Val::Int(1), Val::Int(9)]);
+    assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(1), Val::Int(9)])).slots =~= f2.slots);
+    assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) == Some(f2));
+    assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
+    assert(e + e + e =~= e);
+}
 
 /// `_0 = Vec::push(_1, const 9_u8)` with `_1 = Mut(Slot(0), [])` and slot 0 = `[1]`.
 pub proof fn sanity_push_appends(p: Program)
@@ -533,30 +638,10 @@ pub proof fn sanity_push_appends(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
     let fr = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1)])]);
     let f2 = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::VecPush, fr, args, dst) == Some((f2, e, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a).1 == e); }
-            assert(eval_op(fr, args[0]).1 == e);
-            assert(eval_op(fr, args[1]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
-            assert(seq![Val::Int(1)] + seq![Val::Int(9)] =~= seq![Val::Int(1), Val::Int(9)]);
-            assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(1), Val::Int(9)])).slots =~= f2.slots);
-            assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) == Some(f2));
-            assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
-            assert(e + e + e =~= e);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
-    assert(e + e + e =~= e);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, e, 2nat))) by { reveal(run_from); }
+    push_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::VecPush, fr, f2, Seq::<Event>::empty());
 }
 
 /// A push onto an `Arr` of length usize::MAX gives `None` (Rust: capacity overflow).
@@ -578,12 +663,36 @@ pub proof fn sanity_push_overflow_is_none(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, Seq::<Event>::empty())) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecPush, fr, args, dst) is None) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_push(fr, op_vals(fr, args));
             assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
             assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) is None);
         }
     }
     assert(run_from(p, 0, 0, fr, 2) is None) by { reveal(run_from); }
+}
+
+/// The intrinsic step of `sanity_declassify_event`.
+#[verifier::spinoff_prover]
+proof fn declassify_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Int(42), seq![]),
+        local(dst, 0),
+        args.len() == 1,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+    ensures
+        exec_intr(Intrinsic::Declassify, fr, args, dst)
+            == Some((fr2(Val::Int(42), Val::Int(42), seq![]), seq![Event::Declass(Val::Int(42))], 0nat)),
+{
+    lemma_eff_declassify(fr, op_vals(fr, args));
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Declass(Val::Int(42))];
+    let f2 = fr2(Val::Int(42), Val::Int(42), seq![]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Int(42), e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Int(42)]);
+    assert(assign(fr, dst, Val::Int(42)).0.locals =~= f2.locals);
+    assert(e + ev + e =~= ev);
 }
 
 /// `_0 = declassify(_1)` with 42 emits `Declass(42)`.
@@ -601,27 +710,42 @@ pub proof fn sanity_declassify_event(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
-    let ev = seq![Event::Declass(Val::Int(42))];
     let fr = fr2(Val::Unit, Val::Int(42), seq![]);
     let f2 = fr2(Val::Int(42), Val::Int(42), seq![]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::Declassify, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Int(42), e)); }
-            assert(eval_op(fr, args[0]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![Val::Int(42)]);
-            assert(assign(fr, dst, Val::Int(42)).0.locals =~= f2.locals);
-            assert(e + ev + e =~= ev);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    declassify_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::Declassify, fr, f2, seq![Event::Declass(Val::Int(42))]);
+}
+
+/// The intrinsic step of `sanity_subrange_clamps`.
+proof fn subrange_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)]))), seq![]),
+        local(dst, 0),
+        args.len() == 3,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::Usize, 1),
+        args[2] == Operand::Const(IntTy::Usize, 10),
+    ensures ({
+        let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
+        let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
+        exec_intr(Intrinsic::SliceSubrange, fr, args, dst) == Some((fr2(d, r, seq![]), seq![Event::Range(1, 10)], 0nat))
+    }),
+{
+    lemma_eff_subrange(fr, op_vals(fr, args));
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Range(1, 10)];
+    let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
+    let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
+    let f2 = fr2(d, r, seq![]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (r, e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    assert(eval_op(fr, args[2]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![r, Val::Int(1), Val::Int(10)]);
+    assert(seq![Val::Int(1), Val::Int(2), Val::Int(3)].subrange(1, 3) =~= seq![Val::Int(2), Val::Int(3)]);
+    assert(assign(fr, dst, d).0.locals =~= f2.locals);
     assert(e + ev + e =~= ev);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
 }
 
 /// `_0 = slice_subrange(_1, 1, 10)` on a 3-element slice clamps `hi` to 3: `dst = &[2, 3]`,
@@ -645,32 +769,11 @@ pub proof fn sanity_subrange_clamps(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
-    let ev = seq![Event::Range(1, 10)];
     let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
     let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
     let fr = fr2(Val::Unit, r, seq![]);
-    let f2 = fr2(d, r, seq![]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::SliceSubrange, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (r, e)); }
-            assert(eval_op(fr, args[0]).1 == e);
-            assert(eval_op(fr, args[1]).1 == e);
-            assert(eval_op(fr, args[2]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![r, Val::Int(1), Val::Int(10)]);
-            assert(seq![Val::Int(1), Val::Int(2), Val::Int(3)].subrange(1, 3) =~= seq![Val::Int(2), Val::Int(3)]);
-            assert(assign(fr, dst, d).0.locals =~= f2.locals);
-            assert(e + ev + e =~= ev);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
-    assert(e + ev + e =~= ev);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
+    subrange_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::SliceSubrange, fr, fr2(d, r, seq![]), seq![Event::Range(1, 10)]);
 }
 
 /// `ops_ev` of one operand.
@@ -721,7 +824,7 @@ proof fn idx_read(fr: Frame, pl: Place, x: usize, y: usize, s: Seq<Val>, i: u128
 
 pub open spec fn arr_10_20_30() -> Val { Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]) }
 
-pub open spec fn callee_fr() -> Frame { Frame { locals: seq![Val::Unit, Val::Int(20)], slots: seq![Val::Unit] } }
+pub open spec fn callee_fr() -> Frame { mk_frame(seq![Val::Unit, Val::Int(20)], seq![Val::Unit]) }
 
 /// Caller: `_3 = f1(_1[_2]) -> bb1`, `bb1: return`, with `_1 = [10, 20, 30]`, `_2 = 1`.
 /// Callee: `assert(const 1_bool == true) -> bb1`, `bb1: return`. The caller's trace is the
@@ -741,6 +844,7 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
         p.fns@[1].blocks@[0].term matches Term::Assert(c, exp, b) && c == Operand::Const(IntTy::Bool, 1) && exp && b == 1,
         p.fns@[1].blocks@[1].stmts@.len() == 0,
         p.fns@[1].blocks@[1].term == Term::Return,
+        p.fns@[1].mark is Plain,
     ensures
         run_fn(p, 0, fr4(Val::Unit, arr_10_20_30(), Val::Int(1)), 3)
             == Some((fr4(Val::Unit, arr_10_20_30(), Val::Int(1)), seq![Event::Idx(1), Event::Cond(1)], 4nat)),
@@ -763,6 +867,7 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
     assert(run_from(p, 1, 0, cf, 2) == Some((cf, seq![Event::Cond(1)], 2nat))) by { reveal(run_from); }
     assert(run_from(p, 0, 1, fr, 2) == Some((fr, e, 1nat))) by { reveal(run_from); }
     if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        lemma_call_ev(p, 1, fr, args@);
         assert(call_enter(p, 1, fr, args@) == (cf, none, seq![Event::Idx(1)])) by {
             reveal(call_enter);
             if let Operand::Copy(a) = args@[0] {
@@ -783,13 +888,59 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
             assert(assign(fr, dst, Val::Unit).0.locals =~= fr.locals);
         }
     }
-    assert(e + seq![Event::Idx(1)] + seq![Event::Cond(1)] + e + e =~= seq![Event::Idx(1), Event::Cond(1)]);
+    assert(e + seq![Event::Idx(1)] + e + seq![Event::Cond(1)] + e + e =~= seq![Event::Idx(1), Event::Cond(1)]);
     assert(run_from(p, 0, 0, fr, 3) == Some((fr, seq![Event::Idx(1), Event::Cond(1)], 4nat))) by { reveal(run_from); }
 }
 
+/// Caller: `_1 = f1(const (), const 5_u64) -> bb1`, `bb1: return`; callee fn 1, tick-marked: `return`. The call emits
+/// `Tick(5)` before the callee's (empty) part; steps 1 + 1 + 1 (Task 16 F1: the tick body runs like any fn's).
+pub proof fn sanity_tick_call_emits(p: Program)
+    requires
+        p.fns@.len() == 2,
+        p.fns@[0].blocks@.len() == 2,
+        p.fns@[0].blocks@[0].stmts@.len() == 0,
+        p.fns@[0].blocks@[0].term matches Term::Call(Callee::Fn(1), args, d, 1)
+            && args@ == seq![Operand::Lit(ConstVal::Unit), Operand::Const(IntTy::U64, 5)] && local(d, 1),
+        p.fns@[0].blocks@[1].stmts@.len() == 0,
+        p.fns@[0].blocks@[1].term == Term::Return,
+        p.fns@[1].mark is Tick,
+        p.fns@[1].blocks@.len() == 1,
+        p.fns@[1].blocks@[0].stmts@.len() == 0,
+        p.fns@[1].blocks@[0].term == Term::Return,
+    ensures run_fn(p, 0, fr2(Val::Unit, Val::Unit, seq![]), 2) matches Some((_, t, n)) && t == seq![Event::Tick(5)] && n == 3,
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let fr = fr2(Val::Unit, Val::Unit, seq![]);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        let (cf, wb, ae) = call_enter(p, 1, fr, args@);
+        assert(ae == e) by {
+            reveal(call_enter);
+            reveal_with_fuel(ops_ev, 3);
+            assert(args@.drop_last().drop_last() =~= Seq::<Operand>::empty());
+            assert(e + e + e =~= e);
+        }
+        assert(op_vals(fr, args@)[1] == Val::Int(5));
+        lemma_call_ev(p, 1, fr, args@);
+        assert(call_ev(p, 1, fr, args@) == seq![Event::Tick(5)]);
+        assert(exec_stmts(p.fns@[1].blocks@[0].stmts@, 0, cf) == (cf, e)) by { reveal(exec_stmts); }
+        assert(run_from(p, 1, 0, cf, 1) == Some((cf, e, 1nat))) by { reveal(run_from); }
+        let (f2, de) = call_leave(fr, cf, wb, dst);
+        assert(de == e) by { reveal(call_leave); }
+        assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+        assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+        assert(e + e + seq![Event::Tick(5)] + e + e + e =~= seq![Event::Tick(5)]);
+        assert(run_from(p, 0, 0, fr, 2) == Some((f2, seq![Event::Tick(5)], 3nat))) by { reveal(run_from); }
+    }
+}
+
 pub open spec fn set_fr(x: Val) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(slot0()), Val::Arr(seq![Val::Int(1), Val::Int(7)]), Val::Int(0)],
-        slots: seq![Val::Arr(seq![Val::Int(5), x])] }
+    mk_frame(seq![Val::Unit, Val::Mut(slot0()), Val::Arr(seq![Val::Int(1), Val::Int(7)]), Val::Int(0)], seq![Val::Arr(seq![Val::Int(5), x])])
 }
 
 /// The arg values, arg events, target write and dst write of `sanity_vec_set_events`.
@@ -854,7 +1005,7 @@ pub proof fn sanity_vec_set_events(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecSet, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_vec_set(fr, op_vals(fr, args));
             vec_set_parts(fr, args, dst);
             assert(seq![Event::Idx(0)] + seq![Event::Idx(1)] + e =~= ev);
         }
@@ -882,7 +1033,7 @@ pub proof fn sanity_with_capacity_alloc(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecWithCapacity, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_with_capacity(fr, op_vals(fr, args));
             ops_ev_1(fr, args);
             assert(op_vals(fr, args) =~= seq![Val::Int(16)]);
             assert(assign(fr, dst, Val::Arr(seq![])).0.locals =~= f2.locals);
@@ -892,6 +1043,125 @@ pub proof fn sanity_with_capacity_alloc(p: Program)
     assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
     assert(e + ev + e =~= ev);
     assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
+}
+
+/// The arg values and events, the value and the dst write of `sanity_from_elem_events`.
+proof fn from_elem_parts(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr1(Val::Unit),
+        local(dst, 0),
+        args == seq![Operand::Const(IntTy::U8, 0), Operand::Const(IntTy::Usize, 3)],
+    ensures
+        op_vals(fr, args) == seq![Val::Int(0), Val::Int(3)],
+        ops_ev(fr, args) == Seq::<Event>::empty(),
+        fill(Val::Int(0), 3) == seq![Val::Int(0), Val::Int(0), Val::Int(0)],
+        assign(fr, dst, Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]))
+            == (fr1(Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)])), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Int(0), Val::Int(3)]);
+    assert(fill(Val::Int(0), 3) =~= seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    let a = Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    assert(assign(fr, dst, a).0.locals =~= seq![a]);
+}
+
+/// `_0 = vec::from_elem(const 0_u8, const 3_usize)` makes `[0, 0, 0]`, emits `Cond(0)` (the zero test) then
+/// `Alloc(3)`, and costs 83 + 3 beyond its terminator.
+pub proof fn sanity_from_elem_events(p: Program)
+    requires intr_prog(p, Intrinsic::VecFromElem), intr_args(p) == seq![Operand::Const(IntTy::U8, 0), Operand::Const(IntTy::Usize, 3)],
+    ensures run_fn(p, 0, fr1(Val::Unit), 2)
+        == Some((fr1(Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)])), seq![Event::Cond(0), Event::Alloc(3)], 88nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Cond(0), Event::Alloc(3)];
+    let a = Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    let (fr, f2) = (fr1(Val::Unit), fr1(a));
+    let args = intr_args(p);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(exec_intr(Intrinsic::VecFromElem, fr, args, dst) == Some((f2, ev, 86nat))) by {
+            reveal(exec_intr);
+            from_elem_parts(fr, args, dst);
+            lemma_eff_from_elem(fr, op_vals(fr, args));
+            lemma_cost_from_elem(fr, op_vals(fr, args));
+            assert(e + ev + e =~= ev);
+        }
+    }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + ev + e =~= ev);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 88nat))) by { reveal(run_from); }
+}
+
+pub open spec fn cut_fr(s: Seq<Val>) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Arr(s)]) }
+
+/// The arg values and events, the cut and the dst write of `sanity_truncate_cuts`.
+proof fn truncate_parts(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == cut_fr(seq![Val::Int(5), Val::Int(6)]),
+        local(dst, 0),
+        args.len() == 2,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::Usize, 1),
+    ensures
+        op_vals(fr, args) == seq![Val::Mut(slot0()), Val::Int(1)],
+        ops_ev(fr, args) == Seq::<Event>::empty(),
+        cut(fr, Val::Mut(slot0()), 1) == cut_fr(seq![Val::Int(5)]),
+        elems(fr, Val::Mut(slot0())).len() == 2,
+        assign(cut_fr(seq![Val::Int(5)]), dst, Val::Unit) == (cut_fr(seq![Val::Int(5)]), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Mut(slot0()), e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(1)]);
+    assert(seq![Val::Int(5), Val::Int(6)].take(1) =~= seq![Val::Int(5)]);
+    let f2 = cut_fr(seq![Val::Int(5)]);
+    assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(5)])).slots =~= f2.slots);
+    assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
+}
+
+/// `_0 = Vec::truncate(_1, const 1_usize)` with `_1 = Mut(Slot(0), [])` and slot 0 `[5, 6]`: slot 0 becomes `[5]`, no
+/// event, and the cut costs 15 beyond its terminator.
+pub proof fn sanity_truncate_cuts(p: Program)
+    requires
+        intr_prog(p, Intrinsic::VecTruncate),
+        intr_args(p).len() == 2,
+        intr_args(p)[0] matches Operand::Copy(a) && local(a, 1),
+        intr_args(p)[1] == Operand::Const(IntTy::Usize, 1),
+    ensures run_fn(p, 0, cut_fr(seq![Val::Int(5), Val::Int(6)]), 2) == Some((cut_fr(seq![Val::Int(5)]), Seq::<Event>::empty(), 17nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let (fr, f2) = (cut_fr(seq![Val::Int(5), Val::Int(6)]), cut_fr(seq![Val::Int(5)]));
+    let args = intr_args(p);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(exec_intr(Intrinsic::VecTruncate, fr, args, dst) == Some((f2, e, 15nat))) by {
+            reveal(exec_intr);
+            truncate_parts(fr, args, dst);
+            lemma_eff_truncate(fr, op_vals(fr, args));
+            lemma_cost_truncate(fr, op_vals(fr, args));
+            assert(e + e + e =~= e);
+        }
+    }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + e + e =~= e);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, e, 17nat))) by { reveal(run_from); }
 }
 
 pub open spec fn r_10_20() -> Val { Val::Shr(Box::new(Val::Arr(seq![Val::Int(10), Val::Int(20)]))) }
@@ -949,7 +1219,7 @@ pub proof fn sanity_vec_index_idx(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecIndex, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_vec_index(fr, op_vals(fr, args));
             vec_index_parts(fr, args, dst);
             assert(e + ev + e =~= ev);
         }
@@ -1004,7 +1274,7 @@ pub proof fn sanity_wrapping_events(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::Wrapping(BinOp::Div, IntTy::U32), fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_wrapping(BinOp::Div, IntTy::U32, fr, op_vals(fr, args));
             wrapping_parts(fr, args, dst);
             assert(e + ev + e =~= ev);
         }
@@ -1015,8 +1285,7 @@ pub proof fn sanity_wrapping_events(p: Program)
 }
 
 pub open spec fn ext_fr(v: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(slot0()), Val::Shr(Box::new(Val::Arr(seq![Val::Int(3), Val::Int(4)])))],
-        slots: seq![Val::Arr(v)] }
+    mk_frame(seq![Val::Unit, Val::Mut(slot0()), Val::Shr(Box::new(Val::Arr(seq![Val::Int(3), Val::Int(4)])))], seq![Val::Arr(v)])
 }
 
 /// The arg values and events, the append and the dst write of `sanity_extend_cost`.
@@ -1076,7 +1345,7 @@ pub proof fn sanity_extend_cost(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecExtendFromSlice, fr, args, dst) == Some((f2, e, 2nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_extend(fr, op_vals(fr, args)); lemma_cost_extend(fr, op_vals(fr, args));
             extend_parts(fr, args, dst);
             assert(e + e + e =~= e);
         }
@@ -1104,7 +1373,7 @@ pub proof fn sanity_entry_mut_param(p: Program)
         p.fns@[0].locals@ == seq![Ty::Unit, Ty::Mut(Box::new(Ty::Int(IntTy::U8)))],
     ensures
         init_entry(p, 0, seq![Val::Int(5)], seq![Val::Int(6)])
-            == (Frame { locals: seq![Val::Unit, Val::Mut(slot0())], slots: seq![Val::Int(6)] }),
+            == (mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Int(6)])),
 {
     assert(init_entry(p, 0, seq![Val::Int(5)], seq![Val::Int(6)]).locals =~= seq![Val::Unit, Val::Mut(slot0())]);
 }

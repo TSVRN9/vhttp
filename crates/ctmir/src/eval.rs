@@ -15,7 +15,7 @@ use crate::sem::*;
 #[cfg(verus_keep_ghost)]
 use crate::sim_entry::{pointee, wt_args};
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, Event, Frame, Loc, Root, PE};
+use ctcore::sem::{bits, lemma_root_put_put, Event, Frame, Loc, Root, PE};
 use ctcore::sem::Val;
 use ctcore::syntax::{BinOp as COp, IntTy as CTy, UnOp as CUn};
 #[cfg(verus_keep_ghost)]
@@ -68,12 +68,6 @@ pub fn root_in(fr: &CFrame, r: &CRoot) -> (b: bool)
     ensures b == root_val(fv(*fr), root_v(*r)) is Some,
 {
     match r { CRoot::Local(i) => *i < fr.locals.len(), CRoot::Slot(j) => *j < fr.slots.len() }
-}
-
-fn copy_root(r: &CRoot) -> (s: CRoot)
-    ensures s == *r,
-{
-    match r { CRoot::Local(i) => CRoot::Local(*i), CRoot::Slot(j) => CRoot::Slot(*j) }
 }
 
 /// What a cursor reads: its snapshot, or its location's value when the root is in the frame.
@@ -139,7 +133,7 @@ fn e_deref(fr: &CFrame, c: ECur, n: (Option<&CVal>, Option<usize>)) -> (r: R<ECu
     match n {
         (Some(x), None) => match x {
             CVal::Mut(l) => if c.loc {
-                let d = ECur { root: copy_root(&l.root), path: xpath_of(&l.path), loc: true };
+                let d = ECur { root: clone_root(&l.root), path: xpath_of(&l.path), loc: true };
                 Ok(d)
             } else { Err(Halt::Panic) },
             CVal::Shr(_) => {
@@ -633,24 +627,13 @@ pub fn e_store(fr: &mut CFrame, l: &CLoc, w: CVal) -> (r: R<()>)
         !(r matches Err(Halt::GaveUp)),
 {
     proof { assert(l.path@.subrange(0, l.path@.len() as int) =~= l.path@); }
-    match l.root {
-        CRoot::Local(i) => if i < fr.locals.len() {
-            let ghost o = fr.locals@;
-            let x = take_at(&mut fr.locals, i);
-            let y = set_at(x, &l.path, 0, w);
-            fr.locals.set(i, y);
-            proof { assert(fr.locals@ == o.update(i as int, y)); lemma_cvs_update(o, i as int, y); }
-            Ok(())
-        } else { Err(Halt::Panic) },
-        CRoot::Slot(j) => if j < fr.slots.len() {
-            let ghost o = fr.slots@;
-            let x = take_at(&mut fr.slots, j);
-            let y = set_at(x, &l.path, 0, w);
-            fr.slots.set(j, y);
-            proof { assert(fr.slots@ == o.update(j as int, y)); lemma_cvs_update(o, j as int, y); }
-            Ok(())
-        } else { Err(Halt::Panic) },
-    }
+    if !root_in(fr, &l.root) { return Err(Halt::Panic); }
+    let ghost f0 = fv(*fr);
+    let x = take_root(fr, &l.root);
+    let y = set_at(x, &l.path, 0, w);
+    proof { lemma_root_put_put(f0, root_v(l.root), Val::Unit, cv(y)); }
+    put_root(fr, &l.root, y);
+    Ok(())
 }
 
 /// A location cursor as a location.
@@ -921,6 +904,7 @@ fn x_wt_val(m: &MirCrate, tb: &Tabs, ty: Ty, v: &CVal, tf: usize) -> (r: bool)
 
 /// The entry arguments are well-typed for `insts[i]`'s signature (one-way: it may reject more).
 #[verifier::loop_isolation(false)]
+#[verifier::spinoff_prover]
 pub fn x_wt_args(m: &MirCrate, tb: &Tabs, i: usize, args: &Vec<CVal>, slots: &Vec<CVal>) -> (r: bool)
     requires tabs_ok(*m, *tb),
     ensures r ==> wt_args(*m, i as nat, cvs(args@), cvs(slots@)),

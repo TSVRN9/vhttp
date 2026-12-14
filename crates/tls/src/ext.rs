@@ -9,7 +9,7 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 verus! {
 
 // RFC 8446 §4.2: `struct { ExtensionType extension_type; opaque extension_data<0..2^16-1>; }`
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Ext {
     pub ty: u16,
     pub data: Vec<u8>,
@@ -129,6 +129,45 @@ pub open spec fn spec_find(s: Seq<SpecExt>, ty: u16) -> Option<Seq<u8>>
     }
 }
 
+/// Every extension `rfc_ext_list` parses has at most 0xffff data bytes (`extension_data<0..2^16-1>`, RFC 8446 §4.2).
+pub proof fn lemma_ext_list_data(b: Seq<u8>)
+    ensures
+        rfc_ext_list(b) matches Some(l) ==> forall|i: int| 0 <= i < l.len() ==> (#[trigger] l[i]).data.len() <= 0xffff,
+    decreases b.len(),
+{
+    if b.len() >= 2 {
+        if let Some((data, rest)) = rfc_vec(b.skip(2), 0, 0xffff) {
+            assert(rest.len() < b.len());
+            lemma_ext_list_data(rest);
+            if let Some(l) = rfc_ext_list(b) {
+                let tail = rfc_ext_list(rest)->Some_0;
+                assert forall|i: int| 0 <= i < l.len() implies (#[trigger] l[i]).data.len() <= 0xffff by {
+                    if i > 0 {
+                        assert(l[i] == tail[i - 1]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `spec_find` returns one of the list's data, so a bound on all of them bounds it.
+pub proof fn lemma_find_data(s: Seq<SpecExt>, ty: u16)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).data.len() <= 0xffff,
+    ensures
+        spec_find(s, ty) matches Some(d) ==> d.len() <= 0xffff,
+    decreases s.len(),
+{
+    if s.len() > 0 && s[0].ty != ty {
+        let t = s.skip(1);
+        assert forall|i: int| 0 <= i < t.len() implies (#[trigger] t[i]).data.len() <= 0xffff by {
+            assert(t[i] == s[i + 1]);
+        }
+        lemma_find_data(t, ty);
+    }
+}
+
 // =============================================================================
 // Proofs
 // =============================================================================
@@ -242,10 +281,9 @@ pub fn check_ch_exts(s: &Vec<Ext>) -> (r: Result<(), u64>)
 {
     let ghost d = s.deep_view();
     let n = s.len();
-    // ponytail: an 8 KiB bitmap zeroed per ClientHello (twice with HRR) is CPU an
-    // unauthenticated peer can force on the HRR path, where no asymmetric crypto runs; sort
-    // the types and scan for neighbours (O(n log n) in the extension count) if it shows in
-    // profiles.
+    // An 8 KiB bitmap is zeroed per ClientHello (twice with HRR): CPU an unauthenticated peer can force on the HRR
+    // path, where no asymmetric crypto runs. Sorting the types and scanning neighbours would be O(n log n) in the
+    // extension count.
     let mut seen: Vec<u64> = Vec::new();
     let mut w: usize = 0;
     while w < 1024

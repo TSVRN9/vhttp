@@ -117,6 +117,49 @@ pub open spec fn crel(l: FnLab, c1: Cur, c2: Cur, s: bool) -> bool {
     }
 }
 
+/// Agreeing frames agree on the cell a root names.
+pub proof fn lemma_agree_cell(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, r: Root)
+    requires agree(p, ls, f, fr1, fr2),
+    ensures val_rel(root_lab(ls[f as int], r), root_cell(fr1, r), root_cell(fr2, r)),
+{
+    let s = root_lab(ls[f as int], r);
+    match r {
+        Root::Local(i) => if i < fr1.locals.len() { assert(val_rel(s, fr1.locals[i as int], fr2.locals[i as int])); },
+        Root::Slot(j) => if j < fr1.slots.len() { assert(val_rel(s, fr1.slots[j as int], fr2.slots[j as int])); },
+    }
+}
+
+/// Replacing the cell a root names by values related at the root's label keeps `agree`.
+pub proof fn lemma_agree_put(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, r: Root, v1: Val, v2: Val)
+    requires agree(p, ls, f, fr1, fr2), val_rel(root_lab(ls[f as int], r), v1, v2),
+    ensures agree(p, ls, f, root_put(fr1, r, v1), root_put(fr2, r, v2)),
+{
+    let lb = ls[f as int];
+    let (g1, g2) = (root_put(fr1, r, v1), root_put(fr2, r, v2));
+    match r {
+        Root::Local(i) => if i < fr1.locals.len() {
+            assert forall|x: int| 0 <= x < g1.locals.len() implies
+                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
+                if x != i as int { assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x])); }
+            }
+            assert forall|j: int| 0 <= j < g1.slots.len() implies
+                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
+                assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j]));
+            }
+        },
+        Root::Slot(i) => if i < fr1.slots.len() {
+            assert forall|j: int| 0 <= j < g1.slots.len() implies
+                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
+                if j != i as int { assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j])); }
+            }
+            assert forall|x: int| 0 <= x < g1.locals.len() implies
+                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
+                assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x]));
+            }
+        },
+    }
+}
+
 pub proof fn lemma_read_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, loc: Loc)
     requires agree(p, ls, f, fr1, fr2),
     ensures
@@ -124,34 +167,35 @@ pub proof fn lemma_read_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame
         shape_eq(read_loc(fr1, loc), read_loc(fr2, loc)),
 {
     let s = root_lab(ls[f as int], loc.root);
-    let (v1, v2) = match loc.root {
-        Root::Local(i) => (nth(fr1.locals, i), nth(fr2.locals, i)),
-        Root::Slot(j) => (nth(fr1.slots, j), nth(fr2.slots, j)),
-    };
-    match loc.root {
-        Root::Local(i) => if i < fr1.locals.len() { assert(val_rel(s, fr1.locals[i as int], fr2.locals[i as int])); },
-        Root::Slot(j) => if j < fr1.slots.len() { assert(val_rel(s, fr1.slots[j as int], fr2.slots[j as int])); },
-    }
+    let (v1, v2) = (root_cell(fr1, loc.root), root_cell(fr2, loc.root));
+    lemma_agree_cell(p, ls, f, fr1, fr2, loc.root);
     assert(val_rel(s, v1, v2));
     if s { lemma_read_at_shape(v1, v2, loc.path); } else { lemma_shape_refl(read_loc(fr1, loc)); }
+}
+
+/// Under `plc`, a root's cell holds a `Mut` only when the root is a local, and a cell without one holds no `Mut` inside.
+pub proof fn lemma_plc_cell(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, r: Root)
+    requires plc(p, ls, f, fr),
+    ensures
+        !(root_cell(fr, r) is Mut) ==> no_mut(root_cell(fr, r)),
+        root_cell(fr, r) is Mut ==> (root_local(r) matches Some(x) && x < fr.locals.len() && root_cell(fr, r) == fr.locals[x as int]),
+{
+    match r {
+        Root::Local(i) => if i < fr.locals.len() { assert(no_mut(fr.locals[i as int]) || fr.locals[i as int] is Mut); },
+        Root::Slot(j) => if j < fr.slots.len() { assert(no_mut(fr.slots[j as int])); },
+    }
 }
 
 /// Under `plc`, a location reads a `Mut` only when it is an empty-path local holding it.
 pub proof fn lemma_read_loc_mut(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, loc: Loc)
     requires plc(p, ls, f, fr),
     ensures
-        no_mut(read_loc(fr, loc)) || (loc.path.len() == 0 && (loc.root matches Root::Local(x)
+        no_mut(read_loc(fr, loc)) || (loc.path.len() == 0 && (root_local(loc.root) matches Some(x)
             && x < fr.locals.len() && read_loc(fr, loc) == fr.locals[x as int] && fr.locals[x as int] is Mut)),
 {
-    let v = match loc.root {
-        Root::Local(i) => nth(fr.locals, i),
-        Root::Slot(j) => nth(fr.slots, j),
-    };
+    let v = root_cell(fr, loc.root);
+    lemma_plc_cell(p, ls, f, fr, loc.root);
     if !(v is Mut) {
-        match loc.root {
-            Root::Local(i) => if i < fr.locals.len() { assert(no_mut(fr.locals[i as int])); },
-            Root::Slot(j) => if j < fr.slots.len() { assert(no_mut(fr.slots[j as int])); },
-        }
         lemma_read_at_no_mut(v, loc.path);
     } else if loc.path.len() > 0 {
         lemma_read_at_no_mut(Val::Unit, loc.path.drop_first());
@@ -174,7 +218,7 @@ pub proof fn lemma_step_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr
                 let v1 = read_loc(fr1, a);
                 if v1 is Mut {
                     lemma_read_loc_mut(p, ls, f, fr1, a);
-                    if let Root::Local(x) = a.root { assert(fr1.locals[x as int] == v1); }
+                    if let Some(x) = root_local(a.root) { assert(fr1.locals[x as int] == v1); }
                 }
             },
             Cur::V(v1) => {},
@@ -321,34 +365,11 @@ pub proof fn lemma_write_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Fram
     requires agree(p, ls, f, fr1, fr2), val_rel(root_lab(ls[f as int], l.root), w1, w2),
     ensures agree(p, ls, f, write_loc(fr1, l, w1), write_loc(fr2, l, w2)),
 {
-    let lb = ls[f as int];
-    let (g1, g2) = (write_loc(fr1, l, w1), write_loc(fr2, l, w2));
-    match l.root {
-        Root::Local(i) => if i < fr1.locals.len() {
-            let (o1, o2) = (fr1.locals[i as int], fr2.locals[i as int]);
-            if lab(lb, i) { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
-            assert forall|x: int| 0 <= x < g1.locals.len() implies
-                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
-                if x != i as int { assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x])); }
-            }
-            assert forall|j: int| 0 <= j < g1.slots.len() implies
-                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
-                assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j]));
-            }
-        },
-        Root::Slot(i) => if i < fr1.slots.len() {
-            let (o1, o2) = (fr1.slots[i as int], fr2.slots[i as int]);
-            if slot_lab(lb, i) { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
-            assert forall|j: int| 0 <= j < g1.slots.len() implies
-                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
-                if j != i as int { assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j])); }
-            }
-            assert forall|x: int| 0 <= x < g1.locals.len() implies
-                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
-                assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x]));
-            }
-        },
-    }
+    let s = root_lab(ls[f as int], l.root);
+    let (o1, o2) = (root_cell(fr1, l.root), root_cell(fr2, l.root));
+    lemma_agree_cell(p, ls, f, fr1, fr2, l.root);
+    if s { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
+    lemma_agree_put(p, ls, f, fr1, fr2, l.root, write_at(o1, l.path, w1), write_at(o2, l.path, w2));
 }
 
 /// Every frame agrees with itself.
@@ -556,7 +577,7 @@ pub proof fn lemma_const_no_mut(c: ConstVal)
 /// or a `root_ok` root), or a snapshot value with no `Mut`.
 pub open spec fn wr_inv(b: Body, fr: Frame, c: Cur) -> bool {
     match c {
-        Cur::L(a) => root_ok(b, fr, a.root) || (a.path.len() > 0 && (a.root matches Root::Local(x) && x < fr.locals.len())),
+        Cur::L(a) => root_ok(b, fr, a.root) || (a.path.len() > 0 && (root_local(a.root) matches Some(x) && x < fr.locals.len())),
         Cur::V(v) => no_mut(v),
     }
 }
@@ -574,7 +595,7 @@ pub proof fn lemma_step_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, c: Cu
 {
     if let (Proj::Deref, Cur::L(a)) = (pr, c) {
         lemma_read_loc_mut(p, ls, f, fr, a);
-        if let Root::Local(x) = a.root { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
+        if let Some(x) = root_local(a.root) { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
         let v = read_loc(fr, a);
         if let Val::Shr(bx) = v { assert(no_mut(*bx)); }
     } else if let Cur::V(v) = c {
@@ -608,7 +629,7 @@ pub proof fn lemma_wr_read(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, c: Cur
 {
     if let Cur::L(a) = c {
         lemma_read_loc_mut(p, ls, f, fr, a);
-        if let Root::Local(x) = a.root { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
+        if let Some(x) = root_local(a.root) { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
     }
 }
 
@@ -650,25 +671,33 @@ pub proof fn lemma_place_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: 
     }
 }
 
+/// Under `plc`, writing through a root's cell leaves a value without `Mut`, or leaves the `Mut` there.
+pub proof fn lemma_plc_write_cell(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, r: Root, path: Seq<PE>, w: Val)
+    requires plc(p, ls, f, fr), no_mut(w),
+    ensures
+        root_live(fr, r) ==> (no_mut(write_at(root_cell(fr, r), path, w))
+            || (root_cell(fr, r) is Mut && write_at(root_cell(fr, r), path, w) == root_cell(fr, r))),
+{
+    lemma_plc_cell(p, ls, f, fr, r);
+    if root_live(fr, r) {
+        let o = root_cell(fr, r);
+        if o is Mut && path.len() > 0 {
+            assert(write_at(o, path, w) == o);
+        } else if !(o is Mut) {
+            lemma_write_at_no_mut(o, path, w);
+        }
+    }
+}
+
 pub proof fn lemma_write_loc_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, loc: Loc, w: Val)
     requires plc(p, ls, f, fr), no_mut(w),
     ensures plc(p, ls, f, write_loc(fr, loc, w)),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     let g = write_loc(fr, loc, w);
-    match loc.root {
-        Root::Local(i) => if i < fr.locals.len() {
-            let o = fr.locals[i as int];
-            if o is Mut && loc.path.len() > 0 {
-                assert(write_at(o, loc.path, w) == o);
-            } else if !(o is Mut) {
-                lemma_write_at_no_mut(o, loc.path, w);
-            }
-        },
-        Root::Slot(j) => if j < fr.slots.len() {
-            lemma_write_at_no_mut(fr.slots[j as int], loc.path, w);
-        },
-    }
+    lemma_plc_write_cell(p, ls, f, fr, loc.root, loc.path, w);
+    lemma_root_put(fr, loc.root, write_at(root_cell(fr, loc.root), loc.path, w), g);
+    if root_live(fr, loc.root) { lemma_root_cell(fr, loc.root); }
     assert forall|x: int| #![trigger g.locals[x]] 0 <= x < g.locals.len() implies (match g.locals[x] {
         Val::Mut(m) => b.locals@[x] is Mut && tgt_ok(b, l, g, m, lab(l, x as nat)),
         v => no_mut(v),
@@ -813,7 +842,7 @@ pub proof fn lemma_plc_setdiscr(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, p
         if no_mut(o) {
             if let Val::Adt(_, vs) = o { assert forall|i: int| 0 <= i < vs.len() implies no_mut(#[trigger] vs[i]) by {} }
             lemma_write_loc_plc(p, ls, f, fr, loc, w);
-        } else if let Root::Local(x) = loc.root {
+        } else if let Some(x) = root_local(loc.root) {
             assert(loc.path =~= Seq::<PE>::empty());
             assert(write_loc(fr, loc, w).locals =~= fr.locals);
         }
@@ -915,6 +944,71 @@ pub proof fn lemma_arg_facts(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: S
     }
 }
 
+/// `lemma_call_enter_frames`' locals.
+proof fn lemma_enter_locals(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|i: int| 0 <= i < c1.locals.len() ==>
+            val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+            && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+            && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|i: int| 0 <= i < c1.locals.len() implies
+        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    by {
+        if 1 <= i <= vs1.len() {
+            let j = i - 1;
+            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+            assert((1 + j) as nat == i as nat);
+            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
+        }
+    }
+}
+
+/// `lemma_call_enter_frames`' slots.
+#[verifier::spinoff_prover]
+proof fn lemma_enter_slots(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|j: int| 0 <= j < c1.slots.len() ==>
+            val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|j: int| 0 <= j < c1.slots.len() implies
+        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    by {
+        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+        if let Val::Mut(m) = vs1[j] {
+            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
+            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
+            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
+        }
+    }
+}
+
 /// Under the call-site rule, the two callee frames agree and satisfy `plc` under `ls[g]`, and
 /// the write-back locs and the arg events are equal.
 pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
@@ -936,28 +1030,8 @@ pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat,
     assert forall|j: int| 0 <= j < args.len() implies #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j) by {
         lemma_arg_facts(p, ls, f, g, args, fr1, fr2, j);
     }
-    assert forall|i: int| 0 <= i < c1.locals.len() implies
-        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
-        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
-        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
-    by {
-        if 1 <= i <= vs1.len() {
-            let j = i - 1;
-            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-            assert((1 + j) as nat == i as nat);
-            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
-        }
-    }
-    assert forall|j: int| 0 <= j < c1.slots.len() implies
-        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
-    by {
-        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-        if let Val::Mut(m) = vs1[j] {
-            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
-            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
-            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
-        }
-    }
+    lemma_enter_locals(p, ls, f, g, args, fr1, fr2);
+    lemma_enter_slots(p, ls, f, g, args, fr1, fr2);
     assert forall|j: int| 0 <= j < wb1.len() implies #[trigger] wb1[j] == wb2[j] by { assert(arg_facts(p, ls, f, g, args, fr1, fr2, j)); }
     assert(wb1 =~= wb2);
     assert forall|i: int| 0 <= i < args.len() implies ok_op(b, l, #[trigger] args[i]) by { assert(ok_arg(b, l, gb, gl, i, args[i])); }
@@ -1020,11 +1094,40 @@ pub proof fn lemma_plc_grow(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, m: Va
     }
 }
 
-/// The writing intrinsics: VecPush, VecExtendFromSlice, VecSet.
+/// `VecTruncate` keeps a prefix of a good target's `no_mut` elements.
+pub proof fn lemma_plc_truncate(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, vs: Seq<Val>)
+    requires plc(p, ls, f, fr), arg_val_ok(p.fns@[f as int], ls[f as int], fr, nth(vs, 0)),
+    ensures eff_truncate(fr, vs) matches Some((g, r, _)) ==> plc(p, ls, f, g) && no_mut(r),
+{
+    lemma_eff_truncate(fr, vs);
+    if let Val::Mut(l) = nth(vs, 0) {
+        lemma_wr_read(p, ls, f, fr, Cur::L(l));
+        if let Val::Arr(s) = read_loc(fr, l) {
+            let n = as_int(nth(vs, 1));
+            if (n as nat) <= s.len() {
+                let a = s.take(n as int);
+                assert forall|i: int| 0 <= i < a.len() implies no_mut(#[trigger] a[i]) by { assert(a[i] == s[i]); }
+                lemma_write_loc_plc(p, ls, f, fr, l, Val::Arr(a));
+            }
+        }
+    }
+}
+
+/// `VecFromElem`: copies of a `no_mut` element, the frame unchanged.
+pub proof fn lemma_plc_from_elem(fr: Frame, vs: Seq<Val>)
+    requires no_mut(nth(vs, 0)),
+    ensures eff_from_elem(fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r),
+{
+    lemma_eff_from_elem(fr, vs);
+    let a = fill(nth(vs, 0), as_int(nth(vs, 1)) as nat);
+    assert forall|i: int| 0 <= i < a.len() implies no_mut(#[trigger] a[i]) by {}
+}
+
+/// The writing intrinsics: VecPush, VecExtendFromSlice, VecSet, VecTruncate.
 pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: Intrinsic, args: Seq<Operand>, dst: Place)
     requires
         plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst),
-        k is VecPush || k is VecExtendFromSlice || k is VecSet,
+        k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate,
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, r, _)) ==> plc(p, ls, f, g) && no_mut(r),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
@@ -1033,16 +1136,20 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
     lemma_arg_val(p, ls, f, fr, args, 1);
     match k {
         Intrinsic::VecPush => {
+            lemma_eff_push(fr, vs);
             assert(no_mut(nth(vs, 1)));
             let xs = seq![nth(vs, 1)];
             assert forall|i: int| 0 <= i < xs.len() implies no_mut(#[trigger] xs[i]) by {}
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), xs);
         },
         Intrinsic::VecExtendFromSlice => {
+            lemma_eff_extend(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 1));
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), elems(fr, nth(vs, 1)));
         },
+        Intrinsic::VecTruncate => lemma_plc_truncate(p, ls, f, fr, vs),
         _ => {
+            lemma_eff_vec_set(fr, vs);
             lemma_arg_val(p, ls, f, fr, args, 2);
             assert(no_mut(nth(vs, 2)));
             if let Val::Mut(m) = nth(vs, 0) {
@@ -1057,21 +1164,27 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
 pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: Intrinsic, args: Seq<Operand>, dst: Place)
     requires
         plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst),
-        !(k is VecPush || k is VecExtendFromSlice || k is VecSet),
+        !(k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate),
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, r, _)) ==> g == fr && no_mut(r),
 {
     let vs = op_vals(fr, args);
     if args.len() > 0 { lemma_arg_val(p, ls, f, fr, args, 0); }
     match k {
         Intrinsic::Declassify | Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => {
+            lemma_eff_declassify(fr, vs);
+            lemma_eff_as_slice(fr, vs);
             assert(no_mut(nth(vs, 0)));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::VecNew | Intrinsic::VecWithCapacity => {
+            lemma_eff_vec_new(fr, vs);
+            lemma_eff_with_capacity(fr, vs);
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies no_mut(#[trigger] e[i]) by {}
         },
+        Intrinsic::VecFromElem => lemma_plc_from_elem(fr, vs),
         Intrinsic::VecIndex => {
+            lemma_eff_vec_index(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let i = as_int(nth(vs, 1)) as nat;
             if i < elems(fr, nth(vs, 0)).len() { assert(no_mut(elems(fr, nth(vs, 0))[i as int])); }
@@ -1079,6 +1192,7 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let s = elems(fr, nth(vs, 0));
             let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
@@ -1091,9 +1205,13 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) == Some((fr, Val::Shr(Box::new(Val::Arr(a))), seq![Event::Range(lo, hi)])));
         },
         Intrinsic::SliceToVec => {
+            lemma_eff_to_vec(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         _ => {},
     }
     assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
@@ -1106,7 +1224,7 @@ pub proof fn lemma_plc_intr(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: In
         exec_intr(k, fr, args, dst) is Some,
     ensures plc(p, ls, f, exec_intr(k, fr, args, dst).unwrap().0),
 {
-    if k is VecPush || k is VecExtendFromSlice || k is VecSet {
+    if k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate {
         lemma_plc_intr_write(p, ls, f, fr, k, args, dst);
     } else {
         lemma_plc_intr_val(p, ls, f, fr, k, args, dst);

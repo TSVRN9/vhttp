@@ -1,0 +1,339 @@
+//! Receive: per-frame-family handlers (ACK, CRYPTO, STREAM, CID).
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+/// QC6A2-R6 (RFC 9000 §19.3; RFC 9002 A.7): an ACK frame's recovery work on the budgeted chain fits one frame's
+/// `c_unit()` (its `frame_load` is 1 whatever its ranges): the Largest Acknowledged check (one unit), the First ACK
+/// Range and the next `MAX_ACK_RANGES_IN` (`RecSpaces::on_ack_range_b` each), the RTT sample (a `get_le` lookup and
+/// `on_sample_b`), and the loss pass (`on_lost_b`, `loss_time_b`, a `loss_delay`). The acknowledged frames' own work is
+/// the backlog's, drained by `backlog_step_b` (ruling L-QC-1).
+pub proof fn lemma_ack_frame_room()
+    ensures
+        1 + (crate::sent::MAX_ACK_RANGES_IN + 1) * (crate::sent_store::c_st_range() + crate::api::cost::x_rec(0))
+            + (byteq::avl::c_get() * (crate::sent_store::h_st() + 1) + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_first() + crate::api::cost::x_rec(0)) + crate::api::cost::x_rec(0) <= c_unit(),
+{
+    crate::sent_store::lemma_st_costs();
+    crate::api::cost::lemma_rec_cost_values();
+    assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
+    let r = crate::sent_store::c_st_range() + crate::api::cost::x_rec(0);
+    assert(r == 2434);
+    assert((crate::sent::MAX_ACK_RANGES_IN + 1) * r == 65 * 2434);
+}
+
+impl Connection {
+
+    /// `on_crypto_frame`'s close on CRYPTO_BUFFER_EXCEEDED: Closing with that code and no reason, the streams buried
+    /// (split for the rlimit).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+    //# If an endpoint does not expand its buffer, it MUST close
+    //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_crypto_err(&mut self, c: u64, now: u64, pto: u64)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            c == CRYPTO_BUFFER_EXCEEDED,
+            pto == old(self).pto_spec(),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { lc: final(self).lc, streams: None, dead: final(self).dead, ..*old(self) }),
+            final(self).phase_spec() is Closing,
+            final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
+            final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let none: Vec<u8> = Vec::new();
+        proof {
+            assert(none@.take(0) =~= Seq::<u8>::empty());
+        }
+        self.lc.enter_closing(now, pto, false, c, none.as_slice());
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+    }
+
+    /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            frame_wf(f@),
+            f@ is NewConnectionId || f@ is RetireConnectionId,
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        proof { reveal(parts::wf_parts); }
+        match f {
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
+                let ghost s0 = *self;
+                let limit = self.local_tp.active_connection_id_limit;
+                let r = self.peer_cids.on_new_cid(
+                    *seq,
+                    *retire_prior_to,
+                    cid.as_slice(),
+                    *reset_token,
+                    limit,
+                );
+                if let Err(c) = r {
+                    return Err(c);
+                }
+                proof {
+                    self.lemma_after_new_cid(s0);
+                }
+                self.rewrite_stale(rand);
+                self.assign_owed(rand);
+                Ok(())
+            },
+            Frame::RetireConnectionId(s) => {
+                let ghost a0 = self.local_cids.active_spec();
+                match self.local_cids.on_retire(*s, dcid) {
+                Err(c) => Err(c),
+                Ok(None) => Ok(()),
+                Ok(Some(c)) => {
+                    let ghost l0 = self.cid_updates@;
+                    self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
+                    proof {
+                        reveal(parts::wf_cidq);
+                        lemma_adds_push(l0, self.cid_updates@.last());
+                        assert(l0.push(self.cid_updates@.last()) =~= self.cid_updates@);
+                        assert(cids_only(self.cid_updates@));
+                        assert(self.cid_updates@.last()->Remove_0@.len() == 8);
+                        // N11: the retired CID put out of use.
+                        let ghost i = choose|i: int| 0 <= i < a0.len() && (#[trigger] a0[i]).0 == *s && a0[i].1 == c
+                            && self.local_cids.active_spec() == a0.remove(i);
+                        super::cid_route::lemma_route_retire(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
+                            self.ids@.odcid, a0, i, self.cid_updates@.last());
+                    }
+                    // §5.1.1 SHOULD replace.
+                    self.issue_cids(rand);
+                    Ok(())
+                },
+                }
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// `self` is `o` with `on_new_cid` applied: only stale paths can break `wf_dcids`.
+    pub(super) proof fn lemma_after_new_cid(&self, o: Connection)
+        requires
+            o.wf(),
+            self.peer_cids.wf(),
+            entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
+            self.paths == o.paths,
+            self.rs == o.rs,
+            self.out_log@ == o.out_log@,
+            self.wf_parts(),
+            self.wf_streams(),
+            self.wf_pn(),
+            self.wf_pieces(),
+            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
+            self.tokens_registered == o.tokens_registered,
+            self.ids == o.ids,
+            Connection::n9_kept(o, *self),
+        ensures
+            self.wf_rest(),
+            self.dcids_weak(),
+    {
+        reveal(parts::wf_dcids);
+        Connection::lemma_epoch_kept(o, *self);
+        reveal(parts::wf_ev);
+        assert(o.wf_ev());
+        let e0 = o.peer_cids.entries();
+        let e1 = self.peer_cids.entries();
+        assert forall|q: PathId, i: int|
+            #[trigger] self.paths.has(q) && 0 <= i < e1.len() && !(#[trigger] e1[i]).3 implies self.paths.path(q).dcid
+            != Some(e1[i].1@) by {
+            if self.paths.path(q).dcid == Some(e1[i].1@) {
+                assert(o.paths.has(q));
+                let k = choose|k: int| 0 <= k < e0.len() && (#[trigger] e0[k]).1@ == e1[i].1@ && e0[k].3;
+                assert(e0[k].1@ == e1[i].1@ ==> e0[k].0 == e1[i].0);
+            }
+        }
+        assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
+            if q1 != q2 {
+                assert(o.paths.has(q1));
+                assert(o.paths.has(q2));
+            }
+        }
+        assert(o.paths.path(o.paths.active_spec()).dcid is Some);
+    }
+}
+
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// `on_crypto_frame` on the Budget API. On `Err` the connection is already Closing with that code.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+    //# If an endpoint does not expand its buffer, it MUST close
+    //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_crypto_frame_b(&mut self, k: PacketKind, offset: u64, data: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+            // FLOOR-R3: the room `on_datagram_b` requires.
+            old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
+        ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            // RFC 9000 §7.5's floor (FLOOR-R2): a refusal holds more than 4096 positions past the contiguous end.
+            r is Err ==> crate::crypto_stream::crypto_floor_exceeded(old(self).crx_spec(k), offset, data@),
+            r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                c,
+            ),
+            crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED) ==> r
+                == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
+            old(self).phase_spec() is Open && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                CRYPTO_BUFFER_EXCEEDED,
+            ) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
+                (false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty()),
+            ),
+            r is Err ==> !(final(self).phase_spec() is Open),
+            // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof {
+            Connection::lemma_read_pre(*self, k, 0);
+            crate::crypto_stream::lemma_crypto_floor_held(self.crx_spec(k), offset, data@);
+        }
+        let pto = self.pto();
+        let r = self.store_crypto_b(k, offset, data, Tracked(bud));
+        if let Err(c) = r {
+            self.close_crypto_err(c, now, pto);
+            return Err(c);
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ..*old(self)
+            }),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let r = match k {
+            PacketKind::Initial => self.crx_i.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
+        };
+        proof {
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).streams is Some,
+            frame_wf(f@),
+            is_stream_layer_frame(f@),
+            old(bud).n() >= c_srx(f@),
+        ensures
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
+            // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
+            old(bud).n() - final(bud).n() <= c_srx(f@),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let pto = self.pto();
+        let ghost s0 = self.streams->0;
+        let r = match &mut self.streams {
+            Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
+            None => Ok(()),
+        };
+        proof {
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
+            Connection::lemma_ev_plain(*old(self), *self);
+        }
+        if let Err(c) = r {
+            proof {
+                lemma_frame_err(s0, f@, r);
+            }
+            let none: Vec<u8> = Vec::new();
+            self.lc.enter_closing(now, pto, false, c, none.as_slice());
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(*old(self), *self);
+                assert(Connection::no_revival(*old(self), *self));
+            }
+            return Err(c);
+        }
+        proof {
+            // D10 (b): `post_rest`'s `tx_kept_but`: only reset streams' flights changed, new streams' are empty.
+            Connection::lemma_streams_conn(*old(self), *self);
+        }
+        Ok(())
+    }
+}
+
+} // verus!

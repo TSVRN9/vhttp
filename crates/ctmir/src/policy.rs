@@ -19,7 +19,7 @@
 //! (`std::array::<impl [u8; 16]>::as_slice`). `intr` lines are obsolete (the std behaviour is
 //! `ctmir::sem`'s std model) and rejected.
 //!
-//! Labels (in a `label` line and in `#[cfg_attr(ct_check, ct::secret(..), ct::public(..))]`):
+//! Labels (in a `label` line and in `#[ct::secret(..)] #[ct::public(..)]`):
 //! only `secret(..)` is enforced, as "this param is secret". A `public(..)` name is a declaration
 //! only; the checker accepts a declared-public param whose inferred label is secret. That is sound
 //! for constant time (the theorem's argument agreement just covers that slot less), so never read
@@ -618,7 +618,7 @@ fn err_line(mi: usize, n: usize, what: &[u8], line: &Vec<u8>) -> Vec<u8> {
 }
 
 /// The entries of manifests `ms`, each with its manifest and line index and the line.
-fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Vec<u8>)>))
+pub fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Vec<u8>)>))
     ensures r.0@.map_values(|e: Vec<Vec<u8>>| views(e@)) == all_ents(views(ms@)), r.1@.len() == r.0@.len(),
         forall|i: int| 0 <= i < r.0@.len() ==> (#[trigger] r.0@[i])@.len() > 0,
 {
@@ -665,6 +665,7 @@ fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Ve
 
 /// **The manifest parser**: manifests `ms`, in order, as one `Policy`. `Err` names the manifest
 /// (1-based, in `ms`'s order), the line and what is wrong.
+#[verifier::spinoff_prover]
 pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
     ensures r matches Ok(pol) ==> policy_of(views(ms@), pol),
 {

@@ -1,0 +1,13 @@
+# rfc-quantity shadow differences (tools/rfcq_shadow.py, run by scripts/rfcq-shadow.sh): per root of
+# tools/rfc-quantity-allow.txt, each item that 9b2's text resolver hashes and VIR does not reach (text-only), or VIR
+# reaches and 9b2 does not hash (vir-only). Tab-separated: ROOT<TAB>SIDE<TAB>ITEM<TAB>EXPLANATION; the explanation's first
+# word is its class (tools/rfcq_shadow.py CLASSES), whose claim the tool checks where it is mechanical. Any difference
+# without a line, or a line matching no difference, fails the run.
+quic::recv_stream::recv_allowed_err	text-only	quic::codes::INTERNAL_ERROR	comment: named only in the RFC 9000 §11 `//#` quote above recv_allowed_err (quic/src/recv_stream.rs:349), which 9b2's fn text includes; no code on the walk reads it
+quic::recv_stream::recv_allowed_err	text-only	quic::codes::PROTOCOL_VIOLATION	comment: named only in the RFC 9000 §11 `//#` quote above recv_allowed_err (quic/src/recv_stream.rs:349); no code on the walk reads it
+quic::tp::allowed_tp_err	text-only	quic::codes::FRAME_ENCODING_ERROR	comment: named only in `//#` quotes in the texts of tp_int_valid (quic/src/tp.rs:158) and tp_value_invalid (:912)
+quic::tp::allowed_tp_err	text-only	quic::codes::PROTOCOL_VIOLATION	comment: named only in a `//#` quote in tp_value_invalid's text (quic/src/tp.rs:925)
+quic::tp::allowed_tp_err	text-only	quic::codes::TRANSPORT_PARAMETER_ERROR	comment: named only in `//#` quotes and doc comments of the walk's texts (quic/src/tp.rs:149-1070); its code reads, in rfc_tp_from (:331-337), are off this root's walk
+quic::tp::allowed_tp_err_from	text-only	quic::codes::FRAME_ENCODING_ERROR	comment: named only in `//#` quotes in the texts of tp_int_valid (quic/src/tp.rs:158) and tp_value_invalid (:912)
+quic::tp::allowed_tp_err_from	text-only	quic::codes::PROTOCOL_VIOLATION	comment: named only in a `//#` quote in tp_value_invalid's text (quic/src/tp.rs:925)
+quic::tp::allowed_tp_err_from	text-only	quic::codes::TRANSPORT_PARAMETER_ERROR	comment: named only in `//#` quotes and doc comments of the walk's texts (quic/src/tp.rs:149-1001); its code reads, in rfc_tp_from (:331-337), are off this root's walk

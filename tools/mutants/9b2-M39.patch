@@ -1,7 +1,8 @@
-diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
---- a/crates/quic/src/streams.rs
-+++ b/crates/quic/src/streams.rs
-@@ -3091,6 +3091,10 @@ impl Streams {
+diff --git a/crates/quic/src/streams/map.rs b/crates/quic/src/streams/map.rs
+index ae522009..c6ddf700 100644
+--- a/crates/quic/src/streams/map.rs
++++ b/crates/quic/src/streams/map.rs
+@@ -242,6 +242,10 @@ impl Streams {
                  None => true,
              })
          };
@@ -10,5 +11,5 @@ diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
 +            work = work + c_gc();
 +        }
          if done {
-             let e = self.entries.remove(i);
              proof {
+                 lemma_entries_bound(s0);

@@ -124,8 +124,8 @@ pub open spec fn spec_rsassa_pss_sign(k: RsaKeySpec, msg: Seq<u8>, salt: Seq<u8>
 /// RFC 8017 §8.1.1 with the public n and secret d apart, because ct labels are per parameter.
 /// Primality in `rsa_key_wf` can be established by no verified code; it flows up to the trusted
 /// shell's key loading.
-#[cfg_attr(ct_check, ct::secret(d, salt, msg), ct::public(n))]
-pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Ghost(ks): Ghost<RsaKeySpec>) -> (r: Vec<u8>)
+#[ct::secret(d, salt, msg)] #[ct::public(n)]
+pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Ghost(ks): Ghost<RsaKeySpec>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         rsa_key_wf(ks),
         ks.n == os2ip(n@),
@@ -133,10 +133,11 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
         msg@.len() <= MAX_INPUT_LEN,
         salt@.len() == 32,
     ensures
-        r@ == spec_rsassa_pss_sign(ks, msg@, salt@),
+        r.0@ == spec_rsassa_pss_sign(ks, msg@, salt@),
+        r.1@ == c_rsa_sign(n@.len(), d@.len(), bitlen(ks.n), msg@.len()),
 {
-    let bits = modulus_bits(n);
-    let em = emsa_pss_encode_exec(msg, bits - 1, salt);
+    let (bits, Ghost(w0)) = modulus_bits(n);
+    let (em, Ghost(w1)) = emsa_pss_encode_exec(msg, bits - 1, salt);
     let k: usize = (bits + 7) / 8;
     proof {
         lemma_wf_odd(ks);
@@ -148,18 +149,91 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
         assert(em@.len() <= k);
         if (em@.len() < k) { lemma_pow_increases(256, em@.len(), k as nat); }
     }
-    rsasp1(n, d, em.as_slice(), k)
+    let (s, Ghost(w2)) = rsasp1(n, d, em.as_slice(), k);
+    (s, Ghost(w0 + w1 + w2))
+}
+
+/// `rsa_pss_sign_inner`'s work (SH-COST): `modulus_bits`, the encoding at em_len = (bits - 1 + 7) / 8 and `rsasp1` on the key's
+/// n (nb octets), d (db octets) and the encoding, at k = (bits + 7) / 8 octets; the message is `ml` octets.
+pub open spec fn c_rsa_sign(nb: nat, db: nat, bits: nat, ml: nat) -> nat {
+    let em_len = ((bits - 1 + 7) / 8) as nat;
+    c_modulus_bits(nb) + c_emsa(em_len, ml) + c_rsasp1(nb, db, em_len, ((bits + 7) / 8) as nat)
+}
+
+/// The largest `c_rsa_sign` a well-formed key admits (RSA-4096, k = 512), whatever the lengths of n and d, for a
+/// message of at most `RSA_SIGN_MAX_MSG` octets.
+pub open spec fn c_rsa_sign_max() -> nat {
+    0x680_0000
+}
+
+/// The longest message `c_rsa_sign_max` covers: CertificateVerify's 130 octets.
+pub open spec fn rsa_sign_max_msg() -> nat {
+    130
+}
+
+pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
+    requires
+        2048 <= bits <= 4096,
+        ml <= rsa_sign_max_msg(),
+    ensures
+        c_rsa_sign(nb, db, bits, ml) <= c_rsa_sign_max(),
+{
+    let em_len = ((bits - 1 + 7) / 8) as nat;
+    let k = ((bits + 7) / 8) as nat;
+    let nl = (k + 7) / 8;
+    assert(256 <= em_len <= 512 && 256 <= k <= 512 && 32 <= nl <= 64);
+    let mm = c_mont_mul(nl);
+    assert(mm <= 12544) by (nonlinear_arith)
+        requires
+            mm == nl * (3 * nl + 1 + 1) + 2 * nl,
+            nl <= 64,
+            0 <= nl,
+    ;
+    let ps = c_pow_step(nl);
+    assert(ps == 2 * mm + nl);
+    let mp = c_mod_pow(k, nl);
+    assert(mp <= 512 * (1 + 8 * (1 + 25152))) by (nonlinear_arith)
+        requires
+            mp == k * (1 + 8 * (1 + ps)),
+            ps <= 2 * 12544 + 64,
+            k <= 512,
+            0 <= k,
+    ;
+    let p2 = c_pow2_mod(nl, 128 * nl);
+    assert(p2 <= 8192 * 257) by (nonlinear_arith)
+        requires
+            p2 == (128 * nl) * (4 * nl + 1),
+            nl <= 64,
+            0 <= nl,
+    ;
+    assert(c_pad_be(nb, 8 * nl) <= 16 * nl);
+    assert(c_pad_be(db, k) <= 2 * k);
+    assert(c_pad_be(em_len, 8 * nl) <= 16 * nl);
+    assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 9 * nl + 2 * k);
+    lemma_c_sha256_le(ml);
+    assert(c_sha256(36) == 172 && c_sha256(72) == 273) by (compute);
+    let blocks = (((em_len - 33) as nat + 31) / 32) as nat;
+    assert(blocks <= 15 && c_mgf1((em_len - 33) as nat) <= 6000) by (nonlinear_arith)
+        requires
+            256 <= em_len <= 512,
+            blocks == (((em_len - 33) as nat + 31) / 32) as nat,
+            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 172) + 2 * (em_len - 33),
+    ;
+    assert(c_emsa(em_len, ml) <= 9000);
+    assert(c_modulus_bits(nb) <= 4608);
 }
 
 /// Total: under `rsa_key_wf` the spec has no error case. Only projects the key's fields; e, p and
 /// q are not read.
-pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: Vec<u8>)
+#[inline(never)]
+pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         rsa_key_wf(key@),
         msg@.len() <= MAX_INPUT_LEN,
         salt@.len() == 32,
     ensures
-        r@ == spec_rsassa_pss_sign(key@, msg@, salt@),
+        r.0@ == spec_rsassa_pss_sign(key@, msg@, salt@),
+        r.1@ == c_rsa_sign(key.n@.len(), key.d@.len(), bitlen(key@.n), msg@.len()),
 {
     rsa_pss_sign_inner(key.n.as_slice(), key.d.as_slice(), msg, salt, Ghost(key@))
 }
@@ -183,40 +257,81 @@ proof fn lemma_mgf1_len(seed: Seq<u8>, len: nat)
     assert(((len + 31) / 32) * 32 >= len) by (nonlinear_arith);
 }
 
+// mgf1_exec's hash input: seed copied in at 0 and the counter's four big-endian octets set after it is seed || C.
+proof fn lemma_mgf1_input(z: Seq<u8>, i1: Seq<u8>, i2: Seq<u8>, seed: Seq<u8>, w: u32)
+    requires
+        z.len() == 36,
+        seed.len() == 32,
+        i1 == z.take(0) + seed + z.skip(32),
+        i2 == i1.update(32, (w >> 24) as u8).update(33, (w >> 16) as u8).update(34, (w >> 8) as u8).update(35, w as u8),
+    ensures
+        i2 == seed + i2osp(w as nat, 4),
+{
+    lemma_i2osp_be4(w);
+    assert(i2 =~= seed + i2osp(w as nat, 4));
+}
+
+// mgf1_exec's result: the first len octets of the filled blocks, copied into a buffer of len octets.
+proof fn lemma_mgf1_take(z: Seq<u8>, r: Seq<u8>, out: Seq<u8>, blocks: Seq<u8>, len: int)
+    requires
+        0 <= len <= out.len(),
+        z.len() == len,
+        out.take(out.len() as int) == blocks,
+        r == z.take(0) + out.subrange(0, len) + z.skip(len),
+    ensures
+        r == blocks.subrange(0, len),
+{
+    assert(out.take(out.len() as int) =~= out);
+    assert(r =~= blocks.subrange(0, len));
+}
+
 /// RFC 8017 Appendix B.2.1; verified against mgf1_sha256. 512 is the largest emLen we sign with.
-#[cfg_attr(ct_check, ct::secret(seed), ct::public(len))]
-fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
+#[ct::secret(seed)] #[ct::public(len)]
+fn mgf1_exec(seed: &[u8; 32], len: usize) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         len <= 512,
     ensures
-        r@ == mgf1_sha256(seed@, len as nat),
+        res.0@ == mgf1_sha256(seed@, len as nat),
+        res.1@ == c_mgf1(len as nat),
 {
     hide(spec_sha256);
     let blocks: usize = (len + 31) / 32;
-    let mut out: Vec<u8> = Vec::with_capacity(blocks * 32);
+    let ghost mut work: nat = (blocks * 32) as nat;
+    // Made at their final lengths: out is the blocks' 32 octets each, input seed || C, r the first len octets.
+    let mut out: Vec<u8> = vec![0u8; blocks * 32];
     let mut c: usize = 0;
     // ct: the loop count comes from the public len
     while c < blocks
         invariant
             blocks <= 16,
             c <= blocks,
-            out@.len() == c * 32,
-            out@ == mgf1_blocks(seed@, c as nat),
+            out@.len() == blocks * 32,
+            out@.take(c * 32) == mgf1_blocks(seed@, c as nat),
+            work == blocks * 32 + c * c_mgf1_block(),
         decreases blocks - c,
     {
         let w = c as u32;
-        let mut input: Vec<u8> = Vec::with_capacity(36);
-        input.extend_from_slice(seed.as_slice());
-        input.push((w >> 24) as u8);
-        input.push((w >> 16) as u8);
-        input.push((w >> 8) as u8);
-        input.push(w as u8);
+        let mut input: Vec<u8> = vec![0u8; 36];
+        let ghost z = input@;
+        let Ghost(wa) = copy_at(&mut input, 0, seed.as_slice());
+        let ghost i1 = input@;
+        input.set(32, (w >> 24) as u8);
+        input.set(33, (w >> 16) as u8);
+        input.set(34, (w >> 8) as u8);
+        input.set(35, w as u8);
         proof {
-            lemma_i2osp_be4(w);
-            assert(input@ =~= seed@ + i2osp(c as nat, 4));
+            lemma_mgf1_input(z, i1, input@, seed@, w);
         }
-        let h = sha256(input.as_slice());
-        out.extend_from_slice(h.as_slice());
+        let (h, Ghost(wh)) = sha256_work(input.as_slice());
+        let ghost o = out@;
+        let Ghost(wb) = copy_at(&mut out, c * 32, h.as_slice());
+        proof {
+            lemma_cost_step(c as nat, c_mgf1_block());
+            work = work + 1 + 36 + wa + wb + wh;
+            lemma_mgf1_blocks_len(seed@, c as nat);
+            assert(h@.subrange(0, 32) =~= h@);
+            lemma_copy_at_prefix(o, out@, mgf1_blocks(seed@, c as nat), h@, c * 32, 32);
+        }
         c = c + 1;
         proof {
             assert(mgf1_blocks(seed@, c as nat) == mgf1_blocks(seed@, (c - 1) as nat) + spec_sha256(
@@ -228,75 +343,126 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
         requires
             blocks == (len + 31) / 32,
     ;
-    let mut r: Vec<u8> = Vec::with_capacity(len);
-    r.extend_from_slice(vstd::slice::slice_subrange(out.as_slice(), 0, len));
-    assert(r@ =~= mgf1_sha256(seed@, len as nat));
-    r
+    let mut r: Vec<u8> = vec![0u8; len];
+    let ghost z = r@;
+    let Ghost(wc) = copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), 0, len));
+    proof {
+        lemma_mgf1_take(z, r@, out@, mgf1_blocks(seed@, blocks as nat), len as int);
+        work = work + len as nat + wc;
+    }
+    (r, Ghost(work))
+}
+
+/// `mgf1_exec`'s work per block (one unit per loop iteration, `vec![0; n]` charged n): the iteration, the 36-octet
+/// input, two `copy_at`s of 32 and `sha256` of the 36 octets.
+pub open spec fn c_mgf1_block() -> nat {
+    101 + c_sha256(36)
+}
+
+/// `mgf1_exec`'s work: the blocks' buffer, each block, then the result's fill and copy.
+pub open spec fn c_mgf1(len: nat) -> nat {
+    let blocks = (len + 31) / 32;
+    blocks * 32 + blocks * c_mgf1_block() + 2 * len
+}
+
+// emsa_pss_encode_exec's M' = (0x)00 00 00 00 00 00 00 00 || mHash || salt: mHash and salt copied over 72 zeros.
+proof fn lemma_pss_mp(z: Seq<u8>, m1: Seq<u8>, m2: Seq<u8>, mh: Seq<u8>, salt: Seq<u8>)
+    requires
+        z == Seq::new(72, |_j: int| 0x00u8),
+        mh.len() == 32,
+        salt.len() == 32,
+        m1 == z.take(8) + mh + z.skip(40),
+        m2 == m1.take(40) + salt + m1.skip(72),
+    ensures
+        m2 == Seq::new(8, |_j: int| 0x00u8) + mh + salt,
+{
+    assert(m2 =~= Seq::new(8, |_j: int| 0x00u8) + mh + salt);
+}
+
+// emsa_pss_encode_exec's DB = PS || 0x01 || salt: 0x01 and salt written over em_len - 33 zeros after ps zeros.
+proof fn lemma_pss_db(z: Seq<u8>, d1: Seq<u8>, d2: Seq<u8>, salt: Seq<u8>, ps: int)
+    requires
+        0 <= ps,
+        salt.len() == 32,
+        z == Seq::new((ps + 33) as nat, |_j: int| 0x00u8),
+        d1 == z.update(ps, 0x01u8),
+        d2 == d1.take(ps + 1) + salt + d1.skip(ps + 33),
+    ensures
+        d2 == Seq::new(ps as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt,
+{
+    assert(d2 =~= Seq::new(ps as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt);
+}
+
+// emsa_pss_encode_exec's EM = maskedDB (top bits cleared) || H || 0xbc, written in place over em_len octets.
+proof fn lemma_pss_out(o0: Seq<u8>, o1: Seq<u8>, o2: Seq<u8>, o3: Seq<u8>, masked: Seq<u8>, hh: Seq<u8>, top: u8)
+    requires
+        hh.len() == 32,
+        o0.len() == masked.len() + 33,
+        masked.len() > 0,
+        o0.take(masked.len() as int) == masked,
+        o1 == o0.update(0, top),
+        o2 == o1.take(masked.len() as int) + hh + o1.skip(masked.len() + 32 as int),
+        o3 == o2.update(masked.len() + 32 as int, 0xbcu8),
+    ensures
+        o3 == masked.update(0, top) + hh + seq![0xbcu8],
+{
+    assert(o1.take(masked.len() as int) =~= masked.update(0, top));
+    assert(o3 =~= masked.update(0, top) + hh + seq![0xbcu8]);
 }
 
 /// RFC 8017 §9.1.1 steps 2 and 5-12, in the order of the spec's let chain; verified against
 /// emsa_pss_encode. 2047..=4095 are the emBits of the 2048-4096-bit moduli of `rsa_key_wf`.
 /// The length of msg is public: it sets the block count of sha256's loop. Only its content is secret.
-#[cfg_attr(ct_check, ct::secret(salt, msg), ct::public(em_bits))]
-fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
+#[verifier::spinoff_prover]
+#[ct::secret(salt, msg)] #[ct::public(em_bits)]
+fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         msg@.len() <= MAX_INPUT_LEN,
         salt@.len() == 32,
         2047 <= em_bits <= 4095,
     ensures
-        r@ == emsa_pss_encode(msg@, em_bits as nat, salt@),
-        r@.len() == (em_bits + 7) / 8,
+        res.0@ == emsa_pss_encode(msg@, em_bits as nat, salt@),
+        res.0@.len() == (em_bits + 7) / 8,
+        res.1@ == c_emsa(((em_bits + 7) / 8) as nat, msg@.len()),
 {
     hide(spec_sha256);
     let em_len: usize = (em_bits + 7) / 8;
-    let m_hash = sha256(msg);
-    let mut mp: Vec<u8> = Vec::with_capacity(72);
-    let mut i: usize = 0;
-    // ct: a constant count
-    while i < 8
-        invariant
-            i <= 8,
-            mp@ == Seq::new(i as nat, |_j: int| 0x00u8),
-        decreases 8 - i,
-    {
-        mp.push(0u8);
-        i = i + 1;
-        assert(mp@ =~= Seq::new(i as nat, |_j: int| 0x00u8));
+    let (m_hash, Ghost(wm)) = sha256_work(msg);
+    // Made at their final lengths: mp is 8 + 32 + 32 octets, db em_len - 33 (PS, 0x01, salt), out em_len.
+    // The zeros of mp's 8-octet prefix and of PS are vec!'s fill.
+    let mut mp: Vec<u8> = vec![0u8; 72];
+    let ghost z = mp@;
+    let Ghost(w1) = copy_at(&mut mp, 8, m_hash.as_slice());
+    let ghost m1 = mp@;
+    let Ghost(w2) = copy_at(&mut mp, 40, salt);
+    proof {
+        assert(z =~= Seq::new(72, |_j: int| 0x00u8));
+        lemma_pss_mp(z, m1, mp@, m_hash@, salt@);
     }
-    mp.extend_from_slice(m_hash.as_slice());
-    mp.extend_from_slice(salt);
-    assert(mp@ =~= Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
-    let hh = sha256(mp.as_slice());
-    let ghost spec_hh = spec_sha256(Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
+    let (hh, Ghost(wh)) = sha256_work(mp.as_slice());
     let ps_len: usize = em_len - 66;
-    let mut db: Vec<u8> = Vec::with_capacity(em_len - 33);
-    let mut p: usize = 0;
-    // ct: the loop count comes from the public em_bits
-    while p < ps_len
-        invariant
-            p <= ps_len,
-            db@ == Seq::new(p as nat, |_j: int| 0x00u8),
-        decreases ps_len - p,
-    {
-        db.push(0u8);
-        p = p + 1;
-        assert(db@ =~= Seq::new(p as nat, |_j: int| 0x00u8));
+    let mut db: Vec<u8> = vec![0u8; em_len - 33];
+    let ghost z = db@;
+    db.set(ps_len, 1u8);
+    let ghost d1 = db@;
+    let Ghost(w3) = copy_at(&mut db, ps_len + 1, salt);
+    proof {
+        assert(z =~= Seq::new((ps_len + 33) as nat, |_j: int| 0x00u8));
+        lemma_pss_db(z, d1, db@, salt@, ps_len as int);
     }
-    db.push(1u8);
-    db.extend_from_slice(salt);
-    let ghost spec_db = Seq::new((em_len - 66) as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt@;
-    assert(db@ =~= spec_db);
-    let mask = mgf1_exec(&hh, em_len - 33);
+    let (mask, Ghost(w4)) = mgf1_exec(&hh, em_len - 33);
     proof {
         lemma_mgf1_len(hh@, (em_len - 33) as nat);
     }
-    let mut out: Vec<u8> = Vec::with_capacity(em_len);
+    let mut out: Vec<u8> = vec![0u8; em_len];
     let dbs = db.as_slice();
     let ms = mask.as_slice();
     let mut j: usize = 0;
+    let ghost mut wl: nat = 0;
     // ct: the loop count comes from the public em_bits
     while j < em_len - 33
         invariant
+            wl == j,
             em_len == (em_bits + 7) / 8,
             256 <= em_len <= 512,
             j <= em_len - 33,
@@ -304,22 +470,38 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
             ms@ == mask@,
             db@.len() == em_len - 33,
             mask@.len() == em_len - 33,
-            out@.len() == j,
+            out@.len() == em_len,
             forall|q: int| 0 <= q < j ==> #[trigger] out@[q] == db@[q] ^ mask@[q],
         decreases em_len - 33 - j,
     {
-        out.push(dbs[j] ^ ms[j]);
+        out.set(j, dbs[j] ^ ms[j]);
         j = j + 1;
+        proof {
+            wl = wl + 1;
+        }
     }
     let ghost masked = xor_bytes(db@, mask@);
-    assert(out@ =~= masked);
+    assert(out@.take(em_len - 33) =~= masked);
     // ct: the shift amount comes from the public em_bits
     let top: u8 = out.as_slice()[0] & (0xffu8 >> ((8 * em_len - em_bits) as u8));
+    let ghost o0 = out@;
     out.set(0, top);
-    out.extend_from_slice(hh.as_slice());
-    out.push(0xbcu8);
-    assert(out@ =~= masked.update(0, top) + spec_hh + seq![0xbcu8]);
-    out
+    let ghost o1 = out@;
+    let Ghost(w5) = copy_at(&mut out, em_len - 33, hh.as_slice());
+    let ghost o2 = out@;
+    out.set(em_len - 1, 0xbcu8);
+    proof {
+        lemma_pss_out(o0, o1, o2, out@, masked, hh@, top);
+    }
+    (out, Ghost((72 + w1 + w2 + (em_len - 33) + w3 + w4 + em_len + wl + w5 + wm + wh) as nat))
+}
+
+/// `emsa_pss_encode_exec`'s work at em_len and a message of `ml` octets (SH-COST; one unit per loop iteration,
+/// `vec![0; n]` charged n): the three buffers (72, em_len - 33, em_len), the `copy_at`s of 32 (mHash, salt twice, H),
+/// `mgf1_exec`, the XOR loop and the two hashes (the message, and M' of 72 octets).
+pub open spec fn c_emsa(em_len: nat, ml: nat) -> nat {
+    (72 + 32 + 32 + (em_len - 33) + 32 + c_mgf1((em_len - 33) as nat) + em_len + (em_len - 33) + 32
+        + c_sha256(ml) + c_sha256(72)) as nat
 }
 
 #[allow(unused_imports)]
@@ -373,12 +555,13 @@ proof fn lemma_pow2_256(j: nat)
 /// The bit length of the public modulus. Only the low 512 octets are read, which the requires
 /// makes enough. The only fn that branches on n.
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::public(n))]
-fn modulus_bits(n: &[u8]) -> (r: usize)
+#[ct::public(n)]
+fn modulus_bits(n: &[u8]) -> (res: (usize, Ghost<nat>))
     requires
         bitlen(os2ip(n@)) <= 4096,
     ensures
-        r as nat == bitlen(os2ip(n@)),
+        res.0 as nat == bitlen(os2ip(n@)),
+        res.1@ == c_modulus_bits(n@.len() as nat),
 {
     let ghost full = os2ip(n@);
     // ct: branch on the public length of n
@@ -398,9 +581,11 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
     }
     let mut bits: usize = 0;
     let mut j: usize = start;
+    let ghost mut work: nat = 0;
     // ct: loop on the public length of n
     while j < n.len()
         invariant
+            work == 9 * (j - start),
             start <= j <= n@.len(),
             n@.len() - start <= 512,
             tail == n@.subrange(start as int, n@.len() as int),
@@ -423,6 +608,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
                 bits <= 8 * (j - start) + k,
                 ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
                 bits as nat == bitlen(ev),
+            work == 9 * (j - start) + k,
             decreases 8 - k,
         {
             let bit = (byte >> (7 - k)) & 1;
@@ -444,10 +630,11 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
                     assert(ev == 0) by { if ev > 0 { assert(bitlen(ev) >= 1); } }
                 }
             }
-            proof { ev = 2 * ev + bit as nat; }
+            proof { ev = 2 * ev + bit as nat; work = work + 1; }
             k = k + 1;
         }
         proof {
+            work = work + 1;
             let t = tail.take(j + 1 - start);
             assert(t.drop_last() =~= tail.take(j - start));
             assert(t.last() == byte);
@@ -455,12 +642,19 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
         j = j + 1;
     }
     proof { assert(tail.take(n@.len() - start) =~= tail); }
-    bits
+    (bits, Ghost(work))
+}
+
+/// `modulus_bits`'s work (SH-COST; one unit per loop iteration): each of the last min(nb, 512) octets is an iteration
+/// of eight bit steps.
+pub open spec fn c_modulus_bits(nb: nat) -> nat {
+    9 * (if nb > 512 { 512 } else { nb })
 }
 
 // One always-multiply step.
-#[cfg_attr(ct_check, ct::secret(r, x, bit, m, mp), ct::public(nl))]
-fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
+#[inline(never)]
+#[ct::secret(r, x, bit, m, mp)] #[ct::public(nl)]
+fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (res: ([u64; 64], Ghost<nat>))
     requires
         1 <= nl <= 64,
         bit <= 1,
@@ -472,17 +666,18 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         xd == mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri),
         mdec(limbs(r@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, ev) % limbs(m@, nl as nat),
     ensures
-        limbs(o@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(o@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
+        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
+        res.1@ == c_pow_step(nl as nat),
 {
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
-    let s = mont_mul_n(r, r, m, mp, nl);
+    let (s, Ghost(w1)) = mont_mul_n(r, r, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(s@, n), limbs(r@, n), limbs(r@, n), mm, wp(n), ri);
         lemma_pow_step(xd, ev, mm);
     }
-    let t = mont_mul_n(&s, x, m, mp, nl);
+    let (t, Ghost(w2)) = mont_mul_n(&s, x, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(t@, n), limbs(s@, n), limbs(x@, n), mm, wp(n), ri);
         // xd is already reduced
@@ -490,7 +685,85 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         lemma_mul_mod_noop_right(pow(xd, 2 * ev) % mm, xd, mm);
         lemma_mul_mod_noop_left(pow(xd, 2 * ev), xd, mm);
     }
-    select_n(bit, &t, &s, nl)
+    let (o, Ghost(w3)) = select_n(bit, &t, &s, nl);
+    (o, Ghost(w1 + w2 + w3))
+}
+
+/// `pow_step_ct`: two Montgomery products and a select.
+pub open spec fn c_pow_step(nl: nat) -> nat {
+    2 * c_mont_mul(nl) + nl
+}
+
+/// `mod_pow_ct`: k octets of 8 steps each. With `c_mont_mul` quadratic in nl, cubic in the modulus length.
+pub open spec fn c_mod_pow(k: nat, nl: nat) -> nat {
+    k * (1 + 8 * (1 + c_pow_step(nl)))
+}
+
+/// `rsasp1(n, d, em, k)` at nl = (k + 7) / 8: the three pads, the two limb loads, mp, the products and R^2 mod n, the
+/// exponent loop and the output (`lemma_c_rsasp1_cubic`: O(k nl^2 + |n| + |d| + |em|)).
+pub open spec fn c_rsasp1(nb: nat, db: nat, eb: nat, k: nat) -> nat {
+    let nl = (k + 7) / 8;
+    c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4 * c_mont_mul(nl) + c_pow2_mod(
+        nl,
+        128 * nl,
+    ) + c_mod_pow(k, nl) + c_limbs_to_be_n(nl, k)
+}
+
+/// The shape of `c_rsasp1`: cubic in the modulus (k octets, nl = (k + 7) / 8 <= k limbs), linear in the inputs.
+pub proof fn lemma_c_rsasp1_cubic(nb: nat, db: nat, eb: nat, k: nat)
+    requires
+        1 <= k,
+    ensures
+        c_rsasp1(nb, db, eb, k) <= 1400 * k * k * k + nb + db + eb,
+{
+    let nl = (k + 7) / 8;
+    assert(1 <= nl <= k);
+    let mm = c_mont_mul(nl);
+    let k3 = k * k * k;
+    let n2 = nl * nl;
+    assert(mm <= 7 * n2) by (nonlinear_arith)
+        requires
+            mm == nl * (3 * nl + 1 + 1) + 2 * nl,
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    assert(n2 <= k3 && nl <= k3 && k <= k3 && 1 <= k3) by (nonlinear_arith)
+        requires
+            1 <= nl <= k,
+            n2 == nl * nl,
+            k3 == k * k * k,
+    ;
+    assert(k * n2 <= k3) by (nonlinear_arith)
+        requires
+            1 <= nl <= k,
+            n2 == nl * nl,
+            k3 == k * k * k,
+    ;
+    let mp = c_mod_pow(k, nl);
+    assert(mp <= 129 * (k * n2)) by (nonlinear_arith)
+        requires
+            mm <= 7 * n2,
+            mp == k * (1 + 8 * (1 + 2 * mm + nl)),
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    let p2 = c_pow2_mod(nl, 128 * nl);
+    assert(p2 <= 640 * n2) by (nonlinear_arith)
+        requires
+            p2 == (128 * nl) * (4 * nl + 1),
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    assert(c_pad_be(nb, 8 * nl) <= 8 * nl + nb);
+    assert(c_pad_be(db, k) <= k + db);
+    assert(c_pad_be(eb, 8 * nl) <= 8 * nl + eb);
+    assert(c_limbs_to_be_n(nl, k) == 9 * nl + 2 * k);
+    assert(1400 * k * k * k == 1400 * k3) by (nonlinear_arith)
+        requires
+            k3 == k * k * k,
+    ;
+    assert(c_rsasp1(nb, db, eb, k) == c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4
+        * mm + p2 + mp + c_limbs_to_be_n(nl, k));
 }
 
 proof fn lemma_prefix_step(hi: int, p: int)
@@ -502,9 +775,9 @@ proof fn lemma_prefix_step(hi: int, p: int)
 }
 
 // x^e in Montgomery form, 8k always-multiply steps: time depends on k and nl only.
-// ponytail: no CRT or window, 7 ms at 2048 bits, 52 ms at 4096; a 4-bit window saves about 37%, CRT about 75%, at the cost of a general FLT proof
-#[cfg_attr(ct_check, ct::secret(x, e, m, mp, one), ct::public(k, nl))]
-fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (r: [u64; 64])
+// No CRT or window: 7 ms at 2048 bits, 52 ms at 4096. A 4-bit window saves about 37% and CRT about 75%, at the cost of a general FLT proof.
+#[ct::secret(x, e, m, mp, one)] #[ct::public(k, nl)]
+fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (res: ([u64; 64], Ghost<nat>))
     requires
         e@.len() == k,
         1 <= nl <= 64,
@@ -515,9 +788,11 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
         limbs(one@, nl as nat) < limbs(m@, nl as nat),
         mdec(limbs(one@, nl as nat), limbs(m@, nl as nat), ri) == 1,
     ensures
-        limbs(r@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(r@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
+        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
+        res.1@ == c_mod_pow(k as nat, nl as nat),
 {
+    let ghost mut work: nat = 0;
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
     let ghost xd = mdec(limbs(x@, n), mm, ri);
@@ -543,6 +818,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
             xd == mdec(limbs(x@, n), mm, ri),
             limbs(r@, n) < mm,
             mdec(limbs(r@, n), mm, ri) == pow(xd, os2ip(e@.take(j as int))) % mm,
+            work == j * (1 + 8 * (1 + c_pow_step(n))),
         decreases e@.len() - j,
     {
         let byte = e[j];
@@ -565,6 +841,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
                 limbs(r@, n) < mm,
                 ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
                 mdec(limbs(r@, n), mm, ri) == pow(xd, ev) % mm,
+                work == j * (1 + 8 * (1 + c_pow_step(n))) + b * (1 + c_pow_step(n)),
             decreases 8 - b,
         {
             let bit = (byte >> (7 - b)) & 1;
@@ -573,19 +850,26 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
                 lemma_pow2_unfold((b + 1) as nat);
                 lemma_prefix_step(hi as int, pow2(b as nat) as int);
             }
-            r = pow_step_ct(&r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
-            proof { ev = 2 * ev + bit as nat; }
+            let (r2, Ghost(ws)) = pow_step_ct(&r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
+            r = r2;
+            proof {
+                ev = 2 * ev + bit as nat;
+                lemma_cost_step(b as nat, 1 + c_pow_step(n));
+                work = work + 1 + ws;
+            }
             b = b + 1;
         }
         proof {
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
             assert(t.last() == byte);
+            lemma_cost_step(j as nat, 1 + 8 * (1 + c_pow_step(n)));
+            work = work + 1;
         }
         j = j + 1;
     }
     proof { assert(e@.take(e@.len() as int) =~= e@); }
-    r
+    (r, Ghost(work))
 }
 
 proof fn lemma_prime_odd(p: nat, ed: nat)
@@ -696,29 +980,32 @@ proof fn lemma_rsq(nl: nat)
 
 /// RFC 8017 §5.2.1 RSASP1, form (a): m^d mod n as k octets.
 /// nl comes from the public k. n, d and em may be any length, with leading zeros; their lengths are public: pad_be's copy depends on them. The exponent loop runs 8k bits whatever d's length.
+/// Also the shell loader's modular power for its primality certificates (any odd modulus of at most 512 octets).
+#[inline(never)]
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::secret(n, d, em), ct::public(k))]
-fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
+#[ct::secret(n, d, em)] #[ct::public(k)]
+pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
-        256 <= k <= 512,
+        1 <= k <= 512,
         os2ip(n@) > 1,
         os2ip(n@) % 2 == 1,
         os2ip(n@) < pow(256, k as nat),
         os2ip(d@) < os2ip(n@),
         os2ip(em@) < pow(256, k as nat),
     ensures
-        r@ == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
+        r.0@ == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
+        r.1@ == c_rsasp1(n@.len(), d@.len(), em@.len(), k as nat),
 {
     let nl: usize = (k + 7) / 8;
     proof {
         lemma_pow_increases(256, k as nat, (8 * nl) as nat);
         lemma_wp_256(nl as nat);
     }
-    let n_be = pad_be(n, 8 * nl);
-    let d_be = pad_be(d, k);
-    let em_be = pad_be(em, 8 * nl);
-    let m = limbs_from_be_n(n_be.as_slice(), nl);
-    let a = limbs_from_be_n(em_be.as_slice(), nl);
+    let (n_be, Ghost(w1)) = pad_be(n, 8 * nl);
+    let (d_be, Ghost(w2)) = pad_be(d, k);
+    let (em_be, Ghost(w3)) = pad_be(em, 8 * nl);
+    let (m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
+    let (a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
     let ghost nn = nl as nat;
     let ghost mm = limbs(m@, nn);
     let ghost aa = os2ip(em@) as int;
@@ -728,36 +1015,37 @@ fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
         lemma_limbs_low(m@, nn);
         lemma_odd_low(mm, m[0]);
     }
-    let mp = neg_inv64(m[0]);
+    let (mp, Ghost(w6)) = neg_inv64(m[0]);
     let mut unit = [0u64; 64];
     unit[0] = 1;
     proof {
         lemma_limbs_one(unit@, nn);
     }
-    let _rinv = mont_mul_n(&unit, &unit, &m, mp, nl);
+    let (_rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
     let ghost ri = limbs(_rinv@, nn);
     proof { lemma_ri(ri, rr, mm); }
-    // ponytail: about 0.3 ms at 2048 bits; cache it in the key if signing ever matters
-    let r2 = pow2_mod(&m, nl, 128 * nl);
+    // About 0.3 ms at 2048 bits, recomputed per signature (the key caches no R^2).
+    let (r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
     proof {
         lemma_rsq(nn);
         assert(limbs(r2@, nn) == (rr * rr) % mm);
     }
-    let one = mont_mul_n(&unit, &r2, &m, mp, nl);
-    let x = mont_mul_n(&a, &r2, &m, mp, nl);
+    let (one, Ghost(w9)) = mont_mul_n(&unit, &r2, &m, mp, nl);
+    let (x, Ghost(w10)) = mont_mul_n(&a, &r2, &m, mp, nl);
     proof {
         lemma_to_mont(limbs(one@, nn), 1, limbs(r2@, nn), rr, ri, mm);
         lemma_small_mod(1, mm as nat);
         lemma_to_mont(limbs(x@, nn), aa, limbs(r2@, nn), rr, ri, mm);
     }
-    let rp = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
-    let s = mont_mul_n(&rp, &unit, &m, mp, nl);
+    let (rp, Ghost(w11)) = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
+    let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
     proof {
         lemma_limbs_bound(s@, nn);
         lemma_from_mont(limbs(s@, nn), limbs(rp@, nn), rr, ri, mm);
         lemma_pow_mod_noop(aa, dd, mm);
     }
-    limbs_to_be_n(&s, nl, k)
+    let (out, Ghost(w13)) = limbs_to_be_n(&s, nl, k);
+    (out, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13))
 }
 
 } // verus!
@@ -806,7 +1094,7 @@ mod tests {
             }
             let pubk = ::rsa::RsaPublicKey::new(u(&hex(&nh)), u(&hex(&eh))).unwrap();
             let em = recover_em(&pubk, &hex(&r["S"]), 384);
-            assert_eq!(emsa_pss_encode_exec(&hex(&r["Msg"]), 3071, &hex(&r["SaltVal"])), em, "vector {count}");
+            assert_eq!(emsa_pss_encode_exec(&hex(&r["Msg"]), 3071, &hex(&r["SaltVal"])).0, em, "vector {count}");
             count += 1;
         }
         assert_eq!(count, 10);
@@ -825,9 +1113,9 @@ mod tests {
                 }
                 let em = recover_em(&pubk, &hex(t.get("sig").str()), 256);
                 let hh: [u8; 32] = em[223..255].try_into().unwrap();
-                let mask = mgf1_exec(&hh, 223);
+                let mask = mgf1_exec(&hh, 223).0;
                 let salt: Vec<u8> = em[191..223].iter().zip(&mask[191..]).map(|(a, b)| a ^ b).collect();
-                assert_eq!(emsa_pss_encode_exec(&hex(t.get("msg").str()), 2047, &salt), em, "tcId {}", t.get("tcId").num());
+                assert_eq!(emsa_pss_encode_exec(&hex(t.get("msg").str()), 2047, &salt).0, em, "tcId {}", t.get("tcId").num());
                 count += 1;
             }
         }
@@ -844,7 +1132,7 @@ mod tests {
         let em = recover_em(&k.to_public_key(), &sig, 257);
         let salt: Vec<u8> = (0..32).collect();
         assert_eq!(em[0] >> 3, 0);
-        assert_eq!(emsa_pss_encode_exec(b"TLS 1.3, server CertificateVerify", 2051, &salt), em);
+        assert_eq!(emsa_pss_encode_exec(b"TLS 1.3, server CertificateVerify", 2051, &salt).0, em);
     }
 
     // emLen = k - 1: EM has 256 octets under a 257-octet signature. RustCrypto's verify is the
@@ -857,15 +1145,15 @@ mod tests {
         assert_eq!(k.n().bits(), 2049);
         let pubk = k.to_public_key();
         let (msg, salt) = (b"TLS 1.3, server CertificateVerify", [7u8; 32]);
-        let em = emsa_pss_encode_exec(msg, 2048, &salt);
+        let em = emsa_pss_encode_exec(msg, 2048, &salt).0;
         assert_eq!(em.len(), 256);
         assert_eq!(em[255], 0xbc);
-        let sig = rsasp1(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257);
+        let sig = rsasp1(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257).0;
         assert_eq!(sig.len(), 257);
         pubk.verify(::rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha2::Sha256::digest(msg), &sig).unwrap();
         assert_eq!(recover_em(&pubk, &sig, 256), em);
         let hh: [u8; 32] = em[223..255].try_into().unwrap();
-        let mask = mgf1_exec(&hh, 223);
+        let mask = mgf1_exec(&hh, 223).0;
         let got: Vec<u8> = em[191..223].iter().zip(&mask[191..]).map(|(a, b)| a ^ b).collect();
         assert_eq!(got, salt);
     }
@@ -875,12 +1163,12 @@ mod tests {
         let seed = [0x5au8; 32];
         let mut m = seed.to_vec();
         m.extend_from_slice(&[0u8; 4]);
-        assert_eq!(mgf1_exec(&seed, 20), sha2::Sha256::digest(&m)[..20]);
+        assert_eq!(mgf1_exec(&seed, 20).0, sha2::Sha256::digest(&m)[..20]);
     }
 
     #[test]
     fn mgf1_len_zero() {
-        assert!(mgf1_exec(&[1u8; 32], 0).is_empty());
+        assert!(mgf1_exec(&[1u8; 32], 0).0.is_empty());
     }
 
     // The groups of the Wycheproof sig_gen file at `bits` whose hash is SHA-256.
@@ -921,7 +1209,7 @@ mod tests {
                         continue;
                     }
                     let em = pkcs1_em(&hex(t.get("msg").str()), k);
-                    assert_eq!(rsasp1(&n, &d, &em, k), hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
+                    assert_eq!(rsasp1(&n, &d, &em, k).0, hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
                     count += 1;
                 }
             }
@@ -937,7 +1225,7 @@ mod tests {
         let m = ::rsa::hazmat::rsa_encrypt(&pubk, &s).unwrap().to_be_bytes();
         let mut want = vec![0u8; 254];
         want.extend_from_slice(&[1, 2]);
-        assert_eq!(rsasp1(&n, &d, &m, 256), want);
+        assert_eq!(rsasp1(&n, &d, &m, 256).0, want);
     }
 
     #[test]
@@ -947,14 +1235,14 @@ mod tests {
         assert_eq!(n[0], 0);
         assert_eq!(d[k - 1] & 1, 1);
         let zero = vec![0u8; k];
-        assert_eq!(rsasp1(&n, &d, &zero, k), zero);
+        assert_eq!(rsasp1(&n, &d, &zero, k).0, zero);
         let mut one = zero.clone();
         one[k - 1] = 1;
-        assert_eq!(rsasp1(&n, &d, &one, k), one);
+        assert_eq!(rsasp1(&n, &d, &one, k).0, one);
         // n is odd, so n - 1 only clears the low bit
         let mut nm1 = n[1..].to_vec();
         nm1[k - 1] -= 1;
-        assert_eq!(rsasp1(&n, &d, &nm1, k), nm1);
+        assert_eq!(rsasp1(&n, &d, &nm1, k).0, nm1);
     }
 
     #[test]
@@ -969,46 +1257,29 @@ mod tests {
             prefixed.extend_from_slice(&stripped);
             let mut padded = vec![0u8; k - stripped.len()];
             padded.extend_from_slice(&stripped);
-            let want = rsasp1(&n, &stripped, &m, k);
+            let want = rsasp1(&n, &stripped, &m, k).0;
             assert_eq!(want.len(), k);
-            assert_eq!(rsasp1(&n, &prefixed, &m, k), want);
-            assert_eq!(rsasp1(&n, &padded, &m, k), want);
+            assert_eq!(rsasp1(&n, &prefixed, &m, k).0, want);
+            assert_eq!(rsasp1(&n, &padded, &m, k).0, want);
         }
     }
 
     #[test]
     fn modulus_bits_edges() {
-        assert_eq!(modulus_bits(&[0x01, 0xff]), 9);
+        assert_eq!(modulus_bits(&[0x01, 0xff]).0, 9);
         let (n, _, _) = key(2048);
-        assert_eq!(modulus_bits(&n[1..]), 2048);
-        assert_eq!(modulus_bits(&n), 2048);
+        assert_eq!(modulus_bits(&n[1..]).0, 2048);
+        assert_eq!(modulus_bits(&n).0, 2048);
         let mut long = vec![0u8; 600];
         long.extend_from_slice(&n);
-        assert_eq!(modulus_bits(&long), 2048);
+        assert_eq!(modulus_bits(&long).0, 2048);
         for (top, bits) in [(0x01u8, 2049), (0x0f, 2052)] {
             let mut x = vec![top];
             x.extend_from_slice(&[0u8; 256]);
-            assert_eq!(modulus_bits(&x), bits);
+            assert_eq!(modulus_bits(&x).0, bits);
         }
         let (n4, _, _) = key(4096);
         assert_eq!(n4.len(), 513);
-        assert_eq!(modulus_bits(&n4), 4096);
-    }
-
-    // cargo test --release -p crypto rsa_speed -- --ignored --nocapture; on a hybrid CPU pin to a P-core (taskset -c 0 on this machine): cores differ by 1.8x
-    #[test]
-    #[ignore]
-    fn rsa_speed() {
-        for bits in [2048, 3072, 4096] {
-            let (n, d, _) = key(bits);
-            let k = bits / 8;
-            let m = pkcs1_em(b"speed", k);
-            let first = rsasp1(&n, &d, &m, k);
-            let start = std::time::Instant::now();
-            for _ in 0..20 {
-                assert_eq!(rsasp1(&n, &d, &m, k), first);
-            }
-            println!("rsasp1 {bits}: {:.2} ms", start.elapsed().as_secs_f64() * 1e3 / 20.0);
-        }
+        assert_eq!(modulus_bits(&n4).0, 4096);
     }
 }

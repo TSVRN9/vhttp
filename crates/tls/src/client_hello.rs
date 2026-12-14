@@ -139,28 +139,59 @@ pub proof fn theorem_ch_fields_canonical(body: Seq<u8>)
         lemma_be_canonical(body, 2);
         assert(be(body, 2) as u16 as nat == be(body, 2));
         assert(p0 == body.take(2));
-        lemma_ch_ext_block_canonical(r3);
-        assert(r3 == t);
-        lemma_vec_canonical(r2, 1, 255, comp, r3);
-        assert(r2 == c + t);
-        lemma_u16_list_canonical(cs, f.cipher_suites);
-        lemma_vec_canonical(r1, 2, 0xfffe, cs, r2);
-        assert(r1 == b + (c + t));
+        lemma_ch_after_sid(r1, cs, r2, f.cipher_suites, comp, r3, f.exts);
         lemma_vec_canonical(body.skip(34), 0, 32, sid, r1);
-        assert(body.skip(34) == a + (b + (c + t)));
-        lemma_cat_assoc(p0 + f.random, a, b + (c + t));
-        lemma_cat_assoc(p0 + f.random + a, b, c + t);
-        lemma_cat_assoc(p0 + f.random + a + b, c, t);
+        lemma_ch_join(body, p0, f.random, a, b, c, t);
         assert(spec_ch_fields_bytes(f) == p0 + f.random + a + b + c + t);
-        assert(body =~= p0 + f.random + a + b + c + t);
     }
+}
+
+// The bytes after the session id are the canonical cipher_suites, compression and extensions.
+proof fn lemma_ch_after_sid(
+    r1: Seq<u8>,
+    cs: Seq<u8>,
+    r2: Seq<u8>,
+    suites: Seq<u16>,
+    comp: Seq<u8>,
+    r3: Seq<u8>,
+    exts: Option<Seq<SpecExt>>,
+)
+    requires
+        rfc_vec(r1, 2, 0xfffe) == Some((cs, r2)),
+        rfc_u16_list(cs) == Some(suites),
+        rfc_vec(r2, 1, 255) == Some((comp, r3)),
+        rfc_ch_ext_block(r3) == Some(exts),
+    ensures
+        r1 == spec_vec_bytes(0xfffe, spec_u16_list_bytes(suites)) + (spec_vec_bytes(255, comp)
+            + spec_ch_ext_block_bytes(exts)),
+{
+    lemma_ch_ext_block_canonical(r3);
+    lemma_vec_canonical(r2, 1, 255, comp, r3);
+    lemma_u16_list_canonical(cs, suites);
+    lemma_vec_canonical(r1, 2, 0xfffe, cs, r2);
+}
+
+// body = version | random | the rest, regrouped to the left.
+proof fn lemma_ch_join(body: Seq<u8>, p0: Seq<u8>, rnd: Seq<u8>, a: Seq<u8>, b: Seq<u8>, c: Seq<u8>, t: Seq<u8>)
+    requires
+        body.len() >= 34,
+        p0 == body.take(2),
+        rnd == body.subrange(2, 34),
+        body.skip(34) == a + (b + (c + t)),
+    ensures
+        body == p0 + rnd + a + b + c + t,
+{
+    lemma_cat_assoc(p0 + rnd, a, b + (c + t));
+    lemma_cat_assoc(p0 + rnd + a, b, c + t);
+    lemma_cat_assoc(p0 + rnd + a + b, c, t);
+    assert(body =~= p0 + rnd + a + b + c + t);
 }
 
 // =============================================================================
 // Validation: the check order is the requirement (Decision 9)
 // =============================================================================
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct ClientHello {
     pub random: [u8; 32],
     pub legacy_session_id: Vec<u8>,
@@ -427,6 +458,119 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
             }
         },
     }
+}
+
+/// Some recognized extension's body does not parse by its grammar (step 3).
+pub open spec fn ch_ext_body_bad(x: Seq<SpecExt>) -> bool {
+    let sn = spec_find(x, EXT_SERVER_NAME);
+    let sg = spec_find(x, EXT_SUPPORTED_GROUPS);
+    let sa = spec_find(x, EXT_SIGNATURE_ALGORITHMS);
+    let al = spec_find(x, EXT_ALPN);
+    let pk = spec_find(x, EXT_PRE_SHARED_KEY);
+    let ed = spec_find(x, EXT_EARLY_DATA);
+    let sv = spec_find(x, EXT_SUPPORTED_VERSIONS);
+    let ck = spec_find(x, EXT_COOKIE);
+    let pm = spec_find(x, EXT_PSK_KEY_EXCHANGE_MODES);
+    let sc = spec_find(x, EXT_SIGNATURE_ALGORITHMS_CERT);
+    let ks = spec_find(x, EXT_KEY_SHARE);
+    ||| sn matches Some(d) && rfc_server_name(d) is None
+    ||| sg matches Some(d) && rfc_groups(d) is None
+    ||| sa matches Some(d) && rfc_sig_schemes(d) is None
+    ||| al matches Some(d) && rfc_alpn(d) is None
+    ||| pk matches Some(d) && !rfc_offered_psks_ok(d)
+    ||| ed matches Some(d) && !rfc_early_data_ok(d)
+    ||| sv matches Some(d) && rfc_versions(d) is None
+    ||| ck matches Some(d) && !rfc_cookie_ok(d)
+    ||| pm matches Some(d) && rfc_psk_modes(d) is None
+    ||| sc matches Some(d) && rfc_sig_schemes(d) is None
+    ||| ks matches Some(d) && rfc_key_shares(d) is None
+}
+
+/// The extension set breaks RFC 8446 §9.2's required-extension rules, or lacks quic_transport_parameters (RFC 9001
+/// §8.2).
+pub open spec fn ch_missing_ext(x: Seq<SpecExt>) -> bool {
+    let sg = spec_find(x, EXT_SUPPORTED_GROUPS);
+    let pk = spec_find(x, EXT_PRE_SHARED_KEY);
+    let pm = spec_find(x, EXT_PSK_KEY_EXCHANGE_MODES);
+    let ks = spec_find(x, EXT_KEY_SHARE);
+    ||| spec_find(x, EXT_SIGNATURE_ALGORITHMS) is None
+    ||| pk is None && sg is None
+    ||| (sg is Some) != (ks is Some)
+    ||| pk is Some && pm is None
+    ||| spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None
+}
+
+/// No supported_versions offering TLS 1.3 (RFC 8446 §4.2.1, Appendix D.2).
+pub open spec fn ch_no_tls13(x: Seq<SpecExt>) -> bool {
+    match spec_find(x, EXT_SUPPORTED_VERSIONS) {
+        None => true,
+        Some(d) => match rfc_versions(d) {
+            None => false,
+            Some(v) => !v.contains(TLS13),
+        },
+    }
+}
+
+/// P3's rule-level reading of `rfc_client_hello`'s errors: a ClientHello is rejected with the alert of the
+/// rule it breaks, stated on the parsed fields and not by the check order: decode_error for syntax; illegal_parameter
+/// for the extension-block rules, a compression other than null, or a cookie (RFC 8446 §4.1.2, §4.2.2 and our
+/// Decision 5: none issued); protocol_version for legacy_version <= 0x0300 or no TLS 1.3 in supported_versions
+/// (RFC 8446 Appendix D.2, §4.2.1); PROTOCOL_VIOLATION for a non-empty legacy_session_id (RFC 9001 §8.4);
+/// missing_extension for a missing required extension (RFC 8446 §9.2, RFC 9001 §8.2).
+pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
+    match rfc_ch_fields(body) {
+        None => e == ALERT_DECODE_ERROR,
+        Some(f) => {
+            let x = rfc_ch_exts(f);
+            ||| e == ALERT_DECODE_ERROR && ch_ext_body_bad(x)
+            ||| e == ALERT_ILLEGAL_PARAMETER && (rfc_ch_ext_check(x) is Err || f.compression != seq![0u8]
+                || spec_find(x, EXT_COOKIE) is Some)
+            ||| e == ALERT_PROTOCOL_VERSION && (f.legacy_version <= SSL30 || ch_no_tls13(x))
+            ||| e == PROTOCOL_VIOLATION && f.legacy_session_id.len() != 0
+            ||| e == ALERT_MISSING_EXTENSION && ch_missing_ext(x)
+        },
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which
+//# cannot be parsed according to the syntax (e.g., have a length
+//# extending beyond the message boundary or contain an out-of-range
+//# length) MUST terminate the connection with a "decode_error" alert.
+/// Rule 5: a ClientHello's error is `rfc_client_hello`'s (each alert cited at its branch there).
+pub open spec fn allowed_ch_err(body: Seq<u8>, e: u64) -> bool {
+    rfc_client_hello(body) == Err::<SpecClientHello, u64>(e)
+}
+
+/// The lemma P3 asks for: `rfc_client_hello` rejects only what a rule above says (`ch_err_rule`).
+pub proof fn lemma_ch_err_rule(body: Seq<u8>, e: u64)
+    requires
+        allowed_ch_err(body, e),
+    ensures
+        ch_err_rule(body, e),
+{
+    if let Some(f) = rfc_ch_fields(body) {
+        let x = rfc_ch_exts(f);
+        if rfc_ch_ext_check(x) is Err {
+            assert(e == rfc_ch_ext_check(x)->Err_0);
+            assert(e == ALERT_ILLEGAL_PARAMETER) by { reveal(rfc_ch_ext_check); }
+        }
+    }
+}
+
+/// `allowed_ch_err` is not vacuous: a ClientHello too short to parse is decode_error only.
+proof fn lemma_allowed_ch_err_rejects(body: Seq<u8>)
+    requires
+        body.len() < 34,
+    ensures
+        allowed_ch_err(body, ALERT_DECODE_ERROR),
+        !allowed_ch_err(body, ALERT_ILLEGAL_PARAMETER),
+        !allowed_ch_err(body, ALERT_PROTOCOL_VERSION),
+{
 }
 
 /// Facts about an accepted ClientHello that the serializers' preconditions and negotiation
@@ -744,6 +888,23 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
             transport_params,
         },
     )
+}
+
+/// The quic_transport_parameters a ClientHello carries are one extension's data, so at most 0xffff bytes
+/// (`extension_data<0..2^16-1>`, RFC 8446 §4.2). `TlsApi::on_crypto`'s `PeerParams` bound.
+pub proof fn lemma_ch_tp_len(body: Seq<u8>)
+    ensures
+        rfc_client_hello(body) matches Ok(ch) ==> ch.transport_params.len() <= 0xffff,
+{
+    if let Some(f) = rfc_ch_fields(body) {
+        let r1 = rfc_vec(body.skip(34), 0, 32)->Some_0.1;
+        let r2 = rfc_vec(r1, 2, 0xfffe)->Some_0.1;
+        let r3 = rfc_vec(r2, 1, 255)->Some_0.1;
+        if let Some(c) = rfc_vec_exact(r3, 0, 0xffff) {
+            crate::ext::lemma_ext_list_data(c);
+        }
+        crate::ext::lemma_find_data(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS);
+    }
 }
 
 } // verus!

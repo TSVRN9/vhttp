@@ -6,6 +6,13 @@
 //!     cargo test --release -p crypto --test dudect --no-run
 //!     taskset -c 2 cargo test --release -p crypto --test dudect -- --ignored --nocapture --test-threads 1
 //!
+//! This file measures time (TSC ticks), so its verdict is a statistic over timings and no count
+//! replaces it. It is not a gate: every test is `#[ignore]`d and no script runs it. Its hand runs
+//! are recorded in docs/crypto-binary-audit.md ("Timing tests") as unverified sanity evidence;
+//! they carry no guarantee (binary-level constant time rests on premise P-CPU and the ct-binary
+//! digest checks, TRUSTED.md). The load average is printed, never compared; a noisy run fails the
+//! control below, so it fails closed. scripts/wallclock-allow.txt lists the file.
+//!
 //! Each target test first runs the leaky control through the same harness; the target's verdict
 //! counts only if the control gives |t| > 10.
 
@@ -91,7 +98,7 @@ fn dudect<I: Clone>(name: &str, n: usize, fixed: I, mut gen: impl FnMut(&mut Rng
     const BATCH: usize = 100;
     let cpus = proc_field("/proc/self/status", "Cpus_allowed_list:");
     assert!(cpus.parse::<u32>().is_ok(), "allowed CPUs '{cpus}': pin to one CPU with taskset -c <cpu> (see this file's header)");
-    let (wall, load) = (Instant::now(), proc_field("/proc/loadavg", ""));
+    let load = proc_field("/proc/loadavg", "");
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut ts, mut cs) = (Vec::with_capacity(n), Vec::with_capacity(n));
     let mut inputs = Vec::with_capacity(BATCH);
@@ -116,14 +123,13 @@ fn dudect<I: Clone>(name: &str, n: usize, fixed: I, mut gen: impl FnMut(&mut Rng
     let (t, kept, m, se) = welch_cropped(&ts, &cs);
     assert!(kept >= n);
     println!(
-        "dudect {name}: n {} kept {kept} |t| {:.2} mean fixed {:.1} random {:.1} 10se {:.1} ({}), wall {:.1} s, load {load} -> {}, cpus {}",
+        "dudect {name}: n {} kept {kept} |t| {:.2} mean fixed {:.1} random {:.1} 10se {:.1} ({}), load {load} -> {}, cpus {}",
         ts.len(),
         t.abs(),
         m[1],
         m[0],
         10.0 * se,
         if cfg!(target_arch = "x86_64") { "TSC ticks" } else { "ns" },
-        wall.elapsed().as_secs_f64(),
         proc_field("/proc/loadavg", ""),
         cpus,
     );
@@ -215,16 +221,16 @@ fn gcm_open_tag_compare() {
 #[ignore]
 fn p256_ecdsa_sign_d() {
     check("p256_ecdsa_sign (d)", 1_000_000, D, |r| r.bytes(), |d| {
-        black_box(p256_ecdsa_sign(d, b"sample"));
+        black_box(p256_ecdsa_sign(d, b"sample").0);
     });
 }
 
 #[test]
 #[ignore]
 fn p256_ecdh_d() {
-    let peer = p256_public_key(&[0x42; 32]).unwrap();
+    let peer = p256_public_key(&[0x42; 32]).0.unwrap();
     check("p256_ecdh (d)", 1_000_000, D, |r| r.bytes(), |d| {
-        black_box(p256_ecdh(d, &peer));
+        black_box(p256_ecdh(d, &peer).0);
     });
 }
 
@@ -256,7 +262,7 @@ fn rsa_pss_sha256_sign_d() {
                 p: pad(k.primes()[0].to_be_bytes().to_vec(), 0),
                 q: pad(k.primes()[1].to_be_bytes().to_vec(), 0),
             };
-            let s = rsa_pss_sha256_sign(&ours, msg, &salt);
+            let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
             k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
             keys.push(ours);
         }
@@ -264,7 +270,7 @@ fn rsa_pss_sha256_sign_d() {
     }
     assert!(keys.iter().all(|k| k.n == keys[0].n && k.d.len() == 256));
     check("rsa_pss_sha256_sign 2048 (d, same n)", 10_000, 0usize, |r| 1 + r.next() as usize % 64, |&i| {
-        black_box(rsa_pss_sha256_sign(&keys[i], msg, &salt));
+        black_box(rsa_pss_sha256_sign(&keys[i], msg, &salt).0);
     });
 }
 

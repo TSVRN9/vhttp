@@ -23,10 +23,10 @@
 use crate::mir::*;
 // The shared vocabulary from `ctcore::sem` (spec §MIR semantics), and nothing else from it.
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, binop, cast, get, ival, read_at, signed, unop, write_at, Res, Root, PE};
+use ctcore::sem::{bits, binop, cast, get, ival, mark_ev, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
 use ctcore::sem::{Event, Frame, Loc, Val};
 #[allow(unused_imports)]
-use ctcore::syntax::{BinOp as COp, IntTy as CTy, UnOp as CUn};
+use ctcore::syntax::{BinOp as COp, IntTy as CTy, Mark as CMark, UnOp as CUn};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
@@ -589,8 +589,8 @@ pub open spec fn root_val(fr: Frame, r: Root) -> Option<Val> {
 
 pub open spec fn set_root(fr: Frame, r: Root, v: Val) -> Frame {
     match r {
-        Root::Local(n) => Frame { locals: fr.locals.update(n as int, v), slots: fr.slots },
-        Root::Slot(n) => Frame { locals: fr.locals, slots: fr.slots.update(n as int, v) },
+        Root::Local(n) => with_locals(fr, fr.locals.update(n as int, v)),
+        Root::Slot(n) => with_slots(fr, fr.slots.update(n as int, v)),
     }
 }
 
@@ -941,8 +941,8 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 // ------------------------------------------------------------------ the std model (decision 8)
 
 pub enum StdFn {
-    VecNew, VecWithCapacity, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
-    SliceSubrange, SliceToVec, Wrapping(COp, CTy), GhostNew,
+    VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
+    SliceSubrange, SliceToVec, Wrapping(COp, CTy),
 }
 
 pub open spec fn garg0(m: MirCrate, g: GenericArgs) -> Option<RigidTy> {
@@ -961,32 +961,43 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 
 /// The std-model rows (spec §MIR semantics "Std-model rows"), by `ct_key` and the first generic
 /// argument where the row admits element types. Effects mirror vstd 0.0.0-2026-10-04-0306:
-/// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `push` vec.rs:141,
+/// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `vec::from_elem` (`vec![x; n]`) vec.rs:388 (`n`
+///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
 ///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
-/// - `<[T; N]>::as_slice` array.rs:123;
-/// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`);
+/// - `<[T; N]>::as_slice` array.rs:123 (u8 arrays of the lengths the checked crates slice: 4, 5, 12, 16, 32, 64, 128);
+/// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`), keyed by its vstd path, and by the vest_lib path
+///   rustc prints for the same fn in a crate that also depends on vest_lib 0.2.2, whose prelude is `pub use
+///   vstd::prelude::*` (vest_lib src/prelude.rs:14), so a crypto body dumped from quic's or quictls's compile resolves;
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
-/// - `Ghost::assume_new_fallback` verus_builtin lib.rs:517 (a ghost value: unit-like at run time).
+/// `from_elem` and `truncate` are rows only because their bodies leave the subset (raw pointers, `Transmute`, body-less
+/// intrinsics); their charges are the measured release path, H-A's method: `from_elem` 83 steps for `elem == 0` and 102
+/// otherwise, plus `n` for the fill (Task 15 ruling R8); `truncate` 15 when it cuts (`n <= len`), 5 when it returns.
+/// Open work: carryover cth-std-rows (CT-H H-C translates both bodies once raw pointers are in the subset).
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
     if key == b"std::vec::Vec::new"@ && u8_or_pair { Some(StdFn::VecNew) }
     else if key == b"std::vec::Vec::with_capacity"@ && is_u8(e) { Some(StdFn::VecWithCapacity) }
+    else if key == b"std::vec::from_elem"@ && is_u8(e) { Some(StdFn::VecFromElem) }
+    else if key == b"std::vec::Vec::truncate"@ && is_u8(e) { Some(StdFn::VecTruncate) }
     else if key == b"std::vec::Vec::push"@ && u8_or_pair { Some(StdFn::VecPush) }
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
     else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
     else if key == b"std::array::<impl [u8; 16]>::as_slice"@ || key == b"std::array::<impl [u8; 32]>::as_slice"@
-        || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
+        || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@
+        || key == b"std::array::<impl [u8; 4]>::as_slice"@ || key == b"std::array::<impl [u8; 5]>::as_slice"@
+        || key == b"std::array::<impl [u8; 12]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
     else if key == b"std::vec::Vec::len"@ && u8_or_pair { Some(StdFn::VecLen) }
-    else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
+    else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@
+        || key == b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
     else if key == b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@ { Some(StdFn::VecIndex) }
     else if key == b"vstd::slice::slice_subrange"@ && is_u8(e) { Some(StdFn::SliceSubrange) }
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if key == b"vstd::prelude::Ghost::assume_new_fallback"@ { Some(StdFn::GhostNew) }
+    else if key == b"core::num::<impl u64>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
     else { None }
 }
 
@@ -1003,11 +1014,28 @@ pub open spec fn mut_arr(fr: Frame, v: Val) -> Option<(Loc, Seq<Val>)> {
 pub open spec fn int_arg(v: Val) -> Option<u128> { match v { Val::Int(n) => Some(n), _ => None } }
 
 /// A std row's result, new frame, events and extra cost. A vstd precondition that fails, or a
-/// length past `usize::MAX`, is a panic: `None`.
+/// length past `USZ` (2^64 − 1), is a panic: `None`.
 pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr: Frame) -> Option<(Val, Frame, Seq<Event>, nat)> {
     match f {
         StdFn::VecNew => if vs.len() == 0 { Some((Val::Arr(seq![]), fr, seq![], 0)) } else { None },
         StdFn::VecWithCapacity => if vs.len() == 1 && vs[0] is Int { Some((Val::Arr(seq![]), fr, seq![Event::Alloc(vs[0]->Int_0)], 0)) } else { None },
+        StdFn::VecFromElem => if vs.len() == 2 {
+            match (int_arg(vs[0]), int_arg(vs[1])) {
+                (Some(x), Some(n)) => if (n as nat) <= USZ {
+                    Some((Val::Arr(Seq::new(n as nat, |_i: int| vs[0])), fr, seq![Event::Cond(x), Event::Alloc(n)],
+                        (if x == 0 { 83nat } else { 102nat }) + n as nat))
+                } else { None },
+                _ => None,
+            }
+        } else { None },
+        StdFn::VecTruncate => if vs.len() == 2 {
+            match (mut_arr(fr, vs[0]), int_arg(vs[1])) {
+                (Some((l, xs)), Some(n)) => if (n as nat) <= xs.len() {
+                    match store(fr, l, Val::Arr(xs.take(n as int))) { Some(fr2) => Some((unit_val(), fr2, seq![], 15)), None => None }
+                } else { Some((unit_val(), fr, seq![], 5)) },
+                _ => None,
+            }
+        } else { None },
         StdFn::VecPush => if vs.len() == 2 {
             match mut_arr(fr, vs[0]) {
                 Some((l, xs)) => if xs.len() + 1 <= USZ {
@@ -1061,10 +1089,6 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
         StdFn::Wrapping(op, it) => if vs.len() == 2 {
             match (int_arg(vs[0]), int_arg(vs[1])) { (Some(a), Some(c)) => Some((Val::Int(binop(op, it, a, c)), fr, seq![], 0)), _ => None }
         } else { None },
-        StdFn::GhostNew => match dty {
-            Some(t) => if zst_dest(m, t) { Some((ul_val(m, t), fr, seq![], 0)) } else { None },
-            None => None,
-        },
     }
 }
 
@@ -1095,10 +1119,13 @@ pub open spec fn is_leaf(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: Gene
 /// except that a local of unit-like type holds its one value, `ul_val` (a ZST read never fails,
 /// MiniRust; rustc's `RemoveZsts` removes assignments to ZST places, so a run reads this value):
 /// the canonical `Unit`, or the structural value of a type holding an array.
+/// Built from scratch (`mk_frame`). With CT-H's heap (H-C) its heap is a parameter: at a root's entry the quantified
+/// entry heap under `heap_ok` (CT-H Q2 ruling); in `body_call` the caller's `fr.heap`, as core's `call_enter` carries
+/// it (`callee_frame`).
 pub open spec fn mir_entry(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>) -> Frame {
     match inst_body(m, i) {
-        Some(b) => Frame { locals: Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots },
-        None => Frame { locals: seq![], slots },
+        Some(b) => mk_frame(Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots),
+        None => mk_frame(seq![], slots),
     }
 }
 
@@ -1248,7 +1275,34 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
     }
 }
 
-/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back.
+/// The mark of instance `i` (Task 16 F1): its def is `byteq`'s module item `::budget::tick` or `::budget::mint` (the
+/// dump's `krate`, `path` and `parent_kind`: the def's own crate, its path there with no re-exports, and its parent's
+/// kind, `Mod`, so a fn nested in a fn `budget` is not one). They are ordinary bodies, run like any other, whose calls
+/// also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events. Lowering refuses a marked fn of another signature
+/// (`x_key_mark`'s caller). Closed (its definition is `lemma_key_mark`'s ensures), so no other module's context compares
+/// every callee with the two names.
+pub closed spec fn key_mark(i: Inst) -> CMark {
+    if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+    else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint } else { CMark::Plain }
+}
+
+pub proof fn lemma_key_mark(i: Inst)
+    ensures key_mark(i) == (if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+        else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint }
+        else { CMark::Plain }),
+{
+}
+
+/// An instance of a crate other than `byteq`, by the name's length, is unmarked.
+pub proof fn lemma_key_plain(i: Inst)
+    requires i.krate@.len() != 5,
+    ensures key_mark(i) == CMark::Plain,
+{
+    assert(b"byteq"@.len() == 5);
+}
+
+/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back. Events: the callee's mark
+/// event (`key_mark`), then its body's.
 pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
     -> Result<(Val, Frame, Seq<Event>, nat), Out>
     decreases fuel, 0nat,
@@ -1256,7 +1310,7 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
-                Some((r, f2)) => Ok((r, f2, e, s)),
+                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int]), vs) + e, s)),
                 None => Err(Out::Panic),
             },
             o => Err(o),
@@ -1493,9 +1547,9 @@ pub open spec fn std_arity(f: StdFn) -> Option<nat> {
     match f {
         StdFn::VecNew => Some(0),
         StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => Some(1),
-        StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => Some(2),
+        StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
+        | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
-        StdFn::GhostNew => None,
     }
 }
 

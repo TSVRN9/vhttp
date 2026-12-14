@@ -32,6 +32,12 @@ fn a1_secrets() {
 }
 
 #[test]
+fn a1_packet_keys() {
+    let c: [u8; 32] = hex("c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea").try_into().unwrap();
+    assert_eq!(packet_keys(&c), qc::CLIENT);
+}
+
+#[test]
 fn a1_keys() {
     let k = initial_keys(&S1);
     assert_eq!(k.rx, qc::CLIENT);
@@ -56,7 +62,7 @@ fn a2_a3_under_derived_keys() {
     let mut out = Vec::new();
     protect(&a2, &k.rx, &mut out);
     assert_eq!(out, A2);
-    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let a3 = OutPacket {
         kind: PacketKind::Initial,
         dcid: vec![],

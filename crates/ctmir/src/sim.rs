@@ -12,6 +12,8 @@ use crate::rel::*;
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::write_at;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::{lemma_root_put, root_cell, root_live, root_local};
 #[allow(unused_imports)]
 use ctcore::sem::{Cur, Event, Frame, Loc, Root, Val, PE};
 #[allow(unused_imports)]
@@ -32,7 +34,15 @@ pub proof fn lemma_load(fm: Frame, fc: Frame, l: Loc)
     requires fr_rel(fm, fc), load(fm, l) is Some,
     ensures load(fm, l)->Some_0 == ctcore::sem::read_loc(fc, l),
 {
-    if let Root::Local(i) = l.root { assert(fm.locals[i as int] == fc.locals[i as int]); }
+    lemma_fr_rel_cell(fm, fc, l.root);
+}
+
+/// Related frames hold the same value in every cell a root names in the MIR frame.
+proof fn lemma_fr_rel_cell(fm: Frame, fc: Frame, r: Root)
+    requires fr_rel(fm, fc), root_live(fm, r),
+    ensures root_live(fc, r), root_cell(fm, r) == root_cell(fc, r),
+{
+    if let Some(i) = root_local(r) { assert(fm.locals[i as int] == fc.locals[i as int]); }
 }
 
 /// A MIR store and core's write of the same location keep the frames related.
@@ -44,18 +54,12 @@ pub proof fn lemma_store(fm: Frame, fc: Frame, l: Loc, w: Val)
 {
     let fm2 = store(fm, l, w)->Some_0;
     let fc2 = ctcore::sem::write_loc(fc, l, w);
-    match l.root {
-        Root::Local(i) => {
-            assert(fm.locals[i as int] == fc.locals[i as int]);
-            assert forall|k: int| 0 <= k < fm2.locals.len() implies #[trigger] fm2.locals[k] == fc2.locals[k] by {
-                if k != i { assert(fm.locals[k] == fc.locals[k]); }
-            }
-        },
-        Root::Slot(j) => {
-            assert forall|k: int| 0 <= k < fm2.locals.len() implies #[trigger] fm2.locals[k] == fc2.locals[k] by {
-                assert(fm.locals[k] == fc.locals[k]);
-            }
-        },
+    lemma_fr_rel_cell(fm, fc, l.root);
+    let v = write_at(root_cell(fm, l.root), l.path, w);
+    lemma_root_put(fm, l.root, v, fm2);
+    lemma_root_put(fc, l.root, v, fc2);
+    assert forall|k: int| 0 <= k < fm2.locals.len() implies #[trigger] fm2.locals[k] == fc2.locals[k] by {
+        assert(fm.locals[k] == fc.locals[k]);
     }
 }
 

@@ -120,7 +120,7 @@ fn small_frames() {
     assert_eq!(parse_frame(&[0x15, 0x04, 0x05]), Ok((Frame::StreamDataBlocked { stream_id: 4, max: 5 }, 3)));
     assert_eq!(parse_frame(&[0x19, 0x03]), Ok((Frame::RetireConnectionId(3), 2)));
     assert_eq!(parse_frame(&[0x19]), Err(FEE));
-    let ack = AckFrame { largest: 5, delay: 0, first_range: 2, ranges: vec![], ecn: None };
+    let ack = AckFrame { largest: 5, delay: 0, first_range: 2, ranges: vec![].into(), ecn: None };
     assert_eq!(parse_frame(&[0x02, 0x05, 0x00, 0x00, 0x02]), Ok((Frame::Ack(ack), 5)));
     assert_eq!(parse_frame(&[0x02, 0x02, 0x00, 0x00, 0x03]), Err(FEE));
 }
@@ -144,8 +144,8 @@ fn frame_roundtrip() {
     let all = vec![
         Frame::Padding,
         Frame::Ping,
-        Frame::Ack(AckFrame { largest: 1000, delay: 25, first_range: 3, ranges: vec![(0, 0), (10, 5)], ecn: Some((7, 0, 1)) }),
-        Frame::Ack(AckFrame { largest: 9, delay: 0, first_range: 9, ranges: vec![], ecn: None }),
+        Frame::Ack(AckFrame { largest: 1000, delay: 25, first_range: 3, ranges: vec![(0, 0), (10, 5)].into(), ecn: Some((7, 0, 1)) }),
+        Frame::Ack(AckFrame { largest: 9, delay: 0, first_range: 9, ranges: vec![].into(), ecn: None }),
         Frame::ResetStream { stream_id: 4, error_code: 7, final_size: VMAX },
         Frame::StopSending { stream_id: 8, error_code: 0x4000 },
         Frame::Crypto { offset: 1 << 30, data: b"hello".to_vec() },

@@ -1,6 +1,6 @@
 # rlseeds.py NAME --pin FILE --ceilings FILE [--max N] LOG...: the seed gate (C11 PROOF-BUDGET FRAGILITY, RCA
-# docs/rca/2026-11-16-smt-order-fragility.md). Each LOG is one `cargo verus focus -- --rlimit 4 --output-json
-# --time-expanded --smt-option smt.random_seed=<i>` run of crate NAME. Fails if a LOG is unreadable or has no results
+# docs/rca/2026-11-16-smt-order-fragility.md). Each LOG is one `cargo verus focus -- --rlimit 4 --no-cheating
+# --output-json --time-expanded --smt-option smt.random_seed=<i>` run of crate NAME. Fails if a LOG is unreadable or has no results
 # object, a run is not clean, a run's verus version/commit/toolchain differs from the pin or is not a whole-crate run,
 # any fn has a FAIL row under any seed, every log has the same {fn: rlimit} map (with two or more logs: the seed option
 # had no effect), the ceilings FILE has a malformed line for NAME, or a fn of NAME exceeds, under any seed, its line in
@@ -101,11 +101,14 @@ for s, lg in enumerate(a):
             fail('seed %d: unreadable results object in %s' % (s, lg))
         if not clean:
             errs.append('seed %d: run not clean: %s' % (s, v))
+        # the object with a NAME:: row is NAME's own, and so is every row in it (a blanket impl's fns are named after
+        # their first type, e.g. byteq's `impl Elem for Option<Box<U>>` as core::option::Option::*)
+        mine = any(fn.startswith(name + '::') for _, fn, _ in rows)
         for r, fn, ok in rows:
             seen[fn] = r
             if not ok:
                 errs.append('seed %d: FAIL row %s at %d' % (s, fn, r))
-            if fn.startswith(name + '::'):
+            if mine:
                 own += 1
                 if r > mx.get(fn, (-1, 0))[0]:
                     mx[fn] = (r, s)

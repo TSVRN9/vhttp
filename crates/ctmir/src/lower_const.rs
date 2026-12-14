@@ -97,7 +97,8 @@ pub fn lower_adt_ty(m: &MirCrate, t: Ty, f: usize) -> (r: Result<c::Ty, Vec<u8>>
     decreases f, 2nat,
 {
     let a = match x_adt_row(m, t) { Some(a) => a, None => return Err(msg(b"type with no adts row")) };
-    if bytes_eq(a.name.as_slice(), b"vstd::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vstd::prelude::Tracked") {
+    if bytes_eq(a.name.as_slice(), b"vstd::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vstd::prelude::Tracked")
+        || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Tracked") {
         return Ok(c::Ty::Unit);
     }
     if let Some(e) = x_vec_elem(m, t) { return Ok(c::Ty::Vec(Box::new(lower_ty(m, e, f)?))); }
@@ -980,7 +981,8 @@ pub fn x_dfuel(m: &MirCrate) -> (r: Option<usize>)
     if m.tys.len() < 0xffff_ffff && m.allocs.len() < 0xffff_ffff {
         proof { assert((m.tys@.len() + 1) * (m.allocs@.len() + 1) <= 0xffff_ffff * 0xffff_ffff) by (nonlinear_arith)
             requires m.tys@.len() < 0xffff_ffff, m.allocs@.len() < 0xffff_ffff; }
-        Some((m.tys.len() + 1) * (m.allocs.len() + 1))
+        let f = (m.tys.len() as u64 + 1) * (m.allocs.len() as u64 + 1);
+        if f as u128 <= usize::MAX as u128 { Some(f as usize) } else { None }
     } else { None }
 }
 

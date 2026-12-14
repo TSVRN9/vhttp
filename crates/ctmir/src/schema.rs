@@ -55,6 +55,9 @@ pub open spec fn decode_str(j: Json, x: Vec<u8>) -> bool { j == Json::Str(x) }
 pub open spec fn decode_opt_usize(j: Json, x: Option<usize>) -> bool {
     if j == Json::Null { x is None } else { x matches Some(n) && decode_usize(j, n) }
 }
+pub open spec fn decode_opt_str(j: Json, x: Option<Vec<u8>>) -> bool {
+    match x { None => j == Json::Null, Some(v) => decode_str(j, v) }
+}
 pub open spec fn decode_opt_u128(j: Json, x: Option<u128>) -> bool {
     if j == Json::Null { x is None } else { x matches Some(n) && decode_u128(j, n) }
 }
@@ -188,10 +191,21 @@ pub open spec fn decode_statement_kind(j: Json, x: StatementKind) -> bool {
         && key(p, 1) == b"projections"@ && projections == fld(p, 1)
         && key(p, 2) == b"variance"@ && variance == fld(p, 2)
     } else if n == b"Coverage"@ { x matches StatementKind::Coverage(c) && !unit(j) && c == p
-    } else if n == b"Intrinsic"@ { x matches StatementKind::Intrinsic(i) && !unit(j) && i == p
+    } else if n == b"Intrinsic"@ { x matches StatementKind::Intrinsic(i) && !unit(j) && decode_intrinsic(p, i)
     } else if n == b"ConstEvalCounter"@ { unit(j) && x == StatementKind::ConstEvalCounter
     } else if n == b"Nop"@ { unit(j) && x == StatementKind::Nop
     } else { x == StatementKind::Unknown(j) }
+}
+
+pub open spec fn decode_intrinsic(j: Json, x: NonDivergingIntrinsic) -> bool {
+    let (n, p) = (tag(j), fld(j, 0));
+    is_enum(j) && if n == b"Assume"@ { x matches NonDivergingIntrinsic::Assume(o) && !unit(j) && decode_operand(p, o)
+    } else if n == b"CopyNonOverlapping"@ {
+        x matches NonDivergingIntrinsic::CopyNonOverlapping(c) && !unit(j) && obj(p, 3)
+        && key(p, 0) == b"src"@ && decode_operand(fld(p, 0), c.src)
+        && key(p, 1) == b"dst"@ && decode_operand(fld(p, 1), c.dst)
+        && key(p, 2) == b"count"@ && decode_operand(fld(p, 2), c.count)
+    } else { x == NonDivergingIntrinsic::Unknown(j) }
 }
 
 pub open spec fn decode_rvalue(j: Json, x: Rvalue) -> bool {
@@ -663,8 +677,9 @@ pub open spec fn decode_wrapping_range(j: Json, x: WrappingRange) -> bool {
 
 // ------------------------------------------------------------------ the dump's tables (spec §Dump)
 
+/// The dump's last member (`e9`) is E9's record, decoded by `e9_rec::decode_e9`; here only its key.
 pub open spec fn decode_crate(j: Json, x: MirCrate) -> bool {
-    obj(j, 11)
+    obj(j, 12)
     && key(j, 0) == b"crate"@ && decode_str(fld(j, 0), x.crate_name)
     && key(j, 1) == b"items"@ && decode_items(fld(j, 1), x.items@)
     && key(j, 2) == b"insts"@ && decode_insts(fld(j, 2), x.insts@)
@@ -676,6 +691,7 @@ pub open spec fn decode_crate(j: Json, x: MirCrate) -> bool {
     && key(j, 8) == b"layouts"@ && decode_layouts(fld(j, 8), x.layouts@)
     && key(j, 9) == b"allocs"@ && decode_allocs(fld(j, 9), x.allocs@)
     && key(j, 10) == b"spans"@ && decode_spans(fld(j, 10), x.spans@)
+    && key(j, 11) == b"e9"@
 }
 
 pub open spec fn decode_items(j: Json, xs: Seq<Item>) -> bool { decode_list(j, xs, |j: Json, x: Item| decode_item(j, x)) }
@@ -698,15 +714,17 @@ pub open spec fn decode_item(j: Json, x: Item) -> bool {
 }
 
 pub open spec fn decode_inst(j: Json, x: Inst) -> bool {
-    obj(j, 8)
+    obj(j, 10)
     && key(j, 0) == b"id"@ && decode_usize(fld(j, 0), x.id)
     && key(j, 1) == b"def"@ && decode_usize(fld(j, 1), x.def)
     && key(j, 2) == b"name"@ && decode_str(fld(j, 2), x.name)
     && key(j, 3) == b"key"@ && decode_str(fld(j, 3), x.key)
     && key(j, 4) == b"krate"@ && decode_str(fld(j, 4), x.krate)
-    && key(j, 5) == b"kind"@ && decode_instance_kind(fld(j, 5), x.kind)
-    && key(j, 6) == b"body"@ && decode_opt_body(fld(j, 6), x.body)
-    && key(j, 7) == b"fn_sig"@ && decode_opt_fn_sig(fld(j, 7), x.fn_sig)
+    && key(j, 5) == b"path"@ && decode_str(fld(j, 5), x.path)
+    && key(j, 6) == b"parent_kind"@ && decode_opt_str(fld(j, 6), x.parent_kind)
+    && key(j, 7) == b"kind"@ && decode_instance_kind(fld(j, 7), x.kind)
+    && key(j, 8) == b"body"@ && decode_opt_body(fld(j, 8), x.body)
+    && key(j, 9) == b"fn_sig"@ && decode_opt_fn_sig(fld(j, 9), x.fn_sig)
 }
 
 pub open spec fn decode_call(j: Json, x: Call) -> bool {
@@ -778,7 +796,7 @@ pub open spec fn decode_span_row(j: Json, x: SpanRow) -> bool {
 // ------------------------------------------------------------------ shapes, moving parts out
 
 /// Moves element `i` out of `v`, leaving `Null` in its place.
-fn take(v: &mut Vec<Json>, i: usize) -> (r: Json)
+pub fn take(v: &mut Vec<Json>, i: usize) -> (r: Json)
     requires i < old(v)@.len(),
     ensures
         r == old(v)@[i as int], final(v)@.len() == old(v)@.len(),
@@ -790,7 +808,7 @@ fn take(v: &mut Vec<Json>, i: usize) -> (r: Json)
 }
 
 /// Moves member `i`'s value out of `f`.
-fn take_fld(f: &mut Vec<(Vec<u8>, Json)>, i: usize) -> (r: Json)
+pub fn take_fld(f: &mut Vec<(Vec<u8>, Json)>, i: usize) -> (r: Json)
     requires i < old(f)@.len(),
     ensures
         r == old(f)@[i as int].1, final(f)@.len() == old(f)@.len(),
@@ -801,14 +819,14 @@ fn take_fld(f: &mut Vec<(Vec<u8>, Json)>, i: usize) -> (r: Json)
     t.1
 }
 
-fn is_null(j: &Json) -> (r: bool) ensures r == (*j == Json::Null) { match j { Json::Null => true, _ => false } }
+pub fn is_null(j: &Json) -> (r: bool) ensures r == (*j == Json::Null) { match j { Json::Null => true, _ => false } }
 fn is_str(j: &Json) -> (r: bool) ensures r == (*j is Str) { match j { Json::Str(_) => true, _ => false } }
-fn is_obj(j: &Json, n: usize) -> (r: bool) ensures r == obj(*j, n as nat) { match j { Json::Obj(f) => f.len() == n, _ => false } }
+pub fn is_obj(j: &Json, n: usize) -> (r: bool) ensures r == obj(*j, n as nat) { match j { Json::Obj(f) => f.len() == n, _ => false } }
 fn is_enum_x(j: &Json) -> (r: bool) ensures r == is_enum(*j) {
     match j { Json::Str(_) => true, Json::Obj(f) => f.len() == 1, _ => false }
 }
 
-fn key_is(j: &Json, i: usize, k: &[u8]) -> (r: bool)
+pub fn key_is(j: &Json, i: usize, k: &[u8]) -> (r: bool)
     ensures r == (j is Obj && i < members(*j).len() && key(*j, i as int) == k@),
 {
     match j { Json::Obj(f) => i < f.len() && bytes_eq(f[i].0.as_slice(), k), _ => false }
@@ -821,7 +839,7 @@ fn tag_x(j: &Json) -> (r: &[u8])
     match j { Json::Str(s) => s.as_slice(), Json::Obj(f) => f[0].0.as_slice(), _ => vstd::pervasive::unreached() }
 }
 
-fn into_members(j: Json) -> (r: Vec<(Vec<u8>, Json)>)
+pub fn into_members(j: Json) -> (r: Vec<(Vec<u8>, Json)>)
     requires j is Obj,
     ensures r@ == members(j),
 {
@@ -898,6 +916,19 @@ pub fn dec_opt_usize(j: Json) -> (r: Option<Option<usize>>)
 {
     if is_null(&j) { return Some(None); }
     Some(Some(dec_usize(j)?))
+}
+
+pub fn dec_opt_str(j: Json) -> (r: Option<Option<Vec<u8>>>)
+    ensures match r { Some(x) => decode_opt_str(j, x), None => forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) },
+{
+    if is_null(&j) { return Some(None); }
+    match dec_str(j) {
+        Some(v) => Some(Some(v)),
+        None => {
+            assert forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) by { if x is Some { assert(!decode_str(j, x->Some_0)); } }
+            None
+        },
+    }
 }
 
 pub fn dec_opt_u128(j: Json) -> (r: Option<Option<u128>>)
@@ -999,6 +1030,8 @@ macro_rules! dec_list {
         }
     };
 }
+
+pub(crate) use dec_list;
 
 dec_list!(dec_strs, Vec<u8>, decode_strs, decode_str, dec_str);
 dec_list!(dec_tys, Ty, decode_tys, decode_usize, dec_usize);
@@ -1215,7 +1248,7 @@ pub fn dec_statement_kind(j: Json) -> (r: Option<StatementKind>)
         Some(StatementKind::Coverage(payload(j)))
     } else if bytes_eq(t, b"Intrinsic") {
         if u { return None; }
-        Some(StatementKind::Intrinsic(payload(j)))
+        Some(StatementKind::Intrinsic(dec_intrinsic(payload(j))?))
     } else if bytes_eq(t, b"ConstEvalCounter") {
         if u { Some(StatementKind::ConstEvalCounter) } else { None }
     } else if bytes_eq(t, b"Nop") {
@@ -1405,6 +1438,29 @@ fn dec_aggregate_kind(j: Json) -> (r: Option<AggregateKind>)
         Some(AggregateKind::RawPtr(ty, m))
     } else {
         Some(AggregateKind::Unknown(j))
+    }
+}
+
+pub fn dec_intrinsic(j: Json) -> (r: Option<NonDivergingIntrinsic>)
+    ensures match r { Some(x) => decode_intrinsic(j, x), None => forall|x: NonDivergingIntrinsic| !decode_intrinsic(j, x) },
+{
+    if !is_enum_x(&j) { return None; }
+    let u = is_str(&j);
+    let t = tag_x(&j);
+    if bytes_eq(t, b"Assume") {
+        if u { return None; }
+        Some(NonDivergingIntrinsic::Assume(dec_operand(payload(j))?))
+    } else if bytes_eq(t, b"CopyNonOverlapping") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 3) && key_is(&p, 0, b"src") && key_is(&p, 1, b"dst") && key_is(&p, 2, b"count")) { return None; }
+        let mut f = into_members(p);
+        let src = dec_operand(take_fld(&mut f, 0))?;
+        let dst = dec_operand(take_fld(&mut f, 1))?;
+        let count = dec_operand(take_fld(&mut f, 2))?;
+        Some(NonDivergingIntrinsic::CopyNonOverlapping(CopyNonOverlapping { src, dst, count }))
+    } else {
+        Some(NonDivergingIntrinsic::Unknown(j))
     }
 }
 
@@ -2185,10 +2241,20 @@ fn dec_wrapping_range(j: Json) -> (r: Option<WrappingRange>)
 pub fn decode(j: Json) -> (r: Option<MirCrate>)
     ensures match r { Some(x) => decode_crate(j, x), None => forall|x: MirCrate| !decode_crate(j, x) },
 {
-    if !(is_obj(&j, 11) && key_is(&j, 0, b"crate") && key_is(&j, 1, b"items") && key_is(&j, 2, b"insts")
+    match decode_parts(j) { Some((m, _)) => Some(m), None => None }
+}
+
+/// Decodes one parsed `mir-<crate>.json`, and hands back E9's record undecoded.
+pub fn decode_parts(j: Json) -> (r: Option<(MirCrate, Json)>)
+    ensures match r {
+        Some((x, a)) => decode_crate(j, x) && a == fld(j, 11),
+        None => forall|x: MirCrate| !decode_crate(j, x),
+    },
+{
+    if !(is_obj(&j, 12) && key_is(&j, 0, b"crate") && key_is(&j, 1, b"items") && key_is(&j, 2, b"insts")
         && key_is(&j, 3, b"calls") && key_is(&j, 4, b"drops") && key_is(&j, 5, b"tys") && key_is(&j, 6, b"adts")
         && key_is(&j, 7, b"consts") && key_is(&j, 8, b"layouts") && key_is(&j, 9, b"allocs")
-        && key_is(&j, 10, b"spans")) { return None; }
+        && key_is(&j, 10, b"spans") && key_is(&j, 11, b"e9")) { return None; }
     let mut f = into_members(j);
     let crate_name = dec_str(take_fld(&mut f, 0))?;
     let items = dec_items(take_fld(&mut f, 1))?;
@@ -2201,7 +2267,8 @@ pub fn decode(j: Json) -> (r: Option<MirCrate>)
     let layouts = dec_layouts(take_fld(&mut f, 8))?;
     let allocs = dec_allocs(take_fld(&mut f, 9))?;
     let spans = dec_spans(take_fld(&mut f, 10))?;
-    Some(MirCrate { crate_name, items, insts, calls, drops, tys, adts, consts, layouts, allocs, spans })
+    let e9 = take_fld(&mut f, 11);
+    Some((MirCrate { crate_name, items, insts, calls, drops, tys, adts, consts, layouts, allocs, spans }, e9))
 }
 
 fn dec_item(j: Json) -> (r: Option<Item>)
@@ -2221,8 +2288,9 @@ fn dec_item(j: Json) -> (r: Option<Item>)
 fn dec_inst(j: Json) -> (r: Option<Inst>)
     ensures match r { Some(x) => decode_inst(j, x), None => forall|x: Inst| !decode_inst(j, x) },
 {
-    if !(is_obj(&j, 8) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
-        && key_is(&j, 4, b"krate") && key_is(&j, 5, b"kind") && key_is(&j, 6, b"body") && key_is(&j, 7, b"fn_sig")) {
+    if !(is_obj(&j, 10) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
+        && key_is(&j, 4, b"krate") && key_is(&j, 5, b"path") && key_is(&j, 6, b"parent_kind") && key_is(&j, 7, b"kind")
+        && key_is(&j, 8, b"body") && key_is(&j, 9, b"fn_sig")) {
         return None;
     }
     let mut f = into_members(j);
@@ -2231,10 +2299,12 @@ fn dec_inst(j: Json) -> (r: Option<Inst>)
     let name = dec_str(take_fld(&mut f, 2))?;
     let key = dec_str(take_fld(&mut f, 3))?;
     let krate = dec_str(take_fld(&mut f, 4))?;
-    let kind = dec_instance_kind(take_fld(&mut f, 5))?;
-    let body = dec_opt_body(take_fld(&mut f, 6))?;
-    let fn_sig = dec_opt_fn_sig(take_fld(&mut f, 7))?;
-    Some(Inst { id, def, name, key, krate, kind, body, fn_sig })
+    let path = dec_str(take_fld(&mut f, 5))?;
+    let parent_kind = dec_opt_str(take_fld(&mut f, 6))?;
+    let kind = dec_instance_kind(take_fld(&mut f, 7))?;
+    let body = dec_opt_body(take_fld(&mut f, 8))?;
+    let fn_sig = dec_opt_fn_sig(take_fld(&mut f, 9))?;
+    Some(Inst { id, def, name, key, krate, path, parent_kind, kind, body, fn_sig })
 }
 
 fn dec_call(j: Json) -> (r: Option<Call>)

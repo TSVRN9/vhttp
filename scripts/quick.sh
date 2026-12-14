@@ -8,6 +8,9 @@ set -o pipefail
 #                                 and its dependents, dev-dependents too (tools/quick.py scope): Verus per crate
 #                                 (tools/rl.py --gate, the 8,000,000 cap on quic, quictls and byteq), their tests, the cheap gates,
 #                                 and, when the paths call for them, ct-check + declassify, ct-binary, interop and gate-demos.
+#                                 A failing gate does not stop the run: every gate whose inputs exist still runs (declassify needs
+#                                 ct-check's report, so it is NOT REACHED when ct-check fails), the end prints each gate as passed,
+#                                 FAILED or NOT REACHED (scripts/quick-lib.sh), and a failed or unreached gate makes the exit non-zero.
 #   quick.sh CRATE[/MOD[/FN]]..   Verus only, on each target: a whole crate, one module (--verify-only-module, e.g. quic/frags)
 #                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept).
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,17 +26,13 @@ cd "$root"
 t0=$(date +%s)
 # cargo's own target dir (CARGO_TARGET_DIR, build.target-dir or target/): cargo verus focus builds under its verus-partial
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
-# step NAME CMD..: run CMD, print its time; its failure ends the run.
-step() {
-    s=$1
-    shift
-    t=$(date +%s)
-    "$@" || fail "$s failed"
-    echo "quick: $s ok ($(($(date +%s) - t)) s)"
-}
+. "$root/scripts/quick-lib.sh"
 # verus CRATE [MOD [FN]]: cargo does not fingerprint verus args, so the crate is cleaned first (else a cached crate verifies nothing).
 verus() {
     b=$out/$(printf '%s' "$*" | tr ' :' '._')
+    # the plain build first: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
+    # (docs/rca/2026-12-03-ghost-only-imports.md)
+    cargo build -q -p "$1" > "$b.plain.log" 2>&1 || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
     cargo clean -q -p "$1" --target-dir "$tdir/verus-partial" || return 1
     case $# in
         1) a= ;;
@@ -41,9 +40,11 @@ verus() {
         *) a="--verify-only-module $2 --verify-function $3" ;;
     esac
     # shellcheck disable=SC2086 # $a is a word list
-    (cd "crates/$1" && cargo verus focus -- --rlimit 4 $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
+    # shellcheck disable=SC2086
+    (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
-        case $1 in quic|quictls|byteq) lim="--max 8000000" ;; *) lim= ;; esac
+        case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else
@@ -59,7 +60,7 @@ if [ $# -gt 0 ]; then
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
-        [ "$1" != server ] || fail "server has no proofs (cargo test -p server tests it)"
+        case $1 in os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
         step "verus $t" verus "$@"
     done
     echo "quick: ok ($(($(date +%s) - t0)) s; Verus only) - not a verify.sh run, vouches for no commit"
@@ -77,8 +78,10 @@ extra=$(printf '%s\n' "$sc" | sed -n 2p)
 echo "quick: since $(git rev-parse --short "$base"): crates [$crates], extra [$extra]"
 has() { case " $extra " in *" $1 "*) return 0 ;; esac; return 1; }
 
+# From here a failing gate is recorded and the run goes on; the summary and the exit status say what failed or was not reached.
+cont=1
 for c in $crates; do
-    [ "$c" = server ] || step "verus $c" verus "$c"
+    case $c in os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
     pk=$(printf ' -p %s' $crates)
@@ -90,7 +93,17 @@ step deps "$root/scripts/deps-gate.sh" "$root"
 step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
 step quotes "$root/scripts/check-quotes.sh"
+step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
+step proof-callers "$root/scripts/proof-callers.sh" "$root"
+step gates-wired "$root/scripts/gates-wired.sh" "$root"
+step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any
 step acceptance "$root/scripts/acceptance.sh"
+step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
+step sc-rel python3 -I "$tools/sc_rel.py" --check
+step tls-twin python3 -I "$tools/tls_twin.py" --check
+step gen-tables python3 -I "$root/scripts/gen_tables.py" --check
+step gen-static-sum python3 -I "$root/scripts/gen_static_sum.py" --check
+step gen-p256 python3 -I "$root/scripts/gen_p256_group.py" --check
 step citations python3 -I "$tools/citations.py" cite "$root"
 step closes python3 -I "$tools/citations.py" closes "$root" "$tools/mutants.tsv"
 step rfc-quantity "$root/scripts/rfc-quantity.sh"
@@ -103,9 +116,10 @@ if has ct; then
     export CT_OUT="${CT_OUT:-$CT_TARGET_DIR/out}"
     mkdir -p "$CT_OUT"
     step ct-check sh -c '"$1/scripts/ct-check.sh" > "$2/ct-check.log" || { cat "$2/ct-check.log"; exit 1; }' - "$root" "$CT_OUT"
-    step declassify "$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate"
+    stepd ct-check declassify "$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate"
 fi
 if has binary; then step ct-binary "$root/scripts/ct-binary.sh"; fi
 if has interop; then step interop "$root/scripts/interop.sh" "$root"; fi
 if has demos; then step gate-demos "$root/scripts/gate-demos.sh"; fi
+summary || { echo "quick: FAILED ($(($(date +%s) - t0)) s; crates [$crates], extra [$extra]): a gate failed or was not reached" >&2; exit 1; }
 echo "quick: ok ($(($(date +%s) - t0)) s; crates [$crates], extra [$extra]) - not a verify.sh run, vouches for no commit"

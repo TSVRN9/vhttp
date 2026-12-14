@@ -1,0 +1,889 @@
+//! The deleted crates/server respond.rs, ported to the shipped shell (`Server<ShippedUnits>`): the static response with
+//! rustls 0.23.45 as a real QUIC client, through an in-memory `Io`. Counts calls and bytes, never wall time.
+#![allow(dead_code, non_snake_case)]
+#[path = "../../quic/tests/common/mod.rs"]
+mod qc;
+use quic::aead::{open_packet, KeyPair};
+use quic::datagram::OutPacket;
+use quic::frame::{parse_frame_body, parse_frame_type, Frame};
+use quic::header::{parse_header, Header, LongType};
+use quic::hp::remove_hp;
+use quic::payload::PacketKind;
+use quic::pn::decode_pn;
+use quic::protect::protect;
+use quictls::keys::{initial_keys, packet_keys};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::ring::{default_provider, kx_group};
+use rustls::crypto::WebPkiSupportedAlgorithms;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::quic::{ClientConnection, KeyChange, Version};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use std::sync::{Arc, Mutex};
+use tls::flight::Level;
+
+
+
+
+// ---------------------------------------------------------------------------------------------
+// rustls as a client (copied from crates/tls/tests/rustls_e2e.rs)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct Log(Mutex<Vec<(String, Vec<u8>)>>);
+
+impl rustls::KeyLog for Log {
+    fn log(&self, label: &str, _client_random: &[u8], secret: &[u8]) {
+        self.0.lock().unwrap().push((label.to_string(), secret.to_vec()));
+    }
+}
+
+impl Log {
+    fn get(&self, label: &str) -> [u8; 32] {
+        let v = self.0.lock().unwrap();
+        let hits: Vec<_> = v.iter().filter(|(l, _)| l == label).collect();
+        assert_eq!(hits.len(), 1, "{label}");
+        hits[0].1.clone().try_into().unwrap()
+    }
+}
+
+/// Test-only: no path validation (the chain is opaque DER), but the CertificateVerify signature
+/// really is checked, with ring.
+#[derive(Debug)]
+struct Verifier {
+    schemes: Vec<SignatureScheme>,
+    algs: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for Verifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _msg: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("TLS 1.2".into()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        msg: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(msg, cert, dss, &self.algs)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.schemes.clone()
+    }
+}
+
+/// The client's transport parameters (preflight C2): `initial_source_connection_id` C1,
+/// `active_connection_id_limit` 4, `initial_max_streams_uni` 3, `initial_max_data` 65536,
+/// `initial_max_stream_data_uni` 16384, `initial_max_stream_data_bidi_local` 16384 (so the server can answer a request).
+fn client_tp() -> Vec<u8> {
+    qc::hex("0f08c1c1c1c1c1c1c1c1 0e0104 090103 040480010000 070480004000 050480004000")
+}
+
+/// A rustls client offering ALPN `h3` and then `pad` 40-byte dummy protocols (the server picks `h3`): `pad` 41-byte
+/// entries more in its ClientHello. A padded client offers P-256 only, so the server answers without a
+/// HelloRetryRequest and the inflated ClientHello is sent once.
+fn rustls_client(pad: usize) -> (ClientConnection, Arc<Log>) {
+    let mut provider = default_provider();
+    provider.kx_groups = if pad == 0 { vec![kx_group::X25519, kx_group::SECP256R1] } else { vec![kx_group::SECP256R1] };
+    let algs = provider.signature_verification_algorithms;
+    let mut c = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Verifier {
+            schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256],
+            algs,
+        }))
+        .with_no_client_auth();
+    let log = Arc::new(Log::default());
+    c.key_log = log.clone();
+    c.alpn_protocols = vec![b"h3".to_vec()];
+    for i in 0..pad {
+        c.alpn_protocols.push(format!("dummy-protocol-{i:025}").into_bytes());
+    }
+    let name = "localhost".try_into().unwrap();
+    (ClientConnection::new(Arc::new(c), Version::V1, name, client_tp()).unwrap(), log)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The test client: rustls plus QUIC packet protection (client view of the keys)
+// ---------------------------------------------------------------------------------------------
+
+/// In-order CRYPTO delivery of one level.
+#[derive(Default)]
+struct Reader {
+    next: u64,
+    held: Vec<(u64, Vec<u8>)>,
+}
+
+impl Reader {
+    fn feed(&mut self, off: u64, data: &[u8]) -> Vec<u8> {
+        self.held.push((off, data.to_vec()));
+        let mut out = Vec::new();
+        loop {
+            let mut moved = false;
+            for (o, d) in &self.held {
+                if *o <= self.next && *o + d.len() as u64 > self.next {
+                    out.extend_from_slice(&d[(self.next - *o) as usize..]);
+                    self.next = *o + d.len() as u64;
+                    moved = true;
+                }
+            }
+            if !moved {
+                return out;
+            }
+        }
+    }
+}
+
+fn idx(l: Level) -> usize {
+    match l {
+        Level::Initial => 0,
+        Level::Handshake => 1,
+        Level::OneRtt => 2,
+    }
+}
+
+fn kind(l: Level) -> PacketKind {
+    match l {
+        Level::Initial => PacketKind::Initial,
+        Level::Handshake => PacketKind::Handshake,
+        Level::OneRtt => PacketKind::OneRtt,
+    }
+}
+
+pub struct Client {
+    tls: ClientConnection,
+    log: Arc<Log>,
+    odcid: [u8; 8],
+    scid: [u8; 8],
+    dcid: Vec<u8>,
+    /// The client view: `rx` is the server's key, `tx` the client's.
+    keys: [Option<KeyPair>; 3],
+    pn: [u64; 3],
+    rx: [Reader; 3],
+    tx_off: [u64; 3],
+    largest: [Option<u64>; 3],
+    /// TLS output not yet put in a packet, by write level.
+    out: Vec<(Level, Vec<u8>)>,
+    level: Level,
+}
+
+/// The frames a test client sends are PING, CRYPTO and STREAM.
+fn dup(fs: &[Frame]) -> Vec<Frame> {
+    fs.iter()
+        .map(|f| match f {
+            Frame::Ping => Frame::Ping,
+            Frame::Crypto { offset, data } => Frame::Crypto { offset: *offset, data: data.clone() },
+            Frame::ConnectionClose { app, error_code, frame_type, reason } => {
+                Frame::ConnectionClose { app: *app, error_code: *error_code, frame_type: *frame_type, reason: reason.clone() }
+            },
+            Frame::Stream { stream_id, offset, data, fin } => {
+                Frame::Stream { stream_id: *stream_id, offset: *offset, data: data.clone(), fin: *fin }
+            },
+            Frame::Ack(a) => Frame::Ack(quic::ack::AckFrame {
+                largest: a.largest,
+                delay: a.delay,
+                first_range: a.first_range,
+                ranges: a.ranges.clone(),
+                ecn: a.ecn,
+            }),
+            _ => panic!("dup"),
+        })
+        .collect()
+}
+
+fn swapped(k: KeyPair) -> KeyPair {
+    KeyPair { rx: k.tx, tx: k.rx }
+}
+
+impl Client {
+    pub fn handshaking(&self) -> bool {
+        self.tls.is_handshaking()
+    }
+
+    pub fn new() -> Client {
+        Client::with_alpn_pad(0)
+    }
+
+    /// A client whose ClientHello carries `pad` 40-byte dummy ALPN protocols after `h3`.
+    pub fn with_alpn_pad(pad: usize) -> Client {
+        Client::with_pad_odcid(pad, qc::S1)
+    }
+
+    /// The largest packet number received at 1-RTT, if any.
+    pub fn largest_one_rtt(&self) -> Option<u64> {
+        self.largest[2]
+    }
+
+    /// A client whose first Initial goes to `odcid` (a server tells connections apart by it).
+    pub fn with_odcid(odcid: [u8; 8]) -> Client {
+        Client::with_pad_odcid(0, odcid)
+    }
+
+    fn with_pad_odcid(pad: usize, odcid: [u8; 8]) -> Client {
+        let (tls, log) = rustls_client(pad);
+        let mut c = Client {
+            tls,
+            log,
+            odcid,
+            scid: qc::C1,
+            dcid: odcid.to_vec(),
+            keys: [Some(swapped(initial_keys(&odcid))), None, None],
+            pn: [0; 3],
+            rx: Default::default(),
+            tx_off: [0; 3],
+            largest: [None; 3],
+            out: Vec::new(),
+            level: Level::Initial,
+        };
+        c.pull();
+        c
+    }
+
+    /// Everything rustls has to send, with the keys of each `KeyChange`.
+    fn pull(&mut self) {
+        loop {
+            let mut buf = Vec::new();
+            let kc = self.tls.write_hs(&mut buf);
+            if !buf.is_empty() {
+                self.out.push((self.level, buf));
+            }
+            match kc {
+                Some(KeyChange::Handshake { .. }) => {
+                    self.level = Level::Handshake;
+                    self.keys[1] = Some(KeyPair {
+                        rx: packet_keys(&self.log.get("SERVER_HANDSHAKE_TRAFFIC_SECRET")),
+                        tx: packet_keys(&self.log.get("CLIENT_HANDSHAKE_TRAFFIC_SECRET")),
+                    });
+                },
+                Some(KeyChange::OneRtt { .. }) => {
+                    self.level = Level::OneRtt;
+                    self.keys[2] = Some(KeyPair {
+                        rx: packet_keys(&self.log.get("SERVER_TRAFFIC_SECRET_0")),
+                        tx: packet_keys(&self.log.get("CLIENT_TRAFFIC_SECRET_0")),
+                    });
+                },
+                None => return,
+            }
+        }
+    }
+
+    /// The pending TLS output as CRYPTO frames at each level's next offset.
+    fn crypto_parts(&mut self) -> Vec<(Level, Vec<Frame>)> {
+        let mut parts: Vec<(Level, Vec<Frame>)> = Vec::new();
+        for (l, d) in std::mem::take(&mut self.out) {
+            let off = self.tx_off[idx(l)];
+            self.tx_off[idx(l)] += d.len() as u64;
+            parts.push((l, vec![Frame::Crypto { offset: off, data: d }]));
+        }
+        parts
+    }
+
+    fn packet(&mut self, l: Level, frames: Vec<Frame>, padding: usize) -> Vec<u8> {
+        let i = idx(l);
+        let pn = self.pn[i];
+        self.pn[i] += 1;
+        let p = OutPacket {
+            kind: kind(l),
+            dcid: self.dcid.clone(),
+            scid: self.scid.to_vec(),
+            pn,
+            pn_len: 4,
+            frames,
+            padding,
+            spin: false,
+        };
+        let mut v = Vec::new();
+        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
+        v
+    }
+
+    /// One datagram of coalesced packets, Initial then Handshake then 1-RTT (RFC 9000 §12.2). An
+    /// Initial packet is padded so that the datagram is 1200 bytes.
+    pub fn dgram(&mut self, parts: Vec<(Level, Vec<Frame>)>) -> Vec<u8> {
+        let mut parts = parts;
+        parts.sort_by_key(|(l, _)| idx(*l));
+        let mut rest = Vec::new();
+        for (l, f) in parts.iter().filter(|(l, _)| *l != Level::Initial) {
+            let p = self.packet(*l, dup(f), 0);
+            rest.extend(p);
+        }
+        let mut out = Vec::new();
+        if let Some((_, f)) = parts.iter().find(|(l, _)| *l == Level::Initial) {
+            let pn = self.pn[0];
+            let want = 1200 - rest.len();
+            let mut padding = 0;
+            loop {
+                self.pn[0] = pn;
+                let p = self.packet(Level::Initial, dup(f), padding);
+                if p.len() == want {
+                    out = p;
+                    break;
+                }
+                // The Length varint can grow a byte with the padding.
+                if p.len() > want {
+                    padding -= p.len() - want;
+                } else {
+                    padding += want - p.len();
+                }
+            }
+        }
+        out.extend(rest);
+        out
+    }
+
+    /// The pending ClientHello, taken out of the pending output: the caller puts its bytes in packets itself.
+    pub fn take_ch(&mut self) -> Vec<u8> {
+        let out = std::mem::take(&mut self.out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, Level::Initial);
+        let ch = out[0].1.clone();
+        assert_eq!(self.tx_off[0], 0);
+        self.tx_off[0] = ch.len() as u64;
+        ch
+    }
+
+    /// One padded Initial datagram carrying `ch[a..b]` at offset `a`.
+    pub fn ch_dgram(&mut self, ch: &[u8], a: usize, b: usize) -> Vec<u8> {
+        self.dgram(vec![(Level::Initial, vec![Frame::Crypto { offset: a as u64, data: ch[a..b].to_vec() }])])
+    }
+
+    /// One padded Initial datagram carrying a CONNECTION_CLOSE (NO_ERROR).
+    pub fn close_dgram(&mut self) -> Vec<u8> {
+        self.dgram(vec![(
+            Level::Initial,
+            vec![Frame::ConnectionClose { app: false, error_code: 0, frame_type: 0, reason: vec![] }],
+        )])
+    }
+
+    /// Everything pending, as one datagram (none when nothing is pending), with `extra_one_rtt`
+    /// last.
+    pub fn datagrams(&mut self, extra_one_rtt: Option<Vec<Frame>>) -> Vec<Vec<u8>> {
+        let mut parts = self.crypto_parts();
+        if let Some(f) = extra_one_rtt {
+            parts.push((Level::OneRtt, f));
+        }
+        if parts.is_empty() {
+            return vec![];
+        }
+        vec![self.dgram(parts)]
+    }
+
+    /// A client-side opener (preflight C3): `open_datagram` parses frames as a server does and
+    /// rejects HANDSHAKE_DONE. CRYPTO goes in order to rustls.
+    pub fn absorb(&mut self, d: &[u8]) -> Vec<(PacketKind, Vec<Frame>)> {
+        let mut res = Vec::new();
+        let mut i = 0;
+        while i < d.len() {
+            let (l, o, end) = match parse_header(&d[i..], self.scid.len()).expect("header") {
+                Header::Long { ty: LongType::Initial, scid, pn_offset, packet_end, .. } => {
+                    if self.dcid == self.odcid.to_vec() {
+                        self.dcid = scid;
+                    }
+                    (Level::Initial, pn_offset, packet_end)
+                },
+                Header::Long { ty: LongType::Handshake, pn_offset, packet_end, .. } => {
+                    (Level::Handshake, pn_offset, packet_end)
+                },
+                Header::Short { pn_offset, .. } => (Level::OneRtt, pn_offset, d.len() - i),
+                h => panic!("unexpected {:?}", h),
+            };
+            let pkt = &d[i..i + end];
+            i += end;
+            let k = match &self.keys[idx(l)] {
+                Some(k) => k.rx,
+                None => panic!("server sent a {:?} packet to a client without keys", l),
+            };
+            let u = remove_hp(pkt, o, &k.hp).0;
+            let n = (u[0] & 3) as usize + 1;
+            let mut t = 0u64;
+            for b in &u[o..o + n] {
+                t = t << 8 | *b as u64;
+            }
+            let pn = decode_pn(self.largest[idx(l)], t, n as u8);
+            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..]).expect("server packet opens");
+            self.largest[idx(l)] = Some(self.largest[idx(l)].map_or(pn, |x| x.max(pn)));
+            let mut frames = Vec::new();
+            let mut p = 0;
+            while p < pt.len() {
+                let (ty, m) = parse_frame_type(&pt[p..]).unwrap();
+                if ty == 0x1e {
+                    frames.push(Frame::HandshakeDone);
+                    p += m;
+                    continue;
+                }
+                let (f, q) = parse_frame_body(ty, &pt[p + m..]).unwrap();
+                p += m + q;
+                frames.push(f);
+            }
+            for f in &frames {
+                if let Frame::Crypto { offset, data } = f {
+                    let bytes = self.rx[idx(l)].feed(*offset, data);
+                    if !bytes.is_empty() {
+                        self.tls.read_hs(&bytes).expect("rustls accepts the server's bytes");
+                        self.pull();
+                    }
+                }
+            }
+            res.push((kind(l), frames));
+        }
+        res
+    }
+}
+
+pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
+
+use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
+use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use shell::io::{Io, RAND_POOL};
+use shell::server::Server;
+use shell::theorem::{Addr, MAX_RECV};
+use shell::units_g::qsg_needs::ShippedUnits;
+use std::collections::VecDeque;
+
+
+fn addr(port: u16) -> Addr {
+    let mut b = [0u8; 19];
+    b[0] = 4;
+    b[11] = 0xff;
+    b[12] = 0xff;
+    b[13..17].copy_from_slice(&[127, 0, 0, 1]);
+    b[17..19].copy_from_slice(&port.to_be_bytes());
+    Addr { b }
+}
+
+/// Datagrams in, datagrams out, a clock that moves one microsecond per read, and bytes that no two `random` calls share.
+struct MockIo {
+    inq: VecDeque<(Vec<u8>, Addr)>,
+    out: Vec<(Vec<u8>, Addr)>,
+    now: u64,
+    draws: u64,
+    idle: u32,
+}
+
+impl Io for MockIo {
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+        match self.inq.pop_front() {
+            Some((d, a)) => {
+                buf[..d.len()].copy_from_slice(&d);
+                Some((d.len(), a))
+            },
+            None => {
+                // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
+                self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
+                self.idle += 1;
+                None
+            },
+        }
+    }
+    fn send(&mut self, d: &[u8], to: Addr) -> bool {
+        self.out.push((d.to_vec(), to));
+        true
+    }
+    fn clock(&mut self) -> u64 {
+        self.now += 1;
+        self.now
+    }
+    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+        self.draws += 1;
+        for (i, x) in out.iter_mut().enumerate() {
+            *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
+        }
+    }
+    fn log(&mut self, _line: &[u8]) {}
+}
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../os/tests/data/");
+
+struct Rig {
+    s: Option<Server<'static, ShippedUnits<'static>>>,
+    io: MockIo,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        Rig::with(&std::fs::read(format!("{DATA}cert.pem")).unwrap(), &std::fs::read(format!("{DATA}key.pem")).unwrap())
+            .expect("boot")
+    }
+
+    /// The server booted on these PEM bytes; `None` when the verified loader refuses them.
+    fn with(cert: &[u8], key: &[u8]) -> Option<Rig> {
+        let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
+        let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
+        let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
+        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0 };
+        let s = Server::boot(&args, &files, true, &mut io, cfg)?;
+        Some(Rig { s: Some(s), io })
+    }
+
+    /// Feeds `ds` from `from`, then turns until a turn reads nothing and sends nothing three times running; returns the
+    /// server's datagrams.
+    fn exchange(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.io.inq.extend(ds.into_iter().map(|d| (d, from.clone())));
+        let mut quiet = 0;
+        for _ in 0..100_000 {
+            let n = self.io.out.len();
+            let had = self.io.inq.len();
+            self.s = Some(Server::turn(self.s.take().unwrap(), &mut self.io));
+            if self.io.out.len() == n && had == 0 {
+                quiet += 1;
+                if quiet == 3 {
+                    return std::mem::take(&mut self.io.out).into_iter().map(|(d, _)| d).collect();
+                }
+            } else {
+                quiet = 0;
+            }
+        }
+        panic!("the server never went quiet");
+    }
+}
+
+fn absorb_all(c: &mut Client, ds: &[Vec<u8>], got: &mut Vec<(u64, Vec<u8>)>) -> Vec<PacketKind> {
+    let mut kinds = Vec::new();
+    for r in ds {
+        for (k, frames) in c.absorb(r) {
+            kinds.push(k);
+            for f in frames {
+                if let (PacketKind::OneRtt, Frame::Stream { stream_id, offset, data, .. }) = (k, f) {
+                    let i = match got.iter().position(|(id, _)| *id == stream_id) {
+                        Some(i) => i,
+                        None => {
+                            got.push((stream_id, Vec::new()));
+                            got.len() - 1
+                        },
+                    };
+                    assert_eq!(got[i].1.len() as u64, offset);
+                    got[i].1.extend_from_slice(&data);
+                }
+            }
+        }
+    }
+    kinds
+}
+
+fn step(r: &mut Rig, c: &mut Client, from: Addr, ds: Vec<Vec<u8>>, got: &mut Vec<(u64, Vec<u8>)>) -> Vec<PacketKind> {
+    let out = r.exchange(from, ds);
+    absorb_all(c, &out, got)
+}
+
+fn get() -> Vec<u8> {
+    let fl = |n: &[u8], v: &[u8]| FieldLine { name: n.to_vec(), value: v.to_vec() };
+    let mut b = Vec::new();
+    encode_field_section(&[fl(b":method", b"GET"), fl(b":scheme", b"https"), fl(b":authority", b"localhost"), fl(b":path", b"/")], &mut b);
+    let mut out = Vec::new();
+    serialize_frame_header(0x01, b.len() as u64, &mut out);
+    out.extend(b);
+    out
+}
+
+fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {
+    Frame::Stream { stream_id: id, offset: off, data: d.to_vec(), fin }
+}
+
+fn check_response(w: &[u8]) {
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w) else { panic!("no HEADERS") };
+    let end = hdr_len + len as usize;
+    let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
+    assert_eq!(fields.len(), 2);
+    assert_eq!((&fields[0].name[..], &fields[0].value[..]), (&b":status"[..], &b"200"[..]));
+    assert_eq!((&fields[1].name[..], &fields[1].value[..]), (&b"content-type"[..], &b"text/plain"[..]));
+    let body = shell::handler::RESPONSE_BODY;
+    let mut data = vec![0x00, body.len() as u8];
+    data.extend_from_slice(body);
+    assert_eq!(&w[end..], &data[..]);
+}
+
+/// The handshake, `rounds` at most, through the server.
+fn handshake(r: &mut Rig, c: &mut Client, from: &Addr, got: &mut Vec<(u64, Vec<u8>)>) {
+    for round in 0..8u64 {
+        if !c.handshaking() && round > 1 {
+            break;
+        }
+        let ds = c.datagrams(None);
+        step(r, c, from.clone(), ds, got);
+    }
+    assert!(!c.handshaking());
+}
+
+fn serve(requests: u64) -> Vec<(u64, Vec<u8>)> {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50000);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    // One request per datagram here; `two_requests_in_one_datagram_both_answered` sends both at once (C34).
+    for i in 0..requests {
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i, 0, &get(), true));
+        let ds = c.datagrams(Some(frames));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    // A later datagram lets a response that waited for room go out.
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    got
+}
+
+#[test]
+fn get_gets_the_static_response() {
+    let got = serve(1);
+    let r = got.iter().find(|(id, _)| *id == 0).expect("a response on stream 0");
+    check_response(&r.1);
+}
+
+#[test]
+fn two_requests_answered_in_order() {
+    let got = serve(2);
+    for id in [0, 4] {
+        let r = got.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no response on stream {id}"));
+        check_response(&r.1);
+    }
+}
+
+/// C34 regression (docs/rca/2026-12-13-second-request-dropped.md): two requests in one datagram are both answered,
+/// the second from the glue's held heads on a later unit.
+#[test]
+fn two_requests_in_one_datagram_both_answered() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50002);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let frames = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true), stream(4, 0, &get(), true)];
+    let ds = c.datagrams(Some(frames));
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    for id in [0, 4] {
+        let r = got.iter().find(|(i, _)| *i == id).unwrap_or_else(|| panic!("no response on stream {id}"));
+        check_response(&r.1);
+    }
+}
+
+/// D13 through the shell: an inflated ClientHello whose bytes `[1, N)` came first, then the 1-byte gap fill. The
+/// turns that follow pump the backlog, so the server's replies hold its Initial and Handshake flight; the exchange then
+/// completes and the static response arrives, with no other datagram needed to move the handshake on.
+#[test]
+fn gap_filled_client_hello_completes_without_another_datagram() {
+    let mut r = Rig::new();
+    let mut c = Client::with_alpn_pad(200);
+    let from = addr(50001);
+    let mut got = Vec::new();
+    let ch = c.take_ch();
+    assert!(ch.len() >= 8192);
+    let mut ds = Vec::new();
+    let mut a = 1;
+    while a < ch.len() {
+        let b = (a + 1100).min(ch.len());
+        ds.push(c.ch_dgram(&ch, a, b));
+        a = b;
+    }
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let gap = c.ch_dgram(&ch, 0, 1);
+    let kinds = step(&mut r, &mut c, from.clone(), vec![gap], &mut got);
+    assert!(kinds.contains(&PacketKind::Initial) && kinds.contains(&PacketKind::Handshake), "{kinds:?}");
+    for round in 0..8u64 {
+        if !c.handshaking() && round > 1 {
+            break;
+        }
+        let ds = c.datagrams(None);
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    assert!(!c.handshaking());
+    let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    for _ in 0..4 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    let r = got.iter().find(|(id, _)| *id == 0).expect("a response on stream 0");
+    check_response(&r.1);
+}
+
+
+// ---- the deleted shell.rs and initial_exchange.rs, through `Server` ---------------------------------------------------
+
+fn pem(f: &str) -> Vec<u8> {
+    std::fs::read(format!("{DATA}{f}")).unwrap()
+}
+
+#[test]
+fn loads_p256_pem() {
+    assert!(Rig::with(&pem("cert.pem"), &pem("key.pem")).is_some());
+}
+
+#[test]
+fn rejects_mismatched_key() {
+    assert!(Rig::with(&pem("cert.pem"), &pem("leaf-key.pem")).is_none());
+}
+
+#[test]
+fn rejects_rsa_key() {
+    assert!(Rig::with(&pem("cert.pem"), &pem("rsa-key.pem")).is_none());
+}
+
+#[test]
+fn loader_fails_closed() {
+    let (cert, key, leaf_key) = (pem("cert.pem"), pem("key.pem"), pem("leaf-key.pem"));
+    let cat = |a: &[u8], b: &[u8]| [a, b].concat();
+    let keys = String::from_utf8(key.clone()).unwrap();
+    // Two keys, a key in the certificate file, junk outside blocks, a damaged body.
+    assert!(Rig::with(&cert, &cat(&key, &leaf_key)).is_none());
+    assert!(Rig::with(&cat(&cert, &key), &key).is_none());
+    // Junk outside blocks is accepted by the verified loader (RFC 7468 allows explanatory text), unlike the legacy one.
+    assert!(Rig::with(&cert, &cat(b"junk\n", &key)).is_some());
+    assert!(Rig::with(&cert, keys.replace("MIG", "MIH").as_bytes()).is_none());
+    assert!(Rig::with(&cert, keys.replace("-----END PRIVATE KEY-----", "-----END KEY-----").as_bytes()).is_none());
+    assert!(Rig::with(b"", &key).is_none());
+    assert!(Rig::with(&cert, b"").is_none());
+}
+
+fn assert_a2_close(d: &[u8]) {
+    use quic::aead::KeyPair;
+    let kc = [Some(KeyPair { rx: qc::SERVER, tx: qc::CLIENT }), None, None];
+    let (p, used) = quic::protect::unprotect(d, &kc, &[None; 3]).0.ok().unwrap();
+    assert_eq!(used, d.len());
+    let p = p.unwrap();
+    assert!(matches!(p.kind, PacketKind::Initial));
+    assert!(p.dcid.is_empty());
+    assert_eq!(p.scid.len(), 8);
+    assert_eq!(p.pn, 0);
+    assert_eq!(p.frames, [Frame::ConnectionClose { app: false, error_code: 0x178, frame_type: 0, reason: vec![] }]);
+}
+
+/// A.2's Initial (a ClientHello without h3) is answered by one Initial holding CONNECTION_CLOSE 0x178; the same
+/// datagram again finds the registered connection (no second connection, nothing else sent that fails).
+#[test]
+fn a2_gets_close_0x178() {
+    let mut r = Rig::new();
+    let out = r.exchange(addr(1), vec![qc::A2.to_vec()]);
+    assert_eq!(out.len(), 1);
+    assert_a2_close(&out[0]);
+    assert!(r.exchange(addr(1), vec![qc::A2.to_vec()]).len() <= 1);
+}
+
+/// A connection that timed out is gone: the same Initial from the same address is accepted again.
+#[test]
+fn timeout_close_frees_slot() {
+    let mut r = Rig::new();
+    assert_eq!(r.exchange(addr(1), vec![qc::A2.to_vec()]).len(), 1);
+    r.io.now += 60_000_000;
+    r.exchange(addr(1), vec![]);
+    r.io.now += 60_000_000;
+    let out = r.exchange(addr(1), vec![qc::A2.to_vec()]);
+    assert_eq!(out.len(), 1);
+    assert_a2_close(&out[0]);
+}
+
+/// One random pool per turn (2026-11-07 audit finding 4): the pool the turn draws is the only one it uses.
+#[test]
+fn one_random_draw_per_turn() {
+    let mut r = Rig::new();
+    let d0 = r.io.draws;
+    assert_eq!(d0, 1, "boot draws the table key's pool");
+    r.io.inq.push_back((qc::A2.to_vec(), addr(1)));
+    r.io.inq.push_back((qc::A2.to_vec(), addr(1)));
+    r.s = Some(Server::turn(r.s.take().unwrap(), &mut r.io));
+    r.s = Some(Server::turn(r.s.take().unwrap(), &mut r.io));
+    assert_eq!(r.io.draws, d0 + 2);
+    assert_eq!(r.io.out.len(), 2);
+}
+
+fn initial_1199() -> Vec<u8> {
+    use quic::datagram::OutPacket;
+    let p = OutPacket {
+        kind: PacketKind::Initial,
+        dcid: qc::S1.to_vec(),
+        scid: vec![],
+        pn: 2,
+        pn_len: 4,
+        frames: vec![Frame::Crypto { offset: 0, data: qc::A2_CRYPTO.to_vec() }],
+        padding: 916,
+        spin: false,
+    };
+    let mut d = Vec::new();
+    quic::protect::protect(&p, &qc::CLIENT, &mut d);
+    assert_eq!(d.len(), 1199);
+    d
+}
+
+#[test]
+fn initial_1199_ignored() {
+    let mut r = Rig::new();
+    assert!(r.exchange(addr(1), vec![initial_1199()]).is_empty());
+    let out = r.exchange(addr(1), vec![qc::A2.to_vec()]);
+    assert_eq!(out.len(), 1);
+    assert_a2_close(&out[0]);
+}
+
+fn unknown_version(len: usize) -> Vec<u8> {
+    let mut d = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 0x08];
+    d.extend_from_slice(&qc::S1);
+    d.push(0);
+    d.resize(len, 0);
+    d
+}
+
+fn vn_reply() -> Vec<u8> {
+    let mut exp = vec![0xc0, 0, 0, 0, 0, 0x00, 0x08];
+    exp.extend_from_slice(&qc::S1);
+    exp.extend_from_slice(&[0, 0, 0, 1]);
+    exp
+}
+
+const PROBE_DCID: [u8; 8] = [0xa5; 8];
+const PROBE_SCID: [u8; 4] = [0x5a; 4];
+
+/// An unknown-version Initial whose connection IDs differ from `unknown_version`'s.
+fn probe() -> Vec<u8> {
+    let mut d = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 0x08];
+    d.extend_from_slice(&PROBE_DCID);
+    d.push(PROBE_SCID.len() as u8);
+    d.extend_from_slice(&PROBE_SCID);
+    d.resize(1200, 0);
+    d
+}
+
+fn probe_vn() -> Vec<u8> {
+    let mut exp = vec![0xc0, 0, 0, 0, 0, PROBE_SCID.len() as u8];
+    exp.extend_from_slice(&PROBE_SCID);
+    exp.push(PROBE_DCID.len() as u8);
+    exp.extend_from_slice(&PROBE_DCID);
+    exp.extend_from_slice(&[0, 0, 0, 1]);
+    exp
+}
+
+#[test]
+fn unknown_version_gets_one_vn() {
+    let mut r = Rig::new();
+    assert_eq!(r.exchange(addr(1), vec![probe()]), vec![probe_vn()]);
+    assert_eq!(r.exchange(addr(1), vec![unknown_version(1200)]), vec![vn_reply()]);
+}
+
+#[test]
+fn small_unknown_version_dropped() {
+    let mut r = Rig::new();
+    assert!(r.exchange(addr(1), vec![unknown_version(1199)]).is_empty());
+}

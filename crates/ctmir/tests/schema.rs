@@ -1,7 +1,6 @@
 use ctmir::json::{parse, Json};
 use ctmir::mir::*;
 use ctmir::schema::decode;
-use std::time::Instant;
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
 
@@ -105,11 +104,10 @@ fn dumps() {
         let file = p.file_name().unwrap().to_string_lossy().into_owned();
         if !(file.starts_with("mir-") && file.ends_with(".json")) { continue; }
         let name = p.strip_prefix(&dir).unwrap().display().to_string();
-        let t = Instant::now();
         let m = dec(&std::fs::read(&p).unwrap()).unwrap_or_else(|| panic!("{name}: not serde's shape"));
         let bodies: Vec<_> = m.insts.iter().filter_map(|i| i.body.as_ref().map(|b| (&i.name, format!("{b:?}")))).collect();
         let unk: Vec<_> = bodies.iter().filter(|(_, d)| d.contains("Unknown(")).collect();
-        eprintln!("{name}: {:?}, {} insts, {} bodies, {} with Unknown", t.elapsed(), m.insts.len(), bodies.len(), unk.len());
+        eprintln!("{name}: {} insts, {} bodies, {} with Unknown", m.insts.len(), bodies.len(), unk.len());
         for (i, d) in unk { eprintln!("  {}: {:?}", String::from_utf8_lossy(i), unknown_names(d)); }
         let d = format!("{m:?}");
         if d.contains("Unknown(") {

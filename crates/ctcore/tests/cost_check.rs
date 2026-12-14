@@ -26,11 +26,13 @@ fn body(nargs: usize, params: Vec<Ty>, n: usize, blocks: Vec<Block>) -> Body {
     let mut locals = vec![Ty::Unit];
     locals.extend(params);
     while locals.len() < n { locals.push(usz()); }
-    Body { nargs, locals, blocks }
+    Body { nargs, locals, blocks, mark: Mark::Plain }
 }
 
 fn v(x: usize) -> Atom { Atom::Val(x, U) }
 fn len(x: usize) -> Atom { Atom::Len(x) }
+/// The extend/to_vec charges' atom: `elems` of the argument, exactly.
+fn elems(x: usize) -> Atom { Atom::Elems(x) }
 fn c(n: u64) -> Atom { Atom::Const(n) }
 fn gap(a: Atom, b: Atom) -> Atom { Atom::Gap(Box::new(a), Box::new(b)) }
 fn m0(n: u64) -> Mono { Mono { coef: n, atoms: vec![] } }
@@ -275,7 +277,7 @@ fn accepts_len_cost_intrinsic() {
     ]);
     let ct = cert(vec![
         bc(vec![], poly(vec![m1(1, len(1)), m0(3)])),
-        bc(vec![], poly(vec![m1(1, len(12)), m0(2)])),
+        bc(vec![], poly(vec![m1(1, elems(12)), m0(2)])),
         bc(vec![], konst(1)),
     ]);
     one_tight(b, ct);
@@ -284,7 +286,7 @@ fn accepts_len_cost_intrinsic() {
 fn len_callee() -> (Body, Cert) { len_callee_of(slice()) }
 fn len_callee_of(param: Ty) -> (Body, Cert) {
     let b = body(1, vec![param], 2, vec![blk(vec![], intr(Intrinsic::SliceToVec, vec![cp(1)], 0, 1)), ret()]);
-    (b, cert(vec![bc(vec![], poly(vec![m1(1, len(1)), m0(2)])), bc(vec![], konst(1))]))
+    (b, cert(vec![bc(vec![], poly(vec![m1(1, elems(1)), m0(2)])), bc(vec![], konst(1))]))
 }
 
 #[test]
@@ -307,8 +309,8 @@ fn accepts_call_with_summary() {
     ]);
     let (g, gc) = len_callee();
     let ct = cert(vec![
-        bc(vec![], poly(vec![m1(2, len(1)), m0(7)])),
-        bc(vec![], poly(vec![m1(1, len(1)), m0(4)])),
+        bc(vec![], poly(vec![m1(2, elems(1)), m0(7)])),
+        bc(vec![], poly(vec![m1(1, elems(1)), m0(4)])),
         bc(vec![], konst(1)),
     ]);
     assert_tight(&Program { fns: vec![main, g] }, &[ct, gc]);
@@ -390,8 +392,8 @@ fn settings_ok_prog() -> Program {
         /* 15 */ blk(vec![asg(0, Rvalue::Use(kb(1)))], Term::Goto(17)),
         /* 16 */ blk(vec![], Term::Goto(17)),
         /* 17 */ ret(),
-    ] };
-    let leaf = Body { nargs: 1, locals: vec![b(), t()], blocks: vec![ret()] };
+    ], mark: Mark::Plain };
+    let leaf = Body { nargs: 1, locals: vec![b(), t()], blocks: vec![ret()], mark: Mark::Plain };
     Program { fns: vec![main, leaf] }
 }
 fn settings_ok_cert(entry: u64) -> Cert {
@@ -461,7 +463,7 @@ fn prefix_prog() -> Program {
         /* 21 */ blk(vec![], Term::Goto(22)),
         /* 22 */ blk(vec![], Term::Goto(23)),
         /* 23 */ ret(),
-    ] };
+    ], mark: Mark::Plain };
     Program { fns: vec![main] }
 }
 fn prefix_cert(entry: u64) -> Cert {
@@ -507,7 +509,7 @@ fn take_str_prog() -> Program {
         /* 4 */ blk(vec![], intr(Intrinsic::SliceToVec, vec![cp(6)], 0, 5)),
         /* 5 */ blk(vec![], Term::Goto(6)),
         /* 6 */ ret(),
-    ] };
+    ], mark: Mark::Plain };
     Program { fns: vec![main] }
 }
 fn take_str_cert(entry: u64) -> Cert {
@@ -516,7 +518,7 @@ fn take_str_cert(entry: u64) -> Cert {
         bc(vec![], poly(vec![])),
         bc(vec![], poly(vec![m1(1, len(2)), m0(4)])),
         bc(vec![], konst(3)),
-        bc(vec![], poly(vec![m1(1, len(6)), m0(3)])),
+        bc(vec![], poly(vec![m1(1, elems(6)), m0(3)])),
         bc(vec![], konst(2)),
         bc(vec![], konst(1)),
     ])
@@ -628,7 +630,7 @@ fn call_on_arg_prog(param: fn() -> Ty, next: Mono, mut entry: Vec<Mono>) -> (Pro
     let param = param();
     let main = body(2, vec![param, usz()], 4, vec![blk(vec![], call(1, vec![cp(1)], 3, 1)), ret()]);
     let (g, gc) = len_callee_of(param2);
-    entry.push(m1(1, len(1)));
+    entry.push(m1(1, elems(1)));
     assert!(entry.len() == 3);
     (Program { fns: vec![main, g] }, [one_atom_next(next, entry), gc])
 }

@@ -534,6 +534,7 @@ proof fn lemma_ftail(t1: Seq<(Vec<u8>, Json)>, t2: Seq<(Vec<u8>, Json)>, x1: Seq
     ensures jeqf(t1, t2), x1 == x2,
     decreases t1, 0nat,
 {
+    hide(fitem);
     if t1.len() == 0 && t2.len() == 0 {
         assert(fft(t1) + x1 =~= x1 && fft(t2) + x2 =~= x2);
     } else if t1.len() == 0 {

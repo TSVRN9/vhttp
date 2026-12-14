@@ -11,6 +11,11 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 }
 # A Cargo.lock that cargo would rewrite fails here, so every later cargo call can rely on it.
 (cd "$root" && cargo metadata --locked --format-version 1 > /dev/null) || { echo "verify.sh: cargo metadata --locked failed" >&2; exit 1; }
+# Conflict-marker gate (C21): no tracked file holds an unresolved merge conflict.
+"$root/scripts/conflict-markers.sh" "$root" || exit 1
+"$root/scripts/gates-wired.sh" "$root" || exit 1
+# Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.
+"$root/scripts/stub-gate.sh" --strict "$root" || exit 1
 verus_ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "verify.sh: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
@@ -54,6 +59,18 @@ bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')
 [ -n "$bin" ] || { echo "verify.sh: no ok line in ct-binary's output" >&2; exit 1; }
 # Quote gate: duvet report exits 0 on a `//#` quote that is not in the RFC text.
 "$root/scripts/check-quotes.sh" || exit 1
+# Generated-view gate (QC-9): quic's conn vocabulary, step relations, unfold and bridge lemmas are what tools/sc_conn_view.py
+# writes from quic::conn today (regenerate and compare), so the bridge Verus checks is the one for the current source.
+python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" || exit 1
+# Generated step relations (docs/rca/2026-12-07-sc-rel-stale.md): the four api_spec files tools/sc_rel.py writes from the ensures
+# relations today (regenerate and compare), so a hand edit or a drifted source fails here instead of replacing the generator.
+python3 -I "$root/tools/sc_rel.py" --check || exit 1
+# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): tls's
+# budget-less twins, the QPACK static and Huffman tables, their summaries, and the P-256 group constants.
+python3 -I "$root/tools/tls_twin.py" --check || exit 1
+python3 -I "$root/scripts/gen_tables.py" --check || exit 1
+python3 -I "$root/scripts/gen_static_sum.py" --check || exit 1
+python3 -I "$root/scripts/gen_p256_group.py" --check || exit 1
 # Acceptance ratchet: every error-returning exec fn in verus! carries an allowed_ clause or is in the shrinking baseline.
 "$root/scripts/acceptance.sh" || exit 1
 # Citation gate (C1): every allowed_*err predicate, close-code fn and code-mapping spec fn carries an RFC citation with a quote
@@ -71,6 +88,9 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 # evidence resolves, no merged phase owns an open row, TRUSTED.md removal cells name a phase or never (reason), no tracked
 # evidence cites an untracked path; rows are closed, never deleted.
 "$root/scripts/carryovers.sh" "$root" || exit 1
+# Uncalled lemmas (C30, scripts/proof-callers.sh): a proof fn with no caller is listed with why it stays (Verus checks a
+# requires only at a call, so an uncalled lemma's premise can drift unsatisfiable unseen).
+"$root/scripts/proof-callers.sh" "$root" || exit 1
 # Requirements status (C1, scripts/requirements.sh): every docs/requirements.md row has a Status; a ticked row is proved:
 # by a verified fn with an ensures, tested-only rows are open work with an owner phase.
 "$root/scripts/requirements.sh" "$root" || exit 1
@@ -78,10 +98,10 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 "$root/scripts/lint-scripts.sh" || exit 1
 # Gate demos: each cheap gate rejects its canned bad input.
 "$root/scripts/gate-demos.sh" || exit 1
-# Tests: the unverified shell (crates/server) has no proofs, so its tests are its only guard.
+# Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.
 "$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
-# The test floor only grows (a deleted test cannot hide behind the others), and every present external client fetches (F13).
-"$root/scripts/test-floor.sh" "$root" || exit 1
+# Every present external client fetches (F13). (The test-floor history ratchet is retired, owner 2026-12-13: tests carry
+# no guarantee, rule 10; test-gate.sh still holds each crate to tools/test-floor.txt's current counts.)
 "$root/scripts/interop.sh" "$root" || exit 1
 # The tree must still be the one the run started on: an edit or a commit made mid-run leaves the clean line unearned.
 "$root/scripts/clean-tree.sh" "$root" "$head" || {

@@ -584,6 +584,7 @@ proof fn lemma_body_close(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, b: 
         forall|i: int| 0 <= i < b.locals@.len() ==> lowers_ty(m, #[trigger] b.locals@[i].ty, locals[i], tyf()) && !ul_arr(m, b.locals@[i].ty),
         r.len() == b.blocks@.len(), r.len() > 0, r[0], cb.blocks@.len() == b.blocks@.len(),
         blocks_rel(m, pol, ord, b, b.locals@.len(), cb.locals@.len(), r, cb.blocks@, b.blocks@.len()),
+        cb.mark == key_mark(m.insts@[j as int]),
     ensures lowers_body(m, pol, ord, j, cb, r),
 {
     reveal(blocks_rel);
@@ -659,7 +660,7 @@ fn is_ct_attr(t: &Vec<u8>) -> (r: bool)
 }
 
 /// The `#[ct::..]` attributes of the item of `def`, trimmed.
-fn attrs_of(m: &MirCrate, def: DefId) -> (r: Vec<Vec<u8>>)
+pub fn attrs_of(m: &MirCrate, def: DefId) -> (r: Vec<Vec<u8>>)
     ensures views(r@) == item_attrs(*m, def),
 {
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -718,7 +719,7 @@ fn param_name(b: &Body, j: usize) -> (r: Vec<u8>)
     Vec::new()
 }
 
-fn param_names(b: &Body) -> (r: Vec<Vec<u8>>)
+pub fn param_names(b: &Body) -> (r: Vec<Vec<u8>>)
     ensures views(r@) == pnames(*b),
 {
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -838,13 +839,37 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let info = FnInfo {
         path, is_root, attrs: attrs_of(m, x.def), param_names: param_names(b), block_sites, declassify_sites, stmt_sites, inst: j,
     };
-    let cb = c::Body { nargs: b.arg_count, locals, blocks };
+    let mark = x_key_mark(&m.insts[j]);
+    // a marked fn has the budget stub's signature: `tick(Tracked<&mut Budget>, u64)`, `mint(Ghost<nat>)` (review I2)
+    let shape = match mark {
+        c::Mark::Tick => b.arg_count == 2 && locals.len() > 2 && matches!(locals[1], c::Ty::Unit)
+            && matches!(locals[2], c::Ty::Int(c::IntTy::U64)),
+        c::Mark::Mint => b.arg_count == 1 && locals.len() > 1 && matches!(locals[1], c::Ty::Unit),
+        c::Mark::Plain => true,
+    };
+    if !shape {
+        errs.push(err_at(&info.path, b"a budget marker of another signature", copy_bytes(&bsite)));
+        return None;
+    }
+    let cb = c::Body { nargs: b.arg_count, locals, blocks, mark };
     proof {
         assert(cb.locals@.len() == ncore);
         assert(cb.locals@.subrange(0, locals0.len() as int) =~= locals0);
         lemma_body_close(*m, *pol, order@, j as nat, *b, cb, seen@, locals0);
     }
     Some((cb, info, Ghost(seen@)))
+}
+
+/// `key_mark`.
+pub fn x_key_mark(i: &Inst) -> (r: c::Mark)
+    ensures r == key_mark(*i),
+{
+    proof { lemma_key_mark(*i); }
+    let in_mod = match &i.parent_kind { Some(k) => bytes_eq(k.as_slice(), b"Mod"), None => false };
+    if !bytes_eq(i.krate.as_slice(), b"byteq") || !in_mod { c::Mark::Plain }
+    else if bytes_eq(i.path.as_slice(), b"::budget::tick") { c::Mark::Tick }
+    else if bytes_eq(i.path.as_slice(), b"::budget::mint") { c::Mark::Mint }
+    else { c::Mark::Plain }
 }
 
 // ------------------------------------------------------------------ the closure
@@ -937,17 +962,94 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
     order
 }
 
-fn x_has_lt(s: &Vec<u8>) -> (r: bool)
-    ensures r == has_lt(s@),
+fn x_ends_brace(s: &[u8]) -> (r: bool)
+    ensures r == ends_brace(s@),
 {
-    if s.len() < 3 { return false; }
+    s.len() > 0 && s[s.len() - 1] == b'}'
+}
+
+fn x_lt(s: &[u8]) -> (r: usize)
+    ensures r == lt_from(s@, 0),
+{
     let mut i: usize = 0;
-    while i + 2 < s.len()
-        invariant i + 2 <= s@.len(), forall|k: int| 0 <= k < i ==> !(#[trigger] s@[k] == 58u8 && s@[k + 1] == 58u8 && s@[k + 2] == 60u8),
+    while i < s.len()
+        invariant i <= s@.len(), lt_from(s@, 0) == lt_from(s@, i as nat),
         decreases s.len() - i,
     {
-        if s[i] == b':' && s[i + 1] == b':' && s[i + 2] == b'<' { return true; }
+        if s[i] == b'<' { return i; }
         i += 1;
+    }
+    i
+}
+
+fn x_gt(s: &[u8]) -> (r: usize)
+    ensures r == gt_to(s@, s@.len()),
+{
+    let mut j = s.len();
+    while j > 0
+        invariant j <= s@.len(), gt_to(s@, s@.len()) == gt_to(s@, j as nat),
+        decreases j,
+    {
+        if s[j - 1] == b'>' { return j; }
+        j -= 1;
+    }
+    0
+}
+
+/// `a[ai..ai + n] == b[bi..bi + n]`.
+fn x_eq_at(a: &[u8], ai: usize, b: &[u8], bi: usize, n: usize) -> (r: bool)
+    requires ai + n <= a.len(), bi + n <= b.len(),
+    ensures r == (a@.subrange(ai as int, ai + n) == b@.subrange(bi as int, bi + n)),
+{
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n, ai + n <= a.len(), bi + n <= b.len(), a@.subrange(ai as int, ai + i) == b@.subrange(bi as int, bi + i),
+        decreases n - i,
+    {
+        if a[ai + i] != b[bi + i] {
+            proof { assert(a@.subrange(ai as int, ai + n)[i as int] != b@.subrange(bi as int, bi + n)[i as int]); }
+            return false;
+        }
+        proof {
+            assert(a@.subrange(ai as int, ai + i + 1) =~= a@.subrange(ai as int, ai + i).push(a@[ai + i]));
+            assert(b@.subrange(bi as int, bi + i + 1) =~= b@.subrange(bi as int, bi + i).push(b@[bi + i]));
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `angle(name@)` and `frames(name@, root@)`.
+fn x_angle_frames(name: &[u8], root: &[u8]) -> (r: bool)
+    ensures r == (angle(name@) && frames(name@, root@)),
+{
+    let lt = x_lt(name);
+    if lt >= name.len() { return false; }
+    let gt = x_gt(name);
+    proof { lemma_head_tail(name@); }
+    let h = if lt >= 2 && name[lt - 2] == b':' && name[lt - 1] == b':' { lt - 2 } else { lt };
+    let t = if gt > lt { gt } else { name.len() };
+    let tl = name.len() - t;
+    if root.len() < h + tl { return false; }
+    x_eq_at(root, 0, name, 0, h) && x_eq_at(root, root.len() - tl, name, t, tl)
+}
+
+fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
+    requires k < m.items@.len(),
+    ensures r == item_ghost(*m, k as int),
+{
+    let a = &m.items[k].attrs;
+    let mut q: usize = 0;
+    while q < a.len()
+        invariant q <= a@.len(), a@ == m.items@[k as int].attrs@,
+            forall|l: int| 0 <= l < q ==> !#[trigger] ghost_attr(a@[l]@),
+        decreases a.len() - q,
+    {
+        if starts_pub(&a[q], b"#[verus::internal(spec") || starts_pub(&a[q], b"#[verus::internal(proof") {
+            proof { assert(ghost_attr(m.items@[k as int].attrs@[q as int]@)); }
+            return true;
+        }
+        q += 1;
     }
     false
 }
@@ -958,6 +1060,9 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
     ensures r.0 == item_may_be(*m, k as int, root@), r.1 matches Some(j) ==> item_inst(*m, k as int) == Some(j as nat) && j < m.insts@.len(),
 {
     let it = &m.items[k];
+    if x_item_ghost(m, k) {
+        return (false, None);
+    }
     match it.inst {
         Some(id) => match x_inst_idx(m, id) {
             Some(j) => {
@@ -966,7 +1071,8 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
             },
             None => (false, None),
         },
-        None => (bytes_eq(it.name.as_slice(), root) || x_has_lt(&it.name), None),
+        None => (bytes_eq(it.name.as_slice(), root)
+            || (!(x_ends_brace(it.name.as_slice()) && !x_ends_brace(root)) && x_angle_frames(it.name.as_slice(), root)), None),
     }
 }
 
@@ -1013,7 +1119,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
         Ok(j) => j,
         Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
     };
-    if !bind(keys, root, m.insts[j0].def, Some(j0)) {
+    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
         let mut es = Vec::new();
         es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
         return Err(es);

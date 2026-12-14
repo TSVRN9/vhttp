@@ -1,6 +1,7 @@
 //! Received packet numbers, one `RecvPns` per packet number space (RFC 9000 §12.3, §13.2):
 //! duplicate suppression, the ranges an ACK frame reports, and when an ACK is due.
 use vstd::prelude::*;
+use byteq::capvec::CapVec;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -11,7 +12,7 @@ use crate::payload::*;
 
 verus! {
 
-// ponytail: ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3); raise if reordering is deep.
+// Ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3; carryover sc-cf-ack-process).
 pub const MAX_ACK_RANGES: usize = 32;
 
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
@@ -134,6 +135,8 @@ pub struct RecvPns {
     /// The smallest ack-eliciting packet number received since the last ACK was sent.
     unacked_low: Option<u64>,
     seen: Ghost<Set<u64>>,
+    /// Every packet number ever processed in this space, kept across `restart` (ruling CACK-R1).
+    received: Ghost<Set<u64>>,
     /// The ack-eliciting packet numbers received since the last ACK was sent.
     unreported: Ghost<Set<u64>>,
     eliciting_rcvd: Ghost<nat>,
@@ -144,6 +147,12 @@ impl RecvPns {
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@
+    }
+
+    /// Every packet number processed in this space, ever: `seen` survives the space's discard here (`reset`), so a
+    /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
+    pub closed spec fn received_pns(&self) -> Set<u64> {
+        self.received@
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -173,7 +182,7 @@ impl RecvPns {
         requires
             self.wf(),
         ensures
-            self.eliciting_since_ack() > 0 ==> self.has_new() && self.range_count() > 0 && self.ack_only_allowed(),
+            self.eliciting_since_ack() > 0 ==> self.has_new_spec() && self.range_count() > 0 && self.ack_only_allowed_spec(),
     {
     }
 
@@ -250,6 +259,18 @@ impl RecvPns {
     /// The ACK frame for the highest `k + 1` remembered ranges, with ACK Delay `delay`.
     pub closed spec fn ack_candidate(&self, k: nat, delay: u64) -> SpecAck {
         ack_of(self.ranges@, k, delay)
+    }
+
+    /// Every candidate ACK fits `FULL_ACK_LEN` bytes, so a packet keeps the rest of its room.
+    pub proof fn lemma_candidate_len(&self, k: nat, delay: u64)
+        requires
+            self.wf(),
+            k < self.range_count(),
+            delay <= VARINT_MAX,
+        ensures
+            spec_ack_bytes(self.ack_candidate(k, delay)).len() <= FULL_ACK_LEN,
+    {
+        lemma_full_ack_fits(self.ranges@, k, delay);
     }
 
     /// Ranges remembered.
@@ -339,12 +360,16 @@ impl RecvPns {
             r.wf(),
             r.kind_spec() == kind,
             r.seen() == Set::<u64>::empty(),
+            r.received_pns() == Set::<u64>::empty(),
             r.largest_spec() is None,
             r.eliciting_since_ack() == 0,
             !r.has_new_spec(),
             r.eliciting_rcvd() == 0,
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
+            r.range_count() == 0,
+            // CACK-R1's witness (conn/rx_rec.rs `sat_cack_r1`): a fresh space takes any packet number.
+            forall|pn: u64| !#[trigger] r.is_duplicate_spec(pn),
     {
         RecvPns {
             kind,
@@ -357,10 +382,36 @@ impl RecvPns {
             new_since_ack: false,
             unacked_low: None,
             seen: Ghost(Set::empty()),
+            received: Ghost(Set::empty()),
             unreported: Ghost(Set::empty()),
             eliciting_rcvd: Ghost(0),
             ack_only_sent: Ghost(0),
         }
+    }
+
+    /// `new(kind)` for a discarded space, its history (`received_pns`) kept. Constant cost (rule 7): the one value dropped is
+    /// the range list, a `Vec` of at most `MAX_ACK_RANGES` `Copy` pairs (`wf`), freed in one deallocation.
+    pub fn restart(&mut self, kind: PacketKind)
+        requires
+            old(self).wf(),
+        ensures
+            // The cost: the list freed holds at most `MAX_ACK_RANGES` pairs.
+            old(self).range_count() <= MAX_ACK_RANGES,
+            final(self).wf(),
+            final(self).kind_spec() == kind,
+            final(self).seen() == Set::<u64>::empty(),
+            final(self).received_pns() == old(self).received_pns(),
+            final(self).largest_spec() is None,
+            final(self).eliciting_since_ack() == 0,
+            !final(self).has_new_spec(),
+            final(self).eliciting_rcvd() == 0,
+            final(self).ack_only_sent() == 0,
+            final(self).unreported() == Set::<u64>::empty(),
+            final(self).range_count() == 0,
+    {
+        let ghost h = self.received@;
+        *self = RecvPns::new(kind);
+        self.received = Ghost(h);
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -369,7 +420,6 @@ impl RecvPns {
     //# number from the same packet number space.
     /// `pn` was processed already, is below the floor where we can no longer tell, or would
     /// force out a range that may hold an unacknowledged ack-eliciting packet.
-    #[verifier::when_used_as_spec(is_duplicate_spec)]
     pub fn is_duplicate(&self, pn: u64) -> (d: bool)
         requires
             self.wf(),
@@ -411,7 +461,6 @@ impl RecvPns {
         false
     }
 
-    #[verifier::when_used_as_spec(ack_only_allowed_spec)]
     pub fn ack_only_allowed(&self) -> (r: bool)
         ensures
             r == self.ack_only_allowed_spec(),
@@ -419,7 +468,6 @@ impl RecvPns {
         self.eliciting_since_ack > 0
     }
 
-    #[verifier::when_used_as_spec(has_new_spec)]
     pub fn has_new(&self) -> (r: bool)
         ensures
             r == self.has_new_spec(),
@@ -427,7 +475,6 @@ impl RecvPns {
         self.new_since_ack
     }
 
-    #[verifier::when_used_as_spec(largest_spec)]
     pub fn largest(&self) -> (r: Option<u64>)
         ensures
             r == self.largest_spec(),
@@ -435,19 +482,20 @@ impl RecvPns {
         self.largest
     }
 
-    // ponytail: O(ranges) insert; ranges <= 32.
+    // O(ranges) insert, with ranges <= 32 (MAX_ACK_RANGES).
     /// Records `pn`, processed at `now`.
     pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)
         requires
             old(self).wf(),
-            !old(self).is_duplicate(pn),
+            !old(self).is_duplicate_spec(pn),
             pn <= PN_MAX,
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
+            final(self).received_pns() == old(self).received_pns().insert(pn),
             final(self).kind_spec() == old(self).kind_spec(),
-            final(self).largest() == Some(
-                match old(self).largest() {
+            final(self).largest_spec() == Some(
+                match old(self).largest_spec() {
                     Some(l) => if l > pn {
                         l
                     } else {
@@ -462,7 +510,7 @@ impl RecvPns {
                 0nat
             }),
             final(self).ack_only_sent() == old(self).ack_only_sent(),
-            ack_eliciting ==> final(self).ack_only_allowed(),
+            ack_eliciting ==> final(self).ack_only_allowed_spec(),
             !ack_eliciting ==> final(self).eliciting_since_ack() == old(self).eliciting_since_ack()
                 && final(self).first_unacked() == old(self).first_unacked()
                 && final(self).unreported() == old(self).unreported(),
@@ -476,7 +524,7 @@ impl RecvPns {
             } else {
                 Some(now)
             }) && final(self).unreported() == old(self).unreported().insert(pn),
-            final(self).has_new(),
+            final(self).has_new_spec(),
     {
         let ghost s1 = self.seen@.insert(pn);
         let ghost u1 = if ack_eliciting {
@@ -517,6 +565,7 @@ impl RecvPns {
         }
         self.new_since_ack = true;
         self.seen = Ghost(s1);
+        self.received = Ghost(self.received@.insert(pn));
         self.unreported = Ghost(u1);
     }
 
@@ -629,7 +678,7 @@ impl RecvPns {
                     0
                 };
                 match r {
-                    None => self.largest() is None || spec_ack_bytes(
+                    None => self.largest_spec() is None || spec_ack_bytes(
                         self.ack_candidate(0, delay),
                     ).len() > max_len,
                     Some(a) => {
@@ -640,7 +689,7 @@ impl RecvPns {
                             self.ack_candidate(k + 1, delay),
                         ).len() > max_len
                         &&& spec_ack_bytes(a@).len() <= max_len
-                        &&& Some(a.largest) == self.largest()
+                        &&& Some(a.largest) == self.largest_spec()
                         &&& a.ecn is None
                         &&& ack_encodable(a@)
                         &&& rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@)
@@ -684,7 +733,8 @@ impl RecvPns {
             }
             return None;
         }
-        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        // An exact buffer (no growth): at most one pair per range past the first.
+        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
         let mut len = base;
         let mut i: usize = 1;
         let mut full = false;
@@ -697,6 +747,9 @@ impl RecvPns {
                 ranges_ok(r),
                 delay <= VARINT_MAX,
                 ranges@ == ack_pairs(r).take(i - 1),
+                ranges.wf(),
+                ranges.cap() == n,
+                ranges@.len() == i - 1,
                 len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
                 base <= len <= max_len,
                 full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
@@ -734,29 +787,30 @@ impl RecvPns {
         // §13.4 exceptions: see below.
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.1
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# Even if an endpoint does not set an ECT field in packets it sends,
         //# the endpoint MUST provide feedback about ECN markings it receives, if
         //# these are accessible.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.1
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# An endpoint MUST NOT fail ECN validation as a result of
         //# processing an ACK frame that does not increase the largest
         //# acknowledged packet number.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.2
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# If validation fails, then the endpoint MUST disable ECN.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.2
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# Network routing and path elements can
         //# change mid-connection; an endpoint MUST disable ECN if validation
         //# later fails.
+        let ranges = AckRanges::new(ranges);
         Some(AckFrame { largest: hi0, delay, first_range: first, ranges, ecn: None })
     }
 
@@ -782,15 +836,16 @@ impl RecvPns {
     pub fn on_ack_sent(&mut self, ack_only: bool)
         requires
             old(self).wf(),
-            ack_only ==> old(self).ack_only_allowed(),
+            ack_only ==> old(self).ack_only_allowed_spec(),
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen(),
+            final(self).received_pns() == old(self).received_pns(),
             final(self).kind_spec() == old(self).kind_spec(),
-            final(self).largest() == old(self).largest(),
+            final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
-            !final(self).has_new(),
+            !final(self).has_new_spec(),
             final(self).eliciting_rcvd() == old(self).eliciting_rcvd(),
             final(self).ack_only_sent() == old(self).ack_only_sent() + (if ack_only {
                 1nat
@@ -1530,7 +1585,10 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
     }
 }
 
-/// Range `i` of `build_ack`'s frame is range `i + 1` of `r`.
+/// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
+/// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
+/// 2026-11-16-smt-order-fragility's class).
+#[verifier::spinoff_prover]
 proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     requires
         ranges_ok(r),
@@ -1544,7 +1602,13 @@ proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     lemma_walk(r, i as nat);
     assert(a.ranges.take(i) =~= g.take(i));
     assert(a.ranges[i] == g[i]);
+    // Each step of the arithmetic, so no step is left to the solver's search.
+    assert(r[0].0 <= r[0].1 && r[i + 1].0 <= r[i + 1].1);
     assert(r[i + 1].1 + 1 < r[i].0);
+    assert(a.largest - a.first_range == r[0].0);
+    assert(spec_ack_smallest(a.largest - a.first_range, a.ranges.take(i)) == r[i].0);
+    assert(g[i].0 == r[i].0 - r[i + 1].1 - 2);
+    assert(g[i].1 == r[i + 1].1 - r[i + 1].0);
 }
 
 /// `build_ack`'s frame has valid ranges and fits its varints.
@@ -1739,6 +1803,7 @@ proof fn lemma_pairs_step(r: Seq<(u64, u64)>, k: int)
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl RecvPns {
     /// Test support: the range list's allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).

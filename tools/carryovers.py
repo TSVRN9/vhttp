@@ -7,7 +7,9 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   (a tracked path), `commit:SHA` (`git cat-file -e SHA^{commit}`);
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
-  HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`;
+  HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`
+  (`phase-<id>-<lane>`, a lane's integration merge, needs only its phase on the roadmap; git's `.. into <branch>` for a
+  branch other than main, a sync into a lane, is skipped);
 - every TRUSTED.md table row has 4 cells and its last cell is `never (<reason>)` or starts with roadmap ids (every id
   before the first `(`);
 - no tracked `docs/rca/*.md` Evidence bullet (its line and indented continuation lines), TRUSTED.md, docs/requirements.md
@@ -16,7 +18,8 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   file cites is a row of the tsv, and an open one (9b3 Task 12; the class of 9b3 Task 11 review I1: a site citing a
   missing or closed row passed every gate). An id is a token `<prefix>-<word>[-<word>..]`, the longest one, whose prefix
   is one before the first `-` of a tsv id. A token that is a tsv id is always checked. The prefixes in PROSE also begin
-  English words (x-coordinate, cost-root), so an unknown token of theirs fails only after the cue `carryover`,
+  English words or other names (x-coordinate, cost-root, ct-declassify, the TRUSTED.md row kind; `ct` since the
+  phase-9b4 merge brought row ct-drop-capvec), so an unknown token of theirs fails only after the cue `carryover`,
   `carryovers` or `carryover:`, directly or later in a list (`carryovers a, b and x-c`).
   This is a docs-integrity check, not a cost guarantee.
 A missing file, an empty table or tsv, or a git error fails. Row deletion and un-merging are checked by scripts/carryovers.sh."""
@@ -27,7 +30,7 @@ STATUSES = {'merged', 'in progress', 'planned', 'unplanned'}
 UNTRACKED = re.compile(r'\.worktrees/|\.superpowers/|/tmp/|vt-[^/\s`]*-evidence')
 EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
-PROSE = {'x', 'cost'}
+PROSE = {'x', 'cost', 'ct'}
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
 CUE = re.compile(r'carryovers?\s*:?\s*(?:`?[A-Za-z0-9-]+`?\s*(?:,|\band\b|\bor\b)\s*)*`?$')
 
@@ -107,14 +110,21 @@ def check(root):
                                       for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
             raise Fail('docs/roadmap.md: phase %s is merged but its plan / merge cell names no commit that is an ancestor of HEAD' % pid)
     for l in git(root, 'log', '--first-parent', '--merges', '--format=%h %s', 'HEAD').splitlines():
-        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)", l)
+        # a parenthetical (`Merge phase-sc (65e471bb) into phase-sc-x`) may stand between the branch and `into`
+        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)'?(?: \([^)]*\))?(?: into (\S+))?", l)
         if not m:
+            continue
+        # git's default subject for a sync into a lane branch (`Merge branch 'phase-sc' into phase-sc-fct`) says nothing
+        # about main
+        if m.group(3) and m.group(3) != 'main':
             continue
         name = m.group(2)
         pid = name if name in phases else max((p for p in phases if name.startswith(p + '-')), key=len, default=None)
         if pid is None:
             raise Fail('merge %s merges phase-%s, which names no phase of docs/roadmap.md' % (m.group(1), name))
-        if phases[pid] != 'merged':
+        # a lane of a phase (`phase-<pid>-<lane>`, an integration merge) needs its phase on the roadmap, not merged;
+        # the phase's own branch merged (`phase-<pid>`) says the phase is merged
+        if name == pid and phases[pid] != 'merged':
             raise Fail('merge %s merges phase-%s, but docs/roadmap.md says %s is %s' % (m.group(1), name, pid, phases[pid]))
     fns = None
 
@@ -217,6 +227,21 @@ def check(root):
                         if t not in status_of and m.group(2) in PROSE and not CUE.search(com[:m.start()]):
                             continue
                         check_cited(f, i, t, status_of)
+        # the reasons of the CT driver's pinned lists (taint.txt's `# reason`s and the manifests' comments): a reason
+        # citing a closed row says a gap is open that is not (docs/rca/2026-12-08-taint-reason-stale.md)
+        for f in sorted(tracked):
+            if not (f.startswith('tools/ct-driver/') and f.endswith('.txt')):
+                continue
+            for i, l in enumerate(read(root, f).splitlines(), 1):
+                h = l.find('#')
+                if h < 0:
+                    continue
+                com = l[h:]
+                for m in cite.finditer(com):
+                    t = m.group(1)
+                    if t not in status_of and m.group(2) in PROSE and not CUE.search(com[:m.start()]):
+                        continue
+                    check_cited(f, i, t, status_of)
     print('carryovers: %d rows (%d open), roadmap %d phases, ok' % (len(ids), n_open, len(phases)))
 
 

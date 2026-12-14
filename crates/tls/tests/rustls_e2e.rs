@@ -119,7 +119,7 @@ fn cfg(chains: Vec<(Vec<u8>, SigningKey)>) -> ServerConfig {
         .into_iter()
         .map(|(der, key)| CertChain { der: vec![der], chain_schemes: vec![], key })
         .collect();
-    build_config(chains).unwrap()
+    build_config(chains).0.unwrap()
 }
 
 fn ecdsa_chain() -> (Vec<u8>, SigningKey) {
@@ -127,7 +127,7 @@ fn ecdsa_chain() -> (Vec<u8>, SigningKey) {
 }
 
 fn rsa_chain() -> (Vec<u8>, SigningKey) {
-    (RSA_CERT.to_vec(), SigningKey::Rsa(rsa_key()))
+    (RSA_CERT.to_vec(), SigningKey::Rsa(tls::config::RsaKey(rsa_key())))
 }
 
 #[derive(Debug)]
@@ -173,7 +173,7 @@ fn run(
                 t(l, &mut data);
             }
             let mut ev = Vec::new();
-            if let Err(e) = hs.on_crypto(l, &data, &RAND, &mut ev) {
+            if let Err(e) = on_crypto_vec(hs, l, &data, &RAND, &mut ev) {
                 assert!(ev.is_empty());
                 return Err(Fail::Server(e));
             }
@@ -319,7 +319,7 @@ fn rustls_doomed() {
         let mut ch = Vec::new();
         assert!(c.write_hs(&mut ch).is_none());
         let mut ev = Vec::new();
-        assert_eq!(hs.on_crypto(Level::Initial, &ch, &RAND, &mut ev), Err(want), "case {i}");
+        assert_eq!(on_crypto_vec(&mut hs, Level::Initial, &ch, &RAND, &mut ev), Err(want), "case {i}");
         assert!(ev.is_empty(), "case {i}");
     }
 }

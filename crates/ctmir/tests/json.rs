@@ -1,5 +1,4 @@
 use ctmir::json::{obj_get, parse, Json};
-use std::time::Instant;
 
 fn s(b: &[u8]) -> Json { Json::Str(b.to_vec()) }
 
@@ -83,9 +82,8 @@ fn synth(out: &mut Vec<u8>, depth: u32, seed: &mut u64) {
 fn synthetic_perf() {
     let mut doc = Vec::new();
     synth(&mut doc, 5, &mut 1);
-    let t = Instant::now();
     let j = parse(&doc);
-    eprintln!("synthetic: {} bytes parsed in {:?}", doc.len(), t.elapsed());
+    eprintln!("synthetic: {} bytes parsed", doc.len());
     assert!(j.is_some());
 }
 
@@ -109,9 +107,8 @@ fn dumps() {
         if !(file.starts_with("mir-") && file.ends_with(".json")) { continue; }
         let name = p.strip_prefix(&dir).unwrap().display().to_string();
         let b = std::fs::read(&p).unwrap();
-        let t = Instant::now();
         let ok = parse(&b).is_some();
-        eprintln!("{name}: {} bytes, {:?}, {}", b.len(), t.elapsed(), if ok { "ok" } else { "REJECTED" });
+        eprintln!("{name}: {} bytes, {}", b.len(), if ok { "ok" } else { "REJECTED" });
         assert!(ok, "{name} rejected");
         n += 1;
     }

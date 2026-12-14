@@ -1,0 +1,6 @@
+# FD-6 (fd6-mint-turn) fixture: a crate named `shell` whose `server::Server::turn` is the turn root (the one root that may
+# mint), in its own workspace so the other fixtures' dumps do not move.
+# Built only by scripts/ct-check.sh's costrel run, under ct-driver.
+[workspace]
+members = ["shell"]
+resolver = "2"

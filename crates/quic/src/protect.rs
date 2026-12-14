@@ -5,23 +5,12 @@
 //! the payload; `open_datagram` does so for each coalesced packet. `theorem_unprotect_protect`
 //! proves that the receive side undoes the send side.
 //!
-//! Timing (RFC 9001 §9.5), constant time in style: no branch on the packet number or its length
-//! in this module, `put_pn`, `nonce` or `apply_hp`. The header's packet number bytes come from
-//! `put_pn`, which copies the last `pn_len` of 4 computed bytes. The other branches are on
-//! public values: the packet type, the key phase and spin bits, the Length varint (sent in
-//! clear) and which spaces have keys. Not met, a known gap: the packet layout depends on
-//! `pn_len`, namely `put_pn`'s copy length, the offset of everything after the packet number,
-//! the padding count (a datagram padded to a fixed size pads by a count that falls as `pn_len`
-//! grows, and the padding loop runs that many times) and the GCM work over a payload of the
-//! packet length minus `pn_len`; and nothing checks quic at the MIR or binary level.
-//!
-//! On receipt, HP removal, packet number recovery and AEAD run together in `open_one`, with no
-//! branch or loop count on the packet number or its length: `remove_hp` and `read_pn_masked`
-//! touch all 4 candidate packet number bytes, `decode_pn` selects by masks, and no packet is
-//! discarded as a duplicate before AEAD. The branches before HP removal are on public values
-//! (the header, which spaces have keys, the largest packet number processed); the reserved bits
-//! are judged only after AEAD succeeds. Not met, the same gap: the AEAD's associated data and
-//! ciphertext split at `pn_offset + pn_len`, so the GCM work shows `pn_len`.
+//! Timing (RFC 9001 §9.5): the packet number and its length are handled only inside the CT roots of `pkt_ct`
+//! (`seal_ct`, `open_ct`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
+//! the Packet Number field (for a 1-byte packet number 0, with the Length the real length gives) and passes them with
+//! the packet's total length to `seal_ct`; its own work depends on the packet number length only through that public
+//! total. On receipt, `open_one` calls `open_ct` and, once AEAD has accepted the packet, cuts the plaintext's
+//! `pn_len - 1` trailing zeros, judges the reserved bits and parses the payload.
 #[allow(unused_imports)]
 use crypto::aes::*;
 #[allow(unused_imports)]
@@ -45,6 +34,11 @@ use crate::frame::*;
 use crate::header::*;
 use crate::hp::*;
 use crate::payload::*;
+use crate::pkt_ct::*;
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+#[allow(unused_imports)]
+use crypto::gcm_sel::*;
 #[allow(unused_imports)]
 use crate::pn::*;
 
@@ -72,7 +66,7 @@ pub open spec fn protect_ok(p: SpecOutPacket) -> bool {
 
 /// A packet 3d2's `transmit_ok` hands over (P7) is protectable once its packet number is within
 /// `PN_MAX`, which `Connection::poll_transmit` ensures for every packet it returns (`pn <
-/// PN_MAX`; proved in conn.rs by `lemma_transmit_pn_max` from P4 and `SentPackets::wf`).
+/// PN_MAX`; proved in conn.rs by `lemma_transmit_pn_max` from P4 and `wf_pn`).
 pub proof fn lemma_wf_protect_ok(p: SpecOutPacket, la: Option<u64>)
     requires
         out_packet_wf(p, la),
@@ -171,7 +165,7 @@ pub open spec fn rfc_protect_datagram(d: SpecOutDatagram, keys: Seq<Option<SpecK
 // =============================================================================
 
 /// The header's length, and so the packet's, from 3b's header layout.
-proof fn lemma_header_len(p: SpecOutPacket)
+pub(crate) proof fn lemma_header_len(p: SpecOutPacket)
     requires
         out_packet_sized(p),
     ensures
@@ -200,7 +194,7 @@ pub proof fn lemma_rfc_protect_len(p: SpecOutPacket, k: SpecKeys)
 }
 
 /// The keyed packets are at most the datagram, and all of it when every packet is keyed.
-proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
+pub(crate) proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
     requires
         forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
     ensures
@@ -210,6 +204,8 @@ proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
 {
     hide(rfc_protect);
     hide(has_eliciting_initial);
+    hide(protect_ok);
+    hide(out_packet_len);
     if ps.len() > 0 {
         let q = ps.drop_last();
         assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
@@ -237,7 +233,7 @@ proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
 // Exec
 // =============================================================================
 
-fn sidx(k: PacketKind) -> (r: usize)
+pub(crate) fn sidx(k: PacketKind) -> (r: usize)
     ensures
         r == space_idx(k),
 {
@@ -248,85 +244,137 @@ fn sidx(k: PacketKind) -> (r: usize)
     }
 }
 
-/// The padded plaintext: the frames, then `padding` zero bytes.
-fn plaintext(p: &OutPacket) -> (pt: Vec<u8>)
+proof fn bv_first_bytes(t: u8, kp: bool, spin: bool, n: u8)
+    by (bit_vector)
     requires
-        out_packet_sized(p@),
+        t <= 3,
+        1 <= n <= 4,
     ensures
-        pt@ == spec_plaintext(p@),
-        pt@.len() == plaintext_len(p@) < 16384,
+        (0xc0u8 | (t << 4u8) | 0u8) & 3u8 == 0,
+        (0xc0u8 | (t << 4u8) | ((n - 1) as u8)) == ((0xc0u8 | (t << 4u8) | 0u8) | ((n - 1) as u8)),
+        (0x40u8 | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | 0u8) & 3u8 == 0,
+        (0x40u8 | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | ((n - 1) as u8)) == ((0x40u8
+            | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | 0u8) | ((n - 1) as u8)),
 {
-    let ghost pv = p@;
-    let mut pt: Vec<u8> = Vec::new();
-    serialize_payload(p.frames.as_slice(), p.kind, &mut pt);
-    assert(pt@ =~= spec_frames_bytes(pv.frames) + Seq::new(0nat, |j: int| 0u8));
-    let mut i: usize = 0;
-    while i < p.padding
-        invariant
-            i <= p.padding,
-            pv == p@,
-            pt@ == spec_frames_bytes(pv.frames) + Seq::new(i as nat, |j: int| 0u8),
-        decreases p.padding - i,
-    {
-        pt.push(0u8);
-        i += 1;
-        assert(pt@ =~= spec_frames_bytes(pv.frames) + Seq::new(i as nat, |j: int| 0u8));
-    }
-    assert(pt@ =~= spec_plaintext(pv));
-    pt
 }
 
-/// The unprotected header for a plaintext of `pt_len` bytes, and the packet number offset.
-fn header(p: &OutPacket, pt_len: usize) -> (r: (Vec<u8>, usize))
+/// A long header serialized for a 1-byte packet number 0 and the Length an `n`-byte one gives, its last byte
+/// dropped and its packet number length bits set, then the `n`-byte packet number: the header itself.
+pub(crate) proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, n: u8, pl: nat)
+    requires
+        ty != LongType::ZeroRtt,
+        1 <= n <= 4,
+    ensures
+        spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last() == spec_long_head(ty, dcid, scid, 1)
+            + (spec_token_field(ty) + spec_varint((n + pl) as u64)),
+        spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last()[0] & 3 == 0,
+        hdr_pn_len(spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last(), n as nat) + pn_be(
+            pn,
+            n as nat,
+        ) == spec_long_header_bytes(ty, dcid, scid, pn, n, pl),
+{
+    reveal_with_fuel(pn_be, 2);
+    let h1 = spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat);
+    let tail = spec_token_field(ty) + spec_varint((n + pl) as u64);
+    assert((1 + (pl + n - 1)) as u64 == (n + pl) as u64);
+    assert(h1.drop_last() =~= spec_long_head(ty, dcid, scid, 1) + tail);
+    bv_first_bytes(long_type_code(ty), false, false, n);
+    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= spec_long_head(ty, dcid, scid, n) + tail);
+}
+
+/// `lemma_long_prefix` for a short header.
+pub(crate) proof fn lemma_short_prefix(dcid: Seq<u8>, spin: bool, pn: u64, n: u8)
+    requires
+        1 <= n <= 4,
+    ensures
+        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last() == seq![spec_short_first_byte(false, spin, 1)] + dcid,
+        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last()[0] & 3 == 0,
+        hdr_pn_len(spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last(), n as nat) + pn_be(pn, n as nat)
+            == spec_short_header_bytes(dcid, false, spin, pn, n),
+{
+    reveal_with_fuel(pn_be, 2);
+    let h1 = spec_short_header_bytes(dcid, false, spin, 0, 1);
+    assert(h1.drop_last() =~= seq![spec_short_first_byte(false, spin, 1)] + dcid);
+    bv_first_bytes(0, false, spin, n);
+    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= seq![spec_short_first_byte(false, spin, n)] + dcid);
+}
+
+/// The unprotected header of `p` through the byte before its Packet Number field, with the packet number length
+/// bits 0: serialized for a 1-byte packet number 0 (with the Length a `pn_len`-byte one gives), whose byte is then
+/// dropped. With those bits set and the packet number appended it is the header (`pkt_ct::hdr_pn_len`).
+#[verifier::spinoff_prover]
+fn header_prefix(p: &OutPacket, pt_len: usize) -> (r: Vec<u8>)
     requires
         out_packet_sized(p@),
         pt_len == plaintext_len(p@),
     ensures
-        r.0@ == spec_header_bytes(p@),
-        r.1 + p@.pn_len == r.0@.len(),
-        r.1 >= 1,
-        r.0@.len() <= 64,
+        hdr_pn_len(r@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes(p@),
+        1 <= r@.len(),
+        r@[0] & 3 == 0,
 {
+    let ghost pv = p@;
     proof {
-        lemma_header_len(p@);
+        lemma_header_len(pv);
     }
     let mut h: Vec<u8> = Vec::new();
-    let o = match p.kind {
-        PacketKind::OneRtt => serialize_short_header(
-            p.dcid.as_slice(),
-            false,
-            p.spin,
-            p.pn,
-            p.pn_len,
-            &mut h,
-        ),
-        PacketKind::Initial => serialize_long_header(
-            LongType::Initial,
-            p.dcid.as_slice(),
-            p.scid.as_slice(),
-            p.pn,
-            p.pn_len,
-            pt_len + AEAD_TAG_LEN,
-            &mut h,
-        ),
-        PacketKind::Handshake => serialize_long_header(
-            LongType::Handshake,
-            p.dcid.as_slice(),
-            p.scid.as_slice(),
-            p.pn,
-            p.pn_len,
-            pt_len + AEAD_TAG_LEN,
-            &mut h,
-        ),
-    };
-    assert(h@ =~= spec_header_bytes(p@));
-    (h, o)
+    match p.kind {
+        PacketKind::OneRtt => {
+            serialize_short_header(p.dcid.as_slice(), false, p.spin, 0, 1, &mut h);
+            proof {
+                assert(h@ =~= spec_short_header_bytes(pv.dcid, false, pv.spin, 0, 1));
+                lemma_short_prefix(pv.dcid, pv.spin, pv.pn, p.pn_len);
+            }
+        },
+        PacketKind::Initial => {
+            serialize_long_header(
+                LongType::Initial,
+                p.dcid.as_slice(),
+                p.scid.as_slice(),
+                0,
+                1,
+                pt_len + AEAD_TAG_LEN + (p.pn_len as usize - 1),
+                &mut h,
+            );
+            proof {
+                let pl = (pt_len + AEAD_TAG_LEN) as nat;
+                assert(h@ =~= spec_long_header_bytes(LongType::Initial, pv.dcid, pv.scid, 0, 1, (pl + p.pn_len - 1) as nat));
+                lemma_long_prefix(LongType::Initial, pv.dcid, pv.scid, pv.pn, p.pn_len, pl);
+            }
+        },
+        PacketKind::Handshake => {
+            serialize_long_header(
+                LongType::Handshake,
+                p.dcid.as_slice(),
+                p.scid.as_slice(),
+                0,
+                1,
+                pt_len + AEAD_TAG_LEN + (p.pn_len as usize - 1),
+                &mut h,
+            );
+            proof {
+                let pl = (pt_len + AEAD_TAG_LEN) as nat;
+                assert(h@ =~= spec_long_header_bytes(LongType::Handshake, pv.dcid, pv.scid, 0, 1, (pl + p.pn_len - 1) as nat));
+                lemma_long_prefix(
+                    LongType::Handshake,
+                    pv.dcid,
+                    pv.scid,
+                    pv.pn,
+                    p.pn_len,
+                    (pt_len + AEAD_TAG_LEN) as nat,
+                );
+            }
+        },
+    }
+    let ghost h1 = h@;
+    let len = h.len();
+    h.truncate(len - 1);
+    assert(h@ =~= h1.drop_last());
+    h
 }
 
-/// Appends `rfc_protect(p, k)`: the header and the padded payload in scratch buffers, the AEAD
-/// over the payload with the header as AAD, header then ciphertext onto `out`, then header
-/// protection in place.
-#[verifier::spinoff_prover]
+/// Appends `rfc_protect(p, k)`: the frames serialized, the header prefix (`header_prefix`), then the CT root
+/// `pkt_ct::seal_ct` builds the packet number field and the padding, seals and applies header protection. Only the
+/// packet's total length, its header and its frames' length shape the work outside the root.
 pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
     requires
         protect_ok(p@),
@@ -334,33 +382,57 @@ pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
         final(out)@ == old(out)@ + rfc_protect(p@, k@),
         rfc_protect(p@, k@).len() == out_packet_len(p@),
 {
+    let (r, _) = protect_bytes(p, k);
+    out.extend_from_slice(r.as_slice());
+}
+
+/// `rfc_protect(p, k)` as a fresh buffer, with the CT root's work. The frames' and the header prefix's serializers
+/// are cat-C15-9b4's sites (AEAD-R3).
+#[verifier::spinoff_prover]
+pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        protect_ok(p@),
+    ensures
+        r.0@ == rfc_protect(p@, k@),
+        rfc_protect(p@, k@).len() == out_packet_len(p@),
+        out_packet_len(p@) >= 1,
+        r.1@ <= c_seal_ct(out_packet_len(p@)),
+{
     hide(spec_aes128_encrypt);
     hide(gctr);
     hide(ghash);
     hide(spec_gcm_seal);
     hide(spec_header_bytes);
-    hide(spec_plaintext);
     hide(rfc_hp_apply);
-    let pt = plaintext(p);
-    let (h, o) = header(p, pt.len());
-    let c = seal_packet(k, p.pn, h.as_slice(), pt.as_slice());
-    let ghost before = out@;
-    let start = out.len();
-    out.extend_from_slice(h.as_slice());
-    out.extend_from_slice(c.as_slice());
-    let ghost w = h@ + c@;
-    assert(out@ =~= before + w);
-    assert(out@.take(start as int) =~= before);
-    assert(out@.skip(start as int) =~= w);
-    apply_hp(out, start, o, &k.hp);
+    let ghost pv = p@;
+    let mut f: Vec<u8> = Vec::new();
+    serialize_payload(p.frames.as_slice(), p.kind, &mut f);
+    assert(f@ =~= spec_frames_bytes(pv.frames));
     proof {
-        lemma_rfc_protect_len(p@, k@);
+        lemma_header_len(pv);
+        lemma_rfc_protect_len(pv, k@);
     }
+    let pt_len = f.len() + p.padding;
+    let hdr = header_prefix(p, pt_len);
+    let t = hdr.len() + p.pn_len as usize + pt_len + AEAD_TAG_LEN;
+    proof {
+        reveal(spec_header_bytes);
+        assert(spec_header_bytes(pv).len() == hdr@.len() + pv.pn_len) by {
+            lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
+        }
+    }
+    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    proof {
+        let n = pv.pn_len as nat;
+        assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
+        assert(rfc_seal_ct(k@, pv.pn, n, hdr@, f@, t as nat) == rfc_protect(pv, k@));
+    }
+    (r, w)
 }
 
 /// Pass 1 of `protect_datagram`: whether every packet is keyed, and whether an ack-eliciting
 /// Initial is among them.
-fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, bool))
+pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, bool))
     ensures
         r.0 == all_keyed(d@.packets, keys.deep_view()),
         r.1 == has_eliciting_initial(d@.packets),
@@ -515,7 +587,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 /// The packets of one received datagram, in order: those that decrypted and parsed, the first
 /// connection error (which stops the datagram), and the last 16 bytes when the first packet
 /// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
@@ -1298,39 +1370,36 @@ pub proof fn theorem_unprotect_protect(
 // Receive side: exec
 // =============================================================================
 
-/// HP removal, packet number recovery and AEAD, in that order, on the packet `pkt` (RFC 9001
-/// §9.5: constant time in style, no branch or loop count on the packet number or its length;
-/// `remove_hp` and `read_pn_masked` touch all 4 candidate bytes, `decode_pn` is masked).
+/// HP removal, packet number recovery and AEAD on the packet `pkt`: the CT root `pkt_ct::open_ct` (RFC 9001
+/// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
 #[verifier::spinoff_prover]
 fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
-    Option<(u64, Result<Vec<Frame>, u64>)>)
+    (Option<(u64, Result<Vec<Frame>, u64>)>, Ghost<nat>))
     requires
         o >= 1,
         o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
         !pn_exhausted(largest),
     ensures
-        open_view(r) == rfc_open(pkt@, kind, o as nat, k@, largest),
+        open_view(r.0) == rfc_open(pkt@, kind, o as nat, k@, largest),
+        // the CT root's work; the payload parse is cat-C15-9b4's (AEAD-R3)
+        r.1@ <= c_open_ct(pkt@.len()),
 {
     hide(spec_aes128_encrypt);
     hide(spec_gcm_open);
     hide(rfc_payload);
     hide(rfc_decode_pn);
-    let u = remove_hp(pkt, o, &k.hp);
-    let ghost uv = u@;
-    assert(uv.len() == pkt@.len());
-    let n = first_byte_pn_len(u[0]);
-    let t = read_pn_masked(slice_subrange(u.as_slice(), o, o + 4), n);
-    assert(u@.subrange(o as int, o + 4).take(n as int) =~= u@.subrange(o as int, o + n));
-    let pn = decode_pn(largest, t, n);
-    let aad = slice_subrange(u.as_slice(), 0, o + n as usize);
-    let ct = slice_subrange(u.as_slice(), o + n as usize, u.len());
-    assert(aad@ =~= uv.take(o + n));
-    assert(ct@ =~= uv.subrange(o + n, pkt@.len() as int));
-    match open_packet(k, pn, aad, ct) {
+    let (opened, w) = open_ct(pkt, o, k, largest);
+    match opened {
         // A packet that fails AEAD is discarded (RFC 9001 §5.5); 3e has one key per space, so
         // the key-update cases of §5.5 are Phase 4's.
-        None => None,
-        Some(pt) => {
+        None => (None, w),
+        Some((pn, b0, v)) => {
+            let n = first_byte_pn_len(b0);
+            let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
+            proof {
+                let ghost w = rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2;
+                assert(pt@ =~= w);
+            }
             let long = match kind {
                 PacketKind::OneRtt => false,
                 _ => true,
@@ -1346,10 +1415,10 @@ fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Opt
             //# packet that has a non-zero value for these bits, after removing
             //# both packet and header protection, as a connection error of type
             //# PROTOCOL_VIOLATION.
-            if !reserved_bits_zero(u[0], long) {
-                Some((pn, Err(PROTOCOL_VIOLATION)))
+            if !reserved_bits_zero(b0, long) {
+                (Some((pn, Err(PROTOCOL_VIOLATION))), w)
             } else {
-                Some((pn, parse_payload(pt.as_slice(), kind)))
+                (Some((pn, parse_payload(pt, kind))), w)
             }
         },
     }
@@ -1366,11 +1435,14 @@ fn unprotect_at(
     o: usize,
     keys: &[Option<KeyPair>; 3],
     largest: &[Option<u64>; 3],
-) -> (r: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>)
+) -> (r: (Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, Ghost<nat>))
     requires
         1 <= o <= pkt.len() <= MAX_UDP_PAYLOAD,
     ensures
-        unprotect_view(r) == rfc_unprotect_at(
+        r.1@ <= c_open_ct(pkt@.len()),
+        r.0 matches Ok((_, n)) ==> n == pkt.len(),
+        r.0 matches Ok((Some(_), _)) ==> pkt.len() >= 21,
+        unprotect_view(r.0) == rfc_unprotect_at(
             pkt@,
             kind,
             dcid@,
@@ -1386,7 +1458,7 @@ fn unprotect_at(
     assert(keys.deep_view()[si as int] == keys@[si as int].deep_view());
     let end = pkt.len();
     let k = match &keys[si] {
-        None => return Ok((None, end)),
+        None => return (Ok((None, end)), Ghost(0)),
         Some(kp) => &kp.rx,
     };
     let exhausted = match largest[si] {
@@ -1397,40 +1469,48 @@ fn unprotect_at(
     //# An endpoint MUST discard packets that are not long enough to contain
     //# a complete sample.
     if end < o + 20 || exhausted {
-        return Ok((None, end));
+        return (Ok((None, end)), Ghost(0));
     }
-    match open_one(pkt, kind, o, k, largest[si]) {
-        None => Ok((None, end)),
+    let (opened, w) = open_one(pkt, kind, o, k, largest[si]);
+    match opened {
+        None => (Ok((None, end)), w),
         Some((pn, Err(c))) => {
             let frames = Vec::new();
             assert(frames_view(frames@) =~= Seq::<SpecFrame>::empty());
-            Err((c, PlainPacket { kind, dcid, scid, token, pn, frames }))
+            (Err((c, PlainPacket { kind, dcid, scid, token, pn, frames })), w)
         },
-        Some((pn, Ok(frames))) => Ok(
+        Some((pn, Ok(frames))) => (Ok(
             (Some(PlainPacket { kind, dcid, scid, token, pn, frames }), end),
-        ),
+        ), w),
     }
 }
 
-/// Removes protection from the packet at the front of `b` (RFC 9001 §5.3, §5.4): its header is
+/// Removes protection, with its work, from the packet at the front of `b` (RFC 9001 §5.3, §5.4): its header is
 /// parsed with our connection ID length, and it is dropped, decrypted and parsed as
 /// `rfc_unprotect` says. Packet numbers decode against `largest` in the packet's space.
 #[verifier::spinoff_prover]
-pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Result<
+pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Result<
     (Option<PlainPacket>, usize),
     (u64, PlainPacket),
->)
+>, Ghost<nat>))
     ensures
-        unprotect_view(r) == rfc_unprotect(b@, keys.deep_view(), largest@),
-        r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
-        r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b@, LOCAL_CID_LEN as nat) matches Some(
-            SpecHeader::Long { ty, packet_end, .. },
-        ) ==> (r matches Ok((_, n)) ==> n == packet_end) && (ty is ZeroRtt
-            ==> unprotect_view(r) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
-            (None, packet_end),
-        ))),
+        ({
+            let r = rw.0;
+            &&& unprotect_view(r) == rfc_unprotect(b@, keys.deep_view(), largest@)
+            &&& (r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()))
+            &&& (r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21)
+            &&& (r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
+            &&& (b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b@, LOCAL_CID_LEN as nat) matches Some(
+                SpecHeader::Long { ty, packet_end, .. },
+            ) ==> (r matches Ok((_, n)) ==> n == packet_end) && (ty is ZeroRtt
+                ==> unprotect_view(r) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
+                (None, packet_end),
+            ))))
+            // the CT root's work, linear in the bytes the packet consumed (AEAD-R2); the payload parse is
+            // cat-C15-9b4's (AEAD-R3)
+            &&& rw.1@ <= c_open_ct(b@.len())
+            &&& (r matches Ok((_, n)) ==> rw.1@ <= c_open_ct(n as nat))
+        }),
 {
     hide(rfc_unprotect_at);
     hide(rfc_header);
@@ -1439,14 +1519,14 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
         lemma_header_bounds(b@);
     }
     if b.len() > MAX_UDP_PAYLOAD {
-        return Ok((None, b.len()));
+        return (Ok((None, b.len())), Ghost(0));
     }
     match parse_header(b, LOCAL_CID_LEN) {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // We always reject 0-RTT, so 0-RTT packets are dropped unprocessed (RFC 9001
                 // §4.6.2), consuming the packet.
-                LongType::ZeroRtt => return Ok((None, packet_end)),
+                LongType::ZeroRtt => return (Ok((None, packet_end)), Ghost(0)),
                 LongType::Initial => PacketKind::Initial,
                 LongType::Handshake => PacketKind::Handshake,
             };
@@ -1464,7 +1544,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
             keys,
             largest,
         ),
-        _ => Ok((None, b.len())),
+        _ => (Ok((None, b.len())), Ghost(0)),
     }
 }
 
@@ -1505,20 +1585,25 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
     Some(t)
 }
 
-/// Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
+/// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
 /// consumes, keeping the packets in order, stopping at the first error.
-// ponytail: one largest per space for the whole datagram; coalesced same-space packets
-// decode against it.
+// One largest per space for the whole datagram; coalesced same-space packets decode against it.
 #[verifier::spinoff_prover]
-pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Rx)
+pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Rx, Ghost<nat>))
     ensures
-        r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
-        forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        // 3d2 binding: a short header runs to the end of the datagram.
-        forall|i: int|
-            0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
-                == r.packets.len() - 1,
+        ({
+            let r = rw.0;
+            &&& r@ == rfc_open_datagram(d@, keys.deep_view(), largest@)
+            &&& (forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@))
+            &&& (r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
+            // 3d2 binding: a short header runs to the end of the datagram.
+            &&& (forall|i: int|
+                0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
+                    == r.packets.len() - 1)
+        }),
+        // the CT roots' work: at most c_open_byte() per byte of d (AEAD-R2)
+        rw.1@ <= c_open_byte() * d@.len(),
+        d@.len() > MAX_UDP_PAYLOAD ==> rw.1@ == 0,
 {
     hide(rfc_unprotect);
     let ghost kd = keys.deep_view();
@@ -1526,9 +1611,11 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
     if d.len() > MAX_UDP_PAYLOAD {
         let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
         assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
-        return r;
+        return (r, Ghost(0));
     }
-    let mut packets: Vec<PlainPacket> = Vec::new();
+    let ghost mut work: nat = 0;
+    // An exact buffer (no growth): a packet kept took at least 21 bytes (`unprotect`).
+    let mut packets: CapVec<PlainPacket> = CapVec::new(d.len() / 21 + 1);
     let mut first_dropped = false;
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
@@ -1536,6 +1623,9 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
     while off < d.len()
         invariant
             off <= d.len() <= MAX_UDP_PAYLOAD,
+            packets.wf(),
+            packets.cap() == d.len() / 21 + 1,
+            21 * packets@.len() <= off,
             kd == keys.deep_view(),
             lv == largest@,
             d@.skip(0) == d@,
@@ -1543,12 +1633,13 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
                 plains_view(packets@) + open_from(d@, off as nat, kd, lv).0,
                 open_from(d@, off as nat, kd, lv).1,
             ),
-            off == 0 ==> !first_dropped && packets.len() == 0,
+            off == 0 ==> !first_dropped && packets@.len() == 0,
             off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
-            forall|i: int| 0 <= i < packets.len() ==> plain_wf(#[trigger] packets@[i]@),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             forall|i: int|
-                0 <= i < packets.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
-                    == packets.len() - 1 && off == d.len(),
+                0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
+                    == packets@.len() - 1 && off == d.len(),
+            work <= c_open_byte() * off,
         decreases d.len() - off,
     {
         let b = slice_subrange(d, off, d.len());
@@ -1556,12 +1647,22 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
         let ghost acc = plains_view(packets@);
         let ghost before = off;
         let ghost prev = packets@;
-        match unprotect(b, keys, largest) {
+        let (res, Ghost(wp)) = unprotect(b, keys, largest);
+        match res {
             Err((c, h)) => {
                 let reset_tail = reset_candidate(d, first_dropped);
+                let packets = packets.into_vec();
                 let r = Rx { packets, error: Some((c, h)), reset_tail };
                 assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
-                return r;
+                proof {
+                    lemma_open_ct_per_byte((d.len() - off) as nat);
+                    work = work + wp;
+                    assert(work <= c_open_byte() * d@.len()) by (nonlinear_arith)
+                        requires
+                            work <= c_open_byte() * off + c_open_byte() * (d.len() - off),
+                            off <= d.len();
+                }
+                return (r, Ghost(work));
             },
             Ok((p, n)) => {
                 if off == 0 && p.is_none() {
@@ -1571,17 +1672,25 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
                     Some(q) => {
                         packets.push(q);
                         proof {
+                            assert(packets@ =~= prev.push(q));
                             assert(plains_view(packets@) =~= acc.push(q@));
-                            assert forall|i: int| 0 <= i < packets.len() implies plain_wf(
+                            assert forall|i: int| 0 <= i < packets@.len() implies plain_wf(
                                 #[trigger] packets@[i]@,
                             ) by {
-                                if i < packets.len() - 1 {
+                                if i < packets@.len() - 1 {
                                     assert(packets@[i] == prev[i]);
                                 }
                             }
                         }
                     },
                     None => {},
+                }
+                proof {
+                    lemma_open_ct_per_byte(n as nat);
+                    work = work + wp;
+                    assert(work <= c_open_byte() * (off + n)) by (nonlinear_arith)
+                        requires
+                            work <= c_open_byte() * off + c_open_byte() * n;
                 }
                 off = off + n;
                 proof {
@@ -1594,8 +1703,69 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
         }
     }
     let reset_tail = reset_candidate(d, first_dropped);
+    let packets = packets.into_vec();
     let r = Rx { packets, error: None, reset_tail };
     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
+    (r, Ghost(work))
+}
+
+/// Opens a received datagram (`open_datagram_w` without its work).
+pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Rx)
+    ensures
+        r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
+        forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        // 3d2 binding: a short header runs to the end of the datagram.
+        forall|i: int|
+            0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
+                == r.packets.len() - 1,
+{
+    open_datagram_w(d, keys, largest).0
+}
+
+/// The CT roots' work per byte of a received datagram: `c_open_ct(n) <= c_open_byte() * n` for a packet of `n >= 1`
+/// bytes (its constant spread over at least one byte).
+pub open spec fn c_open_byte() -> nat {
+    0x4_0000
+}
+
+/// `open_datagram_b`'s cost for a `n`-byte datagram.
+pub open spec fn x_open_datagram(n: nat) -> nat {
+    c_open_byte() * n + 1
+}
+
+proof fn lemma_open_ct_per_byte(n: nat)
+    requires
+        n >= 1,
+    ensures
+        c_open_ct(n) <= c_open_byte() * n,
+{
+}
+
+/// `open_datagram` on the budget (AEAD-R1): the work its CT roots return, paid in one tick of `c_open_byte()` per
+/// byte.
+pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<
+    &mut Budget,
+>) -> (r: Rx)
+    requires
+        old(bud).n() >= x_open_datagram(d@.len()),
+    ensures
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
+        r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
+        forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        // 3d2 binding: a short header runs to the end of the datagram.
+        forall|i: int|
+            0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
+                == r.packets.len() - 1,
+{
+    let (r, Ghost(w)) = open_datagram_w(d, keys, largest);
+    if d.len() <= MAX_UDP_PAYLOAD {
+        // at most 0x4_0000 * 65535 + 1 < 2^35
+        tick(Tracked(bud), 0x4_0000 * (d.len() as u64) + 1);
+        assert(w < 0x4_0000 * d@.len() + 1);
+    }
     r
 }
 

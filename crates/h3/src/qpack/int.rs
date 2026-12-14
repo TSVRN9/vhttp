@@ -3,6 +3,8 @@
 //! prefix shares its first byte with caller-owned flag bits.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 
@@ -17,7 +19,7 @@ pub const PREFIX_INT_MAX: u64 = 0x3FFF_FFFF_FFFF_FFFF;
 /// 63 bits even at N=1; the tenth is spare for zero padding.
 pub const PREFIX_INT_MAX_CONT: usize = 10;
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PrefixInt {
     Incomplete,
     Value { value: u64, consumed: usize },
@@ -457,7 +459,7 @@ pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
         }
         let byte = buf[i];
         proof {
-            // byte i's unit, charged before the exits that follow its read (rca-early-return-cost)
+            // byte i's unit, charged before the exits that follow its read (sc-budget-unticked)
             work = work + 1;
         }
         let d: u64 = (byte & 127) as u64;
@@ -483,7 +485,7 @@ pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
                 ;
             }
             proof {
-                // byte i's unit is in what the exit returns (rca-early-return-cost)
+                // byte i's unit is in what the exit returns (sc-budget-unticked)
                 crate::frame::lemma_paid(i as nat, 1, work);
             }
             return (PrefixInt::TooLarge, Ghost(work));
@@ -532,6 +534,121 @@ pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
         assert(buf@.skip(i as int).len() == 0);
     }
     (PrefixInt::Incomplete, Ghost(work))
+}
+
+/// `parse_prefix_int_w` on the Budget API (FD-7): the same decode, its cost taken from the budget.
+pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PrefixInt)
+    requires
+        1 <= n <= 8,
+        old(bud).n() >= 11,
+    ensures
+        r@ == rfc_prefix_int(n, buf@),
+        old(bud).n() - final(bud).n() <= 11,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if buf.len() == 0 {
+        return PrefixInt::Incomplete;
+    }
+    let mask: u8 = 0xffu8 >> (8 - n);
+    proof {
+        lemma_low_bits(n, buf@[0]);
+    }
+    let pre: u8 = buf[0] & mask;
+    if pre < mask {
+        return PrefixInt::Value { value: pre as u64, consumed: 1 };
+    }
+    let mut acc: u64 = pre as u64;
+    let mut p: u64 = 1;
+    let mut i: usize = 1;
+    proof {
+        lemma2_to64();
+        assert(buf@.skip(1) == buf@.skip(i as int));
+    }
+    while i < buf.len()
+        invariant
+            1 <= i <= buf@.len(),
+            i <= 11,
+            bud.n() + i == b0,
+            b0 == old(bud).n(),
+            b0 >= 11,
+            acc <= PREFIX_INT_MAX,
+            i <= 10 ==> p as nat == pow2(7 * (i - 1) as nat),
+            i <= 10 ==> p > 0,
+            rfc_prefix_int(n, buf@) == rfc_prefix_cont(buf@.skip(i as int), (i - 1) as nat, acc as nat),
+        decreases buf@.len() - i,
+    {
+        if i > PREFIX_INT_MAX_CONT {
+            return PrefixInt::TooLarge;
+        }
+        let byte = buf[i];
+        // byte i's unit, charged before the exits that follow its read
+        tick(Tracked(bud), 1);
+        let d: u64 = (byte & 127) as u64;
+        assert(d < 128) by (bit_vector)
+            requires
+                d == (byte & 127) as u64,
+        ;
+        proof {
+            lemma_pow2_pos((7 * (i - 1)) as nat);
+            assert(buf@.skip(i as int)[0] == byte);
+            assert(buf@.skip(i as int).skip(1) =~= buf@.skip(i as int + 1));
+        }
+        let bound: u64 = (PREFIX_INT_MAX - acc) / p;
+        if d > bound {
+            proof {
+                // d > floor(x / p) implies d * p > x.
+                let x = (PREFIX_INT_MAX - acc) as nat;
+                assert(d as nat * p as nat > x) by (nonlinear_arith)
+                    requires
+                        d > bound,
+                        bound as nat == x / p as nat,
+                        p > 0,
+                ;
+            }
+            return PrefixInt::TooLarge;
+        }
+        proof {
+            let x = (PREFIX_INT_MAX - acc) as nat;
+            assert(d as nat * p as nat <= x) by (nonlinear_arith)
+                requires
+                    d <= bound,
+                    bound as nat == x / p as nat,
+                    p > 0,
+            ;
+            assert(d as u64 * p as u64 <= PREFIX_INT_MAX - acc);
+        }
+        acc = acc + d * p;
+        if byte & 128 == 0 {
+            return PrefixInt::Value { value: acc, consumed: i + 1 };
+        }
+        if i < PREFIX_INT_MAX_CONT {
+            proof {
+                lemma_pow2_adds((7 * (i - 1)) as nat, 7);
+                lemma2_to64();
+                assert(pow2(7) == 128);
+                assert(7 * i == 7 * (i - 1) + 7);
+                assert(p as nat * 128 == pow2(7 * i as nat)) by (nonlinear_arith)
+                    requires
+                        pow2(7 * i as nat) == pow2(7 * (i - 1) as nat) * pow2(7),
+                        p as nat == pow2(7 * (i - 1) as nat),
+                        pow2(7) == 128,
+                ;
+                lemma_pow2_adds(63, 1);
+                if 7 * i < 63 {
+                    lemma_pow2_strictly_increases(7 * i as nat, 63);
+                }
+                assert(pow2(64) == 0x1_0000_0000_0000_0000nat);
+                assert(p as nat * 128 < 0x1_0000_0000_0000_0000nat);
+            }
+            p = p * 128;
+        }
+        i += 1;
+    }
+    proof {
+        assert(buf@.skip(i as int).len() == 0);
+    }
+    PrefixInt::Incomplete
 }
 
 pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: PrefixInt)
@@ -586,6 +703,127 @@ pub fn serialize_prefix_int(n: u8, flags: u8, v: u64, out: &mut Vec<u8>)
     proof {
         assert(out@.push(r as u8) =~= out@.add(spec_prefix_cont_bytes(r)));
     }
+    out.push(r as u8);
+}
+
+// =============================================================================
+// The writer into an exact buffer (F-H3 H37, design §6.6): a tick per byte written.
+// =============================================================================
+
+/// A continuation group of `r` with `r >> 7k == 0` takes at most `k` bytes.
+proof fn lemma_cont_len(r: u64, k: u64)
+    requires
+        1 <= k <= 9,
+        r >> ((7 * k) as u64) == 0,
+    ensures
+        spec_prefix_cont_bytes(r).len() <= k,
+    decreases k,
+{
+    reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    if r >= 128 {
+        let s = (7 * k) as u64;
+        assert(k >= 2) by (bit_vector)
+            requires
+                r >= 128,
+                1 <= k <= 9,
+                s == 7 * k,
+                r >> s == 0,
+        ;
+        let t = (7 * (k - 1)) as u64;
+        assert(((r >> 7u64) >> t) == (r >> (t + 7u64))) by (bit_vector)
+            requires
+                t <= 56,
+        ;
+        lemma_cont_len(r >> 7, (k - 1) as u64);
+    }
+}
+
+/// A prefix integer of a value within `PREFIX_INT_MAX` takes at most 10 bytes (one, then at most nine).
+pub proof fn lemma_prefix_int_len(n: u8, flags: u8, v: u64)
+    requires
+        1 <= n <= 8,
+        v <= PREFIX_INT_MAX,
+    ensures
+        1 <= spec_prefix_int_bytes(n, flags, v).len() <= 10,
+{
+    reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    let m = (0xffu8 >> (8 - n) as u8);
+    if v >= m {
+        let r = (v - m) as u64;
+        assert(r >> 63 == 0) by (bit_vector)
+            requires
+                r <= 0x3FFF_FFFF_FFFF_FFFFu64,
+        ;
+        lemma_cont_len(r, 9);
+    }
+}
+
+/// `v` as its minimal `n`-bit prefix integer under `flags` (`spec_prefix_int_bytes`), appended to `out`'s free slots:
+/// a tick per byte written, at most 10.
+pub fn put_prefix_int_c(n: u8, flags: u8, v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        1 <= n <= 8,
+        v <= PREFIX_INT_MAX,
+        flags as nat % pow2(n as nat) == 0,
+        old(out).wf(),
+        old(out)@.len() + spec_prefix_int_bytes(n, flags, v).len() <= old(out).cap(),
+        old(bud).n() >= 10,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, v),
+        old(bud).n() - final(bud).n() <= 10,
+{
+    proof {
+        lemma_prefix_int_len(n, flags, v);
+    }
+    let mask: u8 = 0xffu8 >> (8 - n);
+    if v < mask as u64 {
+        tick(Tracked(bud), 1);
+        out.push(flags | v as u8);
+        proof {
+            assert(out@ =~= old(out)@.add(spec_prefix_int_bytes(n, flags, v)));
+        }
+        return;
+    }
+    tick(Tracked(bud), 1);
+    out.push(flags | mask);
+    let ghost base = out@;
+    let ghost r0 = (v - mask as u64) as u64;
+    let mut r: u64 = v - mask as u64;
+    proof {
+        assert(base.add(spec_prefix_cont_bytes(r0)) =~= old(out)@.add(spec_prefix_int_bytes(n, flags, v)));
+        reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    }
+    while r >= 128
+        invariant
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@.add(spec_prefix_cont_bytes(r)) == old(out)@.add(spec_prefix_int_bytes(n, flags, v)),
+            old(out)@.len() + spec_prefix_int_bytes(n, flags, v).len() <= old(out).cap(),
+            spec_prefix_int_bytes(n, flags, v).len() <= 10,
+            old(bud).n() >= 10,
+            old(bud).n() - bud.n() == out@.len() - old(out)@.len(),
+        decreases r,
+    {
+        let b = ((r & 127) | 128) as u8;
+        proof {
+            assert((r >> 7) < r) by (bit_vector)
+                requires
+                    r >= 128,
+            ;
+            reveal_with_fuel(spec_prefix_cont_bytes, 2);
+            assert(out@.push(b).add(spec_prefix_cont_bytes(r >> 7)) =~= out@.add(spec_prefix_cont_bytes(r)));
+        }
+        tick(Tracked(bud), 1);
+        out.push(b);
+        r = r >> 7;
+    }
+    proof {
+        reveal_with_fuel(spec_prefix_cont_bytes, 2);
+        assert(out@.push(r as u8) =~= out@.add(spec_prefix_cont_bytes(r)));
+    }
+    tick(Tracked(bud), 1);
     out.push(r as u8);
 }
 

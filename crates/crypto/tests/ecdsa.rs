@@ -20,15 +20,15 @@ fn der(sig: &[u8]) -> Vec<u8> {
 #[test]
 fn rfc6979_a25_sha256() {
     let d = h(D);
-    assert_eq!(p256_ecdsa_sign(&d, b"sample").unwrap().to_vec(), h(SAMPLE));
-    assert_eq!(p256_ecdsa_sign(&d, b"test").unwrap().to_vec(), h(TEST));
+    assert_eq!(p256_ecdsa_sign(&d, b"sample").0.unwrap().to_vec(), h(SAMPLE));
+    assert_eq!(p256_ecdsa_sign(&d, b"test").0.unwrap().to_vec(), h(TEST));
 }
 
 #[test]
 fn ecdsa_scalar_range() {
-    assert!(p256_ecdsa_sign(&[0u8; 32], b"sample").is_none());
-    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"), b"sample").is_none());
-    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550"), b"sample").is_some());
+    assert!(p256_ecdsa_sign(&[0u8; 32], b"sample").0.is_none());
+    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"), b"sample").0.is_none());
+    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550"), b"sample").0.is_some());
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn sign_matches_rustcrypto() {
         for len in MSG_LENS {
             let m = msg(i, len);
             let want: p256::ecdsa::Signature = sk.sign(&m);
-            assert_eq!(p256_ecdsa_sign(d, &m).unwrap().to_vec(), want.to_bytes().to_vec(), "{d:02x?} len {len}");
+            assert_eq!(p256_ecdsa_sign(d, &m).0.unwrap().to_vec(), want.to_bytes().to_vec(), "{d:02x?} len {len}");
         }
     }
 }
@@ -90,20 +90,11 @@ fn sign_matches_rustcrypto() {
 #[test]
 fn sign_verifies() {
     for (i, d) in keys().iter().enumerate() {
-        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d).unwrap()).unwrap();
+        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d).0.unwrap()).unwrap();
         for len in MSG_LENS {
             let m = msg(i, len);
-            let sig = p256::ecdsa::Signature::from_slice(&p256_ecdsa_sign(d, &m).unwrap()).unwrap();
+            let sig = p256::ecdsa::Signature::from_slice(&p256_ecdsa_sign(d, &m).0.unwrap()).unwrap();
             assert!(vk.verify(&m, &sig).is_ok(), "{d:02x?} len {len}");
         }
     }
-}
-
-#[test]
-#[ignore] // timing only; run with --release -- --ignored --nocapture
-fn sign_speed() {
-    let d = h(D);
-    let t = std::time::Instant::now();
-    std::hint::black_box(p256_ecdsa_sign(std::hint::black_box(&d), b"sample"));
-    println!("p256_ecdsa_sign {:?}", t.elapsed());
 }
