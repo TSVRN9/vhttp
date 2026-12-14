@@ -151,6 +151,7 @@ quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aa
 # RFC 9001 A.1: the client Initial secret's packet keys, and the Initial keys for DCID 8394c8f03e515708 (rx the client's,
 # tx the server's) (crates/quictls/tests/keys.rs a1_keys, a1_packet_keys)
 quictls::keys::packet_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
+quictls::keys::packet_keys_into c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea mut:#0(00000000000000000000000000000000,000000000000000000000000,00000000000000000000000000000000) => () #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
 quictls::keys::initial_keys 8394c8f03e515708 => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
 # RFC 8448 §3 and §5 (crates/tls/tests/schedule.rs rfc8448_s3, early_secret_constant; crates/tls/tests/hkdf_label.rs
 # expand_label_rfc8448_s5, derive_secret_derived)
