@@ -18,9 +18,10 @@ use vstd::prelude::*;
 verus! {
 
 /// What a parameter's MIR type means to the seed: a scalar-like value (any non-reference type), a reference to a sized
-/// type of `size` bytes, or a reference to a byte slice or `str` (a pointer and a length word).
+/// type of `size` bytes, or a reference to a slice of `elem_size`-byte elements or a `str` (`elem_size` 1): a pointer
+/// and an element count word.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum PKind { Plain, RefSized { size: u64, mutable: bool }, RefBytes { mutable: bool } }
+pub enum PKind { Plain, RefSized { size: u64, mutable: bool }, RefElems { elem_size: u64, mutable: bool } }
 
 /// The k-th word of the psABI argument sequence: `rdi, rsi, rdx, rcx, r8, r9`, then `[rsp+8], [rsp+16], ..`.
 pub open spec fn loc_n(n: nat) -> Loc {
@@ -62,14 +63,14 @@ pub open spec fn step(a: ArgAbi, kd: PKind, sec: bool, n: nat) -> Option<(Seq<(L
             PKind::RefSized { size: sz, mutable } => if size == 8 && sz < two40() {
                 Some((seq![], seq![ArgView { ptr: loc_n(n), len: ViewLen::Fixed(sz), secret: sec, writable: mutable }]))
             } else { None },
-            PKind::RefBytes { .. } => None,
+            PKind::RefElems { .. } => None,
         },
         ArgAbi::Pair { a: x, b: y } => match kd {
             PKind::Plain => if x <= 8 && y <= 8 {
                 Some(if sec { (seq![], seq![]) } else { (seq![(loc_n(n), x as u8), (loc_n(n + 1), y as u8)], seq![]) })
             } else { None },
-            PKind::RefBytes { mutable } => if x == 8 && y == 8 {
-                Some((seq![], seq![ArgView { ptr: loc_n(n), len: ViewLen::At(loc_n(n + 1)), secret: sec, writable: mutable }]))
+            PKind::RefElems { elem_size: z, mutable } => if x == 8 && y == 8 && 1 <= z && z < two40() {
+                Some((seq![], seq![ArgView { ptr: loc_n(n), len: ViewLen::At(loc_n(n + 1), z), secret: sec, writable: mutable }]))
             } else { None },
             PKind::RefSized { .. } => None,
         },
@@ -141,8 +142,11 @@ pub open spec fn param_kind(m: MirCrate, t: ctmir::mir::Ty) -> Option<PKind> {
             let mutable = mu is Mut;
             if mu is Unknown { None } else {
                 match rigid(m, q) {
-                    Some(RigidTy::Slice(e)) => if layout_size(m, e) == Some(1u64) { Some(PKind::RefBytes { mutable }) } else { None },
-                    Some(RigidTy::Str) => Some(PKind::RefBytes { mutable }),
+                    Some(RigidTy::Slice(e)) => match layout_size(m, e) {
+                        Some(z) => if z >= 1 { Some(PKind::RefElems { elem_size: z, mutable }) } else { None },
+                        None => None,
+                    },
+                    Some(RigidTy::Str) => Some(PKind::RefElems { elem_size: 1, mutable }),
                     Some(RigidTy::Dynamic(_, _)) => None,
                     _ => match layout_size(m, q) { Some(sz) => Some(PKind::RefSized { size: sz, mutable }), None => None },
                 }
@@ -214,7 +218,7 @@ pub proof fn lemma_in_r_widen(l: Loc, lo: nat, hi: nat, lo2: nat, hi2: nat)
 pub open spec fn inv_v(vs: Seq<ArgView>, lo: nat, hi: nat) -> bool {
     &&& forall|k: int| 0 <= k < vs.len() ==> {
         &&& in_r(#[trigger] vs[k].ptr, lo, hi)
-        &&& match vs[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l) => in_r(l, lo, hi) }
+        &&& match vs[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l, z) => in_r(l, lo, hi) && 1 <= z < two40() }
     }
     &&& forall|j: int, k: int| 0 <= j < vs.len() && 0 <= k < vs.len() && j != k ==> #[trigger] vs[j].ptr != #[trigger] vs[k].ptr
     &&& forall|j: int, k: int| #![trigger vs[j].ptr, vs[k].len]
@@ -228,17 +232,17 @@ pub proof fn lemma_inv_v_cat(a: Seq<ArgView>, b: Seq<ArgView>, lo: nat, mid: nat
     let c = a + b;
     assert forall|k: int| 0 <= k < c.len() implies {
         &&& in_r(#[trigger] c[k].ptr, lo, hi)
-        &&& match c[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l) => in_r(l, lo, hi) }
+        &&& match c[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l, z) => in_r(l, lo, hi) && 1 <= z < two40() }
     } by {
         if k < a.len() {
             assert(c[k] == a[k]);
             lemma_in_r_widen(a[k].ptr, lo, mid, lo, hi);
-            if let ViewLen::At(l) = a[k].len { lemma_in_r_widen(l, lo, mid, lo, hi); }
+            if let ViewLen::At(l, _) = a[k].len { lemma_in_r_widen(l, lo, mid, lo, hi); }
         } else {
             let k2 = k - a.len();
             assert(c[k] == b[k2]);
             lemma_in_r_widen(b[k2].ptr, mid, hi, lo, hi);
-            if let ViewLen::At(l) = b[k2].len { lemma_in_r_widen(l, mid, hi, lo, hi); }
+            if let ViewLen::At(l, _) = b[k2].len { lemma_in_r_widen(l, mid, hi, lo, hi); }
         }
     }
     assert forall|j: int, k: int| 0 <= j < c.len() && 0 <= k < c.len() && j != k implies #[trigger] c[j].ptr != #[trigger] c[k].ptr by {
@@ -283,7 +287,7 @@ pub proof fn lemma_step(a: ArgAbi, kd: PKind, sec: bool, n: nat)
     assert(loc_n(n) == loc_n(n));
     if v.len() == 1 {
         assert(in_r(v[0].ptr, n, n + words(a))) by { assert(loc_n(n) == v[0].ptr); }
-        if let ViewLen::At(l) = v[0].len {
+        if let ViewLen::At(l, _) = v[0].len {
             assert(in_r(l, n, n + words(a))) by { assert(loc_n(n + 1) == l); }
             assert(l != v[0].ptr) by { if l == v[0].ptr { lemma_loc_n_inj(n + 1, n); } }
         }
@@ -418,7 +422,7 @@ pub open spec fn seed_wf(vs: Seq<ArgView>, sa: nat) -> bool {
     &&& vs.len() < 0x10_0000 && sa < 0x10_0000
     &&& forall|k: int| 0 <= k < vs.len() ==> {
         &&& loc_ok(#[trigger] vs[k].ptr, sa)
-        &&& match vs[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l) => loc_ok(l, sa) }
+        &&& match vs[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l, z) => loc_ok(l, sa) && 1 <= z < two40() }
     }
     &&& forall|j: int, k: int| 0 <= j < vs.len() && 0 <= k < vs.len() && j != k ==> #[trigger] vs[j].ptr != #[trigger] vs[k].ptr
     &&& forall|j: int, k: int| #![trigger vs[j].ptr, vs[k].len]
@@ -461,10 +465,10 @@ pub proof fn lemma_core_wf(args: Seq<ArgAbi>, ret: ArgAbi, kinds: Seq<PKind>, d:
     let sa: nat = if e > 6 { (e - 6) as nat } else { 0 };
     assert forall|k: int| 0 <= k < v.len() implies {
         &&& loc_ok(#[trigger] v[k].ptr, sa)
-        &&& match v[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l) => loc_ok(l, sa) }
+        &&& match v[k].len { ViewLen::Fixed(n) => n < two40(), ViewLen::At(l, z) => loc_ok(l, sa) && 1 <= z < two40() }
     } by {
         lemma_loc_ok(v[k].ptr, e);
-        if let ViewLen::At(l) = v[k].len { lemma_loc_ok(l, e); }
+        if let ViewLen::At(l, _) = v[k].len { lemma_loc_ok(l, e); }
     }
 }
 

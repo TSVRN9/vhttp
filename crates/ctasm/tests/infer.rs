@@ -16,7 +16,7 @@ fn fixture_rejects() {
     let sym = img.syms.iter().find(|s| String::from_utf8_lossy(&s.name).contains(&want)).expect("symbol").value;
     let seed = Seed {
         pub_bytes: vec![],
-        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi)), secret: true, writable: false }],
+        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: true, writable: false }],
         stack_args: 0,
     };
     let e = infer(&img, sym, &seed, 10_000_000).err().expect("must reject");

@@ -43,9 +43,11 @@ pub open spec fn abi_of(m: MirCrate, i: nat) -> Option<FnAbi> {
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Loc { Reg(Gpr), Stack(u64) }
 
-/// A view's length: fixed (a `&T` of known size) or the value at a location (a slice's length word).
+/// A view's length: fixed (a `&T` of known size), or `At(l, z)`: the element count at location `l` (a slice's length
+/// word) times the element size `z >= 1` (a `&[T]` of `size_of::<T>() == z`, a `&str` or `&[u8]` at `z == 1`; Rust
+/// keeps `count * z <= isize::MAX`, and the stride of a slice is its element's size).
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum ViewLen { Fixed(u64), At(Loc) }
+pub enum ViewLen { Fixed(u64), At(Loc, u64) }
 
 /// A pointer argument's referent `[ptr, ptr + len)`: secret iff the parameter is declared secret, writable iff
 /// `&mut` or the sret pointer.
@@ -87,7 +89,10 @@ pub open spec fn loc_val(s: MState, l: Loc) -> Option<u64> {
 pub open spec fn view_at(s: MState, v: ArgView) -> Option<(u64, nat)> {
     match (loc_val(s, v.ptr), v.len) {
         (Some(p), ViewLen::Fixed(n)) => Some((p, n as nat)),
-        (Some(p), ViewLen::At(l)) => match loc_val(s, l) { Some(n) => Some((p, n as nat)), None => None },
+        (Some(p), ViewLen::At(l, z)) => match loc_val(s, l) {
+            Some(n) => if z >= 1 { Some((p, n as nat * z as nat)) } else { None },
+            None => None,
+        },
         _ => None,
     }
 }

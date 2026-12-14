@@ -370,10 +370,10 @@ fn param_kind_x(m: &MirCrate, t: Ty) -> (r: Option<PKind>)
             let mutable = matches!(mu, Mutability::Mut);
             match x_rigid(m, *q) {
                 Some(RigidTy::Slice(e)) => match layout_size_x(m, *e) {
-                    Some(1u64) => Some(PKind::RefBytes { mutable }),
-                    _ => None,
+                    Some(z) => if z >= 1 { Some(PKind::RefElems { elem_size: z, mutable }) } else { None },
+                    None => None,
                 },
-                Some(RigidTy::Str) => Some(PKind::RefBytes { mutable }),
+                Some(RigidTy::Str) => Some(PKind::RefElems { elem_size: 1, mutable }),
                 Some(RigidTy::Dynamic(_, _)) => None,
                 _ => match layout_size_x(m, *q) { Some(sz) => Some(PKind::RefSized { size: sz, mutable }), None => None },
             }
@@ -437,16 +437,16 @@ fn step_x(a: ArgAbi, kd: PKind, sec: bool, n: u64, p: &mut Vec<(Loc, u8)>, v: &m
                 if !(size == 8 && sz < 0x100_0000_0000) { return false; }
                 v.push(ArgView { ptr: l, len: ViewLen::Fixed(sz), secret: sec, writable: mutable });
             },
-            PKind::RefBytes { .. } => { return false; },
+            PKind::RefElems { .. } => { return false; },
         },
         ArgAbi::Pair { a: x, b: y } => match kd {
             PKind::Plain => {
                 if !(x <= 8 && y <= 8) { return false; }
                 if !sec { p.push((l, x as u8)); p.push((loc_n_x(n + 1), y as u8)); }
             },
-            PKind::RefBytes { mutable } => {
-                if !(x == 8 && y == 8) { return false; }
-                v.push(ArgView { ptr: l, len: ViewLen::At(loc_n_x(n + 1)), secret: sec, writable: mutable });
+            PKind::RefElems { elem_size: z, mutable } => {
+                if !(x == 8 && y == 8 && 1 <= z && z < 0x100_0000_0000) { return false; }
+                v.push(ArgView { ptr: l, len: ViewLen::At(loc_n_x(n + 1), z), secret: sec, writable: mutable });
             },
             PKind::RefSized { .. } => { return false; },
         },
