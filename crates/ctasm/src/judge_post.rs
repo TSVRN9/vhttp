@@ -262,6 +262,30 @@ pub open spec fn sh_flags(op: Shift, w: Width, count: Count, f: Seq<FlagT>, s: b
     }
 }
 
+/// The range of shift `op` of the number `p` (`w`-wide, read in `[lo, hi]`) by a known count `t`: a left shift that
+/// cannot carry out (`hi < 2^w / 2^t`) multiplies the ends, a logical right shift (or an arithmetic one of a value
+/// below the sign bit) divides them and keeps `x < len + c` (the result is at most `x`); anything else is every
+/// `w`-wide value.
+pub open spec fn sh_range(op: Shift, w: Width, p: AbsVal, count: Count) -> Range {
+    match count_imm(count) {
+        Some(k) => {
+            let d = vstd::arithmetic::power2::pow2(shift_count(w, k)) as int;
+            let (lo, hi) = (p.range.lo as int, p.range.hi as int);
+            if !(p.kind is Num) || lo < 0 || lo > hi || hi >= wmod(w) {
+                full_w(w)
+            } else {
+                match op {
+                    Shift::Shl => if hi < wmod(w) as int / d { Range { lo: (lo * d) as i128, hi: (hi * d) as i128, lt: None } } else { full_w(w) },
+                    Shift::Shr => Range { lo: (lo / d) as i128, hi: (hi / d) as i128, lt: p.range.lt },
+                    Shift::Sar => if hi < wmod(w) as int / 2 { Range { lo: (lo / d) as i128, hi: (hi / d) as i128, lt: p.range.lt } } else { full_w(w) },
+                    _ => full_w(w),
+                }
+            }
+        },
+        None => full_w(w),
+    }
+}
+
 #[verifier::opaque]
 pub open spec fn post_sh(e: Env, a: AbsSt, op: Shift, w: Width, dst: Opnd, count: Count, next: u64) -> Option<AbsSt> {
     let rc = op is Rcl || op is Rcr;
@@ -273,7 +297,7 @@ pub open spec fn post_sh(e: Env, a: AbsSt, op: Shift, w: Width, dst: Opnd, count
                 let cs = (count is Cl && bit8(gpr(a, Gpr::Rcx).sec, 0)) || (rc && a.flags[0] is Sec);
                 let sec = sh_sec(op, w, p.sec, count, cs);
                 let s = p.sec & wmask(w) != 0 || cs;
-                wr(e, with_flags(a, sh_flags(op, w, count, a.flags, s)), dst, w, num(sec, full_w(w)), next)
+                wr(e, with_flags(a, sh_flags(op, w, count, a.flags, s)), dst, w, num(sec, sh_range(op, w, p, count)), next)
             },
             None => None,
         }

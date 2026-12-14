@@ -4,8 +4,10 @@
 # Tasks: A10b allocating root (_into); A11 build (build-std, relaxed GOT relocations: core's panics reached through a
 # GOT slot); DEC-HI8 decoder: legacy high-byte registers ah/ch/dh/bh (a spec extension, coordinator's ruling);
 # SEED-SLICE seed: a `&[T]` parameter with T wider than a byte (design 7 widening, coordinator's ruling); DOM-SHIFT
-# judge: shifts by an immediate drop the operand's range; DOM-LEN judge: a view's length known only through another
-# value's guard (a lower bound, or offset + constant against a compared length) (CT-ASM C4b triage).
+# judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left); DOM-LEN judge: an access
+# in bounds only through a relation the domain does not keep (an index against another register that was compared with
+# the length: hmac's `key[i + 1]` under `i + 1 < len`; a length range check LLVM folds into `len - a > b - a`;
+# trip counts `(len - k) >> 4` under a min chain): a per-view lower bound passes the first loop visit only (CT-ASM DOM).
 crypto::ecdsa::p256_ecdsa_sign	A11
 crypto::hkdf::hkdf_expand	A10b
 crypto::hkdf::hkdf_extract	DOM-LEN
@@ -13,7 +15,7 @@ crypto::hmac::hmac_sha256	DOM-LEN
 crypto::p256::p256_ecdh	A11
 crypto::p256::p256_public_key	A11
 crypto::rsa::rsa_pss_sign_inner	A10b
-crypto::sha256::sha256	DOM-SHIFT
+crypto::sha256::sha256	A11
 crypto::sha256::sha256_block	A11
 loader::load::b64::b64_dec	A11
 loader::load::dershape::der_shape	A10b
@@ -32,6 +34,6 @@ tls::hkdf_label::derive_secret	DEC-HI8
 tls::hkdf_label::hkdf_expand_label	A10b
 tls::schedule::app_secrets	DEC-HI8
 tls::schedule::finished_key	DEC-HI8
-tls::schedule::handshake_secrets	DOM-SHIFT
-tls::schedule::master_secret	DOM-SHIFT
+tls::schedule::handshake_secrets	A11
+tls::schedule::master_secret	A11
 tls::schedule::verify_data	DEC-HI8
