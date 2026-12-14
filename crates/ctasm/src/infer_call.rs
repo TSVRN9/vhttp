@@ -101,7 +101,7 @@ fn seed_gpr_x(seed: &Seed) -> (gpr: Vec<AbsVal>)
     {
         let v = seed.views[j];
         if let Loc::Reg(g) = v.ptr { gpr.set(gx(g), ptr_x(Region::View(j as u64))); }
-        if let ViewLen::At(Loc::Reg(g)) = v.len { gpr.set(gx(g), vlen_x(j as u64)); }
+        if let ViewLen::At(Loc::Reg(g), _) = v.len { gpr.set(gx(g), vlen_x(j as u64)); }
         j += 1;
     }
     gpr
@@ -116,7 +116,7 @@ pub open spec fn pub_iv(p: (Loc, u8)) -> (i128, i128, bool) {
 
 pub open spec fn view_iv(vs: Seq<ArgView>, j: int) -> (i128, i128, bool) {
     match (j % 2 == 0, vs[j / 2].ptr, vs[j / 2].len) {
-        (true, Loc::Stack(o), _) | (false, _, ViewLen::At(Loc::Stack(o))) => (o as i128, (o + 8) as i128, false),
+        (true, Loc::Stack(o), _) | (false, _, ViewLen::At(Loc::Stack(o), _)) => (o as i128, (o + 8) as i128, false),
         _ => (0, 0, true),
     }
 }
@@ -148,7 +148,7 @@ fn seed_stack_x(seed: &Seed) -> (r: Vec<(i128, i128, bool)>)
         let v = seed.views[j];
         let ghost n = r@.len();
         r.push(match v.ptr { Loc::Stack(o) => (o as i128, o as i128 + 8, false), _ => (0, 0, true) });
-        r.push(match v.len { ViewLen::At(Loc::Stack(o)) => (o as i128, o as i128 + 8, false), _ => (0, 0, true) });
+        r.push(match v.len { ViewLen::At(Loc::Stack(o), _) => (o as i128, o as i128 + 8, false), _ => (0, 0, true) });
         proof {
             assert((2 * j) / 2 == j && (2 * j) % 2 == 0 && (2 * j + 1) / 2 == j && (2 * j + 1) % 2 == 1);
             assert(r@[pb.len() + 2 * j] == view_iv(vs, 2 * j));
@@ -175,7 +175,7 @@ pub open spec fn slot_e(vs: Seq<ArgView>, j: int) -> (i128, AbsVal) {
     if j % 2 == 0 {
         match vs[k].ptr { Loc::Stack(o) => (o as i128, view_ptr(k)), _ => no_slot() }
     } else {
-        match vs[k].len { ViewLen::At(Loc::Stack(o)) => (o as i128, view_len(k)), _ => no_slot() }
+        match vs[k].len { ViewLen::At(Loc::Stack(o), _) => (o as i128, view_len(k)), _ => no_slot() }
     }
 }
 
@@ -194,7 +194,7 @@ fn seed_slots_x(seed: &Seed) -> (r: Vec<(i128, AbsVal)>)
         let v = seed.views[j];
         let no = (i128::MIN, top8_x());
         r.push(match v.ptr { Loc::Stack(o) => (o as i128, ptr_x(Region::View(j as u64))), _ => no });
-        r.push(match v.len { ViewLen::At(Loc::Stack(o)) => (o as i128, vlen_x(j as u64)), _ => no });
+        r.push(match v.len { ViewLen::At(Loc::Stack(o), _) => (o as i128, vlen_x(j as u64)), _ => no });
         proof {
             assert((2 * j) / 2 == j && (2 * j) % 2 == 0 && (2 * j + 1) / 2 == j && (2 * j + 1) % 2 == 1);
             assert(r@[2 * j] == slot_e(vs, 2 * j));

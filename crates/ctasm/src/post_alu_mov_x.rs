@@ -122,6 +122,27 @@ fn fact_x(op: Alu, w: Width, dst: Opnd, src: Opnd) -> (r: Option<CmpFact>)
 }
 
 /// `post_alu`.
+/// `post_alu`'s value and its state before the write (split from `alu_x` for its rlimit).
+fn alu_mid_x(a: AbsState, op: Alu, w: Width, dst: Opnd, src: Opnd, p: AbsVal, q: AbsVal, csec: bool) -> (r: (AbsState, AbsVal))
+    requires wf(a@), ranges_ok(a@), w != Width::W16, vok(p), vok(q),
+    ensures ({
+        let same = dst is Reg && dst == src;
+        &&& r.1 == alu_abs(op, w, p, q, csec, same) && vok(r.1)
+        &&& r.0@ == (AbsSt { flags: alu_fl(op, w, p, q, csec, same, r.1), cmp: fact(op, w, dst, src), ..a@ })
+        &&& wf(r.0@) && ranges_ok(r.0@)
+    }),
+{
+    let same = matches!(dst, Opnd::Reg(_)) && eq_opnd(dst, src);
+    let r = alu_abs_x(op, w, p, q, csec, same);
+    let f = alu_fl_x(op, w, p, q, csec, same, r);
+    let fc = fact_x(op, w, dst, src);
+    let mut a1 = a;
+    with_flags_x(&mut a1, f);
+    a1.cmp = fc;
+    proof { assert(a1@ =~= (AbsSt { flags: alu_fl(op, w, p, q, csec, same, r), cmp: fact(op, w, dst, src), ..a@ })); }
+    (a1, r)
+}
+
 fn alu_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Alu, w: Width, dst: Opnd, src: Opnd, next: u64) -> (r: Option<AbsState>)
     requires wf(a@), ranges_ok(a@),
     ensures
@@ -137,14 +158,7 @@ fn alu_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Alu, w: Width, d
         return None;
     }
     let csec = carry && matches!(a.flags[0], FlagT::Sec);
-    let same = matches!(dst, Opnd::Reg(_)) && eq_opnd(dst, src);
-    let r = alu_abs_x(op, w, p, q, csec, same);
-    let f = alu_fl_x(op, w, p, q, csec, same, r);
-    let fc = fact_x(op, w, dst, src);
-    let mut a1 = a;
-    with_flags_x(&mut a1, f);
-    a1.cmp = fc;
-    proof { assert(a1@ =~= (AbsSt { flags: alu_fl(op, w, p, q, csec, same, r), cmp: fact(op, w, dst, src), ..a@ })); }
+    let (a1, r) = alu_mid_x(a, op, w, dst, src, p, q, csec);
     if matches!(op, Alu::Cmp | Alu::Test) {
         Some(a1)
     } else {

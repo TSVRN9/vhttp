@@ -528,7 +528,7 @@ pub proof fn lemma_xv_pair(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, n
             assert(lanes_eq(a.gpr[i].sec, s1.gpr[i], s2.gpr[i]));
             lemma_lanes_all(s1.gpr[i], s2.gpr[i]);
         },
-        Opnd::Imm(_) => {},
+        Opnd::Imm(_) | Opnd::RegH(_) => {},
         Opnd::Mem(mm) => {
             let (r, rg) = acc(e, a, mm, nx, 8, false)->Some_0;
             lemma_load_lanes(e, f, a, s1, s2, mm, nx, 8);

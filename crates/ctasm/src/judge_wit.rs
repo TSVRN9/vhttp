@@ -74,7 +74,7 @@ proof fn lemma_jae_none(e: Env, a1: AbsSt, pc: u64, t: u64)
 proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     ensures
         ({
-            &&& wf(a) && gpr(a, Gpr::Rsp).sec == 0 && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi))
+            &&& wf(a) && gpr(a, Gpr::Rsp).sec == 0 && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi), 1)
             &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0)
             &&& gpr(a, Gpr::Rcx) == num(0, Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt })
         }) ==> {

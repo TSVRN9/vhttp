@@ -134,6 +134,9 @@ quic::frame::parse_frame_type 01 => #0((0x1u64,0x1usize))
 quic::pkt_ct::seal_ct #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) 0x2u64 0x2u8 40aa 01 0x16usize => (47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d,())
 quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (Some((0x2u64,0x41u8,010000)),())
 quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (None,())
+# header protection: RFC 9001 A.2's client sample under A.1's client hp key gives the mask 437b9aec36 (a2_mask in
+# crates/quic/tests/hp.rs)
+quic::hp::hp_mask 9f50449e04a0e810283a1e9933adedd2 d1b1c98dd7689fb8ec11d242b123dc9b => (437b9aec36,())
 # the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
 # acknowledged (a2_encode in crates/quic/tests/pn.rs)
 quic::pn::pn_len_sel 0xac5c02u64 Some(0xabe8b3u64) => 0x2u8

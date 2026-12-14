@@ -162,6 +162,7 @@ pub fn xop_pub_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, o: Opnd, ne
         Opnd::Xmm(y) => y < 16 && a.xmm[y as usize] == 0,
         Opnd::Reg(g) => gpr_x(a, g).sec == 0,
         Opnd::Imm(_) => true,
+        Opnd::RegH(_) => false,
         Opnd::Mem(m) => match acc_x(img, seed, depth, a, m, next, 8, false) {
             Some((r, rg)) => pub8_x(a, r, rg),
             None => false,

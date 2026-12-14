@@ -27,6 +27,7 @@ root quictls::keys::packet_keys
 root quictls::keys::initial_keys
 root quic::pkt_ct::seal_ct
 root quic::pkt_ct::open_ct
+root quic::hp::hp_mask
 root quic::pn::pn_len_sel
 root quic::cid::reset_scan
 root quic::route::ct_eq_token

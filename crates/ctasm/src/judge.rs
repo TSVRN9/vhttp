@@ -98,7 +98,7 @@ pub open spec fn seed_regs(seed: Seed, n: nat) -> Seq<AbsVal>
         let k = n - 1;
         let v = seed.views@[k];
         let g1 = match v.ptr { Loc::Reg(r) => g.update(gpr_index(r) as int, view_ptr(k)), _ => g };
-        match v.len { ViewLen::At(Loc::Reg(r)) => g1.update(gpr_index(r) as int, view_len(k)), _ => g1 }
+        match v.len { ViewLen::At(Loc::Reg(r), _) => g1.update(gpr_index(r) as int, view_len(k)), _ => g1 }
     }
 }
 
@@ -112,7 +112,7 @@ pub open spec fn seed_slots(vs: Seq<ArgView>) -> Seq<(i128, AbsVal)> {
         if j % 2 == 0 {
             match vs[k].ptr { Loc::Stack(o) => (o as i128, view_ptr(k)), _ => no_slot() }
         } else {
-            match vs[k].len { ViewLen::At(Loc::Stack(o)) => (o as i128, view_len(k)), _ => no_slot() }
+            match vs[k].len { ViewLen::At(Loc::Stack(o), _) => (o as i128, view_len(k)), _ => no_slot() }
         }
     }).push((0, ret_addr()))
 }
@@ -126,7 +126,7 @@ pub open spec fn seed_stack(seed: Seed) -> Seq<(i128, i128, bool)> {
         (Loc::Stack(o), b) => (o as i128, (o + if b < 8 { b as int } else { 8 }) as i128, false),
         _ => (0, 0, true),
     }) + Seq::new(2 * vs.len(), |j: int| match (j % 2 == 0, vs[j / 2].ptr, vs[j / 2].len) {
-        (true, Loc::Stack(o), _) | (false, _, ViewLen::At(Loc::Stack(o))) => (o as i128, (o + 8) as i128, false),
+        (true, Loc::Stack(o), _) | (false, _, ViewLen::At(Loc::Stack(o), _)) => (o as i128, (o + 8) as i128, false),
         _ => (0, 0, true),
     }) + seq![(0i128, 8i128, false)]
 }
