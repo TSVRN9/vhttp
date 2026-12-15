@@ -407,6 +407,45 @@ proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q:
     lemma_dec_len(sv, g);
 }
 
+/// Where `b64_dec_into`'s group at `i` writes: three octets before the last group, `3 - np` at it, all inside the output.
+proof fn lemma_b64_idx(i: int, len: int, np: int)
+    requires
+        0 <= i,
+        i % 4 == 0,
+        len % 4 == 0,
+        i + 4 <= len,
+        0 <= np <= 2,
+    ensures
+        (i + 4) / 4 * 3 == i / 4 * 3 + 3,
+        i + 4 == len ==> i / 4 * 3 + 3 - np == len / 4 * 3 - np,
+        i + 4 < len ==> i / 4 * 3 + 3 < len / 4 * 3 - np,
+{
+    assert(i == 4 * (i / 4));
+    assert(len == 4 * (len / 4));
+    assert((i + 4) / 4 == i / 4 + 1);
+}
+
+/// `x`, `y`, `z`'s first `cnt` at `out[j..]`, the rest of `out` unchanged (`cnt` public).
+#[ct::secret(out, x, y, z)]
+#[ct::public(j, cnt)]
+fn put3(out: &mut [u8], j: usize, x: u8, y: u8, z: u8, cnt: usize)
+    requires
+        1 <= cnt <= 3,
+        j + cnt <= old(out)@.len(),
+    ensures
+        final(out)@.len() == old(out)@.len(),
+        final(out)@.take(j + cnt) == old(out)@.take(j as int) + seq![x, y, z].take(cnt as int),
+{
+    out[j] = x;
+    if cnt >= 2 {
+        out[j + 1] = y;
+    }
+    if cnt >= 3 {
+        out[j + 2] = z;
+    }
+    assert(out@.take(j + cnt) =~= old(out)@.take(j as int) + seq![x, y, z].take(cnt as int));
+}
+
 /// The decode of `s` with `np` pads (public) into `out`, sized to it: the octets of every group, the last group's pads
 /// dropped, and whether every group is well formed (`spec_ok_upto`). A CT root (`s` secret; CTASM-R17, no allocation):
 /// fixed work per group, the checks masked and accumulated in the returned bit.
@@ -457,24 +496,16 @@ pub fn b64_dec_into(s: &[u8], np: u64, out: &mut [u8]) -> (r: (bool, Ghost<nat>)
         };
         let (x, y, z, q) = quad(s[i] as u64, s[i + 1] as u64, s[i + 2] as u64, s[i + 3] as u64, npg);
         let ghost old_out = out@.take(j as int);
-        let ghost cnt: int = if last { 3 - np as int } else { 3 };
+        let cnt: usize = if last {
+            3 - np as usize
+        } else {
+            3
+        };
         proof {
-            let g: int = (i / 4) as int;
-            let n: int = (len / 4) as int;
-            assert(i == 4 * g && len == 4 * n);
-            assert(last ==> g == n - 1);
-            assert(!last ==> g + 1 < n);
-            assert(j + cnt <= out@.len());
+            lemma_b64_idx(i as int, len as int, np as int);
         }
-        out[j] = x;
-        if !last || np < 2 {
-            out[j + 1] = y;
-        }
-        if !last || np < 1 {
-            out[j + 2] = z;
-        }
+        put3(out, j, x, y, z, cnt);
         proof {
-            assert(out@.take(j + cnt) =~= old_out + seq![x, y, z].take(cnt));
             lemma_b64_step(s@, i, np, npg, last, q, old_out, out@.take(j + cnt), seq![x, y, z]);
             if last {
                 assert(out@ =~= out@.take(j + cnt));
