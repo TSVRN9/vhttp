@@ -13,7 +13,11 @@ use crate::sem::{Flags, MState};
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{cond, wmod};
 #[cfg(verus_keep_ghost)]
-use crate::sound::{agree, cmp_ok, desc, lanes_eq, lemma_agree_lens, lemma_desc_lens, lens_ok, lt_ok, ptr_off, val_ok, Frame};
+use crate::sound::{addr, agree, cmp_ok, desc, lanes_eq, lemma_agree_lens, lemma_desc_lens, lens_ok, lemma_mem_st, lt_ok, ptr_off, slot_cmp, slot_ok, val_ok, Frame};
+#[cfg(verus_keep_ghost)]
+use crate::seed::read64;
+#[cfg(verus_keep_ghost)]
+use crate::sound_rd::lemma_slot_at;
 #[cfg(verus_keep_ghost)]
 use crate::sound_ctl::{but_gpr_ctl, lemma_agree_gpr_ctl, lemma_desc_gpr_ctl};
 #[cfg(verus_keep_ghost)]
@@ -178,10 +182,10 @@ pub proof fn lemma_put_ok(f: Frame, a0: AbsSt, a: AbsSt, s: MState, r: Gpr, rg: 
 }
 
 /// `refine` after `cmp x, k`.
-pub proof fn lemma_refine_imm_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, k: i64)
+pub proof fn lemma_refine_imm_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, k: i64)
     requires
         wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }),
-        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+        cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_imm(a, w, x, k, rel_of(c, taken)), s),
 {
     reveal(refine_imm);
@@ -200,10 +204,10 @@ pub proof fn lemma_refine_imm_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken:
 }
 
 /// `refine` after `cmp x, y`.
-pub proof fn lemma_refine_reg_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, y: Gpr)
+pub proof fn lemma_refine_reg_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, y: Gpr)
     requires
         wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }),
-        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+        cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_reg(a, w, x, y, rel_of(c, taken)), s),
 {
     reveal(refine_reg);
@@ -229,10 +233,10 @@ pub proof fn lemma_refine_reg_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken:
 }
 
 /// `refine` after `test x, x`.
-pub proof fn lemma_refine_test_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr)
+pub proof fn lemma_refine_test_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr)
     requires
-        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Test { w, a: x }),
-        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Test { w, a: x }) || a.cmp == Some(CmpFact::Res { w, a: x }),
+        cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_test(a, w, x, rel_of(c, taken)), s),
 {
     reveal(refine_test);
@@ -254,17 +258,57 @@ pub proof fn lemma_refine_test_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken
     }
 }
 
+/// `refine` after `cmp x, [o]` (`swap`: `cmp [o], x`): the slot inside the stack holds a value its claim
+/// describes, so the cut of `x` against it holds.
+pub proof fn lemma_refine_slot_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, x: Gpr, o: i128, swap: bool)
+    requires
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Slot { a: x, o, swap }),
+        forall|j: int| 0 <= j < a.stk.len() ==> slot_ok(e, f, #[trigger] a.stk[j], s),
+        cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine_slot(a, x, o, swap, rel_of(c, taken)), s),
+{
+    reveal(refine_slot);
+    reveal(slot_cmp);
+    lemma_mem_st(s, addr(f, Region::Stack, o as int));
+    let rel = rel_of(c, taken);
+    lemma_gpr_of(x);
+    let ix = gpr_index(x) as int;
+    if let Some(v) = slot_at(a.stk, o as int) {
+        let (vx, vy) = (nvw(a.lens, gpr(a, x), Width::W8), nvw(a.lens, v, Width::W8));
+        if fits(Width::W8, vx) && fits(Width::W8, vy) {
+            let k = lemma_slot_at(a.stk, o as int);
+            assert(slot_ok(e, f, a.stk[k], s));
+            let y = read64(s, addr(f, Region::Stack, o as int))->Some_0;
+            lemma_nvw(f, a.lens, a.gpr[ix], s.gpr[ix], Width::W8);
+            lemma_nvw(f, a.lens, v, y, Width::W8);
+            lemma_fits_ctl(f, Width::W8, vx, s.gpr[ix]);
+            lemma_fits_ctl(f, Width::W8, vy, y);
+            if swap {
+                lemma_rel_cmp_ctl(s.flags, c, taken, y as int, s.gpr[ix] as int);
+                lemma_cut2_ctl(f, vy.range, vx.range, rel, y as int, s.gpr[ix] as int);
+                lemma_put_ok(f, a, a, s, x, cut2(vy.range, vx.range, rel).1);
+            } else {
+                lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, y as int);
+                lemma_cut2_ctl(f, vx.range, vy.range, rel, s.gpr[ix] as int, y as int);
+                lemma_put_ok(f, a, a, s, x, cut2(vx.range, vy.range, rel).0);
+            }
+        }
+    }
+}
+
 /// The refined register claims and length ranges describe the same registers and lengths.
-pub proof fn lemma_refine_vals_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool)
+pub proof fn lemma_refine_vals_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool)
     requires wf(a), s.gpr.len() == 16, lens_ok(f, a.lens), forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
-        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+        forall|j: int| 0 <= j < a.stk.len() ==> slot_ok(e, f, #[trigger] a.stk[j], s), cmp_ok(e, f, a.cmp, s),
+        cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine(a, c, taken), s),
 {
     assert(ref_ok_ctl(f, a, a, s));
     match a.cmp {
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => lemma_refine_imm_ctl(f, a, s, c, taken, w, x, k),
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => lemma_refine_reg_ctl(f, a, s, c, taken, w, x, y),
-        Some(CmpFact::Test { w, a: x }) => lemma_refine_test_ctl(f, a, s, c, taken, w, x),
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => lemma_refine_imm_ctl(e, f, a, s, c, taken, w, x, k),
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => lemma_refine_reg_ctl(e, f, a, s, c, taken, w, x, y),
+        Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => lemma_refine_test_ctl(e, f, a, s, c, taken, w, x),
+        Some(CmpFact::Slot { a: x, o, swap }) => lemma_refine_slot_ctl(e, f, a, s, c, taken, x, o, swap),
         _ => {},
     }
 }
@@ -274,7 +318,7 @@ pub proof fn lemma_refine_desc_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
     requires desc(e, f, a, s), cond(c, s.flags) == Some(taken),
     ensures desc(e, f, refine(a, c, taken), s),
 {
-    lemma_refine_vals_ctl(f, a, s, c, taken);
+    lemma_refine_vals_ctl(e, f, a, s, c, taken);
     let r = refine(a, c, taken);
     lemma_desc_gpr_ctl(e, f, a, r.gpr, s, s);
     lemma_desc_lens(e, f, AbsSt { gpr: r.gpr, ..a }, r.lens, s);
@@ -285,7 +329,7 @@ pub proof fn lemma_refine_agree_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: 
     requires desc(e, f, a, s1), agree(e, f, a, s1, s2), but_gpr_ctl(s2, s2), cond(c, s1.flags) == Some(taken),
     ensures agree(e, f, refine(a, c, taken), s1, s2),
 {
-    lemma_refine_vals_ctl(f, a, s1, c, taken);
+    lemma_refine_vals_ctl(e, f, a, s1, c, taken);
     let r = refine(a, c, taken);
     assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] r.gpr[k]).sec, s1.gpr[k], s2.gpr[k]) by {
         assert(lanes_eq(a.gpr[k].sec, s1.gpr[k], s2.gpr[k]));

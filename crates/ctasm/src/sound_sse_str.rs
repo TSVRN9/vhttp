@@ -144,6 +144,7 @@ pub proof fn lemma_one_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 lemma_agree_refl_sse_str(e, f, a, s);
                 lemma_two_setup_alu_mov(e, f, a, s, s, n);
                 let a2 = post_data(e, i, nx, a1)->Some_0;
+                crate::sound_fact::lemma_fin_id(e, i, nx, a, a2);
                 assert(succ == seq![(nx, a2)]);
                 lemma_pair_sse_str(e, f, a1, u, u, nx, ctx_of(e.img, f.b), i);
                 lemma_exec_rip_sse_str(ctx_of(e.img, f.b), i, u);
@@ -221,6 +222,7 @@ pub proof fn lemma_two_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 let nx = nx_alu_mov(pc, n);
                 let a1 = AbsSt { cmp: None, ..a };
                 let a2 = post_data(e, i, nx, a1)->Some_0;
+                crate::sound_fact::lemma_fin_id(e, i, nx, a, a2);
                 assert(succ == seq![(nx, a2)]);
                 assert(setup_sse_str(e, f, a, s1, s2, n, nx, i));
                 lemma_core_ev_sse_str(e, f, a, s1, s2, n, nx, i);

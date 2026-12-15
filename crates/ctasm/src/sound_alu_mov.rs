@@ -33,6 +33,10 @@ use crate::sound::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_alu_mov_dec::lemma_movx_src_alu_mov;
 #[cfg(verus_keep_ghost)]
+use crate::judge_fact::fin;
+#[cfg(verus_keep_ghost)]
+use crate::sound_fact::{lemma_desc_rip, lemma_fin1, lemma_fin2};
+#[cfg(verus_keep_ghost)]
 use crate::sound_alu_mov_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::lemma_wmod_pow;
@@ -146,7 +150,7 @@ pub proof fn lemma_desc_xfer_alu_mov(e: Env, f: Frame, a: AbsSt, a1: AbsSt, s: M
     requires
         desc(e, f, a, s), wf(a1), a1.gpr == a.gpr, a1.stk == a.stk, a1.lens == a.lens, s1.gpr == s.gpr, s1.xmm == s.xmm, s1.mem == s.mem,
         s1.wr == s.wr,
-        forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] a1.flags[k], flag_at(s1.flags, k)), cmp_ok(a1.cmp, s1),
+        forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] a1.flags[k], flag_at(s1.flags, k)), cmp_ok(e, f, a1.cmp, s1),
     ensures desc(e, f, a1, s1),
 {
     assert(frame_ok(e, f, s1));
@@ -456,11 +460,11 @@ pub proof fn lemma_flags_cmp_alu_mov(w: Width, x: u64, y: u64)
 
 /// `cmp r, r/imm` and `test r, r` leave the flags their record says.
 #[verifier::spinoff_prover]
-pub proof fn lemma_cmp_ok_alu_mov(op: Alu, w: Width, dst: Opnd, src: Opnd, s: MState, nx: u64, x: u64, y: u64)
+pub proof fn lemma_cmp_ok_alu_mov(e: Env, f: Frame, op: Alu, w: Width, dst: Opnd, src: Opnd, s: MState, nx: u64, x: u64, y: u64)
     requires
         w != Width::W16, op is Cmp || op is Test, (x as nat) < wmod(w), (y as nat) < wmod(w),
         read_opnd(s, dst, w, nx) matches Some((v, _)) && v == x, read_opnd(s, src, w, nx) matches Some((v, _)) && v == y,
-    ensures cmp_ok(fact(op, w, dst, src), with_flags(s, alu_flags(op, w, x, y, false, alu_val(op, w, x, y, false)))),
+    ensures cmp_ok(e, f, fact(op, w, dst, src), with_flags(s, alu_flags(op, w, x, y, false, alu_val(op, w, x, y, false)))),
 {
     lemma_wmod_pow(w);
     lemma_small_mod(x as nat, wmod(w));
@@ -516,7 +520,7 @@ pub proof fn lemma_alu_desc_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: A
     let s1 = with_flags(s, fv);
     lemma_alu_flags_def_alu_mov(op, w, p, q, x, y, c, csec, same);
     if op is Cmp || op is Test {
-        lemma_cmp_ok_alu_mov(op, w, dst, src, s, wrap(f.b + nx), x, y);
+        lemma_cmp_ok_alu_mov(e, f, op, w, dst, src, s, wrap(f.b + nx), x, y);
     }
     lemma_desc_xfer_alu_mov(e, f, a, a1, s, s1);
 }
@@ -978,9 +982,13 @@ pub proof fn lemma_one_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 let a1 = AbsSt { cmp: None, ..a };
                 lemma_desc_xfer_alu_mov(e, f, a, a1, s, s1);
                 let a2 = post_data(e, i, nx, a1)->Some_0;
-                assert(succ == seq![(nx, a2)]);
+                assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
                 k1_alu_mov(e, f, pc, n, i, a1, s1);
                 let t = exec_alu_mov(i, s1)->Some_0.0;
+                let ctx = crate::theorem::ctx_of(e.img, f.b);
+                lemma_desc_rip(e, f, a, s, s1);
+                assert(exec_alu_mov(i, s1) == crate::sem::exec_instr(ctx, i, s1));
+                lemma_fin1(e, f, ctx, i, nx, a, s1);
                 assert(at_succ(e, f, succ, 0, t));
             }
         }
@@ -1022,7 +1030,7 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 let a1 = AbsSt { cmp: None, ..a };
                 lemma_two_setup_alu_mov(e, f, a, s1, s2, n);
                 let a2 = post_data(e, i, nx, a1)->Some_0;
-                assert(succ == seq![(nx, a2)]);
+                assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
                 if !doit(i) {
                     if let Instr::Xchg { w, a: x, b } = i {
                         lemma_vt_eq_alu_mov(e, f, a, u1, u2, w, x, b, nx);
@@ -1033,7 +1041,13 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 let (t2, l2) = exec_alu_mov(i, u2)->Some_0;
                 assert(s1.rip == s2.rip);
                 assert(ev_alu_mov(s1, u1, i, l1) == ev_alu_mov(s2, u2, i, l2));
-                assert(at_succ(e, f, succ, 0, t1) && at_succ(e, f, succ, 0, t2));
+                let ctx = crate::theorem::ctx_of(e.img, f.b);
+                assert(exec_alu_mov(i, u1) == crate::sem::exec_instr(ctx, i, u1));
+                assert(exec_alu_mov(i, u2) == crate::sem::exec_instr(ctx, i, u2));
+                lemma_fin1(e, f, ctx, i, nx, a, u1);
+                lemma_fin1(e, f, ctx, i, nx, a, u2);
+                lemma_fin2(e, f, i, nx, a, a2, t1, t2);
+                assert(at_succ(e, f, succ, 0, t1) && at_succ(e, f, succ, 0, t2) && agree(e, f, succ[0].1, t1, t2));
             }
         }
     }
