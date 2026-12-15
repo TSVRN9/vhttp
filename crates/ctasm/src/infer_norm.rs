@@ -155,8 +155,8 @@ fn term_at(f: Fact, p: usize) -> (t: Term)
     if p == 0 { f.t0 } else if p == 1 { f.t1 } else { f.t2 }
 }
 
-/// `l1*f1 + l2*f2` with each variable's terms summed and the zero ones dropped, when at most three are left and the
-/// result is within `fact_wf`'s bounds.
+/// `l1*f1 + l2*f2` with each variable's terms summed and the zero ones dropped, when one to three are left (none: a
+/// constant fact, which says nothing of a run) and the result is within `fact_wf`'s bounds.
 fn comb_fact(f1: Fact, f2: Fact, l1: i64, l2: i64) -> (r: Option<Fact>)
     requires fact_wf(f1), fact_wf(f2), 0 <= l1 <= 0x1_0000, 0 <= l2 <= 0x1_0000,
 {
@@ -202,7 +202,7 @@ fn comb_fact(f1: Fact, f2: Fact, l1: i64, l2: i64) -> (r: Option<Fact>)
         }
         q += 1;
     }
-    if ts.len() > 3 { return None; }
+    if ts.len() == 0 || ts.len() > 3 { return None; }
     let c = mul_c(l1, f1.c) + mul_c(l2, f2.c);
     if c <= -0x40_0000_0000_0000_0000 || c >= 0x40_0000_0000_0000_0000 { return None; }
     let z = Term { v: Var::L(0), a: 0 };
