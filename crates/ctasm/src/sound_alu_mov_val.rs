@@ -104,81 +104,115 @@ pub proof fn lemma_sext_byte_alu_mov(w: Width, x: u64, j: int)
         byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
             else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
 {
+    match w {
+        Width::W1 => lemma_sext_byte1_alu_mov(w, x, j),
+        Width::W2 => lemma_sext_byte2_alu_mov(w, x, j),
+        _ => lemma_sext_byte4_alu_mov(w, x, j),
+    }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W1.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte1_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W1, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
     let z = wrap(sx(w, x as nat));
     lemma_byte_div_alu_mov(z, j);
     lemma_byte_div_alu_mov(x, j);
     lemma_wmod_pow(w);
-    match w {
-        Width::W1 => {
-            if x >= 0x80 {
-                assert(z as int == x as int + 0xffff_ffff_ffff_ff00int);
-                assert(x < 0x100 ==> (x | 0xffff_ffff_ffff_ff00) == ((x + 0xffff_ffff_ffff_ff00) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_ffff_ff00));
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x80 ==> ((x / 0x100) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        Width::W2 => {
-            if x >= 0x8000 {
-                assert(z as int == x as int + 0xffff_ffff_ffff_0000int);
-                assert(x < 0x1_0000 ==> (x | 0xffff_ffff_ffff_0000) == ((x + 0xffff_ffff_ffff_0000) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_ffff_0000));
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x8000 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        Width::W4 => {
-            if x >= 0x8000_0000 {
-                assert(z as int == x as int + 0xffff_ffff_0000_0000int);
-                assert(x < 0x1_0000_0000 ==> (x | 0xffff_ffff_0000_0000) == ((x + 0xffff_ffff_0000_0000) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_0000_0000));
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000) % 0x100) == ((x / 0x1_0000) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000) % 0x100) == ((x / 0x100_0000) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        _ => {},
-    }
+        if x >= 0x80 {
+            assert(z as int == x as int + 0xffff_ffff_ffff_ff00int);
+            assert(x < 0x100 ==> (x | 0xffff_ffff_ffff_ff00) == ((x + 0xffff_ffff_ffff_ff00) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_ffff_ff00));
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x80 ==> ((x / 0x100) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W2.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte2_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W2, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
+    let z = wrap(sx(w, x as nat));
+    lemma_byte_div_alu_mov(z, j);
+    lemma_byte_div_alu_mov(x, j);
+    lemma_wmod_pow(w);
+        if x >= 0x8000 {
+            assert(z as int == x as int + 0xffff_ffff_ffff_0000int);
+            assert(x < 0x1_0000 ==> (x | 0xffff_ffff_ffff_0000) == ((x + 0xffff_ffff_ffff_0000) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_ffff_0000));
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x8000 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W4.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte4_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W4, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
+    let z = wrap(sx(w, x as nat));
+    lemma_byte_div_alu_mov(z, j);
+    lemma_byte_div_alu_mov(x, j);
+    lemma_wmod_pow(w);
+        if x >= 0x8000_0000 {
+            assert(z as int == x as int + 0xffff_ffff_0000_0000int);
+            assert(x < 0x1_0000_0000 ==> (x | 0xffff_ffff_0000_0000) == ((x + 0xffff_ffff_0000_0000) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_0000_0000));
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000) % 0x100) == ((x / 0x1_0000) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000) % 0x100) == ((x / 0x100_0000) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
 }
 
 /// A source width `sext` is sound for.
