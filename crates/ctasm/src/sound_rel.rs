@@ -4,7 +4,7 @@
 //! - `lemma_rel_le`: the certificate's order keeps `rel_ok` (a variable `compat` in both states has one value,
 //!   `lemma_rep_eq`, R-A1).
 //! - `lemma_rel_join`, `lemma_cong_join_le`: the join's `rel` is below both sides.
-//! - `lemma_seed_rel`, `lemma_rel_steps`: no facts hold of every state (the seed's, and every successor's until R1-R3).
+//! - `lemma_seed_rel`, `lemma_rel_steps`: no facts hold of every state (the seed's); `rel_post`'s arms (`sound_rel_ref` for `jcc` and `cmovcc`).
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
@@ -315,7 +315,8 @@ pub proof fn lemma_seed_rel(e: Env, f: Frame, a: AbsSt, s: MState)
     reveal(rel_ok);
 }
 
-/// The facts' obligation, while `rel_post` gives none (R1-R3 replace this proof).
+/// The facts' obligation: `rel_post`'s arms (`jcc`, `cmovcc`: `sound_rel_ref::lemma_rel_refine`), and no facts for
+/// every other instruction.
 pub proof fn lemma_rel_steps(e: Env)
     ensures rel_steps(e),
 {
@@ -323,8 +324,14 @@ pub proof fn lemma_rel_steps(e: Env)
         if let Some((i, n)) = insn_at(e.img, pc) {
             if let Some(succ) = post(e, i, pc, n, a) {
                 if let StepOut::Next(t, _) = step(ctx_of(e.img, f.b), s) {
-                    assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
-                        lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
+                    if at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
+                        assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
+                            if i is Jcc || i is Cmov {
+                                crate::sound_rel_ref::lemma_rel_refine(e, f, pc, a, s, i, n, succ, t, j);
+                            } else {
+                                lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
+                            }
+                        }
                     }
                 }
             }
@@ -334,7 +341,7 @@ pub proof fn lemma_rel_steps(e: Env)
 
 // ---- the join ----
 
-proof fn lemma_cong_at(cs: Seq<Cong>, v: Var) -> (k: int)
+pub proof fn lemma_cong_at(cs: Seq<Cong>, v: Var) -> (k: int)
     requires cong_at(cs, v) is Some,
     ensures 0 <= k < cs.len(), cs[k] == cong_at(cs, v)->Some_0, cs[k].v == v,
     decreases cs.len(),

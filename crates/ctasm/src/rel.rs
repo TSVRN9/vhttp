@@ -151,8 +151,14 @@ pub open spec fn fact_compat(ga: Seq<AbsVal>, sa: Seq<(i128, AbsVal)>, gb: Seq<A
 // ---- the successor's facts (R1-R3 fill this) ----
 
 /// The facts successor `j` (state `b`) of instruction `i` at `pc` (length `n`) gets from the state `a` before it:
-/// what `a.rel` keeps through `i` plus what `i` generates (§15.2 N3, N4). NUM-R0: none. `judge::ok_at` checks each
-/// successor with them (`judge::succ_at`); `sound::rel_steps` is their obligation.
-pub open spec fn rel_post(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> NumRelS { rel_none() }
+/// what `a.rel` keeps through `i` plus what `i` generates (§15.2 N3, N4); none for an instruction no arm covers.
+/// `judge::ok_at` checks each successor with them (`judge::succ_at`); `sound::rel_steps` is their obligation.
+/// - `jcc`, `cmovcc`: `rel_ref::rel_ref` (NUM-R3).
+pub open spec fn rel_post(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> NumRelS {
+    match i {
+        Instr::Jcc { .. } | Instr::Cmov { .. } => crate::rel_ref::rel_ref(i, pc, n, a, j, b),
+        _ => rel_none(),
+    }
+}
 
 } // verus!
