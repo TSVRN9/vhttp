@@ -1012,6 +1012,7 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 
 /// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
 /// exit. The one tag compare of every GCM open in this crate.
+#[inline(never)]
 #[ct::secret(t, ct)] #[ct::public(n)]
 pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
     requires
