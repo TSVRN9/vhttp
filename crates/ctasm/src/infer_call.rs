@@ -60,10 +60,14 @@ fn ptr_x(r: Region) -> (v: AbsVal)
     AbsVal { sec: 0, kind: Kind::Ptr(r), range: Range { lo: 0, hi: 0, lt: None } }
 }
 
-fn vlen_x(k: u64) -> (v: AbsVal)
-    ensures v == view_len(k as int),
+fn vlen_x(k: u64, z: u64) -> (v: AbsVal)
+    ensures v == view_len(k as int, z),
 {
-    AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: U64_MAX, lt: Some((Sym::ViewLen(k), 1)) } }
+    if z == 1 {
+        AbsVal { sec: 0, kind: Kind::Ptr(Region::Len(k)), range: Range { lo: 0, hi: 0, lt: None } }
+    } else {
+        AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt: Some((Sym::ViewLen(k), 1)) } }
+    }
 }
 
 /// `judge::seed_regs(seed, |views|)`.
@@ -101,7 +105,7 @@ fn seed_gpr_x(seed: &Seed) -> (gpr: Vec<AbsVal>)
     {
         let v = seed.views[j];
         if let Loc::Reg(g) = v.ptr { gpr.set(gx(g), ptr_x(Region::View(j as u64))); }
-        if let ViewLen::At(Loc::Reg(g), _) = v.len { gpr.set(gx(g), vlen_x(j as u64)); }
+        if let ViewLen::At(Loc::Reg(g), z) = v.len { gpr.set(gx(g), vlen_x(j as u64, z)); }
         j += 1;
     }
     gpr
@@ -175,7 +179,7 @@ pub open spec fn slot_e(vs: Seq<ArgView>, j: int) -> (i128, AbsVal) {
     if j % 2 == 0 {
         match vs[k].ptr { Loc::Stack(o) => (o as i128, view_ptr(k)), _ => no_slot() }
     } else {
-        match vs[k].len { ViewLen::At(Loc::Stack(o), _) => (o as i128, view_len(k)), _ => no_slot() }
+        match vs[k].len { ViewLen::At(Loc::Stack(o), z) => (o as i128, view_len(k, z)), _ => no_slot() }
     }
 }
 
@@ -194,7 +198,7 @@ fn seed_slots_x(seed: &Seed) -> (r: Vec<(i128, AbsVal)>)
         let v = seed.views[j];
         let no = (i128::MIN, top8_x());
         r.push(match v.ptr { Loc::Stack(o) => (o as i128, ptr_x(Region::View(j as u64))), _ => no });
-        r.push(match v.len { ViewLen::At(Loc::Stack(o), _) => (o as i128, vlen_x(j as u64)), _ => no });
+        r.push(match v.len { ViewLen::At(Loc::Stack(o), z) => (o as i128, vlen_x(j as u64, z)), _ => no });
         proof {
             assert((2 * j) / 2 == j && (2 * j) % 2 == 0 && (2 * j + 1) / 2 == j && (2 * j + 1) % 2 == 1);
             assert(r@[2 * j] == slot_e(vs, 2 * j));
@@ -261,11 +265,22 @@ pub fn seed_state_x(seed: &Seed) -> (r: AbsState)
         if m < 6 { flags.push(FlagT::Undef); }
         m += 1;
     }
-    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0 };
+    let mut lens: Vec<(i128, i128)> = Vec::new();
+    let mut k = 0;
+    while k < seed.views.len()
+        invariant k <= seed.views.len(), lens@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] lens@[j] == seed_len(seed.views@[j]),
+        decreases seed.views.len() - k,
+    {
+        lens.push(match seed.views[k].len { ViewLen::Fixed(n) => (n as i128, n as i128), ViewLen::At(_, _) => (0, 0x8000_0000_0000) });
+        k += 1;
+    }
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0, lens };
     proof {
         let s = seed_state(*seed);
         assert(r@.flags =~= s.flags);
         assert(r@.xmm =~= s.xmm);
+        assert(r@.lens =~= s.lens);
         assert(r@.mem =~= s.mem) by {
             broadcast use crate::taint_ops::lemma_view_mem, crate::taint_ops::lemma_view_mem_len;
             assert forall|k: int| 0 <= k < r@.mem.len() implies #[trigger] r@.mem[k] == s.mem[k] by {

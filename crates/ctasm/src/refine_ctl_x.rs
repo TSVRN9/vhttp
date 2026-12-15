@@ -3,7 +3,7 @@
 //! `[-1, 2^64]` and `rng_or`'s bound check always passes.
 use crate::isa::*;
 use crate::judge_ctl::Rel;
-use crate::post_xm::{gpr_x, set_gpr_x};
+use crate::post_xm::{gpr_x, nvw_x, set_gpr_x};
 use crate::post_xv::{imm_mod_x, lt_add_x, wmod_x};
 use crate::taint::*;
 use crate::taint_ops::{clone_state, eq_gpr};
@@ -54,7 +54,7 @@ fn imax_x(x: i128, y: i128) -> (r: i128)
 
 pub fn cut_imm_x(r: Range, rel: Rel, k: i128) -> (res: Range)
     requires n64(r), 0 <= k < two64(),
-    ensures res == cut_imm(r, rel, k as int),
+    ensures res == cut_imm(r, rel, k as int), -1 <= res.lo <= two64() && -1 <= res.hi <= two64(),
 {
     match rel {
         Rel::Lt => Range { lo: r.lo, hi: imin_x(r.hi, k - 1), lt: r.lt },
@@ -92,6 +92,7 @@ pub fn above_x(y: Range, x: Range, strict: bool) -> (r: Range)
 pub fn cut2_x(x: Range, y: Range, rel: Rel) -> (r: (Range, Range))
     requires n64(x), n64(y),
     ensures r == cut2(x, y, rel),
+        -1 <= r.0.lo <= two64() && -1 <= r.0.hi <= two64() && -1 <= r.1.lo <= two64() && -1 <= r.1.hi <= two64(),
 {
     match rel {
         Rel::Lt => (below_x(x, y, true), above_x(y, x, true)),
@@ -103,43 +104,117 @@ pub fn cut2_x(x: Range, y: Range, rel: Rel) -> (r: (Range, Range))
     }
 }
 
+/// `len_iv`.
+fn len_iv_x(l: (i128, i128), o: Range, x: Range, q: i128) -> (r: (i128, i128))
+    requires -0x1_0000_0000_0000_0000 < o.lo, o.lo <= o.hi, o.hi < 0x1_0000_0000_0000_0000, -1 <= q <= 1,
+        -0x1_0000_0000_0000_0000 <= x.lo <= 0x1_0000_0000_0000_0000, -0x1_0000_0000_0000_0000 <= x.hi <= 0x1_0000_0000_0000_0000,
+    ensures r.0 as int == len_iv(l, o, x, q as int).0, r.1 as int == len_iv(l, o, x, q as int).1,
+{
+    let qm: i128 = if q == -1 { -0x1_0000_0000_0000_0000 } else if q == 0 { 0 } else { 0x1_0000_0000_0000_0000 };
+    assert(qm as int == q as int * two64());
+    let a = x.lo - o.hi + qm;
+    let b = x.hi - o.lo + qm;
+    (imax_x(l.0, a), imin_x(l.1, b))
+}
+
+/// `len_cut`.
+fn len_cut_x(l: (i128, i128), o: Range, x: Range) -> (r: (i128, i128))
+    requires -0x1_0000_0000_0000_0000 <= x.lo <= 0x1_0000_0000_0000_0000, -0x1_0000_0000_0000_0000 <= x.hi <= 0x1_0000_0000_0000_0000,
+    ensures r == len_cut(l, o, x),
+{
+    if !(-0x1_0000_0000_0000_0000 < o.lo && o.lo <= o.hi && o.hi < 0x1_0000_0000_0000_0000) {
+        return l;
+    }
+    let (a0, b0) = len_iv_x(l, o, x, -1);
+    let (a1, b1) = len_iv_x(l, o, x, 0);
+    let (a2, b2) = len_iv_x(l, o, x, 1);
+    if a0 > b0 && a1 > b1 && a2 > b2 {
+        return l;
+    }
+    (if a0 <= b0 { a0 } else if a1 <= b1 { a1 } else { a2 }, if a2 <= b2 { b2 } else if a1 <= b1 { b1 } else { b0 })
+}
+
+/// `put`.
+fn put_x(b: &mut AbsState, r: Gpr, rg: Range)
+    requires wf(old(b)@), -0x1_0000_0000_0000_0000 <= rg.lo <= 0x1_0000_0000_0000_0000,
+        -0x1_0000_0000_0000_0000 <= rg.hi <= 0x1_0000_0000_0000_0000,
+    ensures final(b)@ == put(old(b)@, r, rg), wf(final(b)@),
+{
+    let v = gpr_x(b, r);
+    match v.kind {
+        Kind::Ptr(Region::Len(k)) => {
+            set_gpr_x(b, r, AbsVal { sec: v.sec, kind: Kind::Num, range: rg });
+            if k < b.lens.len() as u64 {
+                let c = len_cut_x(b.lens[k as usize], v.range, rg);
+                b.lens.set(k as usize, c);
+            }
+            proof { assert(b@ =~= put(old(b)@, r, rg)); }
+        },
+        _ => set_gpr_x(b, r, AbsVal { range: rg, ..v }),
+    }
+}
+
+/// `refine_imm`.
+fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsState)
+    requires wf(a@), ranges_ok(a@),
+    ensures r@ == refine_imm(a@, w, x, k, rel),
+{
+    proof { reveal(refine_imm); }
+    let mut b = clone_state(a);
+    let vx = nvw_x(&a.lens, gpr_x(a, x), w);
+    if fits_x(w, vx) {
+        put_x(&mut b, x, cut_imm_x(vx.range, rel, imm_mod_x(k, w)));
+    }
+    b
+}
+
+/// `refine_reg`.
+fn refine_reg_x(a: &AbsState, w: Width, x: Gpr, y: Gpr, rel: Rel) -> (r: AbsState)
+    requires wf(a@), ranges_ok(a@),
+    ensures r@ == refine_reg(a@, w, x, y, rel),
+{
+    proof { reveal(refine_reg); }
+    let mut b = clone_state(a);
+    let vx = nvw_x(&a.lens, gpr_x(a, x), w);
+    let vy = nvw_x(&a.lens, gpr_x(a, y), w);
+    if fits_x(w, vx) && fits_x(w, vy) && !eq_gpr(x, y) {
+        let (rx, ry) = cut2_x(vx.range, vy.range, rel);
+        put_x(&mut b, x, rx);
+        put_x(&mut b, y, ry);
+    }
+    b
+}
+
+/// `refine_test`.
+fn refine_test_x(a: &AbsState, w: Width, x: Gpr, rel: Rel) -> (r: AbsState)
+    requires wf(a@), ranges_ok(a@),
+    ensures r@ == refine_test(a@, w, x, rel),
+{
+    proof { reveal(refine_test); }
+    let mut b = clone_state(a);
+    let vx = nvw_x(&a.lens, gpr_x(a, x), w);
+    if fits_x(w, vx) {
+        match rel {
+            Rel::Eq => put_x(&mut b, x, cut_imm_x(vx.range, Rel::Eq, 0)),
+            Rel::Ne => put_x(&mut b, x, cut_imm_x(vx.range, Rel::Ge, 1)),
+            _ => {},
+        }
+    }
+    b
+}
+
 /// `refine`, exactly.
 pub fn refine_x(a: &AbsState, c: Cond, taken: bool) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
     ensures r@ == refine(a@, c, taken),
 {
     let rel = rel_of_x(c, taken);
-    let mut b = clone_state(a);
     match a.cmp {
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => {
-            let vx = gpr_x(a, x);
-            if fits_x(w, vx) {
-                let rx = cut_imm_x(vx.range, rel, imm_mod_x(k, w));
-                set_gpr_x(&mut b, x, AbsVal { range: rx, ..vx });
-            }
-        },
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => {
-            let vx = gpr_x(a, x);
-            let vy = gpr_x(a, y);
-            if fits_x(w, vx) && fits_x(w, vy) && !eq_gpr(x, y) {
-                let (rx, ry) = cut2_x(vx.range, vy.range, rel);
-                set_gpr_x(&mut b, x, AbsVal { range: rx, ..vx });
-                set_gpr_x(&mut b, y, AbsVal { range: ry, ..vy });
-            }
-        },
-        Some(CmpFact::Test { w, a: x }) => {
-            let vx = gpr_x(a, x);
-            if fits_x(w, vx) {
-                match rel {
-                    Rel::Eq => set_gpr_x(&mut b, x, AbsVal { range: cut_imm_x(vx.range, Rel::Eq, 0), ..vx }),
-                    Rel::Ne => set_gpr_x(&mut b, x, AbsVal { range: cut_imm_x(vx.range, Rel::Ge, 1), ..vx }),
-                    _ => {},
-                }
-            }
-        },
-        _ => {},
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => refine_imm_x(a, w, x, k, rel),
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg_x(a, w, x, y, rel),
+        Some(CmpFact::Test { w, a: x }) => refine_test_x(a, w, x, rel),
+        _ => clone_state(a),
     }
-    b
 }
 
 } // verus!

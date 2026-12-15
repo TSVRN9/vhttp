@@ -75,7 +75,7 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     ensures
         ({
             &&& wf(a) && gpr(a, Gpr::Rsp).sec == 0 && e.seed.views@.len() == 1 && e.seed.views@[0].len == ViewLen::At(Loc::Reg(Gpr::Rsi), 1)
-            &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0)
+            &&& gpr(a, Gpr::Rdi) == ptr_at(Region::View(0), 0) && a.lens == seq![(0i128, 0x8000_0000_0000i128)]
             &&& gpr(a, Gpr::Rcx) == num(0, Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt })
         }) ==> {
             &&& lt == Some((Sym::ViewLen(0), 0i64)) ==> post(e, movzbl(), pc, 4, a) is Some
@@ -84,6 +84,9 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
 {
     assert(pfx8(0u8 | 0u8) & 0xffu8 == 0u8) by (compute_only);
     reveal(acc);
+    reveal(span_len);
+    reveal(ea_base);
+    reveal(ea_idx);
 }
 
 } // verus!

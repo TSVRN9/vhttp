@@ -5,7 +5,7 @@ use crate::elf::{covers, loaded, seg_hit, seg_idx, Image};
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::{abs_ea, acc, span_ok, Env};
+use crate::judge_mem::{abs_ea, acc, span_len, span_ok, Env};
 #[cfg(verus_keep_ghost)]
 use crate::seed::{in_image, user_top, wrap, ViewLen};
 #[cfg(verus_keep_ghost)]
@@ -33,7 +33,7 @@ pub open spec fn wreg(e: Env, r: Region) -> bool {
     match r {
         Region::Stack => true,
         Region::View(k) => k < e.seed.views@.len() && e.seed.views@[k as int].writable,
-        Region::Image => false,
+        Region::Image | Region::Len(_) => false,
     }
 }
 
@@ -74,6 +74,7 @@ pub proof fn lemma_reg_addr(e: Env, f: Frame, s: MState, r: Region, q: int)
         Region::Image => {
             assert(covers(e.img, f.b, x as int));
         },
+        Region::Len(_) => {},
     }
 }
 
@@ -171,14 +172,28 @@ pub proof fn lemma_span_ok(e: Env, f: Frame, s: MState, r: Region, rg: Range, n:
                 && rg.hi + n <= e.img.segs@[k].vaddr as int + e.img.segs@[k].memsz as int;
             lemma_span_image(e, f, s, k, o, x, n);
         },
+        Region::Len(_) => {},
     }
+}
+
+/// `span_len` at a pointer's offset gives the span: the access ends at or below the length's low end (DOM-LEN).
+pub proof fn lemma_span_len(e: Env, f: Frame, s: MState, a: AbsSt, r: Region, rg: Range, n: nat, w: bool, o: int, x: u64)
+    requires frame_ok(e, f, s), lens_ok(f, a.lens), span_len(e, a.lens, r, rg.lo as int, rg.hi + n, w), n > 0,
+        ptr_off(f, r, o, x), rg.lo <= o <= rg.hi,
+    ensures span_at(e, f, r, o, x, n), w ==> wreg(e, r), rg.hi + n <= i128_max(),
+{
+    reveal(lens_ok);
+    reveal(span_len);
+    let k = r->View_0;
+    assert(a.lens[k as int].0 <= f.views[k as int].1);
+    lemma_span_view(e, f, s, k, o, x, n);
 }
 
 /// The offset an access `acc` allows, with its facts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_acc_off(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool) -> (o: int)
     requires frame_ok(e, f, s), a.gpr.len() == 16, s.gpr.len() == 16,
-        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
+        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]), lens_ok(f, a.lens),
         acc(e, a, m, nx, n, w) is Some, n > 0,
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, w)->Some_0;
@@ -194,7 +209,11 @@ pub proof fn lemma_acc_off(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u6
     let x = ea(s, m, wrap(f.b + nx));
     let r = v.kind->Ptr_0;
     let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
-    lemma_span_ok(e, f, s, r, v.range, n, w, o, x);
+    if span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), w) {
+        lemma_span_ok(e, f, s, r, v.range, n, w, o, x);
+    } else {
+        lemma_span_len(e, f, s, a, r, v.range, n, w, o, x);
+    }
     o
 }
 

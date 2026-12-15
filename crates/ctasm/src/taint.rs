@@ -8,9 +8,10 @@ use vstd::prelude::*;
 verus! {
 
 /// A region an address may point into: root view `k`, the stack (offsets from the root's entry `rsp`), or the
-/// image (offsets from the load base).
+/// image (offsets from the load base); or `Len(k)`, no memory: a value `len_k + o` (mod 2^64) is the "pointer" at
+/// offset `o` of it, so a length and every constant moved off it keep their relation to it (DOM-LEN).
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Region { View(u64), Stack, Image }
+pub enum Region { View(u64), Stack, Image, Len(u64) }
 
 /// An entry symbol a range may be bounded by: the public length of view `k`.
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -45,8 +46,9 @@ pub enum CmpFact { Cmp { w: Width, a: Gpr, b: Opnd }, Test { w: Width, a: Gpr } 
 
 /// The abstract state at one pc: 16 GPRs, 6 flags (cf pf af zf sf of), 16 XMM registers' lane masks (bit `k` is
 /// byte `k`), the region maps, the stack slots (an 8-byte value at a stack offset, with its kind and range: spilled
-/// pointers and return addresses), the flags' origin, and the call depth (bookkeeping for `infer`, unread by the
-/// judgement). The `rsp` offset from the root's entry is `gpr[4]`'s range.
+/// pointers and return addresses), the flags' origin, the call depth (bookkeeping for `infer`, unread by the
+/// judgement), and a range `[lo, hi]` for each view's length (`lens[k]`; DOM-LEN). The `rsp` offset from the root's
+/// entry is `gpr[4]`'s range.
 pub struct AbsState {
     pub gpr: Vec<AbsVal>,
     pub flags: Vec<FlagT>,
@@ -55,6 +57,7 @@ pub struct AbsState {
     pub stk: Vec<(i128, AbsVal)>,
     pub cmp: Option<CmpFact>,
     pub depth: u64,
+    pub lens: Vec<(i128, i128)>,
 }
 
 /// `RegionTaint`'s view.
@@ -69,6 +72,7 @@ pub struct AbsSt {
     pub stk: Seq<(i128, AbsVal)>,
     pub cmp: Option<CmpFact>,
     pub depth: u64,
+    pub lens: Seq<(i128, i128)>,
 }
 
 impl View for RegionTaint {
@@ -82,7 +86,7 @@ impl View for AbsState {
 
     open spec fn view(&self) -> AbsSt {
         AbsSt { gpr: self.gpr@, flags: self.flags@, xmm: self.xmm@, mem: self.mem@.map_values(|t: RegionTaint| t@),
-            stk: self.stk@, cmp: self.cmp, depth: self.depth }
+            stk: self.stk@, cmp: self.cmp, depth: self.depth, lens: self.lens@ }
     }
 }
 

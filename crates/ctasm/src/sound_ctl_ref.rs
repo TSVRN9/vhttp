@@ -13,11 +13,15 @@ use crate::sem::{Flags, MState};
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{cond, wmod};
 #[cfg(verus_keep_ghost)]
-use crate::sound::{agree, cmp_ok, desc, lanes_eq, lt_ok, val_ok, Frame};
+use crate::sound::{agree, cmp_ok, desc, lanes_eq, lemma_agree_lens, lemma_desc_lens, lens_ok, lt_ok, ptr_off, val_ok, Frame};
 #[cfg(verus_keep_ghost)]
 use crate::sound_ctl::{but_gpr_ctl, lemma_agree_gpr_ctl, lemma_desc_gpr_ctl};
 #[cfg(verus_keep_ghost)]
-use crate::sound_val::lemma_lt_add;
+use crate::sound_val::{lemma_lt_add, lemma_nvw};
+#[cfg(verus_keep_ghost)]
+use crate::sem_core::wrap;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::two64;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -113,47 +117,154 @@ pub proof fn lemma_fits_ctl(f: Frame, w: Width, v: AbsVal, x: u64)
     vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
 }
 
-/// The refined register claims describe the same registers.
+/// What a refinement keeps: every claim but the registers' and the length ranges, each register's lanes, and the
+/// truth in `s` of the registers' claims and the length ranges.
+pub open spec fn ref_ok_ctl(f: Frame, a: AbsSt, b: AbsSt, s: MState) -> bool {
+    &&& b == (AbsSt { gpr: b.gpr, lens: b.lens, ..a }) && b.gpr.len() == 16 && lens_ok(f, b.lens)
+    &&& forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] b.gpr[k], s.gpr[k]) && b.gpr[k].sec == a.gpr[k].sec
+}
+
+/// A length cut keeps the length: `len` lies in `l`, and `x = len + d (mod 2^64)` for a `d` in `o` and an `x` in `x`.
+/// `len + d - x` is `q 2^64` for one `q` in `-1..=1`, so `len` is in window `q`, inside the hull of those that meet `l`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_refine_vals_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool)
-    requires wf(a), s.gpr.len() == 16, forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
-        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
-    ensures
-        refine(a, c, taken) == (AbsSt { gpr: refine(a, c, taken).gpr, ..a }), refine(a, c, taken).gpr.len() == 16,
-        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] refine(a, c, taken).gpr[k], s.gpr[k])
-            && refine(a, c, taken).gpr[k].sec == a.gpr[k].sec,
+pub proof fn lemma_len_cut(l: (i128, i128), o: Range, x: Range, len: int, d: int, xv: int)
+    requires l.0 <= len <= l.1, 0 <= len < two64(), o.lo <= d <= o.hi, x.lo <= xv <= x.hi, xv == wrap(len + d) as int,
+    ensures len_cut(l, o, x).0 <= len <= len_cut(l, o, x).1,
 {
+    if -two64() < o.lo && o.hi < two64() {
+        let m = 0x1_0000_0000_0000_0000int;
+        let z = len + d;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(z, m);
+        let q = z / m;
+        assert(z == m * q + xv);
+        assert(-1 <= q <= 1) by (nonlinear_arith)
+            requires z == m * q + xv, 0 <= xv < m, -m < z < 2 * m, m == 0x1_0000_0000_0000_0000int;
+        let (a, b) = len_iv(l, o, x, q);
+        assert(a <= len <= b);
+    }
+}
+
+/// `put` keeps the truth: the register's value lies in `rg`, so the number claim holds; a length-relative value
+/// also cuts its view's length range around the length (`lemma_len_cut`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_put_ok(f: Frame, a0: AbsSt, a: AbsSt, s: MState, r: Gpr, rg: Range)
+    requires
+        ref_ok_ctl(f, a0, a, s), wf(a), s.gpr.len() == 16, gpr(a, r).kind is Num || is_len(gpr(a, r)),
+        in_rng_ctl(f, rg, s.gpr[gpr_index(r) as int] as int),
+    ensures ref_ok_ctl(f, a0, put(a, r, rg), s),
+{
+    lemma_gpr_of(r);
+    let i = gpr_index(r) as int;
+    let v = a.gpr[i];
+    let b = put(a, r, rg);
+    let xv = s.gpr[i];
+    if let Kind::Ptr(Region::Len(k)) = v.kind {
+        if k < a.lens.len() {
+            reveal(lens_ok);
+            assert(val_ok(f, v, xv));
+            let d = choose|o: int| #[trigger] ptr_off(f, Region::Len(k), o, xv) && v.range.lo <= o <= v.range.hi
+                && lt_ok(f, v.range.lt, o);
+            let len = f.views[k as int].1 as int;
+            lemma_len_cut(a.lens[k as int], v.range, rg, len, d, xv as int);
+            assert(lens_ok(f, b.lens));
+        }
+    }
+    assert(b.gpr[i].kind is Num && b.gpr[i].range == rg && b.gpr[i].sec == v.sec);
+    assert forall|j: int| 0 <= j < 16 implies val_ok(f, #[trigger] b.gpr[j], s.gpr[j]) && b.gpr[j].sec == a0.gpr[j].sec by {
+        if j != i {
+            assert(b.gpr[j] == a.gpr[j]);
+        }
+    }
+}
+
+/// `refine` after `cmp x, k`.
+pub proof fn lemma_refine_imm_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, k: i64)
+    requires
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }),
+        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine_imm(a, w, x, k, rel_of(c, taken)), s),
+{
+    reveal(refine_imm);
     let rel = rel_of(c, taken);
+    lemma_gpr_of(x);
+    let ix = gpr_index(x) as int;
+    let vx = nvw(a.lens, gpr(a, x), w);
+    if fits(w, vx) {
+        lemma_nvw(f, a.lens, a.gpr[ix], s.gpr[ix], w);
+        lemma_fits_ctl(f, w, vx, s.gpr[ix]);
+        let kk = k as int % wmod(w) as int;
+        lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, kk);
+        lemma_cut_imm_ctl(f, vx.range, rel, kk, s.gpr[ix] as int);
+        lemma_put_ok(f, a, a, s, x, cut_imm(vx.range, rel, kk));
+    }
+}
+
+/// `refine` after `cmp x, y`.
+pub proof fn lemma_refine_reg_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr, y: Gpr)
+    requires
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }),
+        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine_reg(a, w, x, y, rel_of(c, taken)), s),
+{
+    reveal(refine_reg);
+    let rel = rel_of(c, taken);
+    lemma_gpr_of(x);
+    lemma_gpr_of(y);
+    let ix = gpr_index(x) as int;
+    let iy = gpr_index(y) as int;
+    let (vx, vy) = (nvw(a.lens, gpr(a, x), w), nvw(a.lens, gpr(a, y), w));
+    if fits(w, vx) && fits(w, vy) && x != y {
+        lemma_nvw(f, a.lens, a.gpr[ix], s.gpr[ix], w);
+        lemma_nvw(f, a.lens, a.gpr[iy], s.gpr[iy], w);
+        lemma_fits_ctl(f, w, vx, s.gpr[ix]);
+        lemma_fits_ctl(f, w, vy, s.gpr[iy]);
+        lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, s.gpr[iy] as int);
+        lemma_cut2_ctl(f, vx.range, vy.range, rel, s.gpr[ix] as int, s.gpr[iy] as int);
+        let (rx, ry) = cut2(vx.range, vy.range, rel);
+        lemma_put_ok(f, a, a, s, x, rx);
+        let a1 = put(a, x, rx);
+        assert(gpr(a1, y) == gpr(a, y));
+        lemma_put_ok(f, a, a1, s, y, ry);
+    }
+}
+
+/// `refine` after `test x, x`.
+pub proof fn lemma_refine_test_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr)
+    requires
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Test { w, a: x }),
+        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine_test(a, w, x, rel_of(c, taken)), s),
+{
+    reveal(refine_test);
+    let rel = rel_of(c, taken);
+    lemma_gpr_of(x);
+    let ix = gpr_index(x) as int;
+    let vx = nvw(a.lens, gpr(a, x), w);
+    if fits(w, vx) {
+        lemma_nvw(f, a.lens, a.gpr[ix], s.gpr[ix], w);
+        lemma_fits_ctl(f, w, vx, s.gpr[ix]);
+        lemma_rel_test_ctl(s.flags, c, taken, s.gpr[ix] as int);
+        if rel is Eq {
+            lemma_cut_imm_ctl(f, vx.range, Rel::Eq, 0, s.gpr[ix] as int);
+            lemma_put_ok(f, a, a, s, x, cut_imm(vx.range, Rel::Eq, 0));
+        } else if rel is Ne {
+            lemma_cut_imm_ctl(f, vx.range, Rel::Ge, 1, s.gpr[ix] as int);
+            lemma_put_ok(f, a, a, s, x, cut_imm(vx.range, Rel::Ge, 1));
+        }
+    }
+}
+
+/// The refined register claims and length ranges describe the same registers and lengths.
+pub proof fn lemma_refine_vals_ctl(f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool)
+    requires wf(a), s.gpr.len() == 16, lens_ok(f, a.lens), forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
+        cmp_ok(a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine(a, c, taken), s),
+{
+    assert(ref_ok_ctl(f, a, a, s));
     match a.cmp {
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits(w, gpr(a, x)) {
-            lemma_gpr_of(x);
-            let ix = gpr_index(x) as int;
-            lemma_fits_ctl(f, w, a.gpr[ix], s.gpr[ix]);
-            let kk = k as int % wmod(w) as int;
-            lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, kk);
-            lemma_cut_imm_ctl(f, a.gpr[ix].range, rel, kk, s.gpr[ix] as int);
-        },
-        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => if fits(w, gpr(a, x)) && fits(w, gpr(a, y)) && x != y {
-            lemma_gpr_of(x);
-            lemma_gpr_of(y);
-            let ix = gpr_index(x) as int;
-            let iy = gpr_index(y) as int;
-            lemma_fits_ctl(f, w, a.gpr[ix], s.gpr[ix]);
-            lemma_fits_ctl(f, w, a.gpr[iy], s.gpr[iy]);
-            lemma_rel_cmp_ctl(s.flags, c, taken, s.gpr[ix] as int, s.gpr[iy] as int);
-            lemma_cut2_ctl(f, a.gpr[ix].range, a.gpr[iy].range, rel, s.gpr[ix] as int, s.gpr[iy] as int);
-        },
-        Some(CmpFact::Test { w, a: x }) => if fits(w, gpr(a, x)) {
-            lemma_gpr_of(x);
-            let ix = gpr_index(x) as int;
-            lemma_fits_ctl(f, w, a.gpr[ix], s.gpr[ix]);
-            lemma_rel_test_ctl(s.flags, c, taken, s.gpr[ix] as int);
-            if rel is Eq {
-                lemma_cut_imm_ctl(f, a.gpr[ix].range, Rel::Eq, 0, s.gpr[ix] as int);
-            } else if rel is Ne {
-                lemma_cut_imm_ctl(f, a.gpr[ix].range, Rel::Ge, 1, s.gpr[ix] as int);
-            }
-        },
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => lemma_refine_imm_ctl(f, a, s, c, taken, w, x, k),
+        Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => lemma_refine_reg_ctl(f, a, s, c, taken, w, x, y),
+        Some(CmpFact::Test { w, a: x }) => lemma_refine_test_ctl(f, a, s, c, taken, w, x),
         _ => {},
     }
 }
@@ -166,6 +277,7 @@ pub proof fn lemma_refine_desc_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
     lemma_refine_vals_ctl(f, a, s, c, taken);
     let r = refine(a, c, taken);
     lemma_desc_gpr_ctl(e, f, a, r.gpr, s, s);
+    lemma_desc_lens(e, f, AbsSt { gpr: r.gpr, ..a }, r.lens, s);
 }
 
 /// It keeps every claim's public lanes, so two runs stay related.
@@ -179,6 +291,7 @@ pub proof fn lemma_refine_agree_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: 
         assert(lanes_eq(a.gpr[k].sec, s1.gpr[k], s2.gpr[k]));
     }
     lemma_agree_gpr_ctl(e, f, a, r.gpr, s1, s2, s1, s2);
+    lemma_agree_lens(e, f, AbsSt { gpr: r.gpr, ..a }, r.lens, s1, s2);
 }
 
 } // verus!

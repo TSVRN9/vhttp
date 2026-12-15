@@ -76,15 +76,59 @@ fn disp_x(d: i64) -> (r: i128)
     if d < 0 { d as i128 + 0x1_0000_0000_0000_0000 } else { d as i128 }
 }
 
+fn is_len_x(v: AbsVal) -> (r: bool)
+    ensures r == is_len(v),
+{
+    matches!(v.kind, Kind::Ptr(Region::Len(_)))
+}
+
+fn is_mptr_x(v: AbsVal) -> (r: bool)
+    ensures r == is_mptr(v),
+{
+    matches!(v.kind, Kind::Ptr(_)) && !is_len_x(v)
+}
+
+/// `nvw`.
+pub fn nvw_x(l: &Vec<(i128, i128)>, v: AbsVal, w: Width) -> (r: AbsVal)
+    requires vok(v),
+    ensures r == nvw(l@, v, w), vok(r),
+{
+    match v.kind {
+        Kind::Ptr(Region::Len(k)) => {
+            if k < l.len() as u64 {
+                let (lo, hi) = l[k as usize];
+                match (lo.checked_add(v.range.lo), hi.checked_add(v.range.hi)) {
+                    (Some(a), Some(b)) => if 0 <= a && a <= b && b < 0x1_0000_0000_0000_0000 && i64::MIN as i128 <= v.range.hi
+                        && v.range.hi < i64::MAX as i128 {
+                        return AbsVal { sec: v.sec, kind: Kind::Num, range: Range { lo: a, hi: b,
+                            lt: Some((Sym::ViewLen(k), (v.range.hi + 1) as i64)) } };
+                    },
+                    _ => {},
+                }
+            }
+            if matches!(w, Width::W8) {
+                AbsVal { sec: v.sec, kind: Kind::Num, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt: None } }
+            } else {
+                v
+            }
+        },
+        _ => v,
+    }
+}
+
 pub fn abs_ea_x(a: &AbsState, m: Mem, next: u64) -> (v: AbsVal)
     requires wf(a@), ranges_ok(a@),
     ensures v == abs_ea(a@, m, next), vok(v),
 {
+    proof { reveal(ea_base); reveal(ea_idx); }
     if m.rip {
         ptr_at_x(Region::Image, next as i128 + m.disp as i128)
     } else {
-        let b = match m.base { Some(r) => gpr_x(a, r), None => cst_x(Width::W8, 0) };
-        let x = match m.index { Some(r) => scale_val_x(gpr_x(a, r), m.scale), None => cst_x(Width::W8, 0) };
+        let b0 = match m.base { Some(r) => gpr_x(a, r), None => cst_x(Width::W8, 0) };
+        let i0 = match m.index { Some(r) => gpr_x(a, r), None => cst_x(Width::W8, 0) };
+        let b = if is_len_x(b0) && is_mptr_x(i0) { nvw_x(&a.lens, b0, Width::W8) } else { b0 };
+        let i = if is_len_x(i0) && is_mptr_x(b0) { nvw_x(&a.lens, i0, Width::W8) } else { i0 };
+        let x = match m.index { Some(_) => scale_val_x(i, m.scale), None => i };
         add_val_x(Width::W8, add_val_x(Width::W8, b, x), cst_x(Width::W8, disp_x(m.disp)))
     }
 }
@@ -129,6 +173,22 @@ pub fn span_ok_x(img: &Image, seed: &Seed, depth: u64, r: Region, xlo: i128, hi:
             (!wr || v.writable) && 0 <= xlo && (len_ok || elt_ok)
         },
         Region::Image => !wr && seg_in_x(img, xlo, ehi),
+        Region::Len(_) => false,
+    }
+}
+
+/// `span_len` over `[xlo, hi + n)`.
+fn span_len_x(seed: &Seed, a: &AbsState, r: Region, xlo: i128, hi: i128, n: i128, wr: bool) -> (res: bool)
+    requires n >= 0,
+    ensures forall|img: Image, depth: nat| res == span_len(#[trigger] env(img, *seed, depth), a@.lens, r, xlo as int, hi + n, wr),
+        res ==> hi + n <= i128_max(),
+{
+    proof { reveal(span_len); }
+    let ehi = match hi.checked_add(n) { Some(e) => e, None => return false };
+    match r {
+        Region::View(k) => k < seed.views.len() as u64 && k < a.lens.len() as u64
+            && (!wr || seed.views[k as usize].writable) && 0 <= xlo && ehi <= a.lens[k as usize].0,
+        _ => false,
     }
 }
 
@@ -142,8 +202,8 @@ pub fn acc_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u
     proof { reveal(acc); }
     let v = abs_ea_x(a, m, next);
     match v.kind {
-        Kind::Ptr(r) => if v.sec == 0 && span_ok_x(img, seed, depth, r, v.range.lo, v.range.hi, n as i128,
-            lt_add_x(v.range.lt, n as i128), wr) {
+        Kind::Ptr(r) => if v.sec == 0 && (span_ok_x(img, seed, depth, r, v.range.lo, v.range.hi, n as i128,
+            lt_add_x(v.range.lt, n as i128), wr) || span_len_x(seed, a, r, v.range.lo, v.range.hi, n as i128, wr)) {
             Some((r, v.range))
         } else {
             None
@@ -480,7 +540,7 @@ pub fn store_x(a: AbsState, r: Region, rg: Range, n: u64, m: u16, Ghost(sec): Gh
     if stack && ex && slot {
         stk.push((rg.lo, v));
     }
-    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth };
+    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth, lens: a.lens };
     proof {
         reveal(store);
         let s = store(a0, r, rg, n as nat, sec, v, slot);

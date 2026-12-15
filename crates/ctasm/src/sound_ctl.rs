@@ -477,6 +477,19 @@ pub proof fn lemma_pop2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     assert(ea(s2, at_rsp(0i64)->Mem_0, s2.rip) == s2.gpr[4]);
     assert(lanes_eq(a.gpr[4].sec, s1.gpr[4], s2.gpr[4]));
     lemma_lanes_all(s1.gpr[4], s2.gpr[4]);
+    assert(pop64(s1) is Some && pop64(s2) is Some);
+    lemma_pop2_agree_ctl(e, f, a, s1, s2);
+}
+
+/// `lemma_pop2_ctl`'s tail: equal `rsp`s pop to states that agree on `a` with `rsp` moved up by 8.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pop2_agree_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState)
+    requires agree(e, f, a, s1, s2), s1.gpr[4] == s2.gpr[4], pop64(s1) is Some, pop64(s2) is Some,
+        s1.gpr.len() == 16, s2.gpr.len() == 16, a.gpr.len() == 16,
+    ensures
+        agree(e, f, set_gpr(a, Gpr::Rsp, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8))),
+            pop64(s1)->Some_0.1, pop64(s2)->Some_0.1),
+{
     let q1 = pop64(s1)->Some_0.1;
     let q2 = pop64(s2)->Some_0.1;
     let g = a.gpr.update(4, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8)));

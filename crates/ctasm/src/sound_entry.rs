@@ -292,7 +292,7 @@ pub proof fn lemma_regs_views(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
         let v = seed.views@[k];
         let g = seed_regs(seed, (n - 1) as nat);
         let g1 = match v.ptr { Loc::Reg(r) => g.update(gpr_index(r) as int, view_ptr(k)), _ => g };
-        let g2 = match v.len { ViewLen::At(Loc::Reg(r), _) => g1.update(gpr_index(r) as int, view_len(k)), _ => g1 };
+        let g2 = match v.len { ViewLen::At(Loc::Reg(r), z) => g1.update(gpr_index(r) as int, view_len(k, z)), _ => g1 };
         assert(seed_regs(seed, n) == g2);
         lemma_views_len(seed);
         lemma_ent_basic(img, b, sym, ret, seed, d, s1, s2);
@@ -317,6 +317,10 @@ pub proof fn lemma_regs_views(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
             lemma_lv(s2, Loc::Reg(r));
             lemma_elems_le(s1.gpr[i] as nat, z as nat);
             assert(s1.gpr[i] == s2.gpr[i]);
+            if z == 1 {
+                lemma_wrap_id(f.views[k].1 as int);
+                assert(ptr_off(f, Region::Len(k as u64), 0, s1.gpr[i]));
+            }
             assert forall|q: int| 0 <= q < 16 implies reg_ok(f, #[trigger] g2[q], s1.gpr[q], s2.gpr[q]) by {
                 assert(reg_ok(f, g1[q], s1.gpr[q], s2.gpr[q]));
             }
@@ -379,13 +383,13 @@ pub proof fn lemma_slot_view(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
     ensures ({
         let e = env(img, seed, d);
         let f = frame_of(seed, b, ret, s1);
-        let sl = (o as i128, if len { view_len(k) } else { view_ptr(k) });
+        let sl = (o as i128, if len { view_len(k, seed.views@[k].len->At_1) } else { view_ptr(k) });
         slot_ok(e, f, sl, s1) && slot_ok(e, f, sl, s2) && slot_eq(e, f, sl, s1, s2)
     }),
 {
     let f = frame_of(seed, b, ret, s1);
     let a = addr(f, Region::Stack, o as int);
-    let sl = (o as i128, if len { view_len(k) } else { view_ptr(k) });
+    let sl = (o as i128, if len { view_len(k, seed.views@[k].len->At_1) } else { view_ptr(k) });
     lemma_ent_basic(img, b, sym, ret, seed, d, s1, s2);
     lemma_views_len(seed);
     lemma_view_word(img, b, sym, ret, seed, d, s1, s2, k, o, len);
@@ -394,6 +398,10 @@ pub proof fn lemma_slot_view(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
         assert(ptr_off(f, Region::View(k as u64), 0, x));
     } else {
         lemma_elems_le(x as nat, seed.views@[k].len->At_1 as nat);
+        if seed.views@[k].len->At_1 == 1 {
+            lemma_wrap_id(f.views[k].1 as int);
+            assert(ptr_off(f, Region::Len(k as u64), 0, x));
+        }
     }
     lemma_slot_word(env(img, seed, d), f, sl, s1, s2);
 }
@@ -445,7 +453,7 @@ pub proof fn lemma_seed_slots(img: Image, b: u64, sym: u64, ret: u64, seed: Seed
             assert(sl == (vs[k].ptr->Stack_0 as i128, view_ptr(k)));
             lemma_slot_view(img, b, sym, ret, seed, d, s1, s2, k, vs[k].ptr->Stack_0, false);
         } else if j % 2 == 1 && (vs[k].len matches ViewLen::At(Loc::Stack(_), _)) {
-            assert(sl == (vs[k].len->At_0->Stack_0 as i128, view_len(k)));
+            assert(sl == (vs[k].len->At_0->Stack_0 as i128, view_len(k, vs[k].len->At_1)));
             lemma_slot_view(img, b, sym, ret, seed, d, s1, s2, k, vs[k].len->At_0->Stack_0, true);
         } else {
             assert(sl == no_slot());
@@ -551,6 +559,23 @@ pub proof fn lemma_seed_mem(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, 
     }
 }
 
+/// The seed's length ranges hold: a fixed size is the length, and a length at a location is below `user_top`.
+pub proof fn lemma_seed_lens(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState)
+    requires entries(img, b, sym, ret, seed, d, s1, s2),
+    ensures lens_ok(frame_of(seed, b, ret, s1), seed_state(seed).lens),
+{
+    let f = frame_of(seed, b, ret, s1);
+    let l = seed_state(seed).lens;
+    let vs = seed.views@;
+    lemma_frame_of(seed, b, ret, s1);
+    reveal(lens_ok);
+    assert forall|k: int| 0 <= k < l.len() implies (#[trigger] l[k]).0 <= f.views[k].1 <= l[k].1
+        && f.views[k].1 < 0x1_0000_0000_0000_0000int by {
+        lemma_ent_view(img, b, sym, ret, seed, d, s1, s2, k);
+        lemma_va(s1, vs[k]);
+    }
+}
+
 /// The entry: the seed's state describes both entry states and relates them (`sound::entry_sound`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_entry(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState)
@@ -568,6 +593,7 @@ pub proof fn lemma_entry(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: 
     lemma_entry_frame(img, b, sym, ret, seed, d, s1);
     lemma_entry_frame(img, b, sym, ret, seed, d, s2);
     lemma_regs_views(img, b, sym, ret, seed, d, s1, s2, vs.len());
+    lemma_seed_lens(img, b, sym, ret, seed, d, s1, s2);
     assert(wf(a));
     assert forall|k: int| 0 <= k < 16 implies val_ok(f, #[trigger] a.gpr[k], s1.gpr[k]) && val_ok(f, a.gpr[k], s2.gpr[k])
         && lanes_eq(a.gpr[k].sec, s1.gpr[k], s2.gpr[k]) by {

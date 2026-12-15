@@ -22,6 +22,8 @@ use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
 use crate::seed::{ArgView, Loc, ViewLen};
 use crate::seed::Seed;
+#[cfg(verus_keep_ghost)]
+use crate::seed::user_top;
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
@@ -64,9 +66,14 @@ pub open spec fn insn_at(img: Image, pc: u64) -> Option<(Instr, nat)> {
 /// View `k`'s pointer at entry: public, offset 0.
 pub open spec fn view_ptr(k: int) -> AbsVal { ptr_at(Region::View(k as u64), 0) }
 
-/// View `k`'s length at entry: public, `len_k < len_k + 1`.
-pub open spec fn view_len(k: int) -> AbsVal {
-    num(0, Range { lo: 0, hi: (two64() - 1) as i128, lt: Some((Sym::ViewLen(k as u64), 1)) })
+/// View `k`'s length at entry: public, `len_k + 0` (DOM-LEN).
+pub open spec fn view_len(k: int, z: u64) -> AbsVal {
+    if z == 1 { ptr_at(Region::Len(k as u64), 0) } else { num(0, Range { lo: 0, hi: (two64() - 1) as i128, lt: Some((Sym::ViewLen(k as u64), 1)) }) }
+}
+
+/// View `k`'s length range at entry: a fixed size, or `[0, user_top]` (a non-empty view ends below `user_top`).
+pub open spec fn seed_len(v: ArgView) -> (i128, i128) {
+    match v.len { ViewLen::Fixed(n) => (n as i128, n as i128), ViewLen::At(_, _) => (0i128, user_top() as i128) }
 }
 
 /// The root's return address at `[rsp]`.
@@ -98,7 +105,7 @@ pub open spec fn seed_regs(seed: Seed, n: nat) -> Seq<AbsVal>
         let k = n - 1;
         let v = seed.views@[k];
         let g1 = match v.ptr { Loc::Reg(r) => g.update(gpr_index(r) as int, view_ptr(k)), _ => g };
-        match v.len { ViewLen::At(Loc::Reg(r), _) => g1.update(gpr_index(r) as int, view_len(k)), _ => g1 }
+        match v.len { ViewLen::At(Loc::Reg(r), z) => g1.update(gpr_index(r) as int, view_len(k, z)), _ => g1 }
     }
 }
 
@@ -112,7 +119,7 @@ pub open spec fn seed_slots(vs: Seq<ArgView>) -> Seq<(i128, AbsVal)> {
         if j % 2 == 0 {
             match vs[k].ptr { Loc::Stack(o) => (o as i128, view_ptr(k)), _ => no_slot() }
         } else {
-            match vs[k].len { ViewLen::At(Loc::Stack(o), _) => (o as i128, view_len(k)), _ => no_slot() }
+            match vs[k].len { ViewLen::At(Loc::Stack(o), z) => (o as i128, view_len(k, z)), _ => no_slot() }
         }
     }).push((0, ret_addr()))
 }
@@ -149,6 +156,7 @@ pub open spec fn seed_state(seed: Seed) -> AbsSt {
         stk: seed_slots(vs),
         cmp: None,
         depth: 0,
+        lens: Seq::new(vs.len(), |k: int| seed_len(vs[k])),
     }
 }
 

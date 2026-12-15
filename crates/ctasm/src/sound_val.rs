@@ -5,7 +5,7 @@ use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::{abs_ea, add_range, add_val, gpr, merge, scale_val};
+use crate::judge_mem::{abs_ea, add_range, add_val, ea_base, ea_b0, ea_i0, ea_idx, gpr, is_len, is_mptr, merge, nvw, scale_val};
 #[cfg(verus_keep_ghost)]
 use crate::seed::wrap;
 #[cfg(verus_keep_ghost)]
@@ -15,7 +15,7 @@ use crate::sem::MState;
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{ea, merge_gpr, wmod, wrap as cwrap};
 #[cfg(verus_keep_ghost)]
-use crate::sound::{addr, base, lanes_eq, lt_ok, ptr_off, val_ok, Frame};
+use crate::sound::{addr, base, lanes_eq, lens_ok, lt_ok, ptr_off, val_ok, Frame};
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -180,10 +180,28 @@ pub open spec fn ea_x(s: MState, m: Mem) -> u64 {
 
 pub open spec fn ea_d(m: Mem) -> u64 { (m.disp as int % two64()) as u64 }
 
-pub open spec fn ea_bv(a: AbsSt, m: Mem) -> AbsVal { match m.base { Some(r) => gpr(a, r), None => cst(Width::W8, 0) } }
+pub open spec fn ea_bv(a: AbsSt, m: Mem) -> AbsVal { ea_base(a.gpr, a.lens, m) }
 
-pub open spec fn ea_xv(a: AbsSt, m: Mem) -> AbsVal {
-    match m.index { Some(r) => scale_val(gpr(a, r), m.scale), None => cst(Width::W8, 0) }
+pub open spec fn ea_xv(a: AbsSt, m: Mem) -> AbsVal { ea_idx(a.gpr, a.lens, m) }
+
+/// A value read as a number under length ranges that hold (`nvw`) describes what the value does (DOM-LEN).
+pub proof fn lemma_nvw(f: Frame, l: Seq<(i128, i128)>, v: AbsVal, x: u64, w: Width)
+    requires val_ok(f, v, x), lens_ok(f, l),
+    ensures val_ok(f, nvw(l, v, w), x), nvw(l, v, w).sec == v.sec,
+{
+    if let Kind::Ptr(Region::Len(k)) = v.kind {
+        if k < l.len() && 0 <= l[k as int].0 + v.range.lo && l[k as int].0 + v.range.lo <= l[k as int].1 + v.range.hi
+            && l[k as int].1 + v.range.hi < two64() && i64::MIN <= v.range.hi < i64::MAX {
+            reveal(lens_ok);
+            let o = choose|o: int| #[trigger] ptr_off(f, Region::Len(k), o, x) && v.range.lo <= o <= v.range.hi
+                && lt_ok(f, v.range.lt, o);
+            let ln = f.views[k as int].1 as int;
+            assert(l[k as int].0 <= ln <= l[k as int].1);
+            assert(0 <= ln + o < two64());
+            lemma_wrap_id(ln + o);
+            assert(x as int == ln + o);
+        }
+    }
 }
 
 /// A non-RIP address is the sum of its terms, wrapped.
@@ -205,9 +223,12 @@ pub proof fn lemma_ea_split(s: MState, m: Mem, next: u64)
 #[verifier::spinoff_prover]
 pub proof fn lemma_ea_val(f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64)
     requires a.gpr.len() == 16, s.gpr.len() == 16, forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
+        lens_ok(f, a.lens),
     ensures val_ok(f, abs_ea(a, m, nx), ea(s, m, wrap(f.b + nx))),
 {
     let x = ea(s, m, wrap(f.b + nx));
+    reveal(ea_base);
+    reveal(ea_idx);
     if m.rip {
         let o = nx + m.disp;
         lemma_wrap_add(f.b + nx, m.disp as int);
@@ -215,11 +236,14 @@ pub proof fn lemma_ea_val(f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64)
         assert(ptr_off(f, Region::Image, o, x));
     } else {
         lemma_ea_split(s, m, wrap(f.b + nx));
-        match m.base { Some(r) => lemma_gpr_of(r), None => {} }
+        match m.base { Some(r) => { lemma_gpr_of(r); lemma_nvw(f, a.lens, gpr(a, r), s.gpr[gpr_index(r) as int], Width::W8); }, None => {} }
         match m.index {
             Some(r) => {
                 lemma_gpr_of(r);
-                lemma_scale_val(f, gpr(a, r), s.gpr[gpr_index(r) as int], m.scale);
+                let g = s.gpr[gpr_index(r) as int];
+                lemma_nvw(f, a.lens, gpr(a, r), g, Width::W8);
+                let iv = if is_len(gpr(a, r)) && is_mptr(ea_b0(a.gpr, m)) { nvw(a.lens, gpr(a, r), Width::W8) } else { gpr(a, r) };
+                lemma_scale_val(f, iv, g, m.scale);
             },
             None => {},
         }
@@ -237,6 +261,8 @@ pub proof fn lemma_ea_lanes(a: AbsSt, s1: MState, s2: MState, m: Mem, nx: u64, n
         forall|k: int| 0 <= k < 16 ==> lanes_eq((#[trigger] a.gpr[k]).sec, s1.gpr[k], s2.gpr[k]),
     ensures lanes_eq(abs_ea(a, m, nx).sec, ea(s1, m, next), ea(s2, m, next)),
 {
+    reveal(ea_base);
+    reveal(ea_idx);
     if !m.rip {
         lemma_ea_split(s1, m, next);
         lemma_ea_split(s2, m, next);

@@ -89,6 +89,7 @@ pub open spec fn base(f: Frame, r: Region) -> int {
         Region::View(k) => if k < f.views.len() { f.views[k as int].0 as int } else { 0 },
         Region::Stack => f.rsp0 as int,
         Region::Image => f.b as int,
+        Region::Len(k) => if k < f.views.len() && f.views[k as int].1 < 0x1_0000_0000_0000_0000int { f.views[k as int].1 as int } else { 0 },
     }
 }
 
@@ -101,6 +102,7 @@ pub open spec fn in_reg(e: Env, f: Frame, r: Region, o: int) -> bool {
         Region::View(k) => k < f.views.len() && 0 <= o < f.views[k as int].1,
         Region::Stack => -(e.depth as int) <= o < 8 + 8 * e.seed.stack_args as int,
         Region::Image => in_image(e.img, f.b, addr(f, r, o)),
+        Region::Len(_) => false,
     }
 }
 
@@ -210,14 +212,48 @@ pub open spec fn slot_ok(e: Env, f: Frame, sl: (i128, AbsVal), s: MState) -> boo
     }
 }
 
+/// Each length range holds view `k`'s length (DOM-LEN). Opaque: it depends on the frame alone, so a step that keeps
+/// `lens` keeps it without looking inside.
+#[verifier::opaque]
+pub open spec fn lens_ok(f: Frame, l: Seq<(i128, i128)>) -> bool {
+    l.len() <= f.views.len() && forall|k: int| 0 <= k < l.len() ==> (#[trigger] l[k]).0 <= f.views[k].1 <= l[k].1
+        && f.views[k].1 < 0x1_0000_0000_0000_0000int
+}
+
 /// `a` describes the state `s` of one run.
 pub open spec fn desc(e: Env, f: Frame, a: AbsSt, s: MState) -> bool {
-    &&& wf(a) && frame_ok(e, f, s)
+    &&& wf(a) && frame_ok(e, f, s) && lens_ok(f, a.lens)
     &&& forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k])
     &&& forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] a.flags[k], flag_at(s.flags, k))
     &&& forall|j: int| 0 <= j < a.stk.len() ==> slot_ok(e, f, #[trigger] a.stk[j], s)
     &&& cmp_ok(a.cmp, s)
 }
+
+/// New length ranges that hold leave a description holding.
+pub proof fn lemma_desc_lens(e: Env, f: Frame, a: AbsSt, l: Seq<(i128, i128)>, s: MState)
+    requires desc(e, f, a, s), lens_ok(f, l),
+    ensures desc(e, f, AbsSt { lens: l, ..a }, s),
+{
+    let b = AbsSt { lens: l, ..a };
+    assert forall|j: int| 0 <= j < b.stk.len() implies slot_ok(e, f, #[trigger] b.stk[j], s) by {
+        assert(slot_ok(e, f, a.stk[j], s));
+    }
+}
+
+/// Two runs' agreement does not look at the length ranges.
+pub proof fn lemma_agree_lens(e: Env, f: Frame, a: AbsSt, l: Seq<(i128, i128)>, s1: MState, s2: MState)
+    requires agree(e, f, a, s1, s2),
+    ensures agree(e, f, AbsSt { lens: l, ..a }, s1, s2),
+{
+    let b = AbsSt { lens: l, ..a };
+    assert forall|r: Region, o: int| #[trigger] pub_at(b, r, o) && in_reg(e, f, r, o) implies s1.mem[addr(f, r, o)] == s2.mem[addr(f, r, o)] by {
+        assert(pub_at(a, r, o));
+    }
+    assert forall|j: int| 0 <= j < b.stk.len() implies slot_eq(e, f, #[trigger] b.stk[j], s1, s2) by {
+        assert(slot_eq(e, f, a.stk[j], s1, s2));
+    }
+}
+
 
 /// A slot's public lanes agree (inside the stack).
 pub open spec fn slot_eq(e: Env, f: Frame, sl: (i128, AbsVal), s1: MState, s2: MState) -> bool {
@@ -677,6 +713,11 @@ pub proof fn lemma_le_desc(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState)
     requires le(a, b), desc(e, f, a, s),
     ensures desc(e, f, b, s),
 {
+    reveal(lens_ok);
+    assert forall|k: int| 0 <= k < b.lens.len() implies (#[trigger] b.lens[k]).0 <= f.views[k].1 <= b.lens[k].1
+        && f.views[k].1 < 0x1_0000_0000_0000_0000int by {
+        assert(a.lens[k].0 <= f.views[k].1 <= a.lens[k].1);
+    }
     assert forall|k: int| 0 <= k < 16 implies val_ok(f, #[trigger] b.gpr[k], s.gpr[k]) by {
         lemma_le_val(f, a.gpr[k], b.gpr[k], s.gpr[k]);
     }
