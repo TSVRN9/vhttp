@@ -19,9 +19,10 @@ cd "$root"
 for f in fe_from_be sec1_decode_exec; do
     grep -q "^checked crypto::p256::$f secret= ret=" "$report" || fail "crypto::p256::$f has a secret-labelled param (its ct-declassify row says none)"
 done
+# The exact secret set also pins n and bits public: modulus_bits runs on the public n in the allocating wrapper
+# (rsa_pss_sign_inner, outside every root's closure since CTASM-R17), and the root takes its result as `bits`.
 grep -q '^checked crypto::rsa::rsa_pss_sign_inner_into secret=d,msg,salt,out ret=' "$report" || fail "rsa_pss_sign_inner lost its secret labels"
 grep -q '^checked crypto::rsa::mod_pow_ct secret=[^ ]*\be\b' "$report" || fail "mod_pow_ct's exponent is not secret"
-grep -q '^checked crypto::rsa::modulus_bits secret= ret=' "$report" || fail "modulus_bits has a secret-labelled param"
 mkdir -p "$g"
 awk '$1 == "declassify" { s = $NF; $1 = ""; $NF = ""; gsub(/^ +| +$/, ""); print $0, s }' "$report" | LC_ALL=C sort > "$g/report"
 awk -F'|' '/^\| ct-declassify: / { k = $2; sub(/^ ct-declassify: /, "", k); sub(/: .*/, "", k); s = $3; gsub(/^ +| +$/, "", s); print k, s }' TRUSTED.md | LC_ALL=C sort > "$g/trusted"
