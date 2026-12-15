@@ -23,6 +23,8 @@ use crate::judge_post::post;
 use crate::seed::{ArgView, Loc, ViewLen};
 use crate::seed::Seed;
 #[cfg(verus_keep_ghost)]
+use crate::rel::{rel_none, rel_post, with_rel, NumRelS};
+#[cfg(verus_keep_ghost)]
 use crate::seed::user_top;
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -157,6 +159,7 @@ pub open spec fn seed_state(seed: Seed) -> AbsSt {
         cmp: None,
         depth: 0,
         lens: Seq::new(vs.len(), |k: int| seed_len(vs[k])),
+        rel: rel_none(),
     }
 }
 
@@ -164,9 +167,15 @@ pub open spec fn seed_state(seed: Seed) -> AbsSt {
 
 pub open spec fn env(img: Image, seed: Seed, d: nat) -> Env { Env { img, seed, depth: d } }
 
-/// Some entry at `pc` is above `s`.
-pub open spec fn covered(at: Seq<(u64, AbsState)>, pc: u64, s: AbsSt) -> bool {
-    exists|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == pc && le(s, at[k].1@)
+/// Some entry at `pc` is above `s` with the facts `r` (`le_cert`: a fact may be one combination of two of `r`'s,
+/// §15.3).
+pub open spec fn covered(at: Seq<(u64, AbsState)>, pc: u64, s: AbsSt, r: NumRelS) -> bool {
+    exists|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == pc && le_cert(s, r, at[k].1@)
+}
+
+/// Successor `j` of `post` as the certificate checks it: its facts are those `rel::rel_post` gives from `a`'s.
+pub open spec fn succ_at(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, succ: Seq<(u64, AbsSt)>, j: int) -> AbsSt {
+    with_rel(succ[j].1, rel_post(e, i, pc, n, a, j, succ[j].1))
 }
 
 /// Entry `k`'s instruction decodes, meets the rules, and each successor is covered.
@@ -175,7 +184,8 @@ pub open spec fn ok_at(e: Env, at: Seq<(u64, AbsState)>, k: int) -> bool {
         None => false,
         Some((i, n)) => match post(e, i, at[k].0, n, at[k].1@) {
             None => false,
-            Some(succ) => forall|j: int| 0 <= j < succ.len() ==> covered(at, #[trigger] succ[j].0, succ[j].1),
+            Some(succ) => forall|j: int| 0 <= j < succ.len() ==> covered(at, #[trigger] succ[j].0, succ[j].1,
+                rel_post(e, i, at[k].0, n, at[k].1@, j, succ[j].1)),
         },
     }
 }
@@ -184,7 +194,7 @@ pub open spec fn ok_at(e: Env, at: Seq<(u64, AbsState)>, k: int) -> bool {
 pub open spec fn cert_ok(img: Image, sym: u64, seed: Seed, cert: Cert) -> bool {
     let e = env(img, seed, cert.depth as nat);
     let at = cert.at@;
-    &&& covered(at, sym, seed_state(seed))
+    &&& covered(at, sym, seed_state(seed), rel_none())
     &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] ok_at(e, at, k)
 }
 
@@ -211,7 +221,7 @@ pub fn check_cert(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
 {
     hide(ok_at);
     let s0 = crate::infer_call::seed_state_x(seed);
-    if !crate::judge_x::covered_x(&cert.at, sym, &s0) { return false; }
+    if !crate::judge_x::covered_x(&cert.at, sym, &s0, &s0.rel) { return false; }
     let mut k = 0;
     while k < cert.at.len()
         invariant k <= cert.at@.len(), forall|j: int| 0 <= j < k ==> #[trigger] ok_at(env(*img, *seed, cert.depth as nat), cert.at@, j),

@@ -540,7 +540,7 @@ pub fn store_x(a: AbsState, r: Region, rg: Range, n: u64, m: u16, Ghost(sec): Gh
     if stack && ex && slot {
         stk.push((rg.lo, v));
     }
-    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth, lens: a.lens };
+    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth, lens: a.lens, rel: a.rel };
     proof {
         reveal(store);
         let s = store(a0, r, rg, n as nat, sec, v, slot);

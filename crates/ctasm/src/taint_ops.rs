@@ -19,6 +19,8 @@ use crate::isa::*;
 use crate::sem_core::wmod;
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
+use crate::rel_ops::{rel_le, rel_le_cert, rel_meet};
+#[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
@@ -213,9 +215,9 @@ pub open spec fn le_lens(a: Seq<(i128, i128)>, b: Seq<(i128, i128)>) -> bool {
     a.len() == b.len() && forall|k: int| 0 <= k < a.len() ==> b[k].0 <= (#[trigger] a[k]).0 && a[k].1 <= b[k].1
 }
 
-/// The order of §6.2 item 4: each register, flag, lane, memory claim, stack slot and length range of `b` holds
-/// wherever `a`'s do.
-pub open spec fn le(a: AbsSt, b: AbsSt) -> bool {
+/// The order of §6.2 item 4 but `rel`: each register, flag, lane, memory claim, stack slot and length range of `b`
+/// holds wherever `a`'s do.
+pub open spec fn le_base(a: AbsSt, b: AbsSt) -> bool {
     &&& wf(a) && wf(b) && le_lens(a.lens, b.lens)
     &&& forall|k: int| 0 <= k < 16 ==> le_val(#[trigger] a.gpr[k], b.gpr[k])
     &&& forall|k: int| 0 <= k < 6 ==> le_flag(#[trigger] a.flags[k], b.flags[k])
@@ -224,6 +226,13 @@ pub open spec fn le(a: AbsSt, b: AbsSt) -> bool {
     &&& stk_below(a, b)
     &&& b.cmp is None || b.cmp == a.cmp
 }
+
+/// The order (infer's): `le_base` and each fact and congruence of `b` one of `a`'s (`rel_ops::rel_le`).
+pub open spec fn le(a: AbsSt, b: AbsSt) -> bool { le_base(a, b) && rel_le(a, b) }
+
+/// The certificate's order (`judge::covered`) on `a` with the facts `r` in place of `a.rel` (a successor's,
+/// `rel::rel_post`): `le_base` and each fact of `b` one combination of two of `r`'s (`rel_ops::rel_le_cert`, §15.3).
+pub open spec fn le_cert(a: AbsSt, r: crate::rel::NumRelS, b: AbsSt) -> bool { le_base(a, b) && rel_le_cert(a, r, b) }
 
 // ---- join (infer's merge; the judgement never reads it) ----
 
@@ -253,17 +262,20 @@ pub open spec fn join_flag(a: FlagT, b: FlagT) -> FlagT {
 /// The least upper bound up to memory: each register, flag and lane joined; the public intervals both states hold
 /// (pairwise intersections); the slots at offsets both hold.
 pub open spec fn join(a: AbsSt, b: AbsSt) -> AbsSt {
+    let gpr = Seq::new(16, |k: int| join_val(a.gpr[k], b.gpr[k]));
+    let stk = a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
+        (x.0, join_val(x.1, slot_at(b.stk, x.0 as int)->Some_0)));
     AbsSt {
-        gpr: Seq::new(16, |k: int| join_val(a.gpr[k], b.gpr[k])),
+        gpr,
         flags: Seq::new(6, |k: int| join_flag(a.flags[k], b.flags[k])),
         xmm: Seq::new(16, |k: int| a.xmm[k] | b.xmm[k]),
         mem: a.mem.map_values(|t: RegT| RegT { region: t.region, ivs: t.ivs.map_values(|x: (i128, i128, bool)|
             (x.0, x.1, x.2 || !all_pub(b, t.region, x.0 as int, x.1 - 1))) }),
-        stk: a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
-            (x.0, join_val(x.1, slot_at(b.stk, x.0 as int)->Some_0))),
+        stk,
         cmp: if a.cmp == b.cmp { a.cmp } else { None },
         depth: a.depth,
         lens: join_lens(a.lens, b.lens, false),
+        rel: rel_meet(a, b, gpr, stk),
     }
 }
 
@@ -308,13 +320,10 @@ pub open spec fn widen_val(a: AbsVal, b: AbsVal) -> AbsVal {
 
 /// `join` with the registers' and slots' ranges widened.
 pub open spec fn widen(a: AbsSt, b: AbsSt) -> AbsSt {
-    AbsSt {
-        gpr: Seq::new(16, |k: int| widen_val(a.gpr[k], b.gpr[k])),
-        stk: a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
-            (x.0, widen_val(x.1, slot_at(b.stk, x.0 as int)->Some_0))),
-        lens: join_lens(a.lens, b.lens, true),
-        ..join(a, b)
-    }
+    let gpr = Seq::new(16, |k: int| widen_val(a.gpr[k], b.gpr[k]));
+    let stk = a.stk.filter(|x: (i128, AbsVal)| slot_at(b.stk, x.0 as int) is Some).map_values(|x: (i128, AbsVal)|
+        (x.0, widen_val(x.1, slot_at(b.stk, x.0 as int)->Some_0)));
+    AbsSt { gpr, stk, lens: join_lens(a.lens, b.lens, true), rel: rel_meet(a, b, gpr, stk), ..join(a, b) }
 }
 
 /// `join_val` or `widen_val`.
@@ -451,7 +460,8 @@ pub fn clone_state(a: &crate::taint::AbsState) -> (r: crate::taint::AbsState)
         i += 1;
     }
     let r = AbsState { gpr: clone_vec(&a.gpr), flags: clone_vec(&a.flags), xmm: clone_vec(&a.xmm), mem, stk: clone_vec(&a.stk),
-        cmp: a.cmp, depth: a.depth, lens: clone_vec(&a.lens) };
+        cmp: a.cmp, depth: a.depth, lens: clone_vec(&a.lens),
+        rel: crate::rel::NumRel { facts: clone_vec(&a.rel.facts), cong: clone_vec(&a.rel.cong) } };
     proof { assert(r@.mem =~= a@.mem); }
     r
 }
@@ -704,6 +714,13 @@ pub fn join_lens_x(a: &Vec<(i128, i128)>, b: &Vec<(i128, i128)>, wide: bool) -> 
 pub fn le_x(a: &AbsState, b: &AbsState) -> (r: bool)
     ensures r == le(a@, b@),
 {
+    le_base_x(a, b) && crate::rel_x::rel_le_x(a, b)
+}
+
+/// `le_base(a, b)`.
+pub fn le_base_x(a: &AbsState, b: &AbsState) -> (r: bool)
+    ensures r == le_base(a@, b@),
+{
     if a.gpr.len() != 16 || a.flags.len() != 6 || a.xmm.len() != 16 || b.gpr.len() != 16 || b.flags.len() != 6 || b.xmm.len() != 16 {
         return false;
     }
@@ -801,7 +818,7 @@ pub fn slot_at_x(stk: &Vec<(i128, AbsVal)>, o: i128) -> (r: Option<AbsVal>)
 /// `join(a, b)`, or `widen(a, b)` if `wide`.
 pub fn join_x(a: &AbsState, b: &AbsState, wide: bool) -> (r: AbsState)
     requires wf(a@), wf(b@),
-    ensures r@ == if wide { widen(a@, b@) } else { join(a@, b@) },
+    ensures r@ == if wide { widen(a@, b@) } else { join(a@, b@) }, rel_le(a@, r@), rel_le(b@, r@),
 {
     proof { broadcast use lemma_view_mem, lemma_view_mem_len; }
     let mut gpr: Vec<AbsVal> = Vec::new();
@@ -885,7 +902,8 @@ pub fn join_x(a: &AbsState, b: &AbsState, wide: bool) -> (r: AbsState)
     }
     let cmp = if eq_cmp(a.cmp, b.cmp) { a.cmp } else { None };
     let lens = join_lens_x(&a.lens, &b.lens, wide);
-    let r = AbsState { gpr, flags, xmm, mem, stk, cmp, depth: a.depth, lens };
+    let rel = crate::rel_x::rel_meet_x(a, b, &gpr, &stk);
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp, depth: a.depth, lens, rel };
     proof {
         assert(a@.stk.take(a.stk@.len() as int) =~= a@.stk);
         assert(r@.mem =~= a@.mem.map_values(|t: RegT| RegT { region: t.region, ivs: t.ivs.map_values(|x: (i128, i128, bool)|
@@ -900,6 +918,7 @@ pub fn join_x(a: &AbsState, b: &AbsState, wide: bool) -> (r: AbsState)
         }
         assert(r@.flags =~= jj.flags);
         assert(r@.xmm =~= jj.xmm);
+        crate::sound_rel::lemma_rel_join(a@, b@, r@);
     }
     r
 }

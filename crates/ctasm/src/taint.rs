@@ -3,6 +3,7 @@
 //! interval taint maps for memory. Exec types: `infer` builds them and `judge::check_cert` reads them; their views
 //! (`AbsSt`, `RegT`) are what the judgement's specs (`taint_ops`, `judge_post`) read and build.
 use crate::isa::{Gpr, Opnd, Width};
+use crate::rel::{NumRel, NumRelS};
 use vstd::prelude::*;
 
 verus! {
@@ -47,7 +48,8 @@ pub enum CmpFact { Cmp { w: Width, a: Gpr, b: Opnd }, Test { w: Width, a: Gpr } 
 /// The abstract state at one pc: 16 GPRs, 6 flags (cf pf af zf sf of), 16 XMM registers' lane masks (bit `k` is
 /// byte `k`), the region maps, the stack slots (an 8-byte value at a stack offset, with its kind and range: spilled
 /// pointers and return addresses), the flags' origin, the call depth (bookkeeping for `infer`, unread by the
-/// judgement), and a range `[lo, hi]` for each view's length (`lens[k]`; DOM-LEN). The `rsp` offset from the root's
+/// judgement), a range `[lo, hi]` for each view's length (`lens[k]`; DOM-LEN), and the linear facts and congruences
+/// (`rel`; NUM, `rel.rs`). The `rsp` offset from the root's
 /// entry is `gpr[4]`'s range.
 pub struct AbsState {
     pub gpr: Vec<AbsVal>,
@@ -58,6 +60,7 @@ pub struct AbsState {
     pub cmp: Option<CmpFact>,
     pub depth: u64,
     pub lens: Vec<(i128, i128)>,
+    pub rel: NumRel,
 }
 
 /// `RegionTaint`'s view.
@@ -73,6 +76,7 @@ pub struct AbsSt {
     pub cmp: Option<CmpFact>,
     pub depth: u64,
     pub lens: Seq<(i128, i128)>,
+    pub rel: NumRelS,
 }
 
 impl View for RegionTaint {
@@ -86,7 +90,7 @@ impl View for AbsState {
 
     open spec fn view(&self) -> AbsSt {
         AbsSt { gpr: self.gpr@, flags: self.flags@, xmm: self.xmm@, mem: self.mem@.map_values(|t: RegionTaint| t@),
-            stk: self.stk@, cmp: self.cmp, depth: self.depth, lens: self.lens@ }
+            stk: self.stk@, cmp: self.cmp, depth: self.depth, lens: self.lens@, rel: self.rel@ }
     }
 }
 

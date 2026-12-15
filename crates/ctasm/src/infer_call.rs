@@ -275,7 +275,8 @@ pub fn seed_state_x(seed: &Seed) -> (r: AbsState)
         lens.push(match seed.views[k].len { ViewLen::Fixed(n) => (n as i128, n as i128), ViewLen::At(_, _) => (0, 0x8000_0000_0000) });
         k += 1;
     }
-    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0, lens };
+    let r = AbsState { gpr, flags, xmm, mem, stk, cmp: None, depth: 0, lens,
+        rel: crate::rel::NumRel { facts: Vec::new(), cong: Vec::new() } };
     proof {
         let s = seed_state(*seed);
         assert(r@.flags =~= s.flags);
