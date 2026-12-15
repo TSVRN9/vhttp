@@ -291,8 +291,34 @@ proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MSta
     }
 }
 
-/// What a `jcc` step does: nothing but `rip`, and the edge index is the branch's outcome unless the target is the
-/// fall-through.
+/// What a `jcc` step does: nothing but `rip`, which is the target when the condition holds, else the fall-through.
+#[verifier::spinoff_prover]
+proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
+    requires
+        insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
+        at_pc(e, f, pc, s), desc(e, f, a, s),
+        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+    ensures
+        t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2, succ[0].0 == tg, succ[1].0 == (pc + n) as u64, cond(c, s.flags) is Some,
+        t.rip == if cond(c, s.flags)->Some_0 { wrap(f.b + tg) } else { wrap(f.b + ((pc + n) as u64)) },
+{
+    hide(crate::decode::encodes);
+    hide(desc);
+    hide(refine);
+    hide(post);
+    hide(decoded);
+    hide(step);
+    let i = Instr::Jcc { c, t: tg };
+    lemma_pre_ctl(e, f, pc, a, s, i, n, succ);
+    lemma_post_jcc_ctl(e, c, tg, pc, n, a, succ);
+    let u = s1_ctl(s, n);
+    lemma_cond_some_ctl(e, f, a, u, c);
+    let bb = cond(c, u.flags)->Some_0;
+    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s, c, wrap(f.b + tg), n, bb);
+    assert(t.gpr =~= s.gpr);
+}
+
+/// The edge index is the branch's outcome unless the target is the fall-through.
 #[verifier::spinoff_prover]
 proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires
@@ -305,21 +331,13 @@ proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg
 {
     hide(desc);
     hide(post);
-    hide(decoded);
     hide(step);
-    let i = Instr::Jcc { c, t: tg };
-    lemma_pre_ctl(e, f, pc, a, s, i, n, succ);
-    lemma_post_jcc_ctl(e, c, tg, pc, n, a, succ);
-    let u = s1_ctl(s, n);
+    hide(at_pc);
+    lemma_jcc_w(e, f, pc, a, s, c, tg, n, succ, t);
     let next = (pc + n) as u64;
-    lemma_cond_some_ctl(e, f, a, u, c);
-    let bb = cond(c, u.flags)->Some_0;
-    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s, c, wrap(f.b + tg), n, bb);
-    let w = with_rsp_rip(u, rsp_of(u), if bb { wrap(f.b + tg) } else { u.rip });
-    assert(t == w);
-    assert(t.gpr =~= s.gpr);
     if tg != next {
-        if bb { if j == 1 { lemma_wrap_inj(f.b as int, next, tg); } } else if j == 0 { lemma_wrap_inj(f.b as int, next, tg); }
+        if j == 0 { if !cond(c, s.flags)->Some_0 { lemma_wrap_inj(f.b as int, next, tg); } }
+        else if cond(c, s.flags)->Some_0 { lemma_wrap_inj(f.b as int, next, tg); }
     }
 }
 
@@ -397,6 +415,42 @@ proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst
     }
 }
 
+/// `cmovcc dst, y` after `cmp` of `dst` and `y`: `weak` of the not-taken relation holds of the result and `y`.
+#[verifier::spinoff_prover]
+proof fn lemma_cmov_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, dst: Gpr, y: Gpr)
+    requires
+        desc(e, f, a, s), desc(e, f, b, t), b1.gpr == b.gpr, b1.stk == b.stk, cmov_pair(cmp_vars(a.cmp), dst, y),
+        uv(b.gpr[gpr_index(dst) as int]), uv(b.gpr[gpr_index(y) as int]), cond(c, s.flags) is Some,
+        t.gpr[gpr_index(y) as int] == s.gpr[gpr_index(y) as int],
+        t.gpr[gpr_index(dst) as int] == if cond(c, s.flags)->Some_0 { s.gpr[gpr_index(y) as int] } else { s.gpr[gpr_index(dst) as int] },
+    ensures ({
+        let (p, q) = cmp_vars(a.cmp)->Some_0;
+        forall|i: int| 0 <= i < rel_facts(weak(rel_of(c, false)), p, q).len()
+            ==> holds(nu(e, f, b1, t), #[trigger] rel_facts(weak(rel_of(c, false)), p, q)[i])
+    }),
+{
+    let nb = nu(e, f, b1, t);
+    let (p, q) = cmp_vars(a.cmp)->Some_0;
+    lemma_gpr_of(dst);
+    lemma_gpr_of(y);
+    let (id, iy) = (gpr_index(dst) as int, gpr_index(y) as int);
+    lemma_val_g(e, f, b, t, dst);
+    lemma_val_g(e, f, b, t, y);
+    assert(nb(Var::G(dst)) == t.gpr[id] as int && nb(Var::G(y)) == t.gpr[iy] as int);
+    assert(a.cmp->Some_0 is Cmp);
+    let (x, x2) = (a.cmp->Some_0->Cmp_a, a.cmp->Some_0->Cmp_b->Reg_0);
+    lemma_gpr_of(x);
+    lemma_gpr_of(x2);
+    let (ix, ix2) = (gpr_index(x) as int, gpr_index(x2) as int);
+    lemma_small_mod(s.gpr[ix] as nat, two64() as nat);
+    lemma_small_mod(s.gpr[ix2] as nat, two64() as nat);
+    if !cond(c, s.flags)->Some_0 {
+        lemma_rel_cmp_ctl(s.flags, c, false, s.gpr[ix] as int, s.gpr[ix2] as int);
+    }
+    lemma_weak(rel_of(c, false), nb(p), nb(q));
+    lemma_rel_facts(nb, weak(rel_of(c, false)), p, q);
+}
+
 /// A `cmovcc`'s facts.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -406,6 +460,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
+    hide(desc);
     hide(post);
     hide(step);
     let (c, w, dst, src) = (i->Cmov_c, i->Cmov_w, i->Cmov_dst, i->Cmov_src);
@@ -429,26 +484,8 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     assert(r == add_facts(k, g));
     if let Opnd::Reg(y) = src {
         if w == Width::W8 && cmov_pair(cv, dst, y) && uv(var_av(b.gpr, b.stk, Var::G(dst))) && uv(var_av(b.gpr, b.stk, Var::G(y))) {
-            let (p, q) = cv->Some_0;
             lemma_gpr_of(y);
-            let (id, iy) = (gpr_index(dst) as int, gpr_index(y) as int);
-            lemma_val_g(e, f, b, t, dst);
-            lemma_val_g(e, f, b, t, y);
-            assert(nb(Var::G(dst)) == t.gpr[id] as int && nb(Var::G(y)) == t.gpr[iy] as int);
-            assert(a.cmp->Some_0 is Cmp);
-            let (x, x2) = (a.cmp->Some_0->Cmp_a, a.cmp->Some_0->Cmp_b->Reg_0);
-            lemma_gpr_of(x);
-            lemma_gpr_of(x2);
-            let (ix, ix2) = (gpr_index(x) as int, gpr_index(x2) as int);
-            lemma_small_mod(s.gpr[ix] as nat, two64() as nat);
-            lemma_small_mod(s.gpr[ix2] as nat, two64() as nat);
-            if cond(c, s.flags)->Some_0 {
-                lemma_weak(rel_of(c, false), nb(p), nb(q));
-            } else {
-                lemma_rel_cmp_ctl(s.flags, c, false, s.gpr[ix] as int, s.gpr[ix2] as int);
-                lemma_weak(rel_of(c, false), nb(p), nb(q));
-            }
-            lemma_rel_facts(nb, rw, p, q);
+            lemma_cmov_gen(e, f, a, b, b1, s, t, c, dst, y);
         }
     }
     reveal(rel_ok);
