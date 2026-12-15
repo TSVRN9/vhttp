@@ -547,11 +547,13 @@ pub fn rel_meet_x(a: &AbsState, b: &AbsState, g: &Vec<AbsVal>, stk: &Vec<(i128, 
 
 // ---- the successor's facts ----
 
-/// `rel_post` (NUM-R0: none).
+/// `rel_post`.
 #[allow(unused_variables)]
 pub fn rel_post_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: NumRel)
+    requires crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), pc + n <= u64::MAX,
     ensures r@ == rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, j as int, b@),
 {
+    if crate::rel_mem::mem_cls_x(i) { return crate::rel_mem::rel_post_mem_x(img, seed, depth, i, pc, n, a, b); }
     let r = NumRel { facts: Vec::new(), cong: Vec::new() };
     proof { assert(r@.facts =~= rel_none().facts); assert(r@.cong =~= rel_none().cong); }
     r

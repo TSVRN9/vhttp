@@ -4,7 +4,8 @@
 //! - `lemma_rel_le`: the certificate's order keeps `rel_ok` (a variable `compat` in both states has one value,
 //!   `lemma_rep_eq`, R-A1).
 //! - `lemma_rel_join`, `lemma_cong_join_le`: the join's `rel` is below both sides.
-//! - `lemma_seed_rel`, `lemma_rel_steps`: no facts hold of every state (the seed's, and every successor's until R1-R3).
+//! - `lemma_seed_rel`: no facts hold of every state (the seed's).
+//! - `lemma_rel_steps`: `rel_post`'s facts hold after each step (`sound_rel_mem` for loads, stores and control).
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
@@ -315,16 +316,22 @@ pub proof fn lemma_seed_rel(e: Env, f: Frame, a: AbsSt, s: MState)
     reveal(rel_ok);
 }
 
-/// The facts' obligation, while `rel_post` gives none (R1-R3 replace this proof).
+/// The facts' obligation: `rel_post`'s facts by its part (`sound_rel_mem` for `rel_mem::mem_cls`), none elsewhere.
 pub proof fn lemma_rel_steps(e: Env)
     ensures rel_steps(e),
 {
     assert forall|f: Frame, pc: u64, a: AbsSt, s: MState| #[trigger] rel_one(e, f, pc, a, s) by {
         if let Some((i, n)) = insn_at(e.img, pc) {
             if let Some(succ) = post(e, i, pc, n, a) {
-                if let StepOut::Next(t, _) = step(ctx_of(e.img, f.b), s) {
-                    assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
-                        lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
+                if let StepOut::Next(t, ev) = step(ctx_of(e.img, f.b), s) {
+                    if at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
+                        assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
+                            if crate::rel_mem::mem_cls(i) {
+                                crate::sound_rel_mem::lemma_rel_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
+                            } else {
+                                lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
+                            }
+                        }
                     }
                 }
             }
