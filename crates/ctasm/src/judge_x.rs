@@ -198,7 +198,8 @@ pub fn ok_at_x(img: &Image, seed: &Seed, depth: u64, at: &Vec<(u64, AbsState)>, 
     let succ = match &r { Some(v) => v, None => { return false; } };
     let mut j = 0;
     while j < succ.len()
-        invariant j <= succ@.len(), forall|q: int| 0 <= q < j ==> #[trigger] covered(at@, succ@[q].0, succ@[q].1@,
+        invariant j <= succ@.len(), crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), pc + n <= u64::MAX,
+            forall|q: int| 0 <= q < j ==> #[trigger] covered(at@, succ@[q].0, succ@[q].1@,
             rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)),
         decreases succ.len() - j,
     {

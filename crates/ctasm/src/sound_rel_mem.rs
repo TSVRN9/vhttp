@@ -82,16 +82,42 @@ proof fn lemma_filter_src<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (k: in
     }
 }
 
-/// A variable unchanged and `compat` has one value before and after.
-proof fn lemma_var_kept(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MState, v: Var)
-    requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v), same_at(e, f, s, t, v),
-    ensures val(e, f, a, s, v) == val(e, f, b, t, v),
+/// A variable unchanged and `compat` has one value before and after (in any `b2` with `b`'s registers and slots).
+proof fn lemma_var_kept(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, v: Var)
+    requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v), same_at(e, f, s, t, v), b2.gpr == b.gpr, b2.stk == b.stk,
+    ensures nu(e, f, a, s)(v) == nu(e, f, b2, t)(v),
 {
-    lemma_val_eq(e, f, a, b, s, v);
+    lemma_val_eq(e, f, a, a, b, s, v);
+}
+
+/// A fact holds under `nb` if it holds under `na` and the two agree on its variables.
+proof fn lemma_fact_same(na: spec_fn(Var) -> int, nb: spec_fn(Var) -> int, x: Fact)
+    requires holds(na, x), x.t0.a == 0 || na(x.t0.v) == nb(x.t0.v), x.t1.a == 0 || na(x.t1.v) == nb(x.t1.v),
+        x.t2.a == 0 || na(x.t2.v) == nb(x.t2.v),
+    ensures holds(nb, x),
+{
+    if x.t0.a == 0 { assert(0 * na(x.t0.v) == 0 && 0 * nb(x.t0.v) == 0); }
+    if x.t1.a == 0 { assert(0 * na(x.t1.v) == 0 && 0 * nb(x.t1.v) == 0); }
+    if x.t2.a == 0 { assert(0 * na(x.t2.v) == 0 && 0 * nb(x.t2.v) == 0); }
+}
+
+/// A fact whose variables are kept still holds.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_fact(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, kill: spec_fn(Var) -> bool, x: Fact)
+    requires
+        desc(e, f, a, s), b2.gpr == b.gpr, b2.stk == b.stk, holds(nu(e, f, a, s), x), keep_f(a, b, kill, x),
+        forall|v: Var| !kill(v) ==> #[trigger] same_at(e, f, s, t, v),
+    ensures holds(nu(e, f, b2, t), x),
+{
+    if x.t0.a != 0 { lemma_var_kept(e, f, a, b, b2, s, t, x.t0.v); }
+    if x.t1.a != 0 { lemma_var_kept(e, f, a, b, b2, s, t, x.t1.v); }
+    if x.t2.a != 0 { lemma_var_kept(e, f, a, b, b2, s, t, x.t2.v); }
+    lemma_fact_same(nu(e, f, a, s), nu(e, f, b2, t), x);
 }
 
 /// §15.4 `lemma_rel_kill`: a fact or congruence of `a` whose variables `kill` spares (each unchanged from `s` to `t`)
 /// and keep their meaning into `b` (R-A1) holds of `t` in any state `b2` with `b`'s registers and slots.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rel_kill(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, kill: spec_fn(Var) -> bool)
     requires
         desc(e, f, a, s), rel_ok(e, f, a, s), b2.gpr == b.gpr, b2.stk == b.stk,
@@ -101,26 +127,20 @@ pub proof fn lemma_rel_kill(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: 
         forall|j: int| 0 <= j < kept(a, b, kill).cong.len() ==> cong_holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill).cong[j]),
 {
     reveal(rel_ok);
-    let na = nu(e, f, a, s);
-    let nb = nu(e, f, b2, t);
     let pf = |x: Fact| keep_f(a, b, kill, x);
     let pc = |c: Cong| keep_v(a, b, kill, c.v);
-    assert forall|j: int| 0 <= j < kept(a, b, kill).facts.len() implies holds(nb, #[trigger] kept(a, b, kill).facts[j]) by {
-        let x = a.rel.facts.filter(pf)[j];
+    assert forall|j: int| 0 <= j < kept(a, b, kill).facts.len() implies holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill).facts[j]) by {
         a.rel.facts.lemma_filter_pred(pf, j);
         let k = lemma_filter_src(a.rel.facts, pf, j);
-        assert(holds(na, a.rel.facts[k]));
-        if x.t0.a != 0 { lemma_var_kept(e, f, a, b, s, t, x.t0.v); }
-        if x.t1.a != 0 { lemma_var_kept(e, f, a, b, s, t, x.t1.v); }
-        if x.t2.a != 0 { lemma_var_kept(e, f, a, b, s, t, x.t2.v); }
-        assert(lin(na, x) == lin(nb, x));
+        assert(holds(nu(e, f, a, s), a.rel.facts[k]));
+        lemma_kept_fact(e, f, a, b, b2, s, t, kill, a.rel.facts[k]);
     }
-    assert forall|j: int| 0 <= j < kept(a, b, kill).cong.len() implies cong_holds(nb, #[trigger] kept(a, b, kill).cong[j]) by {
+    assert forall|j: int| 0 <= j < kept(a, b, kill).cong.len() implies cong_holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill).cong[j]) by {
         let c = a.rel.cong.filter(pc)[j];
         a.rel.cong.lemma_filter_pred(pc, j);
         let k = lemma_filter_src(a.rel.cong, pc, j);
-        assert(cong_holds(na, a.rel.cong[k]));
-        lemma_var_kept(e, f, a, b, s, t, c.v);
+        assert(cong_holds(nu(e, f, a, s), a.rel.cong[k]));
+        lemma_var_kept(e, f, a, b, b2, s, t, c.v);
     }
 }
 
@@ -129,20 +149,41 @@ pub proof fn lemma_rel_kill(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: 
 /// §15.4 `lemma_rel_gen`, spill/reload group: `d = x` and `x`'s congruences moved to `d` hold of `t` when `d`'s
 /// value there is `x`'s, both there and before the step.
 pub proof fn lemma_rel_gen_mem(e: Env, f: Frame, a: AbsSt, b2: AbsSt, s: MState, t: MState, d: Var, x: Var)
-    requires rel_ok(e, f, a, s), val(e, f, b2, t, d) == val(e, f, b2, t, x), val(e, f, b2, t, d) == val(e, f, a, s, x),
+    requires rel_ok(e, f, a, s), nu(e, f, b2, t)(d) == nu(e, f, b2, t)(x), nu(e, f, b2, t)(d) == nu(e, f, a, s)(x),
     ensures
         forall|j: int| 0 <= j < eq_facts(d, x).len() ==> holds(nu(e, f, b2, t), #[trigger] eq_facts(d, x)[j]),
         forall|j: int| 0 <= j < cong_copy(a.rel.cong, d, x).len() ==> cong_holds(nu(e, f, b2, t), #[trigger] cong_copy(a.rel.cong, d, x)[j]),
 {
+    lemma_eq_facts(nu(e, f, b2, t), d, x);
+    lemma_cong_copy(e, f, a, b2, s, t, d, x);
+}
+
+/// `d = x` holds where `d` and `x` have one value.
+proof fn lemma_eq_facts(n: spec_fn(Var) -> int, d: Var, x: Var)
+    requires n(d) == n(x),
+    ensures forall|j: int| 0 <= j < eq_facts(d, x).len() ==> holds(n, #[trigger] eq_facts(d, x)[j]),
+{
+    let (g0, g1) = (eq_facts(d, x)[0], eq_facts(d, x)[1]);
+    assert(g0.t0.a as int == 1 && g0.t1.a as int == -1 && g0.t2.a as int == 0 && g0.c == 0);
+    assert(g1.t0.a as int == 1 && g1.t1.a as int == -1 && g1.t2.a as int == 0 && g1.c == 0);
+    assert(1 * n(d) + -1 * n(x) + 0 * n(x) == 0) by (nonlinear_arith) requires n(d) == n(x);
+    assert(1 * n(x) + -1 * n(d) + 0 * n(x) == 0) by (nonlinear_arith) requires n(d) == n(x);
+    assert(holds(n, g0));
+    assert(holds(n, g1));
+}
+
+/// `x`'s congruences hold of `d` where `d`'s value is `x`'s before the step.
+#[verifier::spinoff_prover]
+proof fn lemma_cong_copy(e: Env, f: Frame, a: AbsSt, b2: AbsSt, s: MState, t: MState, d: Var, x: Var)
+    requires rel_ok(e, f, a, s), nu(e, f, b2, t)(d) == nu(e, f, a, s)(x),
+    ensures forall|j: int| 0 <= j < cong_copy(a.rel.cong, d, x).len() ==> cong_holds(nu(e, f, b2, t), #[trigger] cong_copy(a.rel.cong, d, x)[j]),
+{
     reveal(rel_ok);
-    let nb = nu(e, f, b2, t);
-    assert(holds(nb, eq_facts(d, x)[0]));
-    assert(holds(nb, eq_facts(d, x)[1]));
     let p = |c: Cong| c.v == x;
     let m = |c: Cong| Cong { v: d, ..c };
-    assert forall|j: int| 0 <= j < cong_copy(a.rel.cong, d, x).len() implies cong_holds(nb, #[trigger] cong_copy(a.rel.cong, d, x)[j]) by {
-        let fl = a.rel.cong.filter(p);
-        assert(cong_copy(a.rel.cong, d, x) == fl.map_values(m));
+    let fl = a.rel.cong.filter(p);
+    assert(cong_copy(a.rel.cong, d, x) == fl.map_values(m));
+    assert forall|j: int| 0 <= j < cong_copy(a.rel.cong, d, x).len() implies cong_holds(nu(e, f, b2, t), #[trigger] cong_copy(a.rel.cong, d, x)[j]) by {
         a.rel.cong.lemma_filter_pred(p, j);
         let k = lemma_filter_src(a.rel.cong, p, j);
         assert(cong_holds(nu(e, f, a, s), a.rel.cong[k]));
@@ -480,8 +521,9 @@ pub proof fn lemma_rel_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         reveal(rel_ok);
         match eq_mem(e, i, next, a) {
             Some((d, x)) => {
-                assert(val(e, f, b2, t, d) == val(e, f, b, t, d));
-                assert(val(e, f, b2, t, x) == val(e, f, b, t, x));
+                assert(nu(e, f, b2, t)(d) == val(e, f, b, t, d));
+                assert(nu(e, f, b2, t)(x) == val(e, f, b, t, x));
+                assert(nu(e, f, a, s)(x) == val(e, f, a, s, x));
                 lemma_rel_gen_mem(e, f, a, b2, s, t, d, x);
                 let g = eq_facts(d, x);
                 let cc = cong_copy(a.rel.cong, d, x);
