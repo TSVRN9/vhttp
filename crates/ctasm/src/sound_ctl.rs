@@ -17,6 +17,10 @@ use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::{cond_t, post};
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
+use crate::sound_rel_acc::{lemma_agree_rel, lemma_desc_rel, lemma_rel_ok_same};
+#[cfg(verus_keep_ghost)]
 use crate::seed::{read64, user_top, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::lemma_gpr_of;
@@ -304,7 +308,7 @@ pub open spec fn mt_ctl(t: Target, b: u64) -> Target {
 
 /// The run reads the target `post` names, and an indirect one is its data operand.
 pub proof fn lemma_tgt1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, t: Target, next: u64)
-    requires opnd_ok(e), desc(e, f, a, s), s.rip == wrap(f.b + next), tpc_ctl(e, a, t, next) is Some,
+    requires opnd_ok(e), desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + next), tpc_ctl(e, a, t, next) is Some,
     ensures
         target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s) matches Some((y, _)) && y == wrap(f.b + tpc_ctl(e, a, t, next)->Some_0),
         t matches Target::Ind(o) ==> rv(s, o, Width::W8) == wrap(f.b + tpc_ctl(e, a, t, next)->Some_0),
@@ -326,7 +330,7 @@ pub proof fn lemma_tgt1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, t: Target, ne
 
 #[verifier::spinoff_prover]
 proof fn lemma_tgt1_mem_ctl(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64)
-    requires opnd_ok(e), desc(e, f, a, s), s.rip == wrap(f.b + next), ind_target(e, a, Opnd::Mem(m), next) is Some,
+    requires opnd_ok(e), desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + next), ind_target(e, a, Opnd::Mem(m), next) is Some,
     ensures
         target_of(ctx_of(e.img, f.b), Target::Ind(Opnd::Mem(m)), s) matches Some((y, _))
             && y == wrap(f.b + ind_target(e, a, Opnd::Mem(m), next)->Some_0),
@@ -354,7 +358,7 @@ proof fn lemma_tgt1_mem_ctl(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next:
 /// Two runs read the same target with the same events.
 pub proof fn lemma_tgt2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, t: Target, next: u64)
     requires opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), s1.rip == wrap(f.b + next),
-        s2.rip == s1.rip, tpc_ctl(e, a, t, next) is Some,
+        s2.rip == s1.rip, tpc_ctl(e, a, t, next) is Some, rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
         target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s1) matches Some((y1, l1))
             && target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s2) matches Some((y2, l2)) && y1 == y2 && l1 == l2,
@@ -384,7 +388,7 @@ pub proof fn lemma_wr_keeps_ctl(e: Env, a: AbsSt, o: Opnd, w: Width, v: AbsVal, 
 #[verifier::spinoff_prover]
 pub proof fn lemma_push1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, v: AbsVal, y: u64, next: u64)
     requires opnd_ok(e), desc(e, f, a, s), a.cmp is None, val_ok(f, v, y), s.rip == wrap(f.b + next),
-        push(e, a, v, next) is Some,
+        push(e, a, v, next) is Some, rel_ok(e, f, a, s),
     ensures
         push64(s, y) matches Some((p, l)) && desc(e, f, push(e, a, v, next)->Some_0, p) && p.rip == s.rip
             && l == seq![Leak::Wr(wrap(s.gpr[4] - 8), 8)],
@@ -413,7 +417,7 @@ pub proof fn lemma_push1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, v: AbsVal, y
 pub proof fn lemma_push2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, v: AbsVal, y1: u64, y2: u64, next: u64)
     requires opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         val_ok(f, v, y1), val_ok(f, v, y2), lanes_eq(v.sec, y1, y2), s1.rip == wrap(f.b + next), s2.rip == s1.rip,
-        push(e, a, v, next) is Some, gpr(a, Gpr::Rsp).sec == 0,
+        push(e, a, v, next) is Some, gpr(a, Gpr::Rsp).sec == 0, rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
         push64(s1, y1) matches Some((p1, l1)) && push64(s2, y2) matches Some((p2, l2)) && l1 == l2
             && agree(e, f, push(e, a, v, next)->Some_0, p1, p2),
@@ -442,6 +446,7 @@ pub proof fn lemma_push2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
 #[verifier::spinoff_prover]
 pub proof fn lemma_pop1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, next: u64)
     requires opnd_ok(e), desc(e, f, a, s), a.cmp is None, s.rip == wrap(f.b + next), pop(e, a, next) is Some,
+        rel_ok(e, f, a, s),
     ensures
         pop64(s) matches Some((y, q, l)) && val_ok(f, pop(e, a, next)->Some_0.0, y)
             && desc(e, f, pop(e, a, next)->Some_0.1, q) && q.rip == s.rip && l == seq![Leak::Rd(s.gpr[4], 8)],
@@ -458,12 +463,14 @@ pub proof fn lemma_pop1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, next: u64)
         if k != 4 { assert(val_ok(f, a.gpr[k], s.gpr[k])); }
     }
     lemma_desc_gpr_ctl(e, f, a, g, s, q);
+    lemma_desc_rel(e, f, AbsSt { gpr: g, ..a }, crate::rel::rel_none(), q);
 }
 
 #[verifier::spinoff_prover]
 pub proof fn lemma_pop2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, next: u64)
     requires opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         s1.rip == wrap(f.b + next), s2.rip == s1.rip, pop(e, a, next) is Some, gpr(a, Gpr::Rsp).sec == 0,
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
         pop64(s1) matches Some((y1, q1, l1)) && pop64(s2) matches Some((y2, q2, l2)) && l1 == l2
             && lanes_eq(pop(e, a, next)->Some_0.0.sec, y1, y2) && agree(e, f, pop(e, a, next)->Some_0.1, q1, q2),
@@ -479,6 +486,8 @@ pub proof fn lemma_pop2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     lemma_lanes_all(s1.gpr[4], s2.gpr[4]);
     assert(pop64(s1) is Some && pop64(s2) is Some);
     lemma_pop2_agree_ctl(e, f, a, s1, s2);
+    lemma_agree_rel(e, f, set_gpr(a, Gpr::Rsp, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8))),
+        crate::rel::rel_none(), pop64(s1)->Some_0.1, pop64(s2)->Some_0.1);
 }
 
 /// `lemma_pop2_ctl`'s tail: equal `rsp`s pop to states that agree on `a` with `rsp` moved up by 8.
@@ -510,6 +519,7 @@ pub open spec fn s1_ctl(s: MState, n: nat) -> MState {
 /// One run at a certified `pc` of the group.
 pub open spec fn pre1_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>) -> bool {
     insn_at(e.img, pc) == Some((i, n)) && post(e, i, pc, n, a) == Some(succ) && at_pc(e, f, pc, s) && desc(e, f, a, s)
+        && rel_ok(e, f, a, s)
 }
 
 /// `one_ok`'s conclusion.
@@ -543,6 +553,7 @@ pub proof fn lemma_pre_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         s1_ctl(s, n).rip == wrap(f.b + ((pc + n) as u64)),
         desc(e, f, a, s1_ctl(s, n)),
         wf(a), gpr(a, Gpr::Rsp).sec == 0, s.gpr.len() == 16,
+        rel_ok(e, f, a, s1_ctl(s, n)), rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s, n)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -550,6 +561,8 @@ pub proof fn lemma_pre_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
     hide(crate::judge_post::vt_ok);
     lemma_desc_parts_ctl(e, f, a, s);
     lemma_desc_frame_ctl(e, f, a, s);
+    lemma_rel_ok_same(e, f, a, a, s, s1_ctl(s, n));
+    lemma_rel_ok_same(e, f, a, AbsSt { cmp: None, ..a }, s, s1_ctl(s, n));
     let img = e.img;
     let (wi, wn) = choose|i: Instr, n: nat| 1 <= n <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, n) is Some
         && #[trigger] crate::decode::encodes(i, pc, crate::judge::code_at(img, pc, n)->Some_0);
@@ -1093,6 +1106,7 @@ proof fn lemma_one_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, o: Op
     let (v, a1) = pop(e, a0, next)->Some_0;
     crate::sound_fact::lemma_fin_id(e, Instr::Pop { dst: o }, next, a, crate::judge_post::post_data(e, Instr::Pop { dst: o }, next, a0)->Some_0);
     let (y, q, l) = pop64(u)->Some_0;
+    crate::sound_rel::lemma_seed_rel(e, f, a1, q);
     assert(wr1(e, f, a1, q, o, Width::W8, v, y, next));
     let w = write_opnd(q, o, Width::W8, y, u.rip)->Some_0.0;
     assert(at_succ(e, f, succ, 0, w));
@@ -1132,6 +1146,8 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     crate::sound_fact::lemma_fin_id(e, Instr::Pop { dst: o }, next, a, crate::judge_post::post_data(e, Instr::Pop { dst: o }, next, a0)->Some_0);
     let (y1, q1, l1) = pop64(u1)->Some_0;
     let (y2, q2, l2) = pop64(u2)->Some_0;
+    crate::sound_rel::lemma_seed_rel(e, f, a1, q1);
+    crate::sound_rel::lemma_seed_rel(e, f, a1, q2);
     assert(wr1(e, f, a1, q1, o, Width::W8, v, y1, next));
     assert(wr1(e, f, a1, q2, o, Width::W8, v, y2, next));
     assert(wr2(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next));
@@ -1149,7 +1165,7 @@ proof fn lemma_one_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
     hide(crate::decode::encodes);
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
-            if crate::sound::grp(i) == Grp::Ctl && at_pc(e, f, pc, s) && desc(e, f, a, s) {
+            if crate::sound::grp(i) == Grp::Ctl && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                 match i {
                     Instr::Nop => lemma_one_nop_ctl(e, f, pc, a, s, n, succ),
                     Instr::Jmp { t } => lemma_one_jmp_ctl(e, f, pc, a, s, t, n, succ),
@@ -1174,7 +1190,7 @@ proof fn lemma_two_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MSta
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if crate::sound::grp(i) == Grp::Ctl && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1)
-                && desc(e, f, a, s2) && agree(e, f, a, s1, s2) {
+                && desc(e, f, a, s2) && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2) {
                 match i {
                     Instr::Nop => lemma_two_nop_ctl(e, f, pc, a, s1, s2, n, succ),
                     Instr::Jmp { t } => lemma_two_jmp_ctl(e, f, pc, a, s1, s2, t, n, succ),

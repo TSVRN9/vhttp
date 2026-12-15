@@ -1,5 +1,7 @@
 //! MUL and IMUL r/m (B3d): `core2_ok` of `Instr::MulDiv` for the ops the judge accepts (DIV and IDIV have no `post`).
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, rd, wr, Env};
@@ -225,7 +227,7 @@ pub proof fn lemma_mu_flags(all: bool, c1: bool, c2: bool)
 /// Two runs of a byte MUL or IMUL: the 16-bit write to RAX.
 #[verifier::spinoff_prover]
 pub proof fn lemma_mul2_wr1(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: MulDiv, src: Opnd, b1: u64, b2: u64)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_mul(e, a0, op, Width::W1, src, nx) is Some,
         mul2_facts(op, Width::W1, gpr(a0, Gpr::Rax).sec, rd(e, a0, src, Width::W1, nx)->Some_0.sec, s1.gpr[0], s2.gpr[0], b1, b2),
     ensures ({
@@ -256,7 +258,7 @@ pub proof fn lemma_mul2_wr1(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState,
 #[verifier::spinoff_prover]
 pub proof fn lemma_mul2_wrw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: MulDiv, w: Width, src: Opnd,
     b1: u64, b2: u64)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_mul(e, a0, op, w, src, nx) is Some, w != Width::W16,
         w != Width::W1,
         mul2_facts(op, w, gpr(a0, Gpr::Rax).sec, rd(e, a0, src, w, nx)->Some_0.sec, s1.gpr[0], s2.gpr[0], b1, b2),
@@ -310,7 +312,7 @@ pub proof fn lemma_mu_fin_rip(s: MState, w: Width, lo: nat, hi: nat, c: bool)
 /// Two runs of MUL or IMUL: the read and the facts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_mul2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: MulDiv, w: Width, src: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, src, w, nx) is Some, mu_ok(op), w != Width::W16,
     ensures
         read_opnd(s1, src, w, s1.rip) is Some, read_opnd(s2, src, w, s2.rip) is Some,
@@ -334,7 +336,7 @@ pub proof fn lemma_mul2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSt
     ensures core2_ok(e, f, c, Instr::MulDiv { op, w, src }, a0, s1, s2, nx),
 {
     let i = Instr::MulDiv { op, w, src };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         reveal(post_mul);
         assert(w != Width::W16);

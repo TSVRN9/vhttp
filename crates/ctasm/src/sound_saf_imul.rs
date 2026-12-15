@@ -1,5 +1,7 @@
 //! IMUL r, r/m[, imm] (B3d): `core2_ok` of `Instr::Imul`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, rd, wr, Env};
@@ -198,7 +200,7 @@ pub proof fn lemma_im_xs(w: Width, g: AbsVal)
 #[verifier::spinoff_prover]
 pub proof fn lemma_imul2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, w: Width, dst: Gpr, src: Opnd,
     imm: Option<i64>, b1: u64, b2: u64)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_imul(e, a0, w, dst, src, imm, nx) is Some,
         (b1 as nat) < wmod(w), (b2 as nat) < wmod(w), val_ok(f, rd(e, a0, src, w, nx)->Some_0, b1),
         val_ok(f, rd(e, a0, src, w, nx)->Some_0, b2), lanes_eq(rd(e, a0, src, w, nx)->Some_0.sec, b1, b2),
@@ -237,7 +239,7 @@ pub proof fn lemma_imul2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState,
 /// Two runs of IMUL: the read and its inputs.
 #[verifier::spinoff_prover]
 pub proof fn lemma_imul2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, w: Width, dst: Gpr, src: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, src, w, nx) is Some,
     ensures
         read_opnd(s1, src, w, s1.rip) is Some, read_opnd(s2, src, w, s2.rip) is Some,
@@ -264,7 +266,7 @@ pub proof fn lemma_imul2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MS
     ensures core2_ok(e, f, c, Instr::Imul { w, dst, src, imm }, a0, s1, s2, nx),
 {
     let i = Instr::Imul { w, dst, src, imm };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_post_imul_eq(e, a0, w, dst, src, imm, nx);
         lemma_imul2_val(e, f, a0, s1, s2, nx, w, dst, src);

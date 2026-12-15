@@ -201,14 +201,26 @@ pub fn acc_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, next: u
 {
     proof { reveal(acc); }
     let v = abs_ea_x(a, m, next);
-    match v.kind {
-        Kind::Ptr(r) => if v.sec == 0 && (span_ok_x(img, seed, depth, r, v.range.lo, v.range.hi, n as i128,
-            lt_add_x(v.range.lt, n as i128), wr) || span_len_x(seed, a, r, v.range.lo, v.range.hi, n as i128, wr)) {
-            Some((r, v.range))
-        } else {
-            None
-        },
-        _ => None,
+    if v.sec != 0 {
+        return None;
+    }
+    if let Kind::Ptr(r) = v.kind {
+        if span_ok_x(img, seed, depth, r, v.range.lo, v.range.hi, n as i128, lt_add_x(v.range.lt, n as i128), wr)
+            || span_len_x(seed, a, r, v.range.lo, v.range.hi, n as i128, wr) {
+            return Some((r, v.range));
+        }
+    }
+    crate::span_rel_x::span_rel_x(img, seed, depth, a, m, n, wr)
+}
+
+/// `rel_reg`.
+pub fn rel_reg_x(seed: &Seed, r: Region, wr: bool) -> (res: bool)
+    ensures forall|img: Image, d: nat| res == rel_reg(#[trigger] env(img, *seed, d), r, wr),
+{
+    match r {
+        Region::Stack => true,
+        Region::View(k) => k < seed.views.len() as u64 && (!wr || seed.views[k as usize].writable),
+        _ => false,
     }
 }
 
@@ -540,7 +552,7 @@ pub fn store_x(a: AbsState, r: Region, rg: Range, n: u64, m: u16, Ghost(sec): Gh
     if stack && ex && slot {
         stk.push((rg.lo, v));
     }
-    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth, lens: a.lens };
+    let b = AbsState { gpr: a.gpr, flags: a.flags, xmm: a.xmm, mem, stk, cmp: a.cmp, depth: a.depth, lens: a.lens, rel: a.rel };
     proof {
         reveal(store);
         let s = store(a0, r, rg, n as nat, sec, v, slot);
@@ -631,7 +643,7 @@ pub fn push_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, v: AbsVal, next
     }
 }
 
-/// `pop`: the value at `rsp` and the state with `rsp += 8`.
+/// `pop`: the value at `rsp` and the state with `rsp += 8`, no facts.
 pub fn pop_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, next: u64) -> (r: Option<(AbsVal, AbsState)>)
     requires wf(a@), ranges_ok(a@),
     ensures
@@ -646,6 +658,8 @@ pub fn pop_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, next: u64) -> (r
             let rsp = gpr_x(&a, Gpr::Rsp);
             let mut b = a;
             set_gpr_x(&mut b, Gpr::Rsp, add_val_x(Width::W8, rsp, cst_x(Width::W8, 8)));
+            b.rel = crate::rel::NumRel { facts: Vec::new(), cong: Vec::new() };
+            proof { assert(b@ =~= crate::rel::with_rel(set_gpr(a@, Gpr::Rsp, add_val(Width::W8, gpr(a@, Gpr::Rsp), cst(Width::W8, 8))), crate::rel::rel_none())); }
             Some((v, b))
         },
         None => None,

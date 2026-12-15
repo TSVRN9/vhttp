@@ -5,7 +5,9 @@ use crate::elf::{covers, loaded, seg_hit, seg_idx, Image};
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::{abs_ea, acc, span_len, span_ok, Env};
+use crate::judge_mem::{abs_ea, acc, span_len, span_ok, span_rel, Env};
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 #[cfg(verus_keep_ghost)]
 use crate::seed::{in_image, user_top, wrap, ViewLen};
 #[cfg(verus_keep_ghost)]
@@ -189,11 +191,12 @@ pub proof fn lemma_span_len(e: Env, f: Frame, s: MState, a: AbsSt, r: Region, rg
     lemma_span_view(e, f, s, k, o, x, n);
 }
 
-/// The offset an access `acc` allows, with its facts.
+/// The offset an access `acc` allows, with its facts: by its window (`span_ok`, `span_len`) or by the facts
+/// (`span_rel`, `sound_rel_acc::lemma_span_rel`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_acc_off(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool) -> (o: int)
     requires frame_ok(e, f, s), a.gpr.len() == 16, s.gpr.len() == 16,
-        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]), lens_ok(f, a.lens),
+        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]), lens_ok(f, a.lens), rel_ok(e, f, a, s),
         acc(e, a, m, nx, n, w) is Some, n > 0,
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, w)->Some_0;
@@ -204,17 +207,22 @@ pub proof fn lemma_acc_off(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u6
     }),
 {
     reveal(acc);
-    lemma_ea_val(f, a, s, m, nx);
     let v = abs_ea(a, m, nx);
     let x = ea(s, m, wrap(f.b + nx));
-    let r = v.kind->Ptr_0;
-    let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
-    if span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), w) {
-        lemma_span_ok(e, f, s, r, v.range, n, w, o, x);
+    if v.kind is Ptr && (span_ok(e, v.kind->Ptr_0, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), w)
+        || span_len(e, a.lens, v.kind->Ptr_0, v.range.lo as int, v.range.hi + n, w)) {
+        lemma_ea_val(f, a, s, m, nx);
+        let r = v.kind->Ptr_0;
+        let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
+        if span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), w) {
+            lemma_span_ok(e, f, s, r, v.range, n, w, o, x);
+        } else {
+            lemma_span_len(e, f, s, a, r, v.range, n, w, o, x);
+        }
+        o
     } else {
-        lemma_span_len(e, f, s, a, r, v.range, n, w, o, x);
+        crate::sound_rel_acc::lemma_span_rel(e, f, a, s, m, nx, n, w)
     }
-    o
 }
 
 /// The `n` bytes at `x`, at offsets `o..o + n` of `r`, are mapped, and writable if `r` takes stores.
@@ -234,11 +242,12 @@ pub proof fn lemma_span_mapped(e: Env, f: Frame, s: MState, r: Region, o: int, x
 pub proof fn lemma_acc1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool)
     ensures acc1(e, f, a, s, m, nx, n, w),
 {
-    if acc(e, a, m, nx, n, w) is Some && desc(e, f, a, s) {
+    if acc(e, a, m, nx, n, w) is Some && desc(e, f, a, s) && rel_ok(e, f, a, s) {
         let (r, rg) = acc(e, a, m, nx, n, w)->Some_0;
         let x = ea(s, m, wrap(f.b + nx));
         if n == 0 {
             reveal(acc);
+            reveal(span_rel);
             lemma_ea_val(f, a, s, m, nx);
             let v = abs_ea(a, m, nx);
             let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);

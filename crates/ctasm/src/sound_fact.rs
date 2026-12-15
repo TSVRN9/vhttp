@@ -42,6 +42,8 @@ use crate::taint::*;
 use crate::taint_ops::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_mod_add_multiples_vanish, lemma_small_mod};
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -204,7 +206,7 @@ pub proof fn lemma_res_flags(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx:
 /// An 8-byte read of `m` at the exact stack slot `o` reads the slot, inside the stack.
 #[verifier::spinoff_prover]
 pub proof fn lemma_slot_read(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, o: i128)
-    requires desc(e, f, a, s), s.rip == wrap(f.b + nx), slot_off(e, a, m, nx) == Some(o),
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + nx), slot_off(e, a, m, nx) == Some(o),
     ensures
         in_reg(e, f, Region::Stack, o as int) && in_reg(e, f, Region::Stack, o + 7),
         read64(mem_st(s.mem), addr(f, Region::Stack, o as int)) matches Some(y)
@@ -222,7 +224,7 @@ pub proof fn lemma_slot_read(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: 
 #[verifier::spinoff_prover]
 pub proof fn lemma_slot_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, x: Gpr, o: i128, swap: bool)
     requires
-        desc(e, f, a, s), s.rip == wrap(f.b + nx), gen(e, a, i, nx) == Some(CmpFact::Slot { a: x, o, swap }),
+        desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + nx), gen(e, a, i, nx) == Some(CmpFact::Slot { a: x, o, swap }),
         exec_instr(ctx, i, s) is Some,
     ensures cmp_ok(e, f, Some(CmpFact::Slot { a: x, o, swap }), exec_instr(ctx, i, s)->Some_0.0),
 {
@@ -325,7 +327,7 @@ pub proof fn lemma_desc_set(e: Env, f: Frame, a: AbsSt, d: Gpr, v: AbsVal, t: MS
 #[verifier::spinoff_prover]
 pub proof fn lemma_fin_cmp(e: Env, f: Frame, ctx: Ctx, i: Instr, nx: u64, a: AbsSt, a1: AbsSt, s: MState)
     requires
-        desc(e, f, a, s), s.rip == wrap(f.b + nx), exec_instr(ctx, i, s) is Some,
+        desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + nx), exec_instr(ctx, i, s) is Some,
         cmp_ok(e, f, a1.cmp, exec_instr(ctx, i, s)->Some_0.0),
     ensures cmp_ok(e, f, fin_cmp(e, a, i, nx, a1.cmp), exec_instr(ctx, i, s)->Some_0.0),
 {
@@ -360,7 +362,7 @@ pub proof fn lemma_desc_cmp(e: Env, f: Frame, a1: AbsSt, c: Option<CmpFact>, t: 
 #[verifier::spinoff_prover]
 pub proof fn lemma_fin1(e: Env, f: Frame, ctx: Ctx, i: Instr, nx: u64, a: AbsSt, s: MState)
     requires
-        desc(e, f, a, s), s.rip == wrap(f.b + nx), post_data(e, i, nx, AbsSt { cmp: None, ..a }) is Some,
+        desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + nx), post_data(e, i, nx, AbsSt { cmp: None, ..a }) is Some,
         exec_instr(ctx, i, s) is Some,
         desc(e, f, post_data(e, i, nx, AbsSt { cmp: None, ..a })->Some_0, exec_instr(ctx, i, s)->Some_0.0),
     ensures

@@ -3,6 +3,10 @@
 //! (`sound_saf_core`) proves one run's and two runs' steps from the operand layer; this module turns them into
 //! `one_ok` and `two_ok`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
+use crate::sound_rel_acc::lemma_rel_ok_same;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::decode::{encodes, MAX_LEN};
@@ -76,7 +80,7 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 {
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
-            if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s) && desc(e, f, a, s) {
+            if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                 let c = ctx_of(e.img, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
@@ -86,11 +90,13 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 assert(decoded(s) == Some((i, n)));
                 assert(post_data(e, i, next, a0) is Some);
                 lemma_desc_adv(e, f, a, s, s1);
+                lemma_rel_ok_same(e, f, a, a0, s, s1);
                 lemma_vt_cmp(e, a, i, next);
                 lemma_core1_saf(e, f, c, i, a0, s1, next);
                 lemma_step_next(c, i, n, s);
                 let t = exec_instr(c, i, s1)->Some_0.0;
                 lemma_desc_rip(e, f, a, s, s1);
+                lemma_rel_ok_same(e, f, a, a, s, s1);
                 lemma_fin1(e, f, c, i, next, a, s1);
                 assert(succ == seq![(next, fin(e, i, next, a, post_data(e, i, next, a0)->Some_0))]);
                 assert(at_succ(e, f, succ, 0, t));
@@ -108,7 +114,7 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
-                && agree(e, f, a, s1, s2) {
+                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2) {
                 let c = ctx_of(e.img, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
@@ -123,6 +129,8 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
                 lemma_desc_adv(e, f, a, s1, u1);
                 lemma_desc_adv(e, f, a, s2, u2);
                 lemma_agree_adv(e, f, a, s1, s2, u1, u2);
+                lemma_rel_ok_same(e, f, a, a0, s1, u1);
+                lemma_rel_ok_same(e, f, a, a0, s2, u2);
                 lemma_core2_saf(e, f, c, i, a0, u1, u2, next);
                 lemma_step_next(c, i, n, s1);
                 lemma_step_next(c, i, n, s2);
@@ -132,6 +140,8 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
                 assert(!doit(i) ==> data_operands(i, u1) == data_operands(i, u2));
                 lemma_desc_rip(e, f, a, s1, u1);
                 lemma_desc_rip(e, f, a, s2, u2);
+                lemma_rel_ok_same(e, f, a, a, s1, u1);
+                lemma_rel_ok_same(e, f, a, a, s2, u2);
                 lemma_fin1(e, f, c, i, next, a, u1);
                 lemma_fin1(e, f, c, i, next, a, u2);
                 let a1 = post_data(e, i, next, a0)->Some_0;

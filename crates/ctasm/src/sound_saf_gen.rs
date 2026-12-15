@@ -1,6 +1,8 @@
 //! The shared steps of the shift, arithmetic and flag-reader group (B3d, `sound_sh_ar_fl`): reads and writes with the
 //! flags replaced after the write, lane masks of narrow results, and the next `rip`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -63,7 +65,7 @@ pub open spec fn flags_pub6(nf: Seq<FlagT>, f1: Flags, f2: Flags) -> bool {
 
 /// One run: no fault, the same `rip`, the new abstract state describes the new state.
 pub open spec fn core1_ok(e: Env, f: Frame, c: Ctx, i: Instr, a0: AbsSt, s1: MState, nx: u64) -> bool {
-    (opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx)
+    (opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx)
         && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx)) ==> {
         &&& exec_instr(c, i, s1) is Some
         &&& exec_instr(c, i, s1)->Some_0.0.rip == s1.rip
@@ -73,7 +75,7 @@ pub open spec fn core1_ok(e: Env, f: Frame, c: Ctx, i: Instr, a0: AbsSt, s1: MSt
 
 /// Two runs: no fault, equal events, both described and related.
 pub open spec fn core2_ok(e: Env, f: Frame, c: Ctx, i: Instr, a0: AbsSt, s1: MState, s2: MState, nx: u64) -> bool {
-    (opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2)
+    (opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2)
         && a0.cmp is None && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some
         && vt_ok(e, a0, i, nx)) ==> {
         &&& exec_instr(c, i, s1) is Some && exec_instr(c, i, s2) is Some
@@ -178,7 +180,7 @@ pub proof fn lemma_rd_lt(e: Env, f: Frame, a: AbsSt, o: Opnd, w: Width, nx: u64,
 
 /// One run's read: `rd1` as the facts a step reads.
 pub proof fn lemma_rd1_saf(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, nx: u64)
-    requires opnd_ok(e), rd(e, a, o, w, nx) is Some, desc(e, f, a, s), s.rip == wrap(f.b + nx),
+    requires (o is Mem ==> rel_ok(e, f, a, s)), opnd_ok(e), rd(e, a, o, w, nx) is Some, desc(e, f, a, s), s.rip == wrap(f.b + nx),
     ensures
         read_opnd(s, o, w, s.rip) is Some,
         val_ok(f, rd(e, a, o, w, nx)->Some_0, read_opnd(s, o, w, s.rip)->Some_0.0),
@@ -190,7 +192,7 @@ pub proof fn lemma_rd1_saf(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Wi
 
 /// Two runs' reads: `rd2` as the facts a step reads.
 pub proof fn lemma_rd2_saf(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64)
-    requires opnd_ok(e), rd(e, a, o, w, nx) is Some, desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2),
+    requires (o is Mem ==> rel_ok(e, f, a, s1)), (o is Mem ==> rel_ok(e, f, a, s2)), opnd_ok(e), rd(e, a, o, w, nx) is Some, desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2),
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
     ensures
         read_opnd(s1, o, w, s1.rip) is Some, read_opnd(s2, o, w, s2.rip) is Some,
@@ -212,6 +214,7 @@ pub proof fn lemma_wr_aflags(e: Env, a: AbsSt, nf: Seq<FlagT>, o: Opnd, w: Width
         match o {
             Opnd::Mem(m) => {
                 reveal(crate::judge_mem::acc);
+                reveal(crate::judge_mem::span_rel);
                 let n = width_bytes(w);
                 if crate::judge_mem::acc(e, a, m, nx, n, true) is Some {
                     let (r, rg) = crate::judge_mem::acc(e, a, m, nx, n, true)->Some_0;
@@ -263,7 +266,7 @@ pub proof fn lemma_agree_flags(e: Env, f: Frame, a2: AbsSt, nf: Seq<FlagT>, t1: 
 /// One run's write, then the flags: no fault, and the new abstract state describes the new state.
 pub proof fn lemma_wf1(e: Env, f: Frame, a: AbsSt, nf: Seq<FlagT>, s: MState, o: Opnd, w: Width, v: AbsVal, x: u64,
     nx: u64, fl: Flags)
-    requires opnd_ok(e), desc(e, f, a, s), a.cmp is None, flags_ok6(nf, fl), val_ok(f, v, x),
+    requires (o is Mem ==> rel_ok(e, f, a, s)), opnd_ok(e), desc(e, f, a, s), a.cmp is None, flags_ok6(nf, fl), val_ok(f, v, x),
         wr(e, a, o, w, v, nx) is Some, s.rip == wrap(f.b + nx),
     ensures
         write_opnd(s, o, w, x, s.rip) is Some,
@@ -277,7 +280,7 @@ pub proof fn lemma_wf1(e: Env, f: Frame, a: AbsSt, nf: Seq<FlagT>, s: MState, o:
 /// Two runs' writes, then the flags: the same events, both described and related.
 pub proof fn lemma_wf2(e: Env, f: Frame, a: AbsSt, nf: Seq<FlagT>, s1: MState, s2: MState, o: Opnd, w: Width,
     v: AbsVal, x1: u64, x2: u64, nx: u64, f1: Flags, f2: Flags)
-    requires opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
+    requires (o is Mem ==> rel_ok(e, f, a, s1)), (o is Mem ==> rel_ok(e, f, a, s2)), opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         flags_ok6(nf, f1), flags_ok6(nf, f2), flags_pub6(nf, f1, f2),
         val_ok(f, v, x1), val_ok(f, v, x2), lanes_eq(v.sec, x1, x2), wr(e, a, o, w, v, nx) is Some,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
@@ -347,6 +350,7 @@ pub proof fn lemma_acc_cmp(e: Env, a: AbsSt, c: Option<CmpFact>, m: Mem, nx: u64
     ensures crate::judge_mem::acc(e, AbsSt { cmp: c, ..a }, m, nx, n, false) == crate::judge_mem::acc(e, a, m, nx, n, false),
 {
     reveal(crate::judge_mem::acc);
+    reveal(crate::judge_mem::span_rel);
 }
 
 /// `load` ignores the recorded comparison.
@@ -440,7 +444,7 @@ pub proof fn lemma_lanes_refl(m: u8, x: u64)
 /// Two runs' writes, then the flags, against the abstract successor `a1` as the judge computes it.
 pub proof fn lemma_wf2_post(e: Env, f: Frame, a0: AbsSt, nf: Seq<FlagT>, s1: MState, s2: MState, o: Opnd, w: Width, v: AbsVal,
     x1: u64, x2: u64, nx: u64, fl1: Flags, fl2: Flags, a1: Option<AbsSt>)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires (o is Mem ==> rel_ok(e, f, a0, s1)), (o is Mem ==> rel_ok(e, f, a0, s2)), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         flags_ok6(nf, fl1), flags_ok6(nf, fl2), flags_pub6(nf, fl1, fl2), val_ok(f, v, x1), val_ok(f, v, x2),
         lanes_eq(v.sec, x1, x2), a1 == wr(e, aflags(a0, nf), o, w, v, nx), a1 is Some,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),

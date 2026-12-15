@@ -6,6 +6,9 @@
 //! - describes one state `s` (`desc`): the frame's mappings hold of `s` (`frame_ok`), every register's kind and
 //!   range hold of its value (`val_ok`), every defined flag is defined, every stack slot inside the stack holds a
 //!   value its `AbsVal` describes, and the recorded comparison is the flags' (`cmp_ok`);
+//! - with its facts holds of `s` (`rel::rel_ok`, NUM): kept beside `desc` in the induction, the step premises and
+//!   `le_sound`, not inside `desc`, since a step's lemmas build `desc` of new states whose old facts no longer hold;
+//!   a successor's facts are `rel::rel_post`'s, their obligation `rel_steps`;
 //! - relates two (`agree`): `Pub` lanes, `Pub` flags, public XMM lanes, public memory intervals inside their regions,
 //!   public slot lanes and the image's bytes are equal.
 //!
@@ -21,7 +24,7 @@
 //! (`cert_ok ==> ct_asm`, no other premise) is its corollary once the four group lemmas exist.
 //!
 //! Declassify (design §6.4, obligation of B3): after the traces part at a `Declass` event, `ct_asm` still demands no
-//! fault in either run. `lemma_run1` carries the unary invariant `desc` alone, whatever the taint, so either run
+//! fault in either run. `lemma_run1` carries the unary invariant `desc` (with `rel_ok`) alone, whatever the taint, so either run
 //! keeps the guarantee of no fault on its own.
 #[cfg(verus_keep_ghost)]
 use crate::elf::{byte_of, covers, loaded, mem_byte, seg_hit, seg_idx, Image};
@@ -34,7 +37,9 @@ use crate::seed_wit::lemma_bytes_sum;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{cert_ok, code_at, code_byte, covered, env, insn_at, ok_at, seed_state};
+use crate::judge::{cert_ok, code_at, code_byte, covered, env, insn_at, ok_at, seed_state, succ_at};
+#[cfg(verus_keep_ghost)]
+use crate::rel::{rel_none, rel_ok, rel_post, with_rel, NumRelS};
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{abs_ea, acc, rd, wr, gpr, Env};
 #[cfg(verus_keep_ghost)]
@@ -48,7 +53,7 @@ use crate::sem_core::{ea, mapped, read_opnd, wmod, writable, write_opnd};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::{bit16, bit8, le, le_flag, le_range, le_sec16, le_sec8, le_val, pub_at, stk_slot_ok, wf};
+use crate::taint_ops::{bit16, bit8, le_base, le_cert, le_flag, le_range, le_sec16, le_sec8, le_val, pub_at, stk_slot_ok, wf};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{ct_asm, ctx_of, parts_at_declass, same_end, same_obs};
 use vstd::prelude::*;
@@ -351,7 +356,7 @@ pub open spec fn one_ok(e: Env, g: Grp, f: Frame, pc: u64, a: AbsSt, s: MState) 
         None => true,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
-            Some(succ) => (grp(i) == g && at_pc(e, f, pc, s) && desc(e, f, a, s)) ==> match step(ctx_of(e.img, f.b), s) {
+            Some(succ) => (grp(i) == g && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, f.b), s) {
                 StepOut::Fault => false,
                 StepOut::Halt(_) => true,
                 StepOut::Next(t, _) => returned(f, t) || exists|j: int| #[trigger] at_succ(e, f, succ, j, t),
@@ -369,7 +374,7 @@ pub open spec fn two_ok(e: Env, g: Grp, f: Frame, pc: u64, a: AbsSt, s1: MState,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
             Some(succ) => (grp(i) == g && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
-                && agree(e, f, a, s1, s2)) ==> match (step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)) {
+                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2)) ==> match (step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)) {
                 (StepOut::Halt(l1), StepOut::Halt(l2)) => l1 == l2,
                 (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) => parts_at_declass(l1, l2) || (l1 == l2 && (
                     (returned(f, t1) && returned(f, t2))
@@ -400,6 +405,26 @@ pub open spec fn steps_all(e: Env) -> bool {
     steps_ok(e, Grp::AluMov) && steps_ok(e, Grp::Ctl) && steps_ok(e, Grp::ShArFl) && steps_ok(e, Grp::SseStr)
 }
 
+/// One run's step at `pc` from a state `a` describes, with its facts holding: at each successor the next state lands
+/// at, the facts `rel::rel_post` gives hold (`judge::succ_at`). Unary: the facts constrain values, not taint.
+pub open spec fn rel_one(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState) -> bool {
+    match insn_at(e.img, pc) {
+        None => true,
+        Some((i, n)) => match post(e, i, pc, n, a) {
+            None => true,
+            Some(succ) => (at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, f.b), s) {
+                StepOut::Next(t, _) => forall|j: int| #[trigger] at_succ(e, f, succ, j, t) ==> rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+                _ => true,
+            },
+        },
+    }
+}
+
+/// The facts' obligation (NUM, §15.4): `sound_rel::lemma_rel_steps`.
+pub open spec fn rel_steps(e: Env) -> bool {
+    forall|f: Frame, pc: u64, a: AbsSt, s: MState| #[trigger] rel_one(e, f, pc, a, s)
+}
+
 // ---- the operand layer (proved by `sound_opnd::lemma_opnd_ok`; B3b-e require it) ----
 
 /// The effective address `abs_ea` abstracts: one run's value, two runs' public lanes.
@@ -412,12 +437,12 @@ pub open spec fn ea2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem,
         ==> lanes_eq(abs_ea(a, m, nx).sec, ea(s1, m, wrap(f.b + nx)), ea(s2, m, wrap(f.b + nx)))
 }
 
-/// An access `acc` allows: its `n` bytes are mapped (writable if `w`), its address is an offset of `rg` into `r`, and
+/// An access `acc` allows (with the state's facts holding: `span_rel` reads them): its `n` bytes are mapped (writable if `w`), its address is an offset of `rg` into `r`, and
 /// every byte is inside `r`; two runs access the same address.
 pub open spec fn acc1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool) -> bool {
     match acc(e, a, m, nx, n, w) {
         None => true,
-        Some((r, rg)) => desc(e, f, a, s) ==> {
+        Some((r, rg)) => (desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> {
             let x = ea(s, m, wrap(f.b + nx));
             &&& mapped(s, x, n) && (w ==> writable(s, x, n))
             &&& exists|o: int| #[trigger] ptr_off(f, r, o, x) && rg.lo <= o <= rg.hi
@@ -436,7 +461,7 @@ pub open spec fn acc2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem
 pub open spec fn rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, nx: u64) -> bool {
     match rd(e, a, o, w, nx) {
         None => true,
-        Some(v) => desc(e, f, a, s) ==> match read_opnd(s, o, w, wrap(f.b + nx)) {
+        Some(v) => (desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s))) ==> match read_opnd(s, o, w, wrap(f.b + nx)) {
             Some((x, _)) => val_ok(f, v, x),
             None => false,
         },
@@ -446,7 +471,8 @@ pub open spec fn rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, n
 pub open spec fn rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64) -> bool {
     match rd(e, a, o, w, nx) {
         None => true,
-        Some(v) => (desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2))
+        Some(v) => (desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+            && agree(e, f, a, s1, s2))
             ==> match (read_opnd(s1, o, w, wrap(f.b + nx)), read_opnd(s2, o, w, wrap(f.b + nx))) {
             (Some((x1, l1)), Some((x2, l2))) => l1 == l2 && lanes_eq(v.sec, x1, x2),
             _ => false,
@@ -459,7 +485,8 @@ pub open spec fn rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd
 pub open spec fn wr1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, v: AbsVal, x: u64, nx: u64) -> bool {
     match wr(e, a, o, w, v, nx) {
         None => true,
-        Some(a2) => (desc(e, f, a, s) && a.cmp is None && val_ok(f, v, x)) ==> match write_opnd(s, o, w, x, wrap(f.b + nx)) {
+        Some(a2) => (desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s)) && a.cmp is None && val_ok(f, v, x))
+            ==> match write_opnd(s, o, w, x, wrap(f.b + nx)) {
             Some((t, _)) => desc(e, f, a2, t),
             None => false,
         },
@@ -470,7 +497,8 @@ pub open spec fn wr2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd
     nx: u64) -> bool {
     match wr(e, a, o, w, v, nx) {
         None => true,
-        Some(a2) => (desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && a.cmp is None
+        Some(a2) => (desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+            && agree(e, f, a, s1, s2) && a.cmp is None
             && val_ok(f, v, x1) && val_ok(f, v, x2) && lanes_eq(v.sec, x1, x2))
             ==> match (write_opnd(s1, o, w, x1, wrap(f.b + nx)), write_opnd(s2, o, w, x2, wrap(f.b + nx))) {
             (Some((t1, l1)), Some((t2, l2))) => l1 == l2 && agree(e, f, a2, t1, t2),
@@ -495,11 +523,12 @@ pub open spec fn opnd_ok(e: Env) -> bool {
 
 // ---- B3a's own obligations (each named for the lemma that proves it) ----
 
-/// `lemma_le_desc`, `lemma_le_agree`: the order is sound.
+/// `lemma_le_desc`, `sound_rel::lemma_rel_le`, `lemma_le_agree`: the certificate's order is sound.
 pub open spec fn le_sound(e: Env) -> bool {
-    &&& forall|f: Frame, a: AbsSt, b: AbsSt, s: MState| le(a, b) && #[trigger] desc(e, f, a, s) ==> #[trigger] desc(e, f, b, s)
-    &&& forall|f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2: MState| le(a, b) && #[trigger] agree(e, f, a, s1, s2)
-        ==> #[trigger] agree(e, f, b, s1, s2)
+    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| #![trigger le_cert(a, r, b), desc(e, f, a, s)]
+        le_cert(a, r, b) && desc(e, f, a, s) && rel_ok(e, f, with_rel(a, r), s) ==> desc(e, f, b, s) && rel_ok(e, f, b, s)
+    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| #![trigger le_cert(a, r, b), agree(e, f, a, s1, s2)]
+        le_cert(a, r, b) && agree(e, f, a, s1, s2) ==> agree(e, f, b, s1, s2)
 }
 
 /// `lemma_at_pc`: a described state at `wrap(b + pc)` decodes the certificate's instruction.
@@ -532,8 +561,8 @@ pub proof fn lemma_steps_grp(e: Env, i: Instr)
 /// `Declass` event each goes on under it alone).
 pub proof fn lemma_run1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s: MState, n: nat)
     requires
-        all_ok(e, at), steps_all(e), le_sound(e), dec_sound(e),
-        0 <= k < at.len(), s.rip == wrap(f.b + at[k].0), desc(e, f, at[k].1@, s),
+        all_ok(e, at), steps_all(e), rel_steps(e), le_sound(e), dec_sound(e),
+        0 <= k < at.len(), s.rip == wrap(f.b + at[k].0), desc(e, f, at[k].1@, s), rel_ok(e, f, at[k].1@, s),
     ensures !(run_root(ctx_of(e.img, f.b), s, f.ret, f.rsp0, n).outcome is Faulted),
     decreases n,
 {
@@ -554,8 +583,11 @@ pub proof fn lemma_run1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s: M
                     assert(run_root(c, t, f.ret, f.rsp0, (n - 1) as nat).outcome is Returned);
                 } else {
                     let j = choose|j: int| #[trigger] at_succ(e, f, succ, j, t);
-                    assert(covered(at, succ[j].0, succ[j].1));
-                    let k2 = choose|k2: int| 0 <= k2 < at.len() && #[trigger] at[k2].0 == succ[j].0 && le(succ[j].1, at[k2].1@);
+                    let r = rel_post(e, i, pc, len, a, j, succ[j].1);
+                    assert(rel_one(e, f, pc, a, s));
+                    assert(rel_ok(e, f, succ_at(e, i, pc, len, a, succ, j), t));
+                    assert(covered(at, succ[j].0, succ[j].1, r));
+                    let k2 = choose|k2: int| 0 <= k2 < at.len() && #[trigger] at[k2].0 == succ[j].0 && le_cert(succ[j].1, r, at[k2].1@);
                     assert(desc(e, f, at[k2].1@, t));
                     lemma_run1(e, f, at, k2, t, (n - 1) as nat);
                 }
@@ -609,8 +641,9 @@ pub proof fn lemma_obs_prefix(l: Seq<Leak>, r1: RunOut, r2: RunOut)
 /// Two runs from a related pair at an entry never fault and observe alike (the lockstep induction).
 pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: MState, s2: MState, n: nat)
     requires
-        all_ok(e, at), steps_all(e), le_sound(e), dec_sound(e),
-        0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
+        all_ok(e, at), steps_all(e), rel_steps(e), le_sound(e), dec_sound(e),
+        0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2), rel_ok(e, f, at[k].1@, s1),
+        rel_ok(e, f, at[k].1@, s2),
     ensures ({
         let r1 = run_root(ctx_of(e.img, f.b), s1, f.ret, f.rsp0, n);
         let r2 = run_root(ctx_of(e.img, f.b), s2, f.ret, f.rsp0, n);
@@ -647,8 +680,13 @@ pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: 
                 } else {
                     let j = choose|j: int| #[trigger] at_succ(e, f, succ, j, t1) && at_succ(e, f, succ, j, t2)
                         && agree(e, f, succ[j].1, t1, t2);
-                    assert(covered(at, succ[j].0, succ[j].1));
-                    let k2 = choose|k2: int| 0 <= k2 < at.len() && #[trigger] at[k2].0 == succ[j].0 && le(succ[j].1, at[k2].1@);
+                    let r = rel_post(e, i, pc, len, a, j, succ[j].1);
+                    assert(rel_one(e, f, pc, a, s1));
+                    assert(rel_one(e, f, pc, a, s2));
+                    assert(rel_ok(e, f, succ_at(e, i, pc, len, a, succ, j), t1));
+                    assert(rel_ok(e, f, succ_at(e, i, pc, len, a, succ, j), t2));
+                    assert(covered(at, succ[j].0, succ[j].1, r));
+                    let k2 = choose|k2: int| 0 <= k2 < at.len() && #[trigger] at[k2].0 == succ[j].0 && le_cert(succ[j].1, r, at[k2].1@);
                     assert(desc(e, f, at[k2].1@, t1));
                     assert(desc(e, f, at[k2].1@, t2));
                     assert(agree(e, f, at[k2].1@, t1, t2));
@@ -675,6 +713,7 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
     let at = cert.at@;
     lemma_le_sound(e);
     lemma_dec_sound(e);
+    crate::sound_rel::lemma_rel_steps(e);
     crate::sound_entry::lemma_entry_sound(img, seed, d);
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
         #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
@@ -685,7 +724,9 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
         let f = frame_of(seed, b, ret, s1);
         lemma_frame_of(seed, b, ret, s1);
         assert(rel(e, f, seed_state(seed), s1, s2));
-        let k = choose|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == sym && le(seed_state(seed), at[k].1@);
+        crate::sound_rel::lemma_seed_rel(e, f, with_rel(seed_state(seed), rel_none()), s1);
+        crate::sound_rel::lemma_seed_rel(e, f, with_rel(seed_state(seed), rel_none()), s2);
+        let k = choose|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == sym && le_cert(seed_state(seed), rel_none(), at[k].1@);
         assert(desc(e, f, at[k].1@, s1));
         assert(desc(e, f, at[k].1@, s2));
         assert(agree(e, f, at[k].1@, s1, s2));
@@ -736,7 +777,7 @@ pub proof fn lemma_le_lanes(m1: u8, m2: u8, x1: u64, x2: u64)
 
 #[verifier::spinoff_prover]
 pub proof fn lemma_le_desc(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState)
-    requires le(a, b), desc(e, f, a, s),
+    requires le_base(a, b), desc(e, f, a, s),
     ensures desc(e, f, b, s),
 {
     reveal(lens_ok);
@@ -763,7 +804,7 @@ pub proof fn lemma_le_desc(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState)
 
 #[verifier::spinoff_prover]
 pub proof fn lemma_le_agree(e: Env, f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2: MState)
-    requires le(a, b), agree(e, f, a, s1, s2),
+    requires le_base(a, b), agree(e, f, a, s1, s2),
     ensures agree(e, f, b, s1, s2),
 {
     assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] b.gpr[k]).sec, s1.gpr[k], s2.gpr[k]) by {
@@ -795,11 +836,13 @@ pub proof fn lemma_le_agree(e: Env, f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2
 pub proof fn lemma_le_sound(e: Env)
     ensures le_sound(e),
 {
-    assert forall|f: Frame, a: AbsSt, b: AbsSt, s: MState| le(a, b) && #[trigger] desc(e, f, a, s) implies #[trigger] desc(e, f, b, s) by {
+    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| #![trigger le_cert(a, r, b), desc(e, f, a, s)]
+        le_cert(a, r, b) && desc(e, f, a, s) && rel_ok(e, f, with_rel(a, r), s) implies desc(e, f, b, s) && rel_ok(e, f, b, s) by {
         lemma_le_desc(e, f, a, b, s);
+        crate::sound_rel::lemma_rel_le(e, f, a, r, b, s);
     }
-    assert forall|f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2: MState| le(a, b) && #[trigger] agree(e, f, a, s1, s2)
-        implies #[trigger] agree(e, f, b, s1, s2) by {
+    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| #![trigger le_cert(a, r, b), agree(e, f, a, s1, s2)]
+        le_cert(a, r, b) && agree(e, f, a, s1, s2) implies agree(e, f, b, s1, s2) by {
         lemma_le_agree(e, f, a, b, s1, s2);
     }
 }
