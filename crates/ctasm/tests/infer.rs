@@ -23,3 +23,25 @@ fn fixture_rejects() {
     let m = String::from_utf8_lossy(&e).to_string();
     assert!(m.contains("000000000008773f"), "{m}");
 }
+
+/// Widening thresholds (NUM-T): the constants of a function's `cmp $K`, and a widened bound pulled to the nearest.
+#[test]
+fn widen_thresholds() {
+    use ctasm::elf::{Image, Seg};
+    use ctasm::infer::{cmp_consts, thr_range};
+    use ctasm::taint::Range;
+    // inc rax; cmp rax, 0x2d; cmp rax, -1; ret
+    let code = vec![0x48, 0xff, 0xc0, 0x48, 0x83, 0xf8, 0x2d, 0x48, 0x83, 0xf8, 0xff, 0xc3];
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: code, memsz: 12, r: true, w: false, x: true }],
+        syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0,
+    };
+    let ts = cmp_consts(&img, 0x1000, 0x100c);
+    assert_eq!(ts, vec![0x2d, 0x2c, 0x2e, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_fffe]);
+    let r = |lo, hi| Range { lo, hi, lt: None };
+    let max = 0xffff_ffff_ffff_ffffi128;
+    assert_eq!(thr_range(&ts, r(0, 10), r(0, max)).hi, 0x2c); // jumps to the threshold above the join
+    assert_eq!(thr_range(&ts, r(0, 0x2f), r(0, max)).hi, max - 1); // next
+    assert_eq!(thr_range(&ts, r(0, max), r(0, max)).hi, max); // none between: the extreme
+    assert_eq!(thr_range(&ts, r(0, 10), r(0, 10)).hi, 10); // unmoved bound stays
+}

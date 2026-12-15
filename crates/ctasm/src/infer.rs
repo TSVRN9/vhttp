@@ -6,8 +6,10 @@
 //! (`le_x`: this is the memo of §8, keyed by callee pc and entry state, since the return address sits in the
 //! state), else joined into an entry whose return addresses it keeps (`infer_call::ctx_ok`), else it opens a new
 //! entry, each state first put in normal form (`infer_norm::norm_x`: claims grow as 2^k over k stores otherwise). An
-//! entry joined a 4th time widens. Recursion grows `rsp` without bound and hits `MAX_STACK`.
+//! entry joined a 4th time widens, a bound that moved jumping first to the nearest constant some `cmp $K` of the
+//! function compares with (a finite set, so the chain stays finite), then to the extreme. Recursion grows `rsp` without bound and hits `MAX_STACK`.
 use crate::decode::decode;
+use crate::isa::{Alu, Instr, Opnd};
 use crate::elf::Image;
 use crate::infer_call::*;
 use crate::infer_norm::norm_x;
@@ -69,8 +71,93 @@ fn fetch(img: &Image, pc: u64) -> (r: Option<(crate::isa::Instr, usize)>) {
     None
 }
 
+/// The `[start, end)` of the function symbol covering `pc`.
+fn fn_span(img: &Image, pc: u64) -> (r: Option<(u64, u64)>) {
+    let mut k = 0;
+    while k < img.syms.len()
+        invariant k <= img.syms.len(),
+        decreases img.syms.len() - k,
+    {
+        let s = &img.syms[k];
+        if s.value <= pc && pc - s.value < s.size && s.size <= u64::MAX - s.value { return Some((s.value, s.value + s.size)); }
+        k += 1;
+    }
+    None
+}
+
+/// Every constant a `cmp $K` of `[lo, hi)` compares with (as an unsigned 64-bit number), each with its two neighbours; widening thresholds.
+pub fn cmp_consts(img: &Image, lo: u64, hi: u64) -> (r: Vec<i128>) {
+    let mut r: Vec<i128> = Vec::new();
+    let mut p = lo;
+    while p < hi
+        invariant true,
+        decreases hi - p,
+    {
+        let (i, n) = match fetch(img, p) { Some(x) => x, None => { break; } };
+        if n == 0 || n as u64 > hi - p { break; }
+        if let Instr::Alu { op, src: Opnd::Imm(k), .. } = i {
+            if matches!(op, Alu::Cmp) {
+                // K - 1 too: `inc; cmp $K; jne` needs the head's bound at K - 1 for the != refinement to close the loop
+                let v = (k as u64) as i128;
+                r.push(v);
+                if v > 0 { r.push(v - 1); }
+                if v < 0xffff_ffff_ffff_ffffi128 { r.push(v + 1); }
+            }
+        }
+        p += n as u64;
+    }
+    r
+}
+
+/// `w` (the widening of a range) with a bound that moved to the extreme pulled in to the nearest threshold in `ts`
+/// beyond the join `jn`'s bound: still above `jn`, so above both sides.
+pub fn thr_range(ts: &Vec<i128>, jn: Range, w: Range) -> (r: Range) {
+    let mut hi = w.hi;
+    let mut lo = w.lo;
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let t = ts[k];
+        if w.hi > jn.hi && t >= jn.hi && t < hi { hi = t; }
+        if w.lo < jn.lo && t <= jn.lo && t > lo { lo = t; }
+        k += 1;
+    }
+    Range { lo, hi, lt: w.lt }
+}
+
+/// The widening `w` of a join `jn`, its numbers' bounds pulled to thresholds (`thr_range`).
+fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
+    let mut w = w;
+    let (ng, ns) = (w.gpr.len(), w.stk.len());
+    let mut k = 0;
+    while k < ng && k < jn.gpr.len()
+        invariant k <= ng, k <= jn.gpr.len(), w.gpr.len() == ng,
+        decreases ng - k,
+    {
+        let v = w.gpr[k];
+        if v.kind == Kind::Num && jn.gpr[k].kind == Kind::Num {
+            w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: thr_range(ts, jn.gpr[k].range, v.range) });
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < ns && k < jn.stk.len()
+        invariant k <= ns, k <= jn.stk.len(), w.stk.len() == ns,
+        decreases ns - k,
+    {
+        let (o, v) = w.stk[k];
+        if o == jn.stk[k].0 && v.kind == Kind::Num && jn.stk[k].1.kind == Kind::Num {
+            w.stk.set(k, (o, AbsVal { sec: v.sec, kind: v.kind, range: thr_range(ts, jn.stk[k].1.range, v.range) }));
+        }
+        k += 1;
+    }
+    w
+}
+
 /// Record `s` at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
-fn absorb(at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
+fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
     let s = crate::infer_norm::points_x(norm_x(s));
     let lb = lower_bound(at, pc);
     let mut k = lb;
@@ -90,6 +177,18 @@ fn absorb(at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u6
         if wf_x(&at[k].1) && wf_x(&s) {
             let d = at[k].1.depth;
             let mut j = join_x(&at[k].1, &s, d >= 3);
+            if d >= 3 {
+                if let Some((lo, hi)) = fn_span(img, pc) {
+                    let mut c = 0;
+                    while c < cache.len() && cache[c].0 != lo
+                        invariant c <= cache.len(),
+                        decreases cache.len() - c,
+                    { c += 1; }
+                    if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
+                    let jn = join_x(&at[k].1, &s, false);
+                    j = thr_x(&cache[c].1, &jn, j);
+                }
+            }
             if ctx_ok(&at[k].1, &s, &j) {
                 j = norm_x(j);
                 j.depth = if d < u64::MAX { d + 1 } else { d };
@@ -113,6 +212,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
     let s0 = seed_state_x(seed);
     let mut at: Vec<(u64, AbsState)> = Vec::new();
     let mut work: Vec<(u64, AbsState)> = Vec::new();
+    let mut cache: Vec<(u64, Vec<i128>)> = Vec::new();
     at.push((sym, clone_state(&s0)));
     work.push((sym, s0));
     let mut fuel = fuel;
@@ -137,7 +237,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
             invariant true,
             decreases succ.len(),
         {
-            match succ.pop() { Some((p2, s2)) => absorb(&mut at, &mut work, p2, s2), None => {} }
+            match succ.pop() { Some((p2, s2)) => absorb(img, &mut cache, &mut at, &mut work, p2, s2), None => {} }
         }
     }
     Ok((at, need, fuel))
