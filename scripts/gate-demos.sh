@@ -5,7 +5,7 @@ set -o pipefail
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
 # check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify, declassify-binary and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -1956,6 +1956,30 @@ cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
 expect_pass "ct-binary: the tracked digests as a canned file" cb
+# declassify-binary (scripts/declassify-binary.sh DIR TRUSTED SRCDIR) on the real build's split, copied now: a declassify call
+# deleted from p256_ecdsa_sign (the X2 defect, docs/rca/2026-12-14-declassify-call-deleted.md); #[inline(never)] dropped from
+# fe_from_be; a declassify call in a fn with no row.
+mkdir -p "$tmp/db"
+cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$root/crates/crypto/src" "$tmp/db/"
+db() { "$root/scripts/declassify-binary.sh" "$tmp/db" "$root/TRUSTED.md" "$tmp/db/src"; }
+expect_pass "declassify-binary: the real build" db
+k=$(awk -F'\t' '$2 == "crypto::ecdsa::p256_ecdsa_sign" { print $1 }' "$tmp/db/syms")
+[ -n "$k" ] && [ -f "$tmp/db/fn/$k" ] || die "declassify-binary: no p256_ecdsa_sign in the real build's split"
+cp "$tmp/db/fn/$k" "$tmp/db/keep"
+l=$(grep -n -m1 '^R_X86_64_PLT32 crypto::ct::declassify::<u64>-0x4$' "$tmp/db/fn/$k" | cut -d: -f1)
+[ -n "$l" ] || die "declassify-binary: p256_ecdsa_sign calls no declassify::<u64>"
+sed -i "$((l - 1)),${l}d" "$tmp/db/fn/$k"
+expect_fail "declassify-binary: a declassify call deleted from p256_ecdsa_sign" "crypto::ecdsa::p256_ecdsa_sign has 4 declassify sites but 3 calls" db
+cp "$tmp/db/keep" "$tmp/db/fn/$k"
+l=$(grep -n -m1 '^fn fe_from_be(' "$tmp/db/src/p256.rs" | cut -d: -f1)
+[ "$(sed -n "$((l - 2))p" "$tmp/db/src/p256.rs")" = '#[inline(never)]' ] || die "declassify-binary: fe_from_be's #[inline(never)] moved"
+sed -i "$((l - 2))d" "$tmp/db/src/p256.rs"
+expect_fail "declassify-binary: fe_from_be without #[inline(never)]" "crypto::p256::fe_from_be has no #[inline(never)]" db
+cp "$root/crates/crypto/src/p256.rs" "$tmp/db/src/p256.rs"
+k=$(awk -F'\t' '$2 == "crypto::ct::declassify::<bool>" { print $1 }' "$tmp/db/syms")
+[ -n "$k" ] || die "declassify-binary: no declassify::<bool> in the real build's split"
+printf 'call 0\nR_X86_64_PLT32 crypto::ct::declassify::<bool>-0x4\n' >> "$tmp/db/fn/$k"
+expect_fail "declassify-binary: a declassify call in a fn with no row" "calls to crypto::ct::declassify in crypto's object code" db
 l=$(grep -n -m1 '^[0-9a-f]\{64\} ' "$tmp/cb/digests.txt" | cut -d: -f1)
 c=$(sed -n "${l}s/^\(.\).*/\1/p" "$tmp/cb/digests.txt")
 [ "$c" = 0 ] && r=1 || r=0

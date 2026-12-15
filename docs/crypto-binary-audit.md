@@ -1101,6 +1101,25 @@ cmp $0x201,%rsi | jae
 cmp %rax,%r13 | jne
 ```
 
+- **2026-12-14, CT-ASM DECL-KEEP on phase-ctasm-declkeep (base phase-sc-ctasm 6b3c65e9), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (docs/rca/2026-12-14-declassify-call-deleted.md): `crypto::ct::declassify` gains `#[optimize(none)]`, so LLVM no longer infers it `readnone` with a `returned` argument and deletes its calls; `tag_ne`, `fe_from_be` and `sec1_decode_exec` gain `#[inline(never)]`, so every fn holding a declassify site has its own symbol (scripts/declassify-binary.sh). 5 digests moved: `declassify::<bool>`, `p256_ecdsa_sign`, `p256_ecdh`, and the new symbols `fe_from_be` and `sec1_decode_exec` (formerly inlined into `p256_ecdh`); `tag_ne` and `declassify::<u64>` are unchanged; three `I anon.*` lines changed only their LLVM hash suffix. Read, from `target/ct-binary/ct-binary/fn/`: `declassify::<bool>` is `mov %edi,%eax; and $0x1,%al; ret` (the bool truncation `optnone` codegen keeps), no jump. `p256_ecdsa_sign`'s two new `test %rax,%rax | jne` test the results of its calls to `declassify::<u64>` on `is_zero4(&r)` and `is_zero4(&s)` (rows `#3`, `#4`), replacing the two `or %rdi,%rsi | jns` that branched on the OR of r's and s's limbs directly; all four of its declassify calls are present and each jump after one tests that call's result. `p256_ecdh`: `test %al,%al | je` tests `declassify::<bool>(scalar_in_range(d))` (row `#1`); `cmpb $0x0,0x20(%rsp) | je` tests the discriminant of `sec1_decode_exec`'s `Option` result, which depends only on the public peer bytes; `cmp $0x1,%rax | jne` tests `declassify::<u64>(q.inf)` (row `#2`). `fe_from_be`: `test %rax,%rax | je` tests `declassify::<u64>(bo)` (row `fe_from_be#1`, peer coordinate range). `sec1_decode_exec`: `cmp $0x41,%rdx | jne` is the public length 65; `cmpb $0x4,(%rsi) | jne` the public format byte; `cmpl $0x1,0x48(%rsp) | jne` and `cmpb $0x0,0x98(%rsp) | je` the discriminants of its two `fe_from_be` results (public peer coordinates); `test %al,%al | je` tests `declassify::<bool>(on_curve_fe(x, y))` (row `sec1_decode_exec#1`). No jump tests secret data. **Clean.** The shape lines this change adds, verbatim:
+
+```
+F crypto::ct::declassify::<bool> insns=3 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=1033 jcc=30
+test %rax,%rax | jne
+test %rax,%rax | jne
+F crypto::p256::fe_from_be insns=69 jcc=1
+test %rax,%rax | je
+F crypto::p256::p256_ecdh insns=148 jcc=3
+cmpb $0x0,0x20(%rsp) | je
+F crypto::p256::sec1_decode_exec insns=144 jcc=5
+cmp $0x41,%rdx | jne
+cmpb $0x4,(%rsi) | jne
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
+test %al,%al | je
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
