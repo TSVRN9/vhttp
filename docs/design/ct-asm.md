@@ -777,3 +777,23 @@ lemmas) says to keep it opaque and to reveal it only in `sound_rel*`.
 NUM-T, NUM-F and NUM-R0 start in parallel. NUM-W follows NUM-F. R1 to R4 follow R0, in parallel. NUM-I can start on
 R0's frozen types and finishes last. After each part lands, a re-survey with the debug patch is one command per root,
 and it shows which sites have cleared.
+
+### 15.6 Ruling (coordinator, COORD-CT20, 2026-12-14)
+
+§15.2 to §15.5 are accepted, with three amendments that every NUM part must meet:
+
+- **R-A1. The representative is part of a fact's meaning.** A fact on `G(r)` reads `r`'s representative, which
+  depends on `r`'s kind and window. Any transfer that changes them other than through the tracked update kills every
+  fact on `G(r)` (re-normalisation to `[0, 2^64)`, a kind change, widening a window, a reload whose slot kind
+  differs). `join` keeps a fact on `G(r)` only when both sides have the same kind for `r` and the joined window
+  contains both windows as integer intervals, with no re-normalisation. The same holds for `S(o)`. `lemma_rel_join`
+  and `lemma_rel_kill` state this, and `lemma_win_val` gives the representative's uniqueness that they use.
+- **R-A2. A call kills no fewer facts than `stk`'s existing call rule.** A slot fact survives a call only where
+  `stk`'s own value for that slot survives it (a slot whose address escaped may be written by the callee).
+- **R-A3. Every lemma of §15.4 is called** from a step lemma or from `check_cert`'s proof. None goes into
+  `tools/proof-uncalled.txt`, and `rel_ok` is revealed only in `sound_rel*`.
+
+X1 (b64_dec, pem_text, pkcs8_fill, key_cert_fill, rsa_arith_ok reach the allocator) is a new task, A10c: `_into`
+roots modelled on A10b. Their pending lines carry the tag `A10c`. X2 (the deleted `declassify` call in
+p256_ecdsa_sign) is a new task, DECL-KEEP: an RCA in `docs/rca/` and a `crypto::ct::declassify` that the optimiser
+must keep, with its class closed by a check.
