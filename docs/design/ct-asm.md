@@ -559,3 +559,221 @@ The premise list does not grow. What leaves TRUSTED when CT-ASM lands:
 | ct-check.sh runs `asm=` and fails on any reject; the retirements | `scripts/ct-check.sh`, `scripts/ct-binary.sh`, `scripts/verify.sh`, gate-demos | R15, R16 |
 
 Each of these moves digests. ct-binary stays the gate until the `asm=` gate replaces it in the same commit.
+
+## 15. CT-ASM NUM: the reduced-product numeric domain (design, COORD-CT18; spec before code, rule 14)
+
+### 15.1 Survey (31f402ea, every failing site, not the first)
+
+Method:
+- `ct-front asm=` ran over the shipped os build, one run per pending root, with an uncommitted debug patch to `infer`
+  (`.superpowers/sdd/2026-11-21-scaffold/ctasm-dom-infer-dbg.patch`). The patch has two modes:
+  - `CTASM_SKIP=all` drops a state whose rule fails and logs the site (`F`);
+  - `CTASM_LAX=1` lets a public in-region access whose bounds check fails go through and logs it (`B`), so the
+    accesses behind it are seen too.
+- Each site is classified by the fact its guard needs, read from the disassembly and the logged state.
+
+Totals: 437 distinct sites, and every one is classified.
+
+| Class | What the access or branch needs | Sites | Roots |
+|---|---|---|---|
+| C1 CMOV | a `cmov`/`setcc` result refined by the recorded `cmp` (min/max); `rep movs`/`rep stos` counts from `min(n, -dst & 7)` | 4 | 10 |
+| C2 NEQ | a loop `i != n` exit against a length held in a register or a stack slot (`cmp %rcx,0x8(%rsp); je`): `i <= n` plus `!=` gives `i < n`; `cmp` with a slot operand | 14 | 3 |
+| C3 THR | a loop `i != K` exit against a constant, after widening lost the bound (`inc; cmp $0x2d; je`) | 28 | 13 |
+| C4 OFF | `x = y + c` through `lea c(%y)` or `add`, then `cmp x, len; jae`, then an access at `y + c'` | 43 | 11 |
+| C5 SUM | `x = y + z (+ c)`, including a pointer offset equal to a register (`lea (%r15,%rbx)`; `cmp`; `(%r12,%rbx)`) | 17 | 13 |
+| C6 SCALE | a scaled index `s*i` (`shl $4`, `lea (r,r,2); shl $4`) against an element count, or `i < (len + c) >> t` (reset_scan's unrolled min chain) | 263 | 5 |
+| C7 CONG | a vector loop stepping by 16 or 32 to `n & -16`: needs `i ≡ lim (mod 16)` | 29 | 13 |
+| C8 WRAP | a counter that runs from a negative value up to 0 (`mov $-1`; `inc; jne`) and an index from it: signed windows and flags from the result | 17 | 9 |
+| X1 ALLOC | the allocator is reached (malloc, realloc, posix_memalign, calloc, free, `RawVec::grow`): not numeric | 6 | 5 |
+| X2 DECL | a branch on a secret, because LLVM deleted the `declassify::<bool>` call: not numeric, a defect | 1 | 1 |
+| X3 SECONDARY | a consequence of another site: a slot or return address clobbered by an imprecise store, or a secret value from a lax read | 15 | 14 |
+
+Per-root breakdown (sites per class):
+
+| Root | Sites | Classes |
+|---|---|---|
+| ecdsa::p256_ecdsa_sign | 8 | C4 7, X2 1 |
+| hkdf::hkdf_expand_into | 45 | C3 14, C4 2, C5 7, C7 4, C8 17, X3 1 |
+| hkdf::hkdf_extract, hmac::hmac_sha256 | 40 each | C3 12, C4 1, C5 7, C7 2, C8 17, X3 1 |
+| p256::p256_ecdh | 7 | C4 7 (lax run timed out at 240 s) |
+| p256::p256_public_key | 9 | C2 1, C3 1, C4 7 (lax run timed out at 240 s) |
+| rsa::rsa_pss_sign_inner_into, sha256::sha256 | 34 each | C3 7, C5 7, C7 2, C8 17, X3 1 |
+| sha256::sha256_block | 28 | C1 1, C3 5, C5 5, C8 17 |
+| b64::b64_dec | 8 | C4 3, X1 4, X3 1 |
+| dershape::der_shape_into | 2 | C4 2 |
+| pem::pem_text | 7 | C6 2, X1 4, X3 1 |
+| pemshape::pem_shape_into | 2 | C2 2 |
+| pkcs8::pkcs8_fill | 35 | C4 29, C5 1, X1 4, X3 1 |
+| pratt::check_nodes | 3 | C6 2, X3 1 |
+| pratt::key_cert_fill | 10 | C5 2, X1 4, X3 4 |
+| pratt::prime_listed | 3 | C1 1, C6 2 |
+| rsakey::rsa_arith_ok | 11 | C5 3, C7 3, X1 3, X3 2 |
+| cid::reset_scan | 259 | C6 257, C7 2 |
+| hp::hp_mask | 14 | C1 2, C3 12 |
+| pkt_ct::open_ct_into | 31 | C1 1, C3 13, C7 16, X3 1 |
+| pkt_ct::seal_ct_into | 35 | C1 1, C2 11, C3 12, C5 4, C7 4, X3 3 |
+| schedule::handshake_secrets | 39 | C3 11, C4 1, C5 7, C7 2, C8 17, X3 1 |
+| schedule::master_secret | 32 | C3 7, C5 6, C7 1, C8 17, X3 1 |
+| keys::packet_keys_into, hkdf_label::{derive_secret, hkdf_expand_label_into}, schedule::{app_secrets, finished_key, verify_data} | 1 each | C1 1 (memset's `rep stos`) |
+
+Limits of the survey:
+- A dropped `F` state hides its successors. The six memset roots stop at `rep stos`. Behind it they run
+  hkdf_expand, hmac and sha256, whose classes the roots above already show.
+- p256_ecdsa_sign stops at the deleted declassify (X2), so its other three declassify sites (ecdsa.rs:194, 201, 202)
+  went unseen.
+- The two p256 lax runs hit the 240 s cap.
+- Lax mode lets an access through with its unbounded range, which can clobber slots. Those consequences are filed as
+  X3, not as their own class.
+- Some class assignments were read from the guard shape of a whole loop, not proved per site:
+  - seal_ct_into's small `out[1..4]` and `hdr[0..2]` sites are C2: guards through a spilled length;
+  - encrypt_rk's 16 `xor k(%rdx)` sites are C7: the caller's 16-byte block loop.
+
+Non-numeric findings for the coordinator:
+- X1: b64_dec, pem_text, pkcs8_fill, key_cert_fill and rsa_arith_ok reach the allocator through `Vec` growth. These
+  roots need A10b's `_into` treatment; no domain can pass them.
+- X2: p256_ecdsa_sign has no call to `crypto::ct::declassify` at all, though `ecdsa.rs` has four sites. The shim is
+  `#[inline(never)]` identity code. LLVM marks its argument `returned` and the function `readnone`, so it replaces the
+  call's result by its argument and deletes the call. `#[inline(never)]` does not stop that.
+  - Effect: the judge rejects, so this fails closed and is not a soundness hole.
+  - Defect: the marker can vanish, and the MIR-level declassify accounting no longer matches the binary.
+  - Fix belongs in `crates/crypto/src/ct.rs`: give the shim an effect the optimiser must keep, for example a volatile
+    read of the value. It needs an RCA by whoever fixes it. The asm gate is already its mechanical catch.
+
+### 15.2 Components
+
+A reduced product of what the domain has (intervals, pentagon `lt`, `Len(k)` values, length ranges) with four new
+components. This is established practice:
+- intervals × congruences × linear relations (Granger 1989; Miné's octagons; Simon-King-Howe TVPI);
+- affine relations modulo 2^w for machine code (Müller-Olm and Seidl 2007);
+- widening with thresholds (Blanchet et al., ASTRÉE).
+
+N1 and N2 change existing parts of the state. N3 and N4 live in one new part, `AbsState.rel`, so that `AbsVal` and
+its many constructors do not change.
+
+**N1. Flag facts (C1, C2, C3, C8).**
+- `CmpFact` gains:
+  - a slot operand: `Cmp{w, a, b}` where `b` may be `Opnd::Mem` at an exact stack slot;
+  - `Res{w, r}`: the flags are those of the value now in `r`, compared with 0. It is set by `add`, `sub`, `inc`,
+    `dec`, `and`, `or`, `xor` and `neg` (ZF, SF and, for `and`/`or`/`xor`, CF = 0).
+- Persistence: an instruction keeps the fact unless it writes the flags, an operand register of the fact, or (for a
+  slot operand) memory that may overlap the slot. Today every instruction clears it.
+- `cmovcc dst, src` with a fact: the result is `join(refine(src, cc), refine(dst, !cc))`. This is the jcc edge
+  refinement applied per operand, so `cmp %r8,%rdx; cmovb %rdx,%r8` gives `r8 <= min(n, 7)`.
+- `setcc` with a fact: the result is `[0, 1]`, refined to the constant when the fact decides the condition.
+
+**N2. Signed windows for numbers (C8).**
+- A `Num` range becomes any window `[lo, hi]` with `-2^64 < lo <= hi < 2^64` and `hi - lo < 2^64`. The value is
+  congruent to a representative in the window, modulo 2^64. This is the representation `Len(k)` offsets already use
+  (DOM-LEN, `len_cut`).
+- The arithmetic transfers (`add`, `sub`, `inc`, `dec`, `neg`, `lea`, scaled index) move the window and never
+  re-normalise it to `[0, 2^64)` unless it would exceed 2^64.
+- `abs_ea` adds the index's representative, so `-0x7(%r9,%r10,4)` with `r10` in `[-1, 14]` is exact.
+- The unsigned views that `cmp`/`jcc` refinement, `shr` and `and` read use the window only when it lies inside
+  `[0, 2^64)`. Otherwise they take `[0, 2^64 - 1]`.
+
+**N3. Congruences (C7, C3).** `rel.cong`: per variable (below), `x ≡ r (mod 2^t)`, with `t <= 6`.
+- Generated by: `and $-2^t` (r = 0), `shl $t`, `lea`/`add`/`sub` of known congruences, and constants.
+- Join: the largest common `t` with agreeing remainders.
+- Reduction with N4: `x <= y`, `x ≡ y (mod 2^t)` and `x != y` give `x <= y - 2^t`. This turns a step-by-16 loop's
+  `jne` exit into the bound its body needs.
+
+**N4. Linear facts (C2, C4, C5, C6, and rep counts).** `rel.facts`: a set of at most 64 inequalities
+`a1*v1 + a2*v2 + a3*v3 + c <= 0`.
+- Variables:
+  - `G(r)`, a GPR. Its value means the representative of a `Num`, the offset of a `Ptr`, and `len_k + o` of a
+    `Len(k)`.
+  - `S(o)`, an 8-byte stack slot of `stk`.
+  - `L(k)`, view `k`'s length.
+- Integer coefficients with `|a_i| <= 2^16` and `|c| < 2^70`. An equality is two facts.
+- The semantics are over the integer representatives, so they say what they say with no wrap arithmetic. The
+  windows of N2 make `x := y + c` an exact integer equation.
+- Generation:
+  - `mov`, `lea`, `add`, `sub`, `inc`, `dec` and `imul $k` give `x = y + z + c` or `x = s*y + c`.
+  - `shl $t` gives `x = 2^t*y` when the source window allows it.
+  - `shr $t` gives `2^t*x <= y <= 2^t*x + 2^t - 1`, the floor fact behind rep counts and reset_scan.
+  - A spill or reload gives `S(o) = G(r)`.
+  - A `jcc` or `cmov` refinement with a known fact gives `x < y`, `x >= y`, and so on (N1).
+  - Combination: any fact one Fourier-Motzkin step (`λ1*f1 + λ2*f2`, eliminating one shared variable, with at most
+    3 variables left) derives from the post-state's facts.
+- Kill: a write to `r` kills every fact on `G(r)`, after first rewriting any invertible self-update (`inc r`:
+  replace `r` by `r - 1`). A store that may overlap slot `o` kills the facts on `S(o)`. A call keeps only the
+  caller's slot facts above the callee's frame and the `L(k)` facts.
+- `!=` refinement: `x - y <= 0` plus `x != y` gives `x - y <= -1`. With N3 it gives `-2^t`.
+
+**Pentagon `lt` and `Len(k)`** stay as they are. `x < len_k + c` is the special case `G(x) - L(k) - c + 1 <= 0`, and
+a later cleanup may retire `lt` into N4. Retiring it now would re-prove every lemma that reads `lt` for no root.
+
+### 15.3 Judgement changes
+
+- `desc` gains `rel_ok(e, f, a, s)`, which is opaque: every fact and congruence of `a.rel` holds of `s`.
+- `agree` is unchanged. The new components are unary, except `cmp`'s slot operand, which `agree` already covers
+  through `stk`.
+- `le(a, b)` gains `rel_le`: every fact of `b.rel` is in `a.rel` (syntactic, normalised), and every congruence of
+  `b` follows from `a`'s.
+- `check_cert`'s successor test compares `post(i, A)` with `cert[pc']`. It accepts a fact of `cert[pc']` that is in
+  the post-state or is one combination of two post-state facts. The certificate stays a list of states and carries
+  no hints, so `check_cert` searches the pairs. That is bounded by 64², and the cost of check is not an entry-point
+  cost.
+- `join` intersects, then infer closes. `widen` drops every fact whose constant changed (finite height). Both are
+  infer-only (`infer` is untrusted). The spec `join`/`widen` keep their `le` lemmas, so `join_x` stays verified as
+  now.
+- `acc` gains `span_rel`: an access through `Ptr(View k)` base `b`, index `x` scaled by `s`, displacement `d` and
+  width `n` is in bounds when:
+  - the window gives `off >= 0`;
+  - the facts give `G(b) + s*G(x) + d + n - L(k) <= 0`, directly or by one combination.
+
+  For a stack access the same rule applies against the frame bound.
+- `rep movs`/`rep stos`: the extent is `8*rcx` (or `rcx`). With N1, N2 and N4 it is bounded by a fact
+  `G(rdi) + 8*G(rcx) - G(end) <= 0` that infer carries from memcpy's prologue, where `end` is `G(rdi) + n` at entry.
+  This is the same `span_rel` check, so there is no memcpy-specific rule (the coordinator's preference).
+- `infer` (untrusted):
+  - thresholds: a widened bound jumps to the nearest constant that a `cmp $K` in the function compares with, and only
+    then to the extreme (C3);
+  - fact closure before a join (one FM round over the at most 64 facts);
+  - congruence and fact generation as in the spec.
+
+### 15.4 Soundness lemmas (each called from the step lemma of its instruction class)
+
+| Lemma | Statement |
+|---|---|
+| `lemma_cmp_keep` | an instruction that writes neither the flags nor the fact's operands keeps `cmp_ok` |
+| `lemma_res_flags` | after `add`/`sub`/`inc`/`dec`/`and`/`or`/`xor`/`neg`, ZF/SF/CF are those of `Res{w, r}` |
+| `lemma_cmov_ref` | `cmovcc`'s result is described by the join of the two refined operands |
+| `lemma_setcc_ref` | as `lemma_cmov_ref`, for `setcc` |
+| `lemma_win_val` | a windowed `Num` has one representative per concrete value; `val_ok` is preserved by `add`, `sub`, `inc`, `dec`, `neg`, `lea` |
+| `lemma_win_ea` | `abs_ea` with a windowed index describes `ea` |
+| `lemma_win_unsigned` | the unsigned view of a window inside `[0, 2^64)` is the value |
+| `lemma_cong_alu` | the congruence transfer for `and`, `shl`, `add`, `sub`, `lea`, `mov` and constants |
+| `lemma_cong_join_le` | `cong` join is above both sides |
+| `lemma_rel_gen` | each generated fact holds after its instruction (one lemma per generator group: move/arith, shift, spill/reload) |
+| `lemma_rel_kill` | the facts kept after a register write, slot store or call still hold |
+| `lemma_rel_inc_rewrite` | the self-update rewrite is exact |
+| `lemma_fm_comb` | `λ1*f1 + λ2*f2` of two true facts is true (`nonlinear_arith` on constants) |
+| `lemma_rel_refine` | a `jcc`/`cmov`/`!=` edge's added fact holds on that edge (with N3 for `-2^t`) |
+| `lemma_rel_le` | `rel_le(a, b)` and `rel_ok(a, s)` give `rel_ok(b, s)` |
+| `lemma_rel_join` | intersection is `rel_le`-below both sides |
+| `lemma_span_rel` | `span_rel` implies the access lies inside view `k` (or the frame) |
+| `lemma_rep_rel` | a `rep` extent bounded by `span_rel` stays in its region |
+| `lemma_seed_rel` | the seed's empty `rel` holds |
+
+`theorem_cert_ct` is unchanged. Each lemma joins the existing step lemmas, and `rel_ok` is opaque behind `desc`, so
+the lemmas that do not touch `rel` see one more opaque conjunct. The rlimit history (DOM-LEN: three merge-shifted
+lemmas) says to keep it opaque and to reveal it only in `sound_rel*`.
+
+### 15.5 Task split (for parallel dispatch)
+
+| Part | Content | Files | After |
+|---|---|---|---|
+| NUM-T | C3 thresholds in infer (no proof change; the endpoint `!=` refine exists: `judge_ctl` `Rel::Ne`) | `infer.rs`, `infer_norm.rs` | none |
+| NUM-F | N1 flag facts: `CmpFact` slot operand and `Res`, persistence, cmov/setcc refinement | `taint.rs` (CmpFact), `judge_ctl.rs`, `judge_post.rs` (cmp clearing), `post_ctl_x.rs`, `refine_ctl_x.rs`, `post_alu_mov_x.rs` (flag fact), `sound_ctl_ref.rs`, `sound_alu_mov*.rs` | none |
+| NUM-W | N2 windows | `judge_mem.rs` (arith, `abs_ea`), `post_xm.rs`, `post_alu_mov_x.rs`, `sound_val.rs`, `sound_acc.rs`, `sound_alu_mov_val.rs` | NUM-F (they share the alu files) |
+| NUM-R0 | N3+N4 foundation: `rel` types and semantics, `rel_ok` in `desc`, `rel_le`/join/widen and their lemmas, `lemma_fm_comb`, `check_cert`'s one-combination successor test, seed | new `rel.rs`, `rel_ops.rs`, `rel_x.rs`, `sound_rel.rs`; `taint.rs` (field), `sound.rs` (desc), `taint_ops.rs` (le), `judge.rs` (seed), `check_cert` | none (interface first: freeze `rel`'s types and `rel_ok` before R1-R4 start) |
+| NUM-R1 | generators and kills for ALU, lea and shifts (with N3) | new `rel_alu.rs`, `sound_rel_alu.rs`; a call from `post_alu_mov`/`post_sh` | NUM-R0, NUM-W |
+| NUM-R2 | spill, reload, store kill, push/pop, call/ret | new `rel_mem.rs`, `sound_rel_mem.rs`; calls from `judge_mem`/`post_ctl` | NUM-R0 |
+| NUM-R3 | refinement facts (jcc, cmov, `!=` with N3) | new `rel_ref.rs`, `sound_rel_ref.rs`; a call from `refine` | NUM-R0, NUM-F |
+| NUM-R4 | `span_rel` in `acc`, and `rep` extents | `judge_mem.rs` (acc), `post_xm.rs` (acc_x), `sound_acc.rs`, `sound_sse_rep.rs` | NUM-R0 |
+| NUM-I | infer: fact and congruence generation, closure, widening (untrusted; tested against `check_cert`) | `infer*.rs` | NUM-R0's types; lands with or after R1-R4 |
+
+NUM-T, NUM-F and NUM-R0 start in parallel. NUM-W follows NUM-F. R1 to R4 follow R0, in parallel. NUM-I can start on
+R0's frozen types and finishes last. After each part lands, a re-survey with the debug patch is one command per root,
+and it shows which sites have cleared.
