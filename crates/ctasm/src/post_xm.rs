@@ -92,6 +92,8 @@ fn is_mptr_x(v: AbsVal) -> (r: bool)
 pub fn nvw_x(l: &Vec<(i128, i128)>, v: AbsVal, w: Width) -> (r: AbsVal)
     requires vok(v),
     ensures r == nvw(l@, v, w), vok(r),
+        // §15.2 N2: every 64-bit number has an unsigned view that `refine` can cut (docs/rca/2026-12-15-ctasm-numw-uview.md).
+        w == Width::W8 && v.kind is Num ==> crate::taint_ops::fits(Width::W8, r),
 {
     match v.kind {
         Kind::Ptr(Region::Len(k)) => {
@@ -111,6 +113,11 @@ pub fn nvw_x(l: &Vec<(i128, i128)>, v: AbsVal, w: Width) -> (r: AbsVal)
             } else {
                 v
             }
+        },
+        Kind::Num => if matches!(w, Width::W8) && v.range.lo < 0 {
+            AbsVal { sec: v.sec, kind: Kind::Num, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt: None } }
+        } else {
+            v
         },
         _ => v,
     }

@@ -83,7 +83,8 @@ pub open spec fn scale_val(v: AbsVal, s: u8) -> AbsVal {
 
 /// `v` read as a `w`-wide number under the length ranges `l` (DOM-LEN): a length-relative value `len_k + o` whose
 /// every reading stays in `[0, 2^64)` is the number in `[lo_k + o.lo, hi_k + o.hi]` below `len_k + o.hi + 1`; one
-/// that may wrap is, at width 8, any 64-bit number; anything else is itself.
+/// that may wrap is, at width 8, any 64-bit number; a number whose window leaves `[0, 2^64)` reads, at width 8, as any
+/// 64-bit number (§15.2 N2: the unsigned view); anything else is itself.
 pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
     match v.kind {
         Kind::Ptr(Region::Len(k)) => if k < l.len() && 0 <= l[k as int].0 + v.range.lo
@@ -96,6 +97,7 @@ pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
         } else {
             v
         },
+        Kind::Num => if w == Width::W8 && v.range.lo < 0 { num(v.sec, full_w(Width::W8)) } else { v },
         _ => v,
     }
 }
