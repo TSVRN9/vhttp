@@ -6,6 +6,9 @@
 //! - describes one state `s` (`desc`): the frame's mappings hold of `s` (`frame_ok`), every register's kind and
 //!   range hold of its value (`val_ok`), every defined flag is defined, every stack slot inside the stack holds a
 //!   value its `AbsVal` describes, and the recorded comparison is the flags' (`cmp_ok`);
+//! - with its facts holds of `s` (`rel::rel_ok`, NUM): kept beside `desc` in the induction, the step premises and
+//!   `le_sound`, not inside `desc`, since a step's lemmas build `desc` of new states whose old facts no longer hold;
+//!   a successor's facts are `rel::rel_post`'s, their obligation `rel_steps`;
 //! - relates two (`agree`): `Pub` lanes, `Pub` flags, public XMM lanes, public memory intervals inside their regions,
 //!   public slot lanes and the image's bytes are equal.
 //!
@@ -21,7 +24,7 @@
 //! (`cert_ok ==> ct_asm`, no other premise) is its corollary once the four group lemmas exist.
 //!
 //! Declassify (design §6.4, obligation of B3): after the traces part at a `Declass` event, `ct_asm` still demands no
-//! fault in either run. `lemma_run1` carries the unary invariant `desc` alone, whatever the taint, so either run
+//! fault in either run. `lemma_run1` carries the unary invariant `desc` (with `rel_ok`) alone, whatever the taint, so either run
 //! keeps the guarantee of no fault on its own.
 #[cfg(verus_keep_ghost)]
 use crate::elf::{byte_of, covers, loaded, mem_byte, seg_hit, seg_idx, Image};
@@ -496,10 +499,10 @@ pub open spec fn opnd_ok(e: Env) -> bool {
 
 /// `lemma_le_desc`, `sound_rel::lemma_rel_le`, `lemma_le_agree`: the certificate's order is sound.
 pub open spec fn le_sound(e: Env) -> bool {
-    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| le_cert(a, r, b) && #[trigger] desc(e, f, a, s)
-        && rel_ok(e, f, with_rel(a, r), s) ==> #[trigger] desc(e, f, b, s) && rel_ok(e, f, b, s)
-    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| le_cert(a, r, b) && #[trigger] agree(e, f, a, s1, s2)
-        ==> #[trigger] agree(e, f, b, s1, s2)
+    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| #![trigger le_cert(a, r, b), desc(e, f, a, s)]
+        le_cert(a, r, b) && desc(e, f, a, s) && rel_ok(e, f, with_rel(a, r), s) ==> desc(e, f, b, s) && rel_ok(e, f, b, s)
+    &&& forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| #![trigger le_cert(a, r, b), agree(e, f, a, s1, s2)]
+        le_cert(a, r, b) && agree(e, f, a, s1, s2) ==> agree(e, f, b, s1, s2)
 }
 
 /// `lemma_at_pc`: a described state at `wrap(b + pc)` decodes the certificate's instruction.
@@ -807,13 +810,13 @@ pub proof fn lemma_le_agree(e: Env, f: Frame, a: AbsSt, b: AbsSt, s1: MState, s2
 pub proof fn lemma_le_sound(e: Env)
     ensures le_sound(e),
 {
-    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| le_cert(a, r, b) && #[trigger] desc(e, f, a, s)
-        && rel_ok(e, f, with_rel(a, r), s) implies #[trigger] desc(e, f, b, s) && rel_ok(e, f, b, s) by {
+    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState| #![trigger le_cert(a, r, b), desc(e, f, a, s)]
+        le_cert(a, r, b) && desc(e, f, a, s) && rel_ok(e, f, with_rel(a, r), s) implies desc(e, f, b, s) && rel_ok(e, f, b, s) by {
         lemma_le_desc(e, f, a, b, s);
         crate::sound_rel::lemma_rel_le(e, f, a, r, b, s);
     }
-    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| le_cert(a, r, b) && #[trigger] agree(e, f, a, s1, s2)
-        implies #[trigger] agree(e, f, b, s1, s2) by {
+    assert forall|f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s1: MState, s2: MState| #![trigger le_cert(a, r, b), agree(e, f, a, s1, s2)]
+        le_cert(a, r, b) && agree(e, f, a, s1, s2) implies agree(e, f, b, s1, s2) by {
         lemma_le_agree(e, f, a, b, s1, s2);
     }
 }

@@ -34,6 +34,8 @@ use crate::theorem::ctx_of;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_mod, lemma_mod_multiples_vanish, lemma_mod_pos_bound, lemma_small_mod};
 #[cfg(verus_keep_ghost)]
+use vstd::arithmetic::mul::{lemma_mul_is_associative, lemma_mul_is_distributive_add};
+#[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_adds, lemma_pow2_pos, pow2};
 use vstd::prelude::*;
 
@@ -76,7 +78,11 @@ proof fn lemma_tsum3(n: spec_fn(Var) -> int, g: Fact, l: int)
     reveal_with_fuel(tsum, 4);
     let (a0, a1, a2) = (g.t0.a as int, g.t1.a as int, g.t2.a as int);
     let (x0, x1, x2) = (n(g.t0.v), n(g.t1.v), n(g.t2.v));
-    assert((l * a0) * x0 + (l * a1) * x1 + (l * a2) * x2 == l * (a0 * x0 + a1 * x1 + a2 * x2)) by (nonlinear_arith);
+    lemma_mul_is_associative(l, a0, x0);
+    lemma_mul_is_associative(l, a1, x1);
+    lemma_mul_is_associative(l, a2, x2);
+    lemma_mul_is_distributive_add(l, a0 * x0, a1 * x1);
+    lemma_mul_is_distributive_add(l, a0 * x0 + a1 * x1, a2 * x2);
 }
 
 proof fn lemma_rm_sum(n: spec_fn(Var) -> int, ts: Seq<(Var, int)>, v: Var)
@@ -177,7 +183,6 @@ pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
             let o = choose|o: int| #[trigger] ptr_off(f, r, o, v) && x.range.lo <= o <= x.range.hi && lt_ok(f, x.range.lt, o);
             let p = base(f, r) + o;
             lemma_fundamental_div_mod(p, m);
-            lemma_mod_pos_bound(p, m);
             let q = p / m;
             assert(v as int == p % m);
             assert(v as int - base(f, r) - x.range.lo == m * (-q) + (o - x.range.lo));
@@ -191,10 +196,11 @@ pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
     }
 }
 
-/// A variable `compat` from `a` to `b` has one value in a state `a` describes.
-pub proof fn lemma_val_eq(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, v: Var)
-    requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v),
-    ensures val(e, f, a, s, v) == val(e, f, b, s, v),
+/// A variable `compat` from `a` to `b` has one value in a state `a` describes (and in `a1`, with `a`'s registers and
+/// slots).
+pub proof fn lemma_val_eq(e: Env, f: Frame, a: AbsSt, a1: AbsSt, b: AbsSt, s: MState, v: Var)
+    requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v), a1.gpr == a.gpr, a1.stk == a.stk,
+    ensures val(e, f, a1, s, v) == val(e, f, b, s, v),
 {
     match v {
         Var::G(r) => {
@@ -229,38 +235,75 @@ proof fn lemma_cong_le_holds(z: int, x: Cong, y: Cong)
     lemma_pow2_pos(ty);
     lemma_pow2_pos(d);
     assert(ty + d == x.t as nat);
+    assert(pow2(ty) * pow2(d) == pow2(x.t as nat));
     lemma_mod_mod(z, pow2(ty) as int, pow2(d) as int);
 }
 
+/// The variables a fact uses have one value.
+proof fn lemma_fact_vals(e: Env, f: Frame, a: AbsSt, a1: AbsSt, b: AbsSt, s: MState, g: Fact)
+    requires desc(e, f, a, s), fact_compat(a.gpr, a.stk, b.gpr, b.stk, g), a1.gpr == a.gpr, a1.stk == a.stk,
+    ensures
+        g.t0.a == 0 || val(e, f, a1, s, g.t0.v) == val(e, f, b, s, g.t0.v),
+        g.t1.a == 0 || val(e, f, a1, s, g.t1.v) == val(e, f, b, s, g.t1.v),
+        g.t2.a == 0 || val(e, f, a1, s, g.t2.v) == val(e, f, b, s, g.t2.v),
+{
+    if g.t0.a != 0 { lemma_val_eq(e, f, a, a1, b, s, g.t0.v); }
+    if g.t1.a != 0 { lemma_val_eq(e, f, a, a1, b, s, g.t1.v); }
+    if g.t2.a != 0 { lemma_val_eq(e, f, a, a1, b, s, g.t2.v); }
+}
+
+proof fn lemma_term_eq(na: spec_fn(Var) -> int, nb: spec_fn(Var) -> int, t: Term)
+    requires t.a == 0 || na(t.v) == nb(t.v),
+    ensures t.a as int * na(t.v) == t.a as int * nb(t.v),
+{
+    if t.a == 0 {
+        assert(0 * na(t.v) == 0 && 0 * nb(t.v) == 0);
+    }
+}
+
+/// A fact `got` from facts that hold under `na` holds under `nb`, which agrees with `na` on its variables.
+proof fn lemma_rel_le_fact(na: spec_fn(Var) -> int, nb: spec_fn(Var) -> int, a: AbsSt, r: NumRelS, b: AbsSt, g: Fact)
+    requires got(a, r, b, g), forall|i: int| 0 <= i < r.facts.len() ==> holds(na, #[trigger] r.facts[i]),
+        g.t0.a == 0 || na(g.t0.v) == nb(g.t0.v), g.t1.a == 0 || na(g.t1.v) == nb(g.t1.v), g.t2.a == 0 || na(g.t2.v) == nb(g.t2.v),
+    ensures holds(nb, g),
+{
+    let (i1, i2, l1, l2) = choose|i1: int, i2: int, l1: int, l2: int| 0 <= i1 < r.facts.len() && 0 <= i2 < r.facts.len()
+        && #[trigger] comb_ok(r.facts[i1], r.facts[i2], g, l1, l2);
+    lemma_fm_comb(na, r.facts[i1], r.facts[i2], g, l1, l2);
+    lemma_term_eq(na, nb, g.t0);
+    lemma_term_eq(na, nb, g.t1);
+    lemma_term_eq(na, nb, g.t2);
+    assert(lin(na, g) == lin(nb, g));
+}
+
+/// A congruence `cong_got` from congruences that hold holds.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_le_cong(e: Env, f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState, c: Cong)
+    requires cong_got(a, r, b, c), desc(e, f, a, s),
+        forall|i: int| 0 <= i < r.cong.len() ==> cong_holds(nu(e, f, with_rel(a, r), s), #[trigger] r.cong[i]),
+    ensures cong_holds(nu(e, f, b, s), c),
+{
+    let na = nu(e, f, with_rel(a, r), s);
+    let i = choose|i: int| 0 <= i < r.cong.len() && #[trigger] cong_le(r.cong[i], c);
+    lemma_val_eq(e, f, a, with_rel(a, r), b, s, c.v);
+    lemma_cong_le_holds(na(c.v), r.cong[i], c);
+}
+
 /// §15.4 `lemma_rel_le`: the certificate's order keeps the facts holding.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rel_le(e: Env, f: Frame, a: AbsSt, r: NumRelS, b: AbsSt, s: MState)
     requires rel_le_cert(a, r, b), desc(e, f, a, s), rel_ok(e, f, with_rel(a, r), s),
     ensures rel_ok(e, f, b, s),
 {
     reveal(rel_ok);
-    let a1 = with_rel(a, r);
-    let na = nu(e, f, a1, s);
-    let nb = nu(e, f, b, s);
-    assert forall|j: int| 0 <= j < b.rel.facts.len() implies holds(nb, #[trigger] b.rel.facts[j]) by {
-        let g = b.rel.facts[j];
-        assert(got(a, r, b, g));
-        let (i1, i2, l1, l2) = choose|i1: int, i2: int, l1: int, l2: int| 0 <= i1 < r.facts.len() && 0 <= i2 < r.facts.len()
-            && #[trigger] comb_ok(r.facts[i1], r.facts[i2], g, l1, l2);
-        assert(holds(na, a1.rel.facts[i1]));
-        assert(holds(na, a1.rel.facts[i2]));
-        lemma_fm_comb(na, r.facts[i1], r.facts[i2], g, l1, l2);
-        if g.t0.a != 0 { lemma_val_eq(e, f, a, b, s, g.t0.v); }
-        if g.t1.a != 0 { lemma_val_eq(e, f, a, b, s, g.t1.v); }
-        if g.t2.a != 0 { lemma_val_eq(e, f, a, b, s, g.t2.v); }
-        assert(lin(na, g) == lin(nb, g));
+    assert(with_rel(a, r).rel == r);
+    assert forall|j: int| 0 <= j < b.rel.facts.len() implies holds(nu(e, f, b, s), #[trigger] b.rel.facts[j]) by {
+        assert(got(a, r, b, b.rel.facts[j]));
+        lemma_fact_vals(e, f, a, with_rel(a, r), b, s, b.rel.facts[j]);
+        lemma_rel_le_fact(nu(e, f, with_rel(a, r), s), nu(e, f, b, s), a, r, b, b.rel.facts[j]);
     }
-    assert forall|j: int| 0 <= j < b.rel.cong.len() implies cong_holds(nb, #[trigger] b.rel.cong[j]) by {
-        let c = b.rel.cong[j];
-        assert(cong_got(a, r, b, c));
-        let i = choose|i: int| 0 <= i < r.cong.len() && #[trigger] cong_le(r.cong[i], c);
-        assert(cong_holds(na, a1.rel.cong[i]));
-        lemma_val_eq(e, f, a, b, s, c.v);
-        lemma_cong_le_holds(na(c.v), r.cong[i], c);
+    assert forall|j: int| 0 <= j < b.rel.cong.len() implies cong_holds(nu(e, f, b, s), #[trigger] b.rel.cong[j]) by {
+        lemma_rel_le_cong(e, f, a, r, b, s, b.rel.cong[j]);
     }
 }
 
@@ -338,11 +381,14 @@ pub proof fn lemma_rel_join(a: AbsSt, b: AbsSt, j: AbsSt)
     let mc = |x: Cong| cong_join(x, cong_at(b.rel.cong, x.v)->Some_0);
     assert(j.rel.facts == a.rel.facts.filter(pf));
     assert(j.rel.cong == a.rel.cong.filter(pc).map_values(mc));
-    assert forall|i: int| 0 <= i < j.rel.facts.len() implies #[trigger] fact_in(a, j, j.rel.facts[i]) && fact_in(b, j, j.rel.facts[i]) by {
+    assert forall|i: int| 0 <= i < j.rel.facts.len() implies #[trigger] fact_in(a, j, j.rel.facts[i]) by {
+        a.rel.facts.lemma_filter_pred(pf, i);
+    }
+    assert forall|i: int| 0 <= i < j.rel.facts.len() implies #[trigger] fact_in(b, j, j.rel.facts[i]) by {
         a.rel.facts.lemma_filter_pred(pf, i);
     }
     let fc = a.rel.cong.filter(pc);
-    assert forall|i: int| 0 <= i < j.rel.cong.len() implies #[trigger] cong_got(a, a.rel, j, j.rel.cong[i]) && cong_got(b, b.rel, j, j.rel.cong[i]) by {
+    assert forall|i: int| 0 <= i < j.rel.cong.len() implies cong_got(a, a.rel, j, #[trigger] j.rel.cong[i]) && cong_got(b, b.rel, j, j.rel.cong[i]) by {
         a.rel.cong.lemma_filter_len(pc);
         a.rel.cong.lemma_filter_pred(pc, i);
         let x = fc[i];
