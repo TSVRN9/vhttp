@@ -5,7 +5,7 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{add_val, sub_val};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, fl6, fl_arith, ft};
+use crate::judge_post::{alu_abs, alu_fl, fl6, fl_arith, ft, neg_val};
 #[cfg(verus_keep_ghost)]
 use crate::sem::Flags;
 #[cfg(verus_keep_ghost)]
@@ -127,7 +127,7 @@ pub open spec fn bsw_sec(w: Width, m: u8) -> u8 {
 pub open spec fn un_v(op: Unary, w: Width, p: AbsVal) -> AbsVal {
     match op {
         Unary::Not => num(p.sec & wmask(w), full_w(w)),
-        Unary::Neg => num(pfx8(p.sec) & wmask(w), full_w(w)),
+        Unary::Neg => neg_val(w, p),
         Unary::Inc => add_val(w, p, cst(w, 1)),
         Unary::Dec => sub_val(w, p, cst(w, 1)),
         Unary::Bswap => num(bsw_sec(w, p.sec), full_w(w)),
@@ -168,31 +168,80 @@ pub proof fn lemma_ua_vals(f: Frame, op: Unary, w: Width, p: AbsVal, x1: u64, x2
         &&& lanes_eq(v.sec, r1, r2)
     }),
 {
+    lemma_ua_one(f, op, w, p, x1, f1);
+    lemma_ua_one(f, op, w, p, x2, f2);
+    lemma_ua_lanes(f, op, w, p, x1, x2, f1, f2);
+}
+
+/// One run of `lemma_ua_vals`: the written value is in `un_v`'s set and below the width's modulus.
+#[verifier::spinoff_prover]
+proof fn lemma_ua_one(f: Frame, op: Unary, w: Width, p: AbsVal, x: u64, fl: Flags)
+    requires is_ua(op), w != Width::W16, (x as nat) < wmod(w), val_ok(f, p, x),
+    ensures ({
+        let r = un_r(op, w, x, fl, true);
+        val_ok(f, un_v(op, w, p), r) && (r as nat) < wmod(w)
+    }),
+{
+    hide(alu_abs);
+    hide(alu_val);
     let (aop, pp, qq) = (ua_op(op), ua_p(op, w, p), ua_q(op, w, p));
-    let (xa1, xa2, ya1, ya2) = (ua_x(op, x1), ua_x(op, x2), ua_y(op, x1), ua_y(op, x2));
+    let (xa, ya) = (ua_x(op, x), ua_y(op, x));
+    lemma_wmod_pow(w);
+    assert((wmod(w) as int) >= 256) by { reveal_with_fuel(crate::seed::pow256, 9); }
+    lemma_cst_ok(f, w, 0);
+    lemma_cst_ok(f, w, 1);
+    lemma_alu_val_ok_alu_mov(f, aop, w, pp, qq, xa, ya, false, false, false);
+    lemma_alu_val_lt_alu_mov(aop, w, xa, ya, false);
+    lemma_ua_val(op, w, x);
+    let nn = Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None };
+    assert(un_r(op, w, x, fl, true) == un_r(op, w, x, nn, true));
+    let ab = alu_abs(aop, w, pp, qq, false, false);
+    lemma_ua_abs(op, w, p);
+}
+
+/// Two runs of `lemma_ua_vals`: equal lanes in, equal lanes out.
+#[verifier::spinoff_prover]
+proof fn lemma_ua_lanes(f: Frame, op: Unary, w: Width, p: AbsVal, x1: u64, x2: u64, f1: Flags, f2: Flags)
+    requires is_ua(op), w != Width::W16, (x1 as nat) < wmod(w), (x2 as nat) < wmod(w), val_ok(f, p, x1), val_ok(f, p, x2),
+        lanes_eq(p.sec, x1, x2),
+    ensures lanes_eq(un_v(op, w, p).sec, un_r(op, w, x1, f1, true), un_r(op, w, x2, f2, true)),
+{
+    hide(alu_abs);
+    hide(alu_val);
+    let (aop, pp, qq) = (ua_op(op), ua_p(op, w, p), ua_q(op, w, p));
     lemma_wmod_pow(w);
     assert((wmod(w) as int) >= 256) by { reveal_with_fuel(crate::seed::pow256, 9); }
     lemma_cst_ok(f, w, 0);
     lemma_cst_ok(f, w, 1);
     lemma_lanes_refl(0u8, 0u64);
     lemma_lanes_refl(0u8, 1u64);
-    lemma_alu_two_alu_mov(f, aop, w, pp, qq, xa1, xa2, ya1, ya2, false, false, false, false);
-    lemma_alu_val_ok_alu_mov(f, aop, w, pp, qq, xa1, ya1, false, false, false);
-    lemma_alu_val_ok_alu_mov(f, aop, w, pp, qq, xa2, ya2, false, false, false);
-    lemma_alu_val_lt_alu_mov(aop, w, xa1, ya1, false);
-    lemma_alu_val_lt_alu_mov(aop, w, xa2, ya2, false);
+    lemma_alu_two_alu_mov(f, aop, w, pp, qq, ua_x(op, x1), ua_x(op, x2), ua_y(op, x1), ua_y(op, x2), false, false, false, false);
     lemma_ua_val(op, w, x1);
     lemma_ua_val(op, w, x2);
     let nn = Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None };
     assert(un_r(op, w, x1, f1, true) == un_r(op, w, x1, nn, true));
     assert(un_r(op, w, x2, f2, true) == un_r(op, w, x2, nn, true));
     let ab = alu_abs(aop, w, pp, qq, false, false);
+    lemma_ua_abs(op, w, p);
+}
+
+/// NEG, INC and DEC write the ALU op's abstract value (§15.2 N2: NEG's window is `sub_range`'s), or, for NEG of anything
+/// but a 64-bit number, every value with the same lanes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ua_abs(op: Unary, w: Width, p: AbsVal)
+    requires is_ua(op),
+    ensures ({
+        let ab = alu_abs(ua_op(op), w, ua_p(op, w, p), ua_q(op, w, p), false, false);
+        &&& un_v(op, w, p).sec == ab.sec
+        &&& un_v(op, w, p) == ab || (op is Neg && !(w == Width::W8 && p.kind is Num) && un_v(op, w, p) == num(ab.sec, full_w(w)))
+    }),
+{
+    let ab = alu_abs(ua_op(op), w, ua_p(op, w, p), ua_q(op, w, p), false, false);
     if op is Neg {
         let s = p.sec;
         assert((0u8 | s) == s) by (bit_vector);
         assert(ab.sec == pfx8(s) & wmask(w));
     }
-    assert(un_v(op, w, p).sec == ab.sec);
 }
 
 /// NEG, INC and DEC, one run: the flags it defines.

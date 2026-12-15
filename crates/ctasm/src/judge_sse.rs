@@ -214,7 +214,7 @@ pub open spec fn post_rep(e: Env, a: AbsSt, w: Width, movs: bool) -> Option<AbsS
     let eb = width_bytes(w) as int;
     let di = gpr(a, Gpr::Rdi);
     let si = gpr(a, Gpr::Rsi);
-    if w == Width::W16 || c.sec != 0 || !(c.kind is Num) || c.range.hi < 0 {
+    if w == Width::W16 || c.sec != 0 || !(c.kind is Num) || c.range.lo < 0 || c.range.hi < 0 {
         None
     } else {
         let src_pub: Option<bool> = if movs {

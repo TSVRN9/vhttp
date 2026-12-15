@@ -169,6 +169,7 @@ pub proof fn lemma_sub8_ctl(f: Frame, p: AbsVal, x: u64)
     requires val_ok(f, p, x),
     ensures val_ok(f, sub_val(Width::W8, p, cst(Width::W8, 8)), wrap(x - 8)),
 {
+    reveal(sub_range);
     let q = cst(Width::W8, 8);
     assert(q.range == Range { lo: 8, hi: 8, lt: None });
     assert(sdelta(Width::W8, q.range) == (8int, 8int));
@@ -186,12 +187,7 @@ pub proof fn lemma_sub8_ctl(f: Frame, p: AbsVal, x: u64)
                 assert(ptr_off(f, r, o2, wrap(x - 8)));
             }
         },
-        Kind::Num => {
-            if 0 <= p.range.lo - 8 && p.range.hi - 8 < 0x1_0000_0000_0000_0000int {
-                lemma_lt_add(f, p.range.lt, x as int, -8);
-                assert(wrap(x - 8) == x - 8);
-            }
-        },
+        Kind::Num => crate::sound_alu_mov_val::lemma_sub_num8_alu_mov(f, p, q, x, 8u64, v.sec),
         _ => {},
     }
 }

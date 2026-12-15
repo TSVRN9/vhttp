@@ -88,6 +88,7 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     reveal(span_len);
     reveal(ea_base);
     reveal(ea_idx);
+    reveal(add_range);
 }
 
 } // verus!

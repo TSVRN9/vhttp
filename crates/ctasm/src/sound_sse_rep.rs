@@ -511,7 +511,7 @@ pub proof fn lemma_rep_shape(e: Env, a: AbsSt, w: Width, movs: bool)
         let c = gpr(a, Gpr::Rcx);
         let di = gpr(a, Gpr::Rdi);
         let si = gpr(a, Gpr::Rsi);
-        &&& w != Width::W16 && c.sec == 0 && c.kind is Num && c.range.hi >= 0
+        &&& w != Width::W16 && c.sec == 0 && c.kind is Num && c.range.hi >= 0 && c.range.lo >= 0
         &&& rep_span(e, di, c, ebi, true) is Some
         &&& movs ==> rep_span(e, si, c, ebi, false) is Some
         &&& ({
@@ -618,6 +618,7 @@ pub proof fn lemma_rep_dst(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     let n = (k * eb) as nat;
     let xd = s1.gpr[7];
     assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
+    crate::sound_val::lemma_win_unsigned(f, c, s1.gpr[1]);
     let rd = rep_span(e, di, c, ebi, true)->Some_0;
     let od1 = lemma_rep_span(e, f, s1, di, c, eb, true, xd, k);
     let od2 = lemma_rep_span(e, f, s2, di, c, eb, true, xd, k);
@@ -650,6 +651,7 @@ pub proof fn lemma_rep_src(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     let n = (k * eb) as nat;
     let xs = s1.gpr[6];
     assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
+    crate::sound_val::lemma_win_unsigned(f, c, s1.gpr[1]);
     let rs = rep_span(e, si, c, ebi, false)->Some_0;
     assert(si.sec == 0);
     lemma_lanes_all(s1.gpr[6], s2.gpr[6]);

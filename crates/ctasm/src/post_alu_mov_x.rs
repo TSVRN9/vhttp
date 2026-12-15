@@ -46,7 +46,25 @@ fn nz8_x(c: i128) -> (r: u8)
 fn known_x(v: AbsVal) -> (r: bool)
     ensures r == known(v),
 {
-    v.sec == 0 && matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi
+    v.sec == 0 && matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.lo == v.range.hi
+}
+
+fn uhi_x(w: Width, v: AbsVal) -> (r: i128)
+    requires w != Width::W16, vok(v),
+    ensures r == uhi(w, v), r < two64(),
+{
+    if matches!(v.kind, Kind::Num) && 0 <= v.range.lo { v.range.hi } else { wmod_x(w) - 1 }
+}
+
+/// `simm`.
+fn simm_x(w: Width, src: Opnd, v: AbsVal) -> (r: AbsVal)
+    requires vok(v),
+    ensures r == simm(w, src, v), vok(r),
+{
+    match src {
+        Opnd::Imm(i) => if is_w8(w) && i < 0 { AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: i as i128, hi: i as i128, lt: None } } } else { v },
+        _ => v,
+    }
 }
 
 fn and_val_x(w: Width, p: AbsVal, q: AbsVal) -> (r: AbsVal)
@@ -54,12 +72,8 @@ fn and_val_x(w: Width, p: AbsVal, q: AbsVal) -> (r: AbsVal)
     ensures r == and_val(w, p, q), vok(r),
 {
     let sec = if known_x(q) { p.sec & nz8_x(q.range.lo) } else if known_x(p) { q.sec & nz8_x(p.range.lo) } else { p.sec | q.sec };
-    let hi: i128 = match (p.kind, q.kind) {
-        (Kind::Num, Kind::Num) => if p.range.hi < q.range.hi { p.range.hi } else { q.range.hi },
-        (Kind::Num, _) => p.range.hi,
-        (_, Kind::Num) => q.range.hi,
-        _ => wmod_x(w) - 1,
-    };
+    let (hp, hq) = (uhi_x(w, p), uhi_x(w, q));
+    let hi: i128 = if hp < hq { hp } else { hq };
     AbsVal { sec: sec & wmask_x(w), kind: Kind::Num, range: num_w_x(w, 0, hi, None) }
 }
 
@@ -222,7 +236,7 @@ pub fn post_alu_mov_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64,
     let res = match i {
         Instr::Alu { op, w, dst, src } => alu_x(img, seed, depth, a0, op, w, dst, src, next),
         Instr::Mov { w, dst, src } => match rd_x(img, seed, depth, &a0, src, w, next) {
-            Some(v) => wr_x(img, seed, depth, a0, dst, w, v, next),
+            Some(v) => wr_x(img, seed, depth, a0, dst, w, simm_x(w, src, v), next),
             None => None,
         },
         Instr::Movx { signed, w, src_w, dst, src } => movx_x(img, seed, depth, a0, signed, w, src_w, dst, src, next),

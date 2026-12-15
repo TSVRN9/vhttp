@@ -157,12 +157,24 @@ pub open spec fn lt_ok(f: Frame, lt: Option<(Sym, i64)>, x: int) -> bool {
 /// code address `b + a`, or the root's return address.
 pub open spec fn val_ok(f: Frame, v: AbsVal, x: u64) -> bool {
     match v.kind {
-        Kind::Num => v.range.lo <= x as int <= v.range.hi && lt_ok(f, v.range.lt, x as int),
+        Kind::Num => if v.range.lo < 0 { num_win(f, v.range, x) } else { v.range.lo <= x as int <= v.range.hi && lt_ok(f, v.range.lt, x as int) },
         Kind::Ptr(r) => exists|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o),
         Kind::Code(c) => x == wrap(f.b + c),
         Kind::RetAddr(d) => d == 0 && x == f.ret,
     }
 }
+
+/// `o` lies in `r` and meets its bound.
+pub open spec fn win_at(f: Frame, r: Range, o: int) -> bool { r.lo <= o <= r.hi && lt_ok(f, r.lt, o) }
+
+/// A number in a signed window (§15.2 N2): its representative, `x` or `x - 2^64`, lies in `r` (a window inside
+/// `(-2^64, 2^64)` holds one value per representative). Opaque: a number read in `[0, 2^64)` never needs it.
+#[verifier::opaque]
+pub open spec fn num_win(f: Frame, r: Range, x: u64) -> bool { win_at(f, r, x as int) || win_at(f, r, x - 0x1_0000_0000_0000_0000int) }
+
+/// `x`'s representative in `r` (`lemma_win_val`): `x - 2^64` if the window reaches it, else `x` (the lower one, as a
+/// bound `lt` that holds of `x` holds of it).
+pub open spec fn num_rep(r: Range, x: u64) -> int { if x - 0x1_0000_0000_0000_0000int >= r.lo { x - 0x1_0000_0000_0000_0000int } else { x as int } }
 
 /// The public lanes of mask `m` are equal in `x1` and `x2`.
 pub open spec fn lanes_eq(m: u8, x1: u64, x2: u64) -> bool {
@@ -704,7 +716,11 @@ pub proof fn lemma_le_val(f: Frame, v: AbsVal, w: AbsVal, x: u64)
         if v.kind is Ptr {
             let o = choose|o: int| #[trigger] ptr_off(f, v.kind->Ptr_0, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
             assert(ptr_off(f, w.kind->Ptr_0, o, x));
+        } else if v.kind is Num {
+            reveal(num_win);
         }
+    } else if w.range.lo < 0 {
+        reveal(num_win);
     }
 }
 

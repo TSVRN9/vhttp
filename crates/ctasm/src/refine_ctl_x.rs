@@ -39,7 +39,7 @@ pub fn rel_of_x(c: Cond, taken: bool) -> (r: Rel)
 pub fn fits_x(w: Width, v: AbsVal) -> (r: bool)
     ensures r == fits(w, v),
 {
-    matches!(v.kind, Kind::Num) && !matches!(w, Width::W16) && (matches!(w, Width::W8) || v.range.hi < wmod_x(w))
+    matches!(v.kind, Kind::Num) && 0 <= v.range.lo && !matches!(w, Width::W16) && (matches!(w, Width::W8) || v.range.hi < wmod_x(w))
 }
 
 fn imin_x(x: i128, y: i128) -> (r: i128)

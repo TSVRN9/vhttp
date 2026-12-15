@@ -105,6 +105,7 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     requires opnd_ok(e),
     ensures two_ok(e, Grp::ShArFl, f, pc, a, s1, s2),
 {
+    hide(post_data);
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)

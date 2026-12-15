@@ -15,7 +15,7 @@ use crate::sem::MState;
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::{ea, merge_gpr, wmod, wrap as cwrap};
 #[cfg(verus_keep_ghost)]
-use crate::sound::{addr, base, lanes_eq, lens_ok, lt_ok, ptr_off, val_ok, Frame};
+use crate::sound::{addr, base, lanes_eq, lens_ok, lt_ok, num_rep, num_win, ptr_off, val_ok, win_at, Frame};
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -25,7 +25,8 @@ use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::div_mod::{lemma_add_mod_noop, lemma_add_mod_noop_right, lemma_mod_add_multiples_vanish, lemma_mod_twice};
+use vstd::arithmetic::div_mod::{lemma_add_mod_noop, lemma_add_mod_noop_right, lemma_fundamental_div_mod, lemma_mod_add_multiples_vanish,
+    lemma_mod_multiples_vanish, lemma_mod_twice};
 use vstd::prelude::*;
 
 verus! {
@@ -73,21 +74,95 @@ pub proof fn lemma_lt_add(f: Frame, lt: Option<(Sym, i64)>, o: int, d: int)
 {
 }
 
-/// The delta `add_range` reads from a number `y` its range describes: `y` itself, or `y - 2^64` when the range is
-/// in the upper half and carries no bound.
-pub proof fn lemma_delta(q: Range, y: u64) -> (d: int)
-    requires q.lo <= y <= q.hi,
+// ---- signed windows (§15.2 N2) ----
+
+/// A windowed number's representative: it lies in the window, is `x` or `x - 2^64` (so it wraps to `x`), is `x`
+/// itself when the window lies in `[0, 2^64)`, and is the only in-window value that wraps to `x` when the window is
+/// narrower than 2^64 (what a relational fact on the value reads, R-A1).
+pub proof fn lemma_win_val(f: Frame, v: AbsVal, x: u64)
+    requires v.kind is Num, val_ok(f, v, x),
+    ensures win_at(f, v.range, num_rep(v.range, x)),
+        num_rep(v.range, x) == x || num_rep(v.range, x) == x - 0x1_0000_0000_0000_0000int,
+        wrap(num_rep(v.range, x)) == x,
+        0 <= v.range.lo ==> num_rep(v.range, x) == x,
+        forall|o: int| #![trigger wrap(o)] v.range.lo <= o <= v.range.hi && v.range.hi - v.range.lo < 0x1_0000_0000_0000_0000int
+            && wrap(o) == x ==> o == num_rep(v.range, x),
+{
+    reveal(num_win);
+    let r = num_rep(v.range, x);
+    lemma_wrap_id(x as int);
+    if r != x {
+        lemma_wrap_m(r);
+    }
+    assert forall|o: int| #![trigger wrap(o)] v.range.lo <= o <= v.range.hi && v.range.hi - v.range.lo < 0x1_0000_0000_0000_0000int
+        && wrap(o) == x implies o == r by {
+        let m = 0x1_0000_0000_0000_0000int;
+        lemma_fundamental_div_mod(o, m);
+        let q = o / m;
+        assert(o == m * q + x);
+        assert(-m < o - r < m);
+        if q > 0 { assert(m * q >= m) by (nonlinear_arith) requires q > 0, m > 0; }
+        if q < -1 { assert(m * q <= -2 * m) by (nonlinear_arith) requires q < -1, m > 0; }
+        if q == -1 { assert(m * q == -m); }
+    }
+}
+
+/// An in-window value in `(-2^64, 2^64)` that wraps to `x` makes the window describe `x`.
+pub proof fn lemma_win_in(f: Frame, v: AbsVal, x: u64, o: int)
+    requires v.kind is Num, win_at(f, v.range, o), -0x1_0000_0000_0000_0000int < o < 0x1_0000_0000_0000_0000int, wrap(o) == x,
+    ensures val_ok(f, v, x),
+{
+    reveal(num_win);
+    if o >= 0 {
+        lemma_wrap_id(o);
+    } else {
+        lemma_wrap_m(o);
+        lemma_wrap_id(o + 0x1_0000_0000_0000_0000int);
+    }
+}
+
+/// The window an arithmetic transfer builds (`win8`) describes the result when it held the result's representative
+/// `o` before its move: `val_ok` is preserved by `add`, `sub`, `inc`, `dec`, `neg`, `lea` and the scaled index.
+pub proof fn lemma_win8(f: Frame, sec: u8, lo: int, hi: int, lt: Option<(Sym, i64)>, o: int, x: u64)
+    requires lo <= o <= hi, lt_ok(f, lt, o), wrap(o) == x,
+    ensures val_ok(f, num(sec, win8(lo, hi, lt)), x),
+{
+    reveal(win8);
+    let m = 0x1_0000_0000_0000_0000int;
+    let (l, h, o2) = if hi >= m { (lo - m, hi - m, o - m) } else if lo <= -m { (lo + m, hi + m, o + m) } else { (lo, hi, o) };
+    if -m < l && h < m && h - l < m {
+        if hi >= m {
+            lemma_wrap_m(o2);
+        } else if lo <= -m {
+            lemma_wrap_m(o);
+        }
+        lemma_win_in(f, num(sec, win8(lo, hi, lt)), x, o2);
+    }
+}
+
+/// The unsigned view (§15.2 N2): a window inside `[0, 2^64)` holds the value itself.
+pub proof fn lemma_win_unsigned(f: Frame, v: AbsVal, x: u64)
+    requires v.kind is Num, val_ok(f, v, x), 0 <= v.range.lo,
+    ensures v.range.lo <= x <= v.range.hi, lt_ok(f, v.range.lt, x as int),
+{
+}
+
+/// The delta `add_range` reads from a number `y` its window describes: `y`'s representative, or `y - 2^64` when the
+/// window is in the upper half and carries no bound; the bound holds of it.
+pub proof fn lemma_delta(f: Frame, q: AbsVal, y: u64) -> (d: int)
+    requires q.kind is Num, val_ok(f, q, y),
     ensures ({
-        let (dl, dh) = if q.lt is None { sdelta(Width::W8, q) } else { (q.lo as int, q.hi as int) };
+        let (dl, dh) = if q.range.lt is None { sdelta(Width::W8, q.range) } else { (q.range.lo as int, q.range.hi as int) };
         dl <= d <= dh
     }),
         d == y || d == y - 0x1_0000_0000_0000_0000int,
-        q.lt is Some ==> d == y,
+        q.range.lt is Some ==> lt_ok(f, q.range.lt, d),
 {
-    if q.lt is None && q.lo >= 0x8000_0000_0000_0000int && q.hi < 0x1_0000_0000_0000_0000int {
+    lemma_win_val(f, q, y);
+    if q.range.lt is None && q.range.lo >= 0x8000_0000_0000_0000int && q.range.hi < 0x1_0000_0000_0000_0000int {
         y - 0x1_0000_0000_0000_0000int
     } else {
-        y as int
+        num_rep(q.range, y)
     }
 }
 
@@ -97,8 +172,9 @@ pub proof fn lemma_add_ptr(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y:
     requires p.kind == Kind::Ptr(r), val_ok(f, p, x), q.kind is Num, val_ok(f, q, y),
     ensures val_ok(f, AbsVal { sec, kind: Kind::Ptr(r), range: add_range(Width::W8, p.range, q.range, true) }, wrap(x + y)),
 {
+    reveal(add_range);
     let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi && lt_ok(f, p.range.lt, o);
-    let d = lemma_delta(q.range, y);
+    let d = lemma_delta(f, q, y);
     let o2 = o + d;
     let z = wrap(x + y);
     lemma_wrap_add(base(f, r) + o, y as int);
@@ -112,7 +188,7 @@ pub proof fn lemma_add_ptr(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y:
         if dl == dh {
             lemma_lt_add(f, p.range.lt, o, dl);
         } else if exact(p.range) && q.range.lt is Some {
-            lemma_lt_add(f, q.range.lt, y as int, p.range.lo as int);
+            lemma_lt_add(f, q.range.lt, d, p.range.lo as int);
         }
     } else {
         let o3 = z as int - base(f, r);
@@ -121,22 +197,37 @@ pub proof fn lemma_add_ptr(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y:
     }
 }
 
-/// A number plus a number.
+/// A number plus a number: the representatives add (§15.2 N2).
 #[verifier::spinoff_prover]
 pub proof fn lemma_add_num(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: u8)
     requires p.kind is Num, val_ok(f, p, x), q.kind is Num, val_ok(f, q, y),
     ensures val_ok(f, num(sec, add_range(Width::W8, p.range, q.range, false)), wrap(x + y)),
 {
-    let d = lemma_delta(q.range, y);
-    let z = x + d;
-    lemma_wrap_m(z);
+    reveal(add_range);
+    lemma_win_val(f, p, x);
+    let rp = num_rep(p.range, x);
+    let d = lemma_delta(f, q, y);
+    let o = rp + d;
+    lemma_wrap_k(x + y, o);
     let (dl, dh) = if q.range.lt is None { sdelta(Width::W8, q.range) } else { (q.range.lo as int, q.range.hi as int) };
-    if 0 <= p.range.lo + dl && p.range.hi + dh < 0x1_0000_0000_0000_0000int {
-        lemma_wrap_id(z);
-        if dl == dh {
-            lemma_lt_add(f, p.range.lt, x as int, dl);
-        } else if exact(p.range) && q.range.lt is Some {
-            lemma_lt_add(f, q.range.lt, y as int, p.range.lo as int);
+    let lt = if dl == dh { lt_add(p.range.lt, dl) } else if exact(p.range) && q.range.lt is Some { lt_add(q.range.lt, p.range.lo as int) } else { None };
+    if dl == dh {
+        lemma_lt_add(f, p.range.lt, rp, dl);
+    } else if exact(p.range) && q.range.lt is Some {
+        lemma_lt_add(f, q.range.lt, d, p.range.lo as int);
+    }
+    lemma_win8(f, sec, p.range.lo + dl, p.range.hi + dh, lt, o, wrap(x + y));
+}
+
+/// Two integers apart by 0, 1 or 2 times 2^64 wrap alike.
+pub proof fn lemma_wrap_k(z: int, o: int)
+    requires o == z || o == z - 0x1_0000_0000_0000_0000int || o == z - 2 * 0x1_0000_0000_0000_0000int,
+    ensures wrap(o) == wrap(z),
+{
+    if o != z {
+        lemma_wrap_m(o);
+        if o != z - 0x1_0000_0000_0000_0000int {
+            lemma_wrap_m(o + 0x1_0000_0000_0000_0000int);
         }
     }
 }
@@ -155,17 +246,24 @@ pub proof fn lemma_add_val(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u64)
     }
 }
 
-/// `scale_val` describes the wrapped product.
-pub proof fn lemma_scale_val(f: Frame, v: AbsVal, x: u64, s: u8)
+/// `abs_ea`'s scaled index (§15.2 N2): a windowed index's representative times the scale describes the wrapped
+/// product, so `-0x7(%r9,%r10,4)` with `r10` in `[-1, 14]` moves the base by `4 * [-1, 14] - 7`.
+pub proof fn lemma_win_ea(f: Frame, v: AbsVal, x: u64, s: u8)
     requires val_ok(f, v, x),
     ensures val_ok(f, scale_val(v, s), wrap(x * s)),
 {
     if s == 1 {
         lemma_wrap_id(x * s);
-    } else if v.kind is Num && 0 <= v.range.lo && v.range.hi * s < 0x1_0000_0000_0000_0000int {
-        let (lo, hi, xi, si) = (v.range.lo as int, v.range.hi as int, x as int, s as int);
-        assert(lo * si <= xi * si <= hi * si) by (nonlinear_arith) requires lo <= xi <= hi, 0 <= si;
-        lemma_wrap_id(x * s);
+    } else if v.kind is Num {
+        lemma_win_val(f, v, x);
+        let (lo, hi, r, si) = (v.range.lo as int, v.range.hi as int, num_rep(v.range, x), s as int);
+        assert(lo * si <= r * si <= hi * si) by (nonlinear_arith) requires lo <= r <= hi, 0 <= si;
+        if r != x {
+            let m = 0x1_0000_0000_0000_0000int;
+            assert(r * si == m * (-si) + x * si) by (nonlinear_arith) requires r == x - m;
+            lemma_mod_multiples_vanish(-si, x * si, m);
+        }
+        lemma_win8(f, pfx8(v.sec), lo * si, hi * si, None, r * si, wrap(x * s));
     }
 }
 
@@ -243,7 +341,7 @@ pub proof fn lemma_ea_val(f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64)
                 let g = s.gpr[gpr_index(r) as int];
                 lemma_nvw(f, a.lens, gpr(a, r), g, Width::W8);
                 let iv = if is_len(gpr(a, r)) && is_mptr(ea_b0(a.gpr, m)) { nvw(a.lens, gpr(a, r), Width::W8) } else { gpr(a, r) };
-                lemma_scale_val(f, iv, g, m.scale);
+                lemma_win_ea(f, iv, g, m.scale);
             },
             None => {},
         }
@@ -317,7 +415,8 @@ pub proof fn lemma_trunc_val(f: Frame, v: AbsVal, x: u64, w: Width)
     ensures val_ok(f, trunc(w, v), (x as nat % wmod(w)) as u64),
 {
     lemma_wmod_pow(w);
-    if w == Width::W8 || (v.kind is Num && v.range.hi < wmod(w)) {
+    if w == Width::W8 || (v.kind is Num && 0 <= v.range.lo && v.range.hi < wmod(w)) {
+        if w != Width::W8 { lemma_win_unsigned(f, v, x); }
         vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
     }
 }
