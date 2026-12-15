@@ -198,6 +198,36 @@ pub open spec fn rep_span(e: Env, p: AbsVal, c: AbsVal, eb: int, wr: bool) -> Op
     }
 }
 
+/// `rep_span`'s relational rule (CT-ASM NUM §15.3, `span_rel`'s check with `rcx` the index): the pointer in `pr` is
+/// public, into the stack or view `k`, its window from the region's low end and under 2^64 wide, `rcx`'s window under
+/// 2^64 wide, and the facts give `G(pr) + eb*G(rcx)` at most view `k`'s length (or the frame's top). The span's end:
+/// the region's top.
+pub open spec fn rep_rel(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option<(Region, int)> {
+    let p = gpr(a, pr);
+    let c = gpr(a, Gpr::Rcx);
+    match p.kind {
+        Kind::Ptr(r) => if p.sec == 0 && rel_reg(e, r, wr) && reg_lo(e, r) <= p.range.lo && p.range.hi < p.range.lo + two64()
+            && c.range.hi < c.range.lo + two64() && p.range.hi + c.range.hi * eb <= i128_max()
+            && unit_got(a.rel, span_fact(e, r, pr, Some(Gpr::Rcx), eb, 0)) {
+            Some((r, reg_top(e, r)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The region a `rep` pointer (in `pr`) covers and the end of its span: by its window (`rep_span`) or by the facts
+/// (`rep_rel`).
+pub open spec fn rep_reg(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option<(Region, int)> {
+    let p = gpr(a, pr);
+    let c = gpr(a, Gpr::Rcx);
+    match rep_span(e, p, c, eb, wr) {
+        Some(r) => Some((r, p.range.hi + c.range.hi * eb)),
+        None => rep_rel(e, a, pr, eb, wr),
+    }
+}
+
 /// A pointer advanced by `rcx * eb` bytes.
 pub open spec fn rep_adv(p: AbsVal, c: AbsVal, eb: int) -> AbsVal {
     AbsVal { range: rng(p.range.lo + imax0(c.range.lo as int) * eb, p.range.hi + c.range.hi * eb, None), ..p }
@@ -218,16 +248,15 @@ pub open spec fn post_rep(e: Env, a: AbsSt, w: Width, movs: bool) -> Option<AbsS
         None
     } else {
         let src_pub: Option<bool> = if movs {
-            match rep_span(e, si, c, eb, false) {
-                Some(r) => Some(all_pub(a, r, si.range.lo as int, si.range.hi + c.range.hi * eb - 1)),
+            match rep_reg(e, a, Gpr::Rsi, eb, false) {
+                Some((r, hs)) => Some(all_pub(a, r, si.range.lo as int, hs - 1)),
                 None => None,
             }
         } else {
             Some(gpr(a, Gpr::Rax).sec & wmask(w) == 0)
         };
-        match (src_pub, rep_span(e, di, c, eb, true)) {
-            (Some(p), Some(r)) => {
-                let h = di.range.hi + c.range.hi * eb;
+        match (src_pub, rep_reg(e, a, Gpr::Rdi, eb, true)) {
+            (Some(p), Some((r, h))) => {
                 let a1 = AbsSt {
                     mem: if p { a.mem } else { cut_region(a.mem, r, di.range.lo, h as i128) },
                     stk: if r is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && di.range.lo < s.0 + 8)) } else { a.stk },

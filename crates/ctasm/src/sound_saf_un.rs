@@ -1,5 +1,7 @@
 //! NOT, NEG, INC, DEC, BSWAP (B3d): `core2_ok` of `Instr::Un`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::doit::doit;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -108,7 +110,7 @@ pub proof fn lemma_un_exec(c: Ctx, s: MState, op: Unary, w: Width, dst: Opnd, x:
 /// Two runs of a unary op: the read and the facts.
 #[verifier::spinoff_prover]
 pub proof fn lemma_un2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Unary, w: Width, dst: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, dst, w, nx) is Some, un_defined(op, w, dst),
     ensures ({
         let p = rd(e, a0, dst, w, nx)->Some_0;
@@ -133,7 +135,7 @@ pub proof fn lemma_un2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, 
 /// Two runs of a unary op, reads and writes, and what each describes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_un2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Unary, w: Width, dst: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Un { op, w, dst }, nx, a0) is Some,
     ensures
         read_opnd(s1, dst, w, s1.rip) is Some, read_opnd(s2, dst, w, s2.rip) is Some,
@@ -173,7 +175,7 @@ pub proof fn lemma_un2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSta
     hide(read_opnd);
     hide(write_opnd);
     let i = Instr::Un { op, w, dst };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_un2_rw(e, f, a0, s1, s2, nx, op, w, dst);
         let (x1, rl1) = read_opnd(s1, dst, w, s1.rip)->Some_0;

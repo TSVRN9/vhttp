@@ -1,5 +1,7 @@
 //! B3d: shifts, rotates and SHLD/SHRD (`sem_shift::exec_shift`, `judge_post::post_sh`, `post_shd`) are sound.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, rd, wr, Env};
@@ -294,7 +296,7 @@ pub proof fn lemma_sh1(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, nx: u64,
     ensures core1_ok(e, f, c, Instr::Sh { op, w, dst, count }, a0, s1, nx),
 {
     let i = Instr::Sh { op, w, dst, count };
-    if opnd_ok(e) && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some {
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some {
         reveal(post_sh);
         let rc = op is Rcl || op is Rcr;
         lemma_rd1_saf(e, f, a0, s1, dst, w, nx);
@@ -387,7 +389,7 @@ pub open spec fn sh2_facts(op: Shift, w: Width, count: Count, p: AbsVal, rcx: u8
 /// `lemma_sh2_val`'s reads of the destination (split from it for its rlimit).
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh2_reads(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, w: Width, dst: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, dst, w, nx) is Some,
     ensures ({
         let p = rd(e, a0, dst, w, nx)->Some_0;
@@ -406,7 +408,7 @@ pub proof fn lemma_sh2_reads(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Shift, w: Width, dst: Opnd,
     count: Count)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, dst, w, nx) is Some, (op is Rcl || op is Rcr) ==> a0.flags[0] !is Undef,
     ensures ({
         let p = rd(e, a0, dst, w, nx)->Some_0;
@@ -467,7 +469,7 @@ pub open spec fn sh2_post(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, n
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh2_ranges(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Shift, w: Width, dst: Opnd,
     count: Count, sec: u8)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
         post_sh(e, a0, op, w, dst, count, nx) is Some,
     ensures ({
         let p = rd(e, a0, dst, w, nx)->Some_0;
@@ -490,7 +492,7 @@ pub proof fn lemma_sh2_ranges(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MStat
 #[verifier::spinoff_prover]
 pub proof fn lemma_sh2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: Shift, w: Width, dst: Opnd,
     count: Count)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_sh(e, a0, op, w, dst, count, nx) is Some,
         ({
             let p = rd(e, a0, dst, w, nx)->Some_0;
@@ -536,7 +538,7 @@ pub proof fn lemma_sh2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSta
     ensures core2_ok(e, f, c, Instr::Sh { op, w, dst, count }, a0, s1, s2, nx),
 {
     let i = Instr::Sh { op, w, dst, count };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         reveal(post_sh);
         lemma_sh2_val(e, f, a0, s1, s2, nx, op, w, dst, count);

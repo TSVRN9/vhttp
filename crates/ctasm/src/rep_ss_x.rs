@@ -59,6 +59,21 @@ fn rep_span_x(img: &Image, seed: &Seed, depth: u64, p: AbsVal, c: AbsVal, eb: i1
     }
 }
 
+/// `rep_reg`: the region and the span's end.
+fn rep_reg_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c: AbsVal, eb: i128, wr: bool) -> (r: Option<(Region, i128)>)
+    requires wf(a@), ranges_ok(a@), c == gpr(a@, Gpr::Rcx), vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
+    ensures
+        r matches Some((k, h)) ==> rep_reg(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) == Some((k, h as int))
+            && gpr(a@, pr).kind == Kind::Ptr(k) && gpr(a@, pr).range.hi + c.range.hi * eb <= i128_max(),
+        r is None ==> rep_reg(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) is None,
+{
+    let p = gpr_x(a, pr);
+    match rep_span_x(img, seed, depth, p, c, eb, wr) {
+        Some(k) => Some((k, p.range.hi + c.range.hi * eb)),
+        None => crate::span_rel_x::rep_rel_x(img, seed, depth, a, pr, eb, wr),
+    }
+}
+
 /// `rep_adv`.
 fn rep_adv_x(p: AbsVal, c: AbsVal, eb: i128) -> (r: AbsVal)
     requires vok(p), vok(c), p.kind is Ptr, c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
@@ -88,19 +103,18 @@ pub fn post_rep_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, w: Width, 
     let eb = wb_x(w) as i128;
     let di = gpr_x(a, Gpr::Rdi);
     let si = gpr_x(a, Gpr::Rsi);
-    let ssp = if movs { rep_span_x(img, seed, depth, si, c, eb, false) } else { None };
+    let ssp = if movs { rep_reg_x(img, seed, depth, a, Gpr::Rsi, c, eb, false) } else { None };
     let sp: Option<bool> = if movs {
         match ssp {
-            Some(r) => Some(all_pub_x(a, r, si.range.lo, si.range.hi + c.range.hi * eb)),
+            Some((r, hs)) => Some(all_pub_x(a, r, si.range.lo, hs)),
             None => None,
         }
     } else {
         Some(gpr_x(a, Gpr::Rax).sec & wmask_x(w) == 0)
     };
-    let dsp = rep_span_x(img, seed, depth, di, c, eb, true);
+    let dsp = rep_reg_x(img, seed, depth, a, Gpr::Rdi, c, eb, true);
     match (sp, dsp) {
-        (Some(p), Some(r)) => {
-            let h = di.range.hi + c.range.hi * eb;
+        (Some(p), Some((r, h))) => {
             let mut x = clone_state(a);
             if !p {
                 x.mem = cut_region_x(&a.mem, r, di.range.lo, h);

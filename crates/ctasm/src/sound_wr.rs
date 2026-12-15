@@ -30,6 +30,8 @@ use crate::sound_val::{lemma_merge_lanes, lemma_merge_val_ok, lemma_wrap_add};
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -243,7 +245,7 @@ pub proof fn lemma_wr1_reg(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, w: Wid
 /// A store.
 #[verifier::spinoff_prover]
 pub proof fn lemma_wr1_mem(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, w: Width, v: AbsVal, x: u64, nx: u64)
-    requires desc(e, f, a, s), val_ok(f, v, x), w != Width::W16, acc(e, a, m, nx, width_bytes(w), true) is Some,
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), val_ok(f, v, x), w != Width::W16, acc(e, a, m, nx, width_bytes(w), true) is Some,
     ensures wr1(e, f, a, s, Opnd::Mem(m), w, v, x, nx),
 {
     let n = width_bytes(w);
@@ -278,7 +280,7 @@ pub proof fn lemma_wr1_mem(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, w: Wid
 pub proof fn lemma_wr1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, v: AbsVal, x: u64, nx: u64)
     ensures wr1(e, f, a, s, o, w, v, x, nx),
 {
-    if wr(e, a, o, w, v, nx) is Some && desc(e, f, a, s) && a.cmp is None && val_ok(f, v, x) {
+    if wr(e, a, o, w, v, nx) is Some && desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s)) && a.cmp is None && val_ok(f, v, x) {
         match o {
             Opnd::Reg(r) => lemma_wr1_reg(e, f, a, s, r, w, v, x, nx),
             Opnd::Mem(m) => lemma_wr1_mem(e, f, a, s, m, w, v, x, nx),
@@ -365,7 +367,7 @@ pub proof fn lemma_wr2_claims(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState
 #[verifier::spinoff_prover]
 pub proof fn lemma_wr2_mem(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem, w: Width, v: AbsVal, x1: u64,
     x2: u64, nx: u64)
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), lanes_eq(v.sec, x1, x2), w != Width::W16,
+    requires desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1), agree(e, f, a, s1, s2), lanes_eq(v.sec, x1, x2), w != Width::W16,
         acc(e, a, m, nx, width_bytes(w), true) is Some, val_ok(f, v, x1), val_ok(f, v, x2), a.cmp is None,
     ensures wr2(e, f, a, s1, s2, Opnd::Mem(m), w, v, x1, x2, nx),
 {
@@ -426,7 +428,8 @@ pub proof fn lemma_wr2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Op
     x2: u64, nx: u64)
     ensures wr2(e, f, a, s1, s2, o, w, v, x1, x2, nx),
 {
-    if wr(e, a, o, w, v, nx) is Some && desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && a.cmp is None
+    if wr(e, a, o, w, v, nx) is Some && desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+        && agree(e, f, a, s1, s2) && a.cmp is None
         && val_ok(f, v, x1) && val_ok(f, v, x2) && lanes_eq(v.sec, x1, x2) {
         match o {
             Opnd::Reg(r) => lemma_wr2_reg(e, f, a, s1, s2, r, w, v, x1, x2, nx),

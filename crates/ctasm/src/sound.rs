@@ -408,12 +408,12 @@ pub open spec fn ea2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem,
         ==> lanes_eq(abs_ea(a, m, nx).sec, ea(s1, m, wrap(f.b + nx)), ea(s2, m, wrap(f.b + nx)))
 }
 
-/// An access `acc` allows: its `n` bytes are mapped (writable if `w`), its address is an offset of `rg` into `r`, and
+/// An access `acc` allows (with the state's facts holding: `span_rel` reads them): its `n` bytes are mapped (writable if `w`), its address is an offset of `rg` into `r`, and
 /// every byte is inside `r`; two runs access the same address.
 pub open spec fn acc1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool) -> bool {
     match acc(e, a, m, nx, n, w) {
         None => true,
-        Some((r, rg)) => desc(e, f, a, s) ==> {
+        Some((r, rg)) => (desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> {
             let x = ea(s, m, wrap(f.b + nx));
             &&& mapped(s, x, n) && (w ==> writable(s, x, n))
             &&& exists|o: int| #[trigger] ptr_off(f, r, o, x) && rg.lo <= o <= rg.hi
@@ -432,7 +432,7 @@ pub open spec fn acc2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem
 pub open spec fn rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, nx: u64) -> bool {
     match rd(e, a, o, w, nx) {
         None => true,
-        Some(v) => desc(e, f, a, s) ==> match read_opnd(s, o, w, wrap(f.b + nx)) {
+        Some(v) => (desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s))) ==> match read_opnd(s, o, w, wrap(f.b + nx)) {
             Some((x, _)) => val_ok(f, v, x),
             None => false,
         },
@@ -442,7 +442,8 @@ pub open spec fn rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, n
 pub open spec fn rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64) -> bool {
     match rd(e, a, o, w, nx) {
         None => true,
-        Some(v) => (desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2))
+        Some(v) => (desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+            && agree(e, f, a, s1, s2))
             ==> match (read_opnd(s1, o, w, wrap(f.b + nx)), read_opnd(s2, o, w, wrap(f.b + nx))) {
             (Some((x1, l1)), Some((x2, l2))) => l1 == l2 && lanes_eq(v.sec, x1, x2),
             _ => false,
@@ -455,7 +456,8 @@ pub open spec fn rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd
 pub open spec fn wr1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, v: AbsVal, x: u64, nx: u64) -> bool {
     match wr(e, a, o, w, v, nx) {
         None => true,
-        Some(a2) => (desc(e, f, a, s) && a.cmp is None && val_ok(f, v, x)) ==> match write_opnd(s, o, w, x, wrap(f.b + nx)) {
+        Some(a2) => (desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s)) && a.cmp is None && val_ok(f, v, x))
+            ==> match write_opnd(s, o, w, x, wrap(f.b + nx)) {
             Some((t, _)) => desc(e, f, a2, t),
             None => false,
         },
@@ -466,7 +468,8 @@ pub open spec fn wr2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd
     nx: u64) -> bool {
     match wr(e, a, o, w, v, nx) {
         None => true,
-        Some(a2) => (desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && a.cmp is None
+        Some(a2) => (desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+            && agree(e, f, a, s1, s2) && a.cmp is None
             && val_ok(f, v, x1) && val_ok(f, v, x2) && lanes_eq(v.sec, x1, x2))
             ==> match (write_opnd(s1, o, w, x1, wrap(f.b + nx)), write_opnd(s2, o, w, x2, wrap(f.b + nx))) {
             (Some((t1, l1)), Some((t2, l2))) => l1 == l2 && agree(e, f, a2, t1, t2),
