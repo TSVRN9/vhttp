@@ -243,7 +243,7 @@ pub proof fn lemma_wr1_reg(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, w: Wid
 /// A store.
 #[verifier::spinoff_prover]
 pub proof fn lemma_wr1_mem(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, w: Width, v: AbsVal, x: u64, nx: u64)
-    requires desc(e, f, a, s), val_ok(f, v, x), w != Width::W16, acc(e, a, m, nx, width_bytes(w), true) is Some,
+    requires desc(e, f, a, s), a.cmp is None, val_ok(f, v, x), w != Width::W16, acc(e, a, m, nx, width_bytes(w), true) is Some,
     ensures wr1(e, f, a, s, Opnd::Mem(m), w, v, x, nx),
 {
     let n = width_bytes(w);

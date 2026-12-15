@@ -202,8 +202,24 @@ pub open spec fn refine(a: AbsSt, c: Cond, taken: bool) -> AbsSt {
     match a.cmp {
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => refine_imm(a, w, x, k, rel),
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg(a, w, x, y, rel),
-        Some(CmpFact::Test { w, a: x }) => refine_test(a, w, x, rel),
+        Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test(a, w, x, rel),
+        Some(CmpFact::Slot { a: x, o, swap }) => refine_slot(a, x, o, swap, rel),
         _ => a,
+    }
+}
+
+/// `refine` after `cmp x, [o]` (`swap`: `cmp [o], x`) against stack slot `o`: `x` cut by the slot's claim (§15.2
+/// N1). The slot itself keeps its claim.
+#[verifier::opaque]
+pub open spec fn refine_slot(a: AbsSt, x: Gpr, o: i128, swap: bool, rel: Rel) -> AbsSt {
+    match slot_at(a.stk, o as int) {
+        Some(v) => {
+            let (vx, vy) = (nvw(a.lens, gpr(a, x), Width::W8), nvw(a.lens, v, Width::W8));
+            if fits(Width::W8, vx) && fits(Width::W8, vy) {
+                put(a, x, if swap { cut2(vy.range, vx.range, rel).1 } else { cut2(vx.range, vy.range, rel).0 })
+            } else { a }
+        },
+        None => a,
     }
 }
 

@@ -406,6 +406,9 @@ pub fn eq_cmp(a: Option<CmpFact>, b: Option<CmpFact>) -> (r: bool)
         (Some(CmpFact::Cmp { w: w1, a: a1, b: b1 }), Some(CmpFact::Cmp { w: w2, a: a2, b: b2 })) =>
             eq_width(w1, w2) && eq_gpr(a1, a2) && eq_opnd(b1, b2),
         (Some(CmpFact::Test { w: w1, a: a1 }), Some(CmpFact::Test { w: w2, a: a2 })) => eq_width(w1, w2) && eq_gpr(a1, a2),
+        (Some(CmpFact::Res { w: w1, a: a1 }), Some(CmpFact::Res { w: w2, a: a2 })) => eq_width(w1, w2) && eq_gpr(a1, a2),
+        (Some(CmpFact::Slot { a: a1, o: o1, swap: x1 }), Some(CmpFact::Slot { a: a2, o: o2, swap: x2 })) =>
+            eq_gpr(a1, a2) && o1 == o2 && x1 == x2,
         _ => false,
     }
 }

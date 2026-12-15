@@ -1025,6 +1025,7 @@ proof fn lemma_one_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, o: O
     assert(rd1(e, f, a0, u, o, Width::W8, next));
     let y = read_opnd(u, o, Width::W8, u.rip)->Some_0.0;
     lemma_push1_ctl(e, f, a0, u, v, y, next);
+    crate::sound_fact::lemma_fin_id(e, Instr::Push { src: o }, next, a, push(e, a0, v, next)->Some_0);
     assert(at_succ(e, f, succ, 0, push64(u, y)->Some_0.0));
 }
 
@@ -1064,6 +1065,7 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     lemma_push1_ctl(e, f, a0, u1, v, y1, next);
     lemma_push1_ctl(e, f, a0, u2, v, y2, next);
     lemma_push2_ctl(e, f, a0, u1, u2, v, y1, y2, next);
+    crate::sound_fact::lemma_fin_id(e, Instr::Push { src: o }, next, a, push(e, a0, v, next)->Some_0);
     let (p1, p2) = (push64(u1, y1)->Some_0.0, push64(u2, y2)->Some_0.0);
     assert(at_succ(e, f, succ, 0, p1) && at_succ(e, f, succ, 0, p2) && agree(e, f, succ[0].1, p1, p2));
 }
@@ -1089,6 +1091,7 @@ proof fn lemma_one_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, o: Op
     lemma_nocmp_ctl(e, f, a, u);
     lemma_pop1_ctl(e, f, a0, u, next);
     let (v, a1) = pop(e, a0, next)->Some_0;
+    crate::sound_fact::lemma_fin_id(e, Instr::Pop { dst: o }, next, a, crate::judge_post::post_data(e, Instr::Pop { dst: o }, next, a0)->Some_0);
     let (y, q, l) = pop64(u)->Some_0;
     assert(wr1(e, f, a1, q, o, Width::W8, v, y, next));
     let w = write_opnd(q, o, Width::W8, y, u.rip)->Some_0.0;
@@ -1126,6 +1129,7 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     lemma_pop1_ctl(e, f, a0, u2, next);
     lemma_pop2_ctl(e, f, a0, u1, u2, next);
     let (v, a1) = pop(e, a0, next)->Some_0;
+    crate::sound_fact::lemma_fin_id(e, Instr::Pop { dst: o }, next, a, crate::judge_post::post_data(e, Instr::Pop { dst: o }, next, a0)->Some_0);
     let (y1, q1, l1) = pop64(u1)->Some_0;
     let (y2, q2, l2) = pop64(u2)->Some_0;
     assert(wr1(e, f, a1, q1, o, Width::W8, v, y1, next));

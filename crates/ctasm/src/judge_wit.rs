@@ -50,6 +50,7 @@ proof fn lemma_bt_post(e: Env, a: AbsSt, pc: u64)
     requires wf(a), gpr(a, Gpr::R12).sec == 0xff, gpr(a, Gpr::Rsp).sec == 0,
     ensures post(e, fixture_bt(), pc, 4, a) == Some(seq![((pc + 4) as u64, bt_after(a))]), wf(bt_after(a)),
 {
+    reveal(crate::judge_fact::fin);
     assert(0xffu8 & 0xffu8 != 0u8) by (compute_only);
     reveal(post_bit);
     let next = (pc + 4) as u64;

@@ -164,7 +164,7 @@ pub proof fn lemma_acc_aligned(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx
 /// A store of an XMM register's low `n` lanes keeps the described state.
 #[verifier::spinoff_prover]
 pub proof fn lemma_xstore1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, mk: u16, v: nat)
-    requires desc(e, f, a, s), 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
+    requires desc(e, f, a, s), a.cmp is None, 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, true)->Some_0;
         let x = ea(s, m, wrap(f.b + nx));

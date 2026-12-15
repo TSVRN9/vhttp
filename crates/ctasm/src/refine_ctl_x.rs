@@ -6,7 +6,9 @@ use crate::judge_ctl::Rel;
 use crate::post_xm::{gpr_x, nvw_x, set_gpr_x};
 use crate::post_xv::{imm_mod_x, lt_add_x, wmod_x};
 use crate::taint::*;
-use crate::taint_ops::{clone_state, eq_gpr};
+use crate::taint_ops::{clone_state, eq_gpr, slot_at_x};
+#[cfg(verus_keep_ghost)]
+use crate::post_xm::lemma_slot_vok;
 #[cfg(verus_keep_ghost)]
 use crate::judge_ctl::*;
 #[cfg(verus_keep_ghost)]
@@ -157,7 +159,7 @@ fn put_x(b: &mut AbsState, r: Gpr, rg: Range)
 /// `refine_imm`.
 fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
-    ensures r@ == refine_imm(a@, w, x, k, rel),
+    ensures r@ == refine_imm(a@, w, x, k, rel), wf(r@),
 {
     proof { reveal(refine_imm); }
     let mut b = clone_state(a);
@@ -171,7 +173,7 @@ fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsStat
 /// `refine_reg`.
 fn refine_reg_x(a: &AbsState, w: Width, x: Gpr, y: Gpr, rel: Rel) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
-    ensures r@ == refine_reg(a@, w, x, y, rel),
+    ensures r@ == refine_reg(a@, w, x, y, rel), wf(r@),
 {
     proof { reveal(refine_reg); }
     let mut b = clone_state(a);
@@ -188,7 +190,7 @@ fn refine_reg_x(a: &AbsState, w: Width, x: Gpr, y: Gpr, rel: Rel) -> (r: AbsStat
 /// `refine_test`.
 fn refine_test_x(a: &AbsState, w: Width, x: Gpr, rel: Rel) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
-    ensures r@ == refine_test(a@, w, x, rel),
+    ensures r@ == refine_test(a@, w, x, rel), wf(r@),
 {
     proof { reveal(refine_test); }
     let mut b = clone_state(a);
@@ -203,16 +205,36 @@ fn refine_test_x(a: &AbsState, w: Width, x: Gpr, rel: Rel) -> (r: AbsState)
     b
 }
 
+/// `refine_slot`.
+fn refine_slot_x(a: &AbsState, x: Gpr, o: i128, swap: bool, rel: Rel) -> (r: AbsState)
+    requires wf(a@), ranges_ok(a@),
+    ensures r@ == refine_slot(a@, x, o, swap, rel), wf(r@),
+{
+    proof { reveal(refine_slot); }
+    let mut b = clone_state(a);
+    if let Some(v) = slot_at_x(&a.stk, o) {
+        proof { lemma_slot_vok(a@.stk, o as int); }
+        let vx = nvw_x(&a.lens, gpr_x(a, x), Width::W8);
+        let vy = nvw_x(&a.lens, v, Width::W8);
+        if fits_x(Width::W8, vx) && fits_x(Width::W8, vy) {
+            let rg = if swap { cut2_x(vy.range, vx.range, rel).1 } else { cut2_x(vx.range, vy.range, rel).0 };
+            put_x(&mut b, x, rg);
+        }
+    }
+    b
+}
+
 /// `refine`, exactly.
 pub fn refine_x(a: &AbsState, c: Cond, taken: bool) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
-    ensures r@ == refine(a@, c, taken),
+    ensures r@ == refine(a@, c, taken), wf(r@),
 {
     let rel = rel_of_x(c, taken);
     match a.cmp {
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => refine_imm_x(a, w, x, k, rel),
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg_x(a, w, x, y, rel),
-        Some(CmpFact::Test { w, a: x }) => refine_test_x(a, w, x, rel),
+        Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test_x(a, w, x, rel),
+        Some(CmpFact::Slot { a: x, o, swap }) => refine_slot_x(a, x, o, swap, rel),
         _ => clone_state(a),
     }
 }
