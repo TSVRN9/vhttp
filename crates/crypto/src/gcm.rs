@@ -609,6 +609,91 @@ pub(crate) fn gctr_write(
     nonce: &[u8],
     c0: u32,
     x: &[u8],
+    out: &mut [u8],
+) -> (w: Ghost<nat>)
+    requires
+        rk_ok(rk@, key),
+        nonce@.len() == 12,
+        x@.len() <= old(out)@.len(),
+    ensures
+        final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
+        // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
+        w@ <= c_gctr_w(x@.len() as int),
+{
+    hide(spec_aes128_encrypt);
+    hide(gf128_mul);
+    hide(key_word);
+    reveal(c_gctr_w);
+    // out's length is a usize
+    let _ol = out.len();
+    let ghost mut work: nat = 0;
+    let ghost mut nb: nat = 0;
+    let ghost target = gctr(key, nonce@ + i2osp(c0 as nat, 4), x@);
+    let mut c = c0;
+    let mut off: usize = 0;
+    assert(x@.skip(0) =~= x@);
+    while off < x.len()
+        invariant
+            rk_ok(rk@, key),
+            nonce@.len() == 12,
+            off <= x.len(),
+            x@.len() <= old(out)@.len() == _ol,
+            out@.len() == old(out)@.len(),
+            out@.skip(off as int) == old(out)@.skip(off as int),
+            out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) == target,
+            work <= 19638 * nb,
+            16 * nb <= off + 15,
+            off < x.len() ==> off == 16 * nb,
+        decreases x.len() - off,
+    {
+        let (cb, Ghost(wc)) = ctr_block(nonce, c);
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let n: usize = if x.len() - off >= 16 {
+            16
+        } else {
+            x.len() - off
+        };
+        let mut blk = [0u8; 16];
+        let mut j: usize = 0;
+        while j < n
+            invariant
+                n <= 16,
+                off + n <= x.len(),
+                j <= n,
+                forall|k: int| 0 <= k < j ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
+            decreases n - j,
+        {
+            blk[j] = x[off + j] ^ ks[j];
+            j += 1;
+        }
+        let ghost o = out@;
+        let Ghost(wk) = copy_at(out, off, vstd::slice::slice_subrange(blk.as_slice(), 0, n));
+        proof {
+            assert(blk@.subrange(0, n as int) =~= xor_bytes(x@.subrange(off as int, off + n), ks@.subrange(0, n as int)));
+            lemma_gctr_write_step(key, nonce@, c, x@, off as int, n as int, ks@, o, out@, old(out)@, target);
+        }
+        c = c.wrapping_add(1);
+        off += n;
+        proof {
+            work = work + 1 + wc + we + n as nat + wk;
+            nb = nb + 1;
+        }
+    }
+    assert(out@.take(off as int) + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) =~= out@.take(
+        off as int,
+    ));
+    assert(out@ =~= out@.take(off as int) + out@.skip(off as int));
+    Ghost(work)
+}
+
+// `gctr_write` on a `Vec` (the GCM roots' outputs; see `copy_at_vec`).
+#[ct::secret(rk, nonce, x, out)] #[ct::public(c0)]
+pub(crate) fn gctr_write_vec(
+    rk: &[u8; 176],
+    Ghost(key): Ghost<Seq<u8>>,
+    nonce: &[u8],
+    c0: u32,
+    x: &[u8],
     out: &mut Vec<u8>,
 ) -> (w: Ghost<nat>)
     requires
@@ -665,7 +750,7 @@ pub(crate) fn gctr_write(
             j += 1;
         }
         let ghost o = out@;
-        let Ghost(wk) = copy_at(out, off, vstd::slice::slice_subrange(blk.as_slice(), 0, n));
+        let Ghost(wk) = copy_at_vec(out, off, vstd::slice::slice_subrange(blk.as_slice(), 0, n));
         proof {
             assert(blk@.subrange(0, n as int) =~= xor_bytes(x@.subrange(off as int, off + n), ks@.subrange(0, n as int)));
             lemma_gctr_write_step(key, nonce@, c, x@, off as int, n as int, ks@, o, out@, old(out)@, target);
@@ -683,6 +768,7 @@ pub(crate) fn gctr_write(
     assert(out@ =~= out@.take(off as int) + out@.skip(off as int));
     Ghost(work)
 }
+
 
 // SP 800-38D §7.1 step 4: a zero-padded string is a whole number of blocks.
 proof fn lemma_pad16(d: Seq<u8>)
@@ -1012,7 +1098,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
         lemma_j0(nonce@);
     }
     let ghost z = out@;
-    gctr_write(&rk, Ghost(key@), nonce, 2, pt, &mut out);
+    gctr_write_vec(&rk, Ghost(key@), nonce, 2, pt, &mut out);
     let ghost c = gctr(key@, inc32(gcm_j0(nonce@)), pt@);
     let ghost o1 = out@;
     proof {
@@ -1022,7 +1108,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     // SP 800-38D §7.1 steps 4-7: the tag over A and C; the output is C || T.
     let cs = vstd::slice::slice_subrange(out.as_slice(), 0, pt.len());
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, cs);
-    copy_at(&mut out, pt.len(), t.as_slice());
+    copy_at_vec(&mut out, pt.len(), t.as_slice());
     proof {
         lemma_seal_layout(c, z, o1, t@, out@);
     }
@@ -1062,7 +1148,7 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     proof {
         lemma_j0(nonce@);
     }
-    gctr_write(&rk, Ghost(key@), nonce, 2, c, &mut out);
+    gctr_write_vec(&rk, Ghost(key@), nonce, 2, c, &mut out);
     assert(out@ =~= gctr(key@, inc32(gcm_j0(nonce@)), c@));
     Some(out)
 }

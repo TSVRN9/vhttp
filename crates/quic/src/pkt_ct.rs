@@ -109,7 +109,6 @@ pub open spec fn c_open_ct(n: nat) -> nat {
 /// number field, the split between associated data and plaintext and the padding count all depend on `pn_len`;
 /// each is selected under masks among the four candidate lengths, so only `t`, the header and the frames' length
 /// shape the work.
-#[verifier::spinoff_prover]
 #[ct::secret(k, pn, pn_len, frames)] #[ct::public(hdr, t)]
 pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
@@ -123,6 +122,35 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         r.0@ == rfc_seal_ct(k@, pn, pn_len as nat, hdr@, frames@, t as nat),
         r.0@.len() == t,
         r.1@ <= c_seal_ct(t as nat),
+{
+    // the packet, the plaintext's staging buffer and GCTR's, at their public lengths
+    let mut out: Vec<u8> = vec![0u8; t];
+    let mut u: Vec<u8> = vec![0u8; t - 16];
+    let mut y: Vec<u8> = vec![0u8; t - 17 - hdr.len()];
+    let w = seal_ct_into(k, pn, pn_len, hdr, frames, t, out.as_mut_slice(), u.as_mut_slice(), y.as_mut_slice());
+    (out, w)
+}
+
+/// `seal_ct` into `out` (`t` bytes): a CT root that allocates nothing (CTASM-R17). The header, packet number field,
+/// frames and padding are built in `u` (`t - 16` bytes) and GCTR writes into `y` (`t - 17 - hdr.len()` bytes).
+#[verifier::spinoff_prover]
+#[ct::secret(k, pn, pn_len, frames, out, u, y)] #[ct::public(hdr, t)]
+#[inline(never)]
+pub fn seal_ct_into(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize, out: &mut [u8], u: &mut [u8], y: &mut [u8]) -> (r: Ghost<nat>)
+    requires
+        1 <= pn_len <= 4,
+        pn <= PN_MAX,
+        1 <= hdr@.len(),
+        hdr@[0] & 3 == 0,
+        hdr@.len() + 20 <= t <= MAX_UDP_PAYLOAD,
+        hdr@.len() + pn_len + frames@.len() + 16 <= t,
+        old(out)@.len() == t,
+        old(u)@.len() == t - 16,
+        old(y)@.len() == t - 17 - hdr@.len(),
+    ensures
+        final(out)@ == rfc_seal_ct(k@, pn, pn_len as nat, hdr@, frames@, t as nat),
+        final(out)@.len() == t,
+        r@ <= c_seal_ct(t as nat),
 {
     hide(spec_aes128_encrypt);
     hide(spec_gcm_seal);
@@ -142,23 +170,32 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     let ghost n = pn_len as nat;
     let ghost hd = hdr_pn_len(hdr@, n);
     // the header, its first byte with the packet number length bits
-    let mut w: Vec<u8> = Vec::with_capacity(t - 16);
-    w.push(hdr[0] | d);
+    let w = u;
+    w[0] = hdr[0] | d;
     let mut i: usize = 1;
+    proof {
+        assert(w@.take(1) =~= hd.take(1));
+    }
     while i < o
         invariant
             1 <= o == hdr@.len(),
+            o + 20 <= t,
             1 <= pn_len <= 4,
             d == pn_len - 1,
             n == pn_len as nat,
             hd == hdr_pn_len(hdr@, n),
             1 <= i <= o,
-            w@ == hd.take(i as int),
+            w@.len() == t - 16,
+            w@.take(i as int) == hd.take(i as int),
         decreases o - i,
     {
-        w.push(hdr[i]);
+        let ghost w0 = w@;
+        w[i] = hdr[i];
         i += 1;
-        assert(w@ =~= hd.take(i as int));
+        assert(w@.take(i as int) =~= hd.take(i as int)) by {
+            assert(w0.take(i - 1) == hd.take(i - 1));
+            assert forall|x: int| 0 <= x < i - 1 implies w@[x] == w0.take(i - 1)[x] by {}
+        }
     }
     // the packet number field, the frames and the padding, under masks among the four candidate lengths
     let mut j: usize = 0;
@@ -170,7 +207,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             fl == frames@.len(),
             1 <= pn_len <= 4,
             j <= l,
-            w@.len() == o + j,
+            w@.len() == o + l,
             w@.take(o as int) == hd,
             forall|x: int| 0 <= x < j ==> #[trigger] w@[o + x] == region_at(q@, pn_len as int, frames@, x),
         decreases l - j,
@@ -181,7 +218,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         let a4 = if j < 4 { q[j] } else if j - 4 < fl { frames[j - 4] } else { 0u8 };
         let b = pick4(pn_len, a1 as u64, a2 as u64, a3 as u64, a4 as u64) as u8;
         let ghost w0 = w@;
-        w.push(b);
+        w[o + j] = b;
         proof {
             assert(w@.take(o as int) =~= w0.take(o as int));
             assert(w@[o + j] == region_at(q@, pn_len as int, frames@, j as int));
@@ -214,21 +251,21 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         }
     }
     let nn = nonce(&k.iv, pn);
-    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d);
+    let Ghost(ws) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), &*w, o, d, out, y);
     let ghost wv = h + spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), h, p);
     proof {
-        assert(r@ == wv);
+        assert(out@ == wv);
     }
-    let Ghost(wh) = apply_hp(&mut r, 0, o, &k.hp);
+    let Ghost(wh) = apply_hp(out, 0, o, &k.hp);
     proof {
         reveal(rfc_hp_apply);
         assert(rfc_hp_apply(wv, o as nat, rfc_hp_mask(k.hp@, rfc_sample(wv, o as nat))).len() == wv.len());
-        assert(r@.take(0) + rfc_hp_apply(wv.skip(0), o as nat, rfc_hp_mask(k.hp@, rfc_sample(wv.skip(0), o as nat)))
-            =~= r@);
+        assert(out@.take(0) + rfc_hp_apply(wv.skip(0), o as nat, rfc_hp_mask(k.hp@, rfc_sample(wv.skip(0), o as nat)))
+            =~= out@);
         assert(wv.skip(0) =~= wv);
     }
-    // the allocation, then one iteration per byte of w (t - 16)
-    (r, Ghost((t - 15) as nat + ws + wh))
+    // the buffer, then one iteration per byte of w (t - 16)
+    Ghost((t - 15) as nat + ws + wh)
 }
 
 /// RFC 9001 §5.4.2, §5.3, §9.5 on receipt (a CT root): `rfc_open_ct`, with the plaintext followed by `pn_len - 1`
@@ -236,7 +273,6 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
 /// bytes, the packet number is read and decoded under masks, and the AEAD's split is selected
 /// (`aes128_gcm_open_sel`), so nothing before the tag compare's accept/reject depends on the packet number or its
 /// length.
-#[verifier::spinoff_prover]
 #[ct::secret(k)] #[ct::public(pkt, o, largest)]
 pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
     requires
@@ -252,12 +288,46 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
         },
         r.1@ <= c_open_ct(pkt@.len()),
 {
+    // the plaintext, the unmasked packet and GCTR's buffer, at their public lengths
+    let n = pkt.len() - o - 17;
+    let mut out: Vec<u8> = vec![0u8; n];
+    let mut u: Vec<u8> = vec![0u8; pkt.len()];
+    let mut y: Vec<u8> = vec![0u8; n];
+    let (r, w) = open_ct_into(pkt, o, k, largest, out.as_mut_slice(), u.as_mut_slice(), y.as_mut_slice());
+    match r {
+        None => (None, w),
+        Some((p, b)) => (Some((p, b, out)), w),
+    }
+}
+
+/// `open_ct` into `out` (the packet's length minus `o + 17` bytes): a CT root that allocates nothing (CTASM-R17).
+/// The packet is unmasked into `u` (its length) and GCTR writes into `y` (`out`'s length).
+#[verifier::spinoff_prover]
+#[ct::secret(k, out, u, y)] #[ct::public(pkt, o, largest)]
+#[inline(never)]
+pub fn open_ct_into(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>, out: &mut [u8], u: &mut [u8], y: &mut [u8]) -> (r: (Option<(u64, u8)>, Ghost<nat>))
+    requires
+        o >= 1,
+        o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
+        largest matches Some(l) ==> l < PN_MAX,
+        old(out)@.len() == pkt@.len() - o - 17,
+        old(u)@.len() == pkt@.len(),
+        old(y)@.len() == pkt@.len() - o - 17,
+    ensures
+        match rfc_open_ct(pkt@, o as nat, k@, largest) {
+            None => r.0 is None,
+            Some((pn, b0, pt)) => r.0 matches Some((p, b)) && p == pn && b == b0 && final(out)@ == pt + zeros(
+                (spec_pn_len(b0) - 1) as nat,
+            ),
+        },
+        r.1@ <= c_open_ct(pkt@.len()),
+{
     hide(spec_aes128_encrypt);
     hide(spec_gcm_open);
     hide(rfc_decode_pn);
     hide(rfc_nonce);
-    let (u, Ghost(wu)) = remove_hp(pkt, o, &k.hp);
-    let us = u.as_slice();
+    let Ghost(wu) = remove_hp_into(pkt, o, &k.hp, u);
+    let us = &*u;
     let ghost uv = u@;
     assert(uv.len() == pkt@.len());
     let b0 = us[0];
@@ -271,15 +341,13 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     assert(us@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
     let nn = nonce(&k.iv, pn);
-    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d);
+    let (ok, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d, out, y);
     let ghost work = wu + wa;
     proof {
         assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));
     }
-    match res {
-        None => (None, Ghost(work)),
-        Some(v) => (Some((pn, b0, v)), Ghost(work)),
-    }
+    let r = if ok { Some((pn, b0)) } else { None };
+    (r, Ghost(work))
 }
 
 } // verus!
