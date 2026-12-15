@@ -138,10 +138,12 @@ pub fn cong_got_x(a: &AbsState, r: &NumRel, b: &AbsState, c: Cong) -> (res: bool
     let mut i = 0;
     while i < r.cong.len()
         invariant i <= r.cong@.len(), forall|k: int| 0 <= k < i ==> !cong_le(r.cong@[k], c),
+            compat(a@.gpr, a@.stk, b@.gpr, b@.stk, c.v),
         decreases r.cong.len() - i,
     {
         if cong_le_x(r.cong[i], c) {
             assert(cong_le(r@.cong[i as int], c));
+            assert(compat(a@.gpr, a@.stk, b@.gpr, b@.stk, c.v));
             return true;
         }
         i += 1;
@@ -360,16 +362,17 @@ pub fn got_x(a: &AbsState, r: &NumRel, b: &AbsState, g: Fact) -> (res: bool)
     }
     let mut i1 = 0;
     while i1 < n
-        invariant i1 <= n, n == r.facts@.len(),
+        invariant i1 <= n, n == r.facts@.len(), fact_compat(a@.gpr, a@.stk, b@.gpr, b@.stk, g),
         decreases n - i1,
     {
         let mut i2 = 0;
         while i2 < n
-            invariant i2 <= n, i1 < n, n == r.facts@.len(),
+            invariant i2 <= n, i1 < n, n == r.facts@.len(), fact_compat(a@.gpr, a@.stk, b@.gpr, b@.stk, g),
             decreases n - i2,
         {
             if let Some((l1, l2)) = comb_x(r.facts[i1], r.facts[i2], g) {
                 assert(comb_ok(r@.facts[i1 as int], r@.facts[i2 as int], g, l1 as int, l2 as int));
+                assert(fact_compat(a@.gpr, a@.stk, b@.gpr, b@.stk, g));
                 return true;
             }
             i2 += 1;
@@ -456,23 +459,24 @@ pub fn cong_at_x(cs: &Vec<Cong>, v: Var) -> (r: Option<Cong>)
     None
 }
 
+fn same_mod(x: u8, y: u8, t: u8) -> (r: bool)
+    requires t <= 6,
+    ensures r == (x as int % (pow2(t as nat) as int) == y as int % (pow2(t as nat) as int)),
+{
+    let m = p2_x(t);
+    x % m == y % m
+}
+
 pub fn cong_join_x(x: Cong, y: Cong) -> (r: Cong)
     requires x.t <= 6, y.t <= 6,
     ensures r == cong_join(x, y),
 {
     let ghost t0: nat = if x.t <= y.t { x.t as nat } else { y.t as nat };
     let mut t = if x.t <= y.t { x.t } else { y.t };
-    loop
+    while t > 0 && !same_mod(x.r, y.r, t)
         invariant t <= 6, cj(x.r as int, y.r as int, t0) == cj(x.r as int, y.r as int, t as nat),
         decreases t,
     {
-        if t == 0 {
-            break;
-        }
-        let m = p2_x(t);
-        if x.r % m == y.r % m {
-            break;
-        }
         t -= 1;
     }
     let m = p2_x(t);
