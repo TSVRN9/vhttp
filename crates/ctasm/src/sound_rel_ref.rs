@@ -336,9 +336,19 @@ proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg
     lemma_jcc_w(e, f, pc, a, s, c, tg, n, succ, t);
     let next = (pc + n) as u64;
     if tg != next {
-        if j == 0 { if !cond(c, s.flags)->Some_0 { lemma_wrap_inj(f.b as int, next, tg); } }
-        else if cond(c, s.flags)->Some_0 { lemma_wrap_inj(f.b as int, next, tg); }
+        lemma_jcc_edge(f.b as int, tg, next, cond(c, s.flags)->Some_0, t.rip, j, succ[0].0, succ[1].0);
     }
+}
+
+/// The edge a `jcc` lands on (its `rip`) is the target exactly when the condition held, the target not being the
+/// fall-through.
+proof fn lemma_jcc_edge(fb: int, tg: u64, next: u64, cnd: bool, rip: u64, j: int, s0: u64, s1: u64)
+    requires
+        s0 == tg, s1 == next, tg != next, j == 0 || j == 1, rip == wrap(fb + if j == 0 { s0 } else { s1 }),
+        rip == if cnd { wrap(fb + tg) } else { wrap(fb + next) },
+    ensures cnd == (j == 0),
+{
+    if j == 0 { if !cnd { lemma_wrap_inj(fb, next, tg); } } else if cnd { lemma_wrap_inj(fb, next, tg); }
 }
 
 /// A `jcc` edge's facts.
