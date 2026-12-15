@@ -76,7 +76,7 @@ pub fn win_le_x(x: AbsVal, y: AbsVal) -> (r: bool)
         return false;
     }
     match x.kind {
-        Kind::Num | Kind::Ptr(_) => y.range.lo <= x.range.lo && below_x(x.range.hi, y.range.lo),
+        Kind::Num | Kind::Ptr(_) => y.range.lo <= x.range.lo && below_x(x.range.hi, y.range.lo) && below_x(y.range.hi, y.range.lo),
         _ => true,
     }
 }

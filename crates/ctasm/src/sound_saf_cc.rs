@@ -68,6 +68,7 @@ pub proof fn lemma_join_val_ok(f: Frame, a: AbsVal, b: AbsVal, x: u64)
                     assert(ptr_off(f, r, o, x) && j.lo <= o <= j.hi && lt_ok(f, j.lt, o));
                 }
             },
+            Kind::Num => reveal(num_win),
             _ => {},
         }
     }

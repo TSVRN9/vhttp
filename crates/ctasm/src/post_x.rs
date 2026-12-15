@@ -81,7 +81,7 @@ pub fn clear_cmp_x(a: &AbsState) -> (r: AbsState)
 pub fn vok_x(v: AbsVal) -> (r: bool)
     ensures r == vok(v),
 {
-    v.range.lo <= v.range.hi && (!matches!(v.kind, Kind::Num) || (0 <= v.range.lo && v.range.hi < 0x1_0000_0000_0000_0000))
+    v.range.lo <= v.range.hi && (!matches!(v.kind, Kind::Num) || (-0x1_0000_0000_0000_0000 < v.range.lo && v.range.hi < 0x1_0000_0000_0000_0000))
 }
 
 /// `ranges_ok`, for `check_cert` and `infer` to establish `post_x`'s premise.

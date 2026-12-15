@@ -75,7 +75,7 @@ pub open spec fn xop_pub(e: Env, a: AbsSt, o: Opnd, next: u64) -> bool {
 pub open spec fn post_data(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<AbsSt> {
     match i {
         Instr::Alu { op, w, dst, src } => post_alu(e, a, op, w, dst, src, next),
-        Instr::Mov { w, dst, src } => match rd(e, a, src, w, next) { Some(v) => wr(e, a, dst, w, v, next), None => None },
+        Instr::Mov { w, dst, src } => match rd(e, a, src, w, next) { Some(v) => wr(e, a, dst, w, simm(w, src, v), next), None => None },
         Instr::Movx { signed, w, src_w, dst, src } => match rd(e, a, src, src_w, next) {
             Some(v) => wr(e, a, Opnd::Reg(dst), w, if signed { sext(src_w, v) } else { v }, next),
             None => None,
@@ -112,6 +112,20 @@ pub open spec fn post_data(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<AbsS
         Instr::RepStos { w } => post_rep(e, a, w, false),
         _ => None,
     }
+}
+
+/// A 64-bit move of a negative immediate writes its signed window (§15.2 N2: `mov $-1` starts a counter at `-1`).
+pub open spec fn simm(w: Width, src: Opnd, v: AbsVal) -> AbsVal {
+    match src {
+        Opnd::Imm(i) => if w == Width::W8 && i < 0 { num(0, Range { lo: i as i128, hi: i as i128, lt: None }) } else { v },
+        _ => v,
+    }
+}
+
+/// `neg`: a 64-bit number's window is `0` minus it (§15.2 N2: `sub_range`'s window), else every `w`-wide value.
+pub open spec fn neg_val(w: Width, p: AbsVal) -> AbsVal {
+    num(pfx8(p.sec) & wmask(w), if w == Width::W8 && p.kind is Num { sub_range(Width::W8, cst(Width::W8, 0).range, p.range, false) }
+        else { full_w(w) })
 }
 
 /// The sign extension of a `w`-wide value to 64 bits: its upper lanes are its top lane's.
@@ -160,17 +174,15 @@ pub open spec fn nz8(c: int) -> u8 { mk8(|j: int| (c / pow2_8(j)) % 256 != 0) }
 pub open spec fn pow2_8(j: int) -> int { vstd::arithmetic::power2::pow2((8 * j) as nat) as int }
 
 /// A public exact number.
-pub open spec fn known(v: AbsVal) -> bool { v.sec == 0 && v.kind is Num && exact(v.range) }
+pub open spec fn known(v: AbsVal) -> bool { v.sec == 0 && v.kind is Num && 0 <= v.range.lo && exact(v.range) }
+
+/// The largest `w`-wide value `v` may read as: a number's bound when its window lies in `[0, 2^64)` (§15.2 N2).
+pub open spec fn uhi(w: Width, v: AbsVal) -> int { if v.kind is Num && 0 <= v.range.lo { v.range.hi as int } else { wmod(w) - 1 } }
 
 /// `p & q`: a lane is public when either side's byte is a known zero.
 pub open spec fn and_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
     let sec = if known(q) { p.sec & nz8(q.range.lo as int) } else if known(p) { q.sec & nz8(p.range.lo as int) } else { p.sec | q.sec };
-    let hi: int = match (p.kind, q.kind) {
-        (Kind::Num, Kind::Num) => if p.range.hi < q.range.hi { p.range.hi as int } else { q.range.hi as int },
-        (Kind::Num, _) => p.range.hi as int,
-        (_, Kind::Num) => q.range.hi as int,
-        _ => wmod(w) - 1,
-    };
+    let hi: int = if uhi(w, p) < uhi(w, q) { uhi(w, p) } else { uhi(w, q) };
     num(sec & wmask(w), num_w(w, 0, hi, None))
 }
 
@@ -339,7 +351,7 @@ pub open spec fn post_un(e: Env, a: AbsSt, op: Unary, w: Width, dst: Opnd, next:
             let lo = bit8(p.sec, 0);
             match op {
                 Unary::Not => wr(e, a, dst, w, num(p.sec & wmask(w), full_w(w)), next),
-                Unary::Neg => wr(e, with_flags(a, fl_arith(all, lo)), dst, w, num(pfx8(p.sec) & wmask(w), full_w(w)), next),
+                Unary::Neg => wr(e, with_flags(a, fl_arith(all, lo)), dst, w, neg_val(w, p), next),
                 Unary::Inc | Unary::Dec => {
                     let f = fl6(a.flags[0], ft(lo), ft(lo), ft(all), ft(all), ft(all));
                     let v = if op is Inc { add_val(w, p, cst(w, 1)) } else { sub_val(w, p, cst(w, 1)) };

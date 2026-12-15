@@ -47,10 +47,12 @@ pub open spec fn add_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
 
 /// The range of `x + y`, `y` a number: its unsigned range when it carries a bound, else its signed delta. A pointer
 /// offset (`ptr`) needs no wrap check: offsets are modulo 2^64.
+#[verifier::opaque]
 pub open spec fn add_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = if dl == dh { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
-    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else { num_w(w, x.lo + dl, x.hi + dh, lt) }
+    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else if w == Width::W8 { win8(x.lo + dl, x.hi + dh, lt) }
+        else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo + dl, x.hi + dh, lt) } else { full_w(w) }
 }
 
 /// `p - q` at width `w`: a pointer minus a number stays a pointer; two pointers into one region give a number.
@@ -58,17 +60,19 @@ pub open spec fn sub_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
     let sec = pfx8(p.sec | q.sec) & wmask(w);
     match (p.kind, q.kind) {
         (Kind::Ptr(r), Kind::Num) if w == Width::W8 => AbsVal { sec, kind: Kind::Ptr(r), range: sub_range(Width::W8, p.range, q.range, true) },
-        (Kind::Ptr(r1), Kind::Ptr(r2)) if w == Width::W8 && r1 == r2 => num(sec, num_w(Width::W8, p.range.lo - q.range.hi,
+        (Kind::Ptr(r1), Kind::Ptr(r2)) if w == Width::W8 && r1 == r2 => num(sec, win8(p.range.lo - q.range.hi,
             p.range.hi - q.range.lo, if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None })),
         (Kind::Num, Kind::Num) => num(sec, sub_range(w, p.range, q.range, false)),
         _ => num(sec, full_w(w)),
     }
 }
 
+#[verifier::opaque]
 pub open spec fn sub_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = lt_add(x.lt, -dl);
-    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else { num_w(w, x.lo - dh, x.hi - dl, lt) }
+    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else if w == Width::W8 { win8(x.lo - dh, x.hi - dl, lt) }
+        else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo - dh, x.hi - dl, lt) } else { full_w(w) }
 }
 
 /// `v * s` (an index register scaled): a carry moves data up only.
@@ -76,14 +80,15 @@ pub open spec fn scale_val(v: AbsVal, s: u8) -> AbsVal {
     if s == 1 {
         v
     } else {
-        num(pfx8(v.sec), if v.kind is Num && 0 <= v.range.lo { num_w(Width::W8, v.range.lo * s, v.range.hi * s, None) }
+        num(pfx8(v.sec), if v.kind is Num { win8(v.range.lo * s, v.range.hi * s, None) }
             else { full_w(Width::W8) })
     }
 }
 
 /// `v` read as a `w`-wide number under the length ranges `l` (DOM-LEN): a length-relative value `len_k + o` whose
 /// every reading stays in `[0, 2^64)` is the number in `[lo_k + o.lo, hi_k + o.hi]` below `len_k + o.hi + 1`; one
-/// that may wrap is, at width 8, any 64-bit number; anything else is itself.
+/// that may wrap is, at width 8, any 64-bit number; a number whose window leaves `[0, 2^64)` reads, at width 8, as any
+/// 64-bit number (§15.2 N2: the unsigned view); anything else is itself.
 pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
     match v.kind {
         Kind::Ptr(Region::Len(k)) => if k < l.len() && 0 <= l[k as int].0 + v.range.lo
@@ -96,6 +101,7 @@ pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
         } else {
             v
         },
+        Kind::Num => if w == Width::W8 && v.range.lo < 0 { num(v.sec, full_w(Width::W8)) } else { v },
         _ => v,
     }
 }

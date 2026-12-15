@@ -92,6 +92,7 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     reveal(span_rel);
     reveal(ea_base);
     reveal(ea_idx);
+    reveal(add_range);
 }
 
 /// `rdi + rcx + 1 <= len_0`: the fact the relational rule reads (CT-ASM NUM §15.3).

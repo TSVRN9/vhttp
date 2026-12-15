@@ -105,6 +105,16 @@ pub open spec fn num_w(w: Width, lo: int, hi: int, lt: Option<(Sym, i64)>) -> Ra
 
 pub open spec fn exact(r: Range) -> bool { r.lo == r.hi }
 
+/// A 64-bit number's signed window (§15.2 N2): `[lo, hi]` kept as it is inside `(-2^64, 2^64)`; one that leaves it
+/// moves by 2^64 back inside (its bound dropped: the representative changed), and every value if it cannot. Opaque:
+/// `sound_val::lemma_win8` is what reads it.
+#[verifier::opaque]
+pub open spec fn win8(lo: int, hi: int, lt: Option<(Sym, i64)>) -> Range {
+    let (l, h, t) = if hi >= two64() { (lo - two64(), hi - two64(), None) } else if lo <= -two64() { (lo + two64(), hi + two64(), None) }
+        else { (lo, hi, lt) };
+    if -two64() < l && h < two64() && h - l < two64() { Range { lo: l as i128, hi: h as i128, lt: t } } else { full_w(Width::W8) }
+}
+
 /// A number range as a signed delta of width `w`: when every value is at or above half the modulus, the value
 /// minus the modulus (`add rsp, -8` reads `2^64 - 8`, which moves a pointer by `-8`).
 pub open spec fn sdelta(w: Width, r: Range) -> (int, int) {
@@ -123,14 +133,14 @@ pub open spec fn top8() -> AbsVal { num(0xff, full_w(Width::W8)) }
 pub open spec fn ptr_at(r: Region, o: int) -> AbsVal { AbsVal { sec: 0, kind: Kind::Ptr(r), range: rng(o, o, None) } }
 
 /// Is `v` a number whose `w`-wide reading is itself (so a `w`-wide compare is on `v`)?
-pub open spec fn fits(w: Width, v: AbsVal) -> bool { v.kind is Num && w != Width::W16 && (w == Width::W8 || v.range.hi < wmod(w)) }
+pub open spec fn fits(w: Width, v: AbsVal) -> bool { v.kind is Num && 0 <= v.range.lo && w != Width::W16 && (w == Width::W8 || v.range.hi < wmod(w)) }
 
 /// The `w`-wide reading of a 64-bit value (`v mod 2^(8w)`): a narrower reading of a pointer is a number.
 pub open spec fn trunc(w: Width, v: AbsVal) -> AbsVal {
     if w == Width::W8 {
         v
     } else {
-        num(v.sec & wmask(w), if v.kind is Num && v.range.hi < wmod(w) { v.range } else { full_w(w) })
+        num(v.sec & wmask(w), if v.kind is Num && 0 <= v.range.lo && v.range.hi < wmod(w) { v.range } else { full_w(w) })
     }
 }
 

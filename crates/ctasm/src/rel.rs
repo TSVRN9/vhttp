@@ -131,9 +131,11 @@ pub open spec fn rel_ok(e: Env, f: Frame, a: AbsSt, s: MState) -> bool {
 // ---- when a variable means the same in two states (R-A1) ----
 
 /// `y`'s representative of a value `x` describes is `x`'s: the same kind, and `y`'s window holds `x`'s with `x`'s top
-/// under `y`'s `lo + 2^64` (no re-normalisation).
+/// under `y`'s `lo + 2^64` (no re-normalisation). `y`'s window is itself under 2^64 wide, so a variable whose window
+/// is wider (NUM-W's R-W5: a join such as `[-1, 2^64 - 1]`) keeps no fact on either side.
 pub open spec fn win_le(x: AbsVal, y: AbsVal) -> bool {
-    x.kind == y.kind && ((x.kind is Num || x.kind is Ptr) ==> y.range.lo <= x.range.lo && x.range.hi < y.range.lo + two64())
+    x.kind == y.kind && ((x.kind is Num || x.kind is Ptr) ==> y.range.lo <= x.range.lo && x.range.hi < y.range.lo + two64()
+        && y.range.hi < y.range.lo + two64())
 }
 
 /// `v` means in the state with `(gb, sb)` what it means in the state with `(ga, sa)`.

@@ -296,6 +296,7 @@ pub proof fn lemma_setcc_ref(e: Env, f: Frame, ctx: Ctx, a: AbsSt, cc: Cond, r: 
         let q = choose|q: int| #[trigger] ptr_off(f, gpr(rb, fact_reg(fc)).kind->Ptr_0, q, s.gpr[kf])
             && gpr(rb, fact_reg(fc)).range.lo <= q <= gpr(rb, fact_reg(fc)).range.hi && lt_ok(f, gpr(rb, fact_reg(fc)).range.lt, q);
     }
+    if gpr(rb, fact_reg(fc)).kind is Num { crate::sound_val::lemma_win_val(f, gpr(rb, fact_reg(fc)), s.gpr[kf]); }
     assert(!dead(rb, fc));
     assert(decided(a, cc) == Some(b));
     let old = s.gpr[gpr_index(r) as int];

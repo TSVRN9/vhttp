@@ -7,7 +7,7 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{add_range, add_val, sub_range, sub_val};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, and_val, fl_arith, fl_logic, ft, known, nz8, pow2_8, sext};
+use crate::judge_post::{alu_abs, alu_fl, and_val, fl_arith, fl_logic, ft, known, nz8, pow2_8, sext, uhi};
 #[cfg(verus_keep_ghost)]
 use crate::sem_alu::{alu_flags, alu_val};
 #[cfg(verus_keep_ghost)]
@@ -23,7 +23,8 @@ use crate::sound_bytes::{
 #[cfg(verus_keep_ghost)]
 use crate::sound_lane::{lemma_bit8_mk8, lemma_byte_mod, lemma_pow256_pos};
 #[cfg(verus_keep_ghost)]
-use crate::sound_val::{lemma_add_val, lemma_delta, lemma_ff, lemma_lt_add, lemma_wrap_add, lemma_wrap_m};
+use crate::sound_val::{lemma_add_val, lemma_delta, lemma_ff, lemma_lt_add, lemma_win8, lemma_win_unsigned, lemma_win_val, lemma_wrap_add,
+    lemma_wrap_m};
 #[cfg(verus_keep_ghost)]
 use crate::sound_lane::lemma_wrap_id;
 #[cfg(verus_keep_ghost)]
@@ -103,81 +104,115 @@ pub proof fn lemma_sext_byte_alu_mov(w: Width, x: u64, j: int)
         byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
             else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
 {
+    match w {
+        Width::W1 => lemma_sext_byte1_alu_mov(w, x, j),
+        Width::W2 => lemma_sext_byte2_alu_mov(w, x, j),
+        _ => lemma_sext_byte4_alu_mov(w, x, j),
+    }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W1.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte1_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W1, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
     let z = wrap(sx(w, x as nat));
     lemma_byte_div_alu_mov(z, j);
     lemma_byte_div_alu_mov(x, j);
     lemma_wmod_pow(w);
-    match w {
-        Width::W1 => {
-            if x >= 0x80 {
-                assert(z as int == x as int + 0xffff_ffff_ffff_ff00int);
-                assert(x < 0x100 ==> (x | 0xffff_ffff_ffff_ff00) == ((x + 0xffff_ffff_ffff_ff00) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_ffff_ff00));
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x80 ==> ((x / 0x100) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x80 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        Width::W2 => {
-            if x >= 0x8000 {
-                assert(z as int == x as int + 0xffff_ffff_ffff_0000int);
-                assert(x < 0x1_0000 ==> (x | 0xffff_ffff_ffff_0000) == ((x + 0xffff_ffff_ffff_0000) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_ffff_0000));
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x8000 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        Width::W4 => {
-            if x >= 0x8000_0000 {
-                assert(z as int == x as int + 0xffff_ffff_0000_0000int);
-                assert(x < 0x1_0000_0000 ==> (x | 0xffff_ffff_0000_0000) == ((x + 0xffff_ffff_0000_0000) as u64)) by (bit_vector);
-                assert(z == (x | 0xffff_ffff_0000_0000));
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000) % 0x100) == ((x / 0x1_0000) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000) % 0x100) == ((x / 0x100_0000) % 0x100)) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-                assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
-            } else {
-                assert(z == x);
-                assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-                assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
-            }
-        },
-        _ => {},
-    }
+        if x >= 0x80 {
+            assert(z as int == x as int + 0xffff_ffff_ffff_ff00int);
+            assert(x < 0x100 ==> (x | 0xffff_ffff_ffff_ff00) == ((x + 0xffff_ffff_ffff_ff00) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_ffff_ff00));
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x100 ==> (((x | 0xffff_ffff_ffff_ff00) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x80 ==> ((x / 0x100) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x80 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W2.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte2_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W2, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
+    let z = wrap(sx(w, x as nat));
+    lemma_byte_div_alu_mov(z, j);
+    lemma_byte_div_alu_mov(x, j);
+    lemma_wmod_pow(w);
+        if x >= 0x8000 {
+            assert(z as int == x as int + 0xffff_ffff_ffff_0000int);
+            assert(x < 0x1_0000 ==> (x | 0xffff_ffff_ffff_0000) == ((x + 0xffff_ffff_ffff_0000) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_ffff_0000));
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000 ==> (((x | 0xffff_ffff_ffff_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x8000 ==> ((x / 0x1_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
+}
+
+/// `lemma_sext_byte_alu_mov` at width W4.
+#[verifier::spinoff_prover]
+proof fn lemma_sext_byte4_alu_mov(w: Width, x: u64, j: int)
+    requires w == Width::W4, (x as nat) < wmod(w), 0 <= j < 8,
+    ensures
+        byte_of(wrap(sx(w, x as nat)) as int, j) == if j < width_bytes(w) { byte_of(x as int, j) }
+            else if crate::sem_core::msb(w, x as nat) { 0xffu8 } else { 0u8 },
+{
+    let z = wrap(sx(w, x as nat));
+    lemma_byte_div_alu_mov(z, j);
+    lemma_byte_div_alu_mov(x, j);
+    lemma_wmod_pow(w);
+        if x >= 0x8000_0000 {
+            assert(z as int == x as int + 0xffff_ffff_0000_0000int);
+            assert(x < 0x1_0000_0000 ==> (x | 0xffff_ffff_0000_0000) == ((x + 0xffff_ffff_0000_0000) as u64)) by (bit_vector);
+            assert(z == (x | 0xffff_ffff_0000_0000));
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1) % 0x100) == ((x / 0x1) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100) % 0x100) == ((x / 0x100) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000) % 0x100) == ((x / 0x1_0000) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000) % 0x100) == ((x / 0x100_0000) % 0x100)) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x1_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+            assert(x < 0x1_0000_0000 ==> (((x | 0xffff_ffff_0000_0000) / 0x100_0000_0000_0000) % 0x100) == 0xff) by (bit_vector);
+        } else {
+            assert(z == x);
+            assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x1_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+            assert(x < 0x8000_0000 ==> ((x / 0x100_0000_0000_0000) % 0x100) == 0) by (bit_vector);
+        }
 }
 
 /// A source width `sext` is sound for.
@@ -270,18 +305,20 @@ pub proof fn lemma_delta_w_alu_mov(w: Width, q: Range, y: u64) -> (d: int)
     }
 }
 
-/// A number plus a number, at width `w`.
+/// A number plus a number, at width `w` (not 64 bits: `lemma_add_val` has those).
 #[verifier::spinoff_prover]
 pub proof fn lemma_add_num_w_alu_mov(f: Frame, w: Width, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: u8)
     requires
-        w != Width::W16, p.kind is Num, q.kind is Num, (x as nat) < wmod(w), (y as nat) < wmod(w), val_ok(f, p, x), val_ok(f, q, y),
+        w != Width::W16, w != Width::W8, p.kind is Num, q.kind is Num, (x as nat) < wmod(w), (y as nat) < wmod(w), val_ok(f, p, x),
+        val_ok(f, q, y),
     ensures val_ok(f, num(sec, add_range(w, p.range, q.range, false)), ((x as nat + y as nat) % wmod(w)) as u64),
 {
+    reveal(add_range);
     let m = wmod(w) as int;
-    let d = lemma_delta_w_alu_mov(w, q.range, y);
-    let z = x as int + d;
     let (dl, dh) = if q.range.lt is None { sdelta(w, q.range) } else { (q.range.lo as int, q.range.hi as int) };
-    if 0 <= p.range.lo + dl && p.range.hi + dh < m {
+    if 0 <= p.range.lo && 0 <= q.range.lo && 0 <= p.range.lo + dl && p.range.hi + dh < m {
+        let d = lemma_delta_w_alu_mov(w, q.range, y);
+        let z = x as int + d;
         assert(0 <= z < m);
         if d == y {
             lemma_small_mod((x as nat + y as nat) as nat, wmod(w));
@@ -304,11 +341,14 @@ pub proof fn lemma_sub_num_w_alu_mov(f: Frame, w: Width, p: AbsVal, q: AbsVal, x
         w != Width::W16, p.kind is Num, q.kind is Num, (x as nat) < wmod(w), (y as nat) < wmod(w), val_ok(f, p, x), val_ok(f, q, y),
     ensures val_ok(f, num(sec, sub_range(w, p.range, q.range, false)), ((x as int - y as int) % wmod(w) as int) as u64),
 {
+    reveal(sub_range);
     let m = wmod(w) as int;
-    let d = lemma_delta_w_alu_mov(w, q.range, y);
-    let z = x as int - d;
     let (dl, dh) = if q.range.lt is None { sdelta(w, q.range) } else { (q.range.lo as int, q.range.hi as int) };
-    if 0 <= p.range.lo - dh && p.range.hi - dl < m {
+    if w == Width::W8 {
+        lemma_sub_num8_alu_mov(f, p, q, x, y, sec);
+    } else if 0 <= p.range.lo && 0 <= q.range.lo && 0 <= p.range.lo - dh && p.range.hi - dl < m {
+        let d = lemma_delta_w_alu_mov(w, q.range, y);
+        let z = x as int - d;
         assert(0 <= z < m);
         if d == y {
             lemma_small_mod(z as nat, wmod(w));
@@ -321,14 +361,37 @@ pub proof fn lemma_sub_num_w_alu_mov(f: Frame, w: Width, p: AbsVal, q: AbsVal, x
     }
 }
 
+/// A number minus a number at 64 bits: the representatives subtract (§15.2 N2).
+#[verifier::spinoff_prover]
+pub proof fn lemma_sub_num8_alu_mov(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: u8)
+    requires p.kind is Num, q.kind is Num, val_ok(f, p, x), val_ok(f, q, y),
+    ensures val_ok(f, num(sec, sub_range(Width::W8, p.range, q.range, false)), ((x as int - y as int) % wmod(Width::W8) as int) as u64),
+{
+    reveal(sub_range);
+    lemma_win_val(f, p, x);
+    let rp = num_rep(p.range, x);
+    let d = lemma_delta(f, q, y);
+    let o = rp - d;
+    let z = x as int - y as int;
+    let mm = 0x1_0000_0000_0000_0000int;
+    if o == z - mm { lemma_wrap_m(o); } else if o == z + mm { lemma_wrap_m(z); }
+    assert(wrap(o) == wrap(z));
+    let (dl, dh) = if q.range.lt is None { sdelta(Width::W8, q.range) } else { (q.range.lo as int, q.range.hi as int) };
+    lemma_wmod_pow(Width::W8);
+    lemma_lt_add(f, p.range.lt, rp, -dl);
+    lemma_lt_mono_alu_mov(f, lt_add(p.range.lt, -dl), rp - dl, o);
+    lemma_win8(f, sec, p.range.lo - dh, p.range.hi - dl, lt_add(p.range.lt, -dl), o, wrap(z));
+}
+
 /// A pointer minus a number.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sub_ptr_alu_mov(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: u8)
     requires p.kind == Kind::Ptr(r), val_ok(f, p, x), q.kind is Num, val_ok(f, q, y),
     ensures val_ok(f, AbsVal { sec, kind: Kind::Ptr(r), range: sub_range(Width::W8, p.range, q.range, true) }, wrap(x - y)),
 {
+    reveal(sub_range);
     let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi && lt_ok(f, p.range.lt, o);
-    let d = lemma_delta(q.range, y);
+    let d = lemma_delta(f, q, y);
     let o2 = o - d;
     let z = wrap(x - y);
     lemma_wrap_add(base(f, r) + o, -(y as int));
@@ -350,11 +413,11 @@ pub proof fn lemma_sub_ptr_alu_mov(f: Frame, r: Region, p: AbsVal, q: AbsVal, x:
     }
 }
 
-/// Two pointers into one region, subtracted.
+/// Two pointers into one region, subtracted: the offsets' difference, a window (§15.2 N2).
 #[verifier::spinoff_prover]
 pub proof fn lemma_sub_ptrs_alu_mov(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: u8)
     requires p.kind == Kind::Ptr(r), q.kind == Kind::Ptr(r), val_ok(f, p, x), val_ok(f, q, y),
-    ensures val_ok(f, num(sec, num_w(Width::W8, p.range.lo - q.range.hi, p.range.hi - q.range.lo,
+    ensures val_ok(f, num(sec, win8(p.range.lo - q.range.hi, p.range.hi - q.range.lo,
         if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None })), wrap(x - y)),
 {
     let o1 = choose|o: int| #[trigger] ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi && lt_ok(f, p.range.lt, o);
@@ -364,12 +427,11 @@ pub proof fn lemma_sub_ptrs_alu_mov(f: Frame, r: Region, p: AbsVal, q: AbsVal, x
     let b = base(f, r) + o2;
     lemma_sub_mod_noop(a, b, m);
     assert(wrap(x - y) == wrap(o1 - o2));
-    if 0 <= p.range.lo - q.range.hi && p.range.hi - q.range.lo < m {
-        lemma_wrap_id(o1 - o2);
-        if exact(q.range) {
-            lemma_lt_add(f, p.range.lt, o1, -(q.range.lo as int));
-        }
+    if exact(q.range) {
+        lemma_lt_add(f, p.range.lt, o1, -(q.range.lo as int));
     }
+    lemma_win8(f, sec, p.range.lo - q.range.hi, p.range.hi - q.range.lo,
+        if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None }, o1 - o2, wrap(x - y));
 }
 
 /// `add_val` describes the sum at width `w`.
@@ -477,12 +539,9 @@ pub proof fn lemma_alu_val_logic_alu_mov(f: Frame, op: Alu, w: Width, p: AbsVal,
     lemma_small_mod((x ^ y) as nat, wmod(w));
     let r = alu_val(op, w, x, y, false);
     if op is And || op is Test {
-        let hi: int = match (p.kind, q.kind) {
-            (Kind::Num, Kind::Num) => if p.range.hi < q.range.hi { p.range.hi as int } else { q.range.hi as int },
-            (Kind::Num, _) => p.range.hi as int,
-            (_, Kind::Num) => q.range.hi as int,
-            _ => wmod(w) - 1,
-        };
+        let hi: int = if uhi(w, p) < uhi(w, q) { uhi(w, p) } else { uhi(w, q) };
+        if p.kind is Num && 0 <= p.range.lo { lemma_win_unsigned(f, p, x); }
+        if q.kind is Num && 0 <= q.range.lo { lemma_win_unsigned(f, q, y); }
         assert(r == x & y);
         assert((x & y) as int <= hi);
     } else if op is Xor && same {
@@ -641,10 +700,14 @@ pub proof fn lemma_alu_lanes_arith_alu_mov(op: Alu, w: Width, p: AbsVal, q: AbsV
         same ==> (x1 == y1 && x2 == y2),
     ensures lanes_eq(alu_abs(op, w, p, q, csec, same).sec, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2)),
 {
+    hide(alu_abs);
+    hide(alu_val);
+    hide(lanes_eq);
     if same && (op is Sub || op is Cmp) {
-        assert(alu_val(op, w, x1, y1, c1) == 0u64);
-        assert(alu_val(op, w, x2, y2, c2) == 0u64);
-        assert(alu_abs(op, w, p, q, csec, same).sec == 0u8);
+        assert(alu_val(op, w, x1, y1, c1) == 0u64) by { reveal(alu_val); }
+        assert(alu_val(op, w, x2, y2, c2) == 0u64) by { reveal(alu_val); }
+        assert(alu_abs(op, w, p, q, csec, same).sec == 0u8) by { reveal(alu_abs); }
+        assert(lanes_eq(0u8, 0u64, 0u64)) by { reveal(lanes_eq); }
     } else {
         lemma_alu_val_zv_alu_mov(op, w, x1, y1, c1);
         lemma_alu_val_zv_alu_mov(op, w, x2, y2, c2);
@@ -880,15 +943,44 @@ pub proof fn lemma_alu_flags_def_alu_mov(op: Alu, w: Width, p: AbsVal, q: AbsVal
         &&& forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] fl[k], flag_at(f, k))
     }),
 {
-    let r = alu_val(op, w, x, y, c);
-    let fl = alu_fl(op, w, p, q, csec, same, alu_abs(op, w, p, q, csec, same));
+    lemma_alu_flags_def_any_alu_mov(op, w, p, q, x, y, c, csec, same, alu_abs(op, w, p, q, csec, same), alu_val(op, w, x, y, c));
+}
+
+/// `lemma_alu_flags_def_alu_mov` for any result value and any abstract one: which flags are defined depends on neither.
+#[verifier::spinoff_prover]
+pub proof fn lemma_alu_flags_def_any_alu_mov(op: Alu, w: Width, p: AbsVal, q: AbsVal, x: u64, y: u64, c: bool, csec: bool, same: bool,
+    rv: AbsVal, r: u64)
+    requires w != Width::W16,
+    ensures ({
+        let fl = alu_fl(op, w, p, q, csec, same, rv);
+        let f = alu_flags(op, w, x, y, c, r);
+        &&& fl.len() == 6
+        &&& forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] fl[k], flag_at(f, k))
+    }),
+{
+    hide(flags_add);
+    hide(flags_sub);
+    hide(flags_logic);
+    let (fa, fs, fg) = (flags_add(w, x, y, c), flags_sub(w, x, y, c), flags_logic(w, r));
+    let (fa0, fs0) = (flags_add(w, x, y, false), flags_sub(w, x, y, false));
+    lemma_flags_some_alu_mov(w, x, y, c, r);
+    lemma_flags_some_alu_mov(w, x, y, false, r);
+    let fl = alu_fl(op, w, p, q, csec, same, rv);
     let f = alu_flags(op, w, x, y, c, r);
     assert(fl.len() == 6);
-    assert forall|k: int| 0 <= k < 6 implies flag_ok(#[trigger] fl[k], flag_at(f, k)) by {
-        if op is And || op is Or || op is Xor || op is Test {
-            assert(flags_logic(w, r).cf is Some && flags_logic(w, r).of is Some && flags_logic(w, r).pf is Some);
-        }
-    }
+    assert forall|k: int| 0 <= k < 6 implies flag_ok(#[trigger] fl[k], flag_at(f, k)) by {}
+}
+
+/// Every flag of an add or subtract is defined, and all but AF of a logic op.
+#[verifier::spinoff_prover]
+pub proof fn lemma_flags_some_alu_mov(w: Width, x: u64, y: u64, c: bool, r: u64)
+    ensures ({
+        let (fa, fs, fg) = (flags_add(w, x, y, c), flags_sub(w, x, y, c), flags_logic(w, r));
+        &&& fa.cf is Some && fa.pf is Some && fa.af is Some && fa.zf is Some && fa.sf is Some && fa.of is Some
+        &&& fs.cf is Some && fs.pf is Some && fs.af is Some && fs.zf is Some && fs.sf is Some && fs.of is Some
+        &&& fg.cf is Some && fg.pf is Some && fg.zf is Some && fg.sf is Some && fg.of is Some
+    }),
+{
 }
 
 /// A logic result's public flags are equal when its public lanes are.

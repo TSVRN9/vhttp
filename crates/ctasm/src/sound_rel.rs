@@ -170,6 +170,26 @@ pub proof fn lemma_fm_comb(n: spec_fn(Var) -> int, f1: Fact, f2: Fact, g: Fact, 
 
 // ---- one value per variable (R-A1) ----
 
+/// R0's representative (`rel::rep`, anchored at a window's `lo`) is NUM-W's (`sound::num_rep`): a number `x`
+/// describes has `num_rep` as its representative under any window `y` from at or below `x`'s `lo` past `x`'s top
+/// (`x`'s own included).
+pub proof fn lemma_rep_num(f: Frame, x: AbsVal, y: AbsVal, v: u64)
+    requires x.kind is Num, y.kind is Num, val_ok(f, x, v), y.range.lo <= x.range.lo, x.range.hi < y.range.lo + two64(),
+    ensures rep(f, y, v) == num_rep(x.range, v),
+{
+    let m = two64();
+    let r = num_rep(x.range, v);
+    crate::sound_val::lemma_win_val(f, x, v);
+    assert(0 <= r - y.range.lo < m);
+    if r == v as int {
+        lemma_small_mod((v as int - y.range.lo) as nat, m as nat);
+    } else {
+        assert(v as int - y.range.lo == m * 1 + (r - y.range.lo));
+        lemma_mod_multiples_vanish(1, r - y.range.lo, m);
+        lemma_small_mod((r - y.range.lo) as nat, m as nat);
+    }
+}
+
 /// A value `x` describes has the same representative under any `y` it is `win_le` to.
 pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
     requires win_le(x, y), val_ok(f, x, v),
@@ -178,8 +198,8 @@ pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
     let m = two64();
     match x.kind {
         Kind::Num => {
-            lemma_small_mod((v as int - x.range.lo) as nat, m as nat);
-            lemma_small_mod((v as int - y.range.lo) as nat, m as nat);
+            lemma_rep_num(f, x, x, v);
+            lemma_rep_num(f, x, y, v);
         },
         Kind::Ptr(r) => {
             let o = choose|o: int| #[trigger] ptr_off(f, r, o, v) && x.range.lo <= o <= x.range.hi && lt_ok(f, x.range.lt, o);

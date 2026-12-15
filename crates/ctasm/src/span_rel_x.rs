@@ -253,7 +253,7 @@ pub fn rep_rel_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, eb
         return None;
     }
     // `rcx` a number (`vok`): its end times `eb` is under 2^67; `p`'s end is above `-d`, so only an overflow past i128 fails.
-    proof { assert(0 <= c.range.hi * eb < 0x8_0000_0000_0000_0000) by (nonlinear_arith) requires 0 <= c.range.hi < two64(), 1 <= eb <= 8; }
+    proof { assert(-0x8_0000_0000_0000_0000 < c.range.hi * eb < 0x8_0000_0000_0000_0000) by (nonlinear_arith) requires -two64() < c.range.hi < two64(), 1 <= eb <= 8; }
     if p.range.hi.checked_add(c.range.hi * eb).is_none() {
         return None;
     }

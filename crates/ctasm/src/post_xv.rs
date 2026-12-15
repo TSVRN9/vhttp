@@ -19,9 +19,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// A value whose range ends are ordered, a number's inside `[0, 2^64)`.
+/// A value whose range ends are ordered, a number's window inside `(-2^64, 2^64)` (§15.2 N2).
 pub open spec fn vok(v: AbsVal) -> bool {
-    v.range.lo <= v.range.hi && (v.kind is Num ==> 0 <= v.range.lo && v.range.hi < two64())
+    v.range.lo <= v.range.hi && (v.kind is Num ==> -two64() < v.range.lo && v.range.hi < two64())
 }
 
 // ---- widths and lane masks ----
@@ -166,7 +166,7 @@ pub fn lt_sub_x(lt: Option<(Sym, i64)>, d: i128) -> (r: Option<(Sym, i64)>)
 }
 
 pub fn sdelta_x(w: Width, r: Range) -> (d: (i128, i128))
-    requires w != Width::W16, 0 <= r.lo <= r.hi < two64(),
+    requires w != Width::W16, -two64() < r.lo <= r.hi < two64(),
     ensures (d.0 as int, d.1 as int) == sdelta(w, r), d.0 <= d.1, -two64() < d.0, d.1 < two64(),
 {
     let m = wmod_x(w);
@@ -175,11 +175,22 @@ pub fn sdelta_x(w: Width, r: Range) -> (d: (i128, i128))
 
 /// A number range `y`'s delta (`add_range`, `sub_range`).
 pub fn delta_x(w: Width, y: Range) -> (d: (i128, i128))
-    requires w != Width::W16, 0 <= y.lo <= y.hi < two64(),
+    requires w != Width::W16, -two64() < y.lo <= y.hi < two64(),
     ensures (d.0 as int, d.1 as int) == (if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) }), d.0 <= d.1,
         -two64() < d.0, d.1 < two64(),
 {
     if y.lt.is_none() { sdelta_x(w, y) } else { (y.lo, y.hi) }
+}
+
+/// `win8(lo, hi, lt)` for `lo <= hi` inside `(-2^65, 2^65)`.
+pub fn win8_x(lo: i128, hi: i128, lt: Option<(Sym, i64)>) -> (r: Range)
+    requires lo <= hi, -2 * two64() < lo, hi < 2 * two64(),
+    ensures r == win8(lo as int, hi as int, lt), r.lo <= r.hi, -two64() < r.lo, r.hi < two64(),
+{
+    proof { reveal(win8); }
+    let m: i128 = 0x1_0000_0000_0000_0000;
+    let (l, h, t) = if hi >= m { (lo - m, hi - m, None) } else if lo <= -m { (lo + m, hi + m, None) } else { (lo, hi, lt) };
+    if -m < l && h < m && h - l < m { Range { lo: l, hi: h, lt: t } } else { full_w_x(Width::W8) }
 }
 
 /// `rng(lo, hi, lt)` for `lo <= hi` given as checked sums: a missing end left i128.
@@ -193,29 +204,39 @@ pub fn rng_x(lo: Option<i128>, hi: Option<i128>, lt: Option<(Sym, i64)>, Ghost(l
 
 /// `add_range` (a pointer `x` or a number, plus a number `y`).
 pub fn add_range_x(w: Width, x: Range, y: Range, ptr: bool) -> (r: Range)
-    requires w != Width::W16, x.lo <= x.hi, 0 <= y.lo <= y.hi < two64(), !ptr ==> 0 <= x.lo && x.hi < two64(),
-    ensures r == add_range(w, x, y, ptr), r.lo <= r.hi, !ptr ==> 0 <= r.lo && r.hi < two64(),
+    requires w != Width::W16, x.lo <= x.hi, -two64() < y.lo <= y.hi < two64(), !ptr ==> -two64() < x.lo && x.hi < two64(),
+    ensures r == add_range(w, x, y, ptr), r.lo <= r.hi, !ptr ==> -two64() < r.lo && r.hi < two64(),
 {
+    proof { reveal(add_range); }
     let (dl, dh) = delta_x(w, y);
     let lt = if dl == dh { lt_add_x(x.lt, dl) } else if x.lo == x.hi && y.lt.is_some() { lt_add_x(y.lt, x.lo) } else { None };
     if ptr {
         rng_x(x.lo.checked_add(dl), x.hi.checked_add(dh), lt, Ghost(x.lo + dl), Ghost(x.hi + dh))
-    } else {
+    } else if is_w8(w) {
+        win8_x(x.lo + dl, x.hi + dh, lt)
+    } else if 0 <= x.lo && 0 <= y.lo {
         num_w_x(w, x.lo + dl, x.hi + dh, lt)
+    } else {
+        full_w_x(w)
     }
 }
 
 /// `sub_range` (a pointer `x` or a number, minus a number `y`).
 pub fn sub_range_x(w: Width, x: Range, y: Range, ptr: bool) -> (r: Range)
-    requires w != Width::W16, x.lo <= x.hi, 0 <= y.lo <= y.hi < two64(), !ptr ==> 0 <= x.lo && x.hi < two64(),
-    ensures r == sub_range(w, x, y, ptr), r.lo <= r.hi, !ptr ==> 0 <= r.lo && r.hi < two64(),
+    requires w != Width::W16, x.lo <= x.hi, -two64() < y.lo <= y.hi < two64(), !ptr ==> -two64() < x.lo && x.hi < two64(),
+    ensures r == sub_range(w, x, y, ptr), r.lo <= r.hi, !ptr ==> -two64() < r.lo && r.hi < two64(),
 {
+    proof { reveal(sub_range); }
     let (dl, dh) = delta_x(w, y);
     let lt = lt_sub_x(x.lt, dl);
     if ptr {
         rng_x(x.lo.checked_sub(dh), x.hi.checked_sub(dl), lt, Ghost(x.lo - dh), Ghost(x.hi - dl))
-    } else {
+    } else if is_w8(w) {
+        win8_x(x.lo - dh, x.hi - dl, lt)
+    } else if 0 <= x.lo && 0 <= y.lo {
         num_w_x(w, x.lo - dh, x.hi - dl, lt)
+    } else {
+        full_w_x(w)
     }
 }
 
@@ -264,12 +285,13 @@ pub fn add_val_x(w: Width, p: AbsVal, q: AbsVal) -> (r: AbsVal)
 /// Two pointers into one region: their offset difference, a number.
 fn ptr_diff_x(p: AbsVal, q: AbsVal, sec: u8) -> (r: AbsVal)
     requires p.range.lo <= p.range.hi, q.range.lo <= q.range.hi,
-    ensures r == num(sec, num_w(Width::W8, p.range.lo - q.range.hi, p.range.hi - q.range.lo,
+    ensures r == num(sec, win8(p.range.lo - q.range.hi, p.range.hi - q.range.lo,
             if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None })), vok(r),
 {
+    proof { reveal(win8); }
     let lt = if q.range.lo == q.range.hi { lt_sub_x(p.range.lt, q.range.lo) } else { None };
     let range = match (p.range.lo.checked_sub(q.range.hi), p.range.hi.checked_sub(q.range.lo)) {
-        (Some(l), Some(h)) => num_w_x(Width::W8, l, h, lt),
+        (Some(l), Some(h)) => if -2 * 0x1_0000_0000_0000_0000 < l && h < 2 * 0x1_0000_0000_0000_0000 { win8_x(l, h, lt) } else { full_w_x(Width::W8) },
         _ => full_w_x(Width::W8),
     };
     AbsVal { sec, kind: Kind::Num, range }
@@ -303,13 +325,19 @@ pub fn scale_val_x(v: AbsVal, s: u8) -> (r: AbsVal)
     if s == 1 {
         v
     } else {
-        let range = if matches!(v.kind, Kind::Num) && 0 <= v.range.lo {
+        let range = if matches!(v.kind, Kind::Num) {
             proof {
-                assert(v.range.hi * (s as int) < two64() * 256) by (nonlinear_arith) requires v.range.hi < two64(), s < 256, 0 <= v.range.hi;
+                assert(v.range.hi * (s as int) < two64() * 256) by (nonlinear_arith) requires v.range.hi < two64(), s < 256, 0 <= s;
+                assert(v.range.lo * (s as int) > -two64() * 256) by (nonlinear_arith) requires v.range.lo > -two64(), s < 256, 0 <= s;
                 assert(v.range.lo * (s as int) <= v.range.hi * (s as int)) by (nonlinear_arith) requires v.range.lo <= v.range.hi, 0 <= s;
-                assert(0 <= v.range.lo * (s as int)) by (nonlinear_arith) requires 0 <= v.range.lo, 0 <= s;
             }
-            num_w_x(Width::W8, v.range.lo * (s as i128), v.range.hi * (s as i128), None)
+            let (l, h) = (v.range.lo * (s as i128), v.range.hi * (s as i128));
+            if -2 * 0x1_0000_0000_0000_0000 < l && h < 2 * 0x1_0000_0000_0000_0000 {
+                win8_x(l, h, None)
+            } else {
+                proof { reveal(win8); assert(win8(v.range.lo * s, v.range.hi * s, None) == full_w(Width::W8)); }
+                full_w_x(Width::W8)
+            }
         } else {
             full_w_x(Width::W8)
         };
@@ -324,7 +352,7 @@ pub fn trunc_x(w: Width, v: AbsVal) -> (r: AbsVal)
     if is_w8(w) {
         v
     } else {
-        let range = if matches!(v.kind, Kind::Num) && v.range.hi < wmod_x(w) { v.range } else { full_w_x(w) };
+        let range = if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi < wmod_x(w) { v.range } else { full_w_x(w) };
         AbsVal { sec: v.sec & wmask_x(w), kind: Kind::Num, range }
     }
 }

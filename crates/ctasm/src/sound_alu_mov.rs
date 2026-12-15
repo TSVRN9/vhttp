@@ -13,7 +13,7 @@ use crate::judge::insn_at;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{abs_ea, gpr, rd, wr, Env};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, fact, post, post_alu, post_data, sext, vt_ok};
+use crate::judge_post::{alu_abs, alu_fl, fact, post, post_alu, post_data, sext, simm, vt_ok};
 #[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
@@ -41,7 +41,9 @@ use crate::sound_alu_mov_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::lemma_wmod_pow;
 #[cfg(verus_keep_ghost)]
-use crate::sound_val::{lemma_cwrap, lemma_ff};
+use crate::sound_val::{lemma_cwrap, lemma_ff, lemma_win_in};
+#[cfg(verus_keep_ghost)]
+use crate::sound_saf_gen::lemma_lanes_refl;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -301,7 +303,23 @@ pub proof fn k1_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, dst
     let v = rd(e, a, src, w, nx)->Some_0;
     lemma_rd11_alu_mov(e, f, a, s, src, w, nx, v);
     let (x, _) = read_opnd(s, src, w, wrap(f.b + nx))->Some_0;
-    lemma_wr11_alu_mov(e, f, a, s, dst, w, v, x, nx);
+    lemma_simm_alu_mov(f, w, src, v, x);
+    lemma_wr11_alu_mov(e, f, a, s, dst, w, simm(w, src, v), x, nx);
+}
+
+/// `simm` describes what a `mov` writes: a negative 64-bit immediate `i` reads as `i + 2^64`, whose representative
+/// in the window `[i, i]` is `i` (§15.2 N2); its lanes are the immediate's, public.
+pub proof fn lemma_simm_alu_mov(f: Frame, w: Width, src: Opnd, v: AbsVal, x: u64)
+    requires val_ok(f, v, x), src matches Opnd::Imm(i) ==> x == (i as int % wmod(w) as int) as u64,
+    ensures val_ok(f, simm(w, src, v), x), simm(w, src, v) == v || simm(w, src, v).sec == 0,
+{
+    if let Opnd::Imm(i) = src {
+        if w == Width::W8 && i < 0 {
+            lemma_mod_add_multiples_vanish(i as int, 0x1_0000_0000_0000_0000int);
+            lemma_small_mod((i + 0x1_0000_0000_0000_0000int) as nat, 0x1_0000_0000_0000_0000nat);
+            lemma_win_in(f, simm(w, src, v), x, i as int);
+        }
+    }
 }
 
 pub proof fn k2_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, dst: Opnd, src: Opnd, nx: u64)
@@ -315,7 +333,12 @@ pub proof fn k2_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     lemma_rd12_alu_mov(e, f, a, s1, s2, src, w, nx, v);
     let (x1, _) = read_opnd(s1, src, w, wrap(f.b + nx))->Some_0;
     let (x2, _) = read_opnd(s2, src, w, wrap(f.b + nx))->Some_0;
-    lemma_wr12_alu_mov(e, f, a, s1, s2, dst, w, v, x1, x2, nx);
+    lemma_simm_alu_mov(f, w, src, v, x1);
+    lemma_simm_alu_mov(f, w, src, v, x2);
+    if simm(w, src, v) != v {
+        lemma_lanes_refl(0u8, x1);
+    }
+    lemma_wr12_alu_mov(e, f, a, s1, s2, dst, w, simm(w, src, v), x1, x2, nx);
 }
 
 pub proof fn k1_lea_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, dst: Gpr, m: Mem, nx: u64)

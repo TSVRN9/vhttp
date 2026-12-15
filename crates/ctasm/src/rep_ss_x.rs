@@ -97,7 +97,7 @@ pub fn post_rep_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, w: Width, 
         return None;
     }
     let c = gpr_x(a, Gpr::Rcx);
-    if c.sec != 0 || !matches!(c.kind, Kind::Num) || c.range.hi < 0 {
+    if c.sec != 0 || !matches!(c.kind, Kind::Num) || c.range.lo < 0 || c.range.hi < 0 {
         return None;
     }
     let eb = wb_x(w) as i128;

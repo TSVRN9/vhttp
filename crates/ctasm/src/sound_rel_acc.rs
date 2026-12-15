@@ -320,7 +320,7 @@ proof fn lemma_rep_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: 
 pub proof fn lemma_rep_rel(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, wr: bool, x: u64, k: nat) -> (o: int)
     requires frame_ok(e, f, s), a.gpr.len() == 16, rel_ok(e, f, a, s), 1 <= eb <= 8, rep_rel(e, a, pr, eb as int, wr) is Some,
         pr != Gpr::Rcx, x == s.gpr[gpr_index(pr) as int], k == s.gpr[1], val_ok(f, gpr(a, pr), x),
-        gpr(a, Gpr::Rcx).kind is Num, val_ok(f, gpr(a, Gpr::Rcx), s.gpr[1]),
+        gpr(a, Gpr::Rcx).kind is Num, val_ok(f, gpr(a, Gpr::Rcx), s.gpr[1]), gpr(a, Gpr::Rcx).range.lo >= 0,
     ensures ({
         let (r, h) = rep_rel(e, a, pr, eb as int, wr)->Some_0;
         let p = gpr(a, pr);
@@ -334,7 +334,8 @@ pub proof fn lemma_rep_rel(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: n
     let r = p.kind->Ptr_0;
     let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi && lt_ok(f, p.range.lt, o);
     lemma_rep_off(f, p, x, o);
-    lemma_small_mod((k - c.range.lo) as nat, two64() as nat);
+    crate::sound_rel::lemma_rep_num(f, c, c, s.gpr[1]);
+    crate::sound_val::lemma_win_val(f, c, s.gpr[1]);
     assert(rep(f, c, s.gpr[1]) == k);
     lemma_rep_rel_fact(e, f, a, s, pr, eb, wr, o, k);
     let n = k * eb;
