@@ -709,13 +709,29 @@ pub proof fn lemma_alu_lanes_arith_alu_mov(op: Alu, w: Width, p: AbsVal, q: AbsV
         assert(alu_abs(op, w, p, q, csec, same).sec == 0u8) by { reveal(alu_abs); }
         assert(lanes_eq(0u8, 0u64, 0u64)) by { reveal(lanes_eq); }
     } else {
-        lemma_alu_val_zv_alu_mov(op, w, x1, y1, c1);
-        lemma_alu_val_zv_alu_mov(op, w, x2, y2, c2);
-        lemma_arith_lanes_alu_mov(op, p.sec, q.sec, x1, x2, y1, y2, c1, c2, csec);
-        let cb = if csec { 1u8 } else { 0u8 };
-        lemma_trunc_lanes(pfx8(p.sec | q.sec | cb), wrap(zv_alu_mov(op, x1, y1, c1)), wrap(zv_alu_mov(op, x2, y2, c2)), w);
-        lemma_arith_sec_alu_mov(op, w, p, q, csec, same);
+        lemma_alu_lanes_zv_alu_mov(op, w, p, q, x1, x2, y1, y2, c1, c2, csec, same);
     }
+}
+
+/// `lemma_alu_lanes_arith_alu_mov` off the `x - x` case: by the zero-extended values' lanes.
+#[verifier::spinoff_prover]
+proof fn lemma_alu_lanes_zv_alu_mov(op: Alu, w: Width, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool,
+    c2: bool, csec: bool, same: bool)
+    requires
+        w != Width::W16, arith_alu_mov(op), (x1 as nat) < wmod(w), (x2 as nat) < wmod(w), (y1 as nat) < wmod(w), (y2 as nat) < wmod(w),
+        lanes_eq(p.sec, x1, x2), lanes_eq(q.sec, y1, y2), !csec ==> c1 == c2, csec ==> (op is Adc || op is Sbb),
+        same ==> (x1 == y1 && x2 == y2), !(same && (op is Sub || op is Cmp)),
+    ensures lanes_eq(alu_abs(op, w, p, q, csec, same).sec, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2)),
+{
+    hide(alu_abs);
+    hide(alu_val);
+    hide(lanes_eq);
+    lemma_alu_val_zv_alu_mov(op, w, x1, y1, c1);
+    lemma_alu_val_zv_alu_mov(op, w, x2, y2, c2);
+    lemma_arith_lanes_alu_mov(op, p.sec, q.sec, x1, x2, y1, y2, c1, c2, csec);
+    let cb = if csec { 1u8 } else { 0u8 };
+    lemma_trunc_lanes(pfx8(p.sec | q.sec | cb), wrap(zv_alu_mov(op, x1, y1, c1)), wrap(zv_alu_mov(op, x2, y2, c2)), w);
+    lemma_arith_sec_alu_mov(op, w, p, q, csec, same);
 }
 
 /// `pow2_8` is `pow256`.

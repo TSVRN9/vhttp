@@ -115,6 +115,13 @@ pub proof fn lemma_desc_parts_ctl(e: Env, f: Frame, a: AbsSt, s: MState)
 {
 }
 
+/// A described state's registers.
+pub proof fn lemma_desc_vals_ctl(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s),
+    ensures forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
+{
+}
+
 pub proof fn lemma_desc_frame_ctl(e: Env, f: Frame, a: AbsSt, s: MState)
     requires desc(e, f, a, s),
     ensures frame_ok(e, f, s),
@@ -447,6 +454,9 @@ pub proof fn lemma_pop1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, next: u64)
         pop64(s) matches Some((y, q, l)) && val_ok(f, pop(e, a, next)->Some_0.0, y)
             && desc(e, f, pop(e, a, next)->Some_0.1, q) && q.rip == s.rip && l == seq![Leak::Rd(s.gpr[4], 8)],
 {
+    hide(desc);
+    lemma_desc_parts_ctl(e, f, a, s);
+    lemma_desc_vals_ctl(e, f, a, s);
     let m = at_rsp(0i64);
     assert(rd1(e, f, a, s, m, Width::W8, next));
     assert(ea(s, at_rsp(0i64)->Mem_0, s.rip) == s.gpr[4]);
