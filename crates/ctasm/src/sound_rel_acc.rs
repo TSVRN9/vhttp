@@ -109,20 +109,29 @@ proof fn lemma_span_lin(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c: in
 {
     let g = span_fact(e, r, b, x, s, c);
     let (y0, y1, y2) = (nv(g.t0.v), nv(g.t1.v), nv(g.t2.v));
-    assert(g.t0.a as int * y0 == y0 && y0 == nv(Var::G(b))) by { assert(g.t0.a == 1); }
+    assert(g.t0.a == 1 && y0 == nv(Var::G(b)));
+    assert(g.t0.a as int * y0 == y0) by (nonlinear_arith) requires g.t0.a as int == 1;
     let v1 = match x { Some(xr) => s * nv(Var::G(xr)), None => 0 };
-    assert(g.t1.a as int * y1 == v1) by {
-        match x {
-            Some(xr) => { assert(g.t1.a as int == s && y1 == nv(Var::G(xr))); },
-            None => { assert(g.t1.a == 0); },
-        }
+    match x {
+        Some(xr) => {
+            assert(g.t1.a as int == s && y1 == nv(Var::G(xr)));
+            assert(g.t1.a as int * y1 == s * y1) by (nonlinear_arith) requires g.t1.a as int == s;
+        },
+        None => {
+            assert(g.t1.a == 0);
+            assert(g.t1.a as int * y1 == 0) by (nonlinear_arith) requires g.t1.a as int == 0;
+        },
     }
     let v2 = match r { Region::View(k) => nv(Var::L(k)), _ => 0 };
-    assert(g.t2.a as int * y2 == -v2) by {
-        match r {
-            Region::View(k) => { assert(g.t2.a == -1i64 && y2 == nv(Var::L(k))); },
-            _ => { assert(g.t2.a == 0); },
-        }
+    match r {
+        Region::View(k) => {
+            assert(g.t2.a == -1i64 && y2 == nv(Var::L(k)));
+            assert(g.t2.a as int * y2 == -y2) by (nonlinear_arith) requires g.t2.a as int == -1;
+        },
+        _ => {
+            assert(g.t2.a == 0);
+            assert(g.t2.a as int * y2 == 0) by (nonlinear_arith) requires g.t2.a as int == 0;
+        },
     }
     assert(lin(nv, g) == g.t0.a as int * y0 + g.t1.a as int * y1 + g.t2.a as int * y2);
 }
