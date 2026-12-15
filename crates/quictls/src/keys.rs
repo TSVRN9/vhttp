@@ -56,22 +56,8 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
         r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
 {
-    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 16);
-    let vs = v.as_slice();
     let mut r = [0u8; 16];
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            v@.len() == 16,
-            vs@ == v@,
-            forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
-        decreases 16 - i,
-    {
-        r[i] = vs[i];
-        i += 1;
-    }
-    assert(r@ =~= v@);
+    let Ghost(we) = hkdf_expand_label_into(secret, label, &[], &mut r);
     (r, Ghost(we + 16))
 }
 
@@ -83,22 +69,8 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
         r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
 {
-    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, &[], 12);
-    let vs = v.as_slice();
     let mut r = [0u8; 12];
-    let mut i: usize = 0;
-    while i < 12
-        invariant
-            i <= 12,
-            v@.len() == 12,
-            vs@ == v@,
-            forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
-        decreases 12 - i,
-    {
-        r[i] = vs[i];
-        i += 1;
-    }
-    assert(r@ =~= v@);
+    let Ghost(we) = hkdf_expand_label_into(secret, label, &[], &mut r);
     (r, Ghost(we + 12))
 }
 
@@ -145,12 +117,25 @@ proof fn lemma_expand_consts()
     assert(c_expand_label(9, 0, 32) == 1266) by (compute);
 }
 
-/// `packet_keys`, with its work.
+/// `packet_keys`, with its work: `packet_keys_into` on keys of zeros.
 #[ct::secret(secret)]
 pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
     ensures
         r.0@ == rfc_packet_keys(secret@),
         r.1@ <= x_packet_keys(),
+{
+    let mut k = PacketKeys { key: [0u8; 16], iv: [0u8; 12], hp: [0u8; 16] };
+    let w = packet_keys_into(secret, &mut k);
+    (k, w)
+}
+
+/// RFC 9001 §5.1 into `out`, with its work: a CT root that allocates nothing (CTASM-R17).
+#[ct::secret(secret, out)]
+#[inline(never)]
+pub fn packet_keys_into(secret: &[u8; 32], out: &mut PacketKeys) -> (w: Ghost<nat>)
+    ensures
+        final(out)@ == rfc_packet_keys(secret@),
+        w@ <= x_packet_keys(),
 {
     hide(spec_hkdf_expand_label);
     hide(c_expand_label);
@@ -160,7 +145,8 @@ pub fn packet_keys_w(secret: &[u8; 32]) -> (r: (PacketKeys, Ghost<nat>))
     let (key, Ghost(w1)) = expand_16(secret, &LABEL_QUIC_KEY);
     let (iv, Ghost(w2)) = expand_12(secret, &LABEL_QUIC_IV);
     let (hp, Ghost(w3)) = expand_16(secret, &LABEL_QUIC_HP);
-    (PacketKeys { key, iv, hp }, Ghost(w1 + w2 + w3))
+    *out = PacketKeys { key, iv, hp };
+    Ghost(w1 + w2 + w3)
 }
 
 /// `initial_keys`, with its work.

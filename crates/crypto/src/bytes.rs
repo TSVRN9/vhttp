@@ -177,10 +177,10 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
     }
 }
 
-/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
-/// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
+/// `copy_at` on a `Vec`: the form for code ct-check's MIR model runs on a `Vec` (it has no `&mut Vec` to `&mut [u8]`
+/// conversion), the GCM roots' outputs.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
+pub fn copy_at_vec(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     requires
         at + src@.len() <= old(dst)@.len() <= usize::MAX,
     ensures
@@ -213,6 +213,44 @@ pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     Ghost(work)
 }
 
+/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
+/// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
+#[ct::secret(dst, src)] #[ct::public(at)]
+pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
+    requires
+        at + src@.len() <= old(dst)@.len(),
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
+        w@ == src@.len(),
+{
+    // dst's length is a usize
+    let _dl = dst.len();
+    let ghost mut work: nat = 0;
+    let mut j: usize = 0;
+    while j < src.len()
+        invariant
+            j <= src@.len(),
+            work == j,
+            at + src@.len() <= old(dst)@.len() == _dl,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases src@.len() - j,
+    {
+        dst[at + j] = src[j];
+        j += 1;
+        proof { work = work + 1; }
+    }
+    let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[x - at]);
+        }
+    }
+    assert(dst@ =~= want);
+    Ghost(work)
+}
+
 /// A left-to-right fill: when dst's first pos octets are pre, copying t's first k octets in at pos makes its first
 /// pos + k octets those of pre + t (o2 is copy_at's result on o).
 pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, t: Seq<u8>, pos: int, k: int)
@@ -228,21 +266,6 @@ pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, 
 {
     assert(o2.take(pos + k) =~= (pre + t).take(pos + k));
     assert((pre + t).take(pos + t.len()) =~= pre + t);
-}
-
-/// A copy that ends at dst's end leaves dst as its untouched prefix then src (o2 is copy_at's result on o).
-pub(crate) proof fn lemma_copy_at_end(o: Seq<u8>, o2: Seq<u8>, s: Seq<u8>, at: int)
-    requires
-        0 <= at,
-        at + s.len() == o.len(),
-        o2 == o.take(at) + s + o.skip(at + s.len()),
-    ensures
-        o2 == o.take(at) + s,
-        at == 0 ==> o2 == s,
-{
-    assert(o.skip(at + s.len()) =~= Seq::<u8>::empty());
-    assert(o2 =~= o.take(at) + s);
-    assert(o.take(0) + s =~= s);
 }
 
 } // verus!
