@@ -70,7 +70,8 @@ proof fn lemma_jae_none(e: Env, a1: AbsSt, pc: u64, t: u64)
 }
 
 /// A byte load at `rdi + rcx`, `rdi` view 0's pointer (a slice: length in `rsi`) and `rcx` public: accepted when
-/// `rcx < len_0` (the bound a `cmp rcx, rsi; jae` leaves), refused with no bound.
+/// `rcx < len_0` (the bound a `cmp rcx, rsi; jae` leaves), refused with no bound, and accepted again with no bound
+/// once the facts give `rdi + rcx + 1 <= len_0` (`witness_judge_rel`).
 proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
     ensures
         ({
@@ -80,8 +81,10 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
         }) ==> {
             &&& lt == Some((Sym::ViewLen(0), 0i64)) ==> post(e, movzbl(), pc, 4, a) is Some
             &&& lt is None ==> post(e, movzbl(), pc, 4, a) is None
+            &&& lt is None ==> post(e, movzbl(), pc, 4, crate::rel::with_rel(a, rel_rdi_rcx())) is Some
         },
 {
+    witness_judge_rel(e, crate::rel::with_rel(a, rel_rdi_rcx()), pc);
     assert(pfx8(0u8 | 0u8) & 0xffu8 == 0u8) by (compute_only);
     reveal(acc);
     reveal(span_len);
@@ -94,6 +97,11 @@ proof fn witness_judge_bound(e: Env, a: AbsSt, pc: u64, lt: Option<(Sym, i64)>)
 pub open spec fn fact_rdi_rcx() -> crate::rel::Fact {
     crate::rel::Fact { t0: crate::rel::Term { v: crate::rel::Var::G(Gpr::Rdi), a: 1 }, t1: crate::rel::Term { v: crate::rel::Var::G(Gpr::Rcx), a: 1 },
         t2: crate::rel::Term { v: crate::rel::Var::L(0), a: -1i64 }, c: 1i128 }
+}
+
+/// The facts holding just `fact_rdi_rcx`.
+pub open spec fn rel_rdi_rcx() -> crate::rel::NumRelS {
+    crate::rel::NumRelS { facts: seq![fact_rdi_rcx()], cong: seq![] }
 }
 
 /// The same byte load with no bound on `rcx` and no length range is accepted when the facts give
