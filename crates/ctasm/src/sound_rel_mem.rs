@@ -24,17 +24,19 @@ use crate::seed::{read64, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::lemma_gpr_of;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{decoded, step, Leak, MState, StepOut};
+use crate::sem::{decoded, step, Ctx, Leak, MState, StepOut};
 #[cfg(verus_keep_ghost)]
-use crate::sem_core::{ea, merge_gpr, put_bytes, read_mem, read_opnd, wrap as cwrap};
+use crate::sem_core::{ea, merge_gpr, put_bytes, read_mem, read_opnd, write_opnd, wrap as cwrap};
 #[cfg(verus_keep_ghost)]
-use crate::sem_ctl::{ctl_exec, pop64, push64, rsp_of};
+use crate::sem_ctl::{ctl_exec, pop64, push64, rsp_of, target_of};
+#[cfg(verus_keep_ghost)]
+use crate::sem_alu::alu_exec;
 #[cfg(verus_keep_ghost)]
 use crate::sound::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_acc::{lemma_acc_off, lemma_span_mapped};
 #[cfg(verus_keep_ghost)]
-use crate::sound_alu_mov::{lemma_step_alu_mov_glue, s1_alu_mov};
+use crate::sound_alu_mov::{exec_alu_mov, lemma_step_alu_mov_glue, s1_alu_mov};
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::lemma_read64_le;
 #[cfg(verus_keep_ghost)]
@@ -291,6 +293,7 @@ proof fn lemma_ctl_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
     hide(crate::sem::exec_flag);
     hide(crate::sem::exec_sse);
     hide(crate::sem::exec_str);
+    hide(ctl_exec);
     assert(decoded(s) == Some((moved(i, f.b), n)));
 }
 
@@ -444,6 +447,14 @@ proof fn lemma_st_ret(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     assert(t.mem == s.mem);
 }
 
+/// A `jmp`'s or `nop`'s state: registers and memory unchanged but `rip`.
+proof fn lemma_jmp_exec(c: Ctx, i: Instr, u: MState, t: MState)
+    requires i is Jmp || i is Nop, (ctl_exec(c, i, u) matches Some((t2, _)) && t2 == t),
+    ensures t.mem == u.mem, t.gpr == u.gpr || t.gpr == u.gpr.update(4, u.gpr[4]),
+{
+    hide(target_of);
+}
+
 proof fn lemma_st_jmp(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i is Jmp || i is Nop,
@@ -451,13 +462,62 @@ proof fn lemma_st_jmp(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
 {
     hide(post);
     hide(desc);
+    hide(step);
     lemma_desc_len(e, f, a, s);
-    let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
-    if i is Jmp {
-        assert(t.gpr == s.gpr.update(4, s.gpr[4]));
-    }
-    assert(t.mem == s.mem);
+    lemma_jmp_exec(ctx_of(e.img, f.b), moved(i, f.b), s1_ctl(s, n), t);
+    assert(t.gpr =~= s.gpr);
+}
+
+/// A `mov`'s state: its source read, then its destination written.
+proof fn lemma_mov_exec(i: Instr, u: MState, t: MState, w: Width, dst: Opnd, src: Opnd)
+    requires i == (Instr::Mov { w, dst, src }), (exec_alu_mov(i, u) matches Some((t2, _)) && t2 == t),
+    ensures (read_opnd(u, src, w, u.rip) matches Some((y, _)) && write_opnd(u, dst, w, y, u.rip) matches Some((t3, _)) && t3 == t),
+{
+    hide(alu_exec);
+}
+
+/// The fetched state of an `AluMov` step that goes on, and its successor `t`.
+proof fn lemma_mov_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd, src: Opnd)
+    requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src }),
+        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+    ensures
+        s1_alu_mov(s, n).rip == wrap(f.b + (pc + n) as u64), s1_alu_mov(s, n).gpr == s.gpr, s1_alu_mov(s, n).mem == s.mem,
+        (read_opnd(s1_alu_mov(s, n), src, w, s1_alu_mov(s, n).rip) matches Some((y, _))
+            && write_opnd(s1_alu_mov(s, n), dst, w, y, s1_alu_mov(s, n).rip) matches Some((t3, _)) && t3 == t),
+{
+    hide(exec_alu_mov);
+    lemma_step_alu_mov_glue(e, f, pc, n, i, s);
+    reveal(exec_alu_mov);
+    lemma_mov_exec(i, s1_alu_mov(s, n), t, w, dst, src);
+}
+
+/// `mov %q, m`'s equality `S(o) = G(q)`.
+proof fn lemma_mov_st_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, m: Mem, q: Gpr)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w: Width::W8, dst: Opnd::Mem(m), src: Opnd::Reg(q) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some, t.gpr == s.gpr,
+        ({
+            let rg = acc(e, a, m, (pc + n) as u64, 8, true)->Some_0.1;
+            in_slot(e, f, rg.lo as int) && read64(t, addr(f, Region::Stack, rg.lo as int)) == Some(s.gpr[gpr_index(q) as int])
+        }),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(desc);
+    hide(step);
+    let next = (pc + n) as u64;
+    let gq = gpr_index(q) as int;
+    lemma_gpr_of(q);
+    let rg = acc(e, a, m, next, 8, true)->Some_0.1;
+    let a1 = AbsSt { cmp: None, ..a };
+    lemma_acc_cmp(e, a, m, next, 8, true);
+    let v = a.gpr[gq];
+    let sec = |k: int| bit8(v.sec, k);
+    lemma_store_keeps(a1, Region::Stack, rg, 8, sec, v, true);
+    lemma_store_top(a1, rg, 8, sec, v);
+    assert(succ[j].1 == store(a1, Region::Stack, rg, 8, sec, v, true));
+    let d = eq_mem(e, i, next, a)->Some_0.0;
+    assert(val(e, f, succ[j].1, t, d) == rep(f, v, s.gpr[gq]));
 }
 
 proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
@@ -465,8 +525,11 @@ proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
+    hide(step);
     let next = (pc + n) as u64;
-    lemma_step_alu_mov_glue(e, f, pc, n, i, s);
+    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, Opnd::Mem(m), src);
     let u = s1_alu_mov(s, n);
     let y = read_opnd(u, src, w, u.rip)->Some_0.0;
     let x = ea(u, m, u.rip);
@@ -476,22 +539,37 @@ proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     if acc(e, a, m, next, nb, true) is Some {
         lemma_st_slots(e, f, a, s, t, m, next, nb, y);
     }
-    if let Some((d, xv)) = eq_mem(e, i, next, a) {
+    if eq_mem(e, i, next, a) is Some {
         let q = src->Reg_0;
-        let gq = gpr_index(q) as int;
         lemma_gpr_of(q);
-        let rg = acc(e, a, m, next, 8, true)->Some_0.1;
-        let a1 = AbsSt { cmp: None, ..a };
-        lemma_acc_cmp(e, a, m, next, 8, true);
-        let v = a.gpr[gq];
-        lemma_small_mod(s.gpr[gq] as nat, 0x1_0000_0000_0000_0000nat);
-        assert(y == s.gpr[gq]);
-        let sec = |k: int| bit8(v.sec, k);
-        lemma_store_keeps(a1, Region::Stack, rg, 8, sec, v, true);
-        lemma_store_top(a1, rg, 8, sec, v);
-        assert(succ[j].1 == store(a1, Region::Stack, rg, 8, sec, v, true));
-        assert(val(e, f, succ[j].1, t, d) == rep(f, v, y));
+        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+        lemma_mov_st_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m, q);
     }
+}
+
+/// `mov m, %d`'s equality `G(d) = S(o)`.
+proof fn lemma_mov_ld_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, m: Mem, dd: Gpr, y: u64)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w: Width::W8, dst: Opnd::Reg(dd), src: Opnd::Mem(m) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some, t.mem == s.mem, t.gpr[gpr_index(dd) as int] == y,
+        ({
+            let rg = acc(e, a, m, (pc + n) as u64, 8, false)->Some_0.1;
+            in_slot(e, f, rg.lo as int) && read64(s, addr(f, Region::Stack, rg.lo as int)) == Some(y)
+        }),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(desc);
+    hide(step);
+    let next = (pc + n) as u64;
+    lemma_gpr_of(dd);
+    let rg = acc(e, a, m, next, 8, false)->Some_0.1;
+    let a1 = AbsSt { cmp: None, ..a };
+    lemma_acc_cmp(e, a, m, next, 8, false);
+    let v0 = slot_at(a.stk, rg.lo as int)->Some_0;
+    assert(succ[j].1 == set_gpr(a1, dd, v0));
+    assert(read64(t, addr(f, Region::Stack, rg.lo as int)) == Some(y));
+    let d = eq_mem(e, i, next, a)->Some_0.0;
+    assert(val(e, f, succ[j].1, t, d) == rep(f, v0, y));
 }
 
 proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
@@ -499,8 +577,11 @@ proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
+    hide(step);
     let next = (pc + n) as u64;
-    lemma_step_alu_mov_glue(e, f, pc, n, i, s);
+    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, dst, Opnd::Mem(m));
     let u = s1_alu_mov(s, n);
     let y = read_opnd(u, Opnd::Mem(m), w, u.rip)->Some_0.0;
     assert(t.mem == s.mem);
@@ -510,16 +591,13 @@ proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     if let Opnd::Reg(dd) = dst {
         let gd = gpr_index(dd) as int;
         lemma_gpr_of(dd);
+        lemma_desc_len(e, f, a, s);
         assert(t.gpr == s.gpr.update(gd, merge_gpr(s.gpr[gd], w, y)));
-        if let Some((d, x)) = eq_mem(e, i, next, a) {
+        if eq_mem(e, i, next, a) is Some {
             let rg = acc(e, a, m, next, 8, false)->Some_0.1;
             lemma_ld_slot(e, f, a, s, m, next, rg);
             assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
-            let a1 = AbsSt { cmp: None, ..a };
-            lemma_acc_cmp(e, a, m, next, 8, false);
-            let v0 = slot_at(a.stk, rg.lo as int)->Some_0;
-            assert(succ[j].1 == set_gpr(a1, dd, v0));
-            assert(val(e, f, succ[j].1, t, d) == rep(f, v0, y));
+            lemma_mov_ld_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m, dd, y);
         }
     }
 }
