@@ -66,7 +66,7 @@ fn old_run(chunks: &[&[u8]], fin: bool) -> (Result<(), ReqError>, Vec<Ev>) {
     for (i, c) in chunks.iter().enumerate() {
         let last = i + 1 == chunks.len();
         let mut e = CapVec::new(MAX_REQ_EVENTS);
-        let r = s.on_data(c, fin && last, &mut e).0;
+        let r = s.on_data_b(c, fin && last, &mut e, Tracked::assume_new());
         for ev in drain(e) {
             match ev {
                 ReqEvent::Head(RequestHead::Request(r)) => out.push(Ev::Head(r.method, r.headers.len())),

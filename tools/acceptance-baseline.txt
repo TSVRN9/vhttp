@@ -9,23 +9,7 @@ h3::decode_field_section_bounded
 h3::decode_lines_bounded
 h3::process_decoder_stream
 h3::process_encoder_stream
-h3::RequestStream::advance
-h3::RequestStream::on_data
-h3::headers_frame
 h3::req_header_error
-h3::run
-h3::step_data
-h3::step_frame
-h3::step_skip
-h3::UniStream::consume
-h3::UniStream::consume_control
-h3::UniStream::consume_qpack
-h3::UniStream::determine
-h3::UniStream::on_data
-h3::UniStream::parse_direct
-h3::UniStream::settle
-h3::control_frame
-h3::control_frames
 quic::parse_ack
 quic::LocalCids::on_retire
 quic::PeerCids::on_new_cid
@@ -41,16 +25,12 @@ quic::open_one
 quic::unprotect
 quic::unprotect_at
 quic::RecvStream::on_reset
-quic::SendStream::write
 quic::StreamIds::on_peer_stream
 quic::Streams::apply_recv
 quic::Streams::deliver
 quic::Streams::deliver_at
 quic::Streams::on_frame
 quic::Streams::stream_frame
-quic::Streams::write
-quic::Streams::write_at
-quic::Streams::write_new
 quic::feed_recv
 quic::parse_transport_params
 tls::parse_client_hello
@@ -80,7 +60,7 @@ h3::process_decoder_stream_b split-of h3::process_decoder_stream
 h3::process_encoder_stream_b split-of h3::process_encoder_stream
 h3::validate_request_b split-of h3::validate_request
 h3::RequestStream::advance_b split-of h3::RequestStream::advance
-h3::RequestStream::advance_buf_b split-of h3::RequestStream::advance
+h3::RequestStream::advance_buf_b split-of h3::RequestStream::advance_b
 h3::UniStream::parse_direct_b split-of h3::UniStream::parse_direct
 h3::UniStream::settle_b split-of h3::UniStream::settle
 h3::control_frame_b split-of h3::control_frame

@@ -1238,46 +1238,6 @@ impl EntryMap {
         r
     }
 
-    /// Inserts `e`, due or not: its id joins the pending sets where it is due (ruling POLLC-R1).
-    pub(super) fn em_insert_due(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self)@.len() <= max_entries(),
-            !has_id(old(self)@, e.id),
-            ent_ok(e),
-        ensures
-            final(self).wf(),
-            r.0@ <= old(self)@.len(),
-            final(self)@ == old(self)@.insert(r.0@ as int, e),
-            r.1@ <= c_ins() + 3 * c_ixu(),
-    {
-        let ghost m0 = *self;
-        proof {
-            self.lemma_ix_ht();
-            if avl::has_key(self.ctl, e.id) {
-                assert(has_id(m0@, e.id));
-            }
-            if avl::has_key(self.own, e.id) {
-                assert(has_id(m0@, e.id));
-            }
-            if avl::has_key(self.dat, e.id) {
-                assert(has_id(m0@, e.id));
-            }
-        }
-        let (c, o, d) = ent_bits(&e);
-        let k = e.id;
-        let (r, Ghost(c0)) = self.em_ins_raw(e);
-        let Ghost(c1) = ix_set(&mut self.ctl, k, false, c);
-        let Ghost(c3) = ix_set(&mut self.own, k, false, o);
-        let Ghost(c2) = ix_set(&mut self.dat, k, false, d);
-        proof {
-            lemma_ix_insert_due(m0@, m0.ctl, self.ctl, r@ as int, e, 0);
-            lemma_ix_insert_due(m0@, m0.own, self.own, r@ as int, e, 1);
-            lemma_ix_insert_due(m0@, m0.dat, self.dat, r@ as int, e, 2);
-        }
-        (r, Ghost(c0 + c1 + c3 + c2))
-    }
-
     /// The insert's tree work, the pending sets untouched.
     fn em_ins_raw(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
         requires
