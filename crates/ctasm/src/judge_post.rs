@@ -10,6 +10,8 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_ctl::post_ctl;
 #[cfg(verus_keep_ghost)]
+use crate::judge_fact::fin;
+#[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_sse::*;
@@ -35,7 +37,7 @@ pub open spec fn post(e: Env, i: Instr, pc: u64, len: nat, a: AbsSt) -> Option<S
             Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2 | Instr::Nop =>
                 post_ctl(e, i, next, a),
             _ => match post_data(e, i, next, AbsSt { cmp: None, ..a }) {
-                Some(a1) => Some(seq![(next, a1)]),
+                Some(a1) => Some(seq![(next, fin(e, i, next, a, a1))]),
                 None => None,
             },
         }

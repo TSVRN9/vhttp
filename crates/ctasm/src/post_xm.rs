@@ -320,7 +320,7 @@ pub fn lane_x(a: &AbsState, r: Region, rg: Range, n: u64, j: u8) -> (b: bool)
     (j as u64) < n && mem_sec_x(a, r, rg, j as i128)
 }
 
-proof fn lemma_slot_vok(stk: Seq<(i128, AbsVal)>, o: int)
+pub proof fn lemma_slot_vok(stk: Seq<(i128, AbsVal)>, o: int)
     requires forall|k: int| 0 <= k < stk.len() ==> vok(#[trigger] stk[k].1),
     ensures slot_at(stk, o) matches Some(v) ==> vok(v),
     decreases stk.len(),

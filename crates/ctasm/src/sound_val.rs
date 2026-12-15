@@ -254,6 +254,39 @@ pub proof fn lemma_ea_val(f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64)
     }
 }
 
+/// `ea2`'s base: its public lanes agree.
+pub proof fn lemma_ea_base_lanes(a: AbsSt, s1: MState, s2: MState, m: Mem)
+    requires a.gpr.len() == 16, s1.gpr.len() == 16, s2.gpr.len() == 16,
+        forall|k: int| 0 <= k < 16 ==> lanes_eq((#[trigger] a.gpr[k]).sec, s1.gpr[k], s2.gpr[k]),
+    ensures lanes_eq(ea_bv(a, m).sec, ea_b(s1, m), ea_b(s2, m)),
+{
+    reveal(ea_base);
+    match m.base { Some(r) => lemma_gpr_of(r), None => {} }
+}
+
+/// `ea2`'s scaled index: its public lanes agree.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ea_idx_lanes(a: AbsSt, s1: MState, s2: MState, m: Mem)
+    requires a.gpr.len() == 16, s1.gpr.len() == 16, s2.gpr.len() == 16,
+        forall|k: int| 0 <= k < 16 ==> lanes_eq((#[trigger] a.gpr[k]).sec, s1.gpr[k], s2.gpr[k]),
+    ensures lanes_eq(ea_xv(a, m).sec, ea_x(s1, m), ea_x(s2, m)),
+{
+    reveal(ea_idx);
+    match m.index {
+        Some(r) => {
+            lemma_gpr_of(r);
+            let (g1, g2) = (s1.gpr[gpr_index(r) as int], s2.gpr[gpr_index(r) as int]);
+            if m.scale == 1 {
+                lemma_wrap_id(g1 * m.scale);
+                lemma_wrap_id(g2 * m.scale);
+            } else {
+                lemma_mul_lanes(gpr(a, r).sec, g1, g2, m.scale as int);
+            }
+        },
+        None => {},
+    }
+}
+
 /// `ea2`: the public lanes of two runs' addresses agree.
 #[verifier::spinoff_prover]
 pub proof fn lemma_ea_lanes(a: AbsSt, s1: MState, s2: MState, m: Mem, nx: u64, next: u64)
@@ -261,26 +294,12 @@ pub proof fn lemma_ea_lanes(a: AbsSt, s1: MState, s2: MState, m: Mem, nx: u64, n
         forall|k: int| 0 <= k < 16 ==> lanes_eq((#[trigger] a.gpr[k]).sec, s1.gpr[k], s2.gpr[k]),
     ensures lanes_eq(abs_ea(a, m, nx).sec, ea(s1, m, next), ea(s2, m, next)),
 {
-    reveal(ea_base);
-    reveal(ea_idx);
     if !m.rip {
         lemma_ea_split(s1, m, next);
         lemma_ea_split(s2, m, next);
         let (bv, xv) = (ea_bv(a, m), ea_xv(a, m));
-        match m.base { Some(r) => lemma_gpr_of(r), None => {} }
-        match m.index {
-            Some(r) => {
-                lemma_gpr_of(r);
-                let (g1, g2) = (s1.gpr[gpr_index(r) as int], s2.gpr[gpr_index(r) as int]);
-                if m.scale == 1 {
-                    lemma_wrap_id(g1 * m.scale);
-                    lemma_wrap_id(g2 * m.scale);
-                } else {
-                    lemma_mul_lanes(gpr(a, r).sec, g1, g2, m.scale as int);
-                }
-            },
-            None => {},
-        }
+        lemma_ea_base_lanes(a, s1, s2, m);
+        lemma_ea_idx_lanes(a, s1, s2, m);
         lemma_add_lanes(bv.sec, xv.sec, ea_b(s1, m), ea_b(s2, m), ea_x(s1, m), ea_x(s2, m));
         let s0 = pfx8(bv.sec | xv.sec);
         lemma_ff(s0);

@@ -187,8 +187,9 @@ pub open spec fn flag_at(fl: Flags, k: int) -> Option<bool> {
 pub open spec fn flag_ok(t: FlagT, x: Option<bool>) -> bool { t is Undef || x is Some }
 
 /// The flags are those of the recorded comparison on the named registers' current values: `cmp a, b` sets CF to
-/// `a < b` and ZF to `a == b` (unsigned, `w`-wide), `test a, a` sets ZF to `a == 0`. What `judge_ctl::refine` reads.
-pub open spec fn cmp_ok(c: Option<CmpFact>, s: MState) -> bool {
+/// `a < b` and ZF to `a == b` (unsigned, `w`-wide), `test a, a` and a result in `a` set ZF to `a == 0`, a slot
+/// comparison is `slot_cmp`. What `judge_ctl::refine` reads.
+pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool {
     match c {
         None => true,
         Some(CmpFact::Cmp { w, a, b }) => {
@@ -205,8 +206,33 @@ pub open spec fn cmp_ok(c: Option<CmpFact>, s: MState) -> bool {
                 _ => true,
             }
         },
-        Some(CmpFact::Test { w, a }) => s.flags.zf == Some(s.gpr[gpr_index(a) as int] as int % wmod(w) as int == 0),
+        Some(CmpFact::Test { w, a }) | Some(CmpFact::Res { w, a }) =>
+            s.flags.zf == Some(s.gpr[gpr_index(a) as int] as int % wmod(w) as int == 0),
+        Some(CmpFact::Slot { a, o, swap }) => slot_cmp(e, f, o as int, swap, s.gpr[gpr_index(a) as int], s.flags, s.mem),
     }
+}
+
+/// `cmp x, [o]` (`swap`: `cmp [o], x`), `x`'s value `xv`, on the 8 bytes of stack slot `o` in `mem`, which lie
+/// inside the stack: CF is the unsigned `<`, ZF the `==`, of the two 64-bit values in `fl`. Opaque, and over the
+/// parts of the state it reads, so a step that keeps them keeps it unrevealed.
+#[verifier::opaque]
+pub open spec fn slot_cmp(e: Env, f: Frame, o: int, swap: bool, xv: u64, fl: Flags, mem: Map<u64, u8>) -> bool {
+    &&& in_reg(e, f, Region::Stack, o) && in_reg(e, f, Region::Stack, o + 7)
+    &&& read64(mem_st(mem), addr(f, Region::Stack, o)) matches Some(y) && {
+        let (p, q) = if swap { (y as int, xv as int) } else { (xv as int, y as int) };
+        fl.cf == Some(p < q) && fl.zf == Some(p == q)
+    }
+}
+
+/// A state with memory `mem` alone (`read64` reads nothing else).
+pub open spec fn mem_st(mem: Map<u64, u8>) -> MState {
+    MState { rip: 0, gpr: Seq::empty(), xmm: Seq::empty(), flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None },
+        mem, wr: Set::empty() }
+}
+
+pub proof fn lemma_mem_st(s: MState, a: u64)
+    ensures read64(mem_st(s.mem), a) == read64(s, a),
+{
 }
 
 /// A stack slot inside the stack holds a value its `AbsVal` describes.
@@ -231,7 +257,7 @@ pub open spec fn desc(e: Env, f: Frame, a: AbsSt, s: MState) -> bool {
     &&& forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k])
     &&& forall|k: int| 0 <= k < 6 ==> flag_ok(#[trigger] a.flags[k], flag_at(s.flags, k))
     &&& forall|j: int| 0 <= j < a.stk.len() ==> slot_ok(e, f, #[trigger] a.stk[j], s)
-    &&& cmp_ok(a.cmp, s)
+    &&& cmp_ok(e, f, a.cmp, s)
 }
 
 /// New length ranges that hold leave a description holding.

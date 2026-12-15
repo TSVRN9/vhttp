@@ -12,6 +12,7 @@ use crate::elf::Image;
 use crate::isa::*;
 use crate::post_alu_mov_x::post_alu_mov_x;
 use crate::post_ctl_x::post_ctl_x;
+use crate::fact_x::fin_x;
 use crate::post_sh_ar_fl_x::post_sh_ar_fl_x;
 use crate::post_sse_str_x::post_sse_str_x;
 use crate::post_xm::*;
@@ -40,7 +41,8 @@ pub open spec fn succ_v(r: Option<Vec<(u64, AbsState)>>) -> Option<Seq<(u64, Abs
     match r { Some(v) => Some(v@.map_values(|p: (u64, AbsState)| (p.0, p.1@))), None => None }
 }
 
-/// `post` past its refusals, `next` the fall-through pc: what each group's exec fn computes.
+/// `post` past its refusals, `next` the fall-through pc: what each group's exec fn computes (a data successor before
+/// `judge_fact::fin`, which `fact_x::fin_x` applies).
 pub open spec fn post_body(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Seq<(u64, AbsSt)>> {
     match i {
         Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2 | Instr::Nop => post_ctl(e, i, next, a),
@@ -212,12 +214,15 @@ pub fn post_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, len: u64,
     }
     match i {
         Instr::Alu { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } =>
-            post_alu_mov_x(img, seed, depth, i, next, a),
-        Instr::Push { .. } | Instr::Pop { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret
-            | Instr::Ud2 | Instr::Nop => post_ctl_x(img, seed, depth, i, next, a),
+            fin_x(img, seed, depth, i, next, a, post_alu_mov_x(img, seed, depth, i, next, a)),
+        Instr::Push { .. } | Instr::Pop { .. } => fin_x(img, seed, depth, i, next, a, post_ctl_x(img, seed, depth, i, next, a)),
+        Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2 | Instr::Nop =>
+            post_ctl_x(img, seed, depth, i, next, a),
         Instr::Sh { .. } | Instr::Shd { .. } | Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. }
-            | Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } => post_sh_ar_fl_x(img, seed, depth, i, next, a),
-        Instr::Sse { .. } | Instr::RepMovs { .. } | Instr::RepStos { .. } => post_sse_str_x(img, seed, depth, i, next, a),
+            | Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } =>
+            fin_x(img, seed, depth, i, next, a, post_sh_ar_fl_x(img, seed, depth, i, next, a)),
+        Instr::Sse { .. } | Instr::RepMovs { .. } | Instr::RepStos { .. } =>
+            fin_x(img, seed, depth, i, next, a, post_sse_str_x(img, seed, depth, i, next, a)),
     }
 }
 

@@ -23,6 +23,10 @@ use crate::doit::doit;
 #[cfg(verus_keep_ghost)]
 use crate::sound_saf_core::{lemma_core1_saf, lemma_core2_saf};
 #[cfg(verus_keep_ghost)]
+use crate::judge_fact::fin;
+#[cfg(verus_keep_ghost)]
+use crate::sound_fact::{lemma_desc_rip, lemma_fin1, lemma_fin2};
+#[cfg(verus_keep_ghost)]
 use crate::sound_saf_gen::{lemma_agree_adv, lemma_desc_adv, lemma_next_rip, lemma_vt_cmp};
 #[cfg(verus_keep_ghost)]
 use crate::seed::{user_top, wrap};
@@ -86,6 +90,9 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 lemma_core1_saf(e, f, c, i, a0, s1, next);
                 lemma_step_next(c, i, n, s);
                 let t = exec_instr(c, i, s1)->Some_0.0;
+                lemma_desc_rip(e, f, a, s, s1);
+                lemma_fin1(e, f, c, i, next, a, s1);
+                assert(succ == seq![(next, fin(e, i, next, a, post_data(e, i, next, a0)->Some_0))]);
                 assert(at_succ(e, f, succ, 0, t));
             }
         }
@@ -123,6 +130,13 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
                 let (t2, l2) = exec_instr(c, i, u2)->Some_0;
                 assert(l1 == l2 && s1.rip == s2.rip);
                 assert(!doit(i) ==> data_operands(i, u1) == data_operands(i, u2));
+                lemma_desc_rip(e, f, a, s1, u1);
+                lemma_desc_rip(e, f, a, s2, u2);
+                lemma_fin1(e, f, c, i, next, a, u1);
+                lemma_fin1(e, f, c, i, next, a, u2);
+                let a1 = post_data(e, i, next, a0)->Some_0;
+                lemma_fin2(e, f, i, next, a, a1, t1, t2);
+                assert(succ == seq![(next, fin(e, i, next, a, a1))]);
                 assert(at_succ(e, f, succ, 0, t1) && at_succ(e, f, succ, 0, t2) && agree(e, f, succ[0].1, t1, t2));
             }
         }
