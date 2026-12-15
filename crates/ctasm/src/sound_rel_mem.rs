@@ -200,7 +200,12 @@ pub open spec fn step_ok_mem(e: Env, f: Frame, i: Instr, next: u64, a: AbsSt, b:
     &&& forall|k: int| 0 <= k < 16 && !wr_gpr(i, k) ==> #[trigger] t.gpr[k] == s.gpr[k]
     &&& forall|p: int| in_slot(e, f, p) && !hits(e, i, next, a, p) ==>
         #[trigger] read64(t, addr(f, Region::Stack, p)) == read64(s, addr(f, Region::Stack, p))
-    &&& (eq_mem(e, i, next, a) matches Some((d, x)) ==> val(e, f, b, t, d) == val(e, f, b, t, x) && val(e, f, b, t, d) == val(e, f, a, s, x))
+    &&& eq_ok(e, f, i, next, a, b, s, t)
+}
+
+/// `i`'s equality `d = x` holds in `b`, with `d`'s value `x`'s before the step.
+pub open spec fn eq_ok(e: Env, f: Frame, i: Instr, next: u64, a: AbsSt, b: AbsSt, s: MState, t: MState) -> bool {
+    eq_mem(e, i, next, a) matches Some((d, x)) ==> val(e, f, b, t, d) == val(e, f, b, t, x) && val(e, f, b, t, d) == val(e, f, a, s, x)
 }
 
 /// One step of `i` at `pc` from a state `a` describes, landing at successor `j`.
@@ -289,40 +294,90 @@ proof fn lemma_ctl_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
     assert(decoded(s) == Some((moved(i, f.b), n)));
 }
 
+/// A described state has 16 registers.
+proof fn lemma_desc_len(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s),
+    ensures s.gpr.len() == 16,
+{
+}
+
+/// `push64`'s state: `rsp` moved down 8 and the value stored there.
+proof fn lemma_push64(u: MState, y: u64)
+    requires push64(u, y) is Some,
+    ensures
+        push64(u, y)->Some_0.0.gpr == u.gpr.update(4, cwrap(rsp_of(u) as int - 8)),
+        push64(u, y)->Some_0.0.mem == put_bytes(u.mem, cwrap(rsp_of(u) as int - 8), 8, y as nat),
+{
+}
+
+/// A `push` or `call`'s return address push of `y`: the registers but `rsp` and the slots it does not hit keep their
+/// values.
+proof fn lemma_st_push8(e: Env, f: Frame, i: Instr, next: u64, a: AbsSt, s: MState, t: MState, y: u64, r4: u64)
+    requires desc(e, f, a, s), i is Push || i is Call, s.gpr.len() == 16, t.gpr == s.gpr.update(4, r4),
+        t.mem == put_bytes(s.mem, cwrap(s.gpr[4] as int - 8), 8, y as nat),
+    ensures
+        forall|k: int| 0 <= k < 16 && !wr_gpr(i, k) ==> #[trigger] t.gpr[k] == s.gpr[k],
+        forall|p: int| in_slot(e, f, p) && !hits(e, i, next, a, p) ==>
+            #[trigger] read64(t, addr(f, Region::Stack, p)) == read64(s, addr(f, Region::Stack, p)),
+        (acc(e, a, rsp_m(-8i64), next, 8, true) matches Some((r, rg)) ==> (r is Stack && exact(rg) ==>
+            in_slot(e, f, rg.lo as int) && read64(t, addr(f, Region::Stack, rg.lo as int)) == Some(y))),
+{
+    hide(desc);
+    let m = rsp_m(-8i64);
+    assert(ea(s, m, wrap(f.b + next)) == cwrap(s.gpr[4] as int - 8));
+    if acc(e, a, m, next, 8, true) is Some {
+        lemma_st_slots(e, f, a, s, t, m, next, 8, y);
+    }
+}
+
+/// `push %q`'s equality `S(o) = G(q)`.
+proof fn lemma_push_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, q: Gpr)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src: Opnd::Reg(q) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some, t.gpr[gpr_index(q) as int] == s.gpr[gpr_index(q) as int],
+        ({
+            let rg = acc(e, a, rsp_m(-8i64), (pc + n) as u64, 8, true)->Some_0.1;
+            in_slot(e, f, rg.lo as int) && read64(t, addr(f, Region::Stack, rg.lo as int)) == Some(s.gpr[gpr_index(q) as int])
+        }),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(desc);
+    let next = (pc + n) as u64;
+    let m = rsp_m(-8i64);
+    let gq = gpr_index(q) as int;
+    lemma_gpr_of(q);
+    let rg = acc(e, a, m, next, 8, true)->Some_0.1;
+    let a1 = AbsSt { cmp: None, ..a };
+    lemma_acc_cmp(e, a, m, next, 8, true);
+    let v = a.gpr[gq];
+    let sec = |k: int| bit8(v.sec, k);
+    let a3 = store(a1, Region::Stack, rg, 8, sec, v, true);
+    lemma_store_keeps(a1, Region::Stack, rg, 8, sec, v, true);
+    lemma_store_top(a1, rg, 8, sec, v);
+    assert(at_rsp(-8i64) == Opnd::Mem(m));
+    assert(succ[j].1 == set_gpr(a3, Gpr::Rsp, sub_val(Width::W8, gpr(a1, Gpr::Rsp), cst(Width::W8, 8))));
+}
+
 proof fn lemma_st_push(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, src: Opnd)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src }),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
+    assert(moved(i, f.b) == i);
     let y = read_opnd(u, src, Width::W8, u.rip)->Some_0.0;
-    let ra = cwrap(rsp_of(u) as int - 8);
-    assert(t.gpr == s.gpr.update(4, ra));
-    assert(t.mem == put_bytes(s.mem, ra, 8, y as nat));
-    let m = rsp_m(-8i64);
-    assert(ea(s, m, wrap(f.b + next)) == ra);
-    if acc(e, a, m, next, 8, true) is Some {
-        lemma_st_slots(e, f, a, s, t, m, next, 8, y);
-    }
-    if let Some((d, x)) = eq_mem(e, i, next, a) {
+    lemma_push64(u, y);
+    lemma_desc_len(e, f, a, s);
+    lemma_st_push8(e, f, i, next, a, s, t, y, cwrap(rsp_of(u) as int - 8));
+    if eq_mem(e, i, next, a) is Some {
         let q = src->Reg_0;
-        let gq = gpr_index(q) as int;
         lemma_gpr_of(q);
-        let rg = acc(e, a, m, next, 8, true)->Some_0.1;
-        let a1 = AbsSt { cmp: None, ..a };
-        lemma_acc_cmp(e, a, m, next, 8, true);
-        let v = a.gpr[gq];
-        lemma_small_mod(s.gpr[gq] as nat, 0x1_0000_0000_0000_0000nat);
-        assert(y == s.gpr[gq]);
-        let sec = |k: int| bit8(v.sec, k);
-        let a3 = store(a1, Region::Stack, rg, 8, sec, v, true);
-        lemma_store_keeps(a1, Region::Stack, rg, 8, sec, v, true);
-        lemma_store_top(a1, rg, 8, sec, v);
-        assert(at_rsp(-8i64) == Opnd::Mem(m));
-        assert(succ[j].1 == set_gpr(a3, Gpr::Rsp, sub_val(Width::W8, gpr(a1, Gpr::Rsp), cst(Width::W8, 8))));
-        assert(val(e, f, succ[j].1, t, d) == rep(f, v, y));
+        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+        lemma_push_gen(e, f, pc, a, s, i, n, succ, t, ev, j, q);
     }
 }
 
@@ -331,19 +386,16 @@ proof fn lemma_st_call(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Call { t: tg }),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
+    lemma_push64(u, u.rip);
     let s2 = push64(u, u.rip)->Some_0.0;
-    let ra = cwrap(rsp_of(u) as int - 8);
-    assert(s2.gpr == s.gpr.update(4, ra));
-    assert(t.gpr == s2.gpr.update(4, s2.gpr[4]));
-    assert(t.mem == put_bytes(s.mem, ra, 8, u.rip as nat));
-    let m = rsp_m(-8i64);
-    assert(ea(s, m, wrap(f.b + next)) == ra);
-    if acc(e, a, m, next, 8, true) is Some {
-        lemma_st_slots(e, f, a, s, t, m, next, 8, u.rip);
-    }
+    lemma_desc_len(e, f, a, s);
+    assert(t.gpr =~= s.gpr.update(4, cwrap(rsp_of(u) as int - 8)));
+    lemma_st_push8(e, f, i, next, a, s, t, u.rip, cwrap(rsp_of(u) as int - 8));
 }
 
 proof fn lemma_st_pop(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
@@ -381,6 +433,9 @@ proof fn lemma_st_ret(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == Instr::Ret,
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
+    lemma_desc_len(e, f, a, s);
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
     let (y, q1, _) = pop64(u)->Some_0;
@@ -394,6 +449,9 @@ proof fn lemma_st_jmp(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i is Jmp || i is Nop,
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(post);
+    hide(desc);
+    lemma_desc_len(e, f, a, s);
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
     if i is Jmp {
