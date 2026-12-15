@@ -1892,8 +1892,14 @@ fn factor_cheap_x(
     let e_ok = (f.e >= 1) & (f.e <= 4096);
     let (r_small, Ghost(w1)) = lt(f.r.as_slice(), &two);
     let r_big = !r_small;
-    let (cr, Ghost(w2)) = crate::load::big::mul(f.c.as_slice(), f.r.as_slice());
-    let (cof, Ghost(w3)) = eqv(cr.as_slice(), qm1);
+    // c r in a stack buffer of the longest product, 512 + 512 octets (no allocation, CTASM-R17)
+    let mut cr = [0u8; 1024];
+    let mut sx = [0u8; 1024];
+    let mut tx = [0u8; 1024];
+    let mut tpx = [0u8; 1024];
+    let lcr = f.c.len() + f.r.len();
+    let Ghost(w2) = mul_into(f.c.as_slice(), f.r.as_slice(), &mut cr, &mut sx, &mut tx, &mut tpx);
+    let (cof, Ghost(w3)) = eqv(vstd::slice::slice_subrange(&cr, 0, lcr), qm1);
     let (r2, Ghost(w4)) = eqv(f.r.as_slice(), &two);
     let (rl, Ghost(w5)) = listed_in(ns, i, f.r.as_slice());
     let src = r2 | rl;
@@ -1986,8 +1992,17 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
         assert(p >= 256);
         assert(prod_pre(fsn, 0) == 1);
     }
-    let (acc0, Ghost(w0)) = pad(&one, w);
-    let mut acc = acc0;
+    // the running product, r^e and their scratch in stack buffers of the largest w, 512, and the longest product,
+    // 1024 (no allocation, CTASM-R17)
+    let mut acc = [0u8; 512];
+    let mut pw = [0u8; 512];
+    let mut sq = [0u8; 512];
+    let mut mb = [0u8; 512];
+    let mut m = [0u8; 1024];
+    let mut s = [0u8; 1024];
+    let mut tt = [0u8; 1024];
+    let mut tp = [0u8; 1024];
+    let Ghost(w0) = pad_into(&one, w, &mut acc);
     proof { work = work + w0; }
     let mut ov = false;
     let mut z = false;
@@ -2001,18 +2016,38 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
             p >= 256,
             forall|j: int| f0 <= j < f1 ==> (#[trigger] fs@[j]).r@.len() <= 512,
             fsn == fs_nat(fview(fs@).subrange(f0 as int, f1 as int)),
-            acc@.len() == w,
+            acc@.len() == 512,
+            pw@.len() == 512,
+            sq@.len() == 512,
+            mb@.len() == 512,
+            m@.len() == 1024,
+            s@.len() == 1024,
+            tt@.len() == 1024,
+            tp@.len() == 1024,
             work == c_pad(1, w as nat) + c_prod_loop(r_lens(fs@), w as nat, f0 as nat, k as nat),
             z == (prod_pre(fsn, (k - f0) as nat) == 0),
             (!z && ov) ==> prod_pre(fsn, (k - f0) as nat) >= p,
-            !ov ==> os2ip(acc@) == prod_pre(fsn, (k - f0) as nat),
+            !ov ==> os2ip(acc@.subrange(0, w as int)) == prod_pre(fsn, (k - f0) as nat),
         decreases f1 - k,
     {
         let f = &fs[k];
-        let (pw, pov, Ghost(w1)) = crate::load::fixw::pow_w(f.r.as_slice(), f.e, w);
-        let (pz, Ghost(w2)) = is_zero(pw.as_slice());
+        let (pov, Ghost(w1)) = crate::load::fixw::pow_w_into(
+            f.r.as_slice(),
+            f.e,
+            w,
+            &mut pw,
+            &mut sq,
+            &mut mb,
+            &mut m,
+            &mut s,
+            &mut tt,
+            &mut tp,
+        );
+        let pws = vstd::slice::slice_subrange(&pw, 0, w);
+        let (pz, Ghost(w2)) = is_zero(pws);
         let zp = !pov & pz;
-        let (m, mov, Ghost(w3)) = crate::load::fixw::mul_w(acc.as_slice(), pw.as_slice());
+        let ghost a0 = acc@.subrange(0, w as int);
+        let (mov, Ghost(w3)) = crate::load::fixw::mul_w_io(&mut acc, w, pws, &mut m, &mut s, &mut tt, &mut tp);
         proof {
             let i = (k - f0) as nat;
             assert(fsn[i as int] == (os2ip(f.r@), f.e as nat));
@@ -2023,16 +2058,15 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
                 p,
                 z,
                 ov,
-                os2ip(acc@) as int,
+                os2ip(a0) as int,
                 pov,
-                os2ip(pw@) as int,
+                os2ip(pws@) as int,
                 zp,
                 mov,
-                os2ip(m@) as int,
+                os2ip(acc@.subrange(0, w as int)) as int,
             );
             assert((k + 1 - f0) as nat == i + 1);
         }
-        acc = m;
         ov = ov | pov | mov;
         z = z | zp;
         proof {
@@ -2048,14 +2082,14 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8]) -> (r: (bool, Ghost<na
         k += 1;
     }
     let (tz, Ghost(w4)) = is_zero(t);
-    let (eq, Ghost(w5)) = eqv(acc.as_slice(), t);
+    let (eq, Ghost(w5)) = eqv(vstd::slice::slice_subrange(&acc, 0, w), t);
     proof {
         assert(fsn.len() == f1 - f0);
         lemma_prod_split(fsn, fsn.len());
         assert(prod_from(fsn, fsn.len()) == 1);
         lemma_mul_basics(prod_pre(fsn, fsn.len()) as int);
         lemma_os2ip_bound(t@);
-        lemma_prod_end(prod_pre(fsn, fsn.len()), os2ip(t@), p, z, ov, os2ip(acc@) as int, tz, eq);
+        lemma_prod_end(prod_pre(fsn, fsn.len()), os2ip(t@), p, z, ov, os2ip(acc@.subrange(0, w as int)) as int, tz, eq);
     }
     ((z & tz) | (!z & !ov & eq), Ghost(work + w4 + w5))
 }
@@ -2077,17 +2111,19 @@ proof fn lemma_cof_lt(c: int, r: int, q: int)
 
 /// Whether q is odd and above 2, and q itself if so, else 3 in q's octets: an odd modulus above 2 either way, so the
 /// arithmetic after it runs on any q and its verdict is ANDed with this one.
-#[ct::secret(q)]
-fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
+/// The value goes to `qs[..q.len()]`, the rest of `qs` unchanged (no allocation, CTASM-R17).
+#[ct::secret(q, qs)]
+fn basic_q_into(q: &[u8], qs: &mut [u8]) -> (r: (bool, Ghost<nat>))
     requires
         1 <= q@.len() <= 512,
+        q@.len() <= old(qs)@.len(),
     ensures
+        final(qs)@.len() == old(qs)@.len(),
         r.0 == (q@.last() % 2 == 1 && os2ip(q@) > 2),
-        r.1@.len() == q@.len(),
-        os2ip(r.1@) > 2,
-        os2ip(r.1@) % 2 == 1,
-        r.0 ==> r.1@ == q@,
-        r.2@ == c_basic_q(q@.len()),
+        os2ip(final(qs)@.subrange(0, q@.len() as int)) > 2,
+        os2ip(final(qs)@.subrange(0, q@.len() as int)) % 2 == 1,
+        r.0 ==> final(qs)@.subrange(0, q@.len() as int) == q@,
+        r.1@ == c_basic_q(q@.len()),
 {
     let three: [u8; 1] = [3];
     proof {
@@ -2098,9 +2134,11 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
     let odd = (lo & 1) == 1;
     let (small, Ghost(w1)) = lt(q, &three);
     let big = !small;
-    let (d3, Ghost(w2)) = pad(&three, q.len());
+    let mut d3b = [0u8; 512];
+    let Ghost(w2) = pad_into(&three, q.len(), &mut d3b);
+    let d3 = vstd::slice::slice_subrange(&d3b, 0, q.len());
     let basic = odd & big;
-    let (qs, Ghost(w3)) = sel(basic, q, d3.as_slice());
+    let Ghost(w3) = sel_into(basic, q, d3, qs);
     proof {
         assert(((lo & 1) == 1) == (lo % 2 == 1)) by (bit_vector);
         assert(q@.last() == lo);
@@ -2109,8 +2147,10 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
         assert(d3@[w - 1] == d3@.subrange(w - 1, w)[0]);
         assert(d3@.last() == 3);
         lemma_parity(d3@);
+        assert(d3@.subrange(0, w) =~= d3@);
+        lemma_parity(qs@.subrange(0, w));
     }
-    (basic, qs, Ghost(w1 + w2 + w3))
+    (basic, Ghost(w1 + w2 + w3))
 }
 
 /// Every factor of `fv[f0..k]` meets `factor_ok` (opaque: lucas_factors' loop carries it as one atom).
@@ -2152,6 +2192,7 @@ fn lucas_one(
         i <= ns@.len(),
         nf.len() == ns@.len(),
         k < fs@.len(),
+        fs@[k as int].c@.len() <= qs@.len(),
     ensures
         r.0 == factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), fview(fs@)[k as int]),
         r.1@ == c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()),
@@ -2160,8 +2201,13 @@ fn lucas_one(
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let f = &fs[k];
     let (cheap, Ghost(w1)) = factor_cheap_x(qs, qm1, ns, i, f, Ghost(fs@), Ghost(nf));
-    let z: Vec<u8> = vec![0u8; f.c.len()];
-    let (cs, Ghost(w2)) = sel(cheap, f.c.as_slice(), z.as_slice());
+    // c or zero in a stack buffer of the longest c, 512 (no allocation, CTASM-R17)
+    let lc = f.c.len();
+    let zb = [0u8; 512];
+    let z = vstd::slice::slice_subrange(&zb, 0, lc);
+    let mut csb = [0u8; 512];
+    let Ghost(w2) = sel_into(cheap, f.c.as_slice(), z, &mut csb);
+    let cs = vstd::slice::slice_subrange(&csb, 0, lc);
     proof {
         assert(fview(fs@)[k as int] == f@);
         if cheap {
@@ -2170,7 +2216,7 @@ fn lucas_one(
             lemma_os2ip_zero(z@);
         }
     }
-    let (one, Ghost(w3)) = modpow_is_one(qs, cs.as_slice(), a);
+    let (one, Ghost(w3)) = modpow_is_one(qs, cs, a);
     proof {
         assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
         // the zeroed cofactor: |c| units
@@ -2206,6 +2252,7 @@ fn lucas_factors(
         i <= ns@.len(),
         nf.len() == ns@.len(),
         f0 <= f1 <= fs@.len(),
+        forall|j: int| f0 <= j < f1 ==> (#[trigger] fs@[j]).c@.len() <= qs@.len(),
     ensures
         r.0 == (forall|k: int|
             f0 <= k < f1 ==> factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), #[trigger] fview(fs@)[k])),
@@ -2229,6 +2276,7 @@ fn lucas_factors(
             i <= ns@.len(),
             nf.len() == ns@.len(),
             f0 <= k <= f1 <= fs@.len(),
+            forall|j: int| f0 <= j < f1 ==> (#[trigger] fs@[j]).c@.len() <= qs@.len(),
             prev == nodes_view(ns@, fs@, nf).take(i as int),
             ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int),
             sh == shape(ns@, fs@, nf),
@@ -2382,11 +2430,18 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
         }
         return (lo, Ghost(w0));
     }
-    let (basic, qs, Ghost(w1)) = basic_q(q);
-    let (qm1, Ghost(w2)) = sub1(qs.as_slice());
-    let (lu, Ghost(w3)) = lucas_factors(qs.as_slice(), qm1.as_slice(), a, ns, fs, i, f0, f1, Ghost(nf@));
-    let (pe, Ghost(w4)) = prod_eq(fs, f0, f1, qm1.as_slice());
-    let (fermat, Ghost(w5)) = modpow_is_one(qs.as_slice(), qm1.as_slice(), a);
+    // q's normal form, 1 padded and q - 1 in stack buffers of the largest q, 512 (no allocation, CTASM-R17)
+    let lq = q.len();
+    let mut qsb = [0u8; 512];
+    let mut ob = [0u8; 512];
+    let mut qm1b = [0u8; 512];
+    let (basic, Ghost(w1)) = basic_q_into(q, &mut qsb);
+    let qs = vstd::slice::slice_subrange(&qsb, 0, lq);
+    let Ghost(w2) = sub1_into(qs, &mut ob, &mut qm1b);
+    let qm1 = vstd::slice::slice_subrange(&qm1b, 0, lq);
+    let (lu, Ghost(w3)) = lucas_factors(qs, qm1, a, ns, fs, i, f0, f1, Ghost(nf@));
+    let (pe, Ghost(w4)) = prod_eq(fs, f0, f1, qm1);
+    let (fermat, Ghost(w5)) = modpow_is_one(qs, qm1, a);
     proof {
         if basic {
             assert(qs@ == q@);

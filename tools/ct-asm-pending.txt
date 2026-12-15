@@ -3,7 +3,9 @@
 # no longer rejects (remove its line) and on a listed root no manifest names; verify.sh fails while any line remains.
 # Tasks: A10b allocating root (_into; done: the 8 `_into` roots reach no allocator, no line carries it now); A10c the same
 # for the five loader roots (done: b64_dec_into, pem_text_into, pkcs8_fill_into, key_cert_fill_into and rsa_arith_ok, on
-# stack scratch, reach no allocator past the judge's terminal calls; each rejects at a numeric site); A11 (done: build-std with compiler-builtins-mem and -Zplt=yes, .cargo/shipped.toml; no line
+# stack scratch, reach no allocator past the judge's terminal calls; each rejects at a numeric site); A10d the same for
+# check_nodes and prime_listed (done: big's scratch-free `lt`, fixw's and pratt's `_into` forms on stack buffers; both reach
+# no allocator and reject at a numeric site, DOM-ELEM); A11 (done: build-std with compiler-builtins-mem and -Zplt=yes, .cargo/shipped.toml; no line
 # carries it now); DOM-SHIFT judge: shifts by an immediate drop the operand's range (closed by CT-ASM DOM; no line left);
 # DOM-LEN judge: an access in bounds only through a relation the domain does not keep. CT-ASM DOM (b) keeps `len_k + c`
 # (mod 2^64, a byte view's length word) and per-state length ranges, which folds LLVM's `len - a > b - a` checks; still

@@ -806,60 +806,7 @@ pub fn mul_into(a: &[u8], b: &[u8], acc: &mut [u8], s: &mut [u8], t: &mut [u8], 
     Ghost(work)
 }
 
-/// `os2ip(a) < os2ip(b)`; `x`, `y` and `z` hold both padded to the longer and their difference (no allocation,
-/// CTASM-R17).
-#[ct::secret(a, b, x, y, z)]
-pub fn lt_into(a: &[u8], b: &[u8], x: &mut [u8], y: &mut [u8], z: &mut [u8]) -> (r: (bool, Ghost<nat>))
-    requires
-        a@.len() <= old(x)@.len(),
-        b@.len() <= old(x)@.len(),
-        a@.len() <= old(y)@.len(),
-        b@.len() <= old(y)@.len(),
-        a@.len() <= old(z)@.len(),
-        b@.len() <= old(z)@.len(),
-    ensures
-        final(x)@.len() == old(x)@.len(),
-        final(y)@.len() == old(y)@.len(),
-        final(z)@.len() == old(z)@.len(),
-        r.0 == (os2ip(a@) < os2ip(b@)),
-        r.1@ == c_lt(a@.len(), b@.len()),
-{
-    let w = if a.len() < b.len() {
-        b.len()
-    } else {
-        a.len()
-    };
-    let Ghost(w1) = pad_into(a, w, x);
-    let Ghost(w2) = pad_into(b, w, y);
-    let (bo, Ghost(w3)) = sub_w_into(vstd::slice::slice_subrange(x, 0, w), vstd::slice::slice_subrange(y, 0, w), z);
-    (bo, Ghost(w1 + w2 + w3))
-}
-
-/// `os2ip(a) == os2ip(b)`; `x`, `y` and `z` are `lt_into`'s (no allocation, CTASM-R17).
-#[ct::secret(a, b, x, y, z)]
-pub fn eqv_into(a: &[u8], b: &[u8], x: &mut [u8], y: &mut [u8], z: &mut [u8]) -> (r: (bool, Ghost<nat>))
-    requires
-        a@.len() <= old(x)@.len(),
-        b@.len() <= old(x)@.len(),
-        a@.len() <= old(y)@.len(),
-        b@.len() <= old(y)@.len(),
-        a@.len() <= old(z)@.len(),
-        b@.len() <= old(z)@.len(),
-    ensures
-        final(x)@.len() == old(x)@.len(),
-        final(y)@.len() == old(y)@.len(),
-        final(z)@.len() == old(z)@.len(),
-        r.0 == (os2ip(a@) == os2ip(b@)),
-        r.1@ == c_eqv(a@.len(), b@.len()),
-{
-    let (u, Ghost(w1)) = lt_into(a, b, x, y, z);
-    let (v, Ghost(w2)) = lt_into(b, a, x, y, z);
-    (!(u | v), Ghost(w1 + w2))
-}
-
-// The allocating forms below are what `pratt::check_nodes` and `prime_listed` (CT roots) and their callees still use: the
-// checker's std model has no `Vec::as_mut_slice`, so they cannot wrap the `_into` forms above, and stay as they were until
-// those roots take caller buffers too (A10c's report: the same allocator class, hidden behind their numeric rejects).
+// `pad` allocates: `load::rsa_make` (outside the CT roots) pads d to n's length with it.
 
 /// `w - s.len()` zero octets, then `s`.
 #[ct::secret(s)] #[ct::public(w)]
@@ -901,358 +848,141 @@ pub fn pad(s: &[u8], w: usize) -> (res: (Vec<u8>, Ghost<nat>))
     (r, Ghost(work))
 }
 
-/// `x + y` in `x.len()` octets; the sum must fit.
-#[ct::secret(x, y)]
-pub fn add_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
-    requires
-        x@.len() == y@.len(),
-        os2ip(x@) + os2ip(y@) < p256(x@.len()),
-    ensures
-        r.0@.len() == x@.len(),
-        os2ip(r.0@) == os2ip(x@) + os2ip(y@),
-        r.1@ == c_add_w(x@.len()),
-{
-    let ghost mut work: nat = 0;
-    let w = x.len();
-    let mut out: Vec<u8> = vec![0u8; w];
-    proof { work = work + w as nat; }
-    let mut c: u16 = 0;
-    let mut k: usize = 0;
-    proof {
-        lemma_os2ip_small(0);
-        assert(out@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
-        assert(x@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
-        assert(y@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
+/// Octet `k` from the right of `s`, 0 past its left end.
+pub open spec fn dig(s: Seq<u8>, k: int) -> u8 {
+    if 0 <= k < s.len() {
+        s[s.len() - 1 - k]
+    } else {
+        0u8
     }
-    while k < w
-        invariant
-            w == x@.len(),
-            w == y@.len(),
-            out@.len() == w,
-            k <= w,
-            c <= 1,
-            work == w + k,
-            os2ip(out@.subrange(w - k, w as int)) + c * p256(k as nat) == os2ip(x@.subrange(w - k, w as int))
-                + os2ip(y@.subrange(w - k, w as int)),
-        decreases w - k,
-    {
-        let i = w - 1 - k;
-        let t: u16 = x[i] as u16 + y[i] as u16 + c;
-        let ghost o0 = out@;
-        proof {
-            lemma_lo_hi16(t);
-        }
-        out.set(i, (t & 0xff) as u8);
-        proof {
-            assert(out@.subrange(i + 1, w as int) =~= o0.subrange(i + 1, w as int));
-            assert(w - k == i + 1);
-            lemma_suf(out@, i as int);
-            lemma_suf(x@, i as int);
-            lemma_suf(y@, i as int);
-            lemma_p256(k as nat);
-            let p = p256(k as nat);
-            assert((w - 1 - i) as nat == k as nat);
-            let tt = t as int;
-            let o = os2ip(o0.subrange(i + 1, w as int)) as int;
-            let xs = os2ip(x@.subrange(i + 1, w as int)) as int;
-            let ys = os2ip(y@.subrange(i + 1, w as int)) as int;
-            assert(out@[i as int] as int == tt % 256);
-            lemma_add_step(tt, x@[i as int] as int, y@[i as int] as int, c as int, p, o, xs, ys);
-            assert(w - (k + 1) == i);
-        }
-        c = t >> 8;
-        proof { work = work + 1; }
-        k += 1;
-    }
-    proof {
-        assert(out@.subrange(0, w as int) =~= out@);
-        assert(x@.subrange(0, w as int) =~= x@);
-        assert(y@.subrange(0, w as int) =~= y@);
-        lemma_p256(w as nat);
-    }
-    (out, Ghost(work))
 }
 
-/// `x - y` in `x.len()` octets, and whether it borrowed (`x < y`; then the octets are `x - y + 256^w`).
-#[ct::secret(x, y)]
-pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
-    requires
-        x@.len() == y@.len(),
-    ensures
-        r.0@.len() == x@.len(),
-        r.1 == (os2ip(x@) < os2ip(y@)),
-        !r.1 ==> os2ip(r.0@) == os2ip(x@) - os2ip(y@),
-        r.2@ == c_sub_w(x@.len()),
-{
-    let ghost mut work: nat = 0;
-    let w = x.len();
-    let mut out: Vec<u8> = vec![0u8; w];
-    proof { work = work + w as nat; }
-    let mut b: u16 = 0;
-    let mut k: usize = 0;
-    proof {
-        lemma_os2ip_small(0);
-        assert(out@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
-        assert(x@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
-        assert(y@.subrange(w as int, w as int) =~= Seq::<u8>::empty());
-    }
-    while k < w
-        invariant
-            w == x@.len(),
-            w == y@.len(),
-            out@.len() == w,
-            k <= w,
-            0 <= b <= 1,
-            work == w + k,
-            os2ip(out@.subrange(w - k, w as int)) - b * p256(k as nat) == os2ip(x@.subrange(w - k, w as int))
-                - os2ip(y@.subrange(w - k, w as int)),
-        decreases w - k,
-    {
-        let i = w - 1 - k;
-        // 256 + x - y - b in [0, 511]: its high bit is the complement of the borrow, its low octet the digit
-        let u: u16 = 256 + x[i] as u16 - y[i] as u16 - b;
-        let ghost t = x@[i as int] as int - y@[i as int] as int - b as int;
-        let ghost o0 = out@;
-        proof {
-            lemma_lo_hi16(u);
-        }
-        let v: u8 = (u & 0xff) as u8;
-        let nb: u16 = 1 - (u >> 8);
-        out.set(i, v);
-        proof {
-            assert(out@.subrange(i + 1, w as int) =~= o0.subrange(i + 1, w as int));
-            assert(w - k == i + 1);
-            lemma_suf(out@, i as int);
-            lemma_suf(x@, i as int);
-            lemma_suf(y@, i as int);
-            lemma_p256(k as nat);
-            let p = p256(k as nat);
-            assert((w - 1 - i) as nat == k as nat);
-            assert(v as int == t as int + 256 * nb as int);
-            let o = os2ip(o0.subrange(i + 1, w as int)) as int;
-            let xs = os2ip(x@.subrange(i + 1, w as int)) as int;
-            let ys = os2ip(y@.subrange(i + 1, w as int)) as int;
-            lemma_sub_step(t, v as int, nb as int, x@[i as int] as int, y@[i as int] as int, b as int, p, o, xs, ys);
-            assert(w - (k + 1) == i);
-        }
-        b = nb;
-        proof { work = work + 1; }
-        k += 1;
-    }
-    proof {
-        assert(out@.subrange(0, w as int) =~= out@);
-        assert(x@.subrange(0, w as int) =~= x@);
-        assert(y@.subrange(0, w as int) =~= y@);
-        lemma_p256(w as nat);
-        lemma_os2ip_bound(out@);
-        lemma_os2ip_bound(x@);
-        lemma_os2ip_bound(y@);
-    }
-    (out, b == 1, Ghost(work))
+/// `s` zero-extended on the left to `w` octets.
+pub open spec fn zext(s: Seq<u8>, w: nat) -> Seq<u8> {
+    Seq::new(w, |i: int| dig(s, w - 1 - i))
 }
 
-/// `a * m` in `a.len() + 1` octets.
-#[ct::secret(a, m)]
-pub fn mul_small(a: &[u8], m: u8) -> (r: (Vec<u8>, Ghost<nat>))
+/// Zero extension keeps the value.
+proof fn lemma_zext(s: Seq<u8>, w: nat)
     requires
-        a@.len() < usize::MAX,
+        s.len() <= w,
     ensures
-        r.0@.len() == a@.len() + 1,
-        os2ip(r.0@) == os2ip(a@) * m as nat,
-        r.1@ == c_mul_small(a@.len()),
+        os2ip(zext(s, w)) == os2ip(s),
 {
-    let ghost mut work: nat = 0;
-    let la = a.len();
-    let mut out: Vec<u8> = vec![0u8; la + 1];
-    proof { work = work + (la + 1) as nat; }
-    let mut c: u32 = 0;
-    let mut k: usize = 0;
-    proof {
-        lemma_os2ip_small(0);
-        assert(out@.subrange(la + 1, la + 1) =~= Seq::<u8>::empty());
-        assert(a@.subrange(la as int, la as int) =~= Seq::<u8>::empty());
-        lemma_p256(0);
-        lemma_mul_basics(m as int);
-        assert(os2ip(a@.subrange(la - 0, la as int)) * m as int == 0);
-    }
-    while k < la
-        invariant
-            la == a@.len(),
-            out@.len() == la + 1,
-            k <= la,
-            c <= 255,
-            work == la + 1 + k,
-            out@[0] == 0,
-            os2ip(out@.subrange(la + 1 - k, la + 1)) + c * p256(k as nat) == os2ip(a@.subrange(la - k, la as int))
-                * m as int,
-        decreases la - k,
-    {
-        let i = la - 1 - k;
-        proof {
-            let ai = a@[i as int] as int;
-            assert(ai * m as int <= 65025) by (nonlinear_arith)
-                requires
-                    0 <= ai <= 255,
-                    0 <= m as int <= 255,
-            ;
-        }
-        let t: u32 = a[i] as u32 * m as u32 + c;
-        let ghost o0 = out@;
-        proof {
-            lemma_lo_hi32(t);
-        }
-        out.set(i + 1, (t & 0xff) as u8);
-        proof {
-            assert(out@.subrange(i + 2, la + 1) =~= o0.subrange(i + 2, la + 1));
-            lemma_suf(out@, i + 1);
-            lemma_suf(a@, i as int);
-            lemma_p256(k as nat);
-            let p = p256(k as nat);
-            assert((la + 1 - 1 - (i + 1)) as nat == k as nat);
-            assert((la - 1 - i) as nat == k as nat);
-            let tt = t as int;
-            assert(la + 1 - k == i + 2);
-            assert(la - k == i + 1);
-            let o = os2ip(o0.subrange(i + 2, la + 1)) as int;
-            let s1 = os2ip(a@.subrange(i + 1, la as int)) as int;
-            let ai = a@[i as int] as int;
-            assert(out@[i + 1] as int == tt % 256);
-            lemma_mul_step(tt, ai, m as int, c as int, p, o, s1);
-            assert(t / 256 <= 255);
-            assert(la + 1 - (k + 1) == i + 1);
-            assert(la - (k + 1) == i);
-        }
-        c = t >> 8;
-        proof { work = work + 1; }
-        k += 1;
-    }
-    let ghost o1 = out@;
-    out.set(0, c as u8);
-    proof {
-        assert(k == la);
-        assert(out@.subrange(1, la + 1) =~= o1.subrange(la + 1 - k, la + 1));
-        lemma_suf(out@, 0);
-        assert(out@.subrange(0, la + 1) =~= out@);
-        assert(a@.subrange(0, la as int) =~= a@);
-        assert((la + 1 - 1 - 0) as nat == la as nat);
-    }
-    (out, Ghost(work))
+    let z = Seq::new((w - s.len()) as nat, |i: int| 0u8);
+    assert(zext(s, w) =~= z + s);
+    lemma_zeros_prefix(z, s);
 }
 
-/// `x` then one zero octet: `x * 256`.
-#[ct::secret(x)]
-pub fn shl8(x: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
+/// Comparing x p + xs with y p + ys (digits below 256, tails below p): the top digits decide unless equal.
+proof fn lemma_lt_step(x: int, y: int, xs: int, ys: int, p: int)
     requires
-        x@.len() < usize::MAX,
+        0 <= x < 256,
+        0 <= y < 256,
+        0 <= xs < p,
+        0 <= ys < p,
     ensures
-        res.0@ == x@.push(0),
-        os2ip(res.0@) == os2ip(x@) * 256,
-        res.1@ == c_shl8(x@.len()),
+        (x * p + xs < y * p + ys) == (x < y || (x == y && xs < ys)),
 {
-    let ghost mut work: nat = 0;
-    let w = x.len();
-    let mut r: Vec<u8> = vec![0u8; w + 1];
-    proof { work = work + (w + 1) as nat; }
-    let mut k: usize = 0;
-    while k < w
-        invariant
-            work == w + 1 + k,
-            w == x@.len(),
-            r@.len() == w + 1,
-            k <= w,
-            r@[w as int] == 0,
-            forall|j: int| 0 <= j < k ==> r@[j] == x@[j],
-        decreases w - k,
-    {
-        r.set(k, x[k]);
-        proof { work = work + 1; }
-        k += 1;
+    if x < y {
+        assert(x * p + p <= y * p) by (nonlinear_arith)
+            requires
+                x < y,
+                p > 0,
+        ;
+    } else if y < x {
+        assert(y * p + p <= x * p) by (nonlinear_arith)
+            requires
+                y < x,
+                p > 0,
+        ;
     }
-    proof {
-        assert(r@ =~= x@.push(0));
-        assert(r@.drop_last() =~= x@);
-    }
-    (r, Ghost(work))
 }
 
-/// `a * b` in `a.len() + b.len()` octets (Horner over b's octets).
-#[ct::secret(a, b)]
-pub fn mul(a: &[u8], b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
-    requires
-        a@.len() + b@.len() <= usize::MAX,
-    ensures
-        r.0@.len() == a@.len() + b@.len(),
-        os2ip(r.0@) == os2ip(a@) * os2ip(b@),
-        r.1@ == c_mul(a@.len(), b@.len()),
-{
-    let ghost mut work: nat = 0;
-    let la = a.len();
-    let mut acc: Vec<u8> = vec![0u8; la];
-    proof {
-        work = work + la as nat;
-        assert forall|q: int| 0 <= q < acc@.len() implies acc@[q] == 0 by {}
-        lemma_os2ip_zero(acc@);
-        assert(b@.subrange(0, 0) =~= Seq::<u8>::empty());
-        lemma_os2ip_small(0);
-    }
-    let mut j: usize = 0;
-    while j < b.len()
-        invariant
-            la == a@.len(),
-            la + b@.len() <= usize::MAX,
-            j <= b@.len(),
-            acc@.len() == la + j,
-            os2ip(acc@) == os2ip(a@) * os2ip(b@.subrange(0, j as int)),
-            work == la + c_mul_upto(la as nat, j as nat),
-        decreases b@.len() - j,
-    {
-        let (s, Ghost(w1)) = shl8(acc.as_slice());
-        let (t, Ghost(w2)) = mul_small(a, b[j]);
-        let (tp, Ghost(w3)) = pad(t.as_slice(), la + j + 1);
-        proof {
-            let bj = b@.subrange(0, j + 1);
-            assert(bj.drop_last() =~= b@.subrange(0, j as int));
-            assert(os2ip(bj) == os2ip(b@.subrange(0, j as int)) * 256 + b@[j as int] as nat);
-            let aa = os2ip(a@) as int;
-            let bb = os2ip(b@.subrange(0, j as int)) as int;
-            assert(aa * bb * 256 + aa * b@[j as int] as int == aa * (bb * 256 + b@[j as int] as int))
-                by (nonlinear_arith);
-            lemma_os2ip_bound(a@);
-            lemma_os2ip_bound(bj);
-            lemma_mul_lt(aa, os2ip(bj) as int, p256(la as nat), p256((j + 1) as nat));
-            lemma_pow_adds(256, la as nat, (j + 1) as nat);
-        }
-        let (acc2, Ghost(w4)) = add_w(s.as_slice(), tp.as_slice());
-        acc = acc2;
-        proof {
-            assert(c_mul_upto(la as nat, (j + 1) as nat) == c_mul_upto(la as nat, j as nat) + c_mul_row(la as nat, j as nat));
-            work = work + 1 + w1 + w2 + w3 + w4;
-        }
-        j += 1;
-    }
-    proof {
-        assert(b@.subrange(0, b@.len() as int) =~= b@);
-    }
-    (acc, Ghost(work))
-}
-
-/// `os2ip(a) < os2ip(b)`.
+/// `os2ip(a) < os2ip(b)`: the borrow of a - b over the longer length, both read from the right with zeros past their
+/// left ends (no allocation, CTASM-R17). The work is charged as when this padded both and subtracted (c_lt unchanged).
 #[ct::secret(a, b)]
 pub fn lt(a: &[u8], b: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == (os2ip(a@) < os2ip(b@)),
         r.1@ == c_lt(a@.len(), b@.len()),
 {
-    let w = if a.len() < b.len() {
-        b.len()
+    let la = a.len();
+    let lb = b.len();
+    let w = if la < lb {
+        lb
     } else {
-        a.len()
+        la
     };
-    let (x, Ghost(w1)) = pad(a, w);
-    let (y, Ghost(w2)) = pad(b, w);
-    // the difference bound by name: a `_` pattern would drop the whole (Vec, bool) through its glue
-    let (_d, bo, Ghost(w3)) = sub_w(x.as_slice(), y.as_slice());
-    (bo, Ghost(w1 + w2 + w3))
+    let ghost x = zext(a@, w as nat);
+    let ghost y = zext(b@, w as nat);
+    let mut bo: u16 = 0;
+    let mut k: usize = 0;
+    proof {
+        lemma_os2ip_small(0);
+        assert(x.subrange(w as int, w as int) =~= Seq::<u8>::empty());
+        assert(y.subrange(w as int, w as int) =~= Seq::<u8>::empty());
+    }
+    while k < w
+        invariant
+            la == a@.len(),
+            lb == b@.len(),
+            la <= w,
+            lb <= w,
+            x == zext(a@, w as nat),
+            y == zext(b@, w as nat),
+            k <= w,
+            0 <= bo <= 1,
+            (bo == 1) == (os2ip(x.subrange(w - k, w as int)) < os2ip(y.subrange(w - k, w as int))),
+        decreases w - k,
+    {
+        let xi: u16 = if k < la {
+            a[la - 1 - k] as u16
+        } else {
+            0
+        };
+        let yi: u16 = if k < lb {
+            b[lb - 1 - k] as u16
+        } else {
+            0
+        };
+        // 256 + x - y - b in [0, 511]: its high bit is the complement of the borrow
+        let u: u16 = 256 + xi - yi - bo;
+        proof {
+            lemma_lo_hi16(u);
+        }
+        let nb: u16 = 1 - (u >> 8);
+        proof {
+            let i = w - 1 - k;
+            assert(x[i] == dig(a@, k as int));
+            assert(y[i] == dig(b@, k as int));
+            assert(x[i] == xi && y[i] == yi);
+            lemma_lo_hi16(u);
+            assert(w - k == i + 1);
+            lemma_suf_w(x, i, w as int);
+            lemma_suf_w(y, i, w as int);
+            assert((w - 1 - i) as nat == k as nat);
+            lemma_os2ip_bound(x.subrange(i + 1, w as int));
+            lemma_os2ip_bound(y.subrange(i + 1, w as int));
+            lemma_lt_step(
+                xi as int,
+                yi as int,
+                os2ip(x.subrange(i + 1, w as int)) as int,
+                os2ip(y.subrange(i + 1, w as int)) as int,
+                p256(k as nat),
+            );
+            assert(w - (k + 1) == i);
+        }
+        bo = nb;
+        k += 1;
+    }
+    proof {
+        assert(x.subrange(0, w as int) =~= x);
+        assert(y.subrange(0, w as int) =~= y);
+        lemma_zext(a@, w as nat);
+        lemma_zext(b@, w as nat);
+    }
+    (bo == 1, Ghost(c_lt(la as nat, lb as nat)))
 }
 
 /// `os2ip(a) == os2ip(b)`.
@@ -1382,32 +1112,6 @@ pub fn is_one(s: &[u8]) -> (r: (bool, Ghost<nat>))
     ((hi == 0) & (lo == 1), Ghost(w))
 }
 
-/// `os2ip(s) - 1` in `s.len()` octets; `s` must not be zero.
-#[ct::secret(s)]
-pub fn sub1(s: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
-    requires
-        os2ip(s@) >= 1,
-    ensures
-        r.0@.len() == s@.len(),
-        os2ip(r.0@) == os2ip(s@) - 1,
-        r.1@ == c_sub1(s@.len()),
-{
-    let one: [u8; 1] = [1];
-    proof {
-        assert(one@ =~= seq![1u8]);
-        lemma_os2ip_small(1);
-        lemma_os2ip_zero(s@);
-    }
-    if s.len() == 0 {
-        proof {
-            assert(false);
-        }
-    }
-    let (o, Ghost(w1)) = pad(&one, s.len());
-    let (r, _, Ghost(w2)) = sub_w(s, o.as_slice());
-    (r, Ghost(w1 + w2))
-}
-
 /// `x + y` into `out[..w]`, `w` one octet more than the longer of the two; `xp` and `yp` hold both padded to `w`. The
 /// rest of every buffer is unchanged (no allocation, CTASM-R17).
 #[ct::secret(x, y, xp, yp, out)]
@@ -1470,19 +1174,53 @@ proof fn lemma_sel8(x: u8, y: u8, m: u8)
     assert(m == 0 ==> ((x & m) | (y & !m)) == y) by (bit_vector);
 }
 
-/// `a` if `c`, else `b` (of `a`'s length), by masks: every octet of both is read.
-#[ct::secret(c, a, b)]
-pub fn sel(c: bool, a: &[u8], b: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
+
+/// `os2ip(s) - 1` into `out[..s.len()]`, `o` holding 1 padded to that length; `s` must not be zero. The rest of both
+/// buffers is unchanged (no allocation, CTASM-R17).
+#[ct::secret(s, o, out)]
+pub fn sub1_into(s: &[u8], o: &mut [u8], out: &mut [u8]) -> (r: Ghost<nat>)
+    requires
+        os2ip(s@) >= 1,
+        s@.len() <= old(o)@.len(),
+        s@.len() <= old(out)@.len(),
+    ensures
+        final(o)@.len() == old(o)@.len(),
+        final(out)@.len() == old(out)@.len(),
+        os2ip(final(out)@.subrange(0, s@.len() as int)) == os2ip(s@) - 1,
+        r@ == c_sub1(s@.len()),
+{
+    let one: [u8; 1] = [1];
+    proof {
+        assert(one@ =~= seq![1u8]);
+        lemma_os2ip_small(1);
+        lemma_os2ip_zero(s@);
+    }
+    if s.len() == 0 {
+        proof {
+            assert(false);
+        }
+    }
+    let Ghost(w1) = pad_into(&one, s.len(), o);
+    let (_, Ghost(w2)) = sub_w_into(s, vstd::slice::slice_subrange(o, 0, s.len()), out);
+    Ghost(w1 + w2)
+}
+
+/// `a` if `c`, else `b` (of `a`'s length), into `r[..a.len()]` by masks: every octet of both is read. The rest of `r`
+/// is unchanged (no allocation, CTASM-R17).
+#[ct::secret(c, a, b, r)]
+pub fn sel_into(c: bool, a: &[u8], b: &[u8], r: &mut [u8]) -> (res: Ghost<nat>)
     requires
         a@.len() == b@.len(),
+        a@.len() <= old(r)@.len(),
     ensures
-        res.0@ == (if c { a@ } else { b@ }),
-        res.1@ == c_sel(a@.len()),
+        final(r)@.len() == old(r)@.len(),
+        final(r)@.subrange(0, a@.len() as int) == (if c { a@ } else { b@ }),
+        res@ == c_sel(a@.len()),
 {
     let ghost mut work: nat = 0;
     let m = mask8(c);
     let n = a.len();
-    let mut r: Vec<u8> = vec![0u8; n];
+    // the zeroed vector of when this allocated, charged as before (c_sel unchanged)
     proof { work = work + n as nat; }
     let mut k: usize = 0;
     while k < n
@@ -1490,7 +1228,8 @@ pub fn sel(c: bool, a: &[u8], b: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
             work == n + k,
             n == a@.len(),
             n == b@.len(),
-            r@.len() == n,
+            n <= r@.len(),
+            r@.len() == old(r)@.len(),
             k <= n,
             m == (if c { 0xffu8 } else { 0u8 }),
             forall|j: int| 0 <= j < k ==> r@[j] == (if c { a@[j] } else { b@[j] }),
@@ -1499,18 +1238,18 @@ pub fn sel(c: bool, a: &[u8], b: &[u8]) -> (res: (Vec<u8>, Ghost<nat>))
         proof {
             lemma_sel8(a@[k as int], b@[k as int], m);
         }
-        r.set(k, (a[k] & m) | (b[k] & !m));
+        r[k] = (a[k] & m) | (b[k] & !m);
         proof { work = work + 1; }
         k += 1;
     }
     proof {
         if c {
-            assert(r@ =~= a@);
+            assert(r@.subrange(0, n as int) =~= a@);
         } else {
-            assert(r@ =~= b@);
+            assert(r@.subrange(0, n as int) =~= b@);
         }
     }
-    (r, Ghost(work))
+    Ghost(work)
 }
 
 } // verus!

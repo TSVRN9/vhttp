@@ -350,13 +350,7 @@ fn congruent(
     } else {
         lkm
     } + 1;
-    let (v, Ghost(w5)) = eqv_into(
-        vstd::slice::slice_subrange(lhs, 0, ll),
-        vstd::slice::slice_subrange(rhs, 0, lr),
-        s0,
-        s1,
-        s2,
-    );
+    let (v, Ghost(w5)) = eqv(vstd::slice::slice_subrange(lhs, 0, ll), vstd::slice::slice_subrange(rhs, 0, lr));
     (v, Ghost(w1 + w2 + w3 + w4 + w5))
 }
 
@@ -396,15 +390,15 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let (npq, Ghost(w2)) = eqv_into(n, vstd::slice::slice_subrange(&b0, 0, p.len() + q.len()), &mut s0, &mut s1, &mut s2);
-    let (pq_eq, Ghost(w3)) = eqv_into(p, q, &mut s0, &mut s1, &mut s2);
+    let (npq, Ghost(w2)) = eqv(n, vstd::slice::slice_subrange(&b0, 0, p.len() + q.len()));
+    let (pq_eq, Ghost(w3)) = eqv(p, q);
     let shape = npq & !pq_eq;
-    let (e3, Ghost(w4)) = lt_into(e, &three, &mut s0, &mut s1, &mut s2);
-    let (en, Ghost(w5)) = lt_into(e, n, &mut s0, &mut s1, &mut s2);
+    let (e3, Ghost(w4)) = lt(e, &three);
+    let (en, Ghost(w5)) = lt(e, n);
     let (dz, Ghost(w6)) = is_zero(d);
-    let (dn, Ghost(w7)) = lt_into(d, n, &mut s0, &mut s1, &mut s2);
-    let (p3, Ghost(w8)) = lt_into(p, &three, &mut s0, &mut s1, &mut s2);
-    let (q3, Ghost(w9)) = lt_into(q, &three, &mut s0, &mut s1, &mut s2);
+    let (dn, Ghost(w7)) = lt(d, n);
+    let (p3, Ghost(w8)) = lt(p, &three);
+    let (q3, Ghost(w9)) = lt(q, &three);
     let range = !e3 & en & !dz & dn & !p3 & !q3;
     let (cp, Ghost(w10)) = congruent(e, d, kp, p, &mut b0, &mut b1, &mut b2, &mut b3, &mut s0, &mut s1, &mut s2);
     let (cq, Ghost(w11)) = congruent(e, d, kq, q, &mut b0, &mut b1, &mut b2, &mut b3, &mut s0, &mut s1, &mut s2);
