@@ -1021,24 +1021,20 @@ pub proof fn lemma_one_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 /// The two runs at `u1`, `u2` (the exec's states) are described by `a1` and related.
 #[verifier::spinoff_prover]
 pub proof fn lemma_two_setup_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, n: nat)
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2),
+    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
         desc(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n)), desc(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s2, n)),
         agree(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
         desc(e, f, a, s1_alu_mov(s1, n)), desc(e, f, a, s1_alu_mov(s2, n)), agree(e, f, a, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
-        rel_ok(e, f, a, s1) ==> rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n)) && rel_ok(e, f, a, s1_alu_mov(s1, n)),
-        rel_ok(e, f, a, s2) ==> rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s2, n)) && rel_ok(e, f, a, s1_alu_mov(s2, n)),
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n)), rel_ok(e, f, a, s1_alu_mov(s1, n)),
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s2, n)), rel_ok(e, f, a, s1_alu_mov(s2, n)),
 {
     let a1 = AbsSt { cmp: None, ..a };
     let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
-    if rel_ok(e, f, a, s1) {
-        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, u1);
-        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s1, u1);
-    }
-    if rel_ok(e, f, a, s2) {
-        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, u2);
-        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s2, u2);
-    }
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, u1);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s1, u1);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, u2);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s2, u2);
     lemma_desc_xfer_alu_mov(e, f, a, a1, s1, u1);
     lemma_desc_xfer_alu_mov(e, f, a, a1, s2, u2);
     lemma_agree_xfer_alu_mov(e, f, a, a1, s1, s2, u1, u2);
@@ -1052,6 +1048,8 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
     requires opnd_ok(e),
     ensures two_ok(e, Grp::AluMov, f, pc, a, s1, s2),
 {
+    hide(desc);
+    hide(agree);
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::AluMov && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)

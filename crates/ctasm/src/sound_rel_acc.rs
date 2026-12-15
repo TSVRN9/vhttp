@@ -108,11 +108,23 @@ proof fn lemma_span_lin(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c: in
         span_fact(e, r, b, x, s, c).c == (if r is View { c } else { c - (8 + 8 * e.seed.stack_args as int) }),
 {
     let g = span_fact(e, r, b, x, s, c);
-    assert(g.t0.a == 1);
-    match x {
-        Some(xr) => assert(g.t1.a as int == s),
-        None => assert(g.t1.a == 0),
+    let (y0, y1, y2) = (nv(g.t0.v), nv(g.t1.v), nv(g.t2.v));
+    assert(g.t0.a as int * y0 == y0 && y0 == nv(Var::G(b))) by { assert(g.t0.a == 1); }
+    let v1 = match x { Some(xr) => s * nv(Var::G(xr)), None => 0 };
+    assert(g.t1.a as int * y1 == v1) by {
+        match x {
+            Some(xr) => { assert(g.t1.a as int == s && y1 == nv(Var::G(xr))); },
+            None => { assert(g.t1.a == 0); },
+        }
     }
+    let v2 = match r { Region::View(k) => nv(Var::L(k)), _ => 0 };
+    assert(g.t2.a as int * y2 == -v2) by {
+        match r {
+            Region::View(k) => { assert(g.t2.a == -1i64 && y2 == nv(Var::L(k))); },
+            _ => { assert(g.t2.a == 0); },
+        }
+    }
+    assert(lin(nv, g) == g.t0.a as int * y0 + g.t1.a as int * y1 + g.t2.a as int * y2);
 }
 
 /// The offset of an access at `m` (base and index registers): `G(b) + s*G(x) + d` in `s`.
@@ -155,8 +167,28 @@ proof fn lemma_span_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, n: n
     }
     assert(q.range.lo <= gq);
     assert(sc * gq >= sc * q.range.lo) by (nonlinear_arith) requires sc >= 0, gq >= q.range.lo;
+    let d = m.disp as int;
+    let gb = nv(Var::G(b));
+    let off = span_off(f, a, s, m);
+    assert(off == gb + sc * gq + d);
+    let lo = p.range.lo + sc * q.range.lo + d;
+    let hi = reg_top(e, r) - n;
+    let rg = span_rel(e, a, m, n, w)->Some_0.1;
+    assert(reg_lo(e, r) <= lo <= hi && hi <= two64());
+    assert(rg.lo as int == lo && rg.hi as int == hi);
+    assert(lo <= off);
+    assert(holds(nv, g));
+    let v1 = match m.index { Some(xr) => sc * nv(Var::G(xr)), None => 0 };
+    assert(v1 == sc * gq);
     if let Region::View(k) = r {
         assert(nv(Var::L(k)) == f.views[k as int].1);
+        assert(lin(nv, g) == gb + sc * gq - f.views[k as int].1);
+        assert(g.c == d + n);
+        assert(off + n <= f.views[k as int].1);
+    } else {
+        assert(lin(nv, g) == gb + sc * gq);
+        assert(g.c == d + n - (8 + 8 * e.seed.stack_args as int));
+        assert(off + n <= 8 + 8 * e.seed.stack_args as int);
     }
 }
 
