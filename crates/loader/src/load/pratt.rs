@@ -1035,14 +1035,15 @@ pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<KcLay>, 
     (Some(l), Ghost(w))
 }
 
-/// Appends `b[s..e]` to `v` (CT: the octets are only moved).
+/// `b[s..e]` into `v`, sized to it (CT: the octets are only moved; `set`, so no allocation, CTASM-R17).
 #[ct::secret(b, v)]
 #[ct::public(s, e)]
-fn push_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64) -> (w: Ghost<nat>)
+fn set_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64) -> (w: Ghost<nat>)
     requires
         s <= e <= b@.len(),
+        old(v)@.len() == e - s,
     ensures
-        final(v)@ == old(v)@ + b@.subrange(s as int, e as int),
+        final(v)@ == b@.subrange(s as int, e as int),
         w@ == e - s,
 {
     let ghost mut work: nat = 0;
@@ -1051,19 +1052,33 @@ fn push_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64) -> (w: Ghost<nat>)
         invariant
             s <= k <= e <= b@.len(),
             work == k - s,
-            v@ == old(v)@ + b@.subrange(s as int, k as int),
+            v@.len() == e - s,
+            v@.take(k - s) == b@.subrange(s as int, k as int),
         decreases e - k,
     {
         proof {
             work = work + 1;
         }
-        v.push(b[k as usize]);
+        let ghost v0 = v@;
+        v.set((k - s) as usize, b[k as usize]);
         proof {
-            assert(old(v)@ + b@.subrange(s as int, k + 1) =~= old(v)@ + b@.subrange(s as int, k as int) + seq![b@[k as int]]);
+            assert(v@.take(k + 1 - s) =~= v0.take(k - s).push(b@[k as int]));
+            assert(b@.subrange(s as int, k + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
         }
         k += 1;
     }
+    proof {
+        assert(v@.take(e - s) =~= v@);
+    }
     Ghost(work)
+}
+
+/// A zeroed vector of `n` octets in `v` (the buffers `key_cert_fill_into` fills).
+fn zeros_into(v: &mut Vec<u8>, n: usize)
+    ensures
+        final(v)@.len() == n,
+{
+    *v = vec![0u8; n];
 }
 
 /// The exponent at `b[s..e]`, at most two octets.
@@ -1100,26 +1115,30 @@ fn exp_at(b: &[u8], s: u64, e: u64) -> (r: u16)
     }
 }
 
-/// The certificate's octets at the layout's positions (a CT root: `b` secret, the layout public), appended to the
-/// nodes' and factors' empty fields; kp and kq returned.
-#[ct::secret(b, ns, fs)]
+/// The certificate's octets at the layout's positions (a CT root: `b` secret, the layout public; CTASM-R17, no
+/// allocation), into the nodes' and factors' fields and `kp`, `kq`, each sized to its range.
+#[ct::secret(b, ns, fs, kp, kq)]
 #[ct::public(l)]
 #[inline(never)]
-pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) -> (r: (Vec<u8>, Vec<u8>, Ghost<nat>))
+pub fn key_cert_fill_into(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor], kp: &mut Vec<u8>, kq: &mut Vec<u8>) -> (r: Ghost<nat>)
     requires
         kc_lay_wf(*l, b@.len()),
         old(ns)@.len() == l.nq@.len(),
         old(fs)@.len() == l.fr@.len(),
-        forall|i: int| 0 <= i < old(ns)@.len() ==> (#[trigger] old(ns)@[i]).q@.len() == 0 && old(ns)@[i].a@.len() == 0,
-        forall|j: int| 0 <= j < old(fs)@.len() ==> (#[trigger] old(fs)@[j]).r@.len() == 0 && old(fs)@[j].c@.len() == 0,
+        forall|i: int| 0 <= i < old(ns)@.len() ==> (#[trigger] old(ns)@[i]).q@.len() == l.nq@[i].1 - l.nq@[i].0
+            && old(ns)@[i].a@.len() == l.na@[i].1 - l.na@[i].0,
+        forall|j: int| 0 <= j < old(fs)@.len() ==> (#[trigger] old(fs)@[j]).r@.len() == l.fr@[j].1 - l.fr@[j].0
+            && old(fs)@[j].c@.len() == l.fc@[j].1 - l.fc@[j].0,
+        old(kp)@.len() == l.kp.1 - l.kp.0,
+        old(kq)@.len() == l.kq.1 - l.kq.0,
     ensures
         final(ns)@.len() == l.nq@.len(),
         final(fs)@.len() == l.fr@.len(),
         forall|i: int| 0 <= i < l.nq@.len() ==> (#[trigger] final(ns)@[i]).q@ == rng(b@, l.nq@[i]) && final(ns)@[i].a@ == rng(b@, l.na@[i]),
         fview(final(fs)@) == fl_view(b@, l.fr@, l.fx@, l.fc@),
-        r.0@ == rng(b@, l.kp),
-        r.1@ == rng(b@, l.kq),
-        r.2@ == c_key_cert_fill(*l),
+        final(kp)@ == rng(b@, l.kp),
+        final(kq)@ == rng(b@, l.kq),
+        r@ == c_key_cert_fill(*l),
 {
     let ghost mut work: nat = 0;
     let n = l.nq.len();
@@ -1132,7 +1151,8 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             ns@.len() == n,
             work == i + rsum(l.nq@.take(i as int)) + rsum(l.na@.take(i as int)),
             forall|i2: int| 0 <= i2 < i ==> (#[trigger] ns@[i2]).q@ == rng(b@, l.nq@[i2]) && ns@[i2].a@ == rng(b@, l.na@[i2]),
-            forall|i2: int| i <= i2 < n ==> (#[trigger] ns@[i2]).q@.len() == 0 && ns@[i2].a@.len() == 0,
+            forall|i2: int| i <= i2 < n ==> (#[trigger] ns@[i2]).q@.len() == l.nq@[i2].1 - l.nq@[i2].0 && ns@[i2].a@.len()
+                == l.na@[i2].1 - l.na@[i2].0,
         decreases n - i,
     {
         let (qs, qe) = l.nq[i];
@@ -1141,14 +1161,12 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             assert(l.nq@[i as int].0 <= l.nq@[i as int].1 <= b@.len());
             assert(l.na@[i as int].0 <= l.na@[i as int].1 <= b@.len());
         }
-        let Ghost(w0) = push_at(&mut ns[i].q, b, qs, qe);
-        let Ghost(w1) = push_at(&mut ns[i].a, b, as_, ae);
+        let Ghost(w0) = set_at(&mut ns[i].q, b, qs, qe);
+        let Ghost(w1) = set_at(&mut ns[i].a, b, as_, ae);
         proof {
             work = work + 1 + w0 + w1;
             lemma_rsum_take(l.nq@, i as int);
             lemma_rsum_take(l.na@, i as int);
-            assert(Seq::<u8>::empty() + b@.subrange(qs as int, qe as int) =~= rng(b@, l.nq@[i as int]));
-            assert(Seq::<u8>::empty() + b@.subrange(as_ as int, ae as int) =~= rng(b@, l.na@[i as int]));
         }
         i += 1;
     }
@@ -1168,7 +1186,8 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             w_n == nsz(l.nq@, l.na@),
             work == w_n + j + rsum(l.fr@.take(j as int)) + rsum(l.fc@.take(j as int)),
             forall|j2: int| 0 <= j2 < j ==> (#[trigger] fs@[j2])@ == fl_view(b@, l.fr@, l.fx@, l.fc@)[j2],
-            forall|j2: int| j <= j2 < m ==> (#[trigger] fs@[j2]).r@.len() == 0 && fs@[j2].c@.len() == 0,
+            forall|j2: int| j <= j2 < m ==> (#[trigger] fs@[j2]).r@.len() == l.fr@[j2].1 - l.fr@[j2].0 && fs@[j2].c@.len()
+                == l.fc@[j2].1 - l.fc@[j2].0,
         decreases m - j,
     {
         let (rs, re) = l.fr[j];
@@ -1180,15 +1199,13 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
             assert(l.fx@[j as int].1 - l.fx@[j as int].0 <= 2);
             assert(l.fc@[j as int].0 <= l.fc@[j as int].1 <= b@.len());
         }
-        let Ghost(w0) = push_at(&mut fs[j].r, b, rs, re);
-        let Ghost(w1) = push_at(&mut fs[j].c, b, cs, ce);
+        let Ghost(w0) = set_at(&mut fs[j].r, b, rs, re);
+        let Ghost(w1) = set_at(&mut fs[j].c, b, cs, ce);
         fs[j].e = exp_at(b, xs, xe);
         proof {
             work = work + 1 + w0 + w1;
             lemma_rsum_take(l.fr@, j as int);
             lemma_rsum_take(l.fc@, j as int);
-            assert(Seq::<u8>::empty() + b@.subrange(rs as int, re as int) =~= rng(b@, l.fr@[j as int]));
-            assert(Seq::<u8>::empty() + b@.subrange(cs as int, ce as int) =~= rng(b@, l.fc@[j as int]));
         }
         j += 1;
     }
@@ -1197,16 +1214,85 @@ pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) ->
         assert(l.fr@.take(m as int) =~= l.fr@);
         assert(l.fc@.take(m as int) =~= l.fc@);
     }
-    let mut kp: Vec<u8> = Vec::new();
-    let mut kq: Vec<u8> = Vec::new();
-    let Ghost(w0) = push_at(&mut kp, b, l.kp.0, l.kp.1);
-    let Ghost(w1) = push_at(&mut kq, b, l.kq.0, l.kq.1);
+    let Ghost(w0) = set_at(kp, b, l.kp.0, l.kp.1);
+    let Ghost(w1) = set_at(kq, b, l.kq.0, l.kq.1);
     proof {
         work = work + w0 + w1;
-        assert(Seq::<u8>::empty() + rng(b@, l.kp) =~= rng(b@, l.kp));
-        assert(Seq::<u8>::empty() + rng(b@, l.kq) =~= rng(b@, l.kq));
     }
-    (kp, kq, Ghost(work))
+    Ghost(work)
+}
+
+/// The certificate's octets at the layout's positions, into the nodes' and factors' empty fields; kp and kq returned
+/// (`key_cert_fill_into`, on buffers of the layout's public lengths).
+#[ct::secret(b, ns, fs)]
+#[ct::public(l)]
+pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) -> (r: (Vec<u8>, Vec<u8>, Ghost<nat>))
+    requires
+        kc_lay_wf(*l, b@.len()),
+        old(ns)@.len() == l.nq@.len(),
+        old(fs)@.len() == l.fr@.len(),
+        forall|i: int| 0 <= i < old(ns)@.len() ==> (#[trigger] old(ns)@[i]).q@.len() == 0 && old(ns)@[i].a@.len() == 0,
+        forall|j: int| 0 <= j < old(fs)@.len() ==> (#[trigger] old(fs)@[j]).r@.len() == 0 && old(fs)@[j].c@.len() == 0,
+    ensures
+        final(ns)@.len() == l.nq@.len(),
+        final(fs)@.len() == l.fr@.len(),
+        forall|i: int| 0 <= i < l.nq@.len() ==> (#[trigger] final(ns)@[i]).q@ == rng(b@, l.nq@[i]) && final(ns)@[i].a@ == rng(b@, l.na@[i]),
+        fview(final(fs)@) == fl_view(b@, l.fr@, l.fx@, l.fc@),
+        r.0@ == rng(b@, l.kp),
+        r.1@ == rng(b@, l.kq),
+        r.2@ == c_key_cert_fill(*l),
+{
+    let bl = b.len();
+    let n = l.nq.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            kc_lay_wf(*l, b@.len()),
+            bl == b@.len(),
+            n == l.nq@.len(),
+            i <= n,
+            ns@.len() == n,
+            forall|i2: int| 0 <= i2 < i ==> (#[trigger] ns@[i2]).q@.len() == l.nq@[i2].1 - l.nq@[i2].0 && ns@[i2].a@.len()
+                == l.na@[i2].1 - l.na@[i2].0,
+        decreases n - i,
+    {
+        let (qs, qe) = l.nq[i];
+        let (as_, ae) = l.na[i];
+        proof {
+            assert(l.nq@[i as int].0 <= l.nq@[i as int].1 <= b@.len());
+            assert(l.na@[i as int].0 <= l.na@[i as int].1 <= b@.len());
+        }
+        zeros_into(&mut ns[i].q, (qe - qs) as usize);
+        zeros_into(&mut ns[i].a, (ae - as_) as usize);
+        i += 1;
+    }
+    let m = l.fr.len();
+    let mut j: usize = 0;
+    while j < m
+        invariant
+            kc_lay_wf(*l, b@.len()),
+            bl == b@.len(),
+            m == l.fr@.len(),
+            j <= m,
+            fs@.len() == m,
+            forall|j2: int| 0 <= j2 < j ==> (#[trigger] fs@[j2]).r@.len() == l.fr@[j2].1 - l.fr@[j2].0 && fs@[j2].c@.len()
+                == l.fc@[j2].1 - l.fc@[j2].0,
+        decreases m - j,
+    {
+        let (rs, re) = l.fr[j];
+        let (cs, ce) = l.fc[j];
+        proof {
+            assert(l.fr@[j as int].0 <= l.fr@[j as int].1 <= b@.len());
+            assert(l.fc@[j as int].0 <= l.fc@[j as int].1 <= b@.len());
+        }
+        zeros_into(&mut fs[j].r, (re - rs) as usize);
+        zeros_into(&mut fs[j].c, (ce - cs) as usize);
+        j += 1;
+    }
+    let mut kp: Vec<u8> = vec![0u8; (l.kp.1 - l.kp.0) as usize];
+    let mut kq: Vec<u8> = vec![0u8; (l.kq.1 - l.kq.0) as usize];
+    let w = key_cert_fill_into(l, b, ns, fs, &mut kp, &mut kq);
+    (kp, kq, w)
 }
 
 /// A DER string longer than `MAX_DER` is no RsaKeyCertificate (its one element is at most that long).

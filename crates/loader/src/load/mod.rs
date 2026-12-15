@@ -1851,7 +1851,7 @@ pub proof fn lemma_allowed_chain_err_rejects()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::b64::{b64_dec, b64_pads};
+    use crate::load::b64::{b64_dec_into, b64_pads};
     use crate::load::dershape::der_shape;
     use crate::load::pemshape::pem_shape;
 
@@ -1917,15 +1917,19 @@ mod tests {
         let kc_der = unhex("301d02010502010630153013020103020102300b3009020102020101020101");
         assert_eq!(der_shape(&kc_der).0, unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
         // the fills: copies at the layout's ranges, the ECPrivateKey's version bit
-        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other, _)));
+        let mut z: [[u8; 1]; 5] = [[0]; 5];
+        let [z0, z1, z2, z3, z4] = &mut z;
+        let (n0, e0, d0, p0, q0) = (&mut z0[..0], &mut z1[..0], &mut z2[..0], &mut z3[..0], &mut z4[..0]);
+        assert!(pkcs8_fill_into(&Lay8::Other, &[0], n0, e0, d0, p0, q0).0);
         let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
-        let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
-        assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
+        let (ok, x, _) = pkcs8_fill_into(&Lay8::P256 { v: 0, d: 1 }, &ec, n0, e0, d0, p0, q0);
+        assert!(ok && x.to_vec() == (0u8..32).collect::<Vec<u8>>());
         ec[0] = 2;
-        assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
+        assert!(!pkcs8_fill_into(&Lay8::P256 { v: 0, d: 1 }, &ec, n0, e0, d0, p0, q0).0);
         let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
-        let (ok, k, _) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
-        assert!(ok && matches!(&k, KeyDer::Rsa { n, e, d, p, q } if [n, e, d, p, q] == [&vec![1], &vec![2], &vec![3], &vec![4], &vec![5]]));
+        let (n1, e1, d1, p1, q1) = (&mut z0[..], &mut z1[..], &mut z2[..], &mut z3[..], &mut z4[..]);
+        assert!(pkcs8_fill_into(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5], n1, e1, d1, p1, q1).0);
+        assert_eq!(z, [[1], [2], [3], [4], [5]]);
         let l = KcLay {
             kp: (4, 5),
             kq: (7, 8),
@@ -1946,14 +1950,16 @@ mod tests {
         // text at two ranges; the pad counts; the decode of QQ== and QR== (a nonzero pad bit) and QUJD
         let (sh, _) = pem_shape(b"-----BEGIN K-----\r\n Qx+/=-\n\t-x\n");
         assert_eq!(sh, b"-----BEGIN K-----\r\n AAAA=\0\n\t-x\n".to_vec());
-        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)]).0, b"BCFGH".to_vec());
+        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)], 5).0, b"BCFGH".to_vec());
+        let mut t = [0u8; 5];
+        pem_text_into(b"ABCDEFGH", &[(1, 3), (5, 8)], &mut t);
+        assert_eq!(&t, b"BCFGH");
         assert_eq!((b64_pads(b"QQ=="), b64_pads(b"QUI="), b64_pads(b"QUJD")), (2, 1, 0));
-        let (ok, d, _) = b64_dec(b"QQ==", 2);
-        assert!(ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QR==", 2);
-        assert!(!ok && d == vec![0x41]);
-        let (ok, d, _) = b64_dec(b"QUJD", 0);
-        assert!(ok && d == b"ABC".to_vec());
+        let mut d = [0u8; 1];
+        assert!(b64_dec_into(b"QQ==", 2, &mut d).0 && d == [0x41]);
+        assert!(!b64_dec_into(b"QR==", 2, &mut d).0 && d == [0x41]);
+        let mut d = [0u8; 3];
+        assert!(b64_dec_into(b"QUJD", 0, &mut d).0 && &d == b"ABC");
     }
 
     #[test]
