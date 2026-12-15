@@ -8,11 +8,19 @@
 //! entry, each state first put in normal form (`infer_norm::norm_x`: claims grow as 2^k over k stores otherwise). An
 //! entry joined a 4th time widens, a bound that moved jumping first to the nearest constant some `cmp $K` of the
 //! function compares with (a finite set, so the chain stays finite), then to the extreme. Recursion grows `rsp` without bound and hits `MAX_STACK`.
+//!
+//! Relational facts (§15.3, NUM-I): a successor carries `rel_x::rel_post_x`'s facts (the ones `check_cert` derives)
+//! closed by one Fourier-Motzkin round (`infer_norm::close_x`), so each recorded fact is one combination of the edge's
+//! facts. A join or a widening keeps the facts the entry and the new state share whose variables keep their meaning
+//! (`rel_x::rel_meet_x`, recomputed after the thresholds and R-W5's re-normalisation move the windows): an entry's
+//! facts only shrink, and a fact whose constant changed is dropped, so the chains stay finite.
 use crate::decode::decode;
 use crate::isa::{Alu, Instr, Opnd};
 use crate::elf::Image;
 use crate::infer_call::*;
-use crate::infer_norm::norm_x;
+use crate::infer_norm::{close_x, norm_x};
+use crate::rel::NumRel;
+use crate::rel_x::rel_post_x;
 use crate::post_x::{post_x, ranges_ok_x};
 use crate::seed::Seed;
 use crate::taint::*;
@@ -189,6 +197,9 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
                     j = thr_x(&cache[c].1, &jn, j);
                 }
             }
+            // the windows moved (thresholds, R-W5): the facts are the entry's and `s`'s that keep their meaning in `j`
+            j = crate::infer_norm::wide_x(j);
+            j.rel = if j.gpr.len() == 16 { crate::rel_x::rel_meet_x(&at[k].1, &s, &j.gpr, &j.stk) } else { NumRel { facts: Vec::new(), cong: Vec::new() } };
             if ctx_ok(&at[k].1, &s, &j) {
                 j = norm_x(j);
                 j.depth = if d < u64::MAX { d + 1 } else { d };
@@ -234,10 +245,19 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
             None => { return Err(fail(b"ctasm: rule fails", pc)); },
         };
         while succ.len() > 0
-            invariant true,
+            invariant crate::taint_ops::wf(s@), crate::post_xm::ranges_ok(s@), pc + n <= u64::MAX,
             decreases succ.len(),
         {
-            match succ.pop() { Some((p2, s2)) => absorb(img, &mut cache, &mut at, &mut work, p2, s2), None => {} }
+            match succ.pop() {
+                Some((p2, s2)) => {
+                    // successor `succ.len()`'s facts, as `check_cert` derives them, closed before they are joined
+                    let rp = rel_post_x(img, seed, d, i, pc, n as u64, &s, succ.len(), &s2);
+                    let mut s2 = s2;
+                    s2.rel = close_x(&rp);
+                    absorb(img, &mut cache, &mut at, &mut work, p2, s2)
+                },
+                None => {},
+            }
         }
     }
     Ok((at, need, fuel))

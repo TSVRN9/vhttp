@@ -45,3 +45,41 @@ fn widen_thresholds() {
     assert_eq!(thr_range(&ts, r(0, max), r(0, max)).hi, max); // none between: the extreme
     assert_eq!(thr_range(&ts, r(0, 10), r(0, 10)).hi, 10); // unmoved bound stays
 }
+
+/// NUM-I's closure: one Fourier-Motzkin round adds the combination `check_cert` accepts (`rel_x::comb_x`), and a
+/// successor's facts past `got_x`'s 64 give none.
+#[test]
+fn close_one_round() {
+    use ctasm::infer_norm::close_x;
+    use ctasm::rel::{Fact, NumRel, Term, Var};
+    use ctasm::rel_x::comb_x;
+    let t = |v: Var, a: i64| Term { v, a };
+    let z = t(Var::L(0), 0);
+    let (x, y) = (Var::G(Gpr::Rcx), Var::G(Gpr::Rdx));
+    let f1 = Fact { t0: t(x, 1), t1: t(y, -1), t2: z, c: 1 }; // x < y
+    let f2 = Fact { t0: t(y, 2), t1: t(Var::L(0), -2), t2: z, c: 0 }; // 2y <= 2 len0
+    let c = close_x(&NumRel { facts: vec![f1, f2], cong: vec![] });
+    let g = Fact { t0: t(x, 2), t1: t(Var::L(0), -2), t2: z, c: 2 }; // 2x + 2 <= 2 len0
+    assert!(c.facts.len() == 3 && c.facts[2] == g);
+    assert!(comb_x(f1, f2, g) == Some((2, 1)));
+    let many = NumRel { facts: vec![f1; 65], cong: vec![] };
+    assert!(close_x(&many).facts.is_empty());
+}
+
+/// NUM-W's R-W5 in infer: a joined window `2^64` or wider is re-normalised to the unsigned range.
+#[test]
+fn wide_renormalised() {
+    use ctasm::infer_norm::wide_x;
+    use ctasm::rel::NumRel;
+    use ctasm::taint::{AbsState, AbsVal, Kind, Range};
+    let v = |lo: i128, hi: i128| AbsVal { sec: 0, kind: Kind::Num, range: Range { lo, hi, lt: None } };
+    let mut gpr = vec![v(0, 5); 16];
+    gpr[1] = v(-1, 0xffff_ffff_ffff_ffff);
+    gpr[2] = v(-1, 0xffff_ffff_ffff_fffe);
+    let s = AbsState { gpr, flags: vec![], xmm: vec![], mem: vec![], stk: vec![(8, v(-3, 0xffff_ffff_ffff_ffff))], cmp: None, depth: 0,
+        lens: vec![], rel: NumRel { facts: vec![], cong: vec![] } };
+    let w = wide_x(s);
+    assert!(w.gpr[1].range == Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt: None });
+    assert!(w.gpr[2].range.lo == -1 && w.gpr[0].range.hi == 5);
+    assert!(w.stk[0].1.range.lo == 0);
+}
