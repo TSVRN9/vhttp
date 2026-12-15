@@ -1,5 +1,7 @@
 //! B3d: SHLD and SHRD (`sem_shift::exec_shift`, `judge_post::post_shd`) are sound.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::doit::doit;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -175,7 +177,7 @@ pub proof fn lemma_shd1(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, nx: u64
     ensures core1_ok(e, f, c, Instr::Shd { left, w, dst, src, count }, a0, s1, nx),
 {
     let i = Instr::Shd { left, w, dst, src, count };
-    if opnd_ok(e) && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some
         && vt_ok(e, a0, i, nx) {
         lemma_agree_refl(e, f, a0, s1);
         lemma_shd2(e, f, c, a0, s1, s1, nx, left, w, dst, src, count);
@@ -200,7 +202,7 @@ pub open spec fn sd2_facts(left: bool, w: Width, count: Count, p: AbsVal, q: Abs
 #[verifier::spinoff_prover]
 pub proof fn lemma_shd2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, left: bool, w: Width, dst: Opnd, src: Gpr,
     count: Count)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), s1.rip == wrap(f.b + nx),
         s2.rip == wrap(f.b + nx), rd(e, a0, dst, w, nx) is Some, rd(e, a0, Opnd::Reg(src), w, nx) is Some, shd_defined(w, count),
     ensures ({
         let (p, q) = (rd(e, a0, dst, w, nx)->Some_0, rd(e, a0, Opnd::Reg(src), w, nx)->Some_0);
@@ -236,7 +238,7 @@ pub proof fn lemma_shd2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState,
 #[verifier::spinoff_prover]
 pub proof fn lemma_shd2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, left: bool, w: Width, dst: Opnd,
     src: Gpr, count: Count)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_shd(e, a0, w, dst, src, count, nx) is Some,
         ({
             let (p, q) = (rd(e, a0, dst, w, nx)->Some_0, rd(e, a0, Opnd::Reg(src), w, nx)->Some_0);
@@ -278,7 +280,7 @@ pub proof fn lemma_shd2_wr(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, 
 #[verifier::spinoff_prover]
 pub proof fn lemma_shd2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, left: bool, w: Width, dst: Opnd,
     src: Gpr, count: Count)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Shd { left, w, dst, src, count }, nx, a0) is Some,
     ensures
         read_opnd(s1, dst, w, s1.rip) is Some, read_opnd(s2, dst, w, s2.rip) is Some,
@@ -312,7 +314,7 @@ pub proof fn lemma_shd2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSt
     ensures core2_ok(e, f, c, Instr::Shd { left, w, dst, src, count }, a0, s1, s2, nx),
 {
     let i = Instr::Shd { left, w, dst, src, count };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_shd2_rw(e, f, a0, s1, s2, nx, left, w, dst, src, count);
         lemma_shd2_exec(c, s1, s2, left, w, dst, src, count);

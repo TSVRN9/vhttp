@@ -1,5 +1,7 @@
 //! B3d: each instruction's core step, by instruction.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::Env;
@@ -42,7 +44,7 @@ pub proof fn lemma_core1_saf(e: Env, f: Frame, c: Ctx, i: Instr, a0: AbsSt, s1: 
         Instr::Sh { op, w, dst, count } => lemma_sh1(e, f, c, a0, s1, nx, op, w, dst, count),
         Instr::Shd { left, w, dst, src, count } => lemma_shd1(e, f, c, a0, s1, nx, left, w, dst, src, count),
         _ => {
-            if opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx)
+            if opnd_ok(e) && grp(i) == Grp::ShArFl && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && a0.cmp is None && s1.rip == wrap(f.b + nx)
                 && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
                 lemma_agree_refl(e, f, a0, s1);
                 lemma_core2_saf(e, f, c, i, a0, s1, s1, nx);

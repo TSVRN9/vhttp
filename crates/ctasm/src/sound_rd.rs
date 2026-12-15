@@ -29,6 +29,8 @@ use crate::sound_val::{lemma_ff, lemma_trunc_val};
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -152,7 +154,7 @@ pub proof fn lemma_load2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, r: 
 pub proof fn lemma_rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, nx: u64)
     ensures rd1(e, f, a, s, o, w, nx),
 {
-    if rd(e, a, o, w, nx) is Some && desc(e, f, a, s) {
+    if rd(e, a, o, w, nx) is Some && desc(e, f, a, s) && (o is Mem ==> rel_ok(e, f, a, s)) {
         lemma_wmod_pow(w);
         match o {
             Opnd::Reg(r) => {
@@ -178,7 +180,8 @@ pub proof fn lemma_rd1(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width,
 pub proof fn lemma_rd2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64)
     ensures rd2(e, f, a, s1, s2, o, w, nx),
 {
-    if rd(e, a, o, w, nx) is Some && desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) {
+    if rd(e, a, o, w, nx) is Some && desc(e, f, a, s1) && desc(e, f, a, s2) && (o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2))
+        && agree(e, f, a, s1, s2) {
         lemma_wmod_pow(w);
         lemma_rd1(e, f, a, s1, o, w, nx);
         lemma_rd1(e, f, a, s2, o, w, nx);

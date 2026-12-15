@@ -35,6 +35,8 @@ use crate::taint::*;
 use crate::taint_ops::*;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -62,7 +64,7 @@ pub open spec fn pr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64)
 
 /// `pr` without the flags' origin.
 pub open spec fn pr0(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64) -> bool {
-    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2)
+    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2)
     &&& s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx)
 }
 

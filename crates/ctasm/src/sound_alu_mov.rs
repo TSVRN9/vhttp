@@ -13,7 +13,7 @@ use crate::judge::insn_at;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{abs_ea, gpr, rd, wr, Env};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, fact, post, post_alu, post_data, sext, vt_ok};
+use crate::judge_post::{alu_abs, alu_fl, fact, post, post_alu, post_data, sext, simm, vt_ok};
 #[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
@@ -41,7 +41,9 @@ use crate::sound_alu_mov_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_bytes::lemma_wmod_pow;
 #[cfg(verus_keep_ghost)]
-use crate::sound_val::{lemma_cwrap, lemma_ff};
+use crate::sound_val::{lemma_cwrap, lemma_ff, lemma_win_in};
+#[cfg(verus_keep_ghost)]
+use crate::sound_saf_gen::lemma_lanes_refl;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -50,6 +52,8 @@ use crate::taint_ops::*;
 use crate::theorem::ctx_of;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_add_mod_noop, lemma_mod_add_multiples_vanish, lemma_small_mod};
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 use vstd::prelude::*;
 
 verus! {
@@ -199,6 +203,7 @@ pub proof fn lemma_wr_cmp_alu_mov(e: Env, a: AbsSt, o: Opnd, w: Width, v: AbsVal
 /// A read `rd` allows: both runs read, the values are described, equal public lanes, equal leaks.
 pub proof fn lemma_rd12_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64, v: AbsVal)
     requires
+        o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), rd(e, a, o, w, nx) == Some(v),
     ensures
         read_opnd(s1, o, w, wrap(f.b + nx)) is Some, read_opnd(s2, o, w, wrap(f.b + nx)) is Some,
@@ -219,7 +224,7 @@ pub proof fn lemma_rd12_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
 }
 
 pub proof fn lemma_rd11_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, nx: u64, v: AbsVal)
-    requires opnd_ok(e), desc(e, f, a, s), rd(e, a, o, w, nx) == Some(v),
+    requires o is Mem ==> rel_ok(e, f, a, s), opnd_ok(e), desc(e, f, a, s), rd(e, a, o, w, nx) == Some(v),
     ensures
         read_opnd(s, o, w, wrap(f.b + nx)) is Some,
         ({
@@ -236,6 +241,7 @@ pub proof fn lemma_rd11_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, 
 pub proof fn lemma_wr12_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, v: AbsVal, x1: u64, x2: u64,
     nx: u64)
     requires
+        o is Mem ==> rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None, val_ok(f, v, x1),
         val_ok(f, v, x2), lanes_eq(v.sec, x1, x2), wr(e, a, o, w, v, nx) is Some,
     ensures
@@ -255,7 +261,7 @@ pub proof fn lemma_wr12_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
 }
 
 pub proof fn lemma_wr11_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, o: Opnd, w: Width, v: AbsVal, x: u64, nx: u64)
-    requires opnd_ok(e), desc(e, f, a, s), a.cmp is None, val_ok(f, v, x), wr(e, a, o, w, v, nx) is Some,
+    requires o is Mem ==> rel_ok(e, f, a, s), opnd_ok(e), desc(e, f, a, s), a.cmp is None, val_ok(f, v, x), wr(e, a, o, w, v, nx) is Some,
     ensures
         write_opnd(s, o, w, x, wrap(f.b + nx)) is Some,
         ({
@@ -289,6 +295,7 @@ pub open spec fn k2_post_alu_mov(e: Env, f: Frame, i: Instr, nx: u64, a: AbsSt, 
 
 pub proof fn k1_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, dst: Opnd, src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s),
         opnd_ok(e), desc(e, f, a, s), a.cmp is None, s.rip == wrap(f.b + nx),
         post_data(e, Instr::Mov { w, dst, src }, nx, a) is Some,
     ensures k1_post_alu_mov(e, f, Instr::Mov { w, dst, src }, nx, a, s),
@@ -296,11 +303,28 @@ pub proof fn k1_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, dst
     let v = rd(e, a, src, w, nx)->Some_0;
     lemma_rd11_alu_mov(e, f, a, s, src, w, nx, v);
     let (x, _) = read_opnd(s, src, w, wrap(f.b + nx))->Some_0;
-    lemma_wr11_alu_mov(e, f, a, s, dst, w, v, x, nx);
+    lemma_simm_alu_mov(f, w, src, v, x);
+    lemma_wr11_alu_mov(e, f, a, s, dst, w, simm(w, src, v), x, nx);
+}
+
+/// `simm` describes what a `mov` writes: a negative 64-bit immediate `i` reads as `i + 2^64`, whose representative
+/// in the window `[i, i]` is `i` (§15.2 N2); its lanes are the immediate's, public.
+pub proof fn lemma_simm_alu_mov(f: Frame, w: Width, src: Opnd, v: AbsVal, x: u64)
+    requires val_ok(f, v, x), src matches Opnd::Imm(i) ==> x == (i as int % wmod(w) as int) as u64,
+    ensures val_ok(f, simm(w, src, v), x), simm(w, src, v) == v || simm(w, src, v).sec == 0,
+{
+    if let Opnd::Imm(i) = src {
+        if w == Width::W8 && i < 0 {
+            lemma_mod_add_multiples_vanish(i as int, 0x1_0000_0000_0000_0000int);
+            lemma_small_mod((i + 0x1_0000_0000_0000_0000int) as nat, 0x1_0000_0000_0000_0000nat);
+            lemma_win_in(f, simm(w, src, v), x, i as int);
+        }
+    }
 }
 
 pub proof fn k2_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, dst: Opnd, src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Mov { w, dst, src }, nx, a) is Some,
     ensures k2_post_alu_mov(e, f, Instr::Mov { w, dst, src }, nx, a, s1, s2),
@@ -309,7 +333,12 @@ pub proof fn k2_mov_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     lemma_rd12_alu_mov(e, f, a, s1, s2, src, w, nx, v);
     let (x1, _) = read_opnd(s1, src, w, wrap(f.b + nx))->Some_0;
     let (x2, _) = read_opnd(s2, src, w, wrap(f.b + nx))->Some_0;
-    lemma_wr12_alu_mov(e, f, a, s1, s2, dst, w, v, x1, x2, nx);
+    lemma_simm_alu_mov(f, w, src, v, x1);
+    lemma_simm_alu_mov(f, w, src, v, x2);
+    if simm(w, src, v) != v {
+        lemma_lanes_refl(0u8, x1);
+    }
+    lemma_wr12_alu_mov(e, f, a, s1, s2, dst, w, simm(w, src, v), x1, x2, nx);
 }
 
 pub proof fn k1_lea_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, dst: Gpr, m: Mem, nx: u64)
@@ -337,6 +366,7 @@ pub proof fn k2_lea_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
 
 pub proof fn k1_xchg_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, x: Opnd, b: Gpr, nx: u64)
     requires
+        rel_ok(e, f, a, s),
         opnd_ok(e), desc(e, f, a, s), a.cmp is None, s.rip == wrap(f.b + nx),
         post_data(e, Instr::Xchg { w, a: x, b }, nx, a) is Some,
     ensures k1_post_alu_mov(e, f, Instr::Xchg { w, a: x, b }, nx, a, s),
@@ -356,6 +386,7 @@ pub proof fn k1_xchg_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, w: Width, x:
 
 pub proof fn k2_xchg_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, x: Opnd, b: Gpr, nx: u64)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Xchg { w, a: x, b }, nx, a) is Some,
     ensures k2_post_alu_mov(e, f, Instr::Xchg { w, a: x, b }, nx, a, s1, s2),
@@ -378,6 +409,7 @@ pub proof fn k2_xchg_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
 
 pub proof fn k1_movx_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, signed: bool, w: Width, src_w: Width, dst: Gpr, src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s),
         opnd_ok(e), desc(e, f, a, s), a.cmp is None, s.rip == wrap(f.b + nx), signed ==> narrow_alu_mov(src_w),
         post_data(e, Instr::Movx { signed, w, src_w, dst, src }, nx, a) is Some,
     ensures k1_post_alu_mov(e, f, Instr::Movx { signed, w, src_w, dst, src }, nx, a, s),
@@ -398,6 +430,7 @@ pub proof fn k1_movx_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, signed: bool
 pub proof fn k2_movx_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, signed: bool, w: Width, src_w: Width, dst: Gpr,
     src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), signed ==> narrow_alu_mov(src_w),
         post_data(e, Instr::Movx { signed, w, src_w, dst, src }, nx, a) is Some,
@@ -528,6 +561,7 @@ pub proof fn lemma_alu_desc_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: A
 #[verifier::spinoff_prover]
 pub proof fn k1_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s),
         opnd_ok(e), desc(e, f, a, s), a.cmp is None, s.rip == wrap(f.b + nx),
         post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
     ensures k1_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s),
@@ -561,6 +595,7 @@ pub proof fn k1_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: W
 pub proof fn k1_alu_tail_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64,
     p: AbsVal, q: AbsVal, x: u64, y: u64, c: bool)
     requires
+        rel_ok(e, f, a, s),
         opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q), s.rip == wrap(f.b + nx),
         (op is Adc || op is Sbb) ==> s.flags.cf is Some,
@@ -583,6 +618,7 @@ pub proof fn k1_alu_tail_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu,
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s, with_flags(s, fv));
         lemma_wr11_alu_mov(e, f, a1, with_flags(s, fv), dst, w, r_abs, alu_val(op, w, x, y, c), nx);
         lemma_write_flags_alu_mov(s, fv, dst, w, alu_val(op, w, x, y, c), n);
     }
@@ -623,6 +659,7 @@ pub proof fn lemma_alu_agree_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2:
 pub proof fn k2_alu_cmp_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         op is Cmp || op is Test,
         opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
@@ -660,6 +697,8 @@ pub proof fn k2_alu_cmp_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, t1);
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, t2);
         lemma_wr12_alu_mov(e, f, a1, t1, t2, dst, w, r_abs, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2), nx);
         lemma_write_flags_alu_mov(s1, fv1, dst, w, alu_val(op, w, x1, y1, c1), n);
         lemma_write_flags_alu_mov(s2, fv2, dst, w, alu_val(op, w, x2, y2, c2), n);
@@ -671,6 +710,7 @@ pub proof fn k2_alu_cmp_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
 pub proof fn k2_alu_logic_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         op is And || op is Or || op is Xor,
         opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
@@ -708,6 +748,8 @@ pub proof fn k2_alu_logic_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, t1);
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, t2);
         lemma_wr12_alu_mov(e, f, a1, t1, t2, dst, w, r_abs, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2), nx);
         lemma_write_flags_alu_mov(s1, fv1, dst, w, alu_val(op, w, x1, y1, c1), n);
         lemma_write_flags_alu_mov(s2, fv2, dst, w, alu_val(op, w, x2, y2, c2), n);
@@ -719,6 +761,7 @@ pub proof fn k2_alu_logic_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
 pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         op is Add || op is Sub,
         opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
@@ -756,6 +799,8 @@ pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, t1);
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, t2);
         lemma_wr12_alu_mov(e, f, a1, t1, t2, dst, w, r_abs, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2), nx);
         lemma_write_flags_alu_mov(s1, fv1, dst, w, alu_val(op, w, x1, y1, c1), n);
         lemma_write_flags_alu_mov(s2, fv2, dst, w, alu_val(op, w, x2, y2, c2), n);
@@ -767,6 +812,7 @@ pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
 pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         op is Adc || op is Sbb,
         opnd_ok(e), a.cmp is None, w != Width::W16, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
@@ -804,6 +850,8 @@ pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
     let r_abs = alu_abs(op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, t1);
+        crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, t2);
         lemma_wr12_alu_mov(e, f, a1, t1, t2, dst, w, r_abs, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2), nx);
         lemma_write_flags_alu_mov(s1, fv1, dst, w, alu_val(op, w, x1, y1, c1), n);
         lemma_write_flags_alu_mov(s2, fv2, dst, w, alu_val(op, w, x2, y2, c2), n);
@@ -824,6 +872,7 @@ pub proof fn lemma_post_alu_rd(e: Env, a: AbsSt, op: Alu, w: Width, dst: Opnd, s
 pub proof fn k2_alu_rel_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
     nx: u64, p: AbsVal, q: AbsVal, x1: u64, x2: u64, y1: u64, y2: u64, c1: bool, c2: bool)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None, w != Width::W16,
         post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
         rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
@@ -862,6 +911,7 @@ pub proof fn k2_alu_rel_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
 #[verifier::spinoff_prover]
 pub proof fn k2_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), a.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
@@ -904,6 +954,7 @@ pub proof fn k2_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
 #[verifier::spinoff_prover]
 pub proof fn lemma_vt_eq_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, x: Opnd, b: Gpr, nx: u64)
     requires
+        rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
         opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), vt_ok(e, a, Instr::Xchg { w, a: x, b }, nx),
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx),
     ensures
@@ -929,6 +980,7 @@ pub open spec fn succ_alu_mov(e: Env, i: Instr, nx: u64, a: AbsSt) -> Option<Abs
 /// One run's kernel, by instruction.
 pub proof fn k1_alu_mov(e: Env, f: Frame, pc: u64, n: nat, i: Instr, a1: AbsSt, s1: MState)
     requires
+        rel_ok(e, f, a1, s1),
         opnd_ok(e), grp(i) == Grp::AluMov, insn_at(e.img, pc) == Some((i, n)), desc(e, f, a1, s1), a1.cmp is None,
         s1.rip == wrap(f.b + nx_alu_mov(pc, n)), post_data(e, i, nx_alu_mov(pc, n), a1) is Some,
     ensures k1_post_alu_mov(e, f, i, nx_alu_mov(pc, n), a1, s1),
@@ -950,6 +1002,7 @@ pub proof fn k1_alu_mov(e: Env, f: Frame, pc: u64, n: nat, i: Instr, a1: AbsSt, 
 /// Two runs' kernel, by instruction.
 pub proof fn k2_alu_mov(e: Env, f: Frame, pc: u64, n: nat, i: Instr, a1: AbsSt, s1: MState, s2: MState)
     requires
+        rel_ok(e, f, a1, s1), rel_ok(e, f, a1, s2),
         opnd_ok(e), grp(i) == Grp::AluMov, insn_at(e.img, pc) == Some((i, n)), desc(e, f, a1, s1), desc(e, f, a1, s2),
         agree(e, f, a1, s1, s2), a1.cmp is None, s1.rip == wrap(f.b + nx_alu_mov(pc, n)), s2.rip == wrap(f.b + nx_alu_mov(pc, n)),
         post_data(e, i, nx_alu_mov(pc, n), a1) is Some,
@@ -975,18 +1028,20 @@ pub proof fn lemma_one_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 {
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
-            if grp(i) == Grp::AluMov && at_pc(e, f, pc, s) && desc(e, f, a, s) {
+            if grp(i) == Grp::AluMov && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                 lemma_step_alu_mov_glue(e, f, pc, n, i, s);
                 let nx = nx_alu_mov(pc, n);
                 let s1 = s1_alu_mov(s, n);
                 let a1 = AbsSt { cmp: None, ..a };
                 lemma_desc_xfer_alu_mov(e, f, a, a1, s, s1);
+                crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s, s1);
                 let a2 = post_data(e, i, nx, a1)->Some_0;
                 assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
                 k1_alu_mov(e, f, pc, n, i, a1, s1);
                 let t = exec_alu_mov(i, s1)->Some_0.0;
                 let ctx = crate::theorem::ctx_of(e.img, f.b);
                 lemma_desc_rip(e, f, a, s, s1);
+                crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s, s1);
                 assert(exec_alu_mov(i, s1) == crate::sem::exec_instr(ctx, i, s1));
                 lemma_fin1(e, f, ctx, i, nx, a, s1);
                 assert(at_succ(e, f, succ, 0, t));
@@ -998,14 +1053,20 @@ pub proof fn lemma_one_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 /// The two runs at `u1`, `u2` (the exec's states) are described by `a1` and related.
 #[verifier::spinoff_prover]
 pub proof fn lemma_two_setup_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, n: nat)
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2),
+    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
         desc(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n)), desc(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s2, n)),
         agree(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
         desc(e, f, a, s1_alu_mov(s1, n)), desc(e, f, a, s1_alu_mov(s2, n)), agree(e, f, a, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n)), rel_ok(e, f, a, s1_alu_mov(s1, n)),
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_alu_mov(s2, n)), rel_ok(e, f, a, s1_alu_mov(s2, n)),
 {
     let a1 = AbsSt { cmp: None, ..a };
     let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, u1);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s1, u1);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, u2);
+    crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s2, u2);
     lemma_desc_xfer_alu_mov(e, f, a, a1, s1, u1);
     lemma_desc_xfer_alu_mov(e, f, a, a1, s2, u2);
     lemma_agree_xfer_alu_mov(e, f, a, a1, s1, s2, u1, u2);
@@ -1019,9 +1080,12 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
     requires opnd_ok(e),
     ensures two_ok(e, Grp::AluMov, f, pc, a, s1, s2),
 {
+    hide(desc);
+    hide(agree);
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::AluMov && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
+                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2)
                 && agree(e, f, a, s1, s2) {
                 lemma_step_alu_mov_glue(e, f, pc, n, i, s1);
                 lemma_step_alu_mov_glue(e, f, pc, n, i, s2);

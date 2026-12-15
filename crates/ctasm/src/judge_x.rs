@@ -18,8 +18,12 @@ use crate::post_x::{post_x, ranges_ok_x};
 use crate::seed::Seed;
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::le;
-use crate::taint_ops::le_x;
+use crate::taint_ops::le_cert;
+use crate::taint_ops::le_base_x;
+use crate::rel::NumRel;
+use crate::rel_x::{rel_le_cert_x, rel_post_x, rel_wf_x};
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_post;
 use vstd::prelude::*;
 
 verus! {
@@ -163,16 +167,16 @@ pub fn insn_at_x(img: &Image, pc: u64) -> (r: Option<(Instr, usize)>)
 }
 
 /// Some entry at `pc` is above `s`: the entries at `pc` from the binary search's start.
-pub fn covered_x(at: &Vec<(u64, AbsState)>, pc: u64, s: &AbsState) -> (r: bool)
-    ensures r ==> covered(at@, pc, s@),
+pub fn covered_x(at: &Vec<(u64, AbsState)>, pc: u64, s: &AbsState, r: &NumRel) -> (res: bool)
+    ensures res ==> covered(at@, pc, s@, r@),
 {
     let mut k = lower_bound(at, pc);
     while k < at.len() && at[k].0 == pc
         invariant k <= at@.len(),
         decreases at.len() - k,
     {
-        if le_x(s, &at[k].1) {
-            assert(at@[k as int].0 == pc && le(s@, at@[k as int].1@));
+        if le_base_x(s, &at[k].1) && rel_le_cert_x(s, r, &at[k].1) {
+            assert(at@[k as int].0 == pc && le_cert(s@, r@, at@[k as int].1@));
             return true;
         }
         k += 1;
@@ -187,23 +191,27 @@ pub fn ok_at_x(img: &Image, seed: &Seed, depth: u64, at: &Vec<(u64, AbsState)>, 
 {
     let pc = at[k].0;
     let a = &at[k].1;
-    if !wf_x(a) || !ranges_ok_x(a) { return false; }
+    if !wf_x(a) || !ranges_ok_x(a) || !rel_wf_x(&a.rel) { return false; }
     let (i, n) = match insn_at_x(img, pc) { Some(p) => p, None => { return false; } };
     if n as u64 > u64::MAX - pc { return false; }
     let r = post_x(img, seed, depth, i, pc, n as u64, a);
     let succ = match &r { Some(v) => v, None => { return false; } };
     let mut j = 0;
     while j < succ.len()
-        invariant j <= succ@.len(), forall|q: int| 0 <= q < j ==> #[trigger] covered(at@, succ@[q].0, succ@[q].1@),
+        invariant j <= succ@.len(), crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), pc + n <= u64::MAX,
+            forall|q: int| 0 <= q < j ==> #[trigger] covered(at@, succ@[q].0, succ@[q].1@,
+            rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)),
         decreases succ.len() - j,
     {
-        if !covered_x(at, succ[j].0, &succ[j].1) { return false; }
+        let rp = rel_post_x(img, seed, depth, i, pc, n as u64, a, j, &succ[j].1);
+        if !covered_x(at, succ[j].0, &succ[j].1, &rp) { return false; }
         j += 1;
     }
     proof {
         let sv = succ_v(r)->Some_0;
-        assert forall|q: int| 0 <= q < sv.len() implies covered(at@, #[trigger] sv[q].0, sv[q].1) by {
-            assert(covered(at@, succ@[q].0, succ@[q].1@));
+        assert forall|q: int| 0 <= q < sv.len() implies covered(at@, #[trigger] sv[q].0, sv[q].1,
+            rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, sv[q].1)) by {
+            assert(covered(at@, succ@[q].0, succ@[q].1@, rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)));
         }
     }
     true

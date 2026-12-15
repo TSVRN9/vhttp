@@ -5,6 +5,10 @@ use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
+use crate::rel::{rel_none, with_rel, Fact, NumRelS, Term, Var};
+#[cfg(verus_keep_ghost)]
+use crate::rel_ops::comb_ok;
+#[cfg(verus_keep_ghost)]
 use crate::seed::*;
 use crate::seed::Seed;
 #[cfg(verus_keep_ghost)]
@@ -43,10 +47,12 @@ pub open spec fn add_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
 
 /// The range of `x + y`, `y` a number: its unsigned range when it carries a bound, else its signed delta. A pointer
 /// offset (`ptr`) needs no wrap check: offsets are modulo 2^64.
+#[verifier::opaque]
 pub open spec fn add_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = if dl == dh { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
-    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else { num_w(w, x.lo + dl, x.hi + dh, lt) }
+    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else if w == Width::W8 { win8(x.lo + dl, x.hi + dh, lt) }
+        else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo + dl, x.hi + dh, lt) } else { full_w(w) }
 }
 
 /// `p - q` at width `w`: a pointer minus a number stays a pointer; two pointers into one region give a number.
@@ -54,17 +60,19 @@ pub open spec fn sub_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
     let sec = pfx8(p.sec | q.sec) & wmask(w);
     match (p.kind, q.kind) {
         (Kind::Ptr(r), Kind::Num) if w == Width::W8 => AbsVal { sec, kind: Kind::Ptr(r), range: sub_range(Width::W8, p.range, q.range, true) },
-        (Kind::Ptr(r1), Kind::Ptr(r2)) if w == Width::W8 && r1 == r2 => num(sec, num_w(Width::W8, p.range.lo - q.range.hi,
+        (Kind::Ptr(r1), Kind::Ptr(r2)) if w == Width::W8 && r1 == r2 => num(sec, win8(p.range.lo - q.range.hi,
             p.range.hi - q.range.lo, if exact(q.range) { lt_add(p.range.lt, -q.range.lo) } else { None })),
         (Kind::Num, Kind::Num) => num(sec, sub_range(w, p.range, q.range, false)),
         _ => num(sec, full_w(w)),
     }
 }
 
+#[verifier::opaque]
 pub open spec fn sub_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = lt_add(x.lt, -dl);
-    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else { num_w(w, x.lo - dh, x.hi - dl, lt) }
+    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else if w == Width::W8 { win8(x.lo - dh, x.hi - dl, lt) }
+        else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo - dh, x.hi - dl, lt) } else { full_w(w) }
 }
 
 /// `v * s` (an index register scaled): a carry moves data up only.
@@ -72,14 +80,15 @@ pub open spec fn scale_val(v: AbsVal, s: u8) -> AbsVal {
     if s == 1 {
         v
     } else {
-        num(pfx8(v.sec), if v.kind is Num && 0 <= v.range.lo { num_w(Width::W8, v.range.lo * s, v.range.hi * s, None) }
+        num(pfx8(v.sec), if v.kind is Num { win8(v.range.lo * s, v.range.hi * s, None) }
             else { full_w(Width::W8) })
     }
 }
 
 /// `v` read as a `w`-wide number under the length ranges `l` (DOM-LEN): a length-relative value `len_k + o` whose
 /// every reading stays in `[0, 2^64)` is the number in `[lo_k + o.lo, hi_k + o.hi]` below `len_k + o.hi + 1`; one
-/// that may wrap is, at width 8, any 64-bit number; anything else is itself.
+/// that may wrap is, at width 8, any 64-bit number; a number whose window leaves `[0, 2^64)` reads, at width 8, as any
+/// 64-bit number (§15.2 N2: the unsigned view); anything else is itself.
 pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
     match v.kind {
         Kind::Ptr(Region::Len(k)) => if k < l.len() && 0 <= l[k as int].0 + v.range.lo
@@ -92,6 +101,7 @@ pub open spec fn nvw(l: Seq<(i128, i128)>, v: AbsVal, w: Width) -> AbsVal {
         } else {
             v
         },
+        Kind::Num => if w == Width::W8 && v.range.lo < 0 { num(v.sec, full_w(Width::W8)) } else { v },
         _ => v,
     }
 }
@@ -157,19 +167,75 @@ pub open spec fn span_len(e: Env, l: Seq<(i128, i128)>, r: Region, xlo: int, ehi
         && (wr ==> e.seed.views@[k as int].writable) && 0 <= xlo && ehi <= l[k as int].0
 }
 
-/// An `n`-byte access at `m`: its address is public and a pointer whose every possible span is inside its region.
-/// Gives the region and the offset range.
+// ---- the relational memory rule (CT-ASM NUM, docs/design/ct-asm.md §15.3 `span_rel`) ----
+
+/// Region `r`'s lowest offset: the stack's `-d`, a view's 0.
+pub open spec fn reg_lo(e: Env, r: Region) -> int { if r is Stack { -(e.depth as int) } else { 0 } }
+
+/// An end no span of region `r` passes: the stack's `8 + 8 * stack_args`; 2^64 for a view (`frame_ok`).
+pub open spec fn reg_top(e: Env, r: Region) -> int { if r is Stack { 8 + 8 * e.seed.stack_args as int } else { two64() } }
+
+/// The stack, or view `k` (writable if `wr`).
+pub open spec fn rel_reg(e: Env, r: Region, wr: bool) -> bool {
+    r is Stack || (r matches Region::View(k) && k < e.seed.views@.len() && (wr ==> e.seed.views@[k as int].writable))
+}
+
+/// The fact `G(b) + s*G(x) + c - L(k) <= 0` (view `k`), or `G(b) + s*G(x) + c - (8 + 8 * stack_args) <= 0` (the
+/// stack); no index is a zero term.
+pub open spec fn span_fact(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c: int) -> Fact {
+    let t0 = Term { v: Var::G(b), a: 1 };
+    let t1 = match x { Some(g) => Term { v: Var::G(g), a: s as i64 }, None => Term { v: Var::G(b), a: 0 } };
+    match r {
+        Region::View(k) => Fact { t0, t1, t2: Term { v: Var::L(k), a: -1i64 }, c: c as i128 },
+        _ => Fact { t0, t1, t2: Term { v: Var::G(b), a: 0 }, c: (c - (8 + 8 * e.seed.stack_args as int)) as i128 },
+    }
+}
+
+/// `g` is one of the facts `r` or the sum of two (`l1 = 1`, `l2` 0 or 1 in `rel_ops::comb_ok`): the "directly or by
+/// one combination" of §15.3 with unit multipliers, so the checker decides it exactly (`span_rel_x::unit_got_x`).
+pub open spec fn unit_got(r: NumRelS, g: Fact) -> bool {
+    exists|i1: int, i2: int, l2: int| 0 <= i1 < r.facts.len() && 0 <= i2 < r.facts.len() && (l2 == 0 || l2 == 1)
+        && #[trigger] comb_ok(r.facts[i1], r.facts[i2], g, 1, l2)
+}
+
+/// Below 2^80 in size: what the checker's i128 arithmetic on a window end needs (no real window comes near).
+pub open spec fn small80(x: int) -> bool { -0x1_0000_0000_0000_0000_0000 < x < 0x1_0000_0000_0000_0000_0000 }
+
+/// `acc`'s relational rule (`span_rel`): an `n`-byte access at `m`, its base `b` a pointer into the stack or view `k`
+/// and its index a number scaled by `s`, is inside the region when the windows give the offset `G(b) + s*G(x) + d`
+/// at least the region's low end and the facts give `G(b) + s*G(x) + d + n` at most view `k`'s length (or the frame's
+/// top). The offsets: from the windows' low bound to the top less `n`.
+#[verifier::opaque]
+pub open spec fn span_rel(e: Env, a: AbsSt, m: Mem, n: nat, wr: bool) -> Option<(Region, Range)> {
+    let p = ea_b0(a.gpr, m);
+    let q = ea_i0(a.gpr, m);
+    match (m.base, p.kind) {
+        (Some(b), Kind::Ptr(r)) => {
+            let lo = p.range.lo + m.scale as int * q.range.lo + m.disp as int;
+            let hi = reg_top(e, r) - n;
+            if !m.rip && n > 0 && q.kind is Num && rel_reg(e, r, wr) && small80(p.range.lo as int) && small80(q.range.lo as int)
+                && reg_lo(e, r) <= lo <= hi && unit_got(a.rel, span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
+                Some((r, Range { lo: lo as i128, hi: hi as i128, lt: None }))
+            } else {
+                None
+            }
+        },
+        _ => None,
+    }
+}
+
+/// An `n`-byte access at `m`: its address is public, and either a pointer whose every possible span is inside its
+/// region (`span_ok`, `span_len`) or an access `span_rel` bounds. Gives the region and the offset range.
 #[verifier::opaque]
 pub open spec fn acc(e: Env, a: AbsSt, m: Mem, next: u64, n: nat, wr: bool) -> Option<(Region, Range)> {
     let v = abs_ea(a, m, next);
-    match v.kind {
-        Kind::Ptr(r) => if v.sec == 0 && (span_ok(e, r, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), wr)
-            || span_len(e, a.lens, r, v.range.lo as int, v.range.hi + n, wr)) {
-            Some((r, v.range))
-        } else {
-            None
-        },
-        _ => None,
+    if v.sec != 0 {
+        None
+    } else if v.kind is Ptr && (span_ok(e, v.kind->Ptr_0, v.range.lo as int, v.range.hi + n, lt_add(v.range.lt, n as int), wr)
+        || span_len(e, a.lens, v.kind->Ptr_0, v.range.lo as int, v.range.hi + n, wr)) {
+        Some((v.kind->Ptr_0, v.range))
+    } else {
+        span_rel(e, a, m, n, wr)
     }
 }
 
@@ -290,10 +356,11 @@ pub open spec fn push(e: Env, a: AbsSt, v: AbsVal, next: u64) -> Option<AbsSt> {
     }
 }
 
-/// `pop64` abstracted: the value at `rsp` and the state with `rsp += 8`.
+/// `pop64` abstracted: the value at `rsp` and the state with `rsp += 8`, no facts (`rsp` moved: R-A1; a successor's
+/// facts are `rel::rel_post`'s, and `pop`'s memory destination reads none).
 pub open spec fn pop(e: Env, a: AbsSt, next: u64) -> Option<(AbsVal, AbsSt)> {
     match rd(e, a, at_rsp(0i64), Width::W8, next) {
-        Some(v) => Some((v, set_gpr(a, Gpr::Rsp, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8))))),
+        Some(v) => Some((v, with_rel(set_gpr(a, Gpr::Rsp, add_val(Width::W8, gpr(a, Gpr::Rsp), cst(Width::W8, 8))), rel_none()))),
         None => None,
     }
 }

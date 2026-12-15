@@ -1,5 +1,7 @@
 //! SETcc and CMOVcc (B3d): `core2_ok` of `Instr::Setcc` and `Instr::Cmov`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, merge, rd, wr, Env};
@@ -66,6 +68,7 @@ pub proof fn lemma_join_val_ok(f: Frame, a: AbsVal, b: AbsVal, x: u64)
                     assert(ptr_off(f, r, o, x) && j.lo <= o <= j.hi && lt_ok(f, j.lt, o));
                 }
             },
+            Kind::Num => reveal(num_win),
             _ => {},
         }
     }
@@ -101,7 +104,7 @@ pub proof fn lemma_setcc_exec(c: Ctx, s: MState, cc: Cond, dst: Opnd, b: bool)
 /// Two runs of SETcc: the writes and what they describe.
 #[verifier::spinoff_prover]
 pub proof fn lemma_setcc2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, cc: Cond, dst: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Setcc { c: cc, dst }, nx, a0) is Some,
     ensures
         cond(cc, s1.flags) is Some, cond(cc, s2.flags) is Some,
@@ -143,7 +146,7 @@ pub proof fn lemma_setcc2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: M
     ensures core2_ok(e, f, c, Instr::Setcc { c: cc, dst }, a0, s1, s2, nx),
 {
     let i = Instr::Setcc { c: cc, dst };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_setcc2_rw(e, f, a0, s1, s2, nx, cc, dst);
         let (b1, b2) = (cond(cc, s1.flags)->Some_0, cond(cc, s2.flags)->Some_0);
@@ -256,7 +259,7 @@ pub proof fn lemma_cmov2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState
 /// Two runs of CMOVcc: the writes and what they describe.
 #[verifier::spinoff_prover]
 pub proof fn lemma_cmov2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, cc: Cond, w: Width, dst: Gpr, src: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Cmov { c: cc, w, dst, src }, nx, a0) is Some,
     ensures
         cond(cc, s1.flags) is Some, cond(cc, s2.flags) is Some,
@@ -306,7 +309,7 @@ pub proof fn lemma_cmov2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MS
     ensures core2_ok(e, f, c, Instr::Cmov { c: cc, w, dst, src }, a0, s1, s2, nx),
 {
     let i = Instr::Cmov { c: cc, w, dst, src };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_cmov2_rw(e, f, a0, s1, s2, nx, cc, w, dst, src);
         let (b1, b2) = (cond(cc, s1.flags)->Some_0, cond(cc, s2.flags)->Some_0);

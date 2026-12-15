@@ -174,6 +174,8 @@ pub proof fn lemma_put_ok(f: Frame, a0: AbsSt, a: AbsSt, s: MState, r: Gpr, rg: 
         }
     }
     assert(b.gpr[i].kind is Num && b.gpr[i].range == rg && b.gpr[i].sec == v.sec);
+    crate::sound_lane::lemma_wrap_id(xv as int);
+    crate::sound_val::lemma_win_in(f, b.gpr[i], xv, xv as int);
     assert forall|j: int| 0 <= j < 16 implies val_ok(f, #[trigger] b.gpr[j], s.gpr[j]) && b.gpr[j].sec == a0.gpr[j].sec by {
         if j != i {
             assert(b.gpr[j] == a.gpr[j]);

@@ -2,6 +2,8 @@
 //! stores of an XMM register's low lanes keep the frame and the claims, a 16-byte aligned access has an aligned
 //! address, and an XMM write keeps the described state.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -92,7 +94,7 @@ pub proof fn lemma_pow256_le16(n: nat)
 /// `mem16` calls public agree.
 #[verifier::spinoff_prover]
 pub proof fn lemma_load_lanes(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem, nx: u64, n: nat)
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), 1 <= n <= 16, acc(e, a, m, nx, n, false) is Some,
+    requires rel_ok(e, f, a, s1), rel_ok(e, f, a, s2), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), 1 <= n <= 16, acc(e, a, m, nx, n, false) is Some,
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, false)->Some_0;
         let x = ea(s1, m, wrap(f.b + nx));
@@ -132,7 +134,7 @@ pub proof fn lemma_load_lanes(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState
 /// A provably aligned access is at an address divisible by 16.
 #[verifier::spinoff_prover]
 pub proof fn lemma_acc_aligned(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, w: bool)
-    requires desc(e, f, a, s), n >= 1, acc(e, a, m, nx, n, w) is Some, ({
+    requires rel_ok(e, f, a, s), desc(e, f, a, s), n >= 1, acc(e, a, m, nx, n, w) is Some, ({
         let (r, rg) = acc(e, a, m, nx, n, w)->Some_0;
         aligned(r, rg)
     }),
@@ -164,7 +166,7 @@ pub proof fn lemma_acc_aligned(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx
 /// A store of an XMM register's low `n` lanes keeps the described state.
 #[verifier::spinoff_prover]
 pub proof fn lemma_xstore1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, n: nat, mk: u16, v: nat)
-    requires desc(e, f, a, s), a.cmp is None, 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
+    requires rel_ok(e, f, a, s), desc(e, f, a, s), a.cmp is None, 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, true)->Some_0;
         let x = ea(s, m, wrap(f.b + nx));
@@ -195,7 +197,7 @@ pub proof fn lemma_xstore1(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u6
 /// Two runs' stores of lanes that agree on the public ones stay related.
 #[verifier::spinoff_prover]
 pub proof fn lemma_xstore2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m: Mem, nx: u64, n: nat, mk: u16, v1: nat, v2: nat)
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
+    requires rel_ok(e, f, a, s1), rel_ok(e, f, a, s2), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), 1 <= n <= 16, acc(e, a, m, nx, n, true) is Some,
         forall|j: int| #![trigger byte_of(v1 as int, j)] 0 <= j < n && !bit16(mk, j) ==> byte_of(v1 as int, j) == byte_of(v2 as int, j),
     ensures ({
         let (r, rg) = acc(e, a, m, nx, n, true)->Some_0;

@@ -15,7 +15,7 @@ use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_core::wmod;
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{fl_arith, post_imul, post_mul, post_un};
+use crate::judge_post::{fl_arith, neg_val, post_imul, post_mul, post_un};
 use crate::post_sh_saf_x::numf_x;
 
 verus! {
@@ -24,6 +24,16 @@ fn fl_arith_x(all: bool, lo: bool) -> (r: Vec<FlagT>)
     ensures r@ == fl_arith(all, lo), r@.len() == 6,
 {
     fl6_x(ft_x(all), ft_x(lo), ft_x(lo), ft_x(all), ft_x(all), ft_x(all))
+}
+
+/// `neg_val`.
+fn neg_val_x(w: Width, p: AbsVal) -> (r: AbsVal)
+    requires w != Width::W16, vok(p),
+    ensures r == neg_val(w, p), vok(r),
+{
+    let range = if is_w8(w) && matches!(p.kind, Kind::Num) { sub_range_x(Width::W8, cst_x(Width::W8, 0).range, p.range, false) }
+        else { full_w_x(w) };
+    AbsVal { sec: pfx8_x(p.sec) & wmask_x(w), kind: Kind::Num, range }
 }
 
 pub fn post_un_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Unary, w: Width, dst: Opnd, next: u64) -> (r: Option<AbsState>)
@@ -45,7 +55,7 @@ pub fn post_un_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Unary, w
                     let f = fl_arith_x(all, lo);
                     let mut a = a;
                     with_flags_x(&mut a, f);
-                    wr_x(img, seed, depth, a, dst, w, numf_x(pfx8_x(p.sec) & wm, w), next)
+                    wr_x(img, seed, depth, a, dst, w, neg_val_x(w, p), next)
                 },
                 Unary::Inc | Unary::Dec => {
                     let f = fl6_x(a.flags[0], ft_x(lo), ft_x(lo), ft_x(all), ft_x(all), ft_x(all));

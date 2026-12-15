@@ -7,7 +7,9 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{gpr, set_gpr, span_ok, Env};
 #[cfg(verus_keep_ghost)]
-use crate::judge_sse::{imax0, post_rep, rep_adv, rep_elt, rep_span};
+use crate::judge_sse::{imax0, post_rep, rep_adv, rep_elt, rep_reg, rep_rel, rep_span};
+#[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
 #[cfg(verus_keep_ghost)]
 use crate::seed::{in_image, read64, wrap, ViewLen};
 #[cfg(verus_keep_ghost)]
@@ -157,6 +159,41 @@ pub proof fn lemma_rep_span(e: Env, f: Frame, s: MState, p: AbsVal, c: AbsVal, e
         }
     }
     o
+}
+
+/// A `rep` pointer's region, offset and span over `k` elements (`rep_reg`): by its window (`lemma_rep_span`) or by the
+/// facts (`sound_rel_acc::lemma_rep_rel`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_rep_reg(e: Env, f: Frame, a: AbsSt, s: MState, pr: Gpr, eb: nat, wr: bool, x: u64, k: nat) -> (o: int)
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), 1 <= eb <= 8, rep_reg(e, a, pr, eb as int, wr) is Some, pr == Gpr::Rdi || pr == Gpr::Rsi,
+        x == s.gpr[gpr_index(pr) as int], k == s.gpr[1], gpr(a, Gpr::Rcx).kind is Num, gpr(a, Gpr::Rcx).range.hi >= 0,
+        gpr(a, Gpr::Rcx).range.lo >= 0,
+    ensures ({
+        let (r, h) = rep_reg(e, a, pr, eb as int, wr)->Some_0;
+        let p = gpr(a, pr);
+        let c = gpr(a, Gpr::Rcx);
+        &&& p.kind == Kind::Ptr(r) && ptr_off(f, r, o, x) && p.range.lo <= o <= p.range.hi
+        &&& o + k * eb <= p.range.hi + c.range.hi * eb && p.range.hi + c.range.hi * eb <= i128_max()
+        &&& o + k * eb <= h && h <= i128_max() && c.range.lo <= k <= c.range.hi
+        &&& (k > 0 ==> span_at(e, f, r, o, x, (k * eb) as nat))
+        &&& (wr ==> wreg(e, r))
+    }),
+{
+    let p = gpr(a, pr);
+    let c = gpr(a, Gpr::Rcx);
+    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6 && gpr_index(Gpr::Rdi) == 7);
+    assert(val_ok(f, a.gpr[1], s.gpr[1]) && val_ok(f, a.gpr[gpr_index(pr) as int], s.gpr[gpr_index(pr) as int]));
+    crate::sound_val::lemma_win_unsigned(f, c, s.gpr[1]);
+    if rep_span(e, p, c, eb as int, wr) is Some {
+        assert(rep_span(e, p, c, eb as int, wr) == Some(p.kind->Ptr_0));
+        assert(span_ok(e, p.kind->Ptr_0, p.range.lo as int, p.range.hi + c.range.hi * eb, rep_elt(p, c, eb as int), wr));
+        lemma_rep_span(e, f, s, p, c, eb, wr, x, k)
+    } else {
+        let o = crate::sound_rel_acc::lemma_rep_rel(e, f, a, s, pr, eb, wr, x, k);
+        assert(o + k * eb <= p.range.hi + c.range.hi * eb) by (nonlinear_arith)
+            requires o <= p.range.hi, k <= c.range.hi, 1 <= eb;
+        o
+    }
 }
 
 /// What the memory and abstract state after a `rep` have in common with the one before.
@@ -511,14 +548,13 @@ pub proof fn lemma_rep_shape(e: Env, a: AbsSt, w: Width, movs: bool)
         let c = gpr(a, Gpr::Rcx);
         let di = gpr(a, Gpr::Rdi);
         let si = gpr(a, Gpr::Rsi);
-        &&& w != Width::W16 && c.sec == 0 && c.kind is Num && c.range.hi >= 0
-        &&& rep_span(e, di, c, ebi, true) is Some
-        &&& movs ==> rep_span(e, si, c, ebi, false) is Some
+        &&& w != Width::W16 && c.sec == 0 && c.kind is Num && c.range.hi >= 0 && c.range.lo >= 0
+        &&& rep_reg(e, a, Gpr::Rdi, ebi, true) is Some
+        &&& movs ==> rep_reg(e, a, Gpr::Rsi, ebi, false) is Some
         &&& ({
-            let rd = rep_span(e, di, c, ebi, true)->Some_0;
-            let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-            let p = if movs { all_pub(a, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
-            let h = di.range.hi + c.range.hi * ebi;
+            let (rd, h) = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0;
+            let rs = if movs { rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0 } else { rd };
+            let p = if movs { all_pub(a, rs, si.range.lo as int, rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.1 - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
             let lo = di.range.lo;
             &&& a1.gpr.len() == 16 && a1.flags == a.flags && a1.xmm == a.xmm && a1.cmp == a.cmp && a1.lens == a.lens
             &&& a1.mem == (if p { a.mem } else { cut_region(a.mem, rd, lo, h as i128) })
@@ -539,12 +575,11 @@ pub proof fn lemma_rep_shape(e: Env, a: AbsSt, w: Width, movs: bool)
     let di = gpr(a, Gpr::Rdi);
     let si = gpr(a, Gpr::Rsi);
     assert(w != Width::W16 && c.sec == 0 && c.kind is Num && c.range.hi >= 0);
-    assert(rep_span(e, di, c, ebi, true) is Some);
-    assert(movs ==> rep_span(e, si, c, ebi, false) is Some);
-    let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-    let p = if movs { all_pub(a, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
-    let h = di.range.hi + c.range.hi * ebi;
+    assert(rep_reg(e, a, Gpr::Rdi, ebi, true) is Some);
+    assert(movs ==> rep_reg(e, a, Gpr::Rsi, ebi, false) is Some);
+    let (rd, h) = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0;
+    let rs = if movs { rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0 } else { rd };
+    let p = if movs { all_pub(a, rs, si.range.lo as int, rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.1 - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
     let lo = di.range.lo;
     assert(a1.mem == (if p { a.mem } else { cut_region(a.mem, rd, lo, h as i128) }));
     assert(a1.stk == (if rd is Stack { a.stk.filter(|s: (i128, AbsVal)| !(s.0 < h && lo < s.0 + 8)) } else { a.stk }));
@@ -564,8 +599,8 @@ pub open spec fn rep_sp_d(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w:
     let k = s1.gpr[1] as nat;
     let n = (k * eb) as nat;
     let xd = s1.gpr[7];
-    let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    &&& s1.gpr[1] == s2.gpr[1] && s1.gpr[7] == s2.gpr[7]
+    let (rd, h) = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0;
+    &&& s1.gpr[1] == s2.gpr[1] && s1.gpr[7] == s2.gpr[7] && od1 + k * eb <= h && od2 + k * eb <= h && h <= i128_max()
     &&& di.kind == Kind::Ptr(rd) && c.kind is Num && c.range.lo <= k <= c.range.hi
     &&& di.range.hi + c.range.hi * ebi <= i128_max()
     &&& ptr_off(f, rd, od1, xd) && ptr_off(f, rd, od2, xd) && di.range.lo <= od1 <= di.range.hi && di.range.lo <= od2 <= di.range.hi
@@ -583,8 +618,8 @@ pub open spec fn rep_sp_s(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w:
     let k = s1.gpr[1] as nat;
     let n = (k * eb) as nat;
     let xs = s1.gpr[6];
-    let rs = rep_span(e, si, c, ebi, false)->Some_0;
-    &&& s1.gpr[6] == s2.gpr[6]
+    let (rs, hs) = rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0;
+    &&& s1.gpr[6] == s2.gpr[6] && os1 + k * eb <= hs && os2 + k * eb <= hs
     &&& si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max()
     &&& ptr_off(f, rs, os1, xs) && ptr_off(f, rs, os2, xs) && si.range.lo <= os1 <= si.range.hi && si.range.lo <= os2 <= si.range.hi
     &&& os1 + k * eb <= si.range.hi + c.range.hi * ebi && os2 + k * eb <= si.range.hi + c.range.hi * ebi
@@ -599,7 +634,8 @@ pub open spec fn rep_sp(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: W
 /// The destination's span.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rep_dst(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool) -> (r: (int, int))
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, movs) is Some,
+    requires desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1), rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
+        post_rep(e, a, w, movs) is Some,
     ensures rep_sp_d(e, f, a, s1, s2, w, r.0, r.1),
 {
     lemma_rep_shape(e, a, w, movs);
@@ -618,12 +654,10 @@ pub proof fn lemma_rep_dst(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     let n = (k * eb) as nat;
     let xd = s1.gpr[7];
     assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
-    let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    let od1 = lemma_rep_span(e, f, s1, di, c, eb, true, xd, k);
-    let od2 = lemma_rep_span(e, f, s2, di, c, eb, true, xd, k);
-    assert(span_ok(e, rd, di.range.lo as int, di.range.hi + c.range.hi * ebi, rep_elt(di, c, ebi), true));
-    assert(di.kind == Kind::Ptr(rd) && c.kind is Num && c.range.lo <= k <= c.range.hi);
-    assert(di.range.hi + c.range.hi * ebi <= i128_max());
+    crate::sound_val::lemma_win_unsigned(f, c, s1.gpr[1]);
+    let rd = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0.0;
+    let od1 = lemma_rep_reg(e, f, a, s1, Gpr::Rdi, eb, true, xd, k);
+    let od2 = lemma_rep_reg(e, f, a, s2, Gpr::Rdi, eb, true, xd, k);
     if n > 0 {
         lemma_span_mapped(e, f, s1, rd, od1, xd, n);
         lemma_span_mapped(e, f, s2, rd, od2, xd, n);
@@ -634,8 +668,8 @@ pub proof fn lemma_rep_dst(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
 /// The source's span (`rep movs`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_rep_src(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width) -> (r: (int, int))
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, true) is Some,
-        s1.gpr[1] == s2.gpr[1],
+    requires desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1), rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
+        post_rep(e, a, w, true) is Some, s1.gpr[1] == s2.gpr[1],
     ensures rep_sp_s(e, f, a, s1, s2, w, r.0, r.1),
 {
     lemma_rep_shape(e, a, w, true);
@@ -650,13 +684,14 @@ pub proof fn lemma_rep_src(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     let n = (k * eb) as nat;
     let xs = s1.gpr[6];
     assert(val_ok(f, c, s1.gpr[1]) && val_ok(f, c, s2.gpr[1]));
-    let rs = rep_span(e, si, c, ebi, false)->Some_0;
-    assert(si.sec == 0);
+    crate::sound_val::lemma_win_unsigned(f, c, s1.gpr[1]);
+    let rs = rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0;
+    assert(si.sec == 0) by {
+        if rep_span(e, si, c, ebi, false) is None { assert(rep_rel(e, a, Gpr::Rsi, ebi, false) is Some); }
+    }
     lemma_lanes_all(s1.gpr[6], s2.gpr[6]);
-    assert(span_ok(e, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi, rep_elt(si, c, ebi), false));
-    assert(si.kind == Kind::Ptr(rs) && si.range.hi + c.range.hi * ebi <= i128_max());
-    let os1 = lemma_rep_span(e, f, s1, si, c, eb, false, xs, k);
-    let os2 = lemma_rep_span(e, f, s2, si, c, eb, false, xs, k);
+    let os1 = lemma_rep_reg(e, f, a, s1, Gpr::Rsi, eb, false, xs, k);
+    let os2 = lemma_rep_reg(e, f, a, s2, Gpr::Rsi, eb, false, xs, k);
     if n > 0 {
         lemma_span_mapped(e, f, s1, rs, os1, xs, n);
         lemma_span_mapped(e, f, s2, rs, os2, xs, n);
@@ -666,7 +701,8 @@ pub proof fn lemma_rep_src(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
 
 /// The pointers' spans.
 pub proof fn lemma_rep_spans(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w: Width, movs: bool) -> (r: (int, int, int, int))
-    requires desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), post_rep(e, a, w, movs) is Some,
+    requires desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1), rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
+        post_rep(e, a, w, movs) is Some,
     ensures rep_sp(e, f, a, s1, s2, w, movs, r.0, r.1, r.2, r.3),
 {
     let (od1, od2) = lemma_rep_dst(e, f, a, s1, s2, w, movs);
@@ -690,11 +726,11 @@ pub proof fn lemma_rep_hyp(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
         let c = gpr(a, Gpr::Rcx);
         let di = gpr(a, Gpr::Rdi);
         let si = gpr(a, Gpr::Rsi);
-        let rd = rep_span(e, di, c, ebi, true)->Some_0;
-        let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-        let p = if movs { all_pub(a, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
+        let (rd, h) = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0;
+        let rs = if movs { rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0 } else { rd };
+        let p = if movs { all_pub(a, rs, si.range.lo as int, rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.1 - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
         rep_hyp(e, f, a, s1, s2, a1, rep_m(s1, w, movs), rep_m(s2, w, movs), rd, od1, od2, s1.gpr[7], (s1.gpr[1] as nat * eb) as nat,
-            di.range.lo, di.range.hi + c.range.hi * ebi, p)
+            di.range.lo, h, p)
     }),
 {
     lemma_rep_shape(e, a, w, movs);
@@ -707,13 +743,14 @@ pub proof fn lemma_rep_hyp(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     let k = s1.gpr[1] as nat;
     let n = (k * eb) as nat;
     let (xd, xs) = (s1.gpr[7], s1.gpr[6]);
-    let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
-    let p = if movs { all_pub(a, rs, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
+    let rd = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0.0;
+    let rs = if movs { rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0 } else { rd };
+    let hs = rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.1;
+    let p = if movs { all_pub(a, rs, si.range.lo as int, hs - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
     assert(mapped(s1, xd, n) && mapped(s2, xd, n));
     if movs {
         if p && n > 0 {
-            lemma_rep_src_pub(e, f, a, rs, os1, xs, n, si.range.lo as int, si.range.hi + c.range.hi * ebi - 1);
+            lemma_rep_src_pub(e, f, a, rs, os1, xs, n, si.range.lo as int, hs - 1);
         }
         lemma_rep_copy_mem(e, f, a, s1, s2, xs, xd, k, eb, p);
     } else {
@@ -749,8 +786,8 @@ pub proof fn lemma_rep_gpr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6 && gpr_index(Gpr::Rdi) == 7);
     assert(c == a.gpr[1] && di == a.gpr[7] && si == a.gpr[6]);
     let k = s1.gpr[1] as nat;
-    let rd = rep_span(e, di, c, ebi, true)->Some_0;
-    let rs = if movs { rep_span(e, si, c, ebi, false)->Some_0 } else { rd };
+    let rd = rep_reg(e, a, Gpr::Rdi, ebi, true)->Some_0.0;
+    let rs = if movs { rep_reg(e, a, Gpr::Rsi, ebi, false)->Some_0.0 } else { rd };
     let a1 = post_rep(e, a, w, movs)->Some_0;
     assert(val_ok(f, c, s1.gpr[1]));
     lemma_rep_regs(f, a, a1, s1, movs, rd, od1, rs, os1, eb, k);
@@ -777,11 +814,10 @@ pub proof fn lemma_op_rep(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx
     let eb = width_bytes(w);
     let c = gpr(a, Gpr::Rcx);
     let di = gpr(a, Gpr::Rdi);
-    let rd = rep_span(e, di, c, eb as int, true)->Some_0;
+    let (rd, h) = rep_reg(e, a, Gpr::Rdi, eb as int, true)->Some_0;
     let n = (s1.gpr[1] as nat * eb) as nat;
-    let h = di.range.hi + c.range.hi * (eb as int);
-    let p = if movs { all_pub(a, if movs { rep_span(e, gpr(a, Gpr::Rsi), c, eb as int, false)->Some_0 } else { rd },
-        gpr(a, Gpr::Rsi).range.lo as int, gpr(a, Gpr::Rsi).range.hi + c.range.hi * (eb as int) - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
+    let p = if movs { all_pub(a, if movs { rep_reg(e, a, Gpr::Rsi, eb as int, false)->Some_0.0 } else { rd },
+        gpr(a, Gpr::Rsi).range.lo as int, rep_reg(e, a, Gpr::Rsi, eb as int, false)->Some_0.1 - 1) } else { gpr(a, Gpr::Rax).sec & wmask(w) == 0 };
     let (g1, g2) = (rep_g(s1, w, movs), rep_g(s2, w, movs));
     let (m1, m2) = (rep_m(s1, w, movs), rep_m(s2, w, movs));
     lemma_rep_desc(e, f, a, s1, a1, g1, m1, rd, od1, s1.gpr[7], n, di.range.lo, h);

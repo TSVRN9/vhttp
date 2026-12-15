@@ -1,5 +1,7 @@
 //! BT, BTS, BTR, BTC (B3d): `core2_ok` of `Instr::Bit`.
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -315,7 +317,7 @@ pub proof fn lemma_bit_pure(a0: AbsSt, s1: MState, s2: MState, e: Env, f: Frame,
 /// Two runs of a bit test: reads, writes and what they describe.
 #[verifier::spinoff_prover]
 pub proof fn lemma_bit2_rw(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, nx: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd)
-    requires opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
+    requires rel_ok(e, f, a0, s1), rel_ok(e, f, a0, s2), opnd_ok(e), desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), a0.cmp is None,
         s1.rip == wrap(f.b + nx), s2.rip == wrap(f.b + nx), post_data(e, Instr::Bit { op, w, dst, bit: bo }, nx, a0) is Some,
     ensures
         bt_ok(w, dst, bo), read_opnd(s1, dst, w, s1.rip) is Some, read_opnd(s2, dst, w, s2.rip) is Some,
@@ -370,7 +372,7 @@ pub proof fn lemma_bit2(e: Env, f: Frame, c: Ctx, a0: AbsSt, s1: MState, s2: MSt
     ensures core2_ok(e, f, c, Instr::Bit { op, w, dst, bit: bo }, a0, s1, s2, nx),
 {
     let i = Instr::Bit { op, w, dst, bit: bo };
-    if opnd_ok(e) && desc(e, f, a0, s1) && desc(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
+    if opnd_ok(e) && desc(e, f, a0, s1) && rel_ok(e, f, a0, s1) && desc(e, f, a0, s2) && rel_ok(e, f, a0, s2) && agree(e, f, a0, s1, s2) && a0.cmp is None
         && s1.rip == wrap(f.b + nx) && s2.rip == wrap(f.b + nx) && post_data(e, i, nx, a0) is Some && vt_ok(e, a0, i, nx) {
         lemma_bit2_rw(e, f, a0, s1, s2, nx, op, w, dst, bo);
         let (v1, rl1) = read_opnd(s1, dst, w, s1.rip)->Some_0;

@@ -2,6 +2,8 @@
 //! layer (`sound::opnd_ok`). `sound_sse_op` and `sound_sse_rep` prove the pair of related runs of each instruction; this
 //! module turns them into the `one_ok` and `two_ok` of every pc, state and certificate (one run is the pair `(s, s)`).
 #[cfg(verus_keep_ghost)]
+use crate::rel::rel_ok;
+#[cfg(verus_keep_ghost)]
 use crate::doit::doit;
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
@@ -136,7 +138,7 @@ pub proof fn lemma_one_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 {
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
-            if grp(i) == Grp::SseStr && at_pc(e, f, pc, s) && desc(e, f, a, s) {
+            if grp(i) == Grp::SseStr && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                 lemma_glue_sse_str(e, f, pc, n, i, s);
                 let nx = nx_alu_mov(pc, n);
                 let u = s1_alu_mov(s, n);
@@ -157,7 +159,8 @@ pub proof fn lemma_one_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
 
 /// The setup of two related runs: `pr` at the exec's states.
 pub open spec fn setup_sse_str(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, n: nat, nx: u64, i: Instr) -> bool {
-    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && s1_alu_mov(s1, n).rip == wrap(f.b + nx)
+    &&& desc(e, f, a, s1) && desc(e, f, a, s2) && agree(e, f, a, s1, s2) && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2)
+    &&& s1_alu_mov(s1, n).rip == wrap(f.b + nx)
     &&& s1_alu_mov(s2, n).rip == wrap(f.b + nx) && (i is Sse || i is RepMovs || i is RepStos)
     &&& post_data(e, i, nx, AbsSt { cmp: None, ..a }) is Some
 }
@@ -216,7 +219,7 @@ pub proof fn lemma_two_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::SseStr && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
-                && agree(e, f, a, s1, s2) {
+                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2) {
                 lemma_glue_sse_str(e, f, pc, n, i, s1);
                 lemma_glue_sse_str(e, f, pc, n, i, s2);
                 let nx = nx_alu_mov(pc, n);
