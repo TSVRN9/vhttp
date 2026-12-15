@@ -520,6 +520,28 @@ proof fn lemma_mov_st_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
     assert(val(e, f, succ[j].1, t, d) == rep(f, v, s.gpr[gq]));
 }
 
+/// A `mov` to memory's state: the registers kept, the source's value `y` stored at the operand's address.
+proof fn lemma_mov_st_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, m: Mem,
+    src: Opnd) -> (y: u64)
+    requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
+        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+    ensures
+        t.gpr == s.gpr, 0 < width_bytes(w) <= 8,
+        t.mem == put_bytes(s.mem, ea(s, m, wrap(f.b + (pc + n) as u64)), width_bytes(w), y as nat),
+        (src matches Opnd::Reg(q) ==> (w == Width::W8 ==> y == s.gpr[gpr_index(q) as int])),
+{
+    hide(step);
+    let next = (pc + n) as u64;
+    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, Opnd::Mem(m), src);
+    let u = s1_alu_mov(s, n);
+    let y = read_opnd(u, src, w, u.rip)->Some_0.0;
+    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
+    if let Opnd::Reg(q) = src {
+        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+    }
+    y
+}
+
 proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, w: Width, m: Mem, src: Opnd)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
@@ -529,20 +551,13 @@ proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     hide(desc);
     hide(step);
     let next = (pc + n) as u64;
-    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, Opnd::Mem(m), src);
-    let u = s1_alu_mov(s, n);
-    let y = read_opnd(u, src, w, u.rip)->Some_0.0;
-    let x = ea(u, m, u.rip);
-    assert(x == ea(s, m, wrap(f.b + next)));
+    let y = lemma_mov_st_state(e, f, pc, s, i, n, t, ev, w, m, src);
     let nb = width_bytes(w);
-    assert(t.gpr == s.gpr && t.mem == put_bytes(s.mem, x, nb, y as nat));
     if acc(e, a, m, next, nb, true) is Some {
         lemma_st_slots(e, f, a, s, t, m, next, nb, y);
     }
     if eq_mem(e, i, next, a) is Some {
         let q = src->Reg_0;
-        lemma_gpr_of(q);
-        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
         lemma_mov_st_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m, q);
     }
 }
@@ -572,6 +587,49 @@ proof fn lemma_mov_ld_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
     assert(val(e, f, succ[j].1, t, d) == rep(f, v0, y));
 }
 
+/// A `mov` from memory's state: memory kept, the loaded value `y` merged into the destination register.
+proof fn lemma_mov_ld_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd,
+    m: Mem) -> (y: u64)
+    requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
+        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+    ensures
+        t.mem == s.mem, dst is Reg || dst is RegH,
+        (read_mem(s, ea(s, m, wrap(f.b + (pc + n) as u64)), width_bytes(w)) matches Some(v) && y == v as u64),
+        (dst matches Opnd::Reg(dd) ==> t.gpr == s.gpr.update(gpr_index(dd) as int, merge_gpr(s.gpr[gpr_index(dd) as int], w, y))),
+        (dst matches Opnd::RegH(dd) ==> t.gpr == s.gpr.update(gpr_index(dd) as int,
+            crate::sem_core::merge_gprh(s.gpr[gpr_index(dd) as int], y))),
+{
+    hide(step);
+    hide(read_mem);
+    let next = (pc + n) as u64;
+    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, dst, Opnd::Mem(m));
+    let u = s1_alu_mov(s, n);
+    lemma_read_mem_mem(s, u);
+    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
+    let y = read_opnd(u, Opnd::Mem(m), w, u.rip)->Some_0.0;
+    match dst {
+        Opnd::Reg(dd) => assert(t.gpr == s.gpr.update(gpr_index(dd) as int, merge_gpr(s.gpr[gpr_index(dd) as int], w, y))),
+        Opnd::RegH(dd) => assert(t.gpr == s.gpr.update(gpr_index(dd) as int,
+            crate::sem_core::merge_gprh(s.gpr[gpr_index(dd) as int], y))),
+        _ => {},
+    }
+    y
+}
+
+/// `read_mem` reads only memory.
+proof fn lemma_read_mem_mem(s: MState, t: MState)
+    requires s.mem == t.mem,
+    ensures forall|x: u64, k: nat| #[trigger] read_mem(t, x, k) == read_mem(s, x, k),
+{
+}
+
+/// `read64` reads only memory.
+proof fn lemma_read64_mem(s: MState, t: MState)
+    requires s.mem == t.mem,
+    ensures forall|x: u64| #[trigger] read64(t, x) == read64(s, x),
+{
+}
+
 proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, w: Width, dst: Opnd, m: Mem)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
@@ -580,26 +638,48 @@ proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     hide(post);
     hide(desc);
     hide(step);
+    hide(read64);
+    hide(read_mem);
     let next = (pc + n) as u64;
-    lemma_mov_next(e, f, pc, s, i, n, t, ev, w, dst, Opnd::Mem(m));
-    let u = s1_alu_mov(s, n);
-    let y = read_opnd(u, Opnd::Mem(m), w, u.rip)->Some_0.0;
-    assert(t.mem == s.mem);
-    if let Opnd::RegH(dd) = dst {
-        assert(t.gpr == s.gpr.update(gpr_index(dd) as int, crate::sem_core::merge_gprh(s.gpr[gpr_index(dd) as int], y)));
+    let y = lemma_mov_ld_state(e, f, pc, s, i, n, t, ev, w, dst, m);
+    lemma_read64_mem(s, t);
+    match dst {
+        Opnd::Reg(dd) => {
+            lemma_gpr_of(dd);
+            if eq_mem(e, i, next, a) is Some {
+                lemma_mov_ld_eq(e, f, pc, a, s, i, n, succ, t, ev, j, w, dd, m, y);
+            }
+        },
+        Opnd::RegH(dd) => lemma_gpr_of(dd),
+        _ => {},
     }
-    if let Opnd::Reg(dd) = dst {
-        let gd = gpr_index(dd) as int;
-        lemma_gpr_of(dd);
-        lemma_desc_len(e, f, a, s);
-        assert(t.gpr == s.gpr.update(gd, merge_gpr(s.gpr[gd], w, y)));
-        if eq_mem(e, i, next, a) is Some {
-            let rg = acc(e, a, m, next, 8, false)->Some_0.1;
-            lemma_ld_slot(e, f, a, s, m, next, rg);
-            assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
-            lemma_mov_ld_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m, dd, y);
-        }
-    }
+}
+
+/// `mov m, %d`'s equality from the loaded value.
+proof fn lemma_mov_ld_eq(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<Leak>, j: int, w: Width, dd: Gpr, m: Mem, y: u64)
+    requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst: Opnd::Reg(dd), src: Opnd::Mem(m) }),
+        eq_mem(e, i, (pc + n) as u64, a) is Some, t.mem == s.mem,
+        t.gpr == s.gpr.update(gpr_index(dd) as int, merge_gpr(s.gpr[gpr_index(dd) as int], w, y)),
+        (read_mem(s, ea(s, m, wrap(f.b + (pc + n) as u64)), width_bytes(w)) matches Some(v) && y == v as u64),
+    ensures eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
+{
+    hide(post);
+    hide(desc);
+    hide(step);
+    hide(read_mem);
+    hide(read64);
+    hide(merge_gpr);
+    let next = (pc + n) as u64;
+    lemma_gpr_of(dd);
+    assert(w == Width::W8);
+    assert(merge_gpr(s.gpr[gpr_index(dd) as int], w, y) == y) by { reveal(merge_gpr); }
+    let rg = acc(e, a, m, next, 8, false)->Some_0.1;
+    assert(acc(e, a, m, next, 8, false) == Some((Region::Stack, rg)) && exact(rg));
+    lemma_ld_slot(e, f, a, s, m, next, rg);
+    lemma_desc_len(e, f, a, s);
+    assert(t.gpr[gpr_index(dd) as int] == y);
+    lemma_mov_ld_gen(e, f, pc, a, s, i, n, succ, t, ev, j, m, dd, y);
 }
 
 /// `step_ok_mem` for each of `mem_cls`'s instructions.
