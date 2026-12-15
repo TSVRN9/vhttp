@@ -553,6 +553,9 @@ pub fn rel_post_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u6
     requires crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), pc + n <= u64::MAX,
     ensures r@ == rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, j as int, b@),
 {
+    if let Instr::Jcc { .. } | Instr::Cmov { .. } = i {
+        return crate::rel_ref::rel_ref_x(i, pc, n, a, j, b);
+    }
     if crate::rel_mem::mem_cls_x(i) { return crate::rel_mem::rel_post_mem_x(img, seed, depth, i, pc, n, a, b); }
     let r = NumRel { facts: Vec::new(), cong: Vec::new() };
     proof { assert(r@.facts =~= rel_none().facts); assert(r@.cong =~= rel_none().cong); }

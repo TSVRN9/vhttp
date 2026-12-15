@@ -151,11 +151,15 @@ pub open spec fn fact_compat(ga: Seq<AbsVal>, sa: Seq<(i128, AbsVal)>, gb: Seq<A
 // ---- the successor's facts (R1-R3 fill this) ----
 
 /// The facts successor `j` (state `b`) of instruction `i` at `pc` (length `n`) gets from the state `a` before it:
-/// what `a.rel` keeps through `i` plus what `i` generates (§15.2 N3, N4): `rel_mem` for loads, stores and control
-/// (NUM-R2); none elsewhere. `judge::ok_at` checks each
-/// successor with them (`judge::succ_at`); `sound::rel_steps` is their obligation.
+/// what `a.rel` keeps through `i` plus what `i` generates (§15.2 N3, N4); none for an instruction no arm covers.
+/// `judge::ok_at` checks each successor with them (`judge::succ_at`); `sound::rel_steps` is their obligation.
+/// - `jcc`, `cmovcc`: `rel_ref::rel_ref` (NUM-R3).
+/// - loads, stores and control (`rel_mem::mem_cls`): `rel_mem::rel_post_mem` (NUM-R2).
 pub open spec fn rel_post(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> NumRelS {
-    if crate::rel_mem::mem_cls(i) { crate::rel_mem::rel_post_mem(e, i, pc, n, a, b) } else { rel_none() }
+    match i {
+        Instr::Jcc { .. } | Instr::Cmov { .. } => crate::rel_ref::rel_ref(i, pc, n, a, j, b),
+        _ => if crate::rel_mem::mem_cls(i) { crate::rel_mem::rel_post_mem(e, i, pc, n, a, b) } else { rel_none() },
+    }
 }
 
 } // verus!
