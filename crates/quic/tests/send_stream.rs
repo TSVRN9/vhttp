@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::send_stream::*;
 
 #[allow(non_snake_case)]
@@ -8,7 +9,7 @@ fn C(off: u64, data: &[u8], fin: bool, new_bytes: u64) -> Chunk {
 #[test]
 fn send_flow() {
     let mut s = SendStream::new(5);
-    assert_eq!(s.write(b"abcdefgh", true), Ok(()));
+    assert_eq!(s.write_b(b"abcdefgh", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.state_exec(), SendState::Ready);
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcde", false, 5)));
     assert_eq!(s.state_exec(), SendState::Send);
@@ -24,7 +25,7 @@ fn send_flow() {
 #[test]
 fn conn_limited() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"abcdef", false), Ok(()));
+    assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(100, 2), Some(C(0, b"ab", false, 2)));
     assert_eq!(s.poll_data(100, 0), None);
 }
@@ -32,7 +33,7 @@ fn conn_limited() {
 #[test]
 fn fin_only() {
     let mut s = SendStream::new(0);
-    assert_eq!(s.write(b"", true), Ok(()));
+    assert_eq!(s.write_b(b"", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(100, 0), Some(C(0, b"", true, 0)));
     assert_eq!(s.state_exec(), SendState::DataSent);
 }
@@ -41,7 +42,7 @@ fn fin_only() {
 #[test]
 fn max_len_split() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"abcdef", true), Ok(()));
+    assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(4, 100), None);
     assert_eq!(s.poll_data(6, 100), Some(C(0, b"abcdef", true, 6)));
 }
@@ -50,7 +51,7 @@ fn max_len_split() {
 #[test]
 fn retransmit_same_bytes() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"abcdef", true), Ok(()));
+    assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", true, 6)));
     s.on_data_lost(0, 6, true);
     assert_eq!(s.poll_data(4, 0), None);
@@ -63,10 +64,10 @@ fn retransmit_same_bytes() {
 #[test]
 fn all_acks_required() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"ab", false), Ok(()));
+    assert_eq!(s.write_b(b"ab", false, Tracked::assume_new()), Ok(()));
     s.flush();
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"ab", false, 2)));
-    assert_eq!(s.write(b"cd", true), Ok(()));
+    assert_eq!(s.write_b(b"cd", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(100, 100), Some(C(2, b"cd", true, 2)));
     s.on_data_acked(2, 2, true);
     assert_eq!(s.state_exec(), SendState::DataSent);
@@ -77,7 +78,7 @@ fn all_acks_required() {
 #[test]
 fn reset_stops_stream() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"abcdef", false), Ok(()));
+    assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
     // Three bytes of connection credit: a credit cut ends a short piece.
     assert_eq!(s.poll_data(100, 3), Some(C(0, b"abc", false, 3)));
     assert!(s.reset(9));
@@ -88,7 +89,7 @@ fn reset_stops_stream() {
     assert_eq!(s.pending_reset(), None);
     s.on_data_lost(0, 3, false);
     assert_eq!(s.poll_data(100, 100), None);
-    assert_eq!(s.write(b"x", false), Err(()));
+    assert_eq!(s.write_b(b"x", false, Tracked::assume_new()), Err(()));
     s.on_reset_lost();
     assert_eq!(s.pending_reset(), Some((9, 3)));
     s.commit_reset();
@@ -104,14 +105,14 @@ fn stop_sending_forces_reset() {
     assert_eq!(s.pending_reset(), Some((5, 0)));
 
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"ab", true), Ok(()));
+    assert_eq!(s.write_b(b"ab", true, Tracked::assume_new()), Ok(()));
     assert!(s.poll_data(100, 100).is_some());
     assert_eq!(s.state_exec(), SendState::DataSent);
     assert!(s.on_stop_sending(6).0);
     assert_eq!(s.pending_reset(), Some((6, 2)));
 
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"ab", true), Ok(()));
+    assert_eq!(s.write_b(b"ab", true, Tracked::assume_new()), Ok(()));
     assert!(s.poll_data(100, 100).is_some());
     s.on_data_acked(0, 2, true);
     assert_eq!(s.state_exec(), SendState::DataRecvd);
@@ -126,15 +127,15 @@ fn stop_sending_forces_reset() {
 #[test]
 fn write_rules() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"a", true), Ok(()));
-    assert_eq!(s.write(b"b", false), Err(()));
-    assert_eq!(s.write(b"", true), Err(()));
+    assert_eq!(s.write_b(b"a", true, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.write_b(b"b", false, Tracked::assume_new()), Err(()));
+    assert_eq!(s.write_b(b"", true, Tracked::assume_new()), Err(()));
 }
 
 #[test]
 fn next_off_tracks_poll() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(b"abcd", false), Ok(()));
+    assert_eq!(s.write_b(b"abcd", false, Tracked::assume_new()), Ok(()));
     s.flush();
     assert_eq!(s.next_off(), Some(0));
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcd", false, 4)));
@@ -142,7 +143,7 @@ fn next_off_tracks_poll() {
     s.on_data_lost(0, 4, false);
     assert_eq!(s.next_off(), Some(0));
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcd", false, 0)));
-    assert_eq!(s.write(b"ef", true), Ok(()));
+    assert_eq!(s.write_b(b"ef", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.next_off(), Some(4));
     assert_eq!(s.poll_data(100, 100), Some(C(4, b"ef", true, 2)));
     assert_eq!(s.next_off(), None);
@@ -164,7 +165,7 @@ fn ack_releases_capacity() {
     // Everything written is acked: the send buffer keeps no allocation.
     const W: usize = STREAM_SEND_CAP;
     let mut s = SendStream::with_cap(W as u64, W);
-    assert_eq!(s.write(&vec![7u8; W], true), Ok(()));
+    assert_eq!(s.write_b(&vec![7u8; W], true, Tracked::assume_new()), Ok(()));
     assert!(s.buf_capacity() >= W);
     let p = send_all(&mut s, 1200);
     let (lo, hi) = p.split_at(p.len() / 2);
@@ -184,7 +185,7 @@ fn ack_releases_capacity() {
 #[test]
 fn floor_skips_small_room() {
     let mut s = SendStream::new(1 << 20);
-    assert_eq!(s.write(&[1; 600], false), Ok(()));
+    assert_eq!(s.write_b(&[1; 600], false, Tracked::assume_new()), Ok(()));
     assert_eq!(send_all(&mut s, 600), vec![(0, 600)]);
     s.on_data_lost(0, 600, false);
     assert_eq!(s.poll_data(255, u64::MAX), None);
@@ -193,7 +194,7 @@ fn floor_skips_small_room() {
     assert_eq!(s.range_sets().1, vec![(300, 600)]);
 
     let mut s = SendStream::new(1 << 20);
-    assert_eq!(s.write(&[1; 1000], false), Ok(()));
+    assert_eq!(s.write_b(&[1; 1000], false, Tracked::assume_new()), Ok(()));
     let c = s.poll_data(400, u64::MAX).unwrap();
     assert_eq!((c.off, c.data.len()), (0, 400));
     s.on_data_lost(0, 400, false);
@@ -209,13 +210,13 @@ fn floor_skips_small_room() {
 fn small_writes_coalesce() {
     let mut s = SendStream::new(1 << 20);
     for _ in 0..9 {
-        assert_eq!(s.write(&[2; 10], false), Ok(()));
+        assert_eq!(s.write_b(&[2; 10], false, Tracked::assume_new()), Ok(()));
         assert_eq!(s.poll_data(1200, u64::MAX), None);
     }
     s.flush();
     assert_eq!(send_all(&mut s, 1200), vec![(0, 90)]);
     let mut s = SendStream::new(1 << 20);
-    assert_eq!(s.write(&[2; 300], false), Ok(()));
+    assert_eq!(s.write_b(&[2; 300], false, Tracked::assume_new()), Ok(()));
     assert_eq!(send_all(&mut s, 1200), vec![(0, 300)]);
 }
 
@@ -223,9 +224,9 @@ fn small_writes_coalesce() {
 #[test]
 fn flush_point_before_tail() {
     let mut s = SendStream::new(1 << 20);
-    assert_eq!(s.write(&[3; 100], false), Ok(()));
+    assert_eq!(s.write_b(&[3; 100], false, Tracked::assume_new()), Ok(()));
     s.flush();
-    assert_eq!(s.write(&[3; 50], false), Ok(()));
+    assert_eq!(s.write_b(&[3; 50], false, Tracked::assume_new()), Ok(()));
     assert_eq!(send_all(&mut s, 1200), vec![(0, 100)]);
 }
 
@@ -236,14 +237,14 @@ fn flush_slots_cap() {
     let mut s = SendStream::new(1 << 20);
     let mut sent = Vec::new();
     for _ in 0..5 {
-        assert_eq!(s.write(&[4; 10], false), Ok(()));
+        assert_eq!(s.write_b(&[4; 10], false, Tracked::assume_new()), Ok(()));
         s.flush();
         sent.extend(send_all(&mut s, 1200));
     }
     assert_eq!(sent, vec![(0, 10), (10, 10), (20, 10), (30, 10)]);
     s.on_data_acked(0, 10, false);
     assert_eq!(send_all(&mut s, 1200), vec![(40, 10)]);
-    assert_eq!(s.write(&[], true), Ok(()));
+    assert_eq!(s.write_b(&[], true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.poll_data(1200, u64::MAX), Some(C(50, b"", true, 0)));
 }
 
@@ -251,7 +252,7 @@ fn flush_slots_cap() {
 #[test]
 fn credit_cut_short_piece() {
     let mut s = SendStream::new(100);
-    assert_eq!(s.write(&[5; 1000], false), Ok(()));
+    assert_eq!(s.write_b(&[5; 1000], false, Tracked::assume_new()), Ok(()));
     assert_eq!(send_all(&mut s, 1200), vec![(0, 100)]);
     for (k, m) in [110u64, 120, 130].into_iter().enumerate() {
         s.on_max_stream_data(m);
@@ -301,7 +302,7 @@ fn partition_never_forgets() {
         match rng.below(6) {
             0 if written < 60_000 => {
                 let n = 1 + rng.below(700);
-                assert_eq!(s.write(&vec![6; n as usize], false), Ok(()));
+                assert_eq!(s.write_b(&vec![6; n as usize], false, Tracked::assume_new()), Ok(()));
                 written += n;
                 if rng.below(2) == 0 {
                     s.flush();
@@ -329,7 +330,7 @@ fn partition_never_forgets() {
             assert!((x..y).all(|b| !acked.contains(&b)), "step {step}: acked byte lost again");
         }
     }
-    assert_eq!(s.write(&[], true), Ok(()));
+    assert_eq!(s.write_b(&[], true, Tracked::assume_new()), Ok(()));
     while s.state_exec() != SendState::DataRecvd {
         let _ = send_all(&mut s, 1200);
         for (x, y) in s.range_sets().2 {
@@ -350,7 +351,7 @@ fn partition_never_forgets() {
 fn send_ranges_bounded_under_selective_acks() {
     const W: usize = 64 << 10;
     let mut s = SendStream::with_cap(W as u64, W);
-    assert_eq!(s.write(&vec![8u8; W], true), Ok(()));
+    assert_eq!(s.write_b(&vec![8u8; W], true, Tracked::assume_new()), Ok(()));
     let bound = |s: &SendStream| {
         let (a, l, f) = s.range_counts();
         assert!(a + l + f <= s.buffered() / 256 + 4, "{a} + {l} + {f} > {} / 256 + 4", s.buffered());
@@ -391,7 +392,7 @@ fn send_ranges_bounded_under_selective_acks() {
 fn range_gate_closes() {
     const W: usize = 64 << 10;
     let mut s = SendStream::with_cap(W as u64, W);
-    assert_eq!(s.write(&vec![9u8; W], true), Ok(()));
+    assert_eq!(s.write_b(&vec![9u8; W], true, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
     for _ in 0..130 {
         let c = s.poll_data(256, u64::MAX).unwrap();
@@ -415,7 +416,7 @@ fn range_gate_closes() {
 /// in its acked and lost sets.
 fn ranged(w: usize) -> SendStream {
     let mut s = SendStream::with_cap(w as u64, w);
-    assert_eq!(s.write(&vec![5u8; w], false), Ok(()));
+    assert_eq!(s.write_b(&vec![5u8; w], false, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
     while let Some(c) = s.poll_data(256, u64::MAX) {
         p.push((c.off, c.data.len() as u64));

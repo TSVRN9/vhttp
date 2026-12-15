@@ -41,7 +41,7 @@ fn streams_twins_agree_with_the_old_fns() {
         b.deliver_some_b(1 << 20, &mut eb, Tracked::assume_new());
     }
     assert_eq!(ea, eb);
-    assert_eq!(a.write(3, b"abc", true), b.write_b(3, b"abc", true, Tracked::assume_new()));
+    assert_eq!(a.write_b(3, b"abc", true, Tracked::assume_new()), b.write_b(3, b"abc", true, Tracked::assume_new()));
     a.reset(3, 7);
     b.reset_b(3, 7, Tracked::assume_new());
     let (mut oa, mut ob) = (Vec::new(), Vec::new());

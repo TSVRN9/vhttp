@@ -1,5 +1,6 @@
 //! 9b2 D3: a `CapVec` allocates once, at `new`, with the capacity it was asked for, and never reallocates; a
 //! `ByteQueue` allocates its fixed mirrored buffer once, at `new` (scaffold spec §6.6); 9b5: `into_bytes`, `Chunks`.
+use vstd::prelude::Tracked;
 use byteq::capvec::CapVec;
 use byteq::chunks::Chunks;
 use byteq::queue::ByteQueue;
@@ -103,7 +104,7 @@ fn queue_new_allocates_once() {
 fn take_and_drop_zero() {
     let mut q = ByteQueue::new(8);
     let c0 = counts();
-    let (t, _) = q.take_front(0);
+    let (t, _) = q.take_front_b(0, Tracked::assume_new());
     let _ = q.drop_front(0);
     let c1 = counts();
     assert_eq!(c1[0] - c0[0], 0, "take_front(0) and drop_front(0) allocate nothing");
@@ -141,10 +142,10 @@ impl Run {
             Op::Push(d) => {
                 refused = !self.q.fits(d);
                 assert_eq!(refused, self.m.len() + d > self.cap, "{op:?}: fits exactly when it fits");
-                let _ = self.q.push_slice(&src[..d]);
+                let _ = self.q.push_slice_b(&src[..d], Tracked::assume_new());
                 None
             }
-            Op::Take(n) => Some(self.q.take_front(n).0),
+            Op::Take(n) => Some(self.q.take_front_b(n, Tracked::assume_new()).0),
             Op::Drop(n) => {
                 let _ = self.q.drop_front(n);
                 None
@@ -218,11 +219,11 @@ fn queue_model_random() {
 #[test]
 fn push_empty_is_noop() {
     let mut q = ByteQueue::new(4);
-    let _ = q.push_slice(&[]);
+    let _ = q.push_slice_b(&[], Tracked::assume_new());
     assert_eq!(q.len(), 0);
-    let _ = q.push_slice(&[1, 2, 3, 4]);
+    let _ = q.push_slice_b(&[1, 2, 3, 4], Tracked::assume_new());
     assert!(!q.fits(1), "full");
-    let _ = q.push_slice(&[5]);
+    let _ = q.push_slice_b(&[5], Tracked::assume_new());
     assert_eq!(q.as_slice(), &[1, 2, 3, 4], "a refused push changes nothing");
     assert!(q.fits(0), "an empty push fits a full queue");
 }
@@ -231,7 +232,7 @@ fn push_empty_is_noop() {
 #[test]
 fn into_bytes_moves() {
     let mut q = ByteQueue::new(16);
-    let _ = q.push_slice(b"hello");
+    let _ = q.push_slice_b(b"hello", Tracked::assume_new());
     let c0 = counts();
     let (v, _) = q.into_bytes();
     let c1 = counts();
