@@ -248,6 +248,7 @@ proof fn lemma_store_top(a: AbsSt, rg: Range, n: nat, sec: spec_fn(int) -> bool,
 
 /// An `nb`-byte store of `y` at `m`: the slots it does not hit read as before; an exact 8-byte stack store reads back
 /// as `y`.
+#[verifier::spinoff_prover]
 proof fn lemma_st_slots(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem, next: u64, nb: nat, y: u64)
     requires desc(e, f, a, s), rel_ok(e, f, a, s), 0 < nb <= 8, t.mem == put_bytes(s.mem, ea(s, m, wrap(f.b + next)), nb, y as nat),
         acc(e, a, m, next, nb, true) is Some,
@@ -277,6 +278,7 @@ proof fn lemma_st_slots(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem
 }
 
 /// An exact 8-byte load of a stack slot reads the slot.
+#[verifier::spinoff_prover]
 proof fn lemma_ld_slot(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64, rg: Range)
     requires desc(e, f, a, s), rel_ok(e, f, a, s), acc(e, a, m, next, 8, false) == Some((Region::Stack, rg)), exact(rg),
     ensures
@@ -292,6 +294,7 @@ proof fn lemma_ld_slot(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64,
 }
 
 /// A `Ctl` step that goes on is `ctl_exec` on the fetched state.
+#[verifier::spinoff_prover]
 proof fn lemma_ctl_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), grp(i) == Grp::Ctl,
         step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
@@ -326,6 +329,7 @@ proof fn lemma_push64(u: MState, y: u64)
 
 /// A `push` or `call`'s return address push of `y`: the registers but `rsp` and the slots it does not hit keep their
 /// values.
+#[verifier::spinoff_prover]
 proof fn lemma_st_push8(e: Env, f: Frame, i: Instr, next: u64, a: AbsSt, s: MState, t: MState, y: u64, r4: u64)
     requires desc(e, f, a, s), rel_ok(e, f, a, s), i is Push || i is Call, s.gpr.len() == 16, t.gpr == s.gpr.update(4, r4),
         t.mem == put_bytes(s.mem, cwrap(s.gpr[4] as int - 8), 8, y as nat),
@@ -345,6 +349,7 @@ proof fn lemma_st_push8(e: Env, f: Frame, i: Instr, next: u64, a: AbsSt, s: MSta
 }
 
 /// `push %q`'s equality `S(o) = G(q)`.
+#[verifier::spinoff_prover]
 proof fn lemma_push_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, q: Gpr)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src: Opnd::Reg(q) }),
@@ -374,6 +379,7 @@ proof fn lemma_push_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     assert(succ[j].1 == AbsSt { cmp: fin_cmp(e, a, i, next, a4.cmp), ..a4 });
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_push(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, src: Opnd)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Push { src }),
@@ -397,6 +403,7 @@ proof fn lemma_st_push(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_call(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, tg: Target)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Call { t: tg }),
@@ -414,6 +421,7 @@ proof fn lemma_st_call(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
     lemma_st_push8(e, f, i, next, a, s, t, u.rip, cwrap(rsp_of(u) as int - 8));
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_pop(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, dd: Gpr)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Pop { dst: Opnd::Reg(dd) }),
@@ -445,6 +453,7 @@ proof fn lemma_st_pop(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_ret(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == Instr::Ret,
@@ -469,6 +478,7 @@ proof fn lemma_jmp_exec(c: Ctx, i: Instr, u: MState, t: MState)
     hide(target_of);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_jmp(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i is Jmp || i is Nop,
@@ -492,6 +502,7 @@ proof fn lemma_mov_exec(i: Instr, u: MState, t: MState, w: Width, dst: Opnd, src
 }
 
 /// The fetched state of an `AluMov` step that goes on, and its successor `t`.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd, src: Opnd)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src }),
         step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
@@ -507,6 +518,7 @@ proof fn lemma_mov_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
 }
 
 /// `mov %q, m`'s equality `S(o) = G(q)`.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_st_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, m: Mem, q: Gpr)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w: Width::W8, dst: Opnd::Mem(m), src: Opnd::Reg(q) }),
@@ -537,6 +549,7 @@ proof fn lemma_mov_st_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
 }
 
 /// A `mov` to memory's state: the registers kept, the source's value `y` stored at the operand's address.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_st_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, m: Mem,
     src: Opnd) -> (y: u64)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
@@ -558,6 +571,7 @@ proof fn lemma_mov_st_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: n
     y
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, w: Width, m: Mem, src: Opnd)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
@@ -579,6 +593,7 @@ proof fn lemma_st_mov_st(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 }
 
 /// `mov m, %d`'s equality `G(d) = S(o)`.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_ld_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, m: Mem, dd: Gpr, y: u64)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w: Width::W8, dst: Opnd::Reg(dd), src: Opnd::Mem(m) }),
@@ -605,6 +620,7 @@ proof fn lemma_mov_ld_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
 }
 
 /// A `mov` from memory's state: memory kept, the loaded value `y` merged into the destination register.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_ld_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd,
     m: Mem) -> (y: u64)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
@@ -647,6 +663,7 @@ proof fn lemma_read64_mem(s: MState, t: MState)
 {
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, w: Width, dst: Opnd, m: Mem)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
@@ -673,6 +690,7 @@ proof fn lemma_st_mov_ld(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 }
 
 /// `mov m, %d`'s equality from the loaded value.
+#[verifier::spinoff_prover]
 proof fn lemma_mov_ld_eq(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int, w: Width, dd: Gpr, m: Mem, y: u64)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Mov { w, dst: Opnd::Reg(dd), src: Opnd::Mem(m) }),
@@ -700,6 +718,7 @@ proof fn lemma_mov_ld_eq(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 }
 
 /// `step_ok_mem` for each of `mem_cls`'s instructions.
+#[verifier::spinoff_prover]
 proof fn lemma_step_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), mem_cls(i),
@@ -721,6 +740,7 @@ proof fn lemma_step_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
 // ---- the obligation ----
 
 /// `sound::rel_one`'s conclusion for `mem_cls`'s instructions: the successor's facts (`rel_mem::rel_post_mem`) hold.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rel_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), mem_cls(i), rel_ok(e, f, a, s),
