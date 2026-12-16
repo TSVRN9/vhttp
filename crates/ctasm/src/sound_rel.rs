@@ -6,7 +6,7 @@
 //! - `lemma_rel_join`, `lemma_cong_join_le`: the join's `rel` is below both sides.
 //! - `lemma_seed_rel`: no facts hold of every state (the seed's).
 //! - `lemma_rel_steps`: `rel_post`'s arms (`sound_rel_ref` for `jcc` and `cmovcc`, `sound_rel_mem` for loads, stores and
-//!   control).
+//!   control, `sound_rel_alu` for ALU, `lea`, shifts, unary and `imul`).
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
@@ -338,7 +338,8 @@ pub proof fn lemma_seed_rel(e: Env, f: Frame, a: AbsSt, s: MState)
 }
 
 /// The facts' obligation: `rel_post`'s arms (`jcc`, `cmovcc`: `sound_rel_ref::lemma_rel_refine`; `rel_mem::mem_cls`:
-/// `sound_rel_mem::lemma_rel_mem`), and no facts for every other instruction.
+/// `sound_rel_mem::lemma_rel_mem`; `rel_alu::alu_cls`: `sound_rel_alu::lemma_rel_alu`), and no facts for every other
+/// instruction.
 pub proof fn lemma_rel_steps(e: Env)
     ensures rel_steps(e),
 {
@@ -352,6 +353,8 @@ pub proof fn lemma_rel_steps(e: Env)
                                 crate::sound_rel_ref::lemma_rel_refine(e, f, pc, a, s, i, n, succ, t, j);
                             } else if crate::rel_mem::mem_cls(i) {
                                 crate::sound_rel_mem::lemma_rel_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
+                            } else if crate::rel_alu::alu_cls(i) {
+                                crate::sound_rel_alu::lemma_rel_alu(e, f, pc, a, s, i, n, succ, t, j);
                             } else {
                                 lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
                             }

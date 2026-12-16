@@ -71,7 +71,7 @@ pub open spec fn same_at(e: Env, f: Frame, s: MState, t: MState, v: Var) -> bool
 }
 
 /// An element of a filter is one of the sequence's.
-proof fn lemma_filter_src<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (k: int)
+pub proof fn lemma_filter_src<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (k: int)
     requires 0 <= i < s.filter(p).len(),
     ensures 0 <= k < s.len(), s[k] == s.filter(p)[i],
     decreases s.len(),
