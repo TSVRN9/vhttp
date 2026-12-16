@@ -11,7 +11,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{insn_at, succ_at};
+use crate::judge::{insn_at, succ_arm};
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
@@ -159,6 +159,10 @@ proof fn lemma_fv_alu(i: Instr, u: MState, t: MState)
         let gd = gi(d);
         lemma_m64(u.gpr[gd]);
         if op != Alu::Cmp && op != Alu::Test {
+            if let Opnd::Reg(z) = src {
+                lemma_gpr_of(z);
+                lemma_m64(u.gpr[gi(z)]);
+            }
             if let Opnd::Imm(k) = src {
                 let x = u.gpr[gd] as int;
                 if w == Width::W8 && (op == Alu::Add || op == Alu::Sub) {
@@ -411,7 +415,7 @@ proof fn lemma_rep_lo(f: Frame, v: AbsVal, x: u64) -> (k: int)
 }
 
 /// A `plain`, `narrow` value `v` describes has its representative in its window.
-proof fn lemma_rep_in(f: Frame, v: AbsVal, x: u64)
+pub proof fn lemma_rep_in(f: Frame, v: AbsVal, x: u64)
     requires plain(v), narrow(v), val_ok(f, v, x),
     ensures v.range.lo <= rep(f, v, x) <= v.range.hi,
 {
@@ -930,6 +934,22 @@ proof fn lemma_rws(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s:
     }
 }
 
+/// The register self-update's rewritten facts hold (`rel_upd`, NUM-A).
+#[verifier::spinoff_prover]
+proof fn lemma_rws_r(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, d: Gpr)
+    requires ctx_ok(e, f, i, a, b, b2, s, t, d),
+    ensures forall|j: int| 0 <= j < crate::rel_upd::rws_r(a, b, i, d).len() ==> holds(nu(e, f, b2, t), #[trigger] crate::rel_upd::rws_r(a, b, i, d)[j]),
+{
+    hide(desc);
+    if let Some(x) = crate::rel_upd::rupd(i, a, b, d) {
+        lemma_aff_val(e, f, i, a, b, b2, s, t, d, x);
+        let (na, nb) = (nu(e, f, a, s), nu(e, f, b2, t));
+        assert(nb(Var::G(d)) == na(Var::G(d)) + x.sz * na(Var::G(x.z)));
+        reveal(rel_ok);
+        crate::sound_rel_upd::lemma_rws_rx(na, nb, a, b, i, d, x);
+    }
+}
+
 /// The generated equality holds.
 #[verifier::spinoff_prover]
 proof fn lemma_geq(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, d: Gpr)
@@ -1028,7 +1048,8 @@ proof fn lemma_gcong(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, 
 proof fn lemma_rel_alu_d(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, d: Gpr)
     requires ctx_ok(e, f, i, a, b, b2, s, t, d),
         b2.rel == (NumRelS {
-            facts: kept(a, b, kill_alu(i)).facts + rws(a, b, i, d) + gen_eq(i, a, b, d) + const_facts(b, d),
+            facts: kept(a, b, kill_alu(i)).facts + rws(a, b, i, d) + crate::rel_upd::rws_r(a, b, i, d) + gen_eq(i, a, b, d)
+                + const_facts(b, d),
             cong: kept(a, b, kill_alu(i)).cong + gen_cong(i, a, b, d) + const_cong(b, d),
         }),
         forall|j: int| 0 <= j < kept(a, b, kill_alu(i)).facts.len() ==> holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill_alu(i)).facts[j]),
@@ -1037,20 +1058,23 @@ proof fn lemma_rel_alu_d(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: Abs
 {
     hide(desc);
     lemma_rws(e, f, i, a, b, b2, s, t, d);
+    lemma_rws_r(e, f, i, a, b, b2, s, t, d);
     lemma_geq(e, f, i, a, b, b2, s, t, d);
     lemma_cst(e, f, i, a, b, b2, s, t, d);
     lemma_gcong(e, f, i, a, b, b2, s, t, d);
     let nb = nu(e, f, b2, t);
     let k = kept(a, b, kill_alu(i));
-    let (r1, g1, c1) = (rws(a, b, i, d), gen_eq(i, a, b, d), const_facts(b, d));
+    let (r1, r2, g1, c1) = (rws(a, b, i, d), crate::rel_upd::rws_r(a, b, i, d), gen_eq(i, a, b, d), const_facts(b, d));
     let (g2, c2) = (gen_cong(i, a, b, d), const_cong(b, d));
     reveal(rel_ok);
     assert forall|q: int| 0 <= q < b2.rel.facts.len() implies holds(nb, #[trigger] b2.rel.facts[q]) by {
-        let (l0, l1, l2) = (k.facts.len(), k.facts.len() + r1.len(), k.facts.len() + r1.len() + g1.len());
+        let (l0, l1) = (k.facts.len(), k.facts.len() + r1.len());
+        let (l2, l3) = (l1 + r2.len(), l1 + r2.len() + g1.len());
         if q < l0 { assert(b2.rel.facts[q] == k.facts[q]); }
         else if q < l1 { assert(b2.rel.facts[q] == r1[q - l0]); }
-        else if q < l2 { assert(b2.rel.facts[q] == g1[q - l1]); }
-        else { assert(b2.rel.facts[q] == c1[q - l2]); }
+        else if q < l2 { assert(b2.rel.facts[q] == r2[q - l1]); }
+        else if q < l3 { assert(b2.rel.facts[q] == g1[q - l2]); }
+        else { assert(b2.rel.facts[q] == c1[q - l3]); }
     }
     assert forall|q: int| 0 <= q < b2.rel.cong.len() implies cong_holds(nb, #[trigger] b2.rel.cong[q]) by {
         let (l0, l1) = (k.cong.len(), k.cong.len() + g2.len());
@@ -1067,12 +1091,12 @@ pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         alu_cls(i), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
-    ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
 {
     hide(post);
     hide(step);
     let b = succ[j].1;
-    let b2 = succ_at(e, i, pc, n, a, succ, j);
+    let b2 = succ_arm(e, i, pc, n, a, succ, j);
     assert(s.gpr.len() == 16);
     lemma_step_alu(e, f, pc, s, i, n, t);
     assert(!crate::rel_mem::mem_cls(i));

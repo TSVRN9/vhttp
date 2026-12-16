@@ -214,7 +214,7 @@ pub open spec fn span_rel(e: Env, a: AbsSt, m: Mem, n: nat, wr: bool) -> Option<
             let lo = p.range.lo + m.scale as int * q.range.lo + m.disp as int;
             let hi = reg_top(e, r) - n;
             if !m.rip && n > 0 && q.kind is Num && rel_reg(e, r, wr) && small80(p.range.lo as int) && small80(q.range.lo as int)
-                && reg_lo(e, r) <= lo <= hi && unit_got(a.rel, span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
+                && reg_lo(e, r) <= lo <= hi && unit_got(crate::rel_win::rel_w(a), span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
                 Some((r, Range { lo: lo as i128, hi: hi as i128, lt: None }))
             } else {
                 None

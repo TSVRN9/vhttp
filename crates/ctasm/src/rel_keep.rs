@@ -10,6 +10,7 @@
 //!   every slot (R-A2: no fewer than `stk`'s own rule, which `post_rep` applies to the whole region).
 //! - A class member whose write the model cannot bound (a memory destination of `setcc`, `bt*`, `shd`, `xchg`) is
 //!   not in `kcls` and keeps nothing.
+//! - `rep` also generates the facts `rel_rep::rep_gen` gives (NUM-A, ruling COORD-CT34 (d)).
 //! Soundness: `sound_rel_keep`.
 use crate::elf::Image;
 use crate::infer_call::gx;
@@ -100,9 +101,12 @@ pub open spec fn kill_keep(e: Env, i: Instr, next: u64, a: AbsSt) -> spec_fn(Var
     }
 }
 
-/// `rel::rel_post` for `kcls(i)`.
+/// `rel::rel_post` for `kcls(i)`: what is kept, and the facts `rep` generates (`rel_rep`, NUM-A).
 pub open spec fn rel_post_keep(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> NumRelS {
-    if b.gpr.len() != 16 { rel_none() } else { kept(a, b, kill_keep(e, i, (pc + n) as u64, a)) }
+    if b.gpr.len() != 16 { rel_none() } else {
+        let k = kept(a, b, kill_keep(e, i, (pc + n) as u64, a));
+        NumRelS { facts: k.facts + crate::rel_rep::rep_gen(e, i, pc, n, a, b), cong: k.cong }
+    }
 }
 
 // ---- exec ----
@@ -254,6 +258,7 @@ pub fn rel_post_keep_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, 
         j += 1;
     }
     proof { assert(a@.rel.facts.take(a.rel.facts@.len() as int) =~= a@.rel.facts); }
+    crate::rel_rep::rep_gen_x(img, seed, depth, i, pc, n, a, b, &mut facts);
     let mut cong: Vec<Cong> = Vec::new();
     let mut j = 0;
     while j < a.rel.cong.len()

@@ -10,7 +10,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{insn_at, succ_at};
+use crate::judge::{insn_at, succ_arm};
 #[cfg(verus_keep_ghost)]
 use crate::judge_fact::{fin, fin_cmp};
 #[cfg(verus_keep_ghost)]
@@ -87,7 +87,7 @@ pub proof fn lemma_filter_src<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (k
 }
 
 /// A variable unchanged and `compat` has one value before and after (in any `b2` with `b`'s registers and slots).
-proof fn lemma_var_kept(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, v: Var)
+pub proof fn lemma_var_kept(e: Env, f: Frame, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, v: Var)
     requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v), same_at(e, f, s, t, v), b2.gpr == b.gpr, b2.stk == b.stk,
     ensures nu(e, f, a, s)(v) == nu(e, f, b2, t)(v),
 {
@@ -744,11 +744,11 @@ proof fn lemma_step_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
 pub proof fn lemma_rel_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), mem_cls(i), rel_ok(e, f, a, s),
-    ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
 {
     let next = (pc + n) as u64;
     let b = succ[j].1;
-    let b2 = succ_at(e, i, pc, n, a, succ, j);
+    let b2 = succ_arm(e, i, pc, n, a, succ, j);
     lemma_step_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
     if b.gpr.len() != 16 {
         lemma_seed_rel(e, f, b2, t);

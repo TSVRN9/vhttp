@@ -48,7 +48,7 @@ fn widen_thresholds() {
 }
 
 /// NUM-I's closure: one Fourier-Motzkin round adds the combination `check_cert` accepts (`rel_x::comb_x`), and a
-/// successor's facts past `got_x`'s 64 give none.
+/// successor's facts past `got_x`'s 128 give none; a one-term fact its register's window implies is not kept (NUM-A).
 #[test]
 fn close_one_round() {
     use ctasm::infer_norm::close_x;
@@ -59,14 +59,22 @@ fn close_one_round() {
     let (x, y) = (Var::G(Gpr::Rcx), Var::G(Gpr::Rdx));
     let f1 = Fact { t0: t(x, 1), t1: t(y, -1), t2: z, c: 1 }; // x < y
     let f2 = Fact { t0: t(y, 2), t1: t(Var::L(0), -2), t2: z, c: 0 }; // 2y <= 2 len0
-    let c = close_x(&NumRel { facts: vec![f1, f2], cong: vec![] });
+    let top = || ctasm::taint::AbsVal { sec: 0xff, kind: ctasm::taint::Kind::Num, range: ctasm::taint::Range { lo: 0, hi: 0xffff_ffff_ffff_ffff, lt: None } };
+    let mut g: Vec<_> = (0..16).map(|_| top()).collect();
+    let e = NumRel { facts: vec![], cong: vec![] };
+    let c = close_x(&NumRel { facts: vec![f1, f2], cong: vec![] }, &e, &g);
     let g = Fact { t0: t(x, 2), t1: t(Var::L(0), -2), t2: z, c: 2 }; // 2x + 2 <= 2 len0
     assert!(c.facts.len() == 3 && c.facts[2] == g);
     assert!(comb_x(f1, f2, g) == Some((2, 1)));
     let f1b = Fact { t2: t(Var::G(Gpr::Rax), 0), ..f1 }; // f1 up to an unused term
-    assert!(close_x(&NumRel { facts: vec![f1, f1b], cong: vec![] }).facts.len() == 1);
-    let many = NumRel { facts: vec![f1; 65], cong: vec![] };
-    assert!(close_x(&many).facts.is_empty());
+    assert!(close_x(&NumRel { facts: vec![f1, f1b], cong: vec![] }, &e, &g).facts.len() == 1);
+    let many = NumRel { facts: vec![f1; 129], cong: vec![] };
+    assert!(close_x(&many, &e, &g).facts.is_empty());
+    let u = Fact { t0: t(x, 1), t1: z, t2: z, c: -7 }; // rcx <= 7
+    g[1].range = ctasm::taint::Range { lo: 0, hi: 7, lt: None };
+    assert!(close_x(&NumRel { facts: vec![u], cong: vec![] }, &e, &g).facts.is_empty());
+    g[1].range = ctasm::taint::Range { lo: 0, hi: 8, lt: None };
+    assert!(close_x(&NumRel { facts: vec![u], cong: vec![] }, &e, &g).facts.len() == 1);
 }
 
 /// NUM-W's R-W5 in infer: a joined window `2^64` or wider is re-normalised to the unsigned range.

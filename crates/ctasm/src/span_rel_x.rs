@@ -227,7 +227,7 @@ pub fn span_rel_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, n:
         return None;
     }
     let g = span_fact_x(seed, r, b, m.index, m.scale, m.disp as i128 + n as i128);
-    if !unit_got_x(&a.rel, g) {
+    if !unit_got_x(&crate::rel_win::rel_w_x(a), g) {
         return None;
     }
     Some((r, Range { lo, hi, lt: None }))
@@ -258,7 +258,7 @@ pub fn rep_rel_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, eb
         return None;
     }
     let g = span_fact_x(seed, r, pr, Some(Gpr::Rcx), eb as u8, 0);
-    if !unit_got_x(&a.rel, g) {
+    if !unit_got_x(&crate::rel_win::rel_w_x(a), g) {
         return None;
     }
     Some((r, top))

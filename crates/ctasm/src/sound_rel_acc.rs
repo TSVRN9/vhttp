@@ -39,15 +39,16 @@ verus! {
 
 /// A fact `unit_got` gives holds.
 pub proof fn lemma_unit_holds(e: Env, f: Frame, a: AbsSt, s: MState, g: Fact)
-    requires rel_ok(e, f, a, s), unit_got(a.rel, g),
+    requires rel_ok(e, f, a, s), desc(e, f, a, s), unit_got(crate::rel_win::rel_w(a), g),
     ensures holds(nu(e, f, a, s), g),
 {
-    reveal(rel_ok);
-    let (i1, i2, l2) = choose|i1: int, i2: int, l2: int| 0 <= i1 < a.rel.facts.len() && 0 <= i2 < a.rel.facts.len()
-        && (l2 == 0 || l2 == 1) && #[trigger] comb_ok(a.rel.facts[i1], a.rel.facts[i2], g, 1, l2);
-    assert(holds(nu(e, f, a, s), a.rel.facts[i1]));
-    assert(holds(nu(e, f, a, s), a.rel.facts[i2]));
-    lemma_fm_comb(nu(e, f, a, s), a.rel.facts[i1], a.rel.facts[i2], g, 1, l2);
+    let fs = crate::rel_win::facts_w(a);
+    crate::sound_rel_win::lemma_facts_w(e, f, a, s);
+    let (i1, i2, l2) = choose|i1: int, i2: int, l2: int| 0 <= i1 < fs.len() && 0 <= i2 < fs.len()
+        && (l2 == 0 || l2 == 1) && #[trigger] comb_ok(fs[i1], fs[i2], g, 1, l2);
+    assert(holds(nu(e, f, a, s), fs[i1]));
+    assert(holds(nu(e, f, a, s), fs[i2]));
+    lemma_fm_comb(nu(e, f, a, s), fs[i1], fs[i2], g, 1, l2);
 }
 
 
