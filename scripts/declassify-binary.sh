@@ -14,7 +14,9 @@ d=$1 trusted=$2 src=$3
 fail() { echo "declassify-binary: $*" >&2; exit 1; }
 [ -s "$d/syms" ] && [ -d "$d/fn" ] || fail "no $d/syms or $d/fn"
 [ -f "$trusted" ] || fail "no $trusted"
-call='^R_X86_64_(PLT32|PC32) crypto::ct::declassify::<[^>]*>-0x4$'
+# A call inside the instance's own codegen unit relocates against its section symbol (`.text._RINvNtCs<h>_6crypto2ct10declassify<T>EB<n>_`,
+# the v0 mangling of the same instance), not its name: which form appears depends on the unit partition.
+call='^R_X86_64_(PLT32|PC32) (crypto::ct::declassify::<[^>]*>|\.text\._RINvNtCs[0-9A-Za-z]+_6crypto2ct10declassify[a-z]+EB[0-9a-z]*_)-0x4$'
 fns=$(awk -F'|' '/^\| ct-declassify: / { k = $2; sub(/^ ct-declassify: /, "", k); sub(/#[0-9]+: .*/, "", k); print k }' "$trusted" | LC_ALL=C sort)
 [ -n "$fns" ] || fail "no ct-declassify row in $trusted"
 # shellcheck disable=SC2046 # the paths have no spaces

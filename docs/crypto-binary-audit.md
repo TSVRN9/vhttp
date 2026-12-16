@@ -1120,6 +1120,40 @@ cmpb $0x0,0x98(%rsp) | je
 test %al,%al | je
 ```
 
+- **2026-12-15, CT-ASM SHA-BLK on phase-ctasm-shablk (base phase-sc-ctasm b87230ad), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (COORD-CT36): `compress` and `schedule` take one `&[u8; 64]` (RustCrypto sha2's shape) instead of a slice and a runtime offset; the new `load_block` copies the 64 octets of a message or tail buffer into that array (16 words of 4, offset public, source secret). `sha256_block` passes its `&[u8; 64]` straight through. The crypto unit count stays 2 but the partition moved, so symbols unrelated to SHA-256 re-hash. Read per the update protocol against the baseline build of b87230ad (same recipe, scratch worktree):
+  - `load_block` (new, 67 insns, 5 jcc): 4 `cmp %rdx,%rax | jae` are the slice bounds checks of the four byte loads at `off + 4t + k` against the public length (panic stubs, public operands), 1 loop back-edge `cmp $0x40,%r9`. No secret operand reaches a compare, an index or a jump; the copied bytes only move through registers into the array.
+  - `compress` (292 -> 184 insns, 9 -> 2 jcc): the 7 removed jumps are the slice bounds checks on `src[i..i+3]` and the 16-word loop, now gone with the fixed array; the 2 left are `cmp $0x40,%rax | jne` (the 64-round loop) and `cmp $0x100,%rax | jne` (the schedule loop, 4-octet stride), both on public counters. The `K[t]` and `W[t]` loads index by the public counter.
+  - `sha256_cat` (211 -> 236 insns, 9 jcc, same jumps, registers renamed): the extra instructions are the three `load_block` calls.
+  - `sha256`, `sha256_block`: shrunk to a call (the body moved to `sha256_work` and `compress`).
+  - `sec1_decode_exec`, `p256_ecdsa_sign`, `scalar_in_range`, `mont_mul`, `point_add_ct`: moved with the partition (LLVM inlines `select4`, `add_mod`, `sub_mod`, `eq4`, `is_zero4`, `sub4` into `point_add_ct` in this unit, and `scalar_in_range` lost its out-of-line callers). Jump counts are equal or zero as before (`point_add_ct`, `mont_mul`, `scalar_in_range`: 0 jcc, no `div`; `p256_ecdsa_sign` 30 jcc as before; `sec1_decode_exec` 5 jcc, the two shape lines differ only in the stack offset of the same `cmp`). The inlined code adds 9 `cmov` and setcc to `point_add_ct` (the callees' selects; branch-free) and 4 `lea` scale-by-2 (no memory access).
+  - The other re-hashed symbols (`aes`, `bignum`, ...) moved with the partition with no source change.
+  - Declassify: crypto's object code holds all 10 declassify calls, but two codegen units now place `declassify::<u64>` in the same unit as its caller, so its call relocates against the section symbol `.text._RINvNtCs<h>_6crypto2ct10declassify<T>EB<n>_` instead of `crypto::ct::declassify::<T>`. `scripts/declassify-binary.sh` counted only the named form and failed (docs/rca/2026-12-15-declassify-section-symbol.md); it counts both now.
+
+```
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=5 jcc=0
+F crypto::ecdsa::p256_ecdsa_sign insns=1123 jcc=30
+F crypto::mont::mont_mul insns=331 jcc=0
+F crypto::p256::point_add_ct insns=719 jcc=0
+F crypto::p256::scalar_in_range insns=60 jcc=0
+F crypto::p256::sec1_decode_exec insns=211 jcc=5
+cmpl $0x1,0xb0(%rsp) | jne
+cmpb $0x0,0x88(%rsp) | je
+F crypto::sha256::c_block insns=5 jcc=0
+F crypto::sha256::compress insns=184 jcc=2
+F crypto::sha256::load_block insns=67 jcc=5
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp %rdx,%rax | jae
+cmp $0x40,%r9 | jne
+F crypto::sha256::sha256 insns=5 jcc=0
+F crypto::sha256::sha256_block insns=1 jcc=0
+F crypto::sha256::sha256_cat insns=236 jcc=9
+cmp $0x40,%rbp | jb
+cmp %rbp,%r13 | jae
+F crypto::sha256::sha256_work insns=5 jcc=0
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

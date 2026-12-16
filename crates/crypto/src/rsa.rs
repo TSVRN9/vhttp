@@ -185,6 +185,8 @@ pub fn rsa_pss_sign_inner_into(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], bits
         final(out)@ == spec_rsassa_pss_sign(ks, msg@, salt@),
         w@ == c_emsa(((bits - 1 + 7) / 8) as nat, msg@.len()) + c_rsasp1(n@.len() as nat, d@.len() as nat, ((bits - 1 + 7) / 8) as nat, ((bits + 7) / 8) as nat),
 {
+    // The work equation is syntactic; keeps Z3 from unfolding c_emsa's hashes (c_sha256_cat's block counts).
+    hide(c_emsa);
     proof {
         lemma_wf_odd(ks);
         lemma_bitlen_bound(ks.n);
@@ -262,13 +264,13 @@ pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
     assert(c_pad_be(em_len, 8 * nl) <= 16 * nl);
     assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 9 * nl + 2 * k);
     lemma_c_sha256_le(ml);
-    assert(c_sha256(36) == 172 && c_sha256(72) == 273) by (compute);
+    assert(c_sha256(36) == 188 && c_sha256(72) == 305) by (compute);
     let blocks = (((em_len - 33) as nat + 31) / 32) as nat;
     assert(blocks <= 15 && c_mgf1((em_len - 33) as nat) <= 6000) by (nonlinear_arith)
         requires
             256 <= em_len <= 512,
             blocks == (((em_len - 33) as nat + 31) / 32) as nat,
-            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 172) + 2 * (em_len - 33),
+            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 188) + 2 * (em_len - 33),
     ;
     assert(c_emsa(em_len, ml) <= 9000);
     assert(c_modulus_bits(nb) <= 4608);
