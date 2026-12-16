@@ -121,23 +121,23 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     (out, Ghost(work + w1 + w2))
 }
 
-// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 392: per 64 octets one 129-unit block,
-// the tail's copy, at most two padded blocks of 128, the prefix block and words_be's 8.
+// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 440: per 64 octets one 145-unit block,
+// the tail's copy, at most two padded blocks of 144, the prefix block and words_be's 8.
 proof fn lemma_c_sha256_cat_le(p: nat, m: nat)
     requires
         p == 0 || p == 64,
     ensures
-        c_sha256_cat(p, m) <= 3 * m + 392,
+        c_sha256_cat(p, m) <= 3 * m + 440,
 {
     let q = m / 64;
     let r = m % 64;
     vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m as int, 64);
-    assert(129 * q + r <= 3 * m) by (nonlinear_arith)
+    assert(145 * q + r <= 3 * m) by (nonlinear_arith)
         requires
             m == 64 * q + r,
             r >= 0,
     ;
-    assert((m / 64) * 129 == 129 * q) by (nonlinear_arith)
+    assert((m / 64) * 145 == 145 * q) by (nonlinear_arith)
         requires
             q == m / 64,
     ;
@@ -153,13 +153,13 @@ proof fn lemma_c_hmac_le(klen: nat, mlen: nat)
     lemma_c_sha256_cat_le(0, klen);
 }
 
-/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 752.
+/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 832.
 pub(crate) proof fn lemma_c_hmac32(m: nat)
     ensures
-        c_hmac(32, m) <= 3 * m + 752,
+        c_hmac(32, m) <= 3 * m + 832,
 {
     lemma_c_sha256_cat_le(64, m);
-    assert(c_sha256_cat(64, 32) == 296) by (compute_only);
+    assert(c_sha256_cat(64, 32) == 328) by (compute_only);
 }
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).

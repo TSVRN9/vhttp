@@ -332,7 +332,7 @@ pub fn hkdf_expand_into(prk: &[u8], info: &[u8], buf: &mut [u8], out: &mut [u8])
                 requires
                     work <= (i - 1) as nat * k1 + 2 * iln + len + 100,
                     wt == 32,
-                    wh <= 3 * (iln + 33) + 752,
+                    wh <= 3 * (iln + 33) + 832,
                     wc <= 32,
                     k1 == 3 * iln + 1000,
                     i >= 1,
