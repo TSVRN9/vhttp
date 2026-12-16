@@ -158,11 +158,13 @@ pub open spec fn fact_compat(ga: Seq<AbsVal>, sa: Seq<(i128, AbsVal)>, gb: Seq<A
 /// - `jcc`, `cmovcc`: `rel_ref::rel_ref` (NUM-R3).
 /// - loads, stores and control (`rel_mem::mem_cls`): `rel_mem::rel_post_mem` (NUM-R2).
 /// - ALU, register `mov`, `lea`, shifts, unary, `imul` (`rel_alu::alu_cls`): `rel_alu::rel_post_alu` (NUM-R1).
+/// - SSE, `setcc`, `bt*`, `shd`, `mul`/`div`, `xchg`, `rep` (`rel_keep::kcls`): `rel_keep::rel_post_keep` (NUM-K).
 pub open spec fn rel_post(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> NumRelS {
     match i {
         Instr::Jcc { .. } | Instr::Cmov { .. } => crate::rel_ref::rel_ref(i, pc, n, a, j, b),
         _ => if crate::rel_mem::mem_cls(i) { crate::rel_mem::rel_post_mem(e, i, pc, n, a, b) }
-            else if crate::rel_alu::alu_cls(i) { crate::rel_alu::rel_post_alu(i, a, b) } else { rel_none() },
+            else if crate::rel_alu::alu_cls(i) { crate::rel_alu::rel_post_alu(i, a, b) }
+            else if crate::rel_keep::kcls(i) { crate::rel_keep::rel_post_keep(e, i, pc, n, a, b) } else { rel_none() },
     }
 }
 
