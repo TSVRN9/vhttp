@@ -212,10 +212,19 @@ fn comb_fact(f1: Fact, f2: Fact, l1: i64, l2: i64) -> (r: Option<Fact>)
     Some(Fact { t0, t1, t2, c })
 }
 
+/// `f` with each unused term (`a == 0`) on `L(0)`, so facts that differ only there are one fact; `comb_x` accepts it from
+/// `f` (`1*f`: an unused term's variable carries no coefficient).
+fn zpad(f: Fact) -> (r: Fact)
+    ensures fact_wf(f) ==> fact_wf(r),
+{
+    let z = Term { v: Var::L(0), a: 0 };
+    Fact { t0: if f.t0.a == 0 { z } else { f.t0 }, t1: if f.t1.a == 0 { z } else { f.t1 }, t2: if f.t2.a == 0 { z } else { f.t2 }, c: f.c }
+}
+
 /// The facts `r` (a successor's, `rel::rel_post`) closed by one Fourier-Motzkin round (§15.3): each pair that shares a
 /// variable with opposite signs adds the combination that eliminates it, as `rel_x::comb_x` finds it, so
 /// `check_cert`'s successor test accepts every fact (none if `r` has more than `got_x` reads). Kept within
-/// `rel_x::rel_wf_x`'s bounds: well-formed facts, at most `REL_CAP` of them, at most 64 congruences with `t <= 6`.
+/// `rel_x::rel_wf_x`'s bounds: well-formed facts (unused terms normalised, `zpad`), at most `REL_CAP` of them, at most 64 congruences with `t <= 6`.
 pub fn close_x(r: &NumRel) -> (c: NumRel) {
     let mut base: Vec<Fact> = Vec::new();
     if r.facts.len() <= 64 {
@@ -224,7 +233,7 @@ pub fn close_x(r: &NumRel) -> (c: NumRel) {
             invariant forall|q: int| 0 <= q < base@.len() ==> fact_wf(#[trigger] base@[q]),
             decreases r.facts.len() - i,
         {
-            let f = r.facts[i];
+            let f = zpad(r.facts[i]);
             if base.len() < REL_CAP && fact_wf_x(f) && !has_fact(&base, f) { base.push(f); }
             i += 1;
         }

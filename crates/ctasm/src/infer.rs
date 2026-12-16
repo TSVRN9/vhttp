@@ -7,7 +7,7 @@
 //! state), else joined into an entry whose return addresses it keeps (`infer_call::ctx_ok`), else it opens a new
 //! entry, each state first put in normal form (`infer_norm::norm_x`: claims grow as 2^k over k stores otherwise). An
 //! entry joined a 4th time widens, a bound that moved jumping first to the nearest constant some `cmp $K` of the
-//! function compares with (a finite set, so the chain stays finite), then to the extreme. Recursion grows `rsp` without bound and hits `MAX_STACK`.
+//! function compares with or -1 (a finite set, so the chain stays finite), then to the extreme. Recursion grows `rsp` without bound and hits `MAX_STACK`.
 //!
 //! Relational facts (§15.3, NUM-I): a successor carries `rel_x::rel_post_x`'s facts (the ones `check_cert` derives)
 //! closed by one Fourier-Motzkin round (`infer_norm::close_x`), so each recorded fact is one combination of the edge's
@@ -93,9 +93,12 @@ fn fn_span(img: &Image, pc: u64) -> (r: Option<(u64, u64)>) {
     None
 }
 
-/// Every constant a `cmp $K` of `[lo, hi)` compares with (as an unsigned 64-bit number), each with its two neighbours; widening thresholds.
+/// Every constant a `cmp $K` of `[lo, hi)` compares with (as an unsigned 64-bit number), each with its two neighbours,
+/// and -1 (C8's negative counters); widening thresholds.
 pub fn cmp_consts(img: &Image, lo: u64, hi: u64) -> (r: Vec<i128>) {
     let mut r: Vec<i128> = Vec::new();
+    // -1 too: a counter run up from a negative window (`inc; jne`, §15.1 C8) exits at 0 with no `cmp`, and its head needs hi = -1
+    r.push(-1);
     let mut p = lo;
     while p < hi
         invariant true,
