@@ -651,6 +651,7 @@ pub proof fn lemma_obs_prefix(l: Seq<Leak>, r1: RunOut, r2: RunOut)
 }
 
 /// Two runs from a related pair at an entry never fault and observe alike (the lockstep induction).
+#[verifier::spinoff_prover]
 pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: MState, s2: MState, n: nat)
     requires
         all_ok(e, at), steps_all(e), rel_steps(e), le_sound(e), dec_sound(e),
