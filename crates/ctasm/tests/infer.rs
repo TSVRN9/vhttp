@@ -63,6 +63,8 @@ fn close_one_round() {
     let g = Fact { t0: t(x, 2), t1: t(Var::L(0), -2), t2: z, c: 2 }; // 2x + 2 <= 2 len0
     assert!(c.facts.len() == 3 && c.facts[2] == g);
     assert!(comb_x(f1, f2, g) == Some((2, 1)));
+    let f1b = Fact { t2: t(Var::G(Gpr::Rax), 0), ..f1 }; // f1 up to an unused term
+    assert!(close_x(&NumRel { facts: vec![f1, f1b], cong: vec![] }).facts.len() == 1);
     let many = NumRel { facts: vec![f1; 65], cong: vec![] };
     assert!(close_x(&many).facts.is_empty());
 }
