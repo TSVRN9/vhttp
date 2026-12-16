@@ -37,13 +37,14 @@ fn widen_thresholds() {
         syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0,
     };
     let ts = cmp_consts(&img, 0x1000, 0x100c);
-    assert_eq!(ts, vec![0x2d, 0x2c, 0x2e, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_fffe]);
+    assert_eq!(ts, vec![-1, 0x2d, 0x2c, 0x2e, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_fffe]);
     let r = |lo, hi| Range { lo, hi, lt: None };
     let max = 0xffff_ffff_ffff_ffffi128;
     assert_eq!(thr_range(&ts, r(0, 10), r(0, max)).hi, 0x2c); // jumps to the threshold above the join
     assert_eq!(thr_range(&ts, r(0, 0x2f), r(0, max)).hi, max - 1); // next
     assert_eq!(thr_range(&ts, r(0, max), r(0, max)).hi, max); // none between: the extreme
     assert_eq!(thr_range(&ts, r(0, 10), r(0, 10)).hi, 10); // unmoved bound stays
+    assert_eq!(thr_range(&ts, r(-16, -15), r(-16, max)).hi, -1); // C8: a negative counter's head stops at -1
 }
 
 /// NUM-I's closure: one Fourier-Motzkin round adds the combination `check_cert` accepts (`rel_x::comb_x`), and a
