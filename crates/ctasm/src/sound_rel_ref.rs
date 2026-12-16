@@ -9,7 +9,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{insn_at, succ_at};
+use crate::judge::{insn_at, succ_arm};
 #[cfg(verus_keep_ghost)]
 use crate::judge_ctl::*;
 #[cfg(verus_keep_ghost)]
@@ -358,7 +358,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
-    ensures rel_ok(e, f, succ_at(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
 {
     hide(desc);
     hide(post);
@@ -369,7 +369,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     let next = (pc + n) as u64;
     let b = succ[j].1;
     let r = rel_post(e, i, pc, n, a, j, b);
-    let b1 = succ_at(e, i, pc, n, a, succ, j);
+    let b1 = succ_arm(e, i, pc, n, a, succ, j);
     lemma_desc_parts_ctl(e, f, a, s);
     lemma_desc_parts_ctl(e, f, b, t);
     let k = keep_ref(a, b, None);
@@ -468,7 +468,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
         i is Cmov, insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
-    ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
 {
     hide(desc);
     hide(post);
@@ -483,7 +483,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     }
     let b = succ[j].1;
     let r = rel_post(e, i, pc, n, a, j, b);
-    let b1 = succ_at(e, i, pc, n, a, succ, j);
+    let b1 = succ_arm(e, i, pc, n, a, succ, j);
     lemma_desc_parts_ctl(e, f, b, t);
     let k = keep_ref(a, b, kill);
     let nb = nu(e, f, b1, t);
@@ -513,7 +513,7 @@ pub proof fn lemma_rel_refine(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i:
         i is Jcc || i is Cmov, insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
-    ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
 {
     if let Instr::Jcc { c, t: tg } = i {
         lemma_rel_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);

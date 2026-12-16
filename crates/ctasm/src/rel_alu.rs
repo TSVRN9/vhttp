@@ -8,6 +8,7 @@
 //!   the destination's window is the source's moved by `c` (`ex1`, any `Num` or pointer kind), or when the sources'
 //!   windows put the sum inside the destination's window and the pointer bases cancel (`ex2`).
 //!   - A destination that is not a source gets `d = sy*y + sz*z + c` (two facts).
+//!   - A register self-update (`add %z, d`, `sub %z, d`) rewrites them through `d_old = d - sz*z` (`rel_upd`, NUM-A).
 //!   - A self-update (`inc d`, `add $k, d`, `shl $t, d`, `lea c(d), d`) rewrites the facts on `d` instead (`upd`,
 //!     `rw`, N4's kill rule): `ms*d_old` lies in `[p*d + ql, p*d + qh]`, so a fact `a*d_old + rest + c <= 0` becomes
 //!     `a*p*d + ms*rest + ms*c + a*q <= 0`. `shr $t, d` on unsigned values is the same rewrite with `ms = 1`,
@@ -120,6 +121,8 @@ pub open spec fn aff(i: Instr) -> Option<Aff> {
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(_), src: Opnd::Reg(y) } => Some(aff1(y, 1, 0)),
         Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(aff1(d, 1, k as i128)),
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(aff1(d, 1, (-(k as int)) as i128)),
+        Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: 1, c: 0 }),
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1i64, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, 1)),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, -1i128)),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff(dst, m),
@@ -384,7 +387,7 @@ pub open spec fn rel_post_alu(i: Instr, a: AbsSt, b: AbsSt) -> NumRelS {
         match wd(i) {
             None => k,
             Some(d) => NumRelS {
-                facts: k.facts + rws(a, b, i, d) + gen_eq(i, a, b, d) + const_facts(b, d),
+                facts: k.facts + rws(a, b, i, d) + crate::rel_upd::rws_r(a, b, i, d) + gen_eq(i, a, b, d) + const_facts(b, d),
                 cong: k.cong + gen_cong(i, a, b, d) + const_cong(b, d),
             },
         }
@@ -485,6 +488,8 @@ pub fn aff_x(i: Instr) -> (r: Option<Aff>)
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(_), src: Opnd::Reg(y) } => Some(Aff { y, sy: 1, z: y, sz: 0, c: 0 }),
         Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: k as i128 }),
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: -(k as i128) }),
+        Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: 1, c: 0 }),
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: 1 }),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: -1 }),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff_x(dst, m),
@@ -523,13 +528,13 @@ fn and_t_x(i: Instr) -> (r: Option<u8>)
     }
 }
 
-fn plain_x(v: AbsVal) -> (r: bool)
+pub fn plain_x(v: AbsVal) -> (r: bool)
     ensures r == plain(v),
 {
     match v.kind { Kind::Num => true, Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false }
 }
 
-fn narrow_x(v: AbsVal) -> (r: bool)
+pub fn narrow_x(v: AbsVal) -> (r: bool)
     ensures r == narrow(v),
 {
     -0x2_0000_0000_0000_0000i128 < v.range.lo && v.range.lo < 0x2_0000_0000_0000_0000i128 && v.range.lo <= v.range.hi
@@ -577,7 +582,7 @@ fn lin_x(s: i64, v: AbsVal) -> (r: (i128, i128))
     if s >= 0 { (a, b) } else { (b, a) }
 }
 
-fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
+pub fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     requires a.gpr@.len() == 16, b.gpr@.len() == 16,
     ensures r == ex(a@, b@, d, x),
 {
@@ -639,7 +644,7 @@ pub fn upd_x(i: Instr, a: &AbsState, b: &AbsState, d: Gpr) -> (r: Option<Upd>)
     }
 }
 
-fn on_x(t: Term, d: Gpr) -> (r: bool)
+pub fn on_x(t: Term, d: Gpr) -> (r: bool)
     ensures r == on(t, d),
 {
     t.a != 0 && eq_var(t.v, Var::G(d))
@@ -684,7 +689,7 @@ pub fn rw_x(g: Fact, d: Gpr, u: Upd) -> (r: Option<Fact>)
 }
 
 /// `keep_v` under `kill_alu(i)`.
-fn keep_v_x(a: &AbsState, b: &AbsState, kd: Option<Gpr>, v: Var, Ghost(i): Ghost<Instr>) -> (r: bool)
+pub fn keep_v_x(a: &AbsState, b: &AbsState, kd: Option<Gpr>, v: Var, Ghost(i): Ghost<Instr>) -> (r: bool)
     requires kd == wd(i), a.gpr@.len() == 16, b.gpr@.len() == 16,
     ensures r == keep_v(a@, b@, kill_alu(i), v),
 {
@@ -943,6 +948,12 @@ pub fn rel_post_alu_x(i: Instr, a: &AbsState, b: &AbsState) -> (r: NumRel)
                 facts.append(&mut rf);
             } else {
                 proof { assert(facts@ + rws(a@, b@, i, d) =~= facts@); }
+            }
+            if let Some(x) = crate::rel_upd::rupd_x(i, a, b, d) {
+                let mut rf = crate::rel_upd::rws_r_x(i, a, b, d, x);
+                facts.append(&mut rf);
+            } else {
+                proof { assert(facts@ + crate::rel_upd::rws_r(a@, b@, i, d) =~= facts@); }
             }
             gen_eq_x(i, a, b, d, &mut facts);
             gen_cong_x(i, a, b, d, &mut cong);

@@ -348,7 +348,7 @@ pub fn comb_x(f1: Fact, f2: Fact, g: Fact) -> (r: Option<(i64, i64)>)
     None
 }
 
-/// `got(a, r, b, g)`, tried over at most 64 facts of `r`.
+/// `got(a, r, b, g)`, tried over at most 128 facts of `r` (`rel_post`'s and the successor's window facts, `rel_win`).
 pub fn got_x(a: &AbsState, r: &NumRel, b: &AbsState, g: Fact) -> (res: bool)
     requires a.gpr@.len() == 16, b.gpr@.len() == 16,
     ensures res ==> got(a@, r@, b@, g),
@@ -357,7 +357,7 @@ pub fn got_x(a: &AbsState, r: &NumRel, b: &AbsState, g: Fact) -> (res: bool)
         return false;
     }
     let n = r.facts.len();
-    if n > 64 {
+    if n > 128 {
         return false;
     }
     let mut i1 = 0;

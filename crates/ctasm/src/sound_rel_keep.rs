@@ -11,7 +11,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{insn_at, succ_at};
+use crate::judge::{insn_at, succ_arm};
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{acc, Env};
 #[cfg(verus_keep_ghost)]
@@ -303,6 +303,32 @@ proof fn lemma_step_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat,
     }
 }
 
+/// `rep`'s pointers move by `w*rcx` (NUM-A, ruling COORD-CT34 (d); `rel_rep::rep_gen`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_rep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
+    requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i), s.gpr.len() == 16,
+        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+    ensures
+        crate::rel_rep::rep_eb(i) matches Some((w, mv)) ==> t.gpr[7] == crate::sem_core::wrap(s.gpr[7] + w * s.gpr[1])
+            && (mv ==> t.gpr[6] == crate::sem_core::wrap(s.gpr[6] + w * s.gpr[1])),
+{
+    hide(step);
+    hide(at_pc);
+    lemma_exec_keep(e, f, pc, s, i, n, t);
+    let u = s1_alu_mov(s, n);
+    if let Some((w, mv)) = crate::rel_rep::rep_eb(i) {
+        let ctx = ctx_of(e.img, f.b);
+        assert(crate::sem::exec_instr(ctx, i, u) == crate::sem_str::exec_str(ctx, i, u));
+        let k = s.gpr[1] as int;
+        assert(w * k == k * w) by (nonlinear_arith);
+        if k == 0 {
+            assert(w * k == 0) by (nonlinear_arith) requires k == 0;
+            assert(crate::sem_core::wrap(s.gpr[7] + w * s.gpr[1]) == s.gpr[7]);
+            assert(crate::sem_core::wrap(s.gpr[6] + w * s.gpr[1]) == s.gpr[6]);
+        }
+    }
+}
+
 // ---- the slots a store spares ----
 
 /// An `nb`-byte store (`nb <= 16`) at `m` keeps the slots `hit_at` spares (`sound_rel_mem::lemma_st_slots`'s first
@@ -367,7 +393,7 @@ proof fn lemma_keep_kept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk,
-        b2.rel == rel_post_keep(e, i, pc, n, a, b),
+        b2.rel == rel_post_keep(e, i, pc, n, a, b), desc(e, f, b, t),
     ensures rel_ok(e, f, b2, t),
 {
     hide(step);
@@ -376,8 +402,15 @@ proof fn lemma_keep_kept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
         lemma_same_keep(e, f, pc, a, s, i, n, t, v);
     }
     lemma_rel_kill(e, f, a, b, b2, s, t, kl);
+    lemma_step_rep(e, f, pc, s, i, n, t);
+    crate::sound_rel_rep::lemma_rep_gen(e, f, pc, n, i, a, b, b2, s, t);
     reveal(rel_ok);
-    assert(b2.rel == kept(a, b, kl));
+    let k = kept(a, b, kl);
+    let g = crate::rel_rep::rep_gen(e, i, pc, n, a, b);
+    assert(b2.rel.facts == k.facts + g && b2.rel.cong == k.cong);
+    assert forall|j: int| 0 <= j < b2.rel.facts.len() implies holds(nu(e, f, b2, t), #[trigger] b2.rel.facts[j]) by {
+        if j < k.facts.len() { assert(b2.rel.facts[j] == k.facts[j]); } else { assert(b2.rel.facts[j] == g[j - k.facts.len()]); }
+    }
 }
 
 /// `rel_post`'s arm for `kcls`.
@@ -396,12 +429,12 @@ pub proof fn lemma_rel_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: I
         kcls(i), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
-    ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
 {
     hide(post);
     hide(step);
     let b = succ[j].1;
-    let b2 = succ_at(e, i, pc, n, a, succ, j);
+    let b2 = succ_arm(e, i, pc, n, a, succ, j);
     assert(s.gpr.len() == 16);
     lemma_post_keep(e, i, pc, n, a, j, b);
     assert(b2.rel == rel_post_keep(e, i, pc, n, a, b));

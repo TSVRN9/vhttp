@@ -21,9 +21,7 @@ use crate::taint::*;
 use crate::taint_ops::le_cert;
 use crate::taint_ops::le_base_x;
 use crate::rel::NumRel;
-use crate::rel_x::{rel_le_cert_x, rel_post_x, rel_wf_x};
-#[cfg(verus_keep_ghost)]
-use crate::rel::rel_post;
+use crate::rel_x::{rel_le_cert_x, rel_wf_x};
 use vstd::prelude::*;
 
 verus! {
@@ -200,18 +198,18 @@ pub fn ok_at_x(img: &Image, seed: &Seed, depth: u64, at: &Vec<(u64, AbsState)>, 
     while j < succ.len()
         invariant j <= succ@.len(), crate::taint_ops::wf(a@), crate::post_xm::ranges_ok(a@), pc + n <= u64::MAX,
             forall|q: int| 0 <= q < j ==> #[trigger] covered(at@, succ@[q].0, succ@[q].1@,
-            rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)),
+            crate::rel_win::rel_succ(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)),
         decreases succ.len() - j,
     {
-        let rp = rel_post_x(img, seed, depth, i, pc, n as u64, a, j, &succ[j].1);
+        let rp = crate::rel_win::rel_succ_x(img, seed, depth, i, pc, n as u64, a, j, &succ[j].1);
         if !covered_x(at, succ[j].0, &succ[j].1, &rp) { return false; }
         j += 1;
     }
     proof {
         let sv = succ_v(r)->Some_0;
         assert forall|q: int| 0 <= q < sv.len() implies covered(at@, #[trigger] sv[q].0, sv[q].1,
-            rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, sv[q].1)) by {
-            assert(covered(at@, succ@[q].0, succ@[q].1@, rel_post(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)));
+            crate::rel_win::rel_succ(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, sv[q].1)) by {
+            assert(covered(at@, succ@[q].0, succ@[q].1@, crate::rel_win::rel_succ(env(*img, *seed, depth as nat), i, pc, n as nat, a@, q, succ@[q].1@)));
         }
     }
     true

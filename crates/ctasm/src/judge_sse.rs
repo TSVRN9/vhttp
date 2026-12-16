@@ -208,7 +208,7 @@ pub open spec fn rep_rel(e: Env, a: AbsSt, pr: Gpr, eb: int, wr: bool) -> Option
     match p.kind {
         Kind::Ptr(r) => if p.sec == 0 && rel_reg(e, r, wr) && reg_lo(e, r) <= p.range.lo && p.range.hi < p.range.lo + two64()
             && c.range.hi < c.range.lo + two64() && p.range.hi + c.range.hi * eb <= i128_max()
-            && unit_got(a.rel, span_fact(e, r, pr, Some(Gpr::Rcx), eb, 0)) {
+            && unit_got(crate::rel_win::rel_w(a), span_fact(e, r, pr, Some(Gpr::Rcx), eb, 0)) {
             Some((r, reg_top(e, r)))
         } else {
             None

@@ -20,7 +20,7 @@ use crate::elf::Image;
 use crate::infer_call::*;
 use crate::infer_norm::{close_x, norm_x};
 use crate::rel::NumRel;
-use crate::rel_x::rel_post_x;
+use crate::rel_win::rel_succ_x;
 use crate::post_x::{post_x, ranges_ok_x};
 use crate::seed::Seed;
 use crate::taint::*;
@@ -254,9 +254,9 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
             match succ.pop() {
                 Some((p2, s2)) => {
                     // successor `succ.len()`'s facts, as `check_cert` derives them, closed before they are joined
-                    let rp = rel_post_x(img, seed, d, i, pc, n as u64, &s, succ.len(), &s2);
+                    let rp = rel_succ_x(img, seed, d, i, pc, n as u64, &s, succ.len(), &s2);
                     let mut s2 = s2;
-                    s2.rel = close_x(&rp);
+                    s2.rel = close_x(&rp, &s.rel, &s2.gpr);
                     absorb(img, &mut cache, &mut at, &mut work, p2, s2)
                 },
                 None => {},

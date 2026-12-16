@@ -173,8 +173,13 @@ pub open spec fn covered(at: Seq<(u64, AbsState)>, pc: u64, s: AbsSt, r: NumRelS
     exists|k: int| 0 <= k < at.len() && #[trigger] at[k].0 == pc && le_cert(s, r, at[k].1@)
 }
 
-/// Successor `j` of `post` as the certificate checks it: its facts are those `rel::rel_post` gives from `a`'s.
+/// Successor `j` of `post` as the certificate checks it: its facts are those `rel_win::rel_succ` gives from `a`'s.
 pub open spec fn succ_at(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, succ: Seq<(u64, AbsSt)>, j: int) -> AbsSt {
+    with_rel(succ[j].1, crate::rel_win::rel_succ(e, i, pc, n, a, j, succ[j].1))
+}
+
+/// Successor `j` with the facts of `rel::rel_post`'s arms alone (what each arm's lemma proves).
+pub open spec fn succ_arm(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, succ: Seq<(u64, AbsSt)>, j: int) -> AbsSt {
     with_rel(succ[j].1, rel_post(e, i, pc, n, a, j, succ[j].1))
 }
 
@@ -185,7 +190,7 @@ pub open spec fn ok_at(e: Env, at: Seq<(u64, AbsState)>, k: int) -> bool {
         Some((i, n)) => match post(e, i, at[k].0, n, at[k].1@) {
             None => false,
             Some(succ) => forall|j: int| 0 <= j < succ.len() ==> covered(at, #[trigger] succ[j].0, succ[j].1,
-                rel_post(e, i, at[k].0, n, at[k].1@, j, succ[j].1)),
+                crate::rel_win::rel_succ(e, i, at[k].0, n, at[k].1@, j, succ[j].1)),
         },
     }
 }

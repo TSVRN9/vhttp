@@ -10,7 +10,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::judge::{insn_at, succ_at};
+use crate::judge::{insn_at, succ_arm, succ_at};
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
@@ -349,22 +349,38 @@ pub proof fn lemma_rel_steps(e: Env)
                 if let StepOut::Next(t, ev) = step(ctx_of(e.img, f.b), s) {
                     if at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                         assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
-                            if i is Jcc || i is Cmov {
-                                crate::sound_rel_ref::lemma_rel_refine(e, f, pc, a, s, i, n, succ, t, j);
-                            } else if crate::rel_mem::mem_cls(i) {
-                                crate::sound_rel_mem::lemma_rel_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
-                            } else if crate::rel_alu::alu_cls(i) {
-                                crate::sound_rel_alu::lemma_rel_alu(e, f, pc, a, s, i, n, succ, t, j);
-                            } else if crate::rel_keep::kcls(i) {
-                                crate::sound_rel_keep::lemma_rel_keep(e, f, pc, a, s, i, n, succ, t, j);
-                            } else {
-                                lemma_seed_rel(e, f, succ_at(e, i, pc, n, a, succ, j), t);
+                            lemma_rel_arm(e, f, pc, a, s, i, n, succ, t, ev, j);
+                            let b = succ[j].1;
+                            if b.gpr.len() == 16 {
+                                crate::sound_rel_win::lemma_rel_win(e, f, b, rel_post(e, i, pc, n, a, j, b), t);
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// One arm's facts hold (`judge::succ_arm`).
+proof fn lemma_rel_arm(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+    ev: Seq<crate::sem::Leak>, j: int)
+    requires
+        insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
+        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+        at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s), at_succ(e, f, succ, j, t),
+    ensures rel_ok(e, f, succ_arm(e, i, pc, n, a, succ, j), t),
+{
+    if i is Jcc || i is Cmov {
+        crate::sound_rel_ref::lemma_rel_refine(e, f, pc, a, s, i, n, succ, t, j);
+    } else if crate::rel_mem::mem_cls(i) {
+        crate::sound_rel_mem::lemma_rel_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
+    } else if crate::rel_alu::alu_cls(i) {
+        crate::sound_rel_alu::lemma_rel_alu(e, f, pc, a, s, i, n, succ, t, j);
+    } else if crate::rel_keep::kcls(i) {
+        crate::sound_rel_keep::lemma_rel_keep(e, f, pc, a, s, i, n, succ, t, j);
+    } else {
+        lemma_seed_rel(e, f, succ_arm(e, i, pc, n, a, succ, j), t);
     }
 }
 
