@@ -796,8 +796,16 @@ and it shows which sites have cleared.
 NUM-K (keep-only arm, `rel_keep.rs`): SSE, `setcc`, `bt*`, `shld`/`shrd` on a register, one-operand `mul`/`div`, `xchg` of a register and
 `rep movs`/`rep stos` keep every fact and congruence whose variables they do not write and that stays `compat` (R-A1). Written
 GPRs are bounded per instruction (`wg`); an SSE store kills the slots `rel_mem::hit_at` says its span may overlap, at its own
-width; `rep` kills every slot (R-A2). A memory destination of `setcc`, `bt*`, `shd` or `xchg` is not in the class and keeps
+width; `rep` kills every slot (R-A2). A memory destination of `bt*`, `shd` or `xchg` is not in the class and keeps
 nothing, as does any instruction without an arm whose writes the model cannot bound.
+
+NUM-B (COORD-CT34, roots first):
+- `setcc` to memory joins the keep-only class: a one-byte store, which kills the slots `hit_at` says it may overlap
+  (width 1). LLVM spills a flag with `sete 0x7(%rsp)` or writes one with `sete (%rdi)` (pem_shape_into's loop,
+  pkcs8_fill_into's accept bit); without the arm each such step dropped every fact.
+- `rel_ref::gen` reads a slice length as an unsigned variable (`uvl`): a `Len(k)` value whose offset window lies in
+  `[0, 2^63)` has the representative `len_k + o`, which is its 64-bit value because `frame_ok` bounds a length by
+  `user_top`. A `cmp` of an index against a length argument (a register or its spill slot) now gives its edge fact.
 
 X1 (b64_dec, pem_text, pkcs8_fill, key_cert_fill, rsa_arith_ok reach the allocator) is a new task, A10c: `_into`
 roots modelled on A10b. Their pending lines carry the tag `A10c`. X2 (the deleted `declassify` call in

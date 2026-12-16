@@ -78,26 +78,39 @@ proof fn lemma_filter_src<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int) -> (k: in
 
 // ---- values ----
 
-/// A value `uv` describes is its representative.
-proof fn lemma_uv_rep(f: Frame, v: AbsVal, x: u64)
-    requires uv(v), val_ok(f, v, x),
+/// A value `uvl` describes is its representative (a slice length is at most `user_top`, `frame_ok`).
+proof fn lemma_uv_rep(e: Env, f: Frame, s: MState, v: AbsVal, x: u64)
+    requires uvl(v), val_ok(f, v, x), frame_ok(e, f, s),
     ensures rep(f, v, x) == x as int,
 {
-    lemma_small_mod((x as int - v.range.lo) as nat, two64() as nat);
+    if let Kind::Ptr(Region::Len(k)) = v.kind {
+        let o = choose|o: int| #[trigger] ptr_off(f, Region::Len(k), o, x) && v.range.lo <= o <= v.range.hi
+            && lt_ok(f, v.range.lt, o);
+        let b = base(f, Region::Len(k));
+        if k < f.views.len() {
+            assert(f.views[k as int].1 <= crate::seed::user_top());
+        }
+        assert(0 <= b <= crate::seed::user_top());
+        lemma_small_mod((b + o) as nat, two64() as nat);
+        assert(x as int == b + o);
+        lemma_small_mod((x as int - b - v.range.lo) as nat, two64() as nat);
+    } else {
+        lemma_small_mod((x as int - v.range.lo) as nat, two64() as nat);
+    }
 }
 
 /// A register `uv` describes has its value.
 proof fn lemma_val_g(e: Env, f: Frame, b: AbsSt, t: MState, r: Gpr)
-    requires desc(e, f, b, t), uv(b.gpr[gpr_index(r) as int]),
+    requires desc(e, f, b, t), uvl(b.gpr[gpr_index(r) as int]),
     ensures val(e, f, b, t, Var::G(r)) == t.gpr[gpr_index(r) as int] as int,
 {
     lemma_gpr_of(r);
-    lemma_uv_rep(f, b.gpr[gpr_index(r) as int], t.gpr[gpr_index(r) as int]);
+    lemma_uv_rep(e, f, t, b.gpr[gpr_index(r) as int], t.gpr[gpr_index(r) as int]);
 }
 
 /// A stack slot `uv` describes, inside the stack and readable, has its value.
 proof fn lemma_val_s(e: Env, f: Frame, b: AbsSt, t: MState, o: i128)
-    requires desc(e, f, b, t), uv(slot_av(b.stk, o as int)), in_slot(e, f, o as int), read64(t, addr(f, Region::Stack, o as int)) is Some,
+    requires desc(e, f, b, t), uvl(slot_av(b.stk, o as int)), in_slot(e, f, o as int), read64(t, addr(f, Region::Stack, o as int)) is Some,
     ensures val(e, f, b, t, Var::S(o)) == read64(t, addr(f, Region::Stack, o as int))->Some_0 as int,
 {
     let x = read64(t, addr(f, Region::Stack, o as int))->Some_0;
@@ -105,7 +118,7 @@ proof fn lemma_val_s(e: Env, f: Frame, b: AbsSt, t: MState, o: i128)
         let k = lemma_slot_at(b.stk, o as int);
         assert(slot_ok(e, f, b.stk[k], t));
     }
-    lemma_uv_rep(f, slot_av(b.stk, o as int), x);
+    lemma_uv_rep(e, f, t, slot_av(b.stk, o as int), x);
 }
 
 /// A variable the step leaves alone has the same value after it.
@@ -263,7 +276,7 @@ proof fn lemma_weak(r: Rel, x: int, y: int)
 proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MState, c: Cond, taken: bool, p: Var, q: Var)
     requires
         desc(e, f, a, s), desc(e, f, b, t), t.gpr == s.gpr, t.mem == s.mem, cond(c, s.flags) == Some(taken),
-        cmp_vars(a.cmp) == Some((p, q)), uv(var_av(b.gpr, b.stk, p)), uv(var_av(b.gpr, b.stk, q)),
+        cmp_vars(a.cmp) == Some((p, q)), uvl(var_av(b.gpr, b.stk, p)), uvl(var_av(b.gpr, b.stk, q)),
     ensures holds_ctl(rel_of(c, taken), val(e, f, b, t, p), val(e, f, b, t, q)),
 {
     match a.cmp->Some_0 {
@@ -380,7 +393,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     if !(pc + n >= two64() || tg == next) {
         let bb = j == 0;
         if let Some((p, q)) = cmp_vars(a.cmp) {
-            if uv(var_av(b.gpr, b.stk, p)) && uv(var_av(b.gpr, b.stk, q)) {
+            if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
                 lemma_cmp_vals(e, f, a, b, s, t, c, bb, p, q);
                 assert(nb(p) == val(e, f, b, t, p) && nb(q) == val(e, f, b, t, q));
                 if rel_of(c, bb) is Ne { lemma_ne_facts(nb, k, p, q); } else { lemma_rel_facts(nb, rel_of(c, bb), p, q); }
@@ -430,7 +443,7 @@ proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst
 proof fn lemma_cmov_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, dst: Gpr, y: Gpr)
     requires
         desc(e, f, a, s), desc(e, f, b, t), b1.gpr == b.gpr, b1.stk == b.stk, cmov_pair(cmp_vars(a.cmp), dst, y),
-        uv(b.gpr[gpr_index(dst) as int]), uv(b.gpr[gpr_index(y) as int]), cond(c, s.flags) is Some,
+        uvl(b.gpr[gpr_index(dst) as int]), uvl(b.gpr[gpr_index(y) as int]), cond(c, s.flags) is Some,
         t.gpr[gpr_index(y) as int] == s.gpr[gpr_index(y) as int],
         t.gpr[gpr_index(dst) as int] == if cond(c, s.flags)->Some_0 { s.gpr[gpr_index(y) as int] } else { s.gpr[gpr_index(dst) as int] },
     ensures ({
@@ -493,7 +506,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     let g = match src { Opnd::Reg(y) => if w == Width::W8 && cmov_pair(cv, dst, y) { gen(b, cv, rw, k) } else { seq![] }, _ => seq![] };
     assert(r == add_facts(k, g));
     if let Opnd::Reg(y) = src {
-        if w == Width::W8 && cmov_pair(cv, dst, y) && uv(var_av(b.gpr, b.stk, Var::G(dst))) && uv(var_av(b.gpr, b.stk, Var::G(y))) {
+        if w == Width::W8 && cmov_pair(cv, dst, y) && uvl(var_av(b.gpr, b.stk, Var::G(dst))) && uvl(var_av(b.gpr, b.stk, Var::G(y))) {
             lemma_gpr_of(y);
             lemma_cmov_gen(e, f, a, b, b1, s, t, c, dst, y);
         }

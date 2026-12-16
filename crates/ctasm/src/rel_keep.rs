@@ -5,11 +5,12 @@
 //!   (`rel::compat`), as in `rel_mem::kept` (generic in the kill set, R2's). Nothing is generated.
 //! - Written GPRs (`wg`): the destination register of `sse` (`movd`/`movq`/`pmovmskb` to a GPR), `setcc`, `bt*`,
 //!   `shd`; `rax`/`rdx` for `mul`; `xchg`'s two registers; `rcx`/`rsi`/`rdi` for `rep`. Flags are no variable.
-//! - Written slots: an SSE store to memory kills the slots its span may overlap (`rel_mem::hit_at`, R2's overlap
-//!   test, at the store's width `sse_nb`); `rep` writes memory over a range the model does not bound, so it kills
-//!   every slot (R-A2: no fewer than `stk`'s own rule, which `post_rep` applies to the whole region).
-//! - A class member whose write the model cannot bound (a memory destination of `setcc`, `bt*`, `shd`, `xchg`) is
-//!   not in `kcls` and keeps nothing.
+//! - Written slots: an SSE store to memory, or a `setcc` to memory (one byte; NUM-B), kills the slots its span may
+//!   overlap (`rel_mem::hit_at`, R2's overlap test, at the store's width `sse_nb`, or 1); `rep` writes memory over a
+//!   range the model does not bound, so it kills every slot (R-A2: no fewer than `stk`'s own rule, which `post_rep`
+//!   applies to the whole region).
+//! - A class member whose write the model cannot bound (a memory destination of `bt*`, `shd`, `xchg`) is not in
+//!   `kcls` and keeps nothing.
 //! Soundness: `sound_rel_keep`.
 use crate::elf::Image;
 use crate::infer_call::gx;
@@ -38,7 +39,7 @@ verus! {
 pub open spec fn kcls(i: Instr) -> bool {
     match i {
         Instr::Sse { .. } => true,
-        Instr::Setcc { dst, .. } => dst is Reg || dst is RegH,
+        Instr::Setcc { dst, .. } => dst is Reg || dst is RegH || dst is Mem,
         Instr::Bit { dst, .. } => dst is Reg,
         Instr::Shd { dst, .. } => dst is Reg,
         Instr::MulDiv { .. } => true,
@@ -75,10 +76,11 @@ pub open spec fn sse_nb(op: Sse) -> nat {
     }
 }
 
-/// The store `i` makes and its width.
+/// The store `i` makes and its width (`setcc` to memory: its one byte).
 pub open spec fn kst(i: Instr) -> Option<(Mem, nat)> {
     match i {
         Instr::Sse { op, dst: Opnd::Mem(m), .. } => if sse_nb(op) > 0 { Some((m, sse_nb(op))) } else { None },
+        Instr::Setcc { dst: Opnd::Mem(m), .. } => Some((m, 1)),
         _ => None,
     }
 }
@@ -112,7 +114,7 @@ pub fn kcls_x(i: Instr) -> (r: bool)
 {
     match i {
         Instr::Sse { .. } | Instr::MulDiv { .. } | Instr::RepMovs { .. } | Instr::RepStos { .. } => true,
-        Instr::Setcc { dst, .. } => matches!(dst, Opnd::Reg(_) | Opnd::RegH(_)),
+        Instr::Setcc { dst, .. } => matches!(dst, Opnd::Reg(_) | Opnd::RegH(_) | Opnd::Mem(_)),
         Instr::Bit { dst, .. } | Instr::Shd { dst, .. } => matches!(dst, Opnd::Reg(_)),
         Instr::Xchg { a, .. } => matches!(a, Opnd::Reg(_)),
         _ => false,
@@ -156,6 +158,7 @@ fn kst_x(i: Instr) -> (r: Option<(Mem, u64)>)
 {
     match i {
         Instr::Sse { op, dst: Opnd::Mem(m), .. } => if sse_nb_x(op) > 0 { Some((m, sse_nb_x(op))) } else { None },
+        Instr::Setcc { dst: Opnd::Mem(m), .. } => Some((m, 1)),
         _ => None,
     }
 }
