@@ -802,6 +802,7 @@ pub proof fn lemma_rep_gpr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
 }
 
 /// `rep movs` / `rep stos` in a pair of related runs.
+#[verifier::spinoff_prover]
 pub proof fn lemma_op_rep(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64, ctx: Ctx, w: Width, movs: bool)
     requires pr(e, f, a, s1, s2, nx), post_rep(e, a, w, movs) is Some,
     ensures rrs(e, f, post_rep(e, a, w, movs)->Some_0, s1, s2, rep_instr(w, movs), ctx),
