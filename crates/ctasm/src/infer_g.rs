@@ -1,0 +1,1104 @@
+//! CT-ASM GDOM inference (docs/design/ct-asm.md §16.7 cutover), untrusted like `infer`: the worklist fixpoint of
+//! `infer` with a `GRel` per entry, then the certificate's gdom part.
+//! - **Transfer.** An edge's facts are its premises (`gdom_prem_x::gprem_x`, what `check_cert` uses) with the `Pre`
+//!   variables eliminated (`infer_gfm::project`), each normalised by its gcd (Chvátal-Gomory); a fact the successor's
+//!   own windows give is dropped. j2 (§16.4) adds `±d + 2^t <= 0` on a `!=` edge; a contradictory edge is dead.
+//! - **Join.** An entry keeps each fact one side holds that the other side entails (with its windows), over variables
+//!   that keep their meaning (`tgt_ok`); after `GW` joins only the entry's side (a widening: facts only shrink).
+//! - **Span facts.** An entry whose instruction accesses memory its windows cannot bound gets the `span_rel` fact
+//!   (`rep_rel`'s for `rep`) when its facts entail it, as a fact and as its one NUM fact (`gdom_cert::rel_in`).
+//! - **Certificate.** Each edge's witnesses come from the rows' provenance (`infer_gfm::wit`), checked with the
+//!   checker's own `farkas_x`/`cwit_x`/`dead_x`; a fact some edge cannot witness is dropped and the pass repeats.
+use crate::elf::Image;
+use crate::gdom::*;
+use crate::gdom_cert::{cpost_x, lpost_x, tgt_ok_x};
+use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x};
+use crate::gdom_edge_x::{ne_lin_x, p_bound_x};
+use crate::gdom_prem_x::gprem_x;
+use crate::infer_call::*;
+use crate::infer_gfm::*;
+use crate::infer_norm::norm_x;
+use crate::isa::*;
+use crate::judge_x::insn_at_x;
+use crate::post_x::{post_x, ranges_ok_x};
+use crate::post_xm::acc_x;
+use crate::rel::{Fact, NumRel, Var};
+use crate::seed::Seed;
+use crate::span_rel_x::span_fact_x;
+use crate::taint::*;
+use crate::taint_ops::{clone_state, join_x, le_base_x};
+use ctmir::pipeline::cat;
+use vstd::prelude::*;
+
+verus! {
+
+/// Rows one elimination may leave; rows of one witness search; facts per entry; joins before the widening.
+pub const CAP: usize = 600;
+pub const WCAP: usize = 48;
+pub const FCAP: usize = 256;
+pub const GW: u64 = 6;
+/// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound.
+pub const GFUEL: u64 = 150_000_000;
+
+// ---- small helpers ----
+
+fn clone_vt(ts: &Vec<(Var, i128)>) -> Vec<(Var, i128)> { crate::taint_ops::clone_vec(ts) }
+
+pub fn clone_gf(f: &GF) -> GF { GF { ts: clone_vt(&f.ts), c: f.c } }
+
+pub fn clone_gc(f: &GC) -> GC { GC { ts: clone_vt(&f.ts), t: f.t, r: f.r } }
+
+pub fn clone_grel(g: &GRel) -> GRel {
+    let mut fs: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        fs.push(clone_gf(&g.fs[k]));
+        k += 1;
+    }
+    let mut cs: Vec<GC> = Vec::new();
+    let mut k = 0;
+    while k < g.cs.len()
+        invariant k <= g.cs.len(),
+        decreases g.cs.len() - k,
+    {
+        cs.push(clone_gc(&g.cs[k]));
+        k += 1;
+    }
+    GRel { fs, cs }
+}
+
+fn none() -> NumRel { NumRel { facts: Vec::new(), cong: Vec::new() } }
+
+fn gnone() -> GRel { GRel { fs: Vec::new(), cs: Vec::new() } }
+
+/// `ts` over `Post`, zero terms dropped.
+fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
+    let mut out: Vec<(EV, i128)> = Vec::new();
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if ts[k].1 != 0 { out.push((EV::Post(ts[k].0), ts[k].1)); }
+        k += 1;
+    }
+    out
+}
+
+/// `ts` without its `Post` wrapper, divided by `g` (None if a term is `Pre`).
+fn var_of(ts: &Vec<(EV, i128)>, g: i128) -> Option<Vec<(Var, i128)>>
+    requires g > 0,
+{
+    let mut out: Vec<(Var, i128)> = Vec::new();
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), g > 0,
+        decreases ts.len() - k,
+    {
+        match ts[k].0 { EV::Post(v) => out.push((v, ts[k].1 / g)), EV::Pre(_) => return None }
+        k += 1;
+    }
+    Some(out)
+}
+
+/// Facts as rows (no provenance).
+fn rows_of(g: &GRel) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        let ts = post_of(&g.fs[k].ts);
+        if ts.len() > 0 && sm(g.fs[k].c) { out.push(Row { ts, c: g.fs[k].c, li: Vec::new(), le: Vec::new() }); }
+        k += 1;
+    }
+    out
+}
+
+/// A state's windows as rows over `Post` (`p_bound` of the state with itself).
+fn wins(a: &AbsState) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let p = match p_bound_x(a, a) { Some(p) => p, None => return out };
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if !has_pre(&p.pi[k].ts) && sm(p.pi[k].c) {
+            match ev_comb(&p.pi[k].ts, 1, &p.pi[k].ts, 0) {
+                Some(ts) => { if ts.len() > 0 { out.push(Row { ts, c: p.pi[k].c, li: Vec::new(), le: Vec::new() }); } },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// `ws` give `ts + c <= 0` by one row (a fact the windows hold anyway).
+fn dominated(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    let mut k = 0;
+    while k < ws.len()
+        invariant k <= ws.len(),
+        decreases ws.len() - k,
+    {
+        let mu = scale_of(&ws[k].ts, ts);
+        if mu >= 1 {
+            match mu.checked_mul(c) { Some(p) => { if ws[k].c >= p { return true; } }, None => {} }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// `rows` entail `f` (Fourier-Motzkin; false when the search gives up).
+fn ent(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
+    let ts = post_of(&f.ts);
+    if ts.len() == 0 { return f.c <= 0; }
+    wit(rows, &ts, f.c, WCAP, fuel).is_some()
+}
+
+fn cat_rows(x: &Vec<Row>, y: &Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(),
+        decreases x.len() - k,
+    {
+        out.push(clone_row(&x[k]));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < y.len()
+        invariant k <= y.len(),
+        decreases y.len() - k,
+    {
+        out.push(clone_row(&y[k]));
+        k += 1;
+    }
+    out
+}
+
+fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
+    if x.len() != y.len() { return false; }
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(), x.len() == y.len(),
+        decreases x.len() - k,
+    {
+        if !(crate::rel_x::eq_var(x[k].0, y[k].0) && x[k].1 == y[k].1) { return false; }
+        k += 1;
+    }
+    true
+}
+
+// ---- an edge ----
+
+/// An edge's premises, its rows over `Post` (j2's row included), its congruence rows, a contradiction, j2.
+pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<Vec<(EV, i128)>>, pub j2: Option<J2> }
+
+fn fwit_of(li: &Vec<(u64, i128)>, le: &Vec<(u64, i128)>, mu: i128) -> Option<FWit> {
+    if mu < 1 || mu >= LIM { return None; }
+    let mut a: Vec<(u64, u64)> = Vec::new();
+    let mut k = 0;
+    while k < li.len()
+        invariant k <= li.len(),
+        decreases li.len() - k,
+    {
+        if li[k].1 < 0 || li[k].1 >= LIM { return None; }
+        a.push((li[k].0, li[k].1 as u64));
+        k += 1;
+    }
+    let mut b: Vec<(u64, i64)> = Vec::new();
+    let mut k = 0;
+    while k < le.len()
+        invariant k <= le.len(),
+        decreases le.len() - k,
+    {
+        if !sm(le[k].1) { return None; }
+        b.push((le[k].0, le[k].1 as i64));
+        k += 1;
+    }
+    Some(FWit { li: a, le: b, mu: mu as u64 })
+}
+
+fn cwit_of(kc: &Vec<(u64, i128)>, ke: &Vec<(u64, i128)>) -> Option<CWit> {
+    let mut a: Vec<(u64, i64)> = Vec::new();
+    let mut k = 0;
+    while k < kc.len()
+        invariant k <= kc.len(),
+        decreases kc.len() - k,
+    {
+        if !sm(kc[k].1) { return None; }
+        a.push((kc[k].0, kc[k].1 as i64));
+        k += 1;
+    }
+    let mut b: Vec<(u64, i64)> = Vec::new();
+    let mut k = 0;
+    while k < ke.len()
+        invariant k <= ke.len(),
+        decreases ke.len() - k,
+    {
+        if !sm(ke[k].1) { return None; }
+        b.push((ke[k].0, ke[k].1 as i64));
+        k += 1;
+    }
+    Some(CWit { kc: a, ke: b })
+}
+
+fn tz(x: i128) -> u8 {
+    if x == 0 { return 64; }
+    let mut t: u8 = 0;
+    let mut y = x;
+    while t < 64 && y % 2 == 0
+        decreases 64 - t,
+    {
+        y = y / 2;
+        t += 1;
+    }
+    t
+}
+
+fn p2(t: u8) -> (r: i128)
+    requires t <= 64,
+    ensures 1 <= r <= 0x1_0000_0000_0000_0000,
+{
+    let mut r: i128 = 1;
+    let mut k: u8 = 0;
+    while k < t
+        invariant k <= t <= 64, 1 <= r <= 0x1_0000_0000_0000_0000,
+        decreases t - k,
+    {
+        if r <= 0x8000_0000_0000_0000 { r = r * 2; }
+        k += 1;
+    }
+    r
+}
+
+/// The finest congruence row giving `d ≡ 0 (mod 2^t)`: `(t, its witness)`; `t = 0` with no row always holds.
+fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> (u8, CWit) {
+    let mut best: (u8, CWit) = (0, CWit { kc: Vec::new(), ke: Vec::new() });
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        if scale_of(&crs[k].ts, d) == 1 {
+            let z = tz(crs[k].r);
+            let t = if z < crs[k].t { z } else { crs[k].t };
+            if t > best.0 && t <= 64 {
+                match cwit_of(&crs[k].kc, &crs[k].ke) { Some(w) => { best = (t, w); }, None => {} }
+            }
+        }
+        k += 1;
+    }
+    best
+}
+
+fn clone_lfx(f: &LFX) -> LFX { LFX { ts: clone_ts(&f.ts), c: f.c } }
+
+fn clone_prem(p: &PremX) -> PremX {
+    let mut pi: Vec<LFX> = Vec::new();
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        pi.push(clone_lfx(&p.pi[k]));
+        k += 1;
+    }
+    let mut pe: Vec<LFX> = Vec::new();
+    let mut k = 0;
+    while k < p.pe.len()
+        invariant k <= p.pe.len(),
+        decreases p.pe.len() - k,
+    {
+        pe.push(clone_lfx(&p.pe[k]));
+        k += 1;
+    }
+    let mut pc: Vec<LCX> = Vec::new();
+    let mut k = 0;
+    while k < p.pc.len()
+        invariant k <= p.pc.len(),
+        decreases p.pc.len() - k,
+    {
+        pc.push(LCX { ts: clone_ts(&p.pc[k].ts), t: p.pc[k].t, r: p.pc[k].r });
+        k += 1;
+    }
+    PremX { pi, pe, pc }
+}
+
+/// j2 (§16.4) on `d`: `±d <= 0` and `d ≡ 0 (mod 2^t)` from the rows, both checked against the premises.
+fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, d: &Vec<(EV, i128)>, fuel: &mut u64) -> Option<J2> {
+    let (t, cg) = cong0(crs, d);
+    let mut sw = 0;
+    while sw < 2
+        decreases 2 - sw,
+    {
+        let swap = sw == 1;
+        let dd = if swap { match ev_comb(d, -1, d, 0) { Some(x) => x, None => return None } } else { clone_ts(d) };
+        match wit(rows, &dd, 0, WCAP, fuel) {
+            Some((li, le, mu)) => match fwit_of(&li, &le, mu) {
+                Some(w) => {
+                    let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: 0 }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: 0 });
+                    if ok { return Some(J2 { t, swap, le: w, cg }); }
+                },
+                None => {},
+            },
+            None => {},
+        }
+        sw += 1;
+    }
+    None
+}
+
+/// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
+fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
+    let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
+    let dl = match ne_lin_x(i, pc, n, a, j, b) { Some(x) => x, None => return None };
+    let skip: Vec<bool> = Vec::new();
+    let mut s = sys_of(&p, &skip, *fuel);
+    project(&mut s, CAP);
+    *fuel = s.fuel;
+    let mut j2: Option<J2> = None;
+    if s.dead.is_none() {
+        match &dl {
+            Some(dv) => {
+                j2 = j2_of(&p, &s.ri, &s.rc, dv, fuel);
+                match &j2 {
+                    Some(x) => {
+                        let ts = if x.swap { match ev_comb(dv, -1, dv, 0) { Some(t) => t, None => return None } } else { clone_ts(dv) };
+                        let mut li: Vec<(u64, i128)> = Vec::new();
+                        li.push((p.pi.len() as u64, 1));
+                        let c = if x.t <= 64 { p2(x.t) } else { LIM };
+                        if c < LIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                    },
+                    None => {},
+                }
+            },
+            None => {},
+        }
+    }
+    Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2 })
+}
+
+/// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
+    let mut fs: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < e.rows.len() && fs.len() < FCAP
+        invariant k <= e.rows.len(),
+        decreases e.rows.len() - k,
+    {
+        let r = &e.rows[k];
+        let g = ts_gcd(&r.ts);
+        if g > 0 {
+            let c = cdiv(r.c, g);
+            match var_of(&r.ts, g) {
+                Some(ts) => {
+                    let pt = post_of(&ts);
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !has_fact(&fs, &ts, c) { fs.push(GF { ts, c }); }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    let mut cs: Vec<GC> = Vec::new();
+    let mut k = 0;
+    while k < e.crs.len()
+        invariant k <= e.crs.len(),
+        decreases e.crs.len() - k,
+    {
+        let r = &e.crs[k];
+        if r.t >= 1 && r.t <= 64 {
+            match var_of(&r.ts, 1) {
+                Some(ts) => {
+                    let m = p2(r.t);
+                    let rr = r.r % m;
+                    let rr = if rr < 0 { rr + m } else { rr };
+                    if ts.len() > 0 { cs.push(GC { ts, t: r.t, r: rr }); }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    GRel { fs, cs }
+}
+
+/// `fs` holds `ts` with a constant at least `c` (a fact at least as strong).
+fn has_fact(fs: &Vec<GF>, ts: &Vec<(Var, i128)>, c: i128) -> bool {
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        if eq_vt(&fs[k].ts, ts) && fs[k].c >= c { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `cs` has a congruence on `c`'s terms at least as fine with the same residue.
+fn has_cong(cs: &Vec<GC>, c: &GC) -> bool {
+    let mut k = 0;
+    while k < cs.len()
+        invariant k <= cs.len(),
+        decreases cs.len() - k,
+    {
+        if eq_vt(&cs[k].ts, &c.ts) && cs[k].t >= c.t && c.t <= 64 {
+            let m = p2(c.t);
+            let x = cs[k].r % m;
+            let y = c.r % m;
+            if x == y { return true; }
+        }
+        k += 1;
+    }
+    false
+}
+
+// ---- span facts ----
+
+/// The memory operand of `o`.
+fn mem_of(o: Opnd, out: &mut Vec<Mem>) { match o { Opnd::Mem(m) => out.push(m), _ => {} } }
+
+/// The memory operands an instruction accesses.
+fn mems(i: Instr) -> Vec<Mem> {
+    let mut out: Vec<Mem> = Vec::new();
+    match i {
+        Instr::Alu { dst, src, .. } => { mem_of(dst, &mut out); mem_of(src, &mut out); },
+        Instr::Mov { dst, src, .. } => { mem_of(dst, &mut out); mem_of(src, &mut out); },
+        Instr::Sse { dst, src, .. } => { mem_of(dst, &mut out); mem_of(src, &mut out); },
+        Instr::Movx { src, .. } => mem_of(src, &mut out),
+        Instr::MulDiv { src, .. } => mem_of(src, &mut out),
+        Instr::Imul { src, .. } => mem_of(src, &mut out),
+        Instr::Cmov { src, .. } => mem_of(src, &mut out),
+        Instr::Push { src } => mem_of(src, &mut out),
+        Instr::Sh { dst, .. } => mem_of(dst, &mut out),
+        Instr::Shd { dst, .. } => mem_of(dst, &mut out),
+        Instr::Un { dst, .. } => mem_of(dst, &mut out),
+        Instr::Setcc { dst, .. } => mem_of(dst, &mut out),
+        Instr::Pop { dst } => mem_of(dst, &mut out),
+        Instr::Bit { dst, bit, .. } => { mem_of(dst, &mut out); mem_of(bit, &mut out); },
+        Instr::Xchg { a, .. } => mem_of(a, &mut out),
+        _ => {},
+    }
+    out
+}
+
+/// Adds `f` to `c`'s NUM facts and, padded as `gdom_cert::fact_lf`, to `g`.
+fn add_span(c: &mut AbsState, g: &mut GRel, f: Fact) {
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    ts.push((f.t0.v, f.t0.a as i128));
+    ts.push((f.t1.v, f.t1.a as i128));
+    ts.push((f.t2.v, f.t2.a as i128));
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        if eq_vt(&g.fs[k].ts, &ts) && g.fs[k].c == f.c { break; }
+        k += 1;
+    }
+    if k == g.fs.len() { g.fs.push(GF { ts, c: f.c }); }
+    c.rel.facts.push(f);
+}
+
+/// The strongest span fact of `cand` (strongest first) that `rows` entail.
+fn first_ent(rows: &Vec<Row>, cand: &Vec<Fact>, fuel: &mut u64) -> Option<Fact> {
+    let mut k = 0;
+    while k < cand.len()
+        invariant k <= cand.len(),
+        decreases cand.len() - k,
+    {
+        let f = cand[k];
+        let mut ts: Vec<(Var, i128)> = Vec::new();
+        ts.push((f.t0.v, f.t0.a as i128));
+        ts.push((f.t1.v, f.t1.a as i128));
+        ts.push((f.t2.v, f.t2.a as i128));
+        if ent(rows, &GF { ts, c: f.c }, fuel) { return Some(f); }
+        k += 1;
+    }
+    None
+}
+
+/// The span facts entry `(pc, c, g)`'s instruction needs and its facts entail, added (`c.rel` is rebuilt from them).
+fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut GRel, fuel: &mut u64) {
+    c.rel = none();
+    let (i, n) = match insn_at_x(img, pc) { Some(x) => x, None => return };
+    if n as u64 > u64::MAX - pc || !wf_x(c) || !ranges_ok_x(c) { return; }
+    let next = pc + n as u64;
+    let rows = cat_rows(&rows_of(g), &wins(c));
+    let ms = mems(i);
+    let mut k = 0;
+    while k < ms.len()
+        invariant k <= ms.len(),
+        decreases ms.len() - k,
+    {
+        let m = ms[k];
+        if !wf_x(c) || !ranges_ok_x(c) { return; }
+        if acc_x(img, seed, d, c, m, next, 16, false).is_none() {
+            match m.base {
+                Some(b) => if !m.rip && c.gpr.len() == 16 {
+                    let r = match c.gpr[crate::infer_call::gx(b)].kind { Kind::Ptr(r) => r, _ => Region::Image };
+                    if rel_reg(r) {
+                        let mut cand: Vec<Fact> = Vec::new();
+                        let mut z: i128 = 16;
+                        while z >= 1
+                            invariant z <= 16,
+                            decreases z,
+                        {
+                            cand.push(span_fact_x(seed, r, b, m.index, m.scale, m.disp as i128 + z));
+                            z = z / 2;
+                        }
+                        match first_ent(&rows, &cand, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                    }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    let reps: Vec<(Gpr, u8)> = match i {
+        Instr::RepMovs { w } => { let mut v = Vec::new(); v.push((Gpr::Rdi, wb(w))); v.push((Gpr::Rsi, wb(w))); v },
+        Instr::RepStos { w } => { let mut v = Vec::new(); v.push((Gpr::Rdi, wb(w))); v },
+        _ => Vec::new(),
+    };
+    let mut k = 0;
+    while k < reps.len()
+        invariant k <= reps.len(),
+        decreases reps.len() - k,
+    {
+        let (pr, eb) = reps[k];
+        if c.gpr.len() == 16 {
+            match c.gpr[crate::infer_call::gx(pr)].kind {
+                Kind::Ptr(r) => {
+                    if rel_reg(r) {
+                        let mut cand: Vec<Fact> = Vec::new();
+                        cand.push(span_fact_x(seed, r, pr, Some(Gpr::Rcx), eb, 0));
+                        match first_ent(&rows, &cand, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+}
+
+fn rel_reg(r: Region) -> bool { match r { Region::Stack => true, Region::View(_) => true, _ => false } }
+
+fn wb(w: Width) -> u8 { match w { Width::W1 => 1, Width::W2 => 2, Width::W4 => 4, Width::W8 => 8, Width::W16 => 16 } }
+
+// ---- the fixpoint ----
+
+/// The entries, their facts, the worklist, the threshold cache and the fuel of the facts.
+pub struct GSt { pub at: Vec<(u64, AbsState)>, pub gs: Vec<GRel>, pub work: Vec<(u64, AbsState, GRel)>, pub cache: Vec<(u64, Vec<i128>)>, pub fuel: u64 }
+
+/// The facts of `g` (an entry `c`'s, about to be `j`) kept at a join with `f` (a successor `b`'s), and the reverse.
+fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bool, fuel: &mut u64) -> GRel {
+    let mut out = gnone();
+    if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return out; }
+    let rb = cat_rows(&rows_of(f), &wins(b));
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases g.fs.len() - k,
+    {
+        let x = &g.fs[k];
+        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rb, x, fuel) { out.fs.push(clone_gf(x)); }
+        k += 1;
+    }
+    if !widen {
+        let rc = cat_rows(&rows_of(g), &wins(c));
+        let mut k = 0;
+        while k < f.fs.len() && out.fs.len() < FCAP
+            invariant k <= f.fs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+            decreases f.fs.len() - k,
+        {
+            let x = &f.fs[k];
+            if !has_fact(&out.fs, &x.ts, x.c) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rc, x, fuel) {
+                out.fs.push(clone_gf(x));
+            }
+            k += 1;
+        }
+    }
+    let mut k = 0;
+    while k < g.cs.len()
+        invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases g.cs.len() - k,
+    {
+        let x = &g.cs[k];
+        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && has_cong(&f.cs, x) { out.cs.push(clone_gc(x)); }
+        k += 1;
+    }
+    out
+}
+
+/// `f` (a successor `b`'s facts) entails every fact of `g` (entry `c`'s), over variables meaning the same.
+fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bool {
+    if c.gpr.len() != 16 || b.gpr.len() != 16 { return false; }
+    let rb = cat_rows(&rows_of(f), &wins(b));
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(), c.gpr.len() == 16, b.gpr.len() == 16,
+        decreases g.fs.len() - k,
+    {
+        if !(tgt_ok_x(b, c, &g.fs[k].ts) && ent(&rb, &g.fs[k], fuel)) { return false; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < g.cs.len()
+        invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16,
+        decreases g.cs.len() - k,
+    {
+        if !(tgt_ok_x(b, c, &g.cs[k].ts) && has_cong(&f.cs, &g.cs[k])) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// `f` less the facts whose variables change meaning from `b` to `c`.
+fn keep_ok(f: &GRel, b: &AbsState, c: &AbsState) -> GRel {
+    let mut out = gnone();
+    if b.gpr.len() != 16 || c.gpr.len() != 16 { return out; }
+    let mut k = 0;
+    while k < f.fs.len()
+        invariant k <= f.fs.len(), b.gpr.len() == 16, c.gpr.len() == 16,
+        decreases f.fs.len() - k,
+    {
+        if tgt_ok_x(b, c, &f.fs[k].ts) { out.fs.push(clone_gf(&f.fs[k])); }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < f.cs.len()
+        invariant k <= f.cs.len(), b.gpr.len() == 16, c.gpr.len() == 16,
+        decreases f.cs.len() - k,
+    {
+        if tgt_ok_x(b, c, &f.cs[k].ts) { out.cs.push(clone_gc(&f.cs[k])); }
+        k += 1;
+    }
+    out
+}
+
+/// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
+fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, f: GRel) {
+    let lb = crate::infer::lower_bound(&st.at, pc);
+    let mut k = lb;
+    while k < st.at.len() && st.at[k].0 == pc
+        invariant lb <= k <= st.at.len(),
+        decreases st.at.len() - k,
+    {
+        if k < st.gs.len() && le_base_x(&b, &st.at[k].1) && gcovers(&st.gs[k], &st.at[k].1, &f, &b, &mut st.fuel) { return; }
+        k += 1;
+    }
+    let end = k;
+    let s = crate::infer_norm::points_x(norm_x(clone_state(&b)));
+    k = lb;
+    while k < end && k < st.at.len() && k < st.gs.len()
+        invariant k <= st.at.len(),
+        decreases st.at.len() - k,
+    {
+        if wf_x(&st.at[k].1) && wf_x(&s) {
+            let dd = st.at[k].1.depth;
+            let mut j = join_x(&st.at[k].1, &s, dd >= 3);
+            if dd >= 3 {
+                match crate::infer::fn_span(img, pc) {
+                    Some((lo, hi)) => {
+                        let mut c = 0;
+                        while c < st.cache.len() && st.cache[c].0 != lo
+                            invariant c <= st.cache.len(),
+                            decreases st.cache.len() - c,
+                        { c += 1; }
+                        if c == st.cache.len() { let v = crate::infer::cmp_consts(img, lo, hi); st.cache.push((lo, v)); }
+                        if c < st.cache.len() {
+                            let jn = join_x(&st.at[k].1, &s, false);
+                            j = crate::infer::thr_x(&st.cache[c].1, &jn, j);
+                        }
+                    },
+                    None => {},
+                }
+            }
+            j = crate::infer_norm::wide_x(j);
+            j.rel = none();
+            if ctx_ok(&st.at[k].1, &s, &j) {
+                j = norm_x(j);
+                j.rel = none();
+                let mut fuel = st.fuel;
+                let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
+                j.depth = if dd < u64::MAX { dd + 1 } else { dd };
+                mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
+                st.fuel = fuel;
+                let c = clone_state(&j);
+                let gc = clone_grel(&g);
+                st.at.set(k, (pc, j));
+                st.gs.set(k, g);
+                st.work.push((pc, c, gc));
+                return;
+            }
+        }
+        k += 1;
+    }
+    let mut s = s;
+    s.depth = 0;
+    s.rel = none();
+    let mut g = keep_ok(&f, &b, &s);
+    let mut fuel = st.fuel;
+    mirror(img, seed, d, pc, &mut s, &mut g, &mut fuel);
+    st.fuel = fuel;
+    let c = clone_state(&s);
+    let gc = clone_grel(&g);
+    if end <= st.at.len() && end <= st.gs.len() {
+        st.at.insert(end, (pc, s));
+        st.gs.insert(end, g);
+        st.work.push((pc, c, gc));
+    }
+}
+
+fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
+
+/// One pass at stack depth `d`: the entries, their facts, the stack they need and the fuel left.
+fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u64, u64), Vec<u8>> {
+    let mut s0 = seed_state_x(seed);
+    s0.rel = none();
+    let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL };
+    // the seed's facts: its windows' premises projected (`gdom_cert::seed_prem`)
+    let mut g0 = gnone();
+    match p_bound_x(&s0, &s0) {
+        Some(p) => {
+            let skip: Vec<bool> = Vec::new();
+            let mut s = sys_of(&p, &skip, st.fuel);
+            project(&mut s, CAP);
+            st.fuel = s.fuel;
+            let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None };
+            g0 = keep_ok(&facts_of(&e, &wins(&s0)), &s0, &s0);
+        },
+        None => {},
+    }
+    let mut fz = st.fuel;
+    mirror(img, seed, d, sym, &mut s0, &mut g0, &mut fz);
+    st.fuel = fz;
+    st.at.push((sym, clone_state(&s0)));
+    st.gs.push(clone_grel(&g0));
+    st.work.push((sym, s0, g0));
+    let mut fuel = fuel;
+    let mut need: u64 = 0;
+    while st.work.len() > 0
+        decreases fuel,
+    {
+        if fuel == 0 { return Err(cat(b"fuel", b"")); }
+        if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
+        fuel -= 1;
+        let (pc, s, ga) = match st.work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
+        if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
+        if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
+        need = stack_need(&s, need);
+        let (i, n) = match insn_at_x(img, pc) { Some(p) => p, None => { return Err(fail(b"ctasm: undecodable", pc)); } };
+        if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
+        let succ = match post_x(img, seed, d, i, pc, n as u64, &s) {
+            Some(v) => v,
+            None => { return Err(fail(b"ctasm: rule fails", pc)); },
+        };
+        let mut j = 0;
+        while j < succ.len()
+            invariant j <= succ.len(),
+            decreases succ.len() - j,
+        {
+            let b = &succ[j].1;
+            let mut fz = st.fuel;
+            let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
+            st.fuel = fz;
+            match e {
+                Some(e) => {
+                    if e.dead.is_none() {
+                        let f = facts_of(&e, &wins(b));
+                        absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), f);
+                    }
+                },
+                None => absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), gnone()),
+            }
+            j += 1;
+        }
+    }
+    Ok((st, need, fuel))
+}
+
+// ---- the certificate's gdom part ----
+
+/// Witnesses for every fact and congruence of `gt` (entry `c`) from the edge's rows `e` to `b`, checked against
+/// `q`; on a failure, the index of the first fact (`Err(Some(k))`) or congruence (`Err(None)`, the `k`-th by `bad`)
+/// that has none.
+fn cover(q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, b: &AbsState, c: &AbsState, gt: &GRel, fuel: &mut u64, bad: &mut Vec<usize>, badc: &mut Vec<usize>) -> Option<(Vec<FWit>, Vec<CWit>)> {
+    if b.gpr.len() != 16 || c.gpr.len() != 16 { return None; }
+    let mut fw: Vec<FWit> = Vec::new();
+    let mut ok = true;
+    let mut k = 0;
+    while k < gt.fs.len()
+        invariant k <= gt.fs.len(), b.gpr.len() == 16, c.gpr.len() == 16,
+        decreases gt.fs.len() - k,
+    {
+        let f = &gt.fs[k];
+        let mut got = false;
+        if tgt_ok_x(b, c, &f.ts) {
+            let ts = post_of(&f.ts);
+            let w = if ts.len() == 0 {
+                if f.c <= 0 { Some(FWit { li: Vec::new(), le: Vec::new(), mu: 1 }) } else { None }
+            } else {
+                match wit(rows, &ts, f.c, WCAP, fuel) { Some((li, le, mu)) => fwit_of(&li, &le, mu), None => None }
+            };
+            match w {
+                Some(w) => { if farkas_x(q, &w, &lpost_x(f)) { fw.push(w); got = true; } },
+                None => {},
+            }
+        }
+        if !got { ok = false; bad.push(k); }
+        k += 1;
+    }
+    let mut cw: Vec<CWit> = Vec::new();
+    let mut k = 0;
+    while k < gt.cs.len()
+        invariant k <= gt.cs.len(), b.gpr.len() == 16, c.gpr.len() == 16,
+        decreases gt.cs.len() - k,
+    {
+        let x = &gt.cs[k];
+        let mut got = false;
+        if tgt_ok_x(b, c, &x.ts) {
+            let ts = post_of(&x.ts);
+            let lc = cpost_x(x);
+            let mut z = 0;
+            while z < crs.len() && !got
+                invariant z <= crs.len(),
+                decreases crs.len() - z,
+            {
+                if scale_of(&crs[z].ts, &ts) == 1 && ts.len() == x.ts.len() {
+                    match cwit_of(&crs[z].kc, &crs[z].ke) {
+                        Some(w) => { if cwit_x(q, &w, &lc) { cw.push(w); got = true; } },
+                        None => {},
+                    }
+                }
+                z += 1;
+            }
+        }
+        if !got { ok = false; badc.push(k); }
+        k += 1;
+    }
+    if ok { Some((fw, cw)) } else { None }
+}
+
+/// Removes the facts `bad` and congruences `badc` name from `g`, and the NUM facts no longer among its facts from `c`.
+fn drop_facts(g: &mut GRel, c: &mut AbsState, bad: &Vec<usize>, badc: &Vec<usize>) {
+    let mut fs: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < g.fs.len()
+        invariant k <= g.fs.len(),
+        decreases g.fs.len() - k,
+    {
+        if !has_ix(bad, k) { fs.push(clone_gf(&g.fs[k])); }
+        k += 1;
+    }
+    let mut cs: Vec<GC> = Vec::new();
+    let mut k = 0;
+    while k < g.cs.len()
+        invariant k <= g.cs.len(),
+        decreases g.cs.len() - k,
+    {
+        if !has_ix(badc, k) { cs.push(clone_gc(&g.cs[k])); }
+        k += 1;
+    }
+    g.fs = fs;
+    g.cs = cs;
+    let mut nf: Vec<Fact> = Vec::new();
+    let mut k = 0;
+    while k < c.rel.facts.len()
+        invariant k <= c.rel.facts.len(),
+        decreases c.rel.facts.len() - k,
+    {
+        let f = c.rel.facts[k];
+        let mut ts: Vec<(Var, i128)> = Vec::new();
+        ts.push((f.t0.v, f.t0.a as i128));
+        ts.push((f.t1.v, f.t1.a as i128));
+        ts.push((f.t2.v, f.t2.a as i128));
+        let mut z = 0;
+        while z < g.fs.len() && !(eq_vt(&g.fs[z].ts, &ts) && g.fs[z].c == f.c)
+            invariant z <= g.fs.len(),
+            decreases g.fs.len() - z,
+        { z += 1; }
+        if z < g.fs.len() { nf.push(f); }
+        k += 1;
+    }
+    c.rel.facts = nf;
+}
+
+fn has_ix(v: &Vec<usize>, x: usize) -> bool {
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    {
+        if v[k] == x { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// The witness of successor `(p2, b)` from premises `q` and rows: the first entry at `p2` above `b` whose facts it
+/// covers; else the facts it does not cover of the first entry above `b` (`Err`), or none above it (`Err` of `None`).
+fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, p2: u64, b: &AbsState, fuel: &mut u64)
+    -> Result<(u64, Vec<FWit>, Vec<CWit>), Option<(usize, Vec<usize>, Vec<usize>)>>
+{
+    let lb = crate::infer::lower_bound(at, p2);
+    let mut first: Option<(usize, Vec<usize>, Vec<usize>)> = None;
+    let mut k = lb;
+    while k < at.len() && at[k].0 == p2
+        invariant lb <= k <= at.len(),
+        decreases at.len() - k,
+    {
+        if k < gs.len() && le_base_x(b, &at[k].1) {
+            let mut bad: Vec<usize> = Vec::new();
+            let mut badc: Vec<usize> = Vec::new();
+            match cover(q, rows, crs, b, &at[k].1, &gs[k], fuel, &mut bad, &mut badc) {
+                Some((fw, cw)) => { return Ok((k as u64, fw, cw)); },
+                None => { if first.is_none() { first = Some((k, bad, badc)); } },
+            }
+        }
+        k += 1;
+    }
+    Err(first)
+}
+
+/// Drops the facts `bad` and congruences `badc` of entry `k2`.
+fn drop_at(st: &mut GSt, k2: usize, bad: &Vec<usize>, badc: &Vec<usize>) {
+    if k2 < st.gs.len() && k2 < st.at.len() {
+        let mut g = clone_grel(&st.gs[k2]);
+        let mut c = clone_state(&st.at[k2].1);
+        drop_facts(&mut g, &mut c, bad, badc);
+        let p2 = st.at[k2].0;
+        st.gs.set(k2, g);
+        st.at.set(k2, (p2, c));
+    }
+}
+
+/// Entry `k`'s gdom part, or `None` when an edge could not cover its target's facts (those are dropped).
+fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<Option<GEnt>, Vec<u8>> {
+    if k >= st.at.len() || k >= st.gs.len() { return Err(cat(b"gdom: entries", b"")); }
+    let pc = st.at[k].0;
+    let a = clone_state(&st.at[k].1);
+    if !wf_x(&a) || !ranges_ok_x(&a) { return Err(fail(b"ctasm: ill-formed state", pc)); }
+    let (i, n) = match insn_at_x(img, pc) { Some(p) => p, None => { return Err(fail(b"ctasm: undecodable", pc)); } };
+    if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
+    let succ = match post_x(img, seed, d, i, pc, n as u64, &a) { Some(v) => v, None => { return Err(fail(b"ctasm: rule fails", pc)); } };
+    let ga = clone_grel(&st.gs[k]);
+    let mut wits: Vec<EdgeWit> = Vec::new();
+    let mut j = 0;
+    while j < succ.len()
+        invariant j <= succ.len(),
+        decreases succ.len() - j,
+    {
+        let b = &succ[j].1;
+        let mut fz = st.fuel;
+        let e = match edge(img, seed, d, i, pc, n as u64, &a, &ga, j, b, &mut fz) { Some(e) => e, None => { return Err(fail(b"gdom: premises", pc)); } };
+        st.fuel = fz;
+        let w = match &e.dead {
+            Some(r) => match fwit_of(&r.li, &r.le, 1) {
+                Some(w) => { if dead_x(&e.p, &w) { Some(EdgeWit::Dead(w)) } else { None } },
+                None => None,
+            },
+            None => None,
+        };
+        match w {
+            Some(w) => wits.push(w),
+            None => {
+                let q = match j2_prem_x(clone_prem(&e.p), &e.d, &e.j2) { Some(q) => q, None => { return Err(fail(b"gdom: j2", pc)); } };
+                let mut fz = st.fuel;
+                let t = target(&st.at, &st.gs, &q, &e.rows, &e.crs, succ[j].0, b, &mut fz);
+                st.fuel = fz;
+                match t {
+                    Ok((k2, fw, cw)) => {
+                        let j2 = match &e.j2 { Some(x) => Some(J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg) }), None => None };
+                        wits.push(EdgeWit::To { k: k2, j2, fw, cw });
+                    },
+                    Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); return Ok(None); },
+                    Err(None) => { return Err(fail(b"gdom: uncovered successor of", pc)); },
+                }
+            },
+        }
+        j += 1;
+    }
+    Ok(Some(GEnt { rel: ga, wit: wits }))
+}
+
+/// The seed's witness, or `None` when the seed could not cover its entry's facts (those are dropped).
+fn emit_seed(sym: u64, seed: &Seed, st: &mut GSt) -> Result<Option<EdgeWit>, Vec<u8>> {
+    let s0 = seed_state_x(seed);
+    let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return Err(cat(b"gdom: seed premises", b"")); } };
+    let skip: Vec<bool> = Vec::new();
+    let mut s = sys_of(&p, &skip, st.fuel);
+    project(&mut s, CAP);
+    st.fuel = s.fuel;
+    let mut fz = st.fuel;
+    let t = target(&st.at, &st.gs, &p, &s.ri, &s.rc, sym, &s0, &mut fz);
+    st.fuel = fz;
+    match t {
+        Ok((k0, fw, cw)) => Ok(Some(EdgeWit::To { k: k0, j2: None, fw, cw })),
+        Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); Ok(None) },
+        Err(None) => Err(cat(b"gdom: seed uncovered", b"")),
+    }
+}
+
+/// The gdom part of a fixpoint, dropping facts some edge cannot witness until every edge has its witness.
+fn emit(img: &Image, sym: u64, seed: &Seed, d: u64, st: &mut GSt) -> Result<(Vec<GEnt>, EdgeWit), Vec<u8>> {
+    let mut round: u64 = 0;
+    while round < 64
+        decreases 64 - round,
+    {
+        round += 1;
+        let mut out: Vec<GEnt> = Vec::new();
+        let mut changed = false;
+        let n = st.at.len();
+        let mut k = 0;
+        while k < n && !changed
+            invariant k <= n,
+            decreases n - k,
+        {
+            match emit_at(img, seed, d, st, k) {
+                Ok(Some(g)) => out.push(g),
+                Ok(None) => { changed = true; },
+                Err(e) => { return Err(e); },
+            }
+            k += 1;
+        }
+        if !changed {
+            match emit_seed(sym, seed, st) {
+                Ok(Some(w)) => { return Ok((out, w)); },
+                Ok(None) => {},
+                Err(e) => { return Err(e); },
+            }
+        }
+    }
+    Err(cat(b"gdom: witnesses did not settle", b""))
+}
+
+fn clone_fwit(w: &FWit) -> FWit { FWit { li: crate::taint_ops::clone_vec(&w.li), le: crate::taint_ops::clone_vec(&w.le), mu: w.mu } }
+
+fn clone_cwit(w: &CWit) -> CWit { CWit { kc: crate::taint_ops::clone_vec(&w.kc), ke: crate::taint_ops::clone_vec(&w.ke) } }
+
+/// A certificate with a gdom part (`judge::cert_ok`'s second form), or why not.
+pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec<u8>> {
+    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128) { Ok(x) => x, Err(e) => { return Err(e); } };
+    match run(img, sym, seed, left, need) {
+        Ok((mut st, need2, _)) => {
+            let depth = if need2 > need { need2 } else { need };
+            if depth != need { return Err(cat(b"gdom: stack depth moved", b"")); }
+            let (g, g0) = match emit(img, sym, seed, depth, &mut st) { Ok(x) => x, Err(e) => { return Err(e); } };
+            Ok(Cert { at: st.at, depth, g, g0: Some(g0) })
+        },
+        Err(e) => Err(e),
+    }
+}
+
+} // verus!
