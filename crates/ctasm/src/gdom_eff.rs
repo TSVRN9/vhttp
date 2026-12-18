@@ -548,6 +548,7 @@ proof fn lemma_r1_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, q: nat)
 }
 
 /// `p_rem`'s `and` part.
+#[verifier::spinoff_prover]
 proof fn lemma_r1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, d: Gpr, q: nat)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j), andm(i) == Some((d, q)), uv(a.gpr[gi(d)]), uv(succ[j].1.gpr[gi(d)]),
     ensures ({
@@ -583,6 +584,21 @@ proof fn lemma_shr_val(i: Instr, s: MState, t: MState, d: Gpr, k: u8)
 {
 }
 
+/// What a step of `shr $k, d` writes.
+#[verifier::spinoff_prover]
+proof fn lemma_shr_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, d: Gpr, k: u8)
+    requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), shr_t(i) == Some(k), wd(i) == Some(d),
+        s.gpr.len() == 16, step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+    ensures t.gpr[gi(d)] as int == s.gpr[gi(d)] as int / pow2(k as nat) as int, 1 <= k <= 16,
+{
+    hide(step);
+    hide(at_pc);
+    hide(val_alu);
+    hide(shr_t);
+    lemma_shr_val(i, s, t, d, k);
+    lemma_step_alu(e, f, pc, s, i, n, t);
+}
+
 /// The `shr` facts from `m*Post <= Pre <= m*Post + m - 1`.
 proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, m: int)
     requires nn(qd) >= m * nn(pd), nn(qd) <= m * nn(pd) + m - 1,
@@ -598,6 +614,7 @@ proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, m: int)
 }
 
 /// `p_rem`'s `shr` part.
+#[verifier::spinoff_prover]
 proof fn lemma_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, d: Gpr, k: u8)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j), shr_t(i) == Some(k), wd(i) == Some(d), uv(a.gpr[gi(d)]), uv(succ[j].1.gpr[gi(d)]),
     ensures ({
@@ -612,15 +629,13 @@ proof fn lemma_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
     hide(desc);
     hide(step);
     hide(shr_t);
-    hide(val_alu);
     hide(rep);
     hide(uv);
     hide(at_pc);
     lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
     let b = succ[j].1;
     lemma_gpr_of(d);
-    lemma_shr_val(i, s, t, d, k);
-    lemma_step_alu(e, f, pc, s, i, n, t);
+    lemma_shr_step(e, f, pc, s, i, n, t, d, k);
     assert(val_ok(f, b.gpr[gi(d)], t.gpr[gi(d)]));
     lemma_rel_gen_shift(f, a.gpr[gi(d)], b.gpr[gi(d)], s.gpr[gi(d)], t.gpr[gi(d)], k);
     lemma_r2_lin(nu2(e, f, a, s, b, t), EV::Post(Var::G(d)), EV::Pre(Var::G(d)), pow2(k as nat) as int);
