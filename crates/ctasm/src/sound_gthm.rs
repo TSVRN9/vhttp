@@ -209,28 +209,111 @@ pub proof fn lemma_cert_ct_g(img: Image, sym: u64, seed: Seed, cert: Cert)
 {
     hide(cert_ok);
     let d = cert.depth as nat;
-    let e = env(img, seed, d);
-    let (at, g) = (cert.at@, cert.g@);
-    let k = lemma_gpart(img, sym, seed, cert);
-    lemma_dec_sound(e);
-    crate::sound_entry::lemma_entry_sound(img, seed, d);
-    lemma_gsteps(e);
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
         #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) implies
             !(run_root(ctx_of(img, b), s1, ret, rsp(s1), n).outcome is Faulted)
             && !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted)
             && same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)) by {
-        let f = frame_of(seed, b, ret, s1);
-        lemma_frame_of(seed, b, ret, s1);
-        assert(rel(e, f, seed_state(seed), s1, s2));
-        assert(grel_ok(e, f, at[k].1@, g[k].rel@, s1));
-        assert(grel_ok(e, f, at[k].1@, g[k].rel@, s2));
-        lemma_le_desc(e, f, seed_state(seed), at[k].1@, s1);
-        lemma_le_desc(e, f, seed_state(seed), at[k].1@, s2);
-        lemma_le_agree(e, f, seed_state(seed), at[k].1@, s1, s2);
-        lemma_run2g(e, f, at, g, k, s1, s2, n);
+        lemma_root_g(img, sym, seed, cert, b, ret, s1, s2, n);
     }
+}
+
+/// `lemma_cert_ct_g` for one pair of root runs.
+#[verifier::spinoff_prover]
+proof fn lemma_root_g(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret: u64, s1: MState, s2: MState, n: nat)
+    requires
+        cert_ok(img, sym, seed, cert), cert.g@.len() > 0,
+        steps_all(env(img, seed, cert.depth as nat)),
+        entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
+        pub_eq(img, b, seed, s1, s2),
+    ensures
+        !(run_root(ctx_of(img, b), s1, ret, rsp(s1), n).outcome is Faulted),
+        !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted),
+        same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)),
+{
+    let d = cert.depth as nat;
+    let e = env(img, seed, d);
+    let f = frame_of(seed, b, ret, s1);
+    let k = lemma_root_seed(img, sym, seed, cert, b, ret, s1, s2);
+    lemma_dec_sound(e);
+    lemma_gsteps(e);
+    lemma_run2g(e, f, cert.at@, cert.g@, k, s1, s2, n);
+}
+
+/// The root entry `k`: both runs start in its state with `grel_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_root_seed(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret: u64, s1: MState, s2: MState) -> (k: int)
+    requires
+        cert_ok(img, sym, seed, cert), cert.g@.len() > 0,
+        entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
+        pub_eq(img, b, seed, s1, s2),
+    ensures ({
+        let (e, f, at, g) = (env(img, seed, cert.depth as nat), frame_of(seed, b, ret, s1), cert.at@, cert.g@);
+        &&& gall(e, at, g) && g.len() == at.len() && 0 <= k < at.len()
+        &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s1)
+        &&& s1.rip == wrap(f.b + at[k].0) && rel(e, f, at[k].1@, s1, s2)
+        &&& grel_ok(e, f, at[k].1@, g[k].rel@, s1) && grel_ok(e, f, at[k].1@, g[k].rel@, s2)
+    }),
+{
+    let d = cert.depth as nat;
+    let e = env(img, seed, d);
+    let at = cert.at@;
+    let f = frame_of(seed, b, ret, s1);
+    let k = lemma_root_ent(img, sym, seed, cert, b, ret, s1, s2);
+    lemma_le_desc(e, f, seed_state(seed), at[k].1@, s1);
+    lemma_le_desc(e, f, seed_state(seed), at[k].1@, s2);
+    lemma_le_agree(e, f, seed_state(seed), at[k].1@, s1, s2);
+    k
+}
+
+/// The root entry `k`: the seed state relates both runs, and `g[k]` holds of both.
+#[verifier::spinoff_prover]
+proof fn lemma_root_ent(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret: u64, s1: MState, s2: MState) -> (k: int)
+    requires
+        cert_ok(img, sym, seed, cert), cert.g@.len() > 0,
+        entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
+        pub_eq(img, b, seed, s1, s2),
+    ensures ({
+        let (e, f, at, g) = (env(img, seed, cert.depth as nat), frame_of(seed, b, ret, s1), cert.at@, cert.g@);
+        &&& gall(e, at, g) && g.len() == at.len() && 0 <= k < at.len() && at[k].0 == sym
+        &&& le_base(seed_state(seed), at[k].1@)
+        &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s1)
+        &&& rel(e, f, seed_state(seed), s1, s2)
+        &&& grel_ok(e, f, at[k].1@, g[k].rel@, s1) && grel_ok(e, f, at[k].1@, g[k].rel@, s2)
+    }),
+{
+    hide(cert_ok);
+    hide(gall);
+    hide(st_gedge);
+    hide(desc);
+    hide(entry_ok);
+    hide(pub_eq);
+    let d = cert.depth as nat;
+    let e = env(img, seed, d);
+    let (at, g) = (cert.at@, cert.g@);
+    let k = lemma_gpart(img, sym, seed, cert);
+    crate::sound_entry::lemma_entry_sound(img, seed, d);
+    lemma_gsteps(e);
+    let f = frame_of(seed, b, ret, s1);
+    lemma_frame_of(seed, b, ret, s1);
+    assert(rel(e, f, seed_state(seed), s1, s2));
+    lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s1);
+    assert(crate::sound_entry::entries(img, b, sym, ret, seed, d, s1, s2)) by { reveal(crate::sound_entry::entries); }
+    crate::sound_entry::lemma_frame_eq(img, b, sym, ret, seed, d, s1, s2);
+    lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s2);
+    k
+}
+
+
+/// `st_gseed` at the seed's witness.
+#[verifier::spinoff_prover]
+proof fn lemma_root_grel(e: Env, f: Frame, sym: u64, seed: Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, s: MState)
+    requires
+        st_gseed(e), gseed_ok(sym, seed, at, g, w), desc(e, f, seed_state(seed), s),
+        entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s), f == frame_of(seed, f.b, f.ret, s),
+    ensures w matches Some(EdgeWit::To { k, .. }) && (k as int) < at.len() && grel_ok(e, f, at[k as int].1@, g[k as int].rel@, s),
+{
 }
 
 } // verus!
