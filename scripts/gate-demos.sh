@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 set -o pipefail
+# a failing command that set -e stops on is named, never a silent exit (RCA 2026-12-17-gate-demos-silent-exit)
+trap 'echo "gate-demos: line $LINENO: a command failed (exit $?)" >&2' ERR
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
@@ -1966,7 +1968,8 @@ expect_pass "declassify-binary: the real build" db
 k=$(awk -F'\t' '$2 == "crypto::ecdsa::p256_ecdsa_sign" { print $1 }' "$tmp/db/syms")
 [ -n "$k" ] && [ -f "$tmp/db/fn/$k" ] || die "declassify-binary: no p256_ecdsa_sign in the real build's split"
 cp "$tmp/db/fn/$k" "$tmp/db/keep"
-l=$(grep -n -m1 '^R_X86_64_PLT32 crypto::ct::declassify::<u64>-0x4$' "$tmp/db/fn/$k" | cut -d: -f1)
+# either relocation form declassify-binary.sh accepts: the demangled symbol, or (same codegen unit) the instance's section symbol
+l=$(grep -n -m1 -E '^R_X86_64_PLT32 (crypto::ct::declassify::<u64>|\.text\._RINvNtCs[0-9A-Za-z]+_6crypto2ct10declassifyyEB[0-9A-Za-z]*_)-0x4$' "$tmp/db/fn/$k" | cut -d: -f1 || true)
 [ -n "$l" ] || die "declassify-binary: p256_ecdsa_sign calls no declassify::<u64>"
 sed -i "$((l - 1)),${l}d" "$tmp/db/fn/$k"
 expect_fail "declassify-binary: a declassify call deleted from p256_ecdsa_sign" "crypto::ecdsa::p256_ecdsa_sign has 4 declassify sites but 3 calls" db
