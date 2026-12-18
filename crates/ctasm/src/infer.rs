@@ -165,9 +165,62 @@ pub fn ptr_clamp(img: &Image, lens: &Vec<(i128, i128)>, k: Kind, jn: Range, w: R
     }
 }
 
-/// The widening `w` of a join `jn`, its numbers' bounds pulled to thresholds (`thr_range`), its pointers' to their
-/// regions (`ptr_clamp`).
-pub fn thr_x(img: &Image, ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
+/// The `cmp` constants of the function holding `pc`, cached by its start.
+fn fn_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, out: &mut Vec<i128>) {
+    if let Some((lo, hi)) = fn_span(img, pc) {
+        let mut c = 0;
+        while c < cache.len() && cache[c].0 != lo
+            invariant c <= cache.len(),
+            decreases cache.len() - c,
+        { c += 1; }
+        if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
+        if c < cache.len() {
+            let v = &cache[c].1;
+            let mut k = 0;
+            while k < v.len()
+                invariant k <= v.len(),
+                decreases v.len() - k,
+            { out.push(v[k]); k += 1; }
+        }
+    }
+}
+
+/// The caller's widening thresholds for `pc` in context `s`: the `cmp` constants of the innermost code address on the
+/// stack at or above `rsp`. A callee joins its caller's loop counters (callee-saved spills, live registers) once per
+/// iteration of the caller, so they need the caller's bounds, which the callee's own constants lack (INF-3:
+/// expand_key's `cmp $0x2d,%rbx` widened to infinity in `sbox_ct`). Only the nearest caller's, and `thr2_x` applies them
+/// only to callee-saved registers and stack slots, the values a callee passes through.
+pub fn caller_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, s: &AbsState) -> (r: Vec<i128>) {
+    let mut out: Vec<i128> = Vec::new();
+    if s.gpr.len() == 16 && matches!(s.gpr[4].kind, Kind::Ptr(Region::Stack)) {
+        let sp = s.gpr[4].range.lo;
+        let mut best: Option<(i128, u64)> = None;
+        let mut k = 0;
+        while k < s.stk.len()
+            invariant k <= s.stk.len(),
+            decreases s.stk.len() - k,
+        {
+            if let Kind::Code(x) = s.stk[k].1.kind {
+                let o = s.stk[k].0;
+                if o >= sp && match best { Some((b, _)) => o < b, None => true } { best = Some((o, x)); }
+            }
+            k += 1;
+        }
+        if let Some((_, x)) = best { fn_consts(img, cache, x, &mut out); }
+    }
+    out
+}
+
+/// `thr_range` over the thresholds `own` and `fb` together (each only tightens a widened bound).
+fn thr2_range(own: &Vec<i128>, fb: &Vec<i128>, jn: Range, w: Range) -> (r: Range) {
+    let a = thr_range(own, jn, w);
+    let b = thr_range(fb, jn, w);
+    Range { lo: if a.lo > b.lo { a.lo } else { b.lo }, hi: if a.hi < b.hi { a.hi } else { b.hi }, lt: a.lt }
+}
+
+/// The widening `w` of a join `jn`, its pointers' bounds pulled to their regions (`ptr_clamp`) and its numbers' to thresholds (`thr2_range`): the function's own thresholds and, for callee-saved registers and stack slots, the
+/// caller's (`caller_consts`).
+pub fn thr2_x(img: &Image, own: &Vec<i128>, fb: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut w = w;
     let (ng, ns) = (w.gpr.len(), w.stk.len());
     let mut k = 0;
@@ -177,7 +230,11 @@ pub fn thr_x(img: &Image, ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: Abs
     {
         let v = w.gpr[k];
         if v.kind == Kind::Num && jn.gpr[k].kind == Kind::Num {
-            w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: thr_range(ts, jn.gpr[k].range, v.range) });
+            // the caller's thresholds only for callee-saved registers (rbx, rbp, r12-r15): the values a callee passes
+            // through for its caller
+            let cs = k == 3 || k == 5 || k >= 12;
+            let r = if cs { thr2_range(own, fb, jn.gpr[k].range, v.range) } else { thr_range(own, jn.gpr[k].range, v.range) };
+            w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: r });
         } else if v.kind == jn.gpr[k].kind {
             w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: ptr_clamp(img, &jn.lens, v.kind, jn.gpr[k].range, v.range) });
         }
@@ -190,11 +247,19 @@ pub fn thr_x(img: &Image, ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: Abs
     {
         let (o, v) = w.stk[k];
         if o == jn.stk[k].0 && v.kind == Kind::Num && jn.stk[k].1.kind == Kind::Num {
-            w.stk.set(k, (o, AbsVal { sec: v.sec, kind: v.kind, range: thr_range(ts, jn.stk[k].1.range, v.range) }));
+            w.stk.set(k, (o, AbsVal { sec: v.sec, kind: v.kind, range: thr2_range(own, fb, jn.stk[k].1.range, v.range) }));
         }
         k += 1;
     }
     w
+}
+
+/// The widening thresholds at `pc` in context `s`, own and caller's, applied to `w` (the widening of the join `jn`).
+pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &AbsState, jn: &AbsState, w: AbsState) -> (r: AbsState) {
+    let mut own: Vec<i128> = Vec::new();
+    fn_consts(img, cache, pc, &mut own);
+    let fb = caller_consts(img, cache, s);
+    thr2_x(img, &own, &fb, jn, w)
 }
 
 /// Record `s` at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
@@ -220,16 +285,8 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
             let d = at[k].1.depth;
             let mut j = join_x(&at[k].1, &s, d >= 3);
             if d >= 3 {
-                if let Some((lo, hi)) = fn_span(img, pc) {
-                    let mut c = 0;
-                    while c < cache.len() && cache[c].0 != lo
-                        invariant c <= cache.len(),
-                        decreases cache.len() - c,
-                    { c += 1; }
-                    if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
-                    let jn = join_x(&at[k].1, &s, false);
-                    j = thr_x(img, &cache[c].1, &jn, j);
-                }
+                let jn = join_x(&at[k].1, &s, false);
+                j = thr_ctx_x(img, cache, pc, &s, &jn, j);
             }
             // the windows moved (thresholds, R-W5): the facts are the entry's and `s`'s that keep their meaning in `j`
             j = crate::infer_norm::wide_x(j);
