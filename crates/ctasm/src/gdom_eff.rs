@@ -599,18 +599,44 @@ proof fn lemma_shr_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
     lemma_step_alu(e, f, pc, s, i, n, t);
 }
 
-/// The `shr` facts from `m*Post <= Pre <= m*Post + m - 1`.
-proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, m: int, y: int, x: int)
-    requires nn(pd) == y, nn(qd) == x, x >= m * y, x <= m * y + m - 1,
-    ensures
-        gholds(nn, LF { ts: seq![(pd, m), (qd, -1int)], c: 0 }),
-        gholds(nn, LF { ts: sc(seq![(pd, m), (qd, -1int)], -1), c: -(m - 1) }),
+/// The `shr` facts from `2^k*Post <= Pre <= 2^k*Post + 2^k - 1`.
+proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, k: u8, y: int, x: int)
+    requires nn(pd) == y, nn(qd) == x, x >= pow2(k as nat) * y, x <= pow2(k as nat) * y + pow2(k as nat) - 1,
+    ensures ({
+        let m = pow2(k as nat) as int;
+        &&& gholds(nn, LF { ts: seq![(pd, m), (qd, -1int)], c: 0 })
+        &&& gholds(nn, LF { ts: sc(seq![(pd, m), (qd, -1int)], -1), c: -(m - 1) })
+    }),
 {
-    let x = seq![(pd, m), (qd, -1int)];
-    assert(sc(x, -1) =~= seq![(pd, -1 * m), (qd, -1 * -1int)]);
+    let m = pow2(k as nat) as int;
+    let xs = seq![(pd, m), (qd, -1int)];
+    assert(sc(xs, -1) =~= seq![(pd, -1 * m), (qd, -1 * -1int)]);
     lemma_gl2(nn, pd, m, qd, -1);
     lemma_gl2(nn, pd, -1 * m, qd, -1 * -1int);
-    assert((-1 * m) * nn(pd) == -(m * nn(pd))) by (nonlinear_arith);
+    assert((-1 * m) * y == -(m * y)) by (nonlinear_arith);
+}
+
+/// `shr $k, d`'s representatives: `2^k*Post <= Pre <= 2^k*Post + 2^k - 1`.
+#[verifier::spinoff_prover]
+proof fn lemma_shr_reps(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, d: Gpr, k: u8)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), shr_t(i) == Some(k), wd(i) == Some(d), uv(a.gpr[gi(d)]), uv(succ[j].1.gpr[gi(d)]),
+    ensures
+        rep(f, a.gpr[gi(d)], s.gpr[gi(d)]) >= pow2(k as nat) * rep(f, succ[j].1.gpr[gi(d)], t.gpr[gi(d)]),
+        rep(f, a.gpr[gi(d)], s.gpr[gi(d)]) <= pow2(k as nat) * rep(f, succ[j].1.gpr[gi(d)], t.gpr[gi(d)]) + pow2(k as nat) - 1,
+{
+    hide(gctx);
+    hide(desc);
+    hide(step);
+    hide(shr_t);
+    hide(rep);
+    hide(uv);
+    hide(at_pc);
+    lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
+    let b = succ[j].1;
+    lemma_gpr_of(d);
+    lemma_shr_step(e, f, pc, s, i, n, t, d, k);
+    assert(val_ok(f, b.gpr[gi(d)], t.gpr[gi(d)]));
+    lemma_rel_gen_shift(f, a.gpr[gi(d)], b.gpr[gi(d)], s.gpr[gi(d)], t.gpr[gi(d)], k);
 }
 
 /// `p_rem`'s `shr` part.
@@ -626,21 +652,12 @@ proof fn lemma_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
     }),
 {
     hide(gctx);
-    hide(desc);
-    hide(step);
-    hide(shr_t);
     hide(rep);
-    hide(uv);
-    hide(at_pc);
-    lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
+    lemma_shr_reps(e, f, pc, a, s, i, n, succ, t, j, d, k);
     let b = succ[j].1;
-    lemma_gpr_of(d);
-    lemma_shr_step(e, f, pc, s, i, n, t, d, k);
-    assert(val_ok(f, b.gpr[gi(d)], t.gpr[gi(d)]));
-    lemma_rel_gen_shift(f, a.gpr[gi(d)], b.gpr[gi(d)], s.gpr[gi(d)], t.gpr[gi(d)], k);
     let y = rep(f, b.gpr[gi(d)], t.gpr[gi(d)]);
     let x = rep(f, a.gpr[gi(d)], s.gpr[gi(d)]);
-    lemma_r2_lin(nu2(e, f, a, s, b, t), EV::Post(Var::G(d)), EV::Pre(Var::G(d)), pow2(k as nat) as int, y, x);
+    lemma_r2_lin(nu2(e, f, a, s, b, t), EV::Post(Var::G(d)), EV::Pre(Var::G(d)), k, y, x);
 }
 
 /// `p_rem`'s wrap part.
