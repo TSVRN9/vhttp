@@ -63,7 +63,7 @@ pub proof fn lemma_g_steps(e: Env)
     assert forall|f: Frame, pc: u64, a: AbsSt, ga: GRelS, s: MState| #[trigger] g_one(e, f, pc, a, ga, s) by {
         if let Some((i, n)) = insn_at(e.img, pc) {
             if let Some(succ) = post(e, i, pc, n, a) {
-                if at_pc(e, f, pc, s) && desc(e, f, a, s) && grel_ok(e, f, a, ga, s) {
+                if at_pc(e, f, pc, s) && desc(e, f, a, s) && crate::rel::rel_ok(e, f, a, s) && grel_ok(e, f, a, ga, s) {
                     if let StepOut::Next(t, ev) = step(ctx_of(e.img, f.b), s) {
                         assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies
                             prem_holds(nu2(e, f, a, s, succ[j].1, t), gprem(e, i, pc, n, a, ga, j, succ[j].1))
@@ -174,6 +174,20 @@ pub proof fn lemma_gdom(e: Env)
     lemma_g_steps(e);
     lemma_gedge(e);
     lemma_gseed(e);
+}
+
+/// L1 to L9, from the fills (G1: `gdom_arith`; G2: `gdom_eff`; G3: `gdom_edge`).
+pub proof fn lemma_st_gdom()
+    ensures st_gdom(),
+{
+    crate::gdom_arith::lemma_g1();
+    crate::gdom_edge::lemma_p_pre();
+    crate::gdom_edge::lemma_gmean();
+    crate::gdom_eff::lemma_p_xfer();
+    crate::gdom_eff::lemma_p_frame();
+    crate::gdom_edge::lemma_p_edge();
+    crate::gdom_edge::lemma_p_bound();
+    crate::gdom_eff::lemma_p_rem();
 }
 
 } // verus!

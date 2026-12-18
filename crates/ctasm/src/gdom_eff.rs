@@ -2,10 +2,8 @@
 //! hold over a step.
 //! - `lemma_p_rem`: `st_p_rem`. `and $2^q-1`'s remainder, `shr`'s quotient (`sound_rel_alu::lemma_rel_gen_shift`) and
 //!   the affine value mod 2^64, from what an ALU step writes (`sound_rel_alu::lemma_step_alu`).
-//! - `lemma_p_xfer`, `lemma_p_frame`: L5 and L6 under `gctx_r`, which is `gctx` with the entry's facts holding
-//!   (`rel::rel_ok`). A store's or a load's slot is `judge_mem::acc`'s, and `acc` may bound an access by a fact of
-//!   `a.rel` (`span_rel`): without the facts a store `acc` puts in a view can land on a stack slot, so `st_p_frame`
-//!   over `gctx` alone does not hold (G2 report). With `rel_ok` in `gctx`, `st_p_frame_r` is `st_p_frame`.
+//! - `lemma_p_xfer`, `lemma_p_frame`: L5 and L6. A store's or a load's slot is `judge_mem::acc`'s, and `acc` may bound
+//!   an access by a fact of `a.rel` (`span_rel`), so both read `gctx`'s `rel::rel_ok` (COORD-CT50).
 use crate::gdom::*;
 use crate::rel::Var;
 use vstd::prelude::*;
@@ -53,25 +51,6 @@ use vstd::arithmetic::div_mod::{lemma_div_pos_is_pos, lemma_fundamental_div_mod,
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, lemma_pow2_strictly_increases, pow2};
 
 verus! {
-
-// ---- the antecedent L5 and L6 need ----
-
-/// `gctx` with `a`'s facts holding before the step: `acc` (a store's or a load's slot) may read a span fact of them.
-pub open spec fn gctx_r(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int) -> bool {
-    gctx(e, f, pc, a, s, i, n, succ, t, j) && rel_ok(e, f, a, s)
-}
-
-/// `st_p_xfer` over `gctx_r`.
-pub open spec fn st_p_xfer_r() -> bool {
-    forall|e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
-        #[trigger] gctx_r(e, f, pc, a, s, i, n, succ, t, j) ==> prem_holds(nu2(e, f, a, s, succ[j].1, t), p_xfer(e, i, pc, n, a, succ[j].1))
-}
-
-/// `st_p_frame` over `gctx_r`.
-pub open spec fn st_p_frame_r() -> bool {
-    forall|e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
-        #[trigger] gctx_r(e, f, pc, a, s, i, n, succ, t, j) ==> prem_holds(nu2(e, f, a, s, succ[j].1, t), p_frame(e, i, pc, n, a, succ[j].1))
-}
 
 // ---- short linear forms ----
 
@@ -136,7 +115,7 @@ proof fn lemma_same_mem(e: Env, f: Frame, s: MState, t: MState, v: Var)
 /// Every variable `gkill` spares has the same value after the step.
 #[verifier::spinoff_prover]
 proof fn lemma_gsame(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, v: Var)
-    requires gctx_r(e, f, pc, a, s, i, n, succ, t, j), !gkill(e, i, pc, n, a)(v),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), !gkill(e, i, pc, n, a)(v),
     ensures same_at(e, f, s, t, v),
 {
     hide(step);
@@ -179,7 +158,7 @@ proof fn lemma_gsame(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n
 
 /// A variable `p_frame` names has one value before and after.
 proof fn lemma_gkept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, v: Var)
-    requires gctx_r(e, f, pc, a, s, i, n, succ, t, j), keep_v(a, succ[j].1, gkill(e, i, pc, n, a), v),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), keep_v(a, succ[j].1, gkill(e, i, pc, n, a), v),
     ensures val(e, f, succ[j].1, t, v) == val(e, f, a, s, v),
 {
     let b = succ[j].1;
@@ -192,7 +171,7 @@ proof fn lemma_gkept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n
 
 #[verifier::spinoff_prover]
 proof fn lemma_p_frame_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
-    requires gctx_r(e, f, pc, a, s, i, n, succ, t, j),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), p_frame(e, i, pc, n, a, succ[j].1)),
 {
     let b = succ[j].1;
@@ -210,12 +189,12 @@ proof fn lemma_p_frame_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
     }
 }
 
-/// L6 (`st_p_frame` with the entry's facts).
+/// L6.
 pub proof fn lemma_p_frame()
-    ensures st_p_frame_r(),
+    ensures st_p_frame(),
 {
     assert forall|e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
-        #[trigger] gctx_r(e, f, pc, a, s, i, n, succ, t, j) implies prem_holds(nu2(e, f, a, s, succ[j].1, t), p_frame(e, i, pc, n, a, succ[j].1)) by {
+        #[trigger] gctx(e, f, pc, a, s, i, n, succ, t, j) implies prem_holds(nu2(e, f, a, s, succ[j].1, t), p_frame(e, i, pc, n, a, succ[j].1)) by {
         lemma_p_frame_at(e, f, pc, a, s, i, n, succ, t, j);
     }
 }
@@ -310,7 +289,7 @@ proof fn lemma_x1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
 
 /// `p_xfer`'s spill or reload part.
 proof fn lemma_x2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, d: Var, x: Var)
-    requires gctx_r(e, f, pc, a, s, i, n, succ, t, j), eq_mem(e, i, (pc + n) as u64, a) == Some((d, x)),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), eq_mem(e, i, (pc + n) as u64, a) == Some((d, x)),
     ensures gzero(nu2(e, f, a, s, succ[j].1, t), eq0(d2(EV::Post(d), EV::Pre(x)), 0)),
 {
     hide(step);
@@ -339,7 +318,7 @@ proof fn lemma_x3(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
 
 #[verifier::spinoff_prover]
 proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
-    requires gctx_r(e, f, pc, a, s, i, n, succ, t, j),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), p_xfer(e, i, pc, n, a, succ[j].1)),
 {
     let b = succ[j].1;
@@ -389,12 +368,12 @@ proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     }
 }
 
-/// L5 (`st_p_xfer` with the entry's facts).
+/// L5.
 pub proof fn lemma_p_xfer()
-    ensures st_p_xfer_r(),
+    ensures st_p_xfer(),
 {
     assert forall|e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
-        #[trigger] gctx_r(e, f, pc, a, s, i, n, succ, t, j) implies prem_holds(nu2(e, f, a, s, succ[j].1, t), p_xfer(e, i, pc, n, a, succ[j].1)) by {
+        #[trigger] gctx(e, f, pc, a, s, i, n, succ, t, j) implies prem_holds(nu2(e, f, a, s, succ[j].1, t), p_xfer(e, i, pc, n, a, succ[j].1)) by {
         lemma_p_xfer_at(e, f, pc, a, s, i, n, succ, t, j);
     }
 }

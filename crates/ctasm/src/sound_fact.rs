@@ -71,6 +71,7 @@ pub proof fn lemma_cmp_keep(e: Env, f: Frame, c: CmpFact, s: MState, t: MState)
 }
 
 /// An instruction `keeps` a fact: its step leaves what the fact reads.
+#[verifier::spinoff_prover]
 pub proof fn lemma_keep_exec(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
     requires keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
     ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),

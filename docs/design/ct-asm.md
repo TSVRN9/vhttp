@@ -936,6 +936,9 @@ already carry callee-saved facts through the callee's body. It is added only if 
     that dominates it. The span fact itself is what infer adds to the entry.
   - The soundness invariant `desc ∧ rel_ok` becomes `desc ∧ grel_ok`, using `lemma_gseed` at the root and
     `lemma_gedge` per step.
+  - `gdom_sound::gctx` and `g_one`'s antecedent carry `rel_ok` until then (COORD-CT50): `judge_mem::acc` may bound
+    a store's or a load's slot by a span fact of `a.rel`, so L5 and L6 need it. At the cutover that `rel_ok` becomes
+    `grel_ok`, with the span facts read from `g`.
   - `GEnt.rel` moves into `AbsState.rel`.
 - **Retirement.**
   - **When:** once gdom's check is proved and infer's gdom certs pass every root that passes today (rsa_arith_ok
