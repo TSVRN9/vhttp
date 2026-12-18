@@ -1052,9 +1052,9 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u6
     let mut s0 = seed_state_x(seed);
     s0.rel = none();
     let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL };
-    // the seed's facts: its windows' premises projected (`gdom_cert::seed_prem`)
+    // the seed's facts: its windows' premises and scaled length links projected (`gdom_cert::seed_prem`, as `gseed_x`)
     let mut g0 = gnone();
-    match p_bound_x(&s0, &s0) {
+    match crate::gdom_cert::seed_prem_x(seed) {
         Some(p) => {
             let skip: Vec<bool> = Vec::new();
             let mut s = sys_of(&p, &skip, st.fuel);
@@ -1320,7 +1320,7 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
 /// The seed's witness, or `None` when the seed could not cover its entry's facts (those are dropped).
 fn emit_seed(sym: u64, seed: &Seed, st: &mut GSt) -> Result<Option<EdgeWit>, Vec<u8>> {
     let s0 = seed_state_x(seed);
-    let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return Err(cat(b"gdom: seed premises", b"")); } };
+    let p = match crate::gdom_cert::seed_prem_x(seed) { Some(p) => p, None => { return Err(cat(b"gdom: seed premises", b"")); } };
     let skip: Vec<bool> = Vec::new();
     let mut s = sys_of(&p, &skip, st.fuel);
     project(&mut s, CAP);

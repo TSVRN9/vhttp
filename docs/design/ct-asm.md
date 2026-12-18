@@ -865,11 +865,11 @@ and `gdom_sound.rs`.
 | part | premises | lemma |
 |---|---|---|
 | `p_pre` | the entry's facts and congruences over `Pre` | L4 |
-| `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares that stays `compat` (`rel_mem::keep_v`) | L6 |
+| `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares whose window, of one kind, widens or narrows (`gdom_prem::gkeep`: `keep_v`, or `compat` the other way, as a compare's refinement narrows; either window holds the other, below `2^64` wide, so one raw value is one number in both; L6 takes the narrowed case from `desc` of the successor) | L6 |
 | `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
 | `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `ne_lin`: the `!=` form | L7 |
 | `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form | L8 |
-| `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·r = L(k)` at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
+| `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·Post(r) = Post(L(k))` (Post: seed targets are Post facts) at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
 | `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
 
 The judge side of these (COORD-CT52, GDOM-X):
@@ -881,6 +881,10 @@ The judge side of these (COORD-CT52, GDOM-X):
 - **C4.** `68 id` (`push imm32`, sign-extended) decodes as `Push { src: Imm }`; the push rule is unchanged.
 - **C7.** `x ^ y` of two numbers in `[0, 2^k)` is in `[0, 2^k)` (`judge_post::xor_hi`, `smear`;
   `sound_alu_mov_val::lemma_smear_xor`).
+
+Every premise part and checker extension has a non-vacuity witness in `crates/ctasm/tests/witness.rs` (COORD-CT63
+policy): a fixture `ginfer` certifies and `check_cert` accepts through gdom, and a control that lacks what the rule
+needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem_x`, for the checker and for infer.
 
 ### 16.4 j2, dead edges, Sh-as-Res
 

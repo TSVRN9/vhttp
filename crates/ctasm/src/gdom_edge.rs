@@ -618,10 +618,10 @@ pub proof fn lemma_links(e: Env, f: Frame, ss: AbsSt, s: MState, vs: Seq<ArgView
                     _ => true,
                 });
                 assert(xr * z as int == f.views[k].1);
-                assert(n2(EV::Pre(Var::G(r))) == xr);
-                assert(n2(EV::Pre(Var::L(k as u64))) == f.views[k].1);
+                assert(n2(EV::Post(Var::G(r))) == xr);
+                assert(n2(EV::Post(Var::L(k as u64))) == f.views[k].1);
                 assert(z as int * xr == xr * z as int) by (nonlinear_arith);
-                lemma_glin2(n2, EV::Pre(Var::G(r)), z as int, EV::Pre(Var::L(k as u64)), -1);
+                lemma_glin2(n2, EV::Post(Var::G(r)), z as int, EV::Post(Var::L(k as u64)), -1);
                 assert(gzero(n2, lk[0]));
             }
         }

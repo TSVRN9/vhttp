@@ -399,7 +399,7 @@ pub fn p_link_x(ss: &AbsState, vs: &Vec<crate::seed::ArgView>) -> (r: Option<Pre
         let ghost o = vlf(pe@);
         if let crate::seed::ViewLen::At(crate::seed::Loc::Reg(r), z) = vs[k].len {
             if uv_x(ss.gpr[gpr_ix(r)]) && z <= i64::MAX as u64 {
-                push_lf(&mut pe, t2(EV::Pre(Var::G(r)), z as i128, EV::Pre(Var::L(k as u64)), -1), 0);
+                push_lf(&mut pe, t2(EV::Post(Var::G(r)), z as i128, EV::Post(Var::L(k as u64)), -1), 0);
             } else if uv_x(ss.gpr[gpr_ix(r)]) {
                 return None;
             }

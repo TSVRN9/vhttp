@@ -59,7 +59,6 @@ public loader::load::pratt::key_cert sh  # der_shape's output for the key certif
 public loader::load::key_x n  # the RSA modulus: the public key, also in the certificate
 public loader::load::key_x e  # the RSA public exponent: the public key, also in the certificate
 public loader::load::load_back pk  # the public key key_x returns beside the signing key: the certificate holds it
-public loader::load::pratt::check_nodes nf  # the factor table's layout, from the key certificate's DER shape (#[ct::public(nf)], SH-CT)
 public tls::server_msgs::cert_chain_fits chain  # the certificate chain's DER, sent in clear in Certificate
 public tls::server_msgs::cert_entries_len chain  # the certificate chain's DER, sent in clear in Certificate
 public tls::server_msgs::serialize_certificate chain  # the certificate chain's DER, sent in clear in Certificate

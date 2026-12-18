@@ -74,11 +74,18 @@ pub open spec fn p_pre(ga: GRelS) -> Prem {
 
 // ---- L6: the frame ----
 
+/// A variable the frame keeps: `i` does not write it and its window, of one kind, widens (`keep_v`) or narrows (the
+/// new window inside the old: a compare's refinement). Either way one window holds the other, below `2^64` wide, so
+/// the same raw value means the same number in both.
+pub open spec fn gkeep(a: AbsSt, b: AbsSt, k: spec_fn(Var) -> bool, v: Var) -> bool {
+    keep_v(a, b, k, v) || (!k(v) && crate::rel::compat(b.gpr, b.stk, a.gpr, a.stk, v))
+}
+
 pub open spec fn p_frame(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
     let k = gkill(e, i, pc, n, a);
     Prem {
         pi: seq![],
-        pe: gvars(a).filter(|v: Var| keep_v(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+        pe: gvars(a).filter(|v: Var| gkeep(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
         pc: seq![],
     }
 }
@@ -277,11 +284,12 @@ pub open spec fn p_bound(a: AbsSt, b: AbsSt) -> Prem {
 
 /// C5 (the seed's scaled length link): view `k` of `At(Reg(r), z)` holds `z` bytes per element, so at the root's entry
 /// `z·r == L(k)` (`seed::view_at`), when the seed reads `r` as its unsigned value. An index `i < r` then bounds
-/// `z·i + z <= L(k)`.
+/// `z·i + z <= L(k)`. Stated over `Post`: the seed's targets are `Post` facts and its premise has no `Pre == Post`
+/// equality (docs/rca/2026-12-18-ctasm-c5-link-vacuous.md).
 pub open spec fn link_k(ss: AbsSt, v: ArgView, k: int) -> Seq<LF<EV>> {
     match v.len {
         ViewLen::At(Loc::Reg(r), z) => if uv(ss.gpr[gi(r)]) {
-            seq![LF { ts: seq![(EV::Pre(Var::G(r)), z as int), (EV::Pre(Var::L(k as u64)), -1int)], c: 0 }]
+            seq![LF { ts: seq![(EV::Post(Var::G(r)), z as int), (EV::Post(Var::L(k as u64)), -1int)], c: 0 }]
         } else {
             seq![]
         },
