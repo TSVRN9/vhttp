@@ -169,6 +169,35 @@ fn j_snap_narrow() {
     assert!(!accepts(&ctl, &sd));
 }
 
+/// PTR-NARROW: after `cmp $7,%rdx; ja` the edge's premises bound `rcx = rdi + rsi` (with `rsi = rdx <= 7`) to
+/// `[0, 7]`, and infer narrows the pointer `rcx`'s window to it (`Narrow` on a view pointer, `nar_ok`'s pointer case);
+/// `check_cert` accepts it, and rejects it with that window one byte tighter than the premises give. Control: the
+/// bound 8, one byte past the view.
+#[test]
+fn ptr_narrow() {
+    // mov %rsi,%rdx; lea (%rdi,%rsi,1),%rcx; cmp $7,%rdx; ja 1f; movzbl (%rcx),%eax; 1: ret
+    let code = [0x48, 0x89, 0xf2, 0x48, 0x8d, 0x0c, 0x37, 0x48, 0x83, 0xfa, 0x07, 0x77, 0x03, 0x0f, 0xb6, 0x01, 0xc3];
+    // control: cmp $8,%rdx
+    let ctl = [0x48, 0x89, 0xf2, 0x48, 0x8d, 0x0c, 0x37, 0x48, 0x83, 0xfa, 0x08, 0x77, 0x03, 0x0f, 0xb6, 0x01, 0xc3];
+    let sd = seed_p(fixed(8), &[Gpr::Rsi]);
+    let i = img(&code);
+    let mut c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
+    assert!(ctasm::judge::check_cert(&i, BASE, &sd, &c));
+    let mut hit = false;
+    for e in c.g.iter_mut() {
+        for w in e.wit.iter_mut() {
+            if let EdgeWit::To { ws, .. } = w {
+                for n in ws.iter_mut() {
+                    if n.r == Gpr::Rcx && !hit { hit = true; n.hi -= 1; }
+                }
+            }
+        }
+    }
+    assert!(hit, "a Narrow of the pointer rcx");
+    assert!(!ctasm::judge::check_cert(&i, BASE, &sd, &c), "a window tighter than the premises");
+    assert!(!accepts(&ctl, &sd));
+}
+
 /// exr (L5 by entailment): `rax = rsi - rcx` with `rcx = min(rsi, 16)`; the windows allow a wrap, the fact
 /// `rcx <= rsi` rules it out, so `rax <= 40` bounds `rsi`. Control: `cmova` (`rcx >= rsi`).
 #[test]

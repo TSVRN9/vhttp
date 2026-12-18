@@ -923,6 +923,13 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
       representative, and a lower bound `>= 0` makes that the value itself (memcpy's `n - min(n, -dst & 7)` has the
       window `[-7, n]`, and its facts give `>= 0`). An upper end at or above the old window's needs no Farkas
       witness. Infer (`infer_g::sig_narrows`) narrows each such window that a projected row bounds below by `>= 0`.
+    - PTR-NARROW: a pointer window into the image or one view may also narrow, of any width. Its premises read the
+      representative, the least offset in the window that names the address; `val_ok`'s offset is at least that,
+      so the representative meets the window's `lt` bound too, and it lies in the narrowed window. Infer
+      (`infer_g::dnar`) narrows each such window that the edge's rows bound on both sides inside the old one, also
+      from two-variable rows with the other variable's bound substituted (`one_step`: `x <= y + 4, y <= k`). This
+      keeps copy_at's source pointer `rcx <= r13 + 4` bounded through `inc %rcx` (derive_secret, app_secrets,
+      verify_data and hkdf_expand_label_into pass af275; master_secret's copy_at context does not yet).
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
