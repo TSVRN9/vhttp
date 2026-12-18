@@ -169,23 +169,32 @@ fn j_snap_narrow() {
     assert!(!accepts(&ctl, &sd));
 }
 
-/// PTR-NARROW: `rcx` points at the image's last byte; `inc` takes it one past the image, where its window opens to
-/// the top, and `Post rcx == Pre rcx + 1` narrows it back to the one offset (`Narrow` on a pointer), which the read
-/// after the `dec` needs. Control: `rcx` one past the image from the start.
+/// PTR-NARROW: after `cmp $7,%rdx; ja` the edge's premises bound `rcx = rdi + rsi` (with `rsi = rdx <= 7`) to
+/// `[0, 7]`, and infer narrows the pointer `rcx`'s window to it (`Narrow` on a view pointer, `nar_ok`'s pointer case);
+/// `check_cert` accepts it, and rejects it with that window one byte tighter than the premises give. Control: the
+/// bound 8, one byte past the view.
 #[test]
 fn ptr_narrow() {
-    // lea 9(%rip),%rcx; inc %rcx; dec %rcx; movzbl (%rcx),%eax; ret
-    let code = [0x48, 0x8d, 0x0d, 0x09, 0x00, 0x00, 0x00, 0x48, 0xff, 0xc1, 0x48, 0xff, 0xc9, 0x0f, 0xb6, 0x01, 0xc3];
-    // control: lea 10(%rip),%rcx; inc %rcx; dec %rcx; movzbl (%rcx),%eax; ret
-    let ctl = [0x48, 0x8d, 0x0d, 0x0a, 0x00, 0x00, 0x00, 0x48, 0xff, 0xc1, 0x48, 0xff, 0xc9, 0x0f, 0xb6, 0x01, 0xc3];
-    let sd = seed(fixed(1));
+    // mov %rsi,%rdx; lea (%rdi,%rsi,1),%rcx; cmp $7,%rdx; ja 1f; movzbl (%rcx),%eax; 1: ret
+    let code = [0x48, 0x89, 0xf2, 0x48, 0x8d, 0x0c, 0x37, 0x48, 0x83, 0xfa, 0x07, 0x77, 0x03, 0x0f, 0xb6, 0x01, 0xc3];
+    // control: cmp $8,%rdx
+    let ctl = [0x48, 0x89, 0xf2, 0x48, 0x8d, 0x0c, 0x37, 0x48, 0x83, 0xfa, 0x08, 0x77, 0x03, 0x0f, 0xb6, 0x01, 0xc3];
+    let sd = seed_p(fixed(8), &[Gpr::Rsi]);
     let i = img(&code);
-    let c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
+    let mut c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
     assert!(ctasm::judge::check_cert(&i, BASE, &sd, &c));
-    assert!(c.g.iter().flat_map(|e| e.wit.iter()).any(|w| match w {
-        EdgeWit::To { ws, .. } => ws.iter().any(|n| n.r == Gpr::Rcx),
-        _ => false,
-    }), "a Narrow of the pointer rcx");
+    let mut hit = false;
+    for e in c.g.iter_mut() {
+        for w in e.wit.iter_mut() {
+            if let EdgeWit::To { ws, .. } = w {
+                for n in ws.iter_mut() {
+                    if n.r == Gpr::Rcx && !hit { hit = true; n.hi -= 1; }
+                }
+            }
+        }
+    }
+    assert!(hit, "a Narrow of the pointer rcx");
+    assert!(!ctasm::judge::check_cert(&i, BASE, &sd, &c), "a window tighter than the premises");
     assert!(!accepts(&ctl, &sd));
 }
 
