@@ -1,0 +1,298 @@
+//! CT-ASM GDOM (docs/design/ct-asm.md §16.3): an edge's premises, the one place the instruction's effect enters.
+//! Each part is one lemma's obligation (`gdom_sound::GdomProof`).
+//! - `p_pre` (L4): the entry's facts and congruences over `Pre`.
+//! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning.
+//! - `p_xfer` (L5): `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for an exact affine effect (`rel_alu::ex`), spills and
+//!   reloads, and `rep`'s `rdi`/`rsi` updates.
+//! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), and `ne_lin`, the `!=` an edge gives (j2's input).
+//! - `p_bound` (L8): each variable's window as facts, before (from `a`) and after (from `b`), with view-length links.
+//! - `p_rem` (L9): `and $2^q-1` remainders, `shr`'s quotient, and the affine value mod 2^64.
+use crate::rel::Var;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use crate::gdom::*;
+#[cfg(verus_keep_ghost)]
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_ctl::{rel_of, Rel};
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::Env;
+#[cfg(verus_keep_ghost)]
+use crate::rel::var_av;
+#[cfg(verus_keep_ghost)]
+use crate::rel_alu::{aff, alu_cls, ex, gi, kill_alu, narrow, shr_t, wd, Aff};
+#[cfg(verus_keep_ghost)]
+use crate::rel_keep::{kcls, kill_keep};
+#[cfg(verus_keep_ghost)]
+use crate::rel_mem::{eq_mem, keep_v, kill_mem, mem_cls};
+#[cfg(verus_keep_ghost)]
+use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
+#[cfg(verus_keep_ghost)]
+use crate::taint::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::two64;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+
+verus! {
+
+/// `p·1 + q·(-1) + c` as one term list (`p - q`).
+pub open spec fn d2(p: EV, q: EV) -> Seq<(EV, int)> { seq![(p, 1int), (q, -1int)] }
+
+/// `x == 0` as an equality premise.
+pub open spec fn eq0(ts: Seq<(EV, int)>, c: int) -> LF<EV> { LF { ts, c } }
+
+// ---- the variables ----
+
+/// The variables an edge's frame and bounds range over: the 16 GPRs, `a`'s named stack slots, the view lengths.
+pub open spec fn gvars(a: AbsSt) -> Seq<Var> {
+    Seq::new(16, |k: int| Var::G(crate::decode_core::gpr_of(k as u8)))
+        + a.stk.map_values(|p: (i128, AbsVal)| Var::S(p.0))
+        + Seq::new(a.lens.len(), |k: int| Var::L(k as u64))
+}
+
+/// The variables `i` may write (every one for an instruction no class covers).
+pub open spec fn gkill(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt) -> spec_fn(Var) -> bool {
+    let next = (pc + n) as u64;
+    match i {
+        Instr::Jcc { .. } => |v: Var| false,
+        Instr::Cmov { dst, .. } => |v: Var| v == Var::G(dst),
+        _ => if mem_cls(i) { kill_mem(e, i, next, a) } else if alu_cls(i) { kill_alu(i) }
+            else if kcls(i) { kill_keep(e, i, next, a) } else { |v: Var| !(v is L) },
+    }
+}
+
+// ---- L4: the entry's facts ----
+
+pub open spec fn p_pre(ga: GRelS) -> Prem {
+    Prem { pi: ga.fs.map_values(|f: LF<Var>| lpre(f)), pe: seq![], pc: ga.cs.map_values(|c: LC<Var>| cpre(c)) }
+}
+
+// ---- L6: the frame ----
+
+pub open spec fn p_frame(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
+    let k = gkill(e, i, pc, n, a);
+    Prem {
+        pi: seq![],
+        pe: gvars(a).filter(|v: Var| keep_v(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+        pc: seq![],
+    }
+}
+
+// ---- L5: exact effects ----
+
+/// `Post(d) - sy·Pre(y) - sz·Pre(z) - c == 0`.
+pub open spec fn aff_eq(d: Gpr, x: Aff) -> LF<EV> {
+    eq0(seq![(EV::Post(Var::G(d)), 1int), (EV::Pre(Var::G(x.y)), -(x.sy as int)), (EV::Pre(Var::G(x.z)), -(x.sz as int))], -(x.c as int))
+}
+
+/// `rep`'s update of `r` by `rcx` elements of `w` bytes, when exact.
+pub open spec fn rep_eq(a: AbsSt, b: AbsSt, r: Gpr, w: Width) -> Seq<LF<EV>> {
+    let x = Aff { y: r, sy: 1, z: Gpr::Rcx, sz: width_bytes(w) as i64, c: 0 };
+    if ex(a, b, r, x) { seq![aff_eq(r, x)] } else { seq![] }
+}
+
+pub open spec fn p_xfer(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
+    let x1 = match (wd(i), aff(i)) {
+        (Some(d), Some(x)) => if ex(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
+        _ => seq![],
+    };
+    let x2 = match eq_mem(e, i, (pc + n) as u64, a) {
+        Some((d, x)) => if var_av(b.gpr, b.stk, d) == var_av(a.gpr, a.stk, x) { seq![eq0(d2(EV::Post(d), EV::Pre(x)), 0)] } else { seq![] },
+        None => seq![],
+    };
+    let x3 = match i {
+        Instr::RepMovs { w } => rep_eq(a, b, Gpr::Rdi, w) + rep_eq(a, b, Gpr::Rsi, w),
+        Instr::RepStos { w } => rep_eq(a, b, Gpr::Rdi, w),
+        _ => seq![],
+    };
+    Prem { pi: seq![], pe: x1 + x2 + x3, pc: seq![] }
+}
+
+// ---- L7: the edge ----
+
+/// `p r q` over `Post` (the `rel_ref::rel_facts` shapes).
+pub open spec fn rel_lf(r: Rel, p: Var, q: Var) -> Seq<LF<EV>> {
+    let (pp, qq) = (EV::Post(p), EV::Post(q));
+    match r {
+        Rel::Lt => seq![LF { ts: d2(pp, qq), c: 1 }],
+        Rel::Le => seq![LF { ts: d2(pp, qq), c: 0 }],
+        Rel::Gt => seq![LF { ts: d2(qq, pp), c: 1 }],
+        Rel::Ge => seq![LF { ts: d2(qq, pp), c: 0 }],
+        Rel::Eq => seq![LF { ts: d2(pp, qq), c: 0 }, LF { ts: d2(qq, pp), c: 0 }],
+        _ => seq![],
+    }
+}
+
+/// The relation edge `j` of `jcc c, t` at `pc` gives (`None` when the target is the fall-through).
+pub open spec fn jrel(i: Instr, pc: u64, n: nat, j: int) -> Option<Rel> {
+    match i {
+        Instr::Jcc { c, t } => if pc + n >= two64() || t == (pc + n) as u64 { None } else { Some(rel_of(c, j == 0)) },
+        _ => None,
+    }
+}
+
+/// The single register a `test x, x` or an ALU result set the flags from (64-bit).
+pub open spec fn zvar(c: Option<CmpFact>) -> Option<Gpr> {
+    match c {
+        Some(CmpFact::Test { w: Width::W8, a: x }) => Some(x),
+        Some(CmpFact::Res { w: Width::W8, a: x }) => Some(x),
+        _ => None,
+    }
+}
+
+pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
+    let pi = match jrel(i, pc, n, j) {
+        Some(r) => match cmp_vars(a.cmp) {
+            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { rel_lf(r, p, q) } else { seq![] },
+            None => match zvar(a.cmp) {
+                Some(x) => if r is Eq && uv(b.gpr[gi(x)]) { seq![LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: 0 }] } else { seq![] },
+                None => seq![],
+            },
+        },
+        None => match i {
+            Instr::Cmov { c, w: Width::W8, dst, src: Opnd::Reg(y) } => match cmp_vars(a.cmp) {
+                Some((p, q)) => if cmov_pair(cmp_vars(a.cmp), dst, y) && uvl(var_av(b.gpr, b.stk, p))
+                    && uvl(var_av(b.gpr, b.stk, q)) { rel_lf(weak(rel_of(c, false)), p, q) } else { seq![] },
+                None => seq![],
+            },
+            _ => seq![],
+        },
+    };
+    Prem { pi, pe: seq![], pc: seq![] }
+}
+
+/// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.
+pub open spec fn ne_lin(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Option<Seq<(EV, int)>> {
+    match jrel(i, pc, n, j) {
+        Some(Rel::Ne) => match cmp_vars(a.cmp) {
+            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { Some(d2(EV::Post(p), EV::Post(q))) } else { None },
+            None => match zvar(a.cmp) {
+                Some(x) => if uv(b.gpr[gi(x)]) { Some(seq![(EV::Post(Var::G(x)), 1int)]) } else { None },
+                None => None,
+            },
+        },
+        _ => None,
+    }
+}
+
+// ---- L8: the windows ----
+
+/// `x <= hi` and `lo <= x` for the term list `x`.
+pub open spec fn win2(x: Seq<(EV, int)>, lo: int, hi: int) -> Seq<LF<EV>> { seq![LF { ts: x, c: -hi }, LF { ts: sc(x, -1), c: lo }] }
+
+/// `x < len_k + c` (`Range::lt`).
+pub open spec fn lt_lf(lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
+    match lt {
+        Some((Sym::ViewLen(k), c)) => seq![LF { ts: seq![(x, 1int), (tg(Var::L(k)), -1int)], c: 1 - c }],
+        None => seq![],
+    }
+}
+
+/// `v`'s window in `a` as facts over `tg(v)`: a register's value (a number's, with `lo >= 0`) or offset (a
+/// pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
+/// range. A stack slot outside the stack reads as 0 (`rel::val`), so a slot's window is widened to hold 0, with no
+/// `lt` and no `Len` form.
+pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
+    match v {
+        Var::L(k) => if k < a.lens.len() { win2(seq![(tg(v), 1int)], a.lens[k as int].0 as int, a.lens[k as int].1 as int) } else { seq![] },
+        Var::G(_) => {
+            let av = var_av(a.gpr, a.stk, v);
+            let (lo, hi) = (av.range.lo as int, av.range.hi as int);
+            if !narrow(av) {
+                seq![]
+            } else {
+                match av.kind {
+                    Kind::Num => if lo >= 0 { win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg) } else { seq![] },
+                    Kind::Ptr(Region::Len(k)) => win2(seq![(tg(v), 1int), (tg(Var::L(k)), -1int)], lo, hi),
+                    Kind::Ptr(_) => win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg),
+                    _ => seq![],
+                }
+            }
+        },
+        Var::S(_) => {
+            let av = var_av(a.gpr, a.stk, v);
+            let (lo, hi) = (av.range.lo as int, av.range.hi as int);
+            if narrow(av) && ((av.kind is Num && lo >= 0) || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
+                win2(seq![(tg(v), 1int)], if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 })
+            } else {
+                seq![]
+            }
+        },
+    }
+}
+
+pub open spec fn bnds(a: AbsSt, vs: Seq<Var>, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>>
+    decreases vs.len(),
+{
+    if vs.len() == 0 { seq![] } else { bnds(a, vs.drop_last(), tg) + bnd(a, vs.last(), tg) }
+}
+
+pub open spec fn tpre() -> spec_fn(Var) -> EV { |v: Var| EV::Pre(v) }
+
+pub open spec fn tpost() -> spec_fn(Var) -> EV { |v: Var| EV::Post(v) }
+
+pub open spec fn p_bound(a: AbsSt, b: AbsSt) -> Prem {
+    Prem { pi: bnds(a, gvars(a), tpre()) + bnds(b, gvars(b), tpost()), pe: seq![], pc: seq![] }
+}
+
+// ---- L9: remainders, quotients, wrap ----
+
+/// `and $2^q - 1, d` (64-bit `q <= 62`, 32-bit `q <= 31`): `(d, q)`.
+pub open spec fn andm(i: Instr) -> Option<(Gpr, nat)> {
+    match i {
+        Instr::Alu { op: Alu::And, w, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if exists|q: nat| 1 <= q && (if w == Width::W8 { q <= 62 } else { w == Width::W4 && q <= 31 }) && k == pow2(q) - 1 {
+                Some((d, choose|q: nat| 1 <= q && (if w == Width::W8 { q <= 62 } else { w == Width::W4 && q <= 31 }) && k == pow2(q) - 1))
+            } else {
+                None
+            },
+        _ => None,
+    }
+}
+
+/// The 64-bit affine value mod 2^64, all of its variables numbers.
+pub open spec fn wrap_cong(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LC<EV>> {
+    match (wd(i), aff(i)) {
+        (Some(d), Some(x)) => if b.gpr[gi(d)].kind is Num && a.gpr[gi(x.y)].kind is Num && a.gpr[gi(x.z)].kind is Num {
+            let f = aff_eq(d, x);
+            seq![LC { ts: f.ts, t: 64, r: -f.c }]
+        } else {
+            seq![]
+        },
+        _ => seq![],
+    }
+}
+
+pub open spec fn p_rem(i: Instr, a: AbsSt, b: AbsSt) -> Prem {
+    let r1 = match andm(i) {
+        Some((d, q)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
+            let x = d2(EV::Post(Var::G(d)), EV::Pre(Var::G(d)));
+            (seq![LF { ts: x, c: 0 }, LF { ts: seq![(EV::Post(Var::G(d)), 1int)], c: -(pow2(q) - 1) }], seq![LC { ts: x, t: q, r: 0 }])
+        } else {
+            (seq![], seq![])
+        },
+        None => (seq![], seq![]),
+    };
+    let r2 = match (shr_t(i), wd(i)) {
+        (Some(t), Some(d)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
+            let m = pow2(t as nat) as int;
+            let x = seq![(EV::Post(Var::G(d)), m), (EV::Pre(Var::G(d)), -1int)];
+            seq![LF { ts: x, c: 0 }, LF { ts: sc(x, -1), c: -(m - 1) }]
+        } else {
+            seq![]
+        },
+        _ => seq![],
+    };
+    Prem { pi: r1.0 + r2, pe: seq![], pc: r1.1 + wrap_cong(i, a, b) }
+}
+
+// ---- all of them ----
+
+/// Edge `j`'s premises: successor `b` of `i` (length `n`) at `pc` from `a` with the entry's facts `ga`.
+pub open spec fn gprem(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, ga: GRelS, j: int, b: AbsSt) -> Prem {
+    pcat(p_pre(ga), pcat(p_frame(e, i, pc, n, a, b), pcat(p_xfer(e, i, pc, n, a, b), pcat(p_edge(i, pc, n, a, j, b),
+        pcat(p_bound(a, b), p_rem(i, a, b))))))
+}
+
+} // verus!

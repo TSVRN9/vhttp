@@ -427,6 +427,7 @@ proof fn lemma_st_pop(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), i == (Instr::Pop { dst: Opnd::Reg(dd) }),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),
 {
+    hide(fin_cmp);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
@@ -719,7 +720,7 @@ proof fn lemma_mov_ld_eq(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 
 /// `step_ok_mem` for each of `mem_cls`'s instructions.
 #[verifier::spinoff_prover]
-proof fn lemma_step_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
+pub proof fn lemma_step_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState,
     ev: Seq<Leak>, j: int)
     requires pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j), mem_cls(i),
     ensures step_ok_mem(e, f, i, (pc + n) as u64, a, succ[j].1, s, t),

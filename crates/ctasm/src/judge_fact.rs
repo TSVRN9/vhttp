@@ -11,7 +11,7 @@ use crate::judge_ctl::refine;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem_core::wmod;
+use crate::sem_core::{shift_count, wmod};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -51,8 +51,14 @@ pub open spec fn slot_off(e: Env, a: AbsSt, m: Mem, next: u64) -> Option<i128> {
 /// The ALU ops whose ZF is their result's.
 pub open spec fn res_alu(op: Alu) -> bool { op is Add || op is Sub || op is And || op is Or || op is Xor }
 
-/// The fact `i` sets beyond `post_alu`'s `fact`: a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG into a
-/// register (`Res`), or a 64-bit `cmp` of a register with an exact stack slot (`Slot`).
+/// A shift count whose masked value is not 0 (a masked count of 0 leaves the flags as they were).
+pub open spec fn sh_nz(w: Width, c: Count) -> bool {
+    match c { Count::Imm(k) => shift_count(w, k as nat) != 0, Count::One => true, Count::Cl => false }
+}
+
+/// The fact `i` sets beyond `post_alu`'s `fact`: a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or
+/// SHR by a nonzero constant count, into a register (`Res`: ZF is the result's), or a 64-bit `cmp` of a register
+/// with an exact stack slot (`Slot`).
 pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
     match i {
         Instr::Alu { op, w, dst: Opnd::Reg(r), src } =>
@@ -70,6 +76,8 @@ pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
             } else { None },
         Instr::Un { op, w, dst: Opnd::Reg(r) } =>
             if (op is Inc || op is Dec || op is Neg) && (w == Width::W4 || w == Width::W8) { Some(CmpFact::Res { w, a: r }) } else { None },
+        Instr::Sh { op, w, dst: Opnd::Reg(r), count } =>
+            if (op is Shl || op is Shr) && (w == Width::W4 || w == Width::W8) && sh_nz(w, count) { Some(CmpFact::Res { w, a: r }) } else { None },
         _ => None,
     }
 }
@@ -145,7 +153,7 @@ pub open spec fn setcc_ref(a: AbsSt, c: Cond, r: Gpr, v1: AbsVal) -> AbsVal {
 pub open spec fn fin(e: Env, i: Instr, next: u64, a: AbsSt, a1: AbsSt) -> AbsSt {
     let a2 = AbsSt { cmp: fin_cmp(e, a, i, next, a1.cmp), ..a1 };
     match i {
-        Instr::Alu { .. } | Instr::Un { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } => a2,
+        Instr::Alu { .. } | Instr::Un { .. } | Instr::Sh { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } => a2,
         Instr::Cmov { c, w, dst, src } => match src {
             Opnd::Reg(y) => if a1.gpr.len() == 16 { set_gpr(a2, dst, cmov_ref(a, c, w, dst, y, gpr(a1, dst))) } else { a2 },
             _ => a2,
