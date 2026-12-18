@@ -40,6 +40,7 @@ pub mod seed_core;
 pub mod seed_wit;
 pub mod taint;
 pub mod gdom;
+pub mod gdom_arith;
 pub mod gdom_cert;
 pub mod gdom_check_x;
 pub mod gdom_edge_x;
