@@ -124,6 +124,7 @@ pub open spec fn aff(i: Instr) -> Option<Aff> {
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1i64, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, 1)),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, -1i128)),
+        Instr::Un { op: Unary::Neg, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, -1i64, 0)),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff(dst, m),
         Instr::Sh { op: Shift::Shl, w: Width::W8, dst: Opnd::Reg(d), count } => match cnt16(count) {
             Some(t) => Some(aff1(d, pow2(t as nat) as i64, 0)),
@@ -528,6 +529,7 @@ pub fn aff_x(i: Instr) -> (r: Option<Aff>)
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: 1 }),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: -1 }),
+        Instr::Un { op: Unary::Neg, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: -1, z: d, sz: 0, c: 0 }),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff_x(dst, m),
         Instr::Sh { op: Shift::Shl, w: Width::W8, dst: Opnd::Reg(d), count } => match cnt16_x(count) {
             Some(t) => Some(Aff { y: d, sy: p2s_x(t), z: d, sz: 0, c: 0 }),
