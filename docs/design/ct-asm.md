@@ -992,3 +992,169 @@ trait restored 1.76M. The statements as spec predicates freeze the same content,
     here.
 - **G3 also owns Sh-as-Res.** That changes the judge's flag fact for shifts, in `judge_fact.rs` and `fact_x.rs`.
   Those are judge files outside gdom; that is G3's only file outside the gdom set.
+
+## 17. CT-ASM CTX: call-string contexts (C2, COORD-CT52; interface first, rule 14)
+
+### 17.1 What fails, and what the certificate does today
+
+Today the certificate already allows several entries per pc (§6.4). A callee's entries are kept apart only
+*implicitly*, by the return addresses their states hold:
+- every `call` pushes `Code(next)`;
+- `infer_call::ctx_ok` refuses a join that would lose one of those slots.
+
+That separation fails open. `infer::absorb` drops a state whenever any entry at its pc is above it (`le_x`), and an
+entry that makes no claim on a return slot is above the states of every call string. An entry loses that claim when a
+store's window kills the slot. memcpy's `rep movsb` destination window, widened by joining the call sites' different
+`rcx + r8 = end` constants, kills stk-64 (ctasm-inferp-report C2, ctasm-vecoff-report, traced on finished_key). From
+then on the entry absorbs every context, and the root fails at the `ret` of hkdf_expand_label_into (67951), at
+der_shape_into's store after mask64, and at seal_ct_into's `ja` after shift_sel.
+
+The fix makes the context explicit, as part of each entry's key.
+
+### 17.2 Practice: call strings against functional summaries
+
+- **Call strings (Sharir-Pnueli 1981, the call-string approach).**
+  - A context is the sequence of pending call sites. A state is analysed once per (call string, pc).
+  - Only interprocedurally valid paths are followed: a `ret` returns to the site its call string names.
+  - Unbounded strings are inlining. That is what the sound value analysers do:
+    - Astrée analyses by inlining calls;
+    - Frama-C EVA analyses each call in its calling context, memoising callee results;
+    - Binsec/Rel, a binary-level CT checker, executes callees in context.
+- **Functional summaries.** This covers Sharir-Pnueli's second approach, IFDS/IDE (Reps-Horwitz-Sagiv), and relational
+  procedure summaries.
+  - Each callee is analysed once, into a transformer from entry to exit, and each call site applies it.
+  - That is cheaper on deep call graphs, but it needs a relational transformer over everything the callee touches.
+  - Here the callees write the *caller's* frame through pointer arguments: memcpy's destination, copy_at's `dst`, and
+    mask64's and shift_sel's out-slots.
+  - A summary would have to be parametric in the caller's stack layout and in the views' lengths. That is the L10 work
+    that §16.5 leaves out, and its lemmas would be the hard part.
+- **Ruling CTX-R1: call strings, unbounded.**
+  - The bound is the cert's depth: recursion is rejected (`MAX_STACK`), and each pending call holds an 8-byte return
+    slot inside the stack window, so `|cs| ≤ depth/8`.
+  - Call strings change only keys and edges. The transfer functions, `desc` and every lemma stay as they are.
+  - Inference already pays this cost whenever its implicit separation holds (§17.6).
+  - k-limiting (k-CFA) would join contexts again at depth k, which is exactly what C2 removes. It is rejected for now,
+    and it stays open as an infer-only change if a root ever needs it: the format below admits any context tree.
+
+### 17.3 Representation (`ctasm::cx_cert`)
+
+- `CxNode { parent: u32, ret: u64 }` is one more pending call: its return address `ret`, an image offset, on top of the
+  parent's call string. Node 0 is the root's empty string.
+- `Cert` gains:
+  - `cx: Vec<u32>`, entry `k`'s context;
+  - `cxs: Vec<CxNode>`, the tree.
+- `cx_wf`: `cxs[0].parent == 0`, and every other node's parent comes before it (a tree, listed parents first).
+- The key of entry `k` is `(at[k].0, cx[k])`.
+- The exec check also wants `at` sorted by that key and `cxs` sorted by `(parent, ret)` (a BFS order), so that each
+  lookup is a binary search. These are exec-only requirements: the spec does not need them.
+
+### 17.4 The context and the concrete state
+
+**`desc` is unchanged.** A context ties to a concrete state through the return slots, which the entry's state already
+describes:
+- At a `call` in context `c`, the successor's state has `Code(next)` at the pushed slot (`call_to`), and `desc` gives
+  that slot's 8 bytes as `b + next` (`slot_ok`).
+- The successor's context is `c`'s child with `ret == next`.
+- So a concrete run in context `c` holds `b + ret` of each node on `c`'s path at that node's slot, until a store hits
+  the slot.
+- A `ret` pops the slot at `rsp`, and `post` reads its target from there (`target_pc`), exactly as today. That is what
+  soundness rests on, and the target is whatever the slot's claim says.
+
+The context adds one check on that edge: the target must be `cxs[c].ret`. A store that kills a pending return slot
+still type-checks. The certificate then fails at the `ret` whose slot is gone, inside the right context, instead of
+inside a joined entry.
+
+**The contexts carry no soundness weight.** `theorem_cert_ct`'s proof reads `covered`, `ok_at` and `desc`, and none of
+them mentions `cx`. That is why the theorem's statement stays as it is and no soundness lemma is added (§17.8).
+
+### 17.5 Edges per context (`cx_edge`, `cx_step`)
+
+| instruction | edge | successor context `c2` of entry context `c` |
+|---|---|---|
+| `call` (direct, indirect, declassify shim) | `Push(next)` | `cxs[c2].parent == c && cxs[c2].ret == next`, `c2 != 0` |
+| `ret` with a successor | `Pop` | `c != 0`, the target pc `== cxs[c].ret`, `c2 == cxs[c].parent` |
+| the root's `ret` (`RetAddr(0)`), terminal calls, `ud2` | no successor | none |
+| anything else (`jmp`, tail calls included; `jcc`; the rest) | `Same` | `c2 == c` |
+
+`cx_cert_ok` (one conjunct of `judge::cert_ok`) holds when `cxs` is empty. Otherwise:
+- `cx_wf`, and each entry's context exists;
+- the seed is covered by an entry at `sym` in context 0;
+- every edge of every entry is covered by an entry at the target pc in the context `cx_step` allows (`cx_cov`, which is
+  `judge::covered` with the key);
+- every gdom witness `To { k2 }` of the edge names an entry in that context.
+
+**Ruling CTX-R2.** An empty `cxs` is accepted, as gdom's empty `g` is (§16.8). Infer emits no contexts until CTX-I, so
+the gates stay green meanwhile. The empty case is removed once CTX-I emits contexts for every root.
+
+### 17.6 What infer emits (CTX-I)
+
+- Each worklist item carries its context.
+- `absorb` consults only the entries with the same key:
+  - covered: dropped;
+  - joined into the key's entry (`ctx_ok` is kept as an assertion);
+  - else a new entry.
+- A `call` successor gets the child `(c, next)`, created on first use and keyed by a map from `(parent, ret)`.
+- A `ret` successor gets `c`'s parent. If the popped target differs from `cxs[c].ret`, the result is
+  `Err("ret off its call string")`.
+- At the end, the nodes are renumbered in BFS order, and `at`, `cx` and `g` are permuted to key order.
+- Fuel and `MAX_STACK` are unchanged. Every node is a pending call, so the tree's depth is at most `depth/8`.
+
+### 17.7 Cost
+
+**Method.** The numbers are an upper bound on the keys, (call string, pc) pairs: one entry per key, with loops joined
+in place.
+- Input: the shipped `os` executable at 523e1b38 (`tools/ct-asm-callstrings.py`: objdump, direct calls and tail `jmp`s,
+  terminal calls cut).
+- Scope: the 35 roots not absent.
+- "pcs" is one state per pc, the context-insensitive count.
+
+| root | fns | pcs | call strings | keys | keys/pcs |
+|---|---|---|---|---|---|
+| quic::pkt_ct::open_ct_into | 18 | 3600 | 385 | 262576 | 72.9 |
+| quic::pkt_ct::seal_ct_into | 15 | 3459 | 382 | 262435 | 75.9 |
+| crypto::ecdsa::p256_ecdsa_sign | 13 | 3605 | 611 | 154459 | 42.8 |
+| crypto::p256::p256_ecdh | 11 | 2370 | 457 | 128203 | 54.1 |
+| crypto::p256::p256_public_key | 9 | 2214 | 441 | 125682 | 56.8 |
+| tls::schedule::handshake_secrets | 13 | 1155 | 269 | 35639 | 30.9 |
+| loader::load::pratt::check_nodes | 18 | 4181 | 611 | 31303 | 7.5 |
+| the 8 copy_at roots (each) | 8 to 13 | ≈1050 | 65 to 196 | 8676 to 26086 | 8 to 25 |
+| all 35 | | 39499 | | 1167947 | 29.6 |
+
+**Implicit contexts already pay this cost.** Today's implicit separation reaches the same keys whenever it holds, so
+CTX does not raise the bound. It removes the fail-open absorption.
+
+**Checker per edge.** One binary search over `(pc, cx)` and one `le_cert`, instead of a scan over every context's
+entries at the pc (up to 611 per pc on check_nodes).
+
+**The gcm and p256 roots.** Their 125k to 263k keys put them in the cost class of item 4 (ctasm-inferp-report): 400 s
+and 6 GiB, still unprofiled. If they do not fit, the next step is a summary for the field arithmetic leaves only
+(mask64, shift_sel, fe_mul, fe_sq), which write no caller frame. That would be an L10 for frame-free callees: a
+separate design, not part of this one.
+
+### 17.8 Composition with gdom and `theorem_cert_ct`
+
+- `judge::cert_ok` is `covered ∧ ∀ok_at ∧ gcert_ok ∧ cx_cert_ok`, and `check_cert` ends with `gcert_x && cx_cert_x`.
+- `theorem_cert_ct`'s statement and proof are unchanged. Its induction uses the first two conjuncts.
+- gdom's step lemma (the cutover, §16.7) names its target entry `k2` through the witness. `cx_ok_at` constrains only
+  `cx[k2]`, so `st_gedge` and `st_gseed` are unaffected.
+- After the cutover, retiring the NUM `covered` scan leaves the keyed lookup as the checker's only search.
+
+### 17.9 Lemmas and exec obligations
+
+No soundness lemma is needed (§17.4).
+
+| item | what it proves | est. lines |
+|---|---|---|
+| `cx_cert_x` (`ensures r ==> cx_cert_ok`) | `cx_wf` by one pass; per entry, the `ok_at_x` mirror (`insn_at_x`, `post_x`, `rel_post_x`), then per successor the key's binary search, `cx_step` and `le_base_x`/`rel_le_cert_x`; the gdom witnesses' contexts | 220 |
+| `lemma_cx_key` (sorted keys: an entry with key `(p, c)` lies in the binary search's range) | the search's completeness is not needed for soundness (a miss rejects), so this is optional | 0 to 40 |
+| CTX-I in infer | unproved beyond termination and memory safety, like all of infer (§6.3) | 150 |
+
+### 17.10 Fill split (no file overlap)
+
+| fill | files (sole owner) | what | calls (owner, status) | depends on |
+|---|---|---|---|---|
+| CTX-C checker | `cx_cert.rs` (the body of `cx_cert_x` and its helpers) | §17.5's check | `judge_x::insn_at_x`, `post_x::post_x`, `rel_x::rel_post_x`, `taint_ops::le_base_x`, `rel_x::rel_le_cert_x` (all exist, not changed) | nothing; it can start now |
+| CTX-I infer | `infer.rs`, `infer_call.rs` | §17.6 | `cx_cert::CxNode` (exists) | CUTOVER, which owns `infer.rs` now: CTX-I starts after it merges |
+
+Call sites in other tasks' files: CTX-IF changed `infer.rs`'s `Cert` literal to add `cx: Vec::new(), cxs: Vec::new()`.
+CUTOVER's merge must keep both fields.
