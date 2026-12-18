@@ -911,6 +911,10 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
     to bounds its premises prove (`nar_ok`) before the window order (`le_base`); `gdom_sound_cert::lemma_wnar_desc`
     shows the narrowed state still describes the step's result, so `st_gedge` also gives that `desc`. This is how a
     loop counter `add $4; cmp $256; jne` keeps the window `[0, 252]` that its `K[t]` load needs (sha256_block).
+    - NUMB2: the narrowed window may also be signed, if it is narrower than 2^64. The premises read its
+      representative, and a lower bound `>= 0` makes that the value itself (memcpy's `n - min(n, -dst & 7)` has the
+      window `[-7, n]`, and its facts give `>= 0`). An upper end at or above the old window's needs no Farkas
+      witness. Infer (`infer_g::sig_narrows`) narrows each such window that a projected row bounds below by `>= 0`.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
@@ -981,6 +985,10 @@ already carry callee-saved facts through the callee's body. It is added only if 
 - **Cutover** (after the fills and infer's gdom certs).
   - `judge_mem::span_rel` and `judge_sse::rep_rel` read their span fact from the entry's `GRel`: a fact of the entry
     that dominates it. The span fact itself is what infer adds to the entry.
+  - NUMB2: `span_rel`'s lower end may also come from a fact, `span_lo_fact` (`reg_lo - d - b - x·s <= 0`, i.e. the
+    access starts at or above the region's start), when the windows leave it open: an index whose window reaches
+    below `-d` but whose facts keep `x·s + d >= 0` (an `add $16` with no carry, then `-16(%rdi,%rax)`). Infer's
+    `mirror` adds it as a candidate span fact beside the upper one. Proof: `sound_rel_acc::lemma_span_lo_lin`.
   - The soundness invariant `desc ∧ rel_ok` becomes `desc ∧ grel_ok`, using `lemma_gseed` at the root and
     `lemma_gedge` per step.
   - `gdom_sound::gctx` and `g_one`'s antecedent carry `rel_ok` until then (COORD-CT50): `judge_mem::acc` may bound
