@@ -968,13 +968,105 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
             if c < bc { bc = c; best = k; }
             k += 1;
         }
-        let v = vs.remove(best);
-        s.dead = None;
-        fm(&mut s, v, cap);
+        // NUMB4: a variable an equality (two opposite rows) names goes first, exactly and without growth
+        let mut q = 0;
+        let mut done = false;
+        while q < vs.len() && !done
+            invariant q <= vs.len(), best < vs.len(),
+            decreases vs.len() - q,
+        {
+            s.dead = None;
+            if epivot(&mut s, vs[q]) { done = true; } else { q += 1; }
+        }
+        if done {
+            vs.remove(q);
+        } else {
+            let v = vs.remove(best);
+            s.dead = None;
+            fm(&mut s, v, cap);
+        }
         found = goal_of(&s.dead);
     }
     *fuel = s.fuel;
     found
+}
+
+/// NUMB4: eliminates `v` by a pair of rows `L + c <= 0` and `-L - c <= 0` naming it (an equality, e.g. a window's
+/// `G = L` or a fact held both ways): each other row naming `v` combines with the side whose coefficient on `v` has the
+/// opposite sign, both multipliers positive (a Farkas combination). Exact, and the row count does not grow, unlike
+/// Fourier-Motzkin's pairs. False (and `s` unchanged but its fuel) when no such pair names `v`, or when the pivot
+/// would turn a contradiction without the goal into a constant (FM's pairs keep the goal's way to it).
+fn epivot(s: &mut Sys, v: EV) -> bool {
+    let n = s.ri.len();
+    let mut pi = n;
+    let mut ni = n;
+    let mut k = 0;
+    while k < n && pi == n
+        invariant n == s.ri.len(), k <= n, pi == n || (pi < n && ni < n),
+        decreases n - k,
+    {
+        let a = coef(&s.ri[k].ts, v);
+        if a != 0 && a != i128::MIN && s.ri[k].c != i128::MIN {
+            match ev_comb(&s.ri[k].ts, -1, &s.ri[k].ts, 0) {
+                Some(nts) => {
+                    let mut j = k + 1;
+                    while j < n && pi == n
+                        invariant n == s.ri.len(), j <= n, k < n, pi == n || (pi < n && ni < n),
+                        decreases n - j,
+                    {
+                        if s.ri[j].c == -s.ri[k].c && scale_of(&s.ri[j].ts, &nts) == 1 { pi = k; ni = j; }
+                        j += 1;
+                    }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    if pi >= n || ni >= n { return false; }
+    let p = clone_row(&s.ri[pi]);
+    let m = clone_row(&s.ri[ni]);
+    let bp = coef(&p.ts, v);
+    let bm = coef(&m.ts, v);
+    if bp == 0 || bm == 0 || bp == i128::MIN || bm == i128::MIN || (bp > 0) == (bm > 0) { return false; }
+    let mut out: Vec<Row> = Vec::new();
+    let mut dead: Option<Row> = None;
+    let mut q = 0;
+    while q < n
+        invariant n == s.ri.len(), q <= n, bp != 0, bm != 0, bp != i128::MIN, bm != i128::MIN,
+        decreases n - q,
+    {
+        if q != pi && q != ni {
+            let r = clone_row(&s.ri[q]);
+            let a = coef(&r.ts, v);
+            if a == 0 {
+                out.push(r);
+            } else if a != i128::MIN && s.fuel > 0 {
+                s.fuel = s.fuel - 1;
+                let (side, b) = if (a > 0) == (bp > 0) { (&m, bm) } else { (&p, bp) };
+                let ab = if b < 0 { -b } else { b };
+                let aa = if a < 0 { -a } else { a };
+                match row_comb(&r, ab, side, aa) { Some(x) => keep(&mut out, &mut dead, x), None => {} }
+            }
+        }
+        q += 1;
+    }
+    // a contradiction without the goal would be consumed here, while `goal_of` needs one that uses it: leave `v` to FM
+    let free = match &dead { Some(d) => !uses_goal(&d.li), None => false };
+    if free { return false; }
+    s.ri = out;
+    if dead.is_some() { s.dead = dead; }
+    let mut cs: Vec<CRow> = Vec::new();
+    let mut q = 0;
+    while q < s.rc.len()
+        invariant q <= s.rc.len(),
+        decreases s.rc.len() - q,
+    {
+        if coef(&s.rc[q].ts, v) == 0 { cs.push(clone_crow(&s.rc[q])); }
+        q += 1;
+    }
+    s.rc = cs;
+    true
 }
 
 /// A contradiction that uses the goal: its provenance without the goal, and the goal's multiplier.

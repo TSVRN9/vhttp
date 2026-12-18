@@ -34,7 +34,7 @@ verus! {
 
 /// Rows one elimination may leave; rows of one witness search; facts per entry; joins before the widening.
 pub const CAP: usize = 600;
-pub const WCAP: usize = 48;
+pub const WCAP: usize = 96;
 pub const FCAP: usize = 256;
 pub const GW: u64 = 6;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
@@ -133,6 +133,26 @@ fn wins(a: &AbsState) -> Vec<Row> {
             match ev_comb(&p.pi[k].ts, 1, &p.pi[k].ts, 0) {
                 Some(ts) => { if ts.len() > 0 { out.push(Row { ts, c: p.pi[k].c, li: Vec::new(), le: Vec::new() }); } },
                 None => {},
+            }
+        }
+        k += 1;
+    }
+    // its equalities too, both ways (NUMB4: a length pointer's `G = L`, which memcpy's source span reads)
+    let mut k = 0;
+    while k < p.pe.len()
+        invariant k <= p.pe.len(),
+        decreases p.pe.len() - k,
+    {
+        let e = &p.pe[k];
+        if !has_pre(&e.ts) && smc(e.c) {
+            match (ev_comb(&e.ts, 1, &e.ts, 0), ev_comb(&e.ts, -1, &e.ts, 0)) {
+                (Some(ts), Some(nts)) => {
+                    if ts.len() > 0 {
+                        out.push(Row { ts, c: e.c, li: Vec::new(), le: Vec::new() });
+                        out.push(Row { ts: nts, c: -e.c, li: Vec::new(), le: Vec::new() });
+                    }
+                },
+                _ => {},
             }
         }
         k += 1;
