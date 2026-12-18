@@ -558,6 +558,13 @@ pub proof fn lemma_alu_desc_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: A
     lemma_desc_xfer_alu_mov(e, f, a, a1, s, s1);
 }
 
+/// `alu_res` is `alu_abs` off a 64-bit `add` of a pointer and a length.
+pub proof fn lemma_alu_res_abs(l: Seq<(i128, i128)>, op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool)
+    requires !len_add(op, w, p, q),
+    ensures alu_res(l, op, w, p, q, csec, same) == alu_abs(op, w, p, q, csec, same),
+{
+}
+
 /// C3: `alu_res` describes the value an ALU op writes, with `alu_abs`'s lanes (`nvw` keeps a value's lanes).
 pub proof fn lemma_alu_res_ok(f: Frame, l: Seq<(i128, i128)>, op: Alu, w: Width, p: AbsVal, q: AbsVal, x: u64, y: u64, c: bool,
     csec: bool, same: bool)
@@ -704,6 +711,8 @@ pub proof fn k2_alu_cmp_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
@@ -755,6 +764,8 @@ pub proof fn k2_alu_logic_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
@@ -857,6 +868,8 @@ pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;

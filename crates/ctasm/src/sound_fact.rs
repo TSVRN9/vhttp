@@ -367,14 +367,26 @@ pub proof fn lemma_car_exec(ctx: Ctx, op: Alu, r: Gpr, b: Opnd, s: MState)
     }
 }
 
+/// The instruction a carry fact comes from (`gen`).
+proof fn lemma_gen_car(e: Env, a: AbsSt, i: Instr, nx: u64, r: Gpr, b: Opnd, sub: bool)
+    requires gen(e, a, i, nx) == Some(CmpFact::Car { a: r, b, sub }),
+    ensures
+        i == (Instr::Alu { op: if sub { Alu::Sub } else { Alu::Add }, w: Width::W8, dst: Opnd::Reg(r), src: b }),
+        b is Imm || (b matches Opnd::Reg(q) && q != r),
+{
+}
+
 /// C1: after a 64-bit `add r, b` or `sub r, b` (`b` a register other than `r`, or an immediate), ZF is `r == 0` and CF
 /// is `car_cf` of `r` and `b` (SDM ADD, SUB: CF the carry out, the borrow).
+#[verifier::spinoff_prover]
 pub proof fn lemma_car_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, r: Gpr, b: Opnd, sub: bool)
     requires gen(e, a, i, nx) == Some(CmpFact::Car { a: r, b, sub }), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
     ensures cmp_ok(e, f, Some(CmpFact::Car { a: r, b, sub }), exec_instr(ctx, i, s)->Some_0.0),
 {
+    hide(gen);
+    hide(exec_instr);
+    lemma_gen_car(e, a, i, nx, r, b, sub);
     let op = if sub { Alu::Sub } else { Alu::Add };
-    assert(i == Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(r), src: b });
     lemma_res_alu(ctx, op, Width::W8, r, b, s);
     lemma_car_exec(ctx, op, r, b, s);
     let (x, y) = (s.gpr[gpr_index(r) as int], read_opnd(s, b, Width::W8, s.rip)->Some_0.0);
