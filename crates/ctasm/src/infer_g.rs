@@ -465,8 +465,32 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+/// `facts_of`'s order: 0 for two terms or fewer with unit coefficients (after the gcd), 1 for other two-term rows,
+/// 2 for the rest.
+fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
+    requires g > 0,
+{
+    if ts.len() > 2 { return 2; }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), g > 0,
+        decreases ts.len() - k,
+    {
+        if ts[k].1 != g && ts[k].1 != -g { return 1; }
+        k += 1;
+    }
+    0
+}
+
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF> = Vec::new();
+    // INF-4: unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the denser and
+    // scaled combinations a projection makes, not the bounds and equalities they came from (open_ct_into: `offset +
+    // 16 <= len` and `rdx = slot` lost on the way to encrypt_rk).
+    let mut pass: usize = 0;
+    while pass < 3
+        decreases 3 - pass,
+    {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
         invariant k <= e.rows.len(),
@@ -474,7 +498,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     {
         let r = &e.rows[k];
         let g = ts_gcd(&r.ts);
-        if g > 0 {
+        if g > 0 && fact_rank(&r.ts, g) == pass {
             let c = cdiv(r.c, g);
             match var_of(&r.ts, g) {
                 Some(ts) => {
@@ -485,6 +509,8 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
             }
         }
         k += 1;
+    }
+    pass += 1;
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
