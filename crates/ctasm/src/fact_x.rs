@@ -2,6 +2,7 @@
 use crate::elf::Image;
 use crate::isa::*;
 use crate::post_xm::{acc_x, gpr_x};
+use crate::post_sh_saf_x::shift_count_x;
 use crate::post_xv::{gpr_ix, wmod_x};
 use crate::refine_ctl_x::refine_x;
 use crate::seed::Seed;
@@ -94,6 +95,10 @@ fn gen_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, i: Instr, next: u64
             } else {
                 None
             },
+        Instr::Sh { op, w, dst: Opnd::Reg(r), count } => {
+            let nz = match count { Count::Imm(k) => shift_count_x(w, k) != 0, Count::One => true, Count::Cl => false };
+            if matches!(op, Shift::Shl | Shift::Shr) && matches!(w, Width::W4 | Width::W8) && nz { Some(CmpFact::Res { w, a: r }) } else { None }
+        },
         _ => None,
     }
 }
@@ -189,7 +194,7 @@ fn fin_st_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &AbsSt
     let ghost e = env(*img, *seed, depth as nat);
     let ghost v1 = a1@;
     match i {
-        Instr::Alu { .. } | Instr::Un { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. }
+        Instr::Alu { .. } | Instr::Un { .. } | Instr::Sh { .. } | Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. }
             | Instr::Cmov { .. } | Instr::Setcc { .. } => {
             let c = fin_cmp_x(img, seed, depth, a, i, next, a1.cmp);
             let mut b = a1;

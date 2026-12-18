@@ -189,12 +189,14 @@ pub open spec fn lt_lf(lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV) ->
     }
 }
 
-/// `v`'s window in `a` as facts over `tg(v)`: a number's value or a pointer's offset in `[lo, hi]` (and its `lt`),
-/// a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens` range.
+/// `v`'s window in `a` as facts over `tg(v)`: a register's value (a number's, with `lo >= 0`) or offset (a
+/// pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
+/// range. A stack slot outside the stack reads as 0 (`rel::val`), so a slot's window is widened to hold 0, with no
+/// `lt` and no `Len` form.
 pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
     match v {
         Var::L(k) => if k < a.lens.len() { win2(seq![(tg(v), 1int)], a.lens[k as int].0 as int, a.lens[k as int].1 as int) } else { seq![] },
-        _ => {
+        Var::G(_) => {
             let av = var_av(a.gpr, a.stk, v);
             let (lo, hi) = (av.range.lo as int, av.range.hi as int);
             if !narrow(av) {
@@ -206,6 +208,15 @@ pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
                     Kind::Ptr(_) => win2(seq![(tg(v), 1int)], lo, hi) + lt_lf(av.range.lt, tg(v), tg),
                     _ => seq![],
                 }
+            }
+        },
+        Var::S(_) => {
+            let av = var_av(a.gpr, a.stk, v);
+            let (lo, hi) = (av.range.lo as int, av.range.hi as int);
+            if narrow(av) && ((av.kind is Num && lo >= 0) || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
+                win2(seq![(tg(v), 1int)], if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 })
+            } else {
+                seq![]
             }
         },
     }

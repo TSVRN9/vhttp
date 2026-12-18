@@ -35,7 +35,7 @@ use crate::sem_ctl::{rsp_of, with_rsp_rip};
 #[cfg(verus_keep_ghost)]
 use crate::sound::*;
 #[cfg(verus_keep_ghost)]
-use crate::sound_ctl::{lemma_cond_some_ctl, lemma_desc_parts_ctl, lemma_jcc_step_ctl, lemma_post_jcc_ctl, lemma_pre_ctl, s1_ctl};
+use crate::sound_ctl::{lemma_cond_some_ctl, lemma_desc_parts_ctl, lemma_jcc_step_ctl, lemma_post_jcc_ctl, lemma_pre0_ctl, s1_ctl};
 #[cfg(verus_keep_ghost)]
 use crate::sound_ctl_ref::{holds_ctl, lemma_rel_cmp_ctl};
 #[cfg(verus_keep_ghost)]
@@ -100,7 +100,7 @@ proof fn lemma_uv_rep(e: Env, f: Frame, s: MState, v: AbsVal, x: u64)
 }
 
 /// A register `uv` describes has its value.
-proof fn lemma_val_g(e: Env, f: Frame, b: AbsSt, t: MState, r: Gpr)
+pub proof fn lemma_val_g(e: Env, f: Frame, b: AbsSt, t: MState, r: Gpr)
     requires desc(e, f, b, t), uvl(b.gpr[gpr_index(r) as int]),
     ensures val(e, f, b, t, Var::G(r)) == t.gpr[gpr_index(r) as int] as int,
 {
@@ -273,7 +273,7 @@ proof fn lemma_weak(r: Rel, x: int, y: int)
 
 /// The values `cmp_vars` names, compared by the flags, stand in `rel_of(c, taken)` on the edge `taken`.
 #[verifier::spinoff_prover]
-proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MState, c: Cond, taken: bool, p: Var, q: Var)
+pub proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MState, c: Cond, taken: bool, p: Var, q: Var)
     requires
         desc(e, f, a, s), desc(e, f, b, t), t.gpr == s.gpr, t.mem == s.mem, cond(c, s.flags) == Some(taken),
         cmp_vars(a.cmp) == Some((p, q)), uvl(var_av(b.gpr, b.stk, p)), uvl(var_av(b.gpr, b.stk, q)),
@@ -309,7 +309,7 @@ proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MSta
 pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
-        at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
+        at_pc(e, f, pc, s), desc(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
         t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2, succ[0].0 == tg, succ[1].0 == (pc + n) as u64, cond(c, s.flags) is Some,
@@ -322,7 +322,7 @@ pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
     hide(decoded);
     hide(step);
     let i = Instr::Jcc { c, t: tg };
-    lemma_pre_ctl(e, f, pc, a, s, i, n, succ);
+    lemma_pre0_ctl(e, f, pc, a, s, i, n, succ);
     lemma_post_jcc_ctl(e, c, tg, pc, n, a, succ);
     let u = s1_ctl(s, n);
     lemma_cond_some_ctl(e, f, a, u, c);
@@ -333,10 +333,10 @@ pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
 
 /// The edge index is the branch's outcome unless the target is the fall-through.
 #[verifier::spinoff_prover]
-proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+pub proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
-        at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
+        at_pc(e, f, pc, s), desc(e, f, a, s),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures
         t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2,
@@ -440,7 +440,7 @@ pub proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width,
 
 /// `cmovcc dst, y` after `cmp` of `dst` and `y`: `weak` of the not-taken relation holds of the result and `y`.
 #[verifier::spinoff_prover]
-proof fn lemma_cmov_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, dst: Gpr, y: Gpr)
+pub proof fn lemma_cmov_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, dst: Gpr, y: Gpr)
     requires
         desc(e, f, a, s), desc(e, f, b, t), b1.gpr == b.gpr, b1.stk == b.stk, cmov_pair(cmp_vars(a.cmp), dst, y),
         uvl(b.gpr[gpr_index(dst) as int]), uvl(b.gpr[gpr_index(y) as int]), cond(c, s.flags) is Some,
@@ -448,7 +448,8 @@ proof fn lemma_cmov_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MSta
         t.gpr[gpr_index(dst) as int] == if cond(c, s.flags)->Some_0 { s.gpr[gpr_index(y) as int] } else { s.gpr[gpr_index(dst) as int] },
     ensures ({
         let (p, q) = cmp_vars(a.cmp)->Some_0;
-        forall|i: int| 0 <= i < rel_facts(weak(rel_of(c, false)), p, q).len()
+        &&& holds_ctl(weak(rel_of(c, false)), val(e, f, b1, t, p), val(e, f, b1, t, q))
+        &&& forall|i: int| 0 <= i < rel_facts(weak(rel_of(c, false)), p, q).len()
             ==> holds(nu(e, f, b1, t), #[trigger] rel_facts(weak(rel_of(c, false)), p, q)[i])
     }),
 {
