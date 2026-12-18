@@ -434,7 +434,7 @@ fn cnt16_x(c: Count) -> (r: Option<u8>)
 }
 
 /// `2^t` for `t <= 16`.
-fn p2s_x(t: u8) -> (r: i64)
+pub fn p2s_x(t: u8) -> (r: i64)
     requires t <= 16,
     ensures r as int == pow2(t as nat), 1 <= r <= 0x1_0000,
 {
@@ -497,7 +497,7 @@ pub fn aff_x(i: Instr) -> (r: Option<Aff>)
     }
 }
 
-fn shr_t_x(i: Instr) -> (r: Option<u8>)
+pub fn shr_t_x(i: Instr) -> (r: Option<u8>)
     ensures r == shr_t(i),
 {
     match i {
@@ -577,7 +577,7 @@ fn lin_x(s: i64, v: AbsVal) -> (r: (i128, i128))
     if s >= 0 { (a, b) } else { (b, a) }
 }
 
-fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
+pub fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     requires a.gpr@.len() == 16, b.gpr@.len() == 16,
     ensures r == ex(a@, b@, d, x),
 {
@@ -611,7 +611,7 @@ fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     vd.range.lo <= mn && mx - 0x1_0000_0000_0000_0000i128 < vd.range.lo
 }
 
-fn uv_x(v: AbsVal) -> (r: bool)
+pub fn uv_x(v: AbsVal) -> (r: bool)
     ensures r == uv(v),
 {
     eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi <= 0xffff_ffff_ffff_ffff
