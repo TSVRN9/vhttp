@@ -312,6 +312,98 @@ fn tz(x: i128) -> u8 {
     t
 }
 
+/// A combination of the rows `cs` of modulus at least `t` (`1 <= t <= 64`) that is `ts ≡ r (mod 2^t)`: Gaussian
+/// elimination on ±1 pivots, the combination's `kc`/`ke` its congruence witness. Two paths' congruences can differ
+/// in form (`s ≡ -L` beside `s' ≡ L` on one, `s + s' ≡ 0` on the other), so joins and covers ask for the span.
+fn cspan(cs: &Vec<CRow>, ts: &Vec<(EV, i128)>, r: i128, t: u8, fuel: &mut u64) -> Option<CRow> {
+    if t < 1 || t > 64 { return None; }
+    let mut basis: Vec<(CRow, EV)> = Vec::new();
+    let mut k = 0;
+    while k < cs.len()
+        invariant k <= cs.len(),
+        decreases cs.len() - k,
+    {
+        if cs[k].t >= t && cs[k].t <= 64 {
+            let mut z = clone_crow(&cs[k]);
+            let mut ok = true;
+            let mut q = 0;
+            while q < basis.len() && ok
+                invariant q <= basis.len(),
+                decreases basis.len() - q,
+            {
+                let a = coef(&z.ts, basis[q].1);
+                let bs = coef(&basis[q].0.ts, basis[q].1);
+                if a != 0 && a != i128::MIN && *fuel > 0 {
+                    *fuel = *fuel - 1;
+                    match crow_sub2(&z, if bs == 1 { a } else { -a }, &basis[q].0) { Some(n) => { z = n; }, None => { ok = false; } }
+                }
+                q += 1;
+            }
+            if ok {
+                let mut h = 0;
+                while h < z.ts.len()
+                    invariant h <= z.ts.len(),
+                    decreases z.ts.len() - h,
+                {
+                    if z.ts[h].1 == 1 || z.ts[h].1 == -1 { break; }
+                    h += 1;
+                }
+                if h < z.ts.len() { let v = z.ts[h].0; basis.push((z, v)); }
+            }
+        }
+        k += 1;
+    }
+    let mut res = CRow { ts: clone_ts(ts), r, t, kc: Vec::new(), ke: Vec::new() };
+    let mut acc = CRow { ts: Vec::new(), r: 0, t: 64, kc: Vec::new(), ke: Vec::new() };
+    let mut q = 0;
+    while q < basis.len()
+        invariant q <= basis.len(),
+        decreases basis.len() - q,
+    {
+        let a = coef(&res.ts, basis[q].1);
+        let bs = coef(&basis[q].0.ts, basis[q].1);
+        if a != 0 && a != i128::MIN && *fuel > 0 {
+            *fuel = *fuel - 1;
+            let x = if bs == 1 { a } else { -a };
+            match (crow_sub2(&res, x, &basis[q].0), crow_sub2(&acc, -x, &basis[q].0)) {
+                (Some(n1), Some(n2)) => { res = n1; acc = n2; },
+                _ => return None,
+            }
+        }
+        q += 1;
+    }
+    let m = p2(t);
+    if res.r % m != 0 { return None; }
+    let mut h = 0;
+    while h < res.ts.len()
+        invariant h <= res.ts.len(), 1 <= m,
+        decreases res.ts.len() - h,
+    {
+        if res.ts[h].1 % m != 0 { return None; }
+        h += 1;
+    }
+    Some(acc)
+}
+
+/// `cs` as congruence rows over `Post`, with no provenance.
+fn crows_of(cs: &Vec<GC>) -> Vec<CRow> {
+    let mut out: Vec<CRow> = Vec::new();
+    let mut k = 0;
+    while k < cs.len()
+        invariant k <= cs.len(),
+        decreases cs.len() - k,
+    {
+        out.push(CRow { ts: post_of(&cs[k].ts), r: cs[k].r, t: cs[k].t, kc: Vec::new(), ke: Vec::new() });
+        k += 1;
+    }
+    out
+}
+
+/// `x` follows from `cs` (`cspan`).
+fn cent(cs: &Vec<GC>, x: &GC, fuel: &mut u64) -> bool {
+    has_cong(cs, x) || cspan(&crows_of(cs), &post_of(&x.ts), x.r, x.t, fuel).is_some()
+}
+
 fn p2(t: u8) -> (r: i128)
     requires t <= 64,
     ensures 1 <= r <= 0x1_0000_0000_0000_0000,
@@ -839,7 +931,16 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases g.cs.len() - k,
     {
         let x = &g.cs[k];
-        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && has_cong(&f.cs, x) { out.cs.push(clone_gc(x)); }
+        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && cent(&f.cs, x, fuel) { out.cs.push(clone_gc(x)); }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < f.cs.len()
+        invariant k <= f.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases f.cs.len() - k,
+    {
+        let x = &f.cs[k];
+        if !has_cong(&out.cs, x) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && cent(&g.cs, x, fuel) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
     // a register's congruence joined: points or single-term congruences, to their common power of two (J's input)
@@ -1309,7 +1410,7 @@ fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bo
         invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16,
         decreases g.cs.len() - k,
     {
-        if !(tgt_ok_x(b, c, &g.cs[k].ts) && has_cong(&f.cs, &g.cs[k])) { return false; }
+        if !(tgt_ok_x(b, c, &g.cs[k].ts) && cent(&f.cs, &g.cs[k], fuel)) { return false; }
         k += 1;
     }
     true
@@ -1522,6 +1623,15 @@ fn cover(q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, b: &AbsState, c: &AbsState
                     }
                 }
                 // the row negated (`canon_c` may have flipped the target's sign)
+                if !got && z + 1 == crs.len() {
+                    match cspan(crs, &ts, x.r, x.t, fuel) {
+                        Some(a) => match cwit_of(&a.kc, &a.ke) {
+                            Some(w) => { if cwit_x(q, &w, &lc) { cw.push(w); got = true; } },
+                            None => {},
+                        },
+                        None => {},
+                    }
+                }
                 if !got && ts.len() == x.ts.len() {
                     match crow_sub2(&crs[z], 2, &crs[z]) {
                         Some(nr) => if scale_of(&nr.ts, &ts) == 1 {

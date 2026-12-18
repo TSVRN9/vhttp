@@ -905,7 +905,8 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
   accepts) instead of dropping them; prefers an equality relating the variable to another over a constant one
   (`take_eq`), so `i` stays symbolic in `rax ≡ s + i`; and keeps each `Post` equality also as a congruence mod 2^64, so
   the next edge can pivot on it. `facts_of` stores congruences in one form (`canon_c`: terms sorted, first coefficient
-  positive), so joins and covers match two paths' congruences.
+  positive), so joins and covers match two paths' congruences. A join keeps one side's congruence when the other side's span it (`cspan`: Gaussian
+  elimination on ±1 pivots; `s + s' ≡ 0` beside `s ≡ -L`, `s' ≡ L`), and a cover takes the combination as its witness.
 - **J, a window snapped by a congruence (COORD-CT57, `gdom::jprem`, `gdom_arith::lemma_jprem_at`).** A witness
   `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
   and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and
