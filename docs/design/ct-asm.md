@@ -992,3 +992,131 @@ trait restored 1.76M. The statements as spec predicates freeze the same content,
     here.
 - **G3 also owns Sh-as-Res.** That changes the judge's flag fact for shifts, in `judge_fact.rs` and `fact_x.rs`.
   Those are judge files outside gdom; that is G3's only file outside the gdom set.
+
+## 17. CT-ASM CTX: call-string contexts in infer (C2, COORD-CT52, COORD-CT53)
+
+### 17.1 The defect
+
+The certificate already allows several entries per pc (§6.4). Infer keeps a callee's entries apart only implicitly,
+through the return addresses in their states:
+- every `call` pushes `Code(next)`;
+- `infer_call::ctx_ok` refuses a join that would lose one of those slots.
+
+That separation fails open, in `infer::absorb`'s first loop. A state is dropped whenever any entry at its pc is above
+it (`le_x`). `stk_below` asks only that the *entry's* slots be in the state, so an entry whose return slot was killed
+by a store is above the states of every call string. From then on that entry absorbs every context reaching its pc,
+and their facts meet in one state.
+
+Evidence from the reports (ctasm-inferp-report C2, ctasm-vecoff-report, traced on finished_key):
+- memcpy's `rep movsb` destination window is joined over the call sites' different `rcx + r8 = end` constants;
+- the joined window kills stk-64;
+- finished_key and packet_keys_into fail at the `ret` of hkdf_expand_label_into (67951);
+- der_shape_into fails at its store after mask64;
+- seal_ct_into fails at its `ja` after shift_sel.
+
+### 17.2 Ruling (COORD-CT53): infer only, no checker change
+
+A first design (CTX-IF, kept unmerged on `phase-ctasm-ctx` as the record) added explicit keys to the certificate:
+- `Cert.cx` and `Cert.cxs`, a call-string tree;
+- `cx_cert_ok`, which checks that call edges push, `ret` edges pop, and the target of each `ret` is the context's
+  return address.
+
+It was dropped for three reasons:
+- It carried no soundness weight. `theorem_cert_ct` reads only `covered`, `ok_at` and `desc`.
+- The return slots in the states already tie each entry to its call string. A `ret` reads its target from the slot
+  (`post`'s `target_pc`).
+- The keys would have added checker code that guarantees nothing. CT39's policy is the smallest checker for the same
+  guarantee.
+
+The defect is infer's, so the fix is too. Infer keys its working states by call string, never absorbs or joins states
+whose return chains differ, and emits today's multi-entry certificate. `judge`, `cert_ok` and every lemma stay as they
+are.
+
+### 17.3 Practice: call strings against functional summaries
+
+- **Call strings (Sharir-Pnueli 1981).**
+  - A state is analysed once per (pending call sites, pc).
+  - Only interprocedurally valid paths are followed.
+  - Unbounded strings are inlining. This is the practice of the sound value analysers:
+    - Astrée analyses by inlining;
+    - Frama-C EVA analyses each call in its calling context, memoising callee results;
+    - Binsec/Rel, a binary-level CT checker, executes callees in context.
+- **Functional summaries** (Sharir-Pnueli's second approach, IFDS/IDE, relational procedure summaries).
+  - Each callee is analysed once, into a transformer applied at each call site.
+  - That is cheaper on deep call graphs. It needs a relational transformer over all that the callee touches.
+  - Here the callees write the caller's frame through pointer arguments (memcpy's destination, copy_at's `dst`,
+    mask64's and shift_sel's out-slots), so a summary would be parametric in the caller's stack layout and the views'
+    lengths. That is §16.5's L10, a checker change with hard lemmas.
+- **Ruling CTX-R1: unbounded call strings, in infer.**
+  - The bound is the cert's depth: recursion is rejected (`MAX_STACK`), and each pending call holds an 8-byte slot in
+    the stack window, so `|cs| ≤ depth/8`.
+  - k-limiting (k-CFA) would join contexts again at depth k, which is the defect.
+
+### 17.4 The key, and the cost
+
+**The key.** A state's call string is its return chain: the `(offset, kind)` of each stack slot whose kind is
+`Code(_)` or `RetAddr(_)`, in offset order. `call_to` pushes these and `pop` consumes them.
+
+**States with different chains cannot share an entry.** The return slot's kind is the return address. `le_val` lets
+an entry's slot cover another kind only when the entry's slot is a full-range `Num`, and no `ret` accepts that. An
+entry that covers two chains is therefore the slot-less or `Num`-slot entry of §17.1, which fails at the `ret`.
+
+So COORD-CT53's cost rule ("keep separate entries only where the callee states differ") has a precise meaning. Two
+contexts share an entry iff their return chains are equal. Within one chain, the existing `le_x` drop and joins apply:
+- equal or covered states are dropped (§8's memo);
+- loop joins and widening are as today.
+
+Merging across chains is not available without a checker change: a `Code` set kind with one successor per member,
+or L10. Neither is proposed.
+
+**Cost.** The bound is the number of keys, (chain, pc) pairs: one entry per key, with loops joined in place.
+- Input: the shipped `os` executable at 523e1b38. `tools/ct-asm-callstrings.py` on `phase-ctasm-ctx` reads objdump's
+  direct calls and tail `jmp`s, with terminal calls cut.
+- Scope: the 35 roots not absent.
+- "pcs" is one state per pc, the context-insensitive count.
+
+| root | fns | pcs | call strings | keys | keys/pcs |
+|---|---|---|---|---|---|
+| quic::pkt_ct::open_ct_into | 18 | 3600 | 385 | 262576 | 72.9 |
+| quic::pkt_ct::seal_ct_into | 15 | 3459 | 382 | 262435 | 75.9 |
+| crypto::ecdsa::p256_ecdsa_sign | 13 | 3605 | 611 | 154459 | 42.8 |
+| crypto::p256::p256_ecdh | 11 | 2370 | 457 | 128203 | 54.1 |
+| crypto::p256::p256_public_key | 9 | 2214 | 441 | 125682 | 56.8 |
+| tls::schedule::handshake_secrets | 13 | 1155 | 269 | 35639 | 30.9 |
+| loader::load::pratt::check_nodes | 18 | 4181 | 611 | 31303 | 7.5 |
+| the 8 copy_at roots (each) | 8 to 13 | ≈1050 | 65 to 196 | 8676 to 26086 | 8 to 25 |
+| all 35 | | 39499 | | 1167947 | 29.6 |
+
+**What CTX-I changes in that cost.** When the implicit separation holds, today's infer already reaches these keys. CTX-I
+removes only the fail-open absorption. Its own costs are:
+- per absorbed state, one chain comparison per entry at the pc, O(chain) each;
+- no change to the number of keys when today's run is precise.
+
+CTX-I measures the cert size (`at.len()`) and the ct-check asm time on open_ct_into and seal_ct_into, before and after.
+If the gcm and p256 roots do not fit (item 4 of ctasm-inferp-report: 400 s and 6 GiB, unprofiled), the next step is a
+separate design: a summary for frame-free leaf callees (mask64, shift_sel, fe_mul, fe_sq), which write no caller frame.
+
+### 17.5 CTX-I implementation plan (against today's `infer.rs` and `infer_call.rs`)
+
+1. **`infer_call.rs`.**
+   - `fn chain_x(a: &AbsState) -> Vec<(i128, Kind)>`: the `Code` and `RetAddr` slots of `a.stk`, in offset order.
+   - `fn chain_eq(a: &AbsState, b: &AbsState) -> bool`.
+   - Exec only; termination and memory safety as the rest of infer. `ctx_ok` stays, as an assertion that a join kept
+     the chain.
+2. **`infer.rs` `absorb`.** Compute `s`'s chain once, after `norm_x` and `points_x`.
+   - In the first loop, an entry covers `s` only if `chain_eq(at[k], s) && le_x(s, at[k])`.
+   - In the join loop, only entries with an equal chain are candidates.
+   - Everything else (thresholds, `wide_x`, `rel_meet_x`, depth counting, the new-entry insert) is unchanged.
+   - The entries at one pc then partition by chain, and at most one per chain grows by joins.
+3. **Diagnostics.** When `post_x` fails at a `ret` (its pop finds no code slot), the error names the pc and "return
+   slot lost", so the store that killed the slot is the next thing to find.
+4. **Gdom (after CUTOVER).** Apply the same rule to infer's gdom entries, which follow the NUM entries one to one.
+5. **Measure** before and after, on the shipped build, through `vrun`. Report what passes, the cert sizes, and each
+   new reject's first pc:
+   - `at.len()` and the asm wall time for open_ct_into and seal_ct_into;
+   - the 8 copy_at roots, der_shape_into and seal_ct_into, the C2 set.
+6. **Gates:** `vcache quick ctasm`, `cheapgates`, and ct-check as mergegates runs it. The pending count may only fall.
+   No checker file changes, so seeds are only needed if a proof file is touched.
+
+Files: `infer.rs` and `infer_call.rs` only. CTX-I starts after CUTOVER merges, because CUTOVER ports gdom infer into
+`infer.rs`.
