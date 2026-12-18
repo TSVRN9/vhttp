@@ -1092,34 +1092,45 @@ pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<Lay8>, Ghos
 pub fn copy_at_into(b: &[u8], s: usize, e: usize, v: &mut [u8]) -> (r: Ghost<nat>)
     requires
         s <= e <= b@.len(),
+        b@.len() <= MAX_DER,
         old(v)@.len() == e - s,
     ensures
         final(v)@ == b@.subrange(s as int, e as int),
         r@ == e - s,
 {
+    // one up-front check (`b[s..s + n]`), then a copy whose trip count is the one length both slices share: no
+    // per-byte bounds checks, so no saturating trip-count arithmetic (COORD-CT39)
+    let n = v.len();
+    // the offset at 32 bits (`MAX_DER` < 2^32): `s + n` cannot wrap, so its carry check carries no fact (COORD-CT39)
+    let s = s as u32 as usize;
+    let src = vstd::slice::slice_subrange(b, s, s + n);
     let ghost mut work: nat = 0;
-    let mut k = s;
-    while k < e
+    let mut j: usize = 0;
+    while j < n
         invariant
-            s <= k <= e <= b@.len(),
-            v@.len() == e - s,
-            v@.take(k - s) == b@.subrange(s as int, k as int),
-            work == k - s,
-        decreases e - k,
+            j <= n,
+            n == e - s,
+            v@.len() == n,
+            src@ == b@.subrange(s as int, e as int),
+            src@.len() == n,
+            v@.take(j as int) == src@.take(j as int),
+            work == j,
+        decreases n - j,
     {
         proof {
             work = work + 1;
         }
         let ghost v0 = v@;
-        v[k - s] = b[k];
+        v[j] = src[j];
         proof {
-            assert(v@.take(k + 1 - s) =~= v0.take(k - s).push(b@[k as int]));
-            assert(b@.subrange(s as int, k as int + 1) =~= b@.subrange(s as int, k as int).push(b@[k as int]));
+            assert(v@.take(j + 1) =~= v0.take(j as int).push(src@[j as int]));
+            assert(src@.take(j + 1) =~= src@.take(j as int).push(src@[j as int]));
         }
-        k += 1;
+        j += 1;
     }
     proof {
-        assert(v@.take(e - s) =~= v@);
+        assert(v@.take(n as int) =~= v@);
+        assert(src@.take(n as int) =~= src@);
     }
     Ghost(work)
 }
@@ -1168,6 +1179,7 @@ pub fn pkcs8_fill_into(
 ) -> (r: (bool, [u8; 32], Ghost<nat>))
     requires
         lay8_in(*l, b@.len()),
+        b@.len() <= MAX_DER,
         old(n)@.len() == fill_lens(*l)[0],
         old(e)@.len() == fill_lens(*l)[1],
         old(d)@.len() == fill_lens(*l)[2],
@@ -1193,6 +1205,9 @@ pub fn pkcs8_fill_into(
             let dd = *dd;
             let _bl = b.len();
             let ghost mut work: nat = 0;
+            // one check (`b[dd..dd + 32]`), then constant offsets into a 32-byte slice (COORD-CT39)
+            let dd = dd as u32 as usize;
+            let src = vstd::slice::slice_subrange(b, dd, dd + 32);
             let mut k: usize = 0;
             while k < 32
                 invariant
@@ -1200,13 +1215,14 @@ pub fn pkcs8_fill_into(
                     work == k,
                     _bl == b@.len(),
                     dd + 32 <= _bl,
+                    src@ == b@.subrange(dd as int, dd + 32),
                     forall|m: int| 0 <= m < k ==> x@[m] == b@[dd + m],
                 decreases 32 - k,
             {
                 proof {
                     work = work + 1;
                 }
-                x[k] = b[dd + k];
+                x[k] = src[k];
                 k += 1;
             }
             proof {

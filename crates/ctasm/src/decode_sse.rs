@@ -52,7 +52,7 @@ pub open spec fn sse_tab(m: u8, op: u8) -> Option<(Sse, u8)> {
         else if op == 0x62 { Some((Sse::Punpckldq, 0u8)) } else if op == 0x64 { Some((Sse::Pcmpgtb, 0u8)) }
         else if op == 0x67 { Some((Sse::Packuswb, 0u8)) } else if op == 0x68 { Some((Sse::Punpckhbw, 0u8)) }
         else if op == 0x6a { Some((Sse::Punpckhdq, 0u8)) } else if op == 0x6c { Some((Sse::Punpcklqdq, 0u8)) }
-        else if op == 0x70 { Some((Sse::Pshufd, 2u8)) } else if op == 0x74 { Some((Sse::Pcmpeqb, 0u8)) }
+        else if op == 0x70 { Some((Sse::Pshufd, 2u8)) } else if op == 0x74 { Some((Sse::Pcmpeqb, 0u8)) } else if op == 0x76 { Some((Sse::Pcmpeqd, 0u8)) }
         else if op == 0xdb { Some((Sse::Pand, 0u8)) } else if op == 0xdf { Some((Sse::Pandn, 0u8)) }
         else if op == 0xeb { Some((Sse::Por, 0u8)) } else if op == 0xef { Some((Sse::Pxor, 0u8)) }
         else if op == 0xfc { Some((Sse::Paddb, 0u8)) } else if op == 0xd4 { Some((Sse::Paddq, 0u8)) } else { None }
@@ -231,7 +231,7 @@ fn sse_tab_x(m: u8, op: u8) -> (r: Option<(Sse, u8)>)
         else if op == 0x62 { Some((Sse::Punpckldq, 0u8)) } else if op == 0x64 { Some((Sse::Pcmpgtb, 0u8)) }
         else if op == 0x67 { Some((Sse::Packuswb, 0u8)) } else if op == 0x68 { Some((Sse::Punpckhbw, 0u8)) }
         else if op == 0x6a { Some((Sse::Punpckhdq, 0u8)) } else if op == 0x6c { Some((Sse::Punpcklqdq, 0u8)) }
-        else if op == 0x70 { Some((Sse::Pshufd, 2u8)) } else if op == 0x74 { Some((Sse::Pcmpeqb, 0u8)) }
+        else if op == 0x70 { Some((Sse::Pshufd, 2u8)) } else if op == 0x74 { Some((Sse::Pcmpeqb, 0u8)) } else if op == 0x76 { Some((Sse::Pcmpeqd, 0u8)) }
         else if op == 0xdb { Some((Sse::Pand, 0u8)) } else if op == 0xdf { Some((Sse::Pandn, 0u8)) }
         else if op == 0xeb { Some((Sse::Por, 0u8)) } else if op == 0xef { Some((Sse::Pxor, 0u8)) }
         else if op == 0xfc { Some((Sse::Paddb, 0u8)) } else if op == 0xd4 { Some((Sse::Paddq, 0u8)) } else { None }

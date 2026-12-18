@@ -2204,9 +2204,9 @@ impl PeerCids {
         let ghost e = self.active@;
         let n = self.active.len();
         assert(n <= PEER_CID_CAP);
-        let mut toks: Vec<u8> = Vec::with_capacity(16 * n);
-        let mut live: Vec<u8> = Vec::with_capacity(n);
-        let z = [0u8; 16];
+        // fixed-size tables (COORD-CT39): the scan's bounds are constants, entries past n stay not live
+        let mut toks: [u8; 128] = [0; 128];
+        let mut live: [u8; 8] = [0; 8];
         let mut i: usize = 0;
         while i < n
             invariant
@@ -2214,48 +2214,50 @@ impl PeerCids {
                 e == self.active@,
                 n == e.len() <= PEER_CID_CAP,
                 i <= n,
-                z@ == Seq::new(16, |k: int| 0u8),
-                toks@.len() == 16 * i,
-                live@.len() == i,
-                forall|j: int|
-                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].3 && e[j].2 is Some { 1u8 } else { 0u8 }),
+                forall|j: int| 0 <= j < 8 ==> #[trigger] live@[j] == (if j < i && e[j].3 && e[j].2 is Some { 1u8 } else { 0u8 }),
                 forall|j: int|
                     0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
                         == e[j].2->0@,
             decreases n - i,
         {
             proof { reveal(rings_of); }
-            let ghost t0 = toks@;
             match &self.active.get(i).2 {
                 Some(t) => {
-                    toks.extend_from_slice(t.as_slice());
-                    live.push(if self.active.get(i).3 { 1u8 } else { 0u8 });
-                },
-                None => {
-                    toks.extend_from_slice(z.as_slice());
-                    live.push(0u8);
-                },
-            }
-            proof {
-                assert forall|j: int| 0 <= j < i + 1 && (#[trigger] e[j]).2 is Some implies toks@.subrange(
-                    16 * j,
-                    16 * j + 16,
-                ) == e[j].2->0@ by {
-                    if j < i {
-                        assert(toks@.subrange(16 * j, 16 * j + 16) =~= t0.subrange(16 * j, 16 * j + 16));
-                    } else {
-                        assert(toks@.subrange(16 * j, 16 * j + 16) =~= e[j].2->0@);
+                    let mut k: usize = 0;
+                    while k < 16
+                        invariant
+                            i < n <= 8,
+                            k <= 16,
+                            forall|m: int| 0 <= m < k ==> toks@[16 * i + m] == t@[m],
+                            forall|j: int|
+                                0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
+                                    == e[j].2->0@,
+                        decreases 16 - k,
+                    {
+                        let ghost t0 = toks@;
+                        toks[16 * i + k] = t[k];
+                        proof {
+                            assert forall|j: int| 0 <= j < i && (#[trigger] e[j]).2 is Some implies toks@.subrange(
+                                16 * j, 16 * j + 16) == e[j].2->0@ by {
+                                assert(toks@.subrange(16 * j, 16 * j + 16) =~= t0.subrange(16 * j, 16 * j + 16));
+                            }
+                        }
+                        k += 1;
                     }
-                }
+                    assert(toks@.subrange(16 * i, 16 * i + 16) =~= t@);
+                    if self.active.get(i).3 {
+                        live[i] = 1;
+                    }
+                },
+                None => {},
             }
             i += 1;
         }
-        let r = reset_scan(toks.as_slice(), live.as_slice(), tail);
+        let r = reset_scan(&toks, &live, tail);
         proof {
             if r {
                 let j = choose|j: int|
-                    0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16)
-                        == tail@;
+                    0 <= j < 8 && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@;
                 assert(e[j].3 && tok_is(e[j].2, tail@));
             }
             if reset_match(e, tail@) {
@@ -2931,36 +2933,25 @@ pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 
 /// RFC 9000 §10.3.1: whether `tail` is one of the live tokens: entry `i` is `toks[16i..16i + 16]`, live
 /// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
-/// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
+/// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt). The tables are
+/// fixed-size (`PEER_CID_CAP` entries), so every bound is a constant (COORD-CT39).
 #[ct::secret(toks, live, tail)]
 #[inline(never)]
-pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
-    requires
-        toks@.len() == 16 * live@.len(),
+pub fn reset_scan(toks: &[u8; 128], live: &[u8; 8], tail: &[u8; 16]) -> (r: bool)
     ensures
         r == exists|j: int|
-            0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
+            0 <= j < 8 && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
 {
-    let n = live.len();
-    let tl = toks.len();
     let mut hit = false;
     let mut i: usize = 0;
-    while i < n
+    while i < 8
         invariant
-            toks@.len() == 16 * n,
-            tl == toks@.len(),
-            n == live@.len(),
-            i <= n,
+            i <= 8,
             hit == exists|j: int|
                 0 <= j < i && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
-        decreases n - i,
+        decreases 8 - i,
     {
-        assert(16 * i + 16 <= 16 * n) by (nonlinear_arith)
-            requires
-                i < n,
-        ;
-        assert(16 * i + 16 <= tl);
-        let eq = ct_eq16_at(toks, 16 * i, tail);
+        let eq = ct_eq16_at(toks.as_slice(), 16 * i, tail);
         let ghost h0 = hit;
         hit = hit | (eq & (live[i] != 0));
         proof {

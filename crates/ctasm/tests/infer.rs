@@ -86,3 +86,21 @@ fn wide_renormalised() {
     assert!(w.gpr[2].range.lo == -1 && w.gpr[0].range.hi == 5);
     assert!(w.stk[0].1.range.lo == 0);
 }
+
+/// A frameless leaf that writes its red zone (`mov %rdi,-0x8(%rsp); ret`) needs the 128-byte red zone below its entry
+/// `rsp` (docs/rca/2026-12-17-ctasm-red-zone-depth.md): depth 0 there made the judge reject the store.
+#[test]
+fn red_zone_leaf_depth() {
+    use ctasm::elf::{Image, Seg};
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: vec![0x48, 0x89, 0x7c, 0x24, 0xf8, 0xc3], memsz: 6, r: true, w: false, x: true }],
+        syms: vec![],
+        rels: vec![],
+        relro_lo: 0,
+        relro_hi: 0,
+    };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let c = infer(&img, 0x1000, &seed, 100_000).ok().expect("infers");
+    assert_eq!(c.depth, 128);
+    assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+}

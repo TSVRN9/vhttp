@@ -508,6 +508,30 @@ pub proof fn lemma_pcmpeqb(d1: u128, d2: u128, s1: u128, s2: u128, dm: u16, sm: 
     lemma_pack_pub(1, 8, 16, f1, f2, mk);
 }
 
+/// PCMPEQD.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pcmpeqd(d1: u128, d2: u128, s1: u128, s2: u128, dm: u16, sm: u16, imm: u8, same: bool)
+    requires lanes16_eq(dm, d1, d2), lanes16_eq(sm, s1, s2), same ==> (d1 == s1 && d2 == s2),
+    ensures sse_val(Sse::Pcmpeqd, d1, s1, imm) is Some, sse_val(Sse::Pcmpeqd, d2, s2, imm) is Some,
+        lanes16_eq(if same { 0u16 } else { elem16(dm | sm, 4) }, sse_val(Sse::Pcmpeqd, d1, s1, imm)->Some_0,
+            sse_val(Sse::Pcmpeqd, d2, s2, imm)->Some_0),
+{
+    let f1 = |j: nat| if lane(d1, 32, j) == lane(s1, 32, j) { 0xffff_ffff } else { 0 };
+    let f2 = |j: nat| if lane(d2, 32, j) == lane(s2, 32, j) { 0xffff_ffff } else { 0 };
+    let mm = dm | sm;
+    let mk = if same { 0u16 } else { elem16(mm, 4) };
+    assert forall|j: int| 0 <= j < 16 && bit16(dm, j) implies #[trigger] bit16(mm, j) by { lemma_bit16_or(dm, sm, j); }
+    assert forall|j: int| 0 <= j < 16 && bit16(sm, j) implies #[trigger] bit16(mm, j) by { lemma_bit16_or(dm, sm, j); }
+    assert forall|k: nat, m: nat| #![trigger byte_of(f1(k) as int, m as int)] k < 4 && m < 4 && !bit16(mk, (k * 4 + m) as int)
+        implies byte_of(f1(k) as int, m as int) == byte_of(f2(k) as int, m as int) by {
+        if !same {
+            lemma_lane_pub(mm, dm, d1, d2, 4, k, m);
+            lemma_lane_pub(mm, sm, s1, s2, 4, k, m);
+        }
+    }
+    lemma_pack_pub(4, 32, 4, f1, f2, mk);
+}
+
 /// PCMPGTB.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pcmpgtb(d1: u128, d2: u128, s1: u128, s2: u128, dm: u16, sm: u16, imm: u8)
@@ -929,6 +953,7 @@ pub proof fn lemma_sse_lanes(op: Sse, d1: u128, d2: u128, s1: u128, s2: u128, dm
         Sse::Pxor | Sse::Xorps | Sse::Xorpd | Sse::Pand | Sse::Pandn | Sse::Por =>
             lemma_ops_bit(op, d1, d2, s1, s2, dm, sm, imm, same),
         Sse::Pcmpeqb => lemma_pcmpeqb(d1, d2, s1, s2, dm, sm, imm, same),
+        Sse::Pcmpeqd => lemma_pcmpeqd(d1, d2, s1, s2, dm, sm, imm, same),
         Sse::Pcmpgtb => lemma_pcmpgtb(d1, d2, s1, s2, dm, sm, imm),
         Sse::Paddb => lemma_paddb(d1, d2, s1, s2, dm, sm, imm),
         Sse::Paddq => lemma_paddq(d1, d2, s1, s2, dm, sm, imm),
