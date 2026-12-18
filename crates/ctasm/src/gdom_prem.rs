@@ -1,7 +1,8 @@
 //! CT-ASM GDOM (docs/design/ct-asm.md §16.3): an edge's premises, the one place the instruction's effect enters.
 //! Each part is one lemma's obligation (`gdom_sound::GdomProof`).
 //! - `p_pre` (L4): the entry's facts and congruences over `Pre`.
-//! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning.
+//! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning, or
+//!   that goes from `Len(k)` to a number with no renormalisation (`len_keep`).
 //! - `p_xfer` (L5): `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for an exact affine effect (`rel_alu::ex`), spills and
 //!   reloads, and `rep`'s `rdi`/`rsi` updates.
 //! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), an `add`'s or `sub`'s carry (C1), and `ne_lin`, the
@@ -74,11 +75,39 @@ pub open spec fn p_pre(ga: GRelS) -> Prem {
 
 // ---- L6: the frame ----
 
+/// `|z| < 2^96`: sums of three such bounds fit an `i128`.
+pub open spec fn sm96(z: i128) -> bool { -0x1_0000_0000_0000_0000_0000_0000i128 < z < 0x1_0000_0000_0000_0000_0000_0000i128 }
+
+/// LENREL2: register `v` goes from `Len(k)` (representative `len_k + o`, `o` in `x`'s window) to a number (`y`'s
+/// window) with no renormalisation: both representatives are congruent to the register mod 2^64, and `len_k`'s range
+/// with the two windows keeps them under 2^64 apart, so they are equal.
+pub open spec fn len_num(a: AbsSt, b: AbsSt, v: Var) -> bool {
+    match v {
+        Var::G(r) => {
+            let (x, y) = (a.gpr[gi(r)], b.gpr[gi(r)]);
+            match x.kind {
+                Kind::Ptr(Region::Len(k)) => {
+                    let l = a.lens[k as int];
+                    &&& k < a.lens.len() && y.kind is Num
+                    &&& sm96(l.0) && sm96(l.1) && sm96(x.range.lo) && sm96(x.range.hi) && sm96(y.range.lo) && sm96(y.range.hi)
+                    &&& x.range.hi - x.range.lo < two64() && y.range.hi - y.range.lo < two64()
+                    &&& l.1 + x.range.hi - y.range.lo < two64() && y.range.hi - l.0 - x.range.lo < two64()
+                },
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// L6's second case: a register the instruction leaves that `len_num` relates.
+pub open spec fn len_keep(a: AbsSt, b: AbsSt, kill: spec_fn(Var) -> bool, v: Var) -> bool { !kill(v) && len_num(a, b, v) }
+
 pub open spec fn p_frame(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
     let k = gkill(e, i, pc, n, a);
     Prem {
         pi: seq![],
-        pe: gvars(a).filter(|v: Var| keep_v(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+        pe: gvars(a).filter(|v: Var| keep_v(a, b, k, v) || len_keep(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
         pc: seq![],
     }
 }

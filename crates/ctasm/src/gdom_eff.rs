@@ -38,6 +38,8 @@ use crate::sound_alu_mov::s1_alu_mov;
 #[cfg(verus_keep_ghost)]
 use crate::sound_rel::lemma_val_eq;
 #[cfg(verus_keep_ghost)]
+use crate::taint_ops::two64;
+#[cfg(verus_keep_ghost)]
 use crate::sound_rel_alu::{frame_alu, lemma_exact, lemma_exec_alu, lemma_exr, lemma_rel_gen_shift, lemma_step_alu, lemma_uv_rep, val_alu};
 #[cfg(verus_keep_ghost)]
 use crate::sound_rel_mem::{eq_ok, lemma_step_mem, pre_mem, same_at, step_ok_mem};
@@ -46,7 +48,7 @@ use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::ctx_of;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::div_mod::{lemma_div_pos_is_pos, lemma_fundamental_div_mod, lemma_mod_bound, lemma_mod_mod, lemma_mod_multiples_basic, lemma_small_mod};
+use vstd::arithmetic::div_mod::{lemma_div_pos_is_pos, lemma_fundamental_div_mod, lemma_mod_bound, lemma_mod_mod, lemma_mod_multiples_basic, lemma_mod_multiples_vanish, lemma_small_mod};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, lemma_pow2_strictly_increases, pow2};
 
@@ -167,6 +169,53 @@ proof fn lemma_gkept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n
     if let Var::G(r) = v { lemma_gpr_of(r); }
 }
 
+/// LENREL2: under `len_num`, register `r`'s `Len(k)` representative `len_k + o` and its number one are equal: both are
+/// congruent to `x` mod 2^64, and the windows with `len_k`'s range put them under 2^64 apart.
+proof fn lemma_len_rep(f: Frame, a: AbsSt, b: AbsSt, r: Gpr, x: u64)
+    requires len_num(a, b, Var::G(r)), lens_ok(f, a.lens), val_ok(f, a.gpr[gi(r)], x), val_ok(f, b.gpr[gi(r)], x),
+    ensures rep(f, b.gpr[gi(r)], x) == rep(f, a.gpr[gi(r)], x),
+{
+    reveal(lens_ok);
+    let m = two64();
+    let (xa, yb) = (a.gpr[gi(r)], b.gpr[gi(r)]);
+    let k = choose|k: u64| xa.kind == Kind::Ptr(Region::Len(k));
+    let l = a.lens[k as int];
+    let rg = Region::Len(k);
+    assert(l.0 <= f.views[k as int].1 <= l.1);
+    let o = choose|o: int| #[trigger] ptr_off(f, rg, o, x) && xa.range.lo <= o <= xa.range.hi && lt_ok(f, xa.range.lt, o);
+    let p = base(f, rg) + o;
+    lemma_fundamental_div_mod(p, m);
+    let q = p / m;
+    assert(x as int == p % m);
+    assert(x as int - base(f, rg) - xa.range.lo == m * (-q) + (o - xa.range.lo));
+    lemma_mod_multiples_vanish(-q, o - xa.range.lo, m);
+    lemma_small_mod((o - xa.range.lo) as nat, m as nat);
+    assert(rep(f, xa, x) == p);
+    crate::sound_rel::lemma_rep_num(f, yb, yb, x);
+    crate::sound_val::lemma_win_val(f, yb, x);
+    let w = num_rep(yb.range, x);
+    assert(yb.range.lo <= w <= yb.range.hi);
+    assert(p - w == m * q || p - w == m * (q + 1));
+    assert(p - w < m && w - p < m);
+    assert(p == w) by (nonlinear_arith)
+        requires m > 0, p - w < m, w - p < m, p - w == m * q || p - w == m * (q + 1);
+}
+
+/// A register `len_keep` names has one value before and after.
+proof fn lemma_len_kept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, v: Var)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), len_keep(a, succ[j].1, gkill(e, i, pc, n, a), v),
+    ensures val(e, f, succ[j].1, t, v) == val(e, f, a, s, v),
+{
+    let b = succ[j].1;
+    lemma_gsame(e, f, pc, a, s, i, n, succ, t, j, v);
+    lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
+    if let Var::G(r) = v {
+        lemma_gpr_of(r);
+        assert(0 <= gi(r) < 16);
+        lemma_len_rep(f, a, b, r, s.gpr[gi(r)]);
+    }
+}
+
 // ---- L6: the frame ----
 
 #[verifier::spinoff_prover]
@@ -177,14 +226,18 @@ proof fn lemma_p_frame_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
     let b = succ[j].1;
     let k = gkill(e, i, pc, n, a);
     let nn = nu2(e, f, a, s, b, t);
-    let pr = |v: Var| keep_v(a, b, k, v);
+    let pr = |v: Var| keep_v(a, b, k, v) || len_keep(a, b, k, v);
     let fl = gvars(a).filter(pr);
     let p = p_frame(e, i, pc, n, a, b);
     assert(p.pe == fl.map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)));
     assert forall|q: int| 0 <= q < p.pe.len() implies gzero(nn, #[trigger] p.pe[q]) by {
         gvars(a).lemma_filter_pred(pr, q);
         let v = fl[q];
-        lemma_gkept(e, f, pc, a, s, i, n, succ, t, j, v);
+        if keep_v(a, b, k, v) {
+            lemma_gkept(e, f, pc, a, s, i, n, succ, t, j, v);
+        } else {
+            lemma_len_kept(e, f, pc, a, s, i, n, succ, t, j, v);
+        }
         lemma_d2_zero(nn, EV::Post(v), EV::Pre(v));
     }
 }

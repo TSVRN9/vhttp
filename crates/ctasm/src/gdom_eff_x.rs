@@ -358,16 +358,16 @@ pub fn p_xfer_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64,
 
 // ---- L6: the frame ----
 
-/// `keep_v(a, b, gkill(..), v)`.
-fn gkeep_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Option<(Region, Range)>>, nk: u64, a: &AbsState, b: &AbsState,
+/// `gkill(..)(v)`.
+fn gkill_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Option<(Region, Range)>>, nk: u64, a: &AbsState,
     v: Var, Ghost(e): Ghost<Env>, Ghost(pc): Ghost<u64>, Ghost(n): Ghost<nat>) -> (r: bool)
     requires
-        a.gpr@.len() == 16, b.gpr@.len() == 16, pc + n <= u64::MAX,
+        a.gpr@.len() == 16, pc + n <= u64::MAX,
         sa == st_acc(e, i, (pc + n) as u64, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
         sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
         sk == st_acc_k(e, i, (pc + n) as u64, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
         sk matches Some(Some((_, rg))) ==> rg.hi + nk <= i128::MAX,
-    ensures r == keep_v(a@, b@, gkill(e, i, pc, n, a@), v),
+    ensures r == gkill(e, i, pc, n, a@)(v),
 {
     let ghost next = (pc + n) as u64;
     let kill = match i {
@@ -384,7 +384,35 @@ fn gkeep_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Op
         },
     };
     proof { assert(kill == gkill(e, i, pc, n, a@)(v)); }
-    !kill && compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v)
+    kill
+}
+
+/// `sm96(z)`.
+fn sm96_x(z: i128) -> (r: bool)
+    ensures r == sm96(z),
+{
+    -0x1_0000_0000_0000_0000_0000_0000i128 < z && z < 0x1_0000_0000_0000_0000_0000_0000i128
+}
+
+/// `len_num(a, b, v)`.
+fn len_num_x(a: &AbsState, b: &AbsState, v: Var) -> (r: bool)
+    requires a.gpr@.len() == 16, b.gpr@.len() == 16,
+    ensures r == len_num(a@, b@, v),
+{
+    let g = match v { Var::G(g) => g, _ => return false };
+    let q = crate::taint_ops::gi(g) as usize;
+    let (x, y) = (a.gpr[q], b.gpr[q]);
+    let k = match x.kind { Kind::Ptr(Region::Len(k)) => k, _ => return false };
+    if k >= a.lens.len() as u64 || !matches!(y.kind, Kind::Num) {
+        return false;
+    }
+    let l = a.lens[k as usize];
+    let (xl, xh, yl, yh) = (x.range.lo, x.range.hi, y.range.lo, y.range.hi);
+    if !(sm96_x(l.0) && sm96_x(l.1) && sm96_x(xl) && sm96_x(xh) && sm96_x(yl) && sm96_x(yh)) {
+        return false;
+    }
+    let m: i128 = 0x1_0000_0000_0000_0000i128;
+    xh - xl < m && yh - yl < m && l.1 + xh - yl < m && yh - l.0 - xl < m
 }
 
 /// `gvars(a)[k]`.
@@ -422,7 +450,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
     let tot = 16 + ns + nl;
     let ghost e = env(*img, *seed, depth as nat);
     let ghost k = gkill(e, i, pc, n as nat, a@);
-    let ghost pr = |v: Var| keep_v(a@, b@, k, v);
+    let ghost pr = |v: Var| keep_v(a@, b@, k, v) || len_keep(a@, b@, k, v);
     let ghost fm = |v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0);
     let ghost gv = gvars(a@);
     let next = pc + n;
@@ -435,7 +463,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
         invariant
             j <= tot, tot == 16 + a.stk@.len() + a.lens@.len(), gv == gvars(a@), gv.len() == tot, a.gpr@.len() == 16, b.gpr@.len() == 16,
             pc + n <= u64::MAX, next == pc + n, e == env(*img, *seed, depth as nat), k == gkill(e, i, pc, n as nat, a@),
-            pr == (|v: Var| keep_v(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+            pr == (|v: Var| keep_v(a@, b@, k, v) || len_keep(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
             sa == st_acc(e, i, next, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
             sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
             sk == st_acc_k(e, i, next, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
@@ -445,7 +473,8 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
     {
         let v = gvar_x(a, j);
         let ghost old_pe = lfs(pe@);
-        if gkeep_x(i, sa, nb, sk, nk, a, b, v, Ghost(e), Ghost(pc), Ghost(n as nat)) {
+        let kl = gkill_x(i, sa, nb, sk, nk, a, v, Ghost(e), Ghost(pc), Ghost(n as nat));
+        if !kl && (compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v) || len_num_x(a, b, v)) {
             push_f(&mut pe, LFX { ts: d2_x(EV::Post(v), EV::Pre(v)), c: 0 });
         }
         proof {
