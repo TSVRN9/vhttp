@@ -938,8 +938,21 @@ pub(crate) fn sha256_work(msg: &[u8]) -> (res: ([u8; 32], Ghost<nat>))
         res.0@ == spec_sha256(msg@),
         res.1@ == c_sha256(msg@.len()),
 {
-    assert(Seq::<u8>::empty() + msg@ =~= msg@);
-    sha256_cat(&[], msg)
+    // The empty prefix is a slice of a real block, not `&[]`: `&[]`'s pointer is the dangling 1, and CT-ASM checks
+    // `sha256_cat`'s `prefix.len() == 64` branch as if it could be taken (its `cmp $64; jne` gives no edge fact), so
+    // the block load must read mapped bytes there (docs/rca/2026-12-18-ctasm-dangling-empty-prefix.md).
+    let none = vstd::slice::slice_subrange(NO_PREFIX.as_slice(), 0, 0);
+    assert(none@ =~= Seq::<u8>::empty());
+    assert(none@ + msg@ =~= msg@);
+    sha256_cat(none, msg)
 }
+
+/// The backing block of `sha256_work`'s empty prefix.
+const NO_PREFIX: [u8; 64] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 
 } // verus!

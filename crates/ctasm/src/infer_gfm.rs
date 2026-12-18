@@ -299,6 +299,12 @@ fn lf_ok(f: &LFX) -> bool {
 
 /// The premises as rows. `drop(k)`: inequality `k` is left out (a window row the frame makes redundant).
 pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
+    let none: Vec<bool> = Vec::new();
+    sys_of2(p, skip, &none, fuel)
+}
+
+/// `sys_of`, skipping the equalities `skip_e` marks as well (`infer_gprune::prune`).
+pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sys {
     let mut ri: Vec<Row> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
@@ -319,7 +325,8 @@ pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
         decreases p.pe.len() - k,
     {
         let f = &p.pe[k];
-        if lf_ok(f) { re.push(Row { ts: clone_ts(&f.ts), c: f.c, li: Vec::new(), le: unit(k) }); }
+        let se = k < skip_e.len() && skip_e[k];
+        if !se && lf_ok(f) { re.push(Row { ts: clone_ts(&f.ts), c: f.c, li: Vec::new(), le: unit(k) }); }
         k += 1;
     }
     let mut rc: Vec<CRow> = Vec::new();
