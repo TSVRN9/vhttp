@@ -109,6 +109,93 @@ pub proof fn lemma_run1g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
     }
 }
 
+/// `lemma_run2g`'s step to a successor entry: two runs that step on together (no declassify, not both returned) land
+/// in a related pair at the entry the edge's witness names, its facts holding in both.
+#[verifier::spinoff_prover]
+pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState,
+    t1: MState, l1: Seq<Leak>, t2: MState, l2: Seq<Leak>) -> (k2: int)
+    requires
+        gall(e, at, g), g.len() == at.len(), steps_all(e), dec_sound(e), st_gedge(e),
+        0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
+        grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
+        !returned(f, s1),
+        step(ctx_of(e.img, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, f.b), s2) == StepOut::Next(t2, l2),
+        !parts_at_declass(l1, l2), !(returned(f, t1) && returned(f, t2)),
+    ensures
+        0 <= k2 < at.len(), t1.rip == wrap(f.b + at[k2].0), rel(e, f, at[k2].1@, t1, t2),
+        grel_ok(e, f, at[k2].1@, g[k2].rel@, t1), grel_ok(e, f, at[k2].1@, g[k2].rel@, t2),
+{
+    let pc = at[k].0;
+    let a = at[k].1@;
+    assert(gok_at(e, at, g, k) && rel_in(a.rel, g[k].rel@));
+    lemma_rel_in(e, f, a, g[k].rel@, s1);
+    lemma_rel_in(e, f, a, g[k].rel@, s2);
+    let (i, len) = insn_at(e.img, pc)->Some_0;
+    let succ = post(e, i, pc, len, a)->Some_0;
+    assert(a.gpr[4].sec == 0);
+    assert(lanes_eq(a.gpr[4].sec, s1.gpr[4], s2.gpr[4]));
+    lemma_lanes_all(s1.gpr[4], s2.gpr[4]);
+    assert(at_pc(e, f, pc, s1));
+    assert(at_pc(e, f, pc, s2));
+    lemma_steps_grp(e, i);
+    assert(two_ok(e, grp(i), f, pc, a, s1, s2));
+    let j = choose|j: int| #[trigger] at_succ(e, f, succ, j, t1) && at_succ(e, f, succ, j, t2)
+        && agree(e, f, succ[j].1, t1, t2);
+    assert(gctx(e, f, pc, a, s1, i, len, succ, t1, j));
+    assert(gctx(e, f, pc, a, s2, i, len, succ, t2, j));
+    assert(gedge_ok(e, at, g, k, i, len, succ, j));
+    match g[k].wit@[j] {
+        EdgeWit::Dead { .. } => { assert(false); 0 },
+        EdgeWit::To { k: k2, ws, .. } => {
+            let k2 = k2 as int;
+            let b1 = crate::gdom_cert::wnar(succ[j].1, ws@);
+            lemma_le_desc(e, f, b1, at[k2].1@, t1);
+            lemma_le_desc(e, f, b1, at[k2].1@, t2);
+            crate::gdom_sound_cert::lemma_wnar_agree(e, f, succ[j].1, ws@, t1, t2);
+            lemma_le_agree(e, f, b1, at[k2].1@, t1, t2);
+            k2
+        },
+    }
+}
+
+/// The shape `two_ok` gives a step pair, without the successor: both halt alike, or both step on with one leak.
+pub open spec fn two_shape(o1: StepOut, o2: StepOut) -> bool {
+    match (o1, o2) {
+        (StepOut::Halt(l1), StepOut::Halt(l2)) => l1 == l2,
+        (StepOut::Next(_, l1), StepOut::Next(_, l2)) => parts_at_declass(l1, l2) || l1 == l2,
+        _ => false,
+    }
+}
+
+/// `lemma_run2g`'s view of the entry's instruction: `rsp` agrees (`post` demands it public), and an unreturned pair
+/// steps in `two_shape`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_run2g_two(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState)
+    requires
+        gall(e, at, g), g.len() == at.len(), steps_all(e), dec_sound(e), st_gedge(e),
+        0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
+        grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
+    ensures
+        s1.gpr[4] == s2.gpr[4],
+        !returned(f, s1) ==> two_shape(step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+{
+    let pc = at[k].0;
+    let a = at[k].1@;
+    assert(gok_at(e, at, g, k) && rel_in(a.rel, g[k].rel@));
+    lemma_rel_in(e, f, a, g[k].rel@, s1);
+    lemma_rel_in(e, f, a, g[k].rel@, s2);
+    let (i, len) = insn_at(e.img, pc)->Some_0;
+    assert(a.gpr[4].sec == 0);
+    assert(lanes_eq(a.gpr[4].sec, s1.gpr[4], s2.gpr[4]));
+    lemma_lanes_all(s1.gpr[4], s2.gpr[4]);
+    if !returned(f, s1) {
+        assert(at_pc(e, f, pc, s1));
+        assert(at_pc(e, f, pc, s2));
+        lemma_steps_grp(e, i);
+        assert(two_ok(e, grp(i), f, pc, a, s1, s2));
+    }
+}
+
 /// Two runs from a related pair at an entry, its facts holding in both, never fault and observe alike.
 #[verifier::spinoff_prover]
 pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState, n: nat)
@@ -124,25 +211,11 @@ pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
     decreases n,
 {
     let c = ctx_of(e.img, f.b);
-    let pc = at[k].0;
-    let a = at[k].1@;
-    assert(gok_at(e, at, g, k) && rel_in(a.rel, g[k].rel@));
-    lemma_rel_in(e, f, a, g[k].rel@, s1);
-    lemma_rel_in(e, f, a, g[k].rel@, s2);
-    let (i, len) = insn_at(e.img, pc)->Some_0;
-    let succ = post(e, i, pc, len, a)->Some_0;
-    // `post` demands a public `rsp`, so both runs return together
-    assert(a.gpr[4].sec == 0);
-    assert(lanes_eq(a.gpr[4].sec, s1.gpr[4], s2.gpr[4]));
-    lemma_lanes_all(s1.gpr[4], s2.gpr[4]);
+    lemma_run2g_two(e, f, at, g, k, s1, s2);
     lemma_run1g(e, f, at, g, k, s1, n);
     lemma_run1g(e, f, at, g, k, s2, n);
     if returned(f, s1) || n == 0 {
     } else {
-        assert(at_pc(e, f, pc, s1));
-        assert(at_pc(e, f, pc, s2));
-        lemma_steps_grp(e, i);
-        assert(two_ok(e, grp(i), f, pc, a, s1, s2));
         match (step(c, s1), step(c, s2)) {
             (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) => {
                 let r1 = run_root(c, t1, f.ret, f.rsp0, (n - 1) as nat);
@@ -152,24 +225,9 @@ pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
                 } else if returned(f, t1) && returned(f, t2) {
                     assert(r1.trace == Seq::<Leak>::empty() && r2.trace == Seq::<Leak>::empty());
                 } else {
-                    let j = choose|j: int| #[trigger] at_succ(e, f, succ, j, t1) && at_succ(e, f, succ, j, t2)
-                        && agree(e, f, succ[j].1, t1, t2);
-                    assert(gctx(e, f, pc, a, s1, i, len, succ, t1, j));
-                    assert(gctx(e, f, pc, a, s2, i, len, succ, t2, j));
-                    assert(gedge_ok(e, at, g, k, i, len, succ, j));
-                    match g[k].wit@[j] {
-                        EdgeWit::Dead { .. } => {},
-                        EdgeWit::To { k: k2, ws, .. } => {
-                            let k2 = k2 as int;
-                            let b1 = crate::gdom_cert::wnar(succ[j].1, ws@);
-                            lemma_le_desc(e, f, b1, at[k2].1@, t1);
-                            lemma_le_desc(e, f, b1, at[k2].1@, t2);
-                            crate::gdom_sound_cert::lemma_wnar_agree(e, f, succ[j].1, ws@, t1, t2);
-                            lemma_le_agree(e, f, b1, at[k2].1@, t1, t2);
-                            lemma_run2g(e, f, at, g, k2, t1, t2, (n - 1) as nat);
-                            lemma_obs_prefix(l1, r1, r2);
-                        },
-                    }
+                    let k2 = lemma_run2g_to(e, f, at, g, k, s1, s2, t1, l1, t2, l2);
+                    lemma_run2g(e, f, at, g, k2, t1, t2, (n - 1) as nat);
+                    lemma_obs_prefix(l1, r1, r2);
                 }
             },
             _ => {},
