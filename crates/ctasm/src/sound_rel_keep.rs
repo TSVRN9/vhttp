@@ -271,7 +271,7 @@ proof fn lemma_fk(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::L
 
 /// A step of `kcls(i)` is its semantics family's on the fetched state, whose `rip` is the next instruction's.
 #[verifier::spinoff_prover]
-proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
+pub proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
@@ -336,7 +336,7 @@ proof fn lemma_slots_n(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem,
 
 /// A variable `kill_keep` spares is unchanged by the step.
 #[verifier::spinoff_prover]
-proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, v: Var)
+pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, v: Var)
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !kill_keep(e, i, (pc + n) as u64, a)(v),

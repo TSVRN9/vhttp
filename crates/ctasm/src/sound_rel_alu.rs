@@ -352,7 +352,7 @@ proof fn lemma_fv_imul(c: Ctx, i: Instr, u: MState, t: MState)
 
 /// A step of `alu_cls(i)` is its semantics family's on the fetched state.
 #[verifier::spinoff_prover]
-proof fn lemma_exec_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
+pub proof fn lemma_exec_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), alu_cls(i),
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures crate::sem::exec_instr(ctx_of(e.img, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
@@ -549,7 +549,7 @@ pub proof fn lemma_exact(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, x
 }
 
 /// A value `uv` describes is its representative.
-proof fn lemma_uv_rep(f: Frame, v: AbsVal, x: u64)
+pub proof fn lemma_uv_rep(f: Frame, v: AbsVal, x: u64)
     requires uv(v), val_ok(f, v, x),
     ensures rep(f, v, x) == x as int,
 {

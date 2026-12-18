@@ -306,7 +306,7 @@ proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MSta
 
 /// What a `jcc` step does: nothing but `rip`, which is the target when the condition holds, else the fall-through.
 #[verifier::spinoff_prover]
-proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
+pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
@@ -414,7 +414,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
 /// What `cmovcc dst, src` does: only `dst` changes; at 64 bits with a register source it is the source when the
 /// condition holds, else the old value.
 #[verifier::spinoff_prover]
-proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst: Gpr, src: Opnd, n: nat, t: MState)
+pub proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst: Gpr, src: Opnd, n: nat, t: MState)
     requires decoded(s) == Some((Instr::Cmov { c, w, dst, src }, n)), step(ctx, s) matches StepOut::Next(t1, _) && t1 == t,
         s.gpr.len() == 16,
     ensures
