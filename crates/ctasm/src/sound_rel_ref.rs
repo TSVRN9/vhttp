@@ -504,8 +504,34 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     lemma_keep_holds(e, f, a, b, b1, s, t, kill);
     let cv = cmp_vars(a.cmp);
     let rw = weak(rel_of(c, false));
-    let g = match src { Opnd::Reg(y) => if w == Width::W8 && cmov_pair(cv, dst, y) { gen(b, cv, rw, k) } else { seq![] }, _ => seq![] };
+    let g = cmov_g(b, cv, rw, k, w, dst, src);
     assert(r == add_facts(k, g));
+    lemma_cmov_gs(e, f, a, b, b1, s, t, c, w, dst, src, k);
+    lemma_add_ok(e, f, b1, t, k, g);
+}
+
+/// The facts a `cmovcc` generates.
+pub open spec fn cmov_g(b: AbsSt, cv: Option<(Var, Var)>, rw: Rel, k: NumRelS, w: Width, dst: Gpr, src: Opnd) -> Seq<Fact> {
+    match src { Opnd::Reg(y) => if w == Width::W8 && cmov_pair(cv, dst, y) { gen(b, cv, rw, k) } else { seq![] }, _ => seq![] }
+}
+
+/// `cmov_g`'s facts hold after the `cmovcc`.
+#[verifier::spinoff_prover]
+proof fn lemma_cmov_gs(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, w: Width, dst: Gpr, src: Opnd, k: NumRelS)
+    requires
+        desc(e, f, a, s), desc(e, f, b, t), b1.gpr == b.gpr, b1.stk == b.stk, cond(c, s.flags) is Some,
+        forall|r: Gpr| Some(Var::G(dst)) != Some(Var::G(r)) ==> #[trigger] t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int],
+        w == Width::W8 ==> (src matches Opnd::Reg(y) ==>
+            t.gpr[gpr_index(dst) as int] == if cond(c, s.flags)->Some_0 { s.gpr[gpr_index(y) as int] } else { s.gpr[gpr_index(dst) as int] }),
+    ensures ({
+        let g = cmov_g(b, cmp_vars(a.cmp), weak(rel_of(c, false)), k, w, dst, src);
+        forall|x: int| 0 <= x < g.len() ==> holds(nu(e, f, b1, t), #[trigger] g[x])
+    }),
+{
+    hide(desc);
+    let (cv, rw, nb) = (cmp_vars(a.cmp), weak(rel_of(c, false)), nu(e, f, b1, t));
+    let g = cmov_g(b, cv, rw, k, w, dst, src);
+    lemma_gpr_of(dst);
     assert forall|x: int| 0 <= x < g.len() implies holds(nb, #[trigger] g[x]) by {
         if let Opnd::Reg(y) = src {
             if w == Width::W8 && cmov_pair(cv, dst, y) && uvl(var_av(b.gpr, b.stk, Var::G(dst))) && uvl(var_av(b.gpr, b.stk, Var::G(y))) {
@@ -514,7 +540,6 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
             }
         }
     }
-    lemma_add_ok(e, f, b1, t, k, g);
 }
 
 /// `add_facts(k, g)` holds where `k`'s facts and congruences and `g`'s facts do.
