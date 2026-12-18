@@ -177,7 +177,7 @@ pub open spec fn st_acc_k(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Optio
     }
 }
 
-fn st_acc_k_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &AbsState) -> (r: (Option<Option<(Region, Range)>>, u64))
+pub fn st_acc_k_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &AbsState) -> (r: (Option<Option<(Region, Range)>>, u64))
     requires wf(a@), ranges_ok(a@),
     ensures
         r.0 == st_acc_k(env(*img, *seed, depth as nat), i, next, a@),
@@ -190,7 +190,7 @@ fn st_acc_k_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: &Abs
     }
 }
 
-fn kill_k_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, v: Var, Ghost(e): Ghost<Env>, Ghost(next): Ghost<u64>,
+pub fn kill_k_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, v: Var, Ghost(e): Ghost<Env>, Ghost(next): Ghost<u64>,
     Ghost(a): Ghost<AbsSt>) -> (r: bool)
     requires
         sa == st_acc_k(e, i, next, a), kst(i) matches Some((_, w)) ==> nb == w,

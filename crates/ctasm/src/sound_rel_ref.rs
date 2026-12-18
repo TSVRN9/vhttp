@@ -306,7 +306,7 @@ proof fn lemma_cmp_vals(e: Env, f: Frame, a: AbsSt, b: AbsSt, s: MState, t: MSta
 
 /// What a `jcc` step does: nothing but `rip`, which is the target when the condition holds, else the fall-through.
 #[verifier::spinoff_prover]
-proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
+pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState)
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
@@ -414,7 +414,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
 /// What `cmovcc dst, src` does: only `dst` changes; at 64 bits with a register source it is the source when the
 /// condition holds, else the old value.
 #[verifier::spinoff_prover]
-proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst: Gpr, src: Opnd, n: nat, t: MState)
+pub proof fn lemma_cmov_exec(ctx: crate::sem::Ctx, s: MState, c: Cond, w: Width, dst: Gpr, src: Opnd, n: nat, t: MState)
     requires decoded(s) == Some((Instr::Cmov { c, w, dst, src }, n)), step(ctx, s) matches StepOut::Next(t1, _) && t1 == t,
         s.gpr.len() == 16,
     ensures
@@ -505,13 +505,29 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     let rw = weak(rel_of(c, false));
     let g = match src { Opnd::Reg(y) => if w == Width::W8 && cmov_pair(cv, dst, y) { gen(b, cv, rw, k) } else { seq![] }, _ => seq![] };
     assert(r == add_facts(k, g));
-    if let Opnd::Reg(y) = src {
-        if w == Width::W8 && cmov_pair(cv, dst, y) && uvl(var_av(b.gpr, b.stk, Var::G(dst))) && uvl(var_av(b.gpr, b.stk, Var::G(y))) {
-            lemma_gpr_of(y);
-            lemma_cmov_gen(e, f, a, b, b1, s, t, c, dst, y);
+    assert forall|x: int| 0 <= x < g.len() implies holds(nb, #[trigger] g[x]) by {
+        if let Opnd::Reg(y) = src {
+            if w == Width::W8 && cmov_pair(cv, dst, y) && uvl(var_av(b.gpr, b.stk, Var::G(dst))) && uvl(var_av(b.gpr, b.stk, Var::G(y))) {
+                lemma_gpr_of(y);
+                lemma_cmov_gen(e, f, a, b, b1, s, t, c, dst, y);
+            }
         }
     }
+    lemma_add_ok(e, f, b1, t, k, g);
+}
+
+/// `add_facts(k, g)` holds where `k`'s facts and congruences and `g`'s facts do.
+#[verifier::spinoff_prover]
+proof fn lemma_add_ok(e: Env, f: Frame, b1: AbsSt, t: MState, k: NumRelS, g: Seq<Fact>)
+    requires
+        b1.rel == add_facts(k, g),
+        forall|x: int| 0 <= x < k.facts.len() ==> holds(nu(e, f, b1, t), #[trigger] k.facts[x]),
+        forall|x: int| 0 <= x < k.cong.len() ==> cong_holds(nu(e, f, b1, t), #[trigger] k.cong[x]),
+        forall|x: int| 0 <= x < g.len() ==> holds(nu(e, f, b1, t), #[trigger] g[x]),
+    ensures rel_ok(e, f, b1, t),
+{
     reveal(rel_ok);
+    let (r, nb) = (b1.rel, nu(e, f, b1, t));
     assert forall|x: int| 0 <= x < r.facts.len() implies holds(nb, #[trigger] r.facts[x]) by {
         if x >= k.facts.len() { assert(r.facts[x] == g[x - k.facts.len()]); } else { assert(r.facts[x] == k.facts[x]); }
     }

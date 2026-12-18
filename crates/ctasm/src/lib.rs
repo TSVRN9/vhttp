@@ -44,6 +44,7 @@ pub mod gdom_arith;
 pub mod gdom_cert;
 pub mod gdom_check_x;
 pub mod gdom_edge_x;
+pub mod gdom_eff;
 pub mod gdom_eff_x;
 pub mod gdom_prem;
 pub mod gdom_prem_x;
