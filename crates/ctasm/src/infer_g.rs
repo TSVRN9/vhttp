@@ -465,9 +465,9 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
 
-/// `nar_ok` may narrow `v`'s window: an unsigned number, or a pointer into the image or one view (PTR-NARROW).
+/// `nar_ok` may narrow `v`'s window directly: a pointer into the image or one view (PTR-NARROW).
 fn nar_kind(v: AbsVal) -> bool {
-    (matches!(v.kind, Kind::Num) && v.range.lo >= 0) || matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
+    matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
 }
 
 /// `rows` and, for each two-variable row with a register `±x` (`x` over `Post`), that row with its other variable
@@ -1729,7 +1729,8 @@ fn emit(img: &Image, sym: u64, seed: &Seed, d: u64, st: &mut GSt) -> Result<(Vec
         let mut changed = false;
         let n = st.at.len();
         let mut k = 0;
-        while k < n && !changed
+        // every entry each round: a round drops all the facts its edges cannot witness, not just the first's
+        while k < n
             invariant k <= n,
             decreases n - k,
         {
