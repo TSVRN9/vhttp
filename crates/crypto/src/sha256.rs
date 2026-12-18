@@ -687,11 +687,11 @@ pub open spec fn c_block() -> nat {
 }
 
 /// `sha256_cat`'s work on a prefix of `plen` (0 or 64) and a message of `mlen` octets: the prefix block, a full block
-/// per 64 octets (the iteration, `load_block` and `compress`: 145), the tail's copy of `mlen % 64` octets, one or two
+/// per 64 octets (the iteration, `load_block` and `compress`: 145), the tail's copy (64 iterations behind a guard), one or two
 /// padded blocks (each `load_block` and `compress`) and `words_be`'s 8.
 pub open spec fn c_sha256_cat(plen: nat, mlen: nat) -> nat {
     let r = mlen % 64;
-    (if plen == 64 { c_block() } else { 0 }) + (mlen / 64) * 145 + r
+    (if plen == 64 { c_block() } else { 0 }) + (mlen / 64) * 145 + 64
         + (if r < 56 { 1nat } else { 2nat }) * c_block() + 8
 }
 
@@ -728,7 +728,7 @@ proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat
         r < 64,
         n == if r < 56 { 64nat } else { 128nat },
         pc == if plen == 64 { c_block() } else { 0 },
-        work == pc + full * 145 + r,
+        work == pc + full * 145 + 64,
         wt0 == c_block(),
         n == 128 ==> wt1 == c_block(),
         ww == 8,
@@ -788,24 +788,36 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
             work = wl + wp;
         }
     }
-    let mut off: usize = 0;
+    // The message's full blocks by block index: each offset 64 * b is bounded by b's own window.
+    let nbk: usize = msg.len() / 64;
+    let mut b: usize = 0;
     // The prefix block's work: all the loops below add to it.
     let ghost pc: nat = work;
     assert(pc == if prefix@.len() == 64 { c_block() } else { 0 });
-    while msg.len() - off >= 64
+    while b < nbk
         invariant
-            off == 64 * full,
+            b == full,
+            nbk == msg.len() / 64,
+            b <= nbk,
             work == pc + full * 145,
             prefix@.len() == 0 || prefix@.len() == 64,
             prefix@.len() + msg@.len() < 0x2000_0000_0000_0000,
             m == prefix@ + msg@,
             pad == sha256_pad(m),
             pad.len() >= m.len(),
-            off <= msg.len(),
-            prefix@.len() + off == 64 * nb,
-            sha256_blocks(h@, pad.skip(prefix@.len() + off)) == target,
-        decreases msg.len() - off,
+            64 * b <= msg.len(),
+            prefix@.len() + 64 * b == 64 * nb,
+            sha256_blocks(h@, pad.skip(prefix@.len() + 64 * b)) == target,
+        decreases nbk - b,
     {
+        proof {
+            assert(64 * (b + 1) <= msg.len()) by (nonlinear_arith)
+                requires
+                    b < nbk,
+                    nbk == msg.len() / 64,
+            ;
+        }
+        let off: usize = 64 * b;
         let ghost h0 = h@;
         proof {
             let k = prefix@.len() + off;
@@ -814,7 +826,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         }
         let (mb, Ghost(wl)) = load_block(msg, off);
         let Ghost(wc) = compress(&mut h, &mb);
-        off += 64;
+        b += 1;
         proof {
             nb = nb + 1;
             work = work + 1 + wl + wc;
@@ -822,21 +834,33 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         }
     }
     // FIPS 180-4 §5.1.1: the last r bytes, 0x80, zeros, then the bit length in one or two blocks.
+    let off: usize = 64 * b;
+    proof {
+        assert(msg.len() - 64 * b < 64 && 64 * b <= msg.len()) by (nonlinear_arith)
+            requires
+                b == nbk,
+                nbk == msg.len() / 64,
+        ;
+    }
     let r = msg.len() - off;
     let mut buf = [0u8; 128];
     let mut i: usize = 0;
-    while i < r
+    // A fixed 64 iterations behind the public guard i < r (the tail's copy has no data-dependent trip count).
+    while i < 64
         invariant
             off == 64 * full,
             work == pc + full * 145 + i,
             off + r == msg.len(),
             r < 64,
-            i <= r,
-            forall|j: int| 0 <= j < i ==> buf@[j] == msg@[off + j],
+            i <= 64,
+            forall|j: int| 0 <= j < i && j < r ==> buf@[j] == msg@[off + j],
+            forall|j: int| r <= j < 128 ==> buf@[j] == 0u8,
             forall|j: int| i <= j < 128 ==> buf@[j] == 0u8,
-        decreases r - i,
+        decreases 64 - i,
     {
-        buf[i] = msg[off + i];
+        if i < r {
+            buf[i] = msg[off + i];
+        }
         i += 1;
         proof {
             work = work + 1;
