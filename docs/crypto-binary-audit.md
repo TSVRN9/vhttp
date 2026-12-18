@@ -1169,6 +1169,51 @@ cmp $0x80,%r13 | jae
 cmp $0x37,%r13 | jbe
 ```
 
+- **2026-12-18, CT-ASM INF2-C on phase-ctasm-inf2c (base phase-sc-ctasm ee76f389, the merge of INF-2 at 17973bf0), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (INF-2, docs/rca/2026-12-18-ctasm-dangling-empty-prefix.md): `sha256_work`'s empty prefix is `NO_PREFIX[0..0]`, a slice of a 64-byte zero constant, instead of `&[]` (pointer 1). Compared against the pre-INF-2 build (2b680cea, `ct-binary: ok (221 fns)`) on the per-function text with `.Lanon.N`/`anon.N` masked: same 221 symbols, 34 digests changed. 29 are relocation-only (the new constant renumbers crypto's anonymous rodata; masked text identical): `gcm_sel::{aes128_gcm_open_sel, aes128_gcm_seal_sel, lemma_gctr_prefix, masks_ok, shift_sel, zeros}` and `sha256::{add32, bsig0, bsig1, c_block, ch, compress, c_sha256, c_sha256_cat, lemma_c_sha256_le, lemma_pad_block, lemma_pad_tail, lemma_spec_sha256_len, maj, rotr, sha256_blocks, sha256_compress, sha256_round, sha256_rounds, sha256_w, sha256_words_be, spec_sha256, ssig0, ssig1}`. 5 are code changes, each read whole against the previous build:
+    - `sha256::sha256` and `sha256::sha256_work` (7 insns, 0 jcc, identical bodies): `mov $0x1,%esi` becomes `lea anon.N(%rip),%rsi`, then `xor %edx,%edx` (prefix length 0) and the tail call to `sha256_cat`. No branch, no index.
+    - `hmac::hmac_sha256_core` and `ecdsa::p256_ecdsa_sign`: the same `mov $0x1,%esi` to `lea anon.N(%rip),%rsi` at each inlined `sha256_work`; call offsets move by 2 and one alignment nop changes encoding (`cs nopw` to `nopl`). Every other line equal; branch sequence unchanged.
+    - `rsa::rsa_pss_sign_inner_into` (648 to 651 insns, 81 jcc both): the three inlined `sha256_work` calls take the `lea anon.N(%rip)` prefix pointer (once hoisted to `%r13` across the MGF1 loop), which shifts the frame by 0x10 and re-allocates registers. With registers and frame offsets masked, the sequence of `cmp`/`test`/`jcc` is identical to the previous build. The renamed lines: `test %rbp,%rbp | je` and the `cmp $0x1..$0x20,%rbp | je/jne` chain are the unrolled salt copy compared against `salt.len()` (`%rbp`, from the stack argument; was `%r12`), public (sLen is fixed at 32); the loads are at fixed offsets from the salt pointer (`%r15`, was `%rbp`). `cmp %rbx,%r12 | jne` (was `cmp %rbx,%r15 | jne`) is MGF1's counter loop against its public block count ceil((emLen - hLen - 1) / 32), computed as `(emLen - 2) >> 5` into `%r12`, with emLen from the public modulus size. No secret operand reaches a compare, an index or a jump.
+    - New `I anon.8e3849deff8edf021da675ade4a11294.47.llvm.17908497723473277047`: `NO_PREFIX`, a 64-byte `.rodata` object of zeros (`objdump -s`) defined in crypto's cgu.1 and referenced only by `R_X86_64_PC32` from the five symbols above (a data address, never called). It is crypto's own constant, not another crate's code, so not an `X` line. No `U` or `X` line changed.
+
+    Shape lines `--update` printed:
+
+```text
+F crypto::rsa::rsa_pss_sign_inner_into insns=651 jcc=81
+cmp $0x1,%rbp | je
+cmp $0x2,%rbp | je
+cmp $0x3,%rbp | je
+cmp $0x4,%rbp | je
+cmp $0x5,%rbp | je
+cmp $0x6,%rbp | je
+cmp $0x7,%rbp | je
+cmp $0x8,%rbp | je
+cmp $0x9,%rbp | je
+cmp $0xa,%rbp | je
+cmp $0xb,%rbp | je
+cmp $0xc,%rbp | je
+cmp $0xd,%rbp | je
+cmp $0xe,%rbp | je
+cmp $0xf,%rbp | je
+cmp $0x10,%rbp | je
+cmp $0x11,%rbp | je
+cmp $0x12,%rbp | je
+cmp $0x13,%rbp | je
+cmp $0x14,%rbp | je
+cmp $0x15,%rbp | je
+cmp $0x16,%rbp | je
+cmp $0x17,%rbp | je
+cmp $0x18,%rbp | je
+cmp $0x19,%rbp | je
+cmp $0x1a,%rbp | je
+cmp $0x1b,%rbp | je
+cmp $0x1c,%rbp | je
+cmp $0x1d,%rbp | je
+cmp $0x1e,%rbp | je
+cmp $0x1f,%rbp | je
+cmp $0x20,%rbp | jne
+cmp %rbx,%r12 | jne
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
