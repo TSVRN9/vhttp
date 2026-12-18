@@ -694,7 +694,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
         invariant lb <= k <= st.at.len(),
         decreases st.at.len() - k,
     {
-        if k < st.gs.len() && le_base_x(&b, &st.at[k].1) && gcovers(&st.gs[k], &st.at[k].1, &f, &b, &mut st.fuel) { return; }
+        if k < st.gs.len() && crate::infer_call::chain_eq(&b, &st.at[k].1) && le_base_x(&b, &st.at[k].1) && gcovers(&st.gs[k], &st.at[k].1, &f, &b, &mut st.fuel) { return; }
         k += 1;
     }
     let end = k;
@@ -704,7 +704,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
         invariant k <= st.at.len(),
         decreases st.at.len() - k,
     {
-        if wf_x(&st.at[k].1) && wf_x(&s) {
+        if wf_x(&st.at[k].1) && wf_x(&s) && crate::infer_call::chain_eq(&st.at[k].1, &s) {
             let dd = st.at[k].1.depth;
             let mut j = join_x(&st.at[k].1, &s, dd >= 3);
             if dd >= 3 {

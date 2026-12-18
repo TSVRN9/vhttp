@@ -325,6 +325,31 @@ fn ctx_keeps(a: &AbsState, j: &AbsState) -> (r: bool) {
     true
 }
 
+fn is_ret_kind(k: Kind) -> bool { match k { Kind::Code(_) | Kind::RetAddr(_) => true, _ => false } }
+
+/// `a` and `b` carry the same return chain (§17.4): the same `Code`/`RetAddr` stack slots, offset and kind, in order.
+/// Inference keys its states by it: two chains never share an entry, so a callee's states stay per call string.
+pub fn chain_eq(a: &AbsState, b: &AbsState) -> (r: bool) {
+    let (mut i, mut j): (usize, usize) = (0, 0);
+    while i < a.stk.len() || j < b.stk.len()
+        invariant i <= a.stk.len(), j <= b.stk.len(),
+        decreases a.stk.len() - i + b.stk.len() - j,
+    {
+        if i < a.stk.len() && !is_ret_kind(a.stk[i].1.kind) {
+            i += 1;
+        } else if j < b.stk.len() && !is_ret_kind(b.stk[j].1.kind) {
+            j += 1;
+        } else if i < a.stk.len() && j < b.stk.len() {
+            if a.stk[i].0 != b.stk[j].0 || !eq_kind(a.stk[i].1.kind, b.stk[j].1.kind) { return false; }
+            i += 1;
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 /// `rsp`'s offset goes below the bound (a recursive callee), or `rsp` is not a stack offset.
 pub fn too_deep(a: &AbsState) -> (r: bool) {
     if a.gpr.len() != 16 { return true; }
