@@ -206,7 +206,8 @@ Each step emits:
   pops, and `rep` ranges as `(start, count, width)`;
 - `Vt(op, operands)` for an instruction not on Intel's DOIT list (Data Operand Independent Timing) and its
   data operands. In the measured subset that covers no instruction once `div` is absent. A secret operand to one
-  fails, by construction of the judgement.
+  fails, by construction of the judgement. A `jcc`'s data operand is its direction (taken or not), so a branch whose
+  target is its fall-through still leaks the direction the predictor sees (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md).
 - `Declass(v)` at a declassify shim's call (CTASM-R13).
 
 DOIT is Intel's published list of instructions whose latency does not depend on data operands. On Ice Lake and

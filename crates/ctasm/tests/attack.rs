@@ -103,14 +103,11 @@ fn gap_terminal_args_unobserved() {
     assert!(accepts(&img, 0x1000, &all_secret()));
 }
 
-/// GAP-JCC-SAMEPC (observation gap, statement only): `Jcc` leaks its direction only through the next `Pc`, so a
-/// conditional jump whose target is the fall-through (`je .+2`) leaks nothing in the model, while the branch
-/// predictor still records (and mispredicts on) the secret direction. `ct_asm` holds for this root (both runs' traces
-/// are `Pc 0x1000, Pc 0x1003, Pc 0x1005, Rd(rsp, 8)`), so only the judge's extra strictness rejects it today: a judge
-/// refinement could accept it with every proof intact. Tripwire: fails if the checker starts accepting it.
+/// GAP-JCC-SAMEPC, closed (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md): a `Jcc` leaks its direction as its
+/// data operand (`sem_data::jcc_dir`), so `je .+2` on a secret differs between runs even though both reach the same
+/// `Pc`. The judge's public-condition rule rejects it.
 #[test]
-#[ignore]
-fn statement_admits_jcc_to_fallthrough() {
+fn jcc_to_fallthrough_rejected() {
     let code = vec![0x48, 0x85, 0xff, 0x74, 0x00, 0xc3]; // test %rdi,%rdi; je .+2; ret
     let img = Image { segs: vec![code_seg(code)], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
     assert!(!accepts(&img, 0x1000, &all_secret()));

@@ -688,9 +688,9 @@ proof fn lemma_two_jmp_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
 
 // ---- Jcc ----
 
-/// The events of a step with no data operand and no access: its `Pc` only, and the empty `Vt` of a non-DOIT form.
-pub open spec fn pc_leaks_ctl(r: u64) -> Seq<Leak> {
-    seq![Leak::Pc(r)] + Seq::<Leak>::empty() + seq![Leak::Vt(Seq::<u64>::empty())] + Seq::<Leak>::empty()
+/// A `Jcc`'s events: its `Pc` and its direction `b` as the non-DOIT `Vt`.
+pub open spec fn jcc_leaks_ctl(r: u64, b: bool) -> Seq<Leak> {
+    seq![Leak::Pc(r)] + Seq::<Leak>::empty() + seq![Leak::Vt(seq![crate::sem_data::jcc_dir(Some(b))])] + Seq::<Leak>::empty()
 }
 
 /// `step` at a `Jcc` whose condition is `b`: the branch's target or the next instruction, `rsp` unchanged.
@@ -698,7 +698,7 @@ pub open spec fn pc_leaks_ctl(r: u64) -> Seq<Leak> {
 pub proof fn lemma_jcc_step_ctl(ctx: crate::sem::Ctx, s: MState, c: Cond, t: u64, n: nat, b: bool)
     requires decoded(s) == Some((Instr::Jcc { c, t }, n)), cond(c, s1_ctl(s, n).flags) == Some(b),
     ensures step(ctx, s) == StepOut::Next(with_rsp_rip(s1_ctl(s, n), rsp_of(s1_ctl(s, n)), if b { t } else { s1_ctl(s, n).rip }),
-        pc_leaks_ctl(s.rip)),
+        jcc_leaks_ctl(s.rip, b)),
 {
     hide(cond);
     hide(crate::sem::exec_alu);
@@ -709,7 +709,7 @@ pub proof fn lemma_jcc_step_ctl(ctx: crate::sem::Ctx, s: MState, c: Cond, t: u64
     hide(crate::sem::exec_sse);
     hide(crate::sem::exec_str);
     hide(decoded);
-    assert(crate::sem::data_operands(Instr::Jcc { c, t }, s1_ctl(s, n)) =~= Seq::<u64>::empty());
+    assert(crate::sem::data_operands(Instr::Jcc { c, t }, s1_ctl(s, n)) =~= seq![crate::sem_data::jcc_dir(Some(b))]);
 }
 
 /// A public condition reads defined flags.
