@@ -109,11 +109,10 @@ pub proof fn lemma_run1g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
     }
 }
 
-/// `lemma_run2g`'s step to a successor entry: two runs that step on together (no declassify, not both returned) land
-/// in a related pair at the entry the edge's witness names, its facts holding in both.
+/// `lemma_run2g_to`'s successor: the instruction at the entry, its `post`, and the edge both runs take, alike.
 #[verifier::spinoff_prover]
-pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState,
-    t1: MState, l1: Seq<Leak>, t2: MState, l2: Seq<Leak>) -> (k2: int)
+pub proof fn lemma_run2g_j(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState,
+    t1: MState, l1: Seq<Leak>, t2: MState, l2: Seq<Leak>) -> (r: (crate::isa::Instr, nat, Seq<(u64, AbsSt)>, int))
     requires
         gall(e, at, g), g.len() == at.len(), steps_all(e), dec_sound(e), st_gedge(e),
         0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
@@ -122,8 +121,9 @@ pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<G
         step(ctx_of(e.img, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, f.b), s2) == StepOut::Next(t2, l2),
         !parts_at_declass(l1, l2), !(returned(f, t1) && returned(f, t2)),
     ensures
-        0 <= k2 < at.len(), t1.rip == wrap(f.b + at[k2].0), rel(e, f, at[k2].1@, t1, t2),
-        grel_ok(e, f, at[k2].1@, g[k2].rel@, t1), grel_ok(e, f, at[k2].1@, g[k2].rel@, t2),
+        gctx(e, f, at[k].0, at[k].1@, s1, r.0, r.1, r.2, t1, r.3),
+        gctx(e, f, at[k].0, at[k].1@, s2, r.0, r.1, r.2, t2, r.3),
+        agree(e, f, r.2[r.3].1, t1, t2),
 {
     let pc = at[k].0;
     let a = at[k].1@;
@@ -143,6 +143,29 @@ pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<G
         && agree(e, f, succ[j].1, t1, t2);
     assert(gctx(e, f, pc, a, s1, i, len, succ, t1, j));
     assert(gctx(e, f, pc, a, s2, i, len, succ, t2, j));
+    (i, len, succ, j)
+}
+
+/// `lemma_run2g`'s step to a successor entry: two runs that step on together (no declassify, not both returned) land
+/// in a related pair at the entry the edge's witness names, its facts holding in both.
+#[verifier::spinoff_prover]
+pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState,
+    t1: MState, l1: Seq<Leak>, t2: MState, l2: Seq<Leak>) -> (k2: int)
+    requires
+        gall(e, at, g), g.len() == at.len(), steps_all(e), dec_sound(e), st_gedge(e),
+        0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
+        grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
+        !returned(f, s1),
+        step(ctx_of(e.img, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, f.b), s2) == StepOut::Next(t2, l2),
+        !parts_at_declass(l1, l2), !(returned(f, t1) && returned(f, t2)),
+    ensures
+        0 <= k2 < at.len(), t1.rip == wrap(f.b + at[k2].0), rel(e, f, at[k2].1@, t1, t2),
+        grel_ok(e, f, at[k2].1@, g[k2].rel@, t1), grel_ok(e, f, at[k2].1@, g[k2].rel@, t2),
+{
+    let pc = at[k].0;
+    let a = at[k].1@;
+    let (i, len, succ, j) = lemma_run2g_j(e, f, at, g, k, s1, s2, t1, l1, t2, l2);
+    assert(gok_at(e, at, g, k));
     assert(gedge_ok(e, at, g, k, i, len, succ, j));
     match g[k].wit@[j] {
         EdgeWit::Dead { .. } => { assert(false); 0 },
