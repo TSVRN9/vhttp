@@ -1772,6 +1772,8 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
         fuel -= 1;
         let (pc, s, ga) = match st.work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
+        #[cfg(not(verus_keep_ghost))]
+        if let Ok(v) = std::env::var("CT_DUMPAT") { if v.split(',').any(|x| u64::from_str_radix(x, 16) == Ok(pc)) { crate::gdbg::dump(pc, &s, &ga); } }
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -1779,7 +1781,10 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
         let succ = match post_x(img, seed, d, i, pc, n as u64, &s) {
             Some(v) => v,
-            None => { return Err(fail(b"ctasm: rule fails", pc)); },
+            None => {
+                #[cfg(not(verus_keep_ghost))]
+                if std::env::var("CT_DUMP").is_ok() { crate::gdbg::dump(pc, &s, &ga); }
+                return Err(fail(b"ctasm: rule fails", pc)); },
         };
         let mut j = 0;
         while j < succ.len()
