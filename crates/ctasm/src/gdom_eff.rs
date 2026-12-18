@@ -600,8 +600,8 @@ proof fn lemma_shr_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
 }
 
 /// The `shr` facts from `m*Post <= Pre <= m*Post + m - 1`.
-proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, m: int)
-    requires nn(qd) >= m * nn(pd), nn(qd) <= m * nn(pd) + m - 1,
+proof fn lemma_r2_lin(nn: spec_fn(EV) -> int, pd: EV, qd: EV, m: int, y: int, x: int)
+    requires nn(pd) == y, nn(qd) == x, x >= m * y, x <= m * y + m - 1,
     ensures
         gholds(nn, LF { ts: seq![(pd, m), (qd, -1int)], c: 0 }),
         gholds(nn, LF { ts: sc(seq![(pd, m), (qd, -1int)], -1), c: -(m - 1) }),
@@ -638,7 +638,9 @@ proof fn lemma_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
     lemma_shr_step(e, f, pc, s, i, n, t, d, k);
     assert(val_ok(f, b.gpr[gi(d)], t.gpr[gi(d)]));
     lemma_rel_gen_shift(f, a.gpr[gi(d)], b.gpr[gi(d)], s.gpr[gi(d)], t.gpr[gi(d)], k);
-    lemma_r2_lin(nu2(e, f, a, s, b, t), EV::Post(Var::G(d)), EV::Pre(Var::G(d)), pow2(k as nat) as int);
+    let y = rep(f, b.gpr[gi(d)], t.gpr[gi(d)]);
+    let x = rep(f, a.gpr[gi(d)], s.gpr[gi(d)]);
+    lemma_r2_lin(nu2(e, f, a, s, b, t), EV::Post(Var::G(d)), EV::Pre(Var::G(d)), pow2(k as nat) as int, y, x);
 }
 
 /// `p_rem`'s wrap part.
