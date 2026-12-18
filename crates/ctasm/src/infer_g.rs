@@ -248,7 +248,7 @@ fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
 /// An edge's premises, its rows over `Post` (j2's row included), its congruence rows, a contradiction, j2.
 /// `nb`: the successor with its windows narrowed by J (`ws`); `js`: J's witnesses, whose premises `p` has.
 pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<LFX>, pub j2: Option<J2>,
-    pub js: Vec<Snap>, pub ws: Vec<Narrow>, pub nb: AbsState, pub xw: Vec<Narrow>, pub xr: Vec<(Row, Row)> }
+    pub js: Vec<Snap>, pub ws: Vec<Narrow>, pub nb: AbsState }
 
 fn fwit_of(li: &Vec<(u64, i128)>, le: &Vec<(u64, i128)>, mu: i128) -> Option<FWit> {
     if mu < 1 || mu >= LIM { return None; }
@@ -640,11 +640,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
             None => {},
         }
     }
-    // the rows can bound a number its window does not (WRAP-NE's `i <= len`): candidate narrows, which an edge uses
-    // only where its target's window needs them (`pick`)
-    let mut xw: Vec<Narrow> = Vec::new();
-    let xr = if s.dead.is_none() && b.gpr.len() == 16 && wf_x(b) { uns_narrows(&s.ri, b, &ws, &mut xw) } else { Vec::new() };
-    Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb, xw, xr })
+    Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
@@ -900,7 +896,7 @@ fn wb(w: Width) -> u8 { match w { Width::W1 => 1, Width::W2 => 2, Width::W4 => 4
 
 /// The entries, their facts, the worklist, the threshold cache and the fuel of the facts.
 pub struct GSt { pub at: Vec<(u64, AbsState)>, pub gs: Vec<GRel>, pub work: Vec<(u64, AbsState, GRel)>, pub cache: Vec<(u64, Vec<i128>)>, pub fuel: u64,
-    pub caps: bool }
+    pub caps: bool, pub used: bool }
 
 /// The facts of `g` (an entry `c`'s, about to be `j`) kept at a join with `f` (a successor `b`'s), and the reverse.
 fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bool, fuel: &mut u64) -> GRel {
@@ -1256,8 +1252,9 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
 /// the incoming `s` stay under the bound `h` its facts give by a length (`ubound2`: `x <= y + c` with `y` a length,
 /// and the length's window) is capped at `h`, so `inc` stays exact and does not wrap it to 0. Edges into the entry
 /// narrow to it (`pick`).
-fn len_caps(j: &mut AbsState, g: &GRel, old: &AbsState, s: &AbsState) {
-    if j.gpr.len() != 16 || old.gpr.len() != 16 || s.gpr.len() != 16 { return; }
+fn len_caps(j: &mut AbsState, g: &GRel, old: &AbsState, s: &AbsState) -> bool {
+    if j.gpr.len() != 16 || old.gpr.len() != 16 || s.gpr.len() != 16 { return false; }
+    let mut hit = false;
     let rows = cat_rows(&rows_of(g), &wins(j));
     let mut k: usize = 0;
     while k < 16
@@ -1269,19 +1266,20 @@ fn len_caps(j: &mut AbsState, g: &GRel, old: &AbsState, s: &AbsState) {
             match ubound2(&rows, EV::Post(Var::G(crate::decode_core::gpr_of_x(k as u8))), true, true) {
                 Some((h, _, _)) => if v.range.lo <= h && h < v.range.hi && old.gpr[k].range.hi <= h && s.gpr[k].range.hi <= h {
                     j.gpr.set(k, AbsVal { range: Range { lo: v.range.lo, hi: h, lt: v.range.lt }, ..v });
+                    hit = true;
                 },
                 None => {},
             }
         }
         k += 1;
     }
+    hit
 }
 
-/// Candidate narrows (`xw`) and their rows (upper, lower): each unsigned number window of `b`
-/// (`0 <= lo`) whose upper end `rows` lower (`ubound2`), unless `ws` already narrows its register. Numbers only
-/// (pointers are PTR-NARROW's).
-fn uns_narrows(rows: &Vec<Row>, b: &AbsState, ws: &Vec<Narrow>, xw: &mut Vec<Narrow>) -> (out: Vec<(Row, Row)>) {
-    let mut out: Vec<(Row, Row)> = Vec::new();
+/// Narrows into `xw` and their rows into `out` (upper, lower): each unsigned number window of `b` (`0 <= lo`) that
+/// ends above the target `t`'s and whose upper end `rows` lower (`ubound2`; WRAP-NE's `i <= len`), unless `ws` already
+/// narrows its register. Numbers only (pointers are PTR-NARROW's).
+fn uns_narrows(rows: &Vec<Row>, b: &AbsState, ws: &Vec<Narrow>, t: &AbsState, xw: &mut Vec<Narrow>, out: &mut Vec<Row>) {
     let mut k: usize = 0;
     while k < 16 && k < b.gpr.len()
         invariant k <= 16,
@@ -1289,7 +1287,7 @@ fn uns_narrows(rows: &Vec<Row>, b: &AbsState, ws: &Vec<Narrow>, xw: &mut Vec<Nar
     {
         let v = b.gpr[k];
         let r = crate::decode_core::gpr_of_x(k as u8);
-        if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.lo <= v.range.hi {
+        if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.lo <= v.range.hi && k < t.gpr.len() && t.gpr[k].range.hi < v.range.hi {
             let mut seen = false;
             let mut z: usize = 0;
             while z < ws.len()
@@ -1311,7 +1309,8 @@ fn uns_narrows(rows: &Vec<Row>, b: &AbsState, ws: &Vec<Narrow>, xw: &mut Vec<Nar
                                         t1.push((EV::Post(Var::G(r)), 1));
                                         let mut t2: Vec<(EV, i128)> = Vec::new();
                                         t2.push((EV::Post(Var::G(r)), -1));
-                                        out.push((Row { ts: t1, c: -hi, li: lh, le: eh }, Row { ts: t2, c: lo, li: ll, le: el }));
+                                        out.push(Row { ts: t1, c: -hi, li: lh, le: eh });
+                                        out.push(Row { ts: t2, c: lo, li: ll, le: el });
                                     },
                                     None => {},
                                 }
@@ -1325,7 +1324,6 @@ fn uns_narrows(rows: &Vec<Row>, b: &AbsState, ws: &Vec<Narrow>, xw: &mut Vec<Nar
         }
         k += 1;
     }
-    out
 }
 
 /// `ts`'s coefficients are all multiples of `m`.
@@ -1592,7 +1590,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 let mut fuel = st.fuel;
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
                 snap_wins(&mut j, &g);
-                if st.caps { len_caps(&mut j, &g, &st.at[k].1, &s); }
+                if st.caps && len_caps(&mut j, &g, &st.at[k].1, &s) { st.used = true; }
                 j.depth = if dd < u64::MAX { dd + 1 } else { dd };
                 mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
                 st.fuel = fuel;
@@ -1625,10 +1623,10 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
 /// One pass at stack depth `d`: the entries, their facts, the stack they need and the fuel left.
-fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool) -> Result<(GSt, u64, u64), Vec<u8>> {
+fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: &mut bool) -> Result<(GSt, u64, u64), Vec<u8>> {
     let mut s0 = seed_state_x(seed);
     s0.rel = none();
-    let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL, caps };
+    let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL, caps, used: false };
     // the seed's facts: its windows' premises and scaled length links projected (`gdom_cert::seed_prem`, as `gseed_x`)
     let mut g0 = gnone();
     match crate::gdom_cert::seed_prem_x(seed) {
@@ -1637,7 +1635,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool) -> Res
             let mut s = sys_of(&p, &skip, st.fuel);
             project(&mut s, CAP);
             st.fuel = s.fuel;
-            let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None, js: Vec::new(), ws: Vec::new(), nb: clone_state(&s0), xw: Vec::new(), xr: Vec::new() };
+            let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None, js: Vec::new(), ws: Vec::new(), nb: clone_state(&s0) };
             g0 = keep_ok(&facts_of(&e, &wins(&s0)), &s0, &s0);
         },
         None => {},
@@ -1653,6 +1651,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool) -> Res
     while st.work.len() > 0
         decreases fuel,
     {
+        if st.used { *used = true; }
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
         fuel -= 1;
@@ -1679,7 +1678,11 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool) -> Res
                 Some(e) => {
                     if e.dead.is_none() {
                         let nb = match if st.caps { tgt_of(&st.at, succ[j].0, &e.nb) } else { None } {
-                            Some(t) => { let (_, nb, _) = pick(&e.ws, &e.xw, &e.xr, &e.nb, b, &st.at[t].1); nb },
+                            Some(t) => {
+                                let (w2, nb, _) = pick(&e.ws, &e.rows, &e.nb, b, &st.at[t].1);
+                                if w2.len() > e.ws.len() { st.used = true; }
+                                nb
+                            },
                             None => clone_state(&e.nb),
                         };
                         let f = facts_of(&e, &wins(&nb));
@@ -1691,6 +1694,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool) -> Res
             j += 1;
         }
     }
+    if st.used { *used = true; }
     Ok((st, need, fuel))
 }
 
@@ -1835,26 +1839,17 @@ fn has_ix(v: &Vec<usize>, x: usize) -> bool {
 
 /// The witness of successor `(p2, b)` (`nb` with J's windows) from premises `q` and rows: the first entry at `p2` above `b` whose facts it
 /// covers; else the facts it does not cover of the first entry above `b` (`Err`), or none above it (`Err` of `None`).
-/// The narrows (with `ws`), state and extra rows an edge with candidates `xw` (rows `xr`) uses into entry `t`: the
-/// candidates whose register `t`'s window ends below the edge's.
-fn pick(ws: &Vec<Narrow>, xw: &Vec<Narrow>, xr: &Vec<(Row, Row)>, nb: &AbsState, b: &AbsState, t: &AbsState) -> (Vec<Narrow>, AbsState, Vec<Row>) {
-    let mut ws2 = clone_nars(ws);
+/// The narrows (`ws` and `uns_narrows`'), state and extra rows an edge from `b` (`nb` after `ws`) over `rows` uses into
+/// entry `t`.
+fn pick(ws: &Vec<Narrow>, rows: &Vec<Row>, nb: &AbsState, b: &AbsState, t: &AbsState) -> (Vec<Narrow>, AbsState, Vec<Row>) {
+    let mut xw: Vec<Narrow> = Vec::new();
     let mut rs: Vec<Row> = Vec::new();
-    let mut k: usize = 0;
-    while k < xw.len()
-        invariant k <= xw.len(),
-        decreases xw.len() - k,
-    {
-        let w = &xw[k];
-        let x = crate::taint_ops::gi(w.r) as usize;
-        if x < 16 && x < nb.gpr.len() && x < t.gpr.len() && t.gpr[x].range.hi < nb.gpr[x].range.hi && k < xr.len() {
-            ws2.push(Narrow { r: w.r, lo: w.lo, hi: w.hi, fl: clone_fwit(&w.fl), fh: clone_fwit(&w.fh) });
-            rs.push(clone_row(&xr[k].0));
-            rs.push(clone_row(&xr[k].1));
-        }
-        k += 1;
-    }
-    if ws2.len() == ws.len() || !wf_x(b) { (clone_nars(ws), clone_state(nb), Vec::new()) } else { let n2 = wnar_x(b, &ws2); (ws2, n2, rs) }
+    if wf_x(b) { uns_narrows(rows, b, ws, t, &mut xw, &mut rs); }
+    if xw.len() == 0 || !wf_x(b) { return (clone_nars(ws), clone_state(nb), Vec::new()); }
+    let mut ws2 = clone_nars(ws);
+    ws2.append(&mut xw);
+    let n2 = wnar_x(b, &ws2);
+    (ws2, n2, rs)
 }
 
 /// The first entry at `p2` whose chain `nb` shares.
@@ -1874,7 +1869,7 @@ fn tgt_of(at: &Vec<(u64, AbsState)>, p2: u64, nb: &AbsState) -> (r: Option<usize
 }
 
 fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, p2: u64, nb: &AbsState, b: &AbsState,
-    ws: &Vec<Narrow>, xw: &Vec<Narrow>, xr: &Vec<(Row, Row)>, fuel: &mut u64)
+    ws: &Vec<Narrow>, caps: bool, fuel: &mut u64)
     -> Result<(u64, Vec<FWit>, Vec<CWit>, Vec<Narrow>), Option<(usize, Vec<usize>, Vec<usize>)>>
 {
     let lb = crate::infer::lower_bound(at, p2);
@@ -1884,7 +1879,7 @@ fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>,
         invariant lb <= k <= at.len(),
         decreases at.len() - k,
     {
-        let (ws2, nb2, xr2) = pick(ws, xw, xr, nb, b, &at[k].1);
+        let (ws2, nb2, xr2) = if caps { pick(ws, rows, nb, b, &at[k].1) } else { (clone_nars(ws), clone_state(nb), Vec::new()) };
         let rows2 = cat_rows(rows, &xr2);
         if k < gs.len() && le_base_x(&nb2, &at[k].1) {
             let mut bad: Vec<usize> = Vec::new();
@@ -1922,7 +1917,6 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
     let succ = match post_x(img, seed, d, i, pc, n as u64, &a) { Some(v) => v, None => { return Err(fail(b"ctasm: rule fails", pc)); } };
     let ga = clone_grel(&st.gs[k]);
     let mut wits: Vec<EdgeWit> = Vec::new();
-    let no_w: Vec<Narrow> = Vec::new();
     let mut j = 0;
     while j < succ.len()
         invariant j <= succ.len(),
@@ -1944,10 +1938,11 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
             None => {
                 let q = match j2_prem_x(clone_prem(&e.p), &e.d, &e.j2) { Some(q) => q, None => { return Err(fail(b"gdom: j2", pc)); } };
                 let mut fz = st.fuel;
-                let t = target(&st.at, &st.gs, &q, &e.rows, &e.crs, succ[j].0, &e.nb, b, &e.ws, if st.caps { &e.xw } else { &no_w }, &e.xr, &mut fz);
+                let t = target(&st.at, &st.gs, &q, &e.rows, &e.crs, succ[j].0, &e.nb, b, &e.ws, st.caps, &mut fz);
                 st.fuel = fz;
                 match t {
                     Ok((k2, fw, cw, ws)) => {
+                        if ws.len() > e.ws.len() { st.used = true; }
                         let j2 = match &e.j2 { Some(x) => Some(clone_j2(x)), None => None };
                         wits.push(EdgeWit::To { k: k2, j2, js: clone_snaps(&e.js), ws, fw, cw });
                     },
@@ -1971,7 +1966,7 @@ fn emit_seed(sym: u64, seed: &Seed, st: &mut GSt) -> Result<Option<EdgeWit>, Vec
     project(&mut s, CAP);
     st.fuel = s.fuel;
     let mut fz = st.fuel;
-    let t = target(&st.at, &st.gs, &p, &s.ri, &s.rc, sym, &s0, &s0, &Vec::new(), &Vec::new(), &Vec::new(), &mut fz);
+    let t = target(&st.at, &st.gs, &p, &s.ri, &s.rc, sym, &s0, &s0, &Vec::new(), false, &mut fz);
     st.fuel = fz;
     match t {
         Ok((k0, fw, cw, _)) => Ok(Some(EdgeWit::To { k: k0, j2: None, js: Vec::new(), ws: Vec::new(), fw, cw })),
@@ -2024,22 +2019,25 @@ fn clone_cwit(w: &CWit) -> CWit { CWit { kc: crate::taint_ops::clone_vec(&w.kc),
 
 /// A certificate with a gdom part (`judge::cert_ok`'s second form), or why not.
 pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec<u8>> {
-    match ginfer1(img, sym, seed, fuel, true) {
+    let mut used = false;
+    match ginfer1(img, sym, seed, fuel, true, &mut used) {
         Ok(c) => Ok(c),
-        Err(_) => ginfer1(img, sym, seed, fuel, false),
+        Err(e) => if used { let mut u2 = false; ginfer1(img, sym, seed, fuel, false, &mut u2) } else { Err(e) },
     }
 }
 
 /// `ginfer` with or without the length caps and the narrows into them (`len_caps`, `pick`): those can make an
 /// entry's facts lean on narrowed windows that the edges' snaps do not see, so a root that fails with them is
-/// inferred again without.
-fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool) -> Result<Cert, Vec<u8>> {
-    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps) { Ok(x) => x, Err(e) => { return Err(e); } };
-    match run(img, sym, seed, left, need, caps) {
+/// inferred again without when it used them (`used`).
+fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
+    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
+    match run(img, sym, seed, left, need, caps, used) {
         Ok((mut st, need2, _)) => {
             let depth = if need2 > need { need2 } else { need };
             if depth != need { return Err(cat(b"gdom: stack depth moved", b"")); }
-            let (g, g0) = match emit(img, sym, seed, depth, &mut st) { Ok(x) => x, Err(e) => { return Err(e); } };
+            let r = emit(img, sym, seed, depth, &mut st);
+            if st.used { *used = true; }
+            let (g, g0) = match r { Ok(x) => x, Err(e) => { return Err(e); } };
             Ok(Cert { at: st.at, depth, g, g0: Some(g0) })
         },
         Err(e) => Err(e),
