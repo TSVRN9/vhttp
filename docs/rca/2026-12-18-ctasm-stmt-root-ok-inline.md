@@ -23,5 +23,6 @@ A design rule enforced in the exec pipeline but absent from the ensures that the
 - `root_ok` now begins with `inline_never(m, i)`, and `pipeline_x::lemma_root_ok` and `ok_root` require it. Dropping
   the exec check now fails the proof of `root_line`.
 - Class sweep: each CTASM-R rule that a report line claims has been checked against `root_ok`, `root_absent`, `ct_asm`
-  and `entry_ok`. R11 was the only one held in exec alone. R13's site binding (`scripts/declassify-binary.sh`) is
-  held by a script; that one is recorded in TRUSTED.md, not silent.
+  and `entry_ok`. R11 was the only one held in exec alone. R13's site binding (every call to a declassify shim in the
+  binary is a vouched `ct-declassify:` site) is held only by the shell gate `scripts/declassify-binary.sh`, and
+  TRUSTED.md has no row naming it. That is reported to the coordinator as the next class member.
