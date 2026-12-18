@@ -350,8 +350,25 @@ fn keep(out: &mut Vec<Row>, dead: &mut Option<Row>, r: Row) {
             if better { *dead = Some(r); }
         }
     } else {
-        out.push(r);
+        put(out, r);
     }
+}
+
+/// Adds `r` unless a row with the same terms is already there; of two such the stronger (larger constant) stays.
+/// Parallel-row subsumption: duplicates would multiply through each elimination and fill the cap.
+fn put(out: &mut Vec<Row>, r: Row) {
+    let mut k = 0;
+    while k < out.len()
+        invariant k <= out.len(),
+        decreases out.len() - k,
+    {
+        if scale_of(&out[k].ts, &r.ts) == 1 {
+            if r.c > out[k].c { out.set(k, r); }
+            return;
+        }
+        k += 1;
+    }
+    out.push(r);
 }
 
 fn uses_goal(li: &Vec<(u64, i128)>) -> bool {
@@ -720,7 +737,7 @@ fn component(rows: &Vec<Row>, seed: &Vec<(EV, i128)>, cap: usize) -> Vec<Row> {
             if !used[k] && shares(&rows[k].ts, &vs) {
                 used.set(k, true);
                 grew = true;
-                out.push(clone_row(&rows[k]));
+                put(&mut out, clone_row(&rows[k]));
                 let ts = &rows[k].ts;
                 let mut x = 0;
                 while x < ts.len()

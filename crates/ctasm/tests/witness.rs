@@ -1,0 +1,222 @@
+//! Non-vacuity witnesses for the gdom checker's rules (COORD-CT63 policy): each rule gets a small fixture root that
+//! `infer` certifies and `check_cert` accepts through that rule, beside a control that differs only in what the rule
+//! needs and is rejected. Sanity checks (rule 10), not a guarantee: the guarantee is each rule's soundness lemma.
+//! The fixtures' bytes are GNU as output of the AT&T listings beside them.
+use ctasm::elf::{Image, Seg, Sym};
+use ctasm::infer::infer;
+use ctasm::isa::Gpr;
+use ctasm::gdom::EdgeWit;
+use ctasm::seed::{ArgView, Loc, Seed, ViewLen};
+use ctasm::taint::Cert;
+
+const BASE: u64 = 0x1000;
+
+fn img(code: &[u8]) -> Image {
+    Image {
+        segs: vec![Seg { vaddr: BASE, data: code.to_vec(), memsz: code.len() as u64, r: true, w: false, x: true }],
+        syms: vec![Sym { name: b"f".to_vec(), value: BASE, size: code.len() as u64, global: true, default_vis: true }],
+        rels: vec![],
+        relro_lo: 0,
+        relro_hi: 0,
+    }
+}
+
+/// The certificate `infer` finds for the root at `BASE`, when `check_cert` accepts it.
+fn cert(code: &[u8], seed: &Seed) -> Option<Cert> {
+    let i = img(code);
+    match infer(&i, BASE, seed, 1_000_000) {
+        Ok(c) => if ctasm::judge::check_cert(&i, BASE, seed, &c) { Some(c) } else { None },
+        Err(e) => {
+            eprintln!("infer: {}", String::from_utf8_lossy(&e));
+            None
+        },
+    }
+}
+
+fn accepts(code: &[u8], seed: &Seed) -> bool {
+    cert(code, seed).is_some()
+}
+
+/// Accepted through the gdom checker: `ginfer`'s certificate carries a gdom part, which `check_cert` then checks.
+fn accepts_g(code: &[u8], seed: &Seed) -> bool {
+    let i = img(code);
+    match ctasm::infer_g::ginfer(&i, BASE, seed, 1_000_000) {
+        Ok(c) => !c.g.is_empty() && ctasm::judge::check_cert(&i, BASE, seed, &c),
+        Err(e) => {
+            eprintln!("ginfer: {}", String::from_utf8_lossy(&e));
+            false
+        },
+    }
+}
+
+fn view(ptr: Gpr, len: ViewLen) -> ArgView {
+    ArgView { ptr: Loc::Reg(ptr), len, secret: false, writable: false }
+}
+
+/// The views, with each view's count register public (as `seed_of` makes a slice's length word).
+fn seed(views: Vec<ArgView>) -> Seed {
+    seed_p(views, &[])
+}
+
+/// `seed`, with the registers `pubs` public numbers besides.
+fn seed_p(views: Vec<ArgView>, pubs: &[Gpr]) -> Seed {
+    let mut pub_bytes: Vec<(Loc, u8)> =
+        views.iter().filter_map(|v| match v.len { ViewLen::At(l, _) => Some((l, 8u8)), _ => None }).collect();
+    pub_bytes.extend(pubs.iter().map(|r| (Loc::Reg(*r), 8u8)));
+    Seed { pub_bytes, views, stack_args: 0 }
+}
+
+fn fixed(n: u64) -> Vec<ArgView> {
+    vec![view(Gpr::Rdi, ViewLen::Fixed(n))]
+}
+
+fn bytes_at_rsi() -> Vec<ArgView> {
+    vec![view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rsi), 1))]
+}
+
+/// C5: a `&[(u64, u64)]` (rdi, count rsi) summed element by element. The element read `(%rdi, 16·i)` needs
+/// `16·i + 16 <= L` from `i < rsi` and the seed's link `16·rsi == L` (over Post variables, seeded by `infer`).
+/// Control: the same code over a byte view (`At(rsi, 1)`) has no such link.
+#[test]
+fn c5_scaled_link() {
+    // xor %eax,%eax; xor %ecx,%ecx
+    // 1: cmp %rsi,%rcx; jae 2f; mov %rcx,%rdx; shl $4,%rdx; add (%rdi,%rdx,1),%rax; add 8(%rdi,%rdx,1),%rax
+    //    inc %rcx; jmp 1b
+    // 2: ret
+    let code = [
+        0x31, 0xc0, 0x31, 0xc9, 0x48, 0x39, 0xf1, 0x73, 0x15, 0x48, 0x89, 0xca, 0x48, 0xc1, 0xe2, 0x04, 0x48, 0x03, 0x04,
+        0x17, 0x48, 0x03, 0x44, 0x17, 0x08, 0x48, 0xff, 0xc1, 0xeb, 0xe6, 0xc3,
+    ];
+    assert!(accepts_g(&code, &seed(vec![view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rsi), 16))])));
+    assert!(!accepts(&code, &seed(vec![view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rsi), 1))])));
+}
+
+/// C1 CMOV: `cmovb` after `cmp` makes `rax = min(rsi, 63)` (L7's cmov relation and the judge's refinement), which
+/// bounds the read. Control: `cmova` (a max) bounds nothing.
+#[test]
+fn c1_cmov() {
+    // mov $63,%eax; cmp %rax,%rsi; cmovb %rsi,%rax; movzbl (%rdi,%rax,1),%eax; ret
+    let code = [0xb8, 0x3f, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc6, 0x48, 0x0f, 0x42, 0xc6, 0x0f, 0xb6, 0x04, 0x07, 0xc3];
+    // control: mov $63,%eax; cmp %rax,%rsi; cmova %rsi,%rax; movzbl (%rdi,%rax,1),%eax; ret
+    let ctl = [0xb8, 0x3f, 0x00, 0x00, 0x00, 0x48, 0x39, 0xc6, 0x48, 0x0f, 0x47, 0xc6, 0x0f, 0xb6, 0x04, 0x07, 0xc3];
+    let sd = seed_p(fixed(64), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// C1 `Car`: the no-carry edge of a 64-bit `add %rdx, %rax` gives `rax >= rdx`, so `rax <= 63` bounds the read at
+/// `rdx`. Control: the `jb` replaced by a 2-byte nop: the sum may have wrapped. (The immediate form has no witness:
+/// see the C5-FIX report.)
+#[test]
+fn c1_car() {
+    // mov %rsi,%rax; add %rdx,%rax; jb 1f; cmp $63,%rax; ja 1f; movzbl (%rdi,%rdx,1),%eax; 1: ret
+    let code = [0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0, 0x72, 0x0a, 0x48, 0x83, 0xf8, 0x3f, 0x77, 0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3];
+    // control: mov %rsi,%rax; add %rdx,%rax; xchg %ax,%ax; cmp $63,%rax; ja 1f; movzbl (%rdi,%rdx,1),%eax; 1: ret
+    let ctl = [0x48, 0x89, 0xf0, 0x48, 0x01, 0xd0, 0x66, 0x90, 0x48, 0x83, 0xf8, 0x3f, 0x77, 0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3];
+    let sd = seed_p(fixed(64), &[Gpr::Rsi, Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// C3: `add %rsi, %rdi` of a view pointer and its length is a pointer at offset `L` (`alu_res`), so `-1(%rdi)` reads
+/// the last byte. Control: a public number added instead of the length.
+#[test]
+fn c3_ptr_plus_len() {
+    // test %rsi,%rsi; je 1f; add %rsi,%rdi; movzbl -1(%rdi),%eax; 1: ret
+    let code = [0x48, 0x85, 0xf6, 0x74, 0x07, 0x48, 0x01, 0xf7, 0x0f, 0xb6, 0x47, 0xff, 0xc3];
+    // control: test %rsi,%rsi; je 1f; add %rdx,%rdi; movzbl -1(%rdi),%eax; 1: ret
+    let ctl = [0x48, 0x85, 0xf6, 0x74, 0x07, 0x48, 0x01, 0xd7, 0x0f, 0xb6, 0x47, 0xff, 0xc3];
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// C4: `push $0x100` (`68 id`) then `pop %rcx` makes `rcx = 256`. Control: a 256-byte view, which the read leaves.
+#[test]
+fn c4_push_imm32() {
+    // push $0x100; pop %rcx; movzbl (%rdi,%rcx,1),%eax; ret
+    let code = [0x68, 0x00, 0x01, 0x00, 0x00, 0x59, 0x0f, 0xb6, 0x04, 0x0f, 0xc3];
+    let sd = seed(fixed(0x101));
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&code, &seed(fixed(0x100))));
+}
+
+/// C7: the xor of two numbers below 16 is below 16. Control: one operand masked to 31.
+#[test]
+fn c7_xor_hi() {
+    // and $15,%esi; and $15,%edx; xor %rdx,%rsi; movzbl (%rdi,%rsi,1),%eax; ret
+    let code = [0x83, 0xe6, 0x0f, 0x83, 0xe2, 0x0f, 0x48, 0x31, 0xd6, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    // control: and $15,%esi; and $31,%edx; xor %rdx,%rsi; movzbl (%rdi,%rsi,1),%eax; ret
+    let ctl = [0x83, 0xe6, 0x0f, 0x83, 0xe2, 0x1f, 0x48, 0x31, 0xd6, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    let sd = seed_p(fixed(16), &[Gpr::Rsi, Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// J: the counter `rcx += 4` from 0 is `≡ 0 (mod 4)`; on the back edge `rcx != 256` and `rcx <= 256` snap to
+/// `rcx <= 252` (`Snap`), and the loop head's window narrows to it (`Narrow`), which the 4-byte read needs. The
+/// certificate must carry both. Control: a step of 3 never meets 256 and runs past the view.
+#[test]
+fn j_snap_narrow() {
+    // xor %ecx,%ecx; 1: mov (%rdi,%rcx,1),%eax; add $4,%rcx; cmp $256,%rcx; jne 1b; ret
+    let code = [0x31, 0xc9, 0x8b, 0x04, 0x0f, 0x48, 0x83, 0xc1, 0x04, 0x48, 0x81, 0xf9, 0x00, 0x01, 0x00, 0x00, 0x75, 0xf0, 0xc3];
+    // control: xor %ecx,%ecx; 1: mov (%rdi,%rcx,1),%eax; add $3,%rcx; cmp $256,%rcx; jne 1b; ret
+    let ctl = [0x31, 0xc9, 0x8b, 0x04, 0x0f, 0x48, 0x83, 0xc1, 0x03, 0x48, 0x81, 0xf9, 0x00, 0x01, 0x00, 0x00, 0x75, 0xf0, 0xc3];
+    let sd = seed(fixed(256));
+    let c = cert(&code, &sd).expect("accepted");
+    let wits = || c.g.iter().flat_map(|e| e.wit.iter());
+    assert!(wits().any(|w| match w { EdgeWit::To { js, .. } | EdgeWit::Dead { js, .. } => !js.is_empty() }), "a Snap");
+    assert!(wits().any(|w| match w { EdgeWit::To { ws, .. } => !ws.is_empty(), _ => false }), "a Narrow");
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// exr (L5 by entailment): `rax = rsi - rcx` with `rcx = min(rsi, 16)`; the windows allow a wrap, the fact
+/// `rcx <= rsi` rules it out, so `rax <= 40` bounds `rsi`. Control: `cmova` (`rcx >= rsi`).
+#[test]
+fn exr_no_wrap_by_fact() {
+    // mov $16,%ecx; cmp %rcx,%rsi; cmovb %rsi,%rcx; mov %rsi,%rax; sub %rcx,%rax; cmp $40,%rax; ja 1f; movzbl (%rdi,%rsi,1),%eax; 1: ret
+    let code = [0xb9, 0x10, 0x00, 0x00, 0x00, 0x48, 0x39, 0xce, 0x48, 0x0f, 0x42, 0xce, 0x48, 0x89, 0xf0, 0x48, 0x29, 0xc8, 0x48, 0x83, 0xf8, 0x28, 0x77, 0x04, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    // control: mov $16,%ecx; cmp %rcx,%rsi; cmova %rsi,%rcx; mov %rsi,%rax; sub %rcx,%rax; cmp $40,%rax; ja 1f; movzbl (%rdi,%rsi,1),%eax; 1: ret
+    let ctl = [0xb9, 0x10, 0x00, 0x00, 0x00, 0x48, 0x39, 0xce, 0x48, 0x0f, 0x47, 0xce, 0x48, 0x89, 0xf0, 0x48, 0x29, 0xc8, 0x48, 0x83, 0xf8, 0x28, 0x77, 0x04, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    let sd = seed_p(fixed(64), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// L7 `Res`: `test %rsi; je` leaves `rsi != 0` on the fallthrough, so `-1(%rdi, %rsi)` is in the view. Control: the
+/// test reads another register.
+#[test]
+fn l7_test_res() {
+    // test %rsi,%rsi; je 1f; movzbl -1(%rdi,%rsi,1),%eax; 1: ret
+    let code = [0x48, 0x85, 0xf6, 0x74, 0x05, 0x0f, 0xb6, 0x44, 0x37, 0xff, 0xc3];
+    // control: test %rdx,%rdx; je 1f; movzbl -1(%rdi,%rsi,1),%eax; 1: ret
+    let ctl = [0x48, 0x85, 0xd2, 0x74, 0x05, 0x0f, 0xb6, 0x44, 0x37, 0xff, 0xc3];
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// L7 Sh-as-Res: a `shr $3` by a constant sets ZF from its result, so `je` leaves `rax = rsi >> 3` in `[1, 63]` and
+/// `-1(%rdi, %rax)` is in the view. Control: the `je` replaced by a 2-byte nop.
+#[test]
+fn l7_shift_res() {
+    // and $511,%esi; mov %rsi,%rax; shr $3,%rax; je 1f; movzbl -1(%rdi,%rax,1),%eax; 1: ret
+    let code = [0x81, 0xe6, 0xff, 0x01, 0x00, 0x00, 0x48, 0x89, 0xf0, 0x48, 0xc1, 0xe8, 0x03, 0x74, 0x05, 0x0f, 0xb6, 0x44, 0x07, 0xff, 0xc3];
+    // control: and $511,%esi; mov %rsi,%rax; shr $3,%rax; xchg %ax,%ax; movzbl -1(%rdi,%rax,1),%eax; 1: ret
+    let ctl = [0x81, 0xe6, 0xff, 0x01, 0x00, 0x00, 0x48, 0x89, 0xf0, 0x48, 0xc1, 0xe8, 0x03, 0x66, 0x90, 0x0f, 0xb6, 0x44, 0x07, 0xff, 0xc3];
+    let sd = seed_p(fixed(63), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// j2: `rdx <= rsi` and `rdx != rsi` give `rdx + 1 <= rsi` (the `!=` gap). Control: the `je` replaced by a nop.
+#[test]
+fn j2_ne_gap() {
+    // cmp %rsi,%rdx; ja 1f; cmp %rsi,%rdx; je 1f; movzbl (%rdi,%rdx,1),%eax; 1: ret
+    let code = [0x48, 0x39, 0xf2, 0x77, 0x09, 0x48, 0x39, 0xf2, 0x74, 0x04, 0x0f, 0xb6, 0x04, 0x17, 0xc3];
+    // control: cmp %rsi,%rdx; ja 1f; cmp %rsi,%rdx; xchg %ax,%ax; movzbl (%rdi,%rdx,1),%eax; 1: ret
+    let ctl = [0x48, 0x39, 0xf2, 0x77, 0x09, 0x48, 0x39, 0xf2, 0x66, 0x90, 0x0f, 0xb6, 0x04, 0x17, 0xc3];
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

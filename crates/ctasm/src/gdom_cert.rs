@@ -241,6 +241,16 @@ pub fn tgt_cov_x(q: &PremX, b: &AbsState, c: &AbsState, gt: &GRel, fw: &Vec<FWit
     true
 }
 
+/// `seed_prem`, built here for both the checker (`gseed_x`) and infer (`infer_g`'s seeding and seed witness), so
+/// infer cannot witness the seed against a premise other than the one checked (docs/rca/2026-12-18-ctasm-seed-prem.md).
+pub fn seed_prem_x(seed: &Seed) -> (r: Option<PremX>)
+    ensures r matches Some(p) ==> p@ == seed_prem(*seed),
+{
+    let s0 = seed_state_x(seed);
+    let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return None; } };
+    match p_link_x(&s0, &seed.views) { Some(l) => Some(pcat_x(p, l)), None => None }
+}
+
 /// `gseed_ok`.
 pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     ensures r ==> gseed_ok(sym, *seed, cert.at@, cert.g@, cert.g0),
@@ -254,8 +264,7 @@ pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
             let c = &cert.at[k as usize].1;
             if s0.gpr.len() != 16 || c.gpr.len() != 16 { return false; }
             if !le_base_x(&s0, c) { return false; }
-            let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return false; } };
-            let p = match p_link_x(&s0, &seed.views) { Some(l) => pcat_x(p, l), None => { return false; } };
+            let p = match seed_prem_x(seed) { Some(p) => p, None => { return false; } };
             tgt_cov_x(&p, &s0, c, &cert.g[k as usize].rel, fw, cw)
         },
         _ => false,

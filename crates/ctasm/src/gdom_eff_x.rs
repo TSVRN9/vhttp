@@ -367,7 +367,7 @@ fn gkeep_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Op
         sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
         sk == st_acc_k(e, i, (pc + n) as u64, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
         sk matches Some(Some((_, rg))) ==> rg.hi + nk <= i128::MAX,
-    ensures r == keep_v(a@, b@, gkill(e, i, pc, n, a@), v),
+    ensures r == crate::gdom_prem::gkeep(a@, b@, gkill(e, i, pc, n, a@), v),
 {
     let ghost next = (pc + n) as u64;
     let kill = match i {
@@ -384,7 +384,7 @@ fn gkeep_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Op
         },
     };
     proof { assert(kill == gkill(e, i, pc, n, a@)(v)); }
-    !kill && compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v)
+    !kill && (compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v) || compat_x(&b.gpr, &b.stk, &a.gpr, &a.stk, v))
 }
 
 /// `gvars(a)[k]`.
@@ -422,7 +422,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
     let tot = 16 + ns + nl;
     let ghost e = env(*img, *seed, depth as nat);
     let ghost k = gkill(e, i, pc, n as nat, a@);
-    let ghost pr = |v: Var| keep_v(a@, b@, k, v);
+    let ghost pr = |v: Var| crate::gdom_prem::gkeep(a@, b@, k, v);
     let ghost fm = |v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0);
     let ghost gv = gvars(a@);
     let next = pc + n;
@@ -435,7 +435,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
         invariant
             j <= tot, tot == 16 + a.stk@.len() + a.lens@.len(), gv == gvars(a@), gv.len() == tot, a.gpr@.len() == 16, b.gpr@.len() == 16,
             pc + n <= u64::MAX, next == pc + n, e == env(*img, *seed, depth as nat), k == gkill(e, i, pc, n as nat, a@),
-            pr == (|v: Var| keep_v(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+            pr == (|v: Var| crate::gdom_prem::gkeep(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
             sa == st_acc(e, i, next, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
             sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
             sk == st_acc_k(e, i, next, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
