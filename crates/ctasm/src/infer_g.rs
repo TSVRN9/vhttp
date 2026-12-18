@@ -1002,7 +1002,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                         if c == st.cache.len() { let v = crate::infer::cmp_consts(img, lo, hi); st.cache.push((lo, v)); }
                         if c < st.cache.len() {
                             let jn = join_x(&st.at[k].1, &s, false);
-                            j = crate::infer::thr_x(&st.cache[c].1, &jn, j);
+                            j = crate::infer::thr_x(img, &st.cache[c].1, &jn, j);
                         }
                     },
                     None => {},
