@@ -635,6 +635,12 @@ fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut G
                             z = z / 2;
                         }
                         match first_ent(&rows, &cand, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                        // the lower bound, when the windows leave it open (`span_lo_fact`)
+                        if -0x1_0000_0000_0000_0000 <= m.disp as i128 && m.disp as i128 <= 0x1_0000_0000_0000_0000 {
+                            let mut lc: Vec<Fact> = Vec::new();
+                            lc.push(crate::span_rel_x::span_lo_fact_x(d, r, b, m.index, m.scale, m.disp as i128));
+                            match first_ent(&rows, &lc, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                        }
                     }
                 },
                 None => {},
@@ -912,7 +918,12 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         k += 1;
     }
-    if js.len() == 0 { return (p, js, Vec::new(), nb0); }
+    if js.len() == 0 {
+        let mut ws: Vec<Narrow> = Vec::new();
+        sig_narrows(&s.ri, b, &mut ws);
+        let nb = if ws.len() == 0 { nb0 } else { wnar_x(b, &ws) };
+        return (p, js, ws, nb);
+    }
     let (np, ne) = (p.pi.len() as u64, p.pe.len() as u64);
     let nj = js.len() as u64;
     if np > LIM as u64 || ne > LIM as u64 { return (p, Vec::new(), Vec::new(), nb0); }
@@ -949,7 +960,8 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
             match j.ts[0].0 {
                 EV::Post(Var::G(r)) => {
                     let v = b.gpr[gi(r) as usize];
-                    if matches!(v.kind, Kind::Num) && v.range.lo >= 0 && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
+                    if matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128)
+                        && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
                         let mut lh: Vec<(u64, u64)> = Vec::new();
                         lh.push((ih, 1));
                         let mut ll: Vec<(u64, u64)> = Vec::new();
@@ -962,8 +974,49 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         x += 1;
     }
+    sig_narrows(&s.ri, b, &mut ws);
     let nb = wnar_x(b, &ws);
     (q, js, ws, nb)
+}
+
+/// NUMB2: each signed window of `b` (narrower than 2^64) that `rows` bound to `[lo, hi]` with `lo >= 0` narrows to it,
+/// unless `ws` already narrows its register (memcpy's `n - min(n, k)`: its window reaches below 0, its facts do not).
+fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
+    let mut k: usize = 0;
+    while k < 16 && k < b.gpr.len()
+        invariant k <= 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        if matches!(v.kind, Kind::Num) && v.range.lo < 0 && v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128 {
+            let r = crate::decode_core::gpr_of_x(k as u8);
+            let mut seen = false;
+            let mut z: usize = 0;
+            while z < ws.len()
+                invariant z <= ws.len(),
+                decreases ws.len() - z,
+            {
+                if gi(ws[z].r) == gi(r) { seen = true; }
+                z += 1;
+            }
+            let mut ts: Vec<(EV, i128)> = Vec::new();
+            ts.push((EV::Post(Var::G(r)), 1));
+            if !seen {
+                // the upper end: a row's, else the window's own (`nar_ok` needs no witness for it)
+                let (hi, fh) = match bound_of(rows, &ts, true) {
+                    Some((h, lh, eh)) if h < v.range.hi => match fwit_of(&lh, &eh, 1) { Some(w) => (h, w), None => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }) },
+                    _ => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }),
+                };
+                match bound_of(rows, &ts, false) {
+                    Some((lo, ll, el)) => if 0 <= lo && lo <= hi {
+                        match fwit_of(&ll, &el, 1) { Some(fl) => ws.push(Narrow { r, lo, hi, fl, fh }), None => {} }
+                    },
+                    None => {},
+                }
+            }
+        }
+        k += 1;
+    }
 }
 
 /// `ts`'s coefficients are all multiples of `m`.
