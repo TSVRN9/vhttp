@@ -992,21 +992,9 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
             let dd = st.at[k].1.depth;
             let mut j = join_x(&st.at[k].1, &s, dd >= 3);
             if dd >= 3 {
-                match crate::infer::fn_span(img, pc) {
-                    Some((lo, hi)) => {
-                        let mut c = 0;
-                        while c < st.cache.len() && st.cache[c].0 != lo
-                            invariant c <= st.cache.len(),
-                            decreases st.cache.len() - c,
-                        { c += 1; }
-                        if c == st.cache.len() { let v = crate::infer::cmp_consts(img, lo, hi); st.cache.push((lo, v)); }
-                        if c < st.cache.len() {
-                            let jn = join_x(&st.at[k].1, &s, false);
-                            j = crate::infer::thr_x(&st.cache[c].1, &jn, j);
-                        }
-                    },
-                    None => {},
-                }
+                let ts = crate::infer::chain_consts(img, &mut st.cache, pc, &s);
+                let jn = join_x(&st.at[k].1, &s, false);
+                j = crate::infer::thr_x(&ts, &jn, j);
             }
             j = crate::infer_norm::wide_x(j);
             j.rel = none();

@@ -167,6 +167,44 @@ pub fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     w
 }
 
+/// The `cmp` constants of the function holding `pc`, cached by its start.
+fn fn_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, out: &mut Vec<i128>) {
+    if let Some((lo, hi)) = fn_span(img, pc) {
+        let mut c = 0;
+        while c < cache.len() && cache[c].0 != lo
+            invariant c <= cache.len(),
+            decreases cache.len() - c,
+        { c += 1; }
+        if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
+        if c < cache.len() {
+            let v = &cache[c].1;
+            let mut k = 0;
+            while k < v.len()
+                invariant k <= v.len(),
+                decreases v.len() - k,
+            { out.push(v[k]); k += 1; }
+        }
+    }
+}
+
+/// The widening thresholds at `pc` in context `s`: the `cmp` constants of `pc`'s function and of every function on
+/// `s`'s return chain. A callee joins its caller's loop counters (callee-saved spills, live registers) once per
+/// iteration of the caller, so they need the caller's bounds, which the callee's own constants do not have
+/// (INF-3: expand_key's `cmp $0x2d,%rbx` widened to infinity in `sbox_ct`).
+pub fn chain_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &AbsState) -> (r: Vec<i128>) {
+    let mut out: Vec<i128> = Vec::new();
+    fn_consts(img, cache, pc, &mut out);
+    let mut k = 0;
+    while k < s.stk.len()
+        invariant k <= s.stk.len(),
+        decreases s.stk.len() - k,
+    {
+        if let Kind::Code(x) = s.stk[k].1.kind { fn_consts(img, cache, x, &mut out); }
+        k += 1;
+    }
+    out
+}
+
 /// Record `s` at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
 fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, AbsState)>, work: &mut Vec<(u64, AbsState)>, pc: u64, s: AbsState) {
     let s = crate::infer_norm::points_x(norm_x(s));
@@ -190,16 +228,9 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
             let d = at[k].1.depth;
             let mut j = join_x(&at[k].1, &s, d >= 3);
             if d >= 3 {
-                if let Some((lo, hi)) = fn_span(img, pc) {
-                    let mut c = 0;
-                    while c < cache.len() && cache[c].0 != lo
-                        invariant c <= cache.len(),
-                        decreases cache.len() - c,
-                    { c += 1; }
-                    if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
-                    let jn = join_x(&at[k].1, &s, false);
-                    j = thr_x(&cache[c].1, &jn, j);
-                }
+                let ts = chain_consts(img, cache, pc, &s);
+                let jn = join_x(&at[k].1, &s, false);
+                j = thr_x(&ts, &jn, j);
             }
             // the windows moved (thresholds, R-W5): the facts are the entry's and `s`'s that keep their meaning in `j`
             j = crate::infer_norm::wide_x(j);
