@@ -47,6 +47,7 @@ pub mod gdom_eff_x;
 pub mod gdom_prem;
 pub mod gdom_prem_x;
 pub mod gdom_sound;
+pub mod gdom_sound_cert;
 pub mod rel;
 pub mod rel_alu;
 pub mod rel_keep;
