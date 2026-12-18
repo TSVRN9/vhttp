@@ -113,7 +113,7 @@ fn rows_of(g: &GRel) -> Vec<Row> {
         decreases g.fs.len() - k,
     {
         let ts = post_of(&g.fs[k].ts);
-        if ts.len() > 0 && sm(g.fs[k].c) { out.push(Row { ts, c: g.fs[k].c, li: Vec::new(), le: Vec::new() }); }
+        if ts.len() > 0 && smc(g.fs[k].c) { out.push(Row { ts, c: g.fs[k].c, li: Vec::new(), le: Vec::new() }); }
         k += 1;
     }
     out
@@ -128,7 +128,7 @@ fn wins(a: &AbsState) -> Vec<Row> {
         invariant k <= p.pi.len(),
         decreases p.pi.len() - k,
     {
-        if !has_pre(&p.pi[k].ts) && sm(p.pi[k].c) {
+        if !has_pre(&p.pi[k].ts) && smc(p.pi[k].c) {
             match ev_comb(&p.pi[k].ts, 1, &p.pi[k].ts, 0) {
                 Some(ts) => { if ts.len() > 0 { out.push(Row { ts, c: p.pi[k].c, li: Vec::new(), le: Vec::new() }); } },
                 None => {},

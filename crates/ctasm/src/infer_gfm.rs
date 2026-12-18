@@ -21,6 +21,12 @@ pub const LIM: i128 = 0x4000_0000_0000_0000;
 
 pub fn sm(x: i128) -> bool { -LIM < x && x < LIM }
 
+/// A row's constant stays below 2^70 (a NUM fact's bound, `rel_x::fact_wf`): window tops and no-wrap bounds sit near
+/// 2^64. Constants are never witness entries, and every product and sum of them is checked.
+pub const CLIM: i128 = 0x40_0000_0000_0000_0000;
+
+pub fn smc(x: i128) -> bool { -CLIM < x && x < CLIM }
+
 /// The provenance index of the negated goal in a witness search.
 pub const GOAL: u64 = u64::MAX;
 
@@ -164,7 +170,7 @@ pub fn row_comb(r1: &Row, k1: i128, r2: &Row, k2: i128) -> Option<Row> {
     let c1 = match r1.c.checked_mul(k1) { Some(x) => x, None => return None };
     let c2 = match r2.c.checked_mul(k2) { Some(x) => x, None => return None };
     let c = match c1.checked_add(c2) { Some(x) => x, None => return None };
-    if !sm(c) { return None; }
+    if !smc(c) { return None; }
     let li = match ix_comb(&r1.li, k1, &r2.li, k2) { Some(x) => x, None => return None };
     let le = match ix_comb(&r1.le, k1, &r2.le, k2) { Some(x) => x, None => return None };
     Some(gnorm(Row { ts, c, li, le }))
@@ -279,7 +285,7 @@ fn unit(k: usize) -> Vec<(u64, i128)> {
 }
 
 fn lf_ok(f: &LFX) -> bool {
-    if !sm(f.c) { return false; }
+    if !smc(f.c) { return false; }
     let mut k = 0;
     while k < f.ts.len()
         invariant k <= f.ts.len(),
@@ -759,7 +765,7 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
     let comp = component(rows, g, cap);
     let neg = match ev_comb(g, -1, g, 0) { Some(x) => x, None => return None };
     let nc = match (1i128).checked_sub(gc) { Some(x) => x, None => return None };
-    if !sm(nc) { return None; }
+    if !smc(nc) { return None; }
     let mut gl: Vec<(u64, i128)> = Vec::new();
     gl.push((GOAL, 1));
     let mut s = Sys { ri: comp, re: Vec::new(), rc: Vec::new(), dead: None, fuel: *fuel };
