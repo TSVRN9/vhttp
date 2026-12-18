@@ -970,16 +970,17 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         }
         // NUMB4: a variable an equality (two opposite rows) names goes first, exactly and without growth
         let mut q = 0;
-        let mut done = false;
-        while q < vs.len() && !done
-            invariant q <= vs.len(), best < vs.len(),
+        let mut hit = vs.len();
+        while q < vs.len() && hit == vs.len()
+            invariant q <= vs.len(), best < vs.len(), hit == vs.len() || hit < q,
             decreases vs.len() - q,
         {
             s.dead = None;
-            if epivot(&mut s, vs[q]) { done = true; } else { q += 1; }
+            if epivot(&mut s, vs[q]) { hit = q; }
+            q += 1;
         }
-        if done {
-            vs.remove(q);
+        if hit < vs.len() {
+            vs.remove(hit);
         } else {
             let v = vs.remove(best);
             s.dead = None;
@@ -1009,12 +1010,13 @@ fn epivot(s: &mut Sys, v: EV) -> bool {
         if a != 0 && a != i128::MIN && s.ri[k].c != i128::MIN {
             match ev_comb(&s.ri[k].ts, -1, &s.ri[k].ts, 0) {
                 Some(nts) => {
+                    let nc = -s.ri[k].c;
                     let mut j = k + 1;
                     while j < n && pi == n
                         invariant n == s.ri.len(), j <= n, k < n, pi == n || (pi < n && ni < n),
                         decreases n - j,
                     {
-                        if s.ri[j].c == -s.ri[k].c && scale_of(&s.ri[j].ts, &nts) == 1 { pi = k; ni = j; }
+                        if s.ri[j].c == nc && scale_of(&s.ri[j].ts, &nts) == 1 { pi = k; ni = j; }
                         j += 1;
                     }
                 },

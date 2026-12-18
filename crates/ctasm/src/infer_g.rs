@@ -144,7 +144,7 @@ fn wins(a: &AbsState) -> Vec<Row> {
         decreases p.pe.len() - k,
     {
         let e = &p.pe[k];
-        if !has_pre(&e.ts) && smc(e.c) {
+        if !has_pre(&e.ts) && smc(e.c) && e.c > i128::MIN {
             match (ev_comb(&e.ts, 1, &e.ts, 0), ev_comb(&e.ts, -1, &e.ts, 0)) {
                 (Some(ts), Some(nts)) => {
                     if ts.len() > 0 {
