@@ -248,6 +248,48 @@ fn bnds_x(a: &AbsState, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
     true
 }
 
+/// `beq`.
+fn beq_x(a: &AbsState, r: Gpr, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
+    requires a@.gpr.len() == 16,
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + beq(a@, r, tgf(post)),
+{
+    let ghost o = vlf(out@);
+    let av = var_av_x(&a.gpr, &a.stk, Var::G(r));
+    if let Kind::Ptr(Region::Len(k)) = av.kind {
+        if narrow_x(av) && av.range.lo == av.range.hi {
+            if av.range.lo == i128::MIN {
+                return false;
+            }
+            push_lf(out, t2(ev_x(post, Var::G(r)), 1, ev_x(post, Var::L(k)), -1), -av.range.lo);
+            proof { assert(vlf(out@) =~= o + beq(a@, r, tgf(post))); }
+            return true;
+        }
+    }
+    proof { assert(vlf(out@) =~= o + beq(a@, r, tgf(post))); }
+    true
+}
+
+/// `beqs(_, 16, _)`.
+fn beqs_x(a: &AbsState, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
+    requires a@.gpr.len() == 16,
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + beqs(a@, 16, tgf(post)),
+{
+    let ghost o = vlf(out@);
+    assert(o + beqs(a@, 0, tgf(post)) =~= o);
+    let mut idx: u8 = 0;
+    while idx < 16
+        invariant idx <= 16, a@.gpr.len() == 16, vlf(out@) == o + beqs(a@, idx as nat, tgf(post)),
+        decreases 16 - idx,
+    {
+        if !beq_x(a, gpr_of_x(idx), post, out) {
+            return false;
+        }
+        proof { assert(vlf(out@) =~= o + beqs(a@, (idx + 1) as nat, tgf(post))); }
+        idx += 1;
+    }
+    true
+}
+
 pub fn p_bound_x(a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
     ensures r matches Some(p) ==> p@ == p_bound(a@, b@),
 {
@@ -262,7 +304,15 @@ pub fn p_bound_x(a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
     if !bnds_x(b, true, &mut pi) {
         return None;
     }
-    let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
+    let mut pe: Vec<LFX> = Vec::new();
+    assert(vlf(pe@) =~= Seq::<LF<EV>>::empty());
+    if !beqs_x(a, false, &mut pe) {
+        return None;
+    }
+    if !beqs_x(b, true, &mut pe) {
+        return None;
+    }
+    let r = PremX { pi, pe, pc: Vec::new() };
     proof {
         assert(r@.pi =~= p_bound(a@, b@).pi);
         assert(r@.pe =~= p_bound(a@, b@).pe);

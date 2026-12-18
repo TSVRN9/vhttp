@@ -238,13 +238,19 @@ fn rem2_x(i: Instr, a: &AbsState, b: &AbsState, pi: &mut Vec<LFX>)
     proof { assert(lfs(pi@) =~= lfs(old(pi)@) + rem2(i, a@, b@)); }
 }
 
+fn mrep_x(v: AbsVal) -> (r: bool)
+    ensures r == mrep(v),
+{
+    matches!(v.kind, Kind::Num | Kind::Ptr(Region::Len(_)))
+}
+
 /// `wrap_cong`.
 fn wrap_cong_x(i: Instr, a: &AbsState, b: &AbsState, pc: &mut Vec<LCX>)
     requires a.gpr@.len() == 16, b.gpr@.len() == 16,
     ensures lcs(final(pc)@) == lcs(old(pc)@) + wrap_cong(i, a@, b@),
 {
     if let (Some(d), Some(x)) = (wd_x(i), aff_x(i)) {
-        if eq_kind(b.gpr[gx(d)].kind, Kind::Num) && eq_kind(a.gpr[gx(x.y)].kind, Kind::Num) && eq_kind(a.gpr[gx(x.z)].kind, Kind::Num) {
+        if mrep_x(b.gpr[gx(d)]) && mrep_x(a.gpr[gx(x.y)]) && mrep_x(a.gpr[gx(x.z)]) {
             push_c(pc, LCX { ts: aff_ts_x(d, x), t: 64, r: x.c });
             proof { assert(lcs(pc@) =~= lcs(old(pc)@) + wrap_cong(i, a@, b@)); }
             return;

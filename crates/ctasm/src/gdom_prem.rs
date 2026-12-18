@@ -378,12 +378,33 @@ pub open spec fn bnds(a: AbsSt, vs: Seq<Var>, tg: spec_fn(Var) -> EV) -> Seq<LF<
     if vs.len() == 0 { seq![] } else { bnds(a, vs.drop_last(), tg) + bnd(a, vs.last(), tg) }
 }
 
+/// A `Len(k)` register's point window (`lo == hi`) as the equality `r - len_k == lo`: `bnd`'s two facts as one row,
+/// so a length's identity can enter a congruence (`cwit_ok` combines equalities and congruences, not inequalities).
+pub open spec fn beq(a: AbsSt, r: Gpr, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
+    let av = var_av(a.gpr, a.stk, Var::G(r));
+    match av.kind {
+        Kind::Ptr(Region::Len(k)) => if narrow(av) && av.range.lo == av.range.hi {
+            seq![LF { ts: seq![(tg(Var::G(r)), 1int), (tg(Var::L(k)), -1int)], c: -(av.range.lo as int) }]
+        } else {
+            seq![]
+        },
+        _ => seq![],
+    }
+}
+
+/// `beq` over the first `n` registers.
+pub open spec fn beqs(a: AbsSt, n: nat, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>>
+    decreases n,
+{
+    if n == 0 { seq![] } else { beqs(a, (n - 1) as nat, tg) + beq(a, crate::decode_core::gpr_of((n - 1) as u8), tg) }
+}
+
 pub open spec fn tpre() -> spec_fn(Var) -> EV { |v: Var| EV::Pre(v) }
 
 pub open spec fn tpost() -> spec_fn(Var) -> EV { |v: Var| EV::Post(v) }
 
 pub open spec fn p_bound(a: AbsSt, b: AbsSt) -> Prem {
-    Prem { pi: bnds(a, gvars(a), tpre()) + bnds(b, gvars(b), tpost()), pe: seq![], pc: seq![] }
+    Prem { pi: bnds(a, gvars(a), tpre()) + bnds(b, gvars(b), tpost()), pe: beqs(a, 16, tpre()) + beqs(b, 16, tpost()), pc: seq![] }
 }
 
 /// C5 (the seed's scaled length link): view `k` of `At(Reg(r), z)` holds `z` bytes per element, so at the root's entry
@@ -425,10 +446,13 @@ pub open spec fn andm(i: Instr) -> Option<(Gpr, nat)> {
     }
 }
 
-/// The 64-bit affine value mod 2^64, all of its variables numbers.
+/// A value whose representative is its 64-bit value mod 2^64: a number or a length (`rel::rep`).
+pub open spec fn mrep(v: AbsVal) -> bool { v.kind is Num || v.kind matches Kind::Ptr(Region::Len(_)) }
+
+/// The 64-bit affine value mod 2^64, all of its variables numbers or lengths.
 pub open spec fn wrap_cong(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LC<EV>> {
     match (wd(i), aff(i)) {
-        (Some(d), Some(x)) => if b.gpr[gi(d)].kind is Num && a.gpr[gi(x.y)].kind is Num && a.gpr[gi(x.z)].kind is Num {
+        (Some(d), Some(x)) => if mrep(b.gpr[gi(d)]) && mrep(a.gpr[gi(x.y)]) && mrep(a.gpr[gi(x.z)]) {
             let f = aff_eq(d, x);
             seq![LC { ts: f.ts, t: 64, r: -f.c }]
         } else {
