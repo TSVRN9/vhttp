@@ -412,6 +412,41 @@ fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64)
     None
 }
 
+/// The entry facts `pass` marks, over `Post`: each is its premise plus its variables' frame equalities (INF-5).
+fn pass_rows(p: &PremX, pass: &Vec<bool>, out: &mut Vec<Row>) {
+    let mut k = 0;
+    while k < p.pi.len() && k < pass.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if pass[k] && smc(p.pi[k].c) {
+            let f = &p.pi[k];
+            let mut ts: Vec<(EV, i128)> = Vec::new();
+            let mut le: Vec<(u64, i128)> = Vec::new();
+            let mut ok = true;
+            let mut i = 0;
+            while i < f.ts.len()
+                invariant i <= f.ts.len(),
+                decreases f.ts.len() - i,
+            {
+                let (x, a) = f.ts[i];
+                match (x, crate::infer_gprune::frame_of(p, match x { EV::Pre(v) => v, EV::Post(v) => v }, a)) {
+                    (EV::Pre(v), Some((e, q))) => { if sm(a) { ts.push((EV::Post(v), a)); le.push((e, q)); } else { ok = false; } },
+                    _ => { ok = false; },
+                }
+                i += 1;
+            }
+            if ok {
+                let mut li: Vec<(u64, i128)> = Vec::new();
+                li.push((k as u64, 1));
+                out.push(Row { ts, c: f.c, li, le });
+            }
+        }
+        k += 1;
+    }
+}
+
+
 /// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
 fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
     let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
@@ -422,7 +457,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
     let blo = if nb <= bhi { bhi - nb } else { bhi };
     let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
-    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts);
+    let (skip, skip_e, pass) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts, ga.fs.len());
     // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
     let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
     let js1 = pair_snaps(&s0);
@@ -431,6 +466,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     s.dead = const_dead(&p);
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
+    if s.dead.is_none() { pass_rows(&p, &pass, &mut s.ri); }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -748,7 +784,10 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases g.fs.len() - k,
     {
         let x = &g.fs[k];
-        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rb, x, fuel) { out.fs.push(clone_gf(x)); }
+        // INF-5: a fact the other side holds as strongly needs no search
+        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && (has_fact(&f.fs, &x.ts, x.c) || ent(&rb, x, fuel)) {
+            out.fs.push(clone_gf(x));
+        }
         k += 1;
     }
     if !widen {
@@ -759,7 +798,8 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
             decreases f.fs.len() - k,
         {
             let x = &f.fs[k];
-            if !has_fact(&out.fs, &x.ts, x.c) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rc, x, fuel) {
+            if !has_fact(&out.fs, &x.ts, x.c) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts)
+                && (has_fact(&g.fs, &x.ts, x.c) || ent(&rc, x, fuel)) {
                 out.fs.push(clone_gf(x));
             }
             k += 1;
@@ -1287,6 +1327,26 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
 
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
+/// The work item to take next (INF-5): the shallowest frame (highest `rsp`), latest first among equals, so a
+/// caller's pending paths reach a callee's entry before the callee is walked again.
+fn pick(w: &Vec<(u64, AbsState, GRel)>) -> usize {
+    if w.len() == 0 { return 0; }
+    let mut best = w.len() - 1;
+    let mut key = rsp_lo(&w[best].1);
+    let mut k = w.len() - 1;
+    while k > 0
+        invariant k < w.len(), best < w.len(),
+        decreases k,
+    {
+        k -= 1;
+        let x = rsp_lo(&w[k].1);
+        if x > key { key = x; best = k; }
+    }
+    best
+}
+
+fn rsp_lo(s: &AbsState) -> i128 { if s.gpr.len() == 16 { s.gpr[4].range.lo } else { i128::MIN } }
+
 /// One pass at stack depth `d`: the entries, their facts, the stack they need and the fuel left.
 fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u64, u64), Vec<u8>> {
     let mut s0 = seed_state_x(seed);
@@ -1319,7 +1379,9 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u6
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
         fuel -= 1;
-        let (pc, s, ga) = match st.work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
+        let wi = pick(&st.work);
+        if wi >= st.work.len() { return Err(cat(b"ctasm: empty worklist", b"")); }
+        let (pc, s, ga) = st.work.remove(wi);
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
