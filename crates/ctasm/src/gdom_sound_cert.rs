@@ -113,7 +113,7 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     requires
         prem_holds(n2, q), nar_ok(q, b, w), val_ok(f, b.gpr[gpr_index(w.r) as int], y),
         n2(EV::Post(Var::G(w.r))) == crate::rel::rep(f, b.gpr[gpr_index(w.r) as int], y),
-    ensures val_ok(f, nar1(b, w), y), n2(EV::Post(Var::G(w.r))) == y as int,
+    ensures val_ok(f, nar1(b, w), y), n2(EV::Post(Var::G(w.r))) == crate::rel::rep(f, nar1(b, w), y),
 {
     let x = EV::Post(Var::G(w.r));
     let (gh, gl) = (LF { ts: seq![(x, 1int)], c: -(w.hi as int) }, LF { ts: seq![(x, -1int)], c: w.lo as int });
@@ -123,16 +123,52 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     crate::gdom_arith::lemma_farkas_at(n2, q, w.fl, gl);
     crate::gdom_edge::lemma_glin1(n2, x, 1);
     crate::gdom_edge::lemma_glin1(n2, x, -1);
-    if v.range.lo < 0 {
-        // A signed window: the premises read `num_rep`, which `w.lo >= 0` makes `y` itself.
-        crate::sound_rel::lemma_rep_num(f, v, v, y);
-        crate::sound_val::lemma_win_val(f, v, y);
+    match v.kind {
+        Kind::Ptr(r) => {
+            // The representative is the least offset in the window naming `y`: at most `val_ok`'s, so `lt` holds.
+            let m = crate::elf::two64();
+            let o = choose|o: int| #[trigger] crate::sound::ptr_off(f, r, o, y) && v.range.lo <= o <= v.range.hi
+                && crate::sound::lt_ok(f, v.range.lt, o);
+            let bs = crate::sound::base(f, r);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(bs + o, m);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(o - v.range.lo, m);
+            let (qq, k) = ((bs + o) / m, (o - v.range.lo) / m);
+            assert(y as int == (bs + o) % m);
+            assert(y as int - bs - v.range.lo == m * (-qq) + (o - v.range.lo));
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-qq, o - v.range.lo, m);
+            vstd::arithmetic::div_mod::lemma_mod_bound(o - v.range.lo, m);
+            vstd::arithmetic::div_mod::lemma_div_pos_is_pos(o - v.range.lo, m);
+            let o2 = v.range.lo + (o - v.range.lo) % m;
+            assert(n2(x) == o2);
+            assert(o2 == o - m * k);
+            assert(o2 <= o) by (nonlinear_arith) requires k >= 0, m > 0, o2 == o - m * k;
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, bs + o, m);
+            assert(bs + o2 == m * (-k) + (bs + o));
+            assert(crate::sound::ptr_off(f, r, o2, y));
+            assert(crate::sound::lt_ok(f, v.range.lt, o2));
+            assert(w.lo <= o2 <= w.hi);
+            // the narrowed window's representative: `v.range.lo <= w.lo <= o2 < v.range.lo + 2^64`
+            assert(y as int - bs - w.lo == m * (k - qq) + (o2 - w.lo));
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(k - qq, o2 - w.lo, m);
+            vstd::arithmetic::div_mod::lemma_small_mod((o2 - w.lo) as nat, m as nat);
+            assert(crate::rel::rep(f, nar1(b, w), y) == o2);
+        },
+        _ => {
+            if v.range.lo < 0 {
+                // A signed window: the premises read `num_rep`, which `w.lo >= 0` makes `y` itself.
+                crate::sound_rel::lemma_rep_num(f, v, v, y);
+                crate::sound_val::lemma_win_val(f, v, y);
+            }
+            assert(n2(x) == y as int);
+            if v.range.lo >= 0 { assert(y <= v.range.hi); } else { assert(n2(x) <= v.range.hi); }
+            assert(w.lo <= y <= w.hi);
+            assert(crate::sound::lt_ok(f, v.range.lt, y as int));
+            assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
+            assert(0 <= y as int - w.lo < crate::taint_ops::two64());
+            vstd::arithmetic::div_mod::lemma_small_mod((y as int - w.lo) as nat, crate::taint_ops::two64() as nat);
+            assert(crate::rel::rep(f, nar1(b, w), y) == y as int);
+        },
     }
-    assert(n2(x) == y as int);
-    if v.range.lo >= 0 { assert(y <= v.range.hi); } else { assert(n2(x) <= v.range.hi); }
-    assert(w.lo <= y <= w.hi);
-    assert(crate::sound::lt_ok(f, v.range.lt, y as int));
-    assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
 }
 
 /// J's window use: a successor described by `b` is described by `b` with each `nar_ok` window of `ws` narrowed.
@@ -158,7 +194,7 @@ pub proof fn lemma_wnar_desc(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t:
     }
 }
 
-/// A narrowed window reads each variable as `b` does (NUMB3): a narrowed register's representative is its value
+/// A narrowed window reads each variable as `b` does (NUMB3): a narrowed register's representative is the same
 /// under both (`lemma_nar1_ok`), so the target's facts may be compared with `wnar(b, ws)` (`gedge_ok`).
 pub proof fn lemma_wnar_val(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, q: Prem, ws: Seq<Narrow>, v: Var)
     requires
@@ -182,11 +218,6 @@ pub proof fn lemma_wnar_val(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: 
             if gpr_index(r) as int == ix {
                 let y = t.gpr[ix];
                 lemma_nar1_ok(f, nu2(e, f, a, s, b, t), b, y, q, w);
-                reveal(nar_ok);
-                let nv = nar1(b, w);
-                assert(0 <= y as int - nv.range.lo < crate::taint_ops::two64());
-                vstd::arithmetic::div_mod::lemma_small_mod((y as int - nv.range.lo) as nat, crate::taint_ops::two64() as nat);
-                assert(crate::rel::rep(f, nv, y) == y as int);
             }
         }
     }
