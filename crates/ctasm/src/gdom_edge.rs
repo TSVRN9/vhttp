@@ -208,20 +208,44 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
                 lemma_cmp_vals(e, f, a, b, s, t, c, tk, p, q);
                 lemma_rel_lf(n2, r, p, q);
             },
-            None => if let Some(x) = zvar(a.cmp) {
-                if uv(b.gpr[gi(x)]) {
-                    lemma_gpr_of(x);
-                    let k = gi(x);
-                    lemma_val_g(e, f, b, t, x);
-                    lemma_small_mod(s.gpr[k] as nat, two64() as nat);
-                    assert(s.flags.zf == Some(s.gpr[k] as int % two64() == 0)) by { reveal(crate::sound::car_ok); }
-                    assert(s.flags.zf == Some(s.gpr[k] as int == 0));
-                    lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
-                    lemma_glin1(n2, EV::Post(Var::G(x)), 1);
-                }
-            } else if r is Ne {
-                lemma_ne_imm(e, f, pc, a, s, c, tg, n, succ, t, j);
-            },
+            None => lemma_edge_jz(e, f, pc, a, s, c, tg, n, succ, t, j),
+        }
+    }
+}
+
+/// `lemma_edge_jcc` with no compared pair: `test`/`Res`'s ZF, or L7-IMM's `!=` (split for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_edge_jz(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), cmp_vars(a.cmp) is None,
+    ensures ({
+        let (i, b) = (Instr::Jcc { c, t: tg }, succ[j].1);
+        &&& prem_holds(nu2(e, f, a, s, b, t), Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] })
+        &&& ne_ok(nu2(e, f, a, s, b, t), ne_lin(i, pc, n, a, j, b))
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let i = Instr::Jcc { c, t: tg };
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    if let Some(r) = jrel(i, pc, n, j) {
+        assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
+        if let Some(x) = zvar(a.cmp) {
+            if uv(b.gpr[gi(x)]) {
+                lemma_gpr_of(x);
+                let k = gi(x);
+                lemma_val_g(e, f, b, t, x);
+                lemma_small_mod(s.gpr[k] as nat, two64() as nat);
+                assert(s.flags.zf == Some(s.gpr[k] as int % two64() == 0)) by { reveal(crate::sound::car_ok); }
+                assert(s.flags.zf == Some(s.gpr[k] as int == 0));
+                lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
+                lemma_glin1(n2, EV::Post(Var::G(x)), 1);
+            }
+        } else if r is Ne {
+            lemma_ne_imm(e, f, pc, a, s, c, tg, n, succ, t, j);
         }
     }
 }
