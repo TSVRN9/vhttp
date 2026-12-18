@@ -105,8 +105,7 @@ fn c1_cmov() {
 }
 
 /// C1 `Car`: the no-carry edge of a 64-bit `add %rdx, %rax` gives `rax >= rdx`, so `rax <= 63` bounds the read at
-/// `rdx`. Control: the `jb` replaced by a 2-byte nop: the sum may have wrapped. (The immediate form has no witness:
-/// see the C5-FIX report.)
+/// `rdx`. Control: the `jb` replaced by a 2-byte nop: the sum may have wrapped.
 #[test]
 fn c1_car() {
     // mov %rsi,%rax; add %rdx,%rax; jb 1f; cmp $63,%rax; ja 1f; movzbl (%rdi,%rdx,1),%eax; 1: ret
@@ -217,6 +216,19 @@ fn j2_ne_gap() {
     // control: cmp %rsi,%rdx; ja 1f; cmp %rsi,%rdx; xchg %ax,%ax; movzbl (%rdi,%rdx,1),%eax; 1: ret
     let ctl = [0x48, 0x39, 0xf2, 0x77, 0x09, 0x48, 0x39, 0xf2, 0x66, 0x90, 0x0f, 0xb6, 0x04, 0x17, 0xc3];
     let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// C1 `Car`, immediate form: `add $16` to a full window gives the full unsigned window (`win8u`), so the carry edge's
+/// `rax < 16` holds and bounds the read in a 16-byte view. Control: the `jae` replaced by a 2-byte nop.
+#[test]
+fn c1_car_imm() {
+    // mov %rsi,%rax; add $16,%rax; jae 1f; movzbl (%rdi,%rax,1),%eax; 1: ret
+    let code = [0x48, 0x89, 0xf0, 0x48, 0x83, 0xc0, 0x10, 0x73, 0x04, 0x0f, 0xb6, 0x04, 0x07, 0xc3];
+    // control: mov %rsi,%rax; add $16,%rax; xchg %ax,%ax; movzbl (%rdi,%rax,1),%eax; ret
+    let ctl = [0x48, 0x89, 0xf0, 0x48, 0x83, 0xc0, 0x10, 0x66, 0x90, 0x0f, 0xb6, 0x04, 0x07, 0xc3];
+    let sd = seed_p(fixed(16), &[Gpr::Rsi]);
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }

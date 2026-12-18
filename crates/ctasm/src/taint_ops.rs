@@ -115,6 +115,14 @@ pub open spec fn win8(lo: int, hi: int, lt: Option<(Sym, i64)>) -> Range {
     if -two64() < l && h < two64() && h - l < two64() { Range { lo: l as i128, hi: h as i128, lt: t } } else { full_w(Width::W8) }
 }
 
+/// `win8` for an unsigned number moved by a constant (`u`): a window that then crosses zero is the full unsigned
+/// window instead, so the result reads as the machine value. Its carry is undecided there, and C1 `Car`
+/// (`gdom_prem::p_car`, which needs an unsigned window) decides it (docs/rca/2026-12-18-ctasm-car-imm-vacuous.md).
+pub open spec fn win8u(u: bool, lo: int, hi: int, lt: Option<(Sym, i64)>) -> Range {
+    let r = win8(lo, hi, lt);
+    if u && r.lo < 0 && 0 <= r.hi { full_w(Width::W8) } else { r }
+}
+
 /// A number range as a signed delta of width `w`: when every value is at or above half the modulus, the value
 /// minus the modulus (`add rsp, -8` reads `2^64 - 8`, which moves a pointer by `-8`).
 pub open spec fn sdelta(w: Width, r: Range) -> (int, int) {

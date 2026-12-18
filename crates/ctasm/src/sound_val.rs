@@ -140,6 +140,14 @@ pub proof fn lemma_win8(f: Frame, sec: u8, lo: int, hi: int, lt: Option<(Sym, i6
     }
 }
 
+/// `lemma_win8` for `win8u`: the full unsigned window holds every value.
+pub proof fn lemma_win8u(f: Frame, sec: u8, u: bool, lo: int, hi: int, lt: Option<(Sym, i64)>, o: int, x: u64)
+    requires lo <= o <= hi, lt_ok(f, lt, o), wrap(o) == x,
+    ensures val_ok(f, num(sec, win8u(u, lo, hi, lt)), x),
+{
+    lemma_win8(f, sec, lo, hi, lt, o, x);
+}
+
 /// The unsigned view (§15.2 N2): a window inside `[0, 2^64)` holds the value itself.
 pub proof fn lemma_win_unsigned(f: Frame, v: AbsVal, x: u64)
     requires v.kind is Num, val_ok(f, v, x), 0 <= v.range.lo,
@@ -216,7 +224,7 @@ pub proof fn lemma_add_num(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: 
     } else if exact(p.range) && q.range.lt is Some {
         lemma_lt_add(f, q.range.lt, d, p.range.lo as int);
     }
-    lemma_win8(f, sec, p.range.lo + dl, p.range.hi + dh, lt, o, wrap(x + y));
+    lemma_win8u(f, sec, exact(q.range) && 0 <= p.range.lo, p.range.lo + dl, p.range.hi + dh, lt, o, wrap(x + y));
 }
 
 /// Two integers apart by 0, 1 or 2 times 2^64 wrap alike.
