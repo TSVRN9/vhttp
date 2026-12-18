@@ -118,3 +118,17 @@ fn imm_compare_kills_edge() {
     let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
+
+/// EMPTY (COORD-CT65, non-vacuity): `test %rdx,%rdx; jne` with `rdx` exactly 0 leaves the taken edge's window of `rdx`
+/// empty (`[1, 0]`); no compare fact covers a 64-bit `!=`, so only the window's `1 <= 0` makes the edge dead.
+#[test]
+fn empty_window_kills_edge() {
+    use ctasm::elf::{Image, Seg};
+    // xor %edx,%edx; test %rdx,%rdx; jne +1; ret; mov (%rdx),%al; ret
+    let code = vec![0x31, 0xd2, 0x48, 0x85, 0xd2, 0x75, 0x01, 0xc3, 0x8a, 0x02, 0xc3];
+    let n = code.len() as u64;
+    let img = Image { segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
+    assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+}

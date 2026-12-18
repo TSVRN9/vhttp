@@ -265,13 +265,21 @@ pub open spec fn lt_lf(lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV) ->
 /// pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
 /// range. A stack slot outside the stack reads as 0 (`rel::val`), so a slot's window is widened to hold 0, with no
 /// `lt` and no `Len` form.
+/// EMPTY (COORD-CT65): an unsigned number's or a pointer's window with `lo > hi` describes no value (`sound::val_ok`),
+/// e.g. NUM's refinement on an infeasible `jcc` edge; its premise is `1 <= 0`, so the edge is dead.
+pub open spec fn empty_w(av: AbsVal) -> bool {
+    av.range.lo > av.range.hi && (av.kind is Ptr || (av.kind is Num && av.range.lo >= 0))
+}
+
 pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
     match v {
         Var::L(k) => if k < a.lens.len() { win2(seq![(tg(v), 1int)], a.lens[k as int].0 as int, a.lens[k as int].1 as int) } else { seq![] },
         Var::G(_) => {
             let av = var_av(a.gpr, a.stk, v);
             let (lo, hi) = (av.range.lo as int, av.range.hi as int);
-            if !narrow(av) {
+            if empty_w(av) {
+                seq![LF { ts: seq![], c: 1 }]
+            } else if !narrow(av) {
                 seq![]
             } else {
                 match av.kind {

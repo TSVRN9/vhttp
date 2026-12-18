@@ -133,6 +133,11 @@ fn bnd_g_x(a: &AbsState, v: Var, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
     let ghost o = vlf(out@);
     let av = var_av_x(&a.gpr, &a.stk, v);
     let x = ev_x(post, v);
+    if av.range.lo > av.range.hi && (matches!(av.kind, Kind::Ptr(_)) || (matches!(av.kind, Kind::Num) && av.range.lo >= 0)) {
+        push_lf(out, Vec::new(), 1);
+        proof { assert(etsv(Seq::<(EV, i128)>::empty()) =~= seq![]); assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
+        return true;
+    }
     if !narrow_x(av) {
         proof { assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
         return true;

@@ -908,6 +908,9 @@ The judge side of these (COORD-CT52, GDOM-X):
     two, whose snap is a point: `D = lo2`. This is memset's tail (`and $7`: `x - 8·(x >> 3) - (x & 7) = 0`), which the
     projection loses because it drops the `Pre` congruence first. `jsnap` then runs on the projected rows.
 - **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first).
+- **EMPTY (COORD-CT65, `gdom_prem::empty_w`).** A register's unsigned-number or pointer window with `lo > hi` describes
+  no value (`sound::val_ok`); `bnd` gives it the premise `1 <= 0`, so an edge NUM refines to an empty window (an
+  infeasible `jcc` edge) is `Dead` (infer: `infer_g::const_dead`). Fixture: `tests/infer.rs::empty_window_kills_edge`.
 - **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact::gen` gives `Res` for a 32- or 64-bit
   SHL or SHR into a register by a constant count whose masked value is not 0; `sound_fact::lemma_res_sh`). Its gdom
   side is `p_edge`'s `Res` case. It belongs to L7's fill.

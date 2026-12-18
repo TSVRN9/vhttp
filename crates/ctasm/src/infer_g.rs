@@ -373,7 +373,8 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let js1 = pair_snaps(&s0);
     let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
     let mut s = sys_of2(&p, &skip, &skip_e, *fuel);
-    project(&mut s, CAP);
+    s.dead = const_dead(&p);
+    if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
@@ -1041,6 +1042,23 @@ fn pair_snaps(s0: &Sys) -> Vec<Snap> {
         k += 1;
     }
     js
+}
+
+/// A premise with no variable and a positive constant (EMPTY's `1 <= 0`): the edge is dead.
+fn const_dead(p: &PremX) -> Option<Row> {
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if p.pi[k].ts.len() == 0 && p.pi[k].c > 0 && p.pi[k].c < CLIM {
+            let mut li: Vec<(u64, i128)> = Vec::new();
+            li.push((k as u64, 1));
+            return Some(Row { ts: Vec::new(), c: p.pi[k].c, li, le: Vec::new() });
+        }
+        k += 1;
+    }
+    None
 }
 
 fn clone_snap(j: &Snap) -> Snap {

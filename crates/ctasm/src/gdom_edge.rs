@@ -561,7 +561,10 @@ proof fn lemma_bnd_g(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, tg: spec_fn(
 {
     let v = Var::G(r);
     let av = var_av(a.gpr, a.stk, v);
-    if narrow(av) {
+    if crate::gdom_prem::empty_w(av) {
+        let x = lemma_val_of(e, f, a, s, v);
+        assert(false);
+    } else if narrow(av) {
         let x = lemma_val_of(e, f, a, s, v);
         lemma_rep_win(f, av, x);
         assert(n(tg(v)) == val(e, f, a, s, v));
