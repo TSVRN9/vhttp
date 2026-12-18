@@ -317,7 +317,7 @@ proof fn lemma_imul64(y: u64, k: i64)
     assert(y * k == k * y) by (nonlinear_arith);
 }
 
-/// Unary forms: the register destination; INC/DEC add 1 and -1.
+/// Unary forms: the register destination; INC/DEC add 1 and -1, NEG negates.
 #[verifier::spinoff_prover]
 proof fn lemma_fv_un(c: Ctx, i: Instr, u: MState, t: MState)
     requires i is Un, alu_cls(i), u.gpr.len() == 16, crate::sem_arith::exec_arith(c, i, u) matches Some((t2, _)) && t2 == t,
@@ -333,6 +333,9 @@ proof fn lemma_fv_un(c: Ctx, i: Instr, u: MState, t: MState)
         if w == Width::W8 && op == Unary::Dec {
             let x = u.gpr[gi(d)] as int;
             lemma_mod_multiples_vanish(1, x - 1, m);
+        }
+        if w == Width::W8 && op == Unary::Neg {
+            lemma_mod_multiples_vanish(1, -(u.gpr[gi(d)] as int), m);
         }
     }
 }

@@ -498,18 +498,19 @@ proof fn lemma_rem_facts(x: int, y: int, m: int)
     lemma_mod_multiples_basic(-k, m);
 }
 
-/// A number's representative is its value mod 2^64.
+/// A number's or a length's representative is its value mod 2^64.
 proof fn lemma_num_rep(f: Frame, v: AbsVal, x: u64)
-    requires v.kind is Num,
+    requires mrep(v),
     ensures (rep(f, v, x) - x as int) % 0x1_0000_0000_0000_0000 == 0,
 {
     let m = 0x1_0000_0000_0000_0000int;
-    let z = x as int - v.range.lo;
+    let bs = if let Kind::Ptr(r) = v.kind { base(f, r) } else { 0 };
+    let z = x as int - bs - v.range.lo;
     lemma_fundamental_div_mod(z, m);
     let k = z / m;
     let r = rep(f, v, x);
-    assert(r == v.range.lo + z % m);
-    assert(r - x as int == (-k) * m) by (nonlinear_arith) requires z == m * k + z % m, r == v.range.lo + z % m, z == x as int - v.range.lo;
+    assert(r == bs + v.range.lo + z % m);
+    assert(r - x as int == (-k) * m) by (nonlinear_arith) requires z == m * k + z % m, r == bs + v.range.lo + z % m, z == x as int - bs - v.range.lo;
     lemma_mod_multiples_basic(-k, m);
 }
 
@@ -517,7 +518,7 @@ proof fn lemma_num_rep(f: Frame, v: AbsVal, x: u64)
 #[verifier::spinoff_prover]
 proof fn lemma_wrap_at(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, d: Gpr, x: Aff)
     requires
-        b.gpr[gi(d)].kind is Num, a.gpr[gi(x.y)].kind is Num, a.gpr[gi(x.z)].kind is Num,
+        mrep(b.gpr[gi(d)]), mrep(a.gpr[gi(x.y)]), mrep(a.gpr[gi(x.z)]),
         t.gpr[gi(d)] == wrap(x.sy * s.gpr[gi(x.y)] + x.sz * s.gpr[gi(x.z)] + x.c),
     ensures gcong(nu2(e, f, a, s, b, t), LC { ts: aff_eq(d, x).ts, t: 64, r: -aff_eq(d, x).c }),
 {
@@ -709,7 +710,7 @@ proof fn lemma_r3(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
 {
     let b = succ[j].1;
     if let (Some(d), Some(x)) = (wd(i), aff(i)) {
-        if b.gpr[gi(d)].kind is Num && a.gpr[gi(x.y)].kind is Num && a.gpr[gi(x.z)].kind is Num {
+        if mrep(b.gpr[gi(d)]) && mrep(a.gpr[gi(x.y)]) && mrep(a.gpr[gi(x.z)]) {
             lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
             assert(alu_cls(i));
             lemma_step_alu(e, f, pc, s, i, n, t);

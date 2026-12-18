@@ -184,6 +184,52 @@ fn cat_rows(x: &Vec<Row>, y: &Vec<Row>) -> Vec<Row> {
     out
 }
 
+/// A variable's place in `canon_c`'s order.
+fn vkey(v: Var) -> (u8, i128) {
+    match v { Var::G(g) => (0, crate::post_xv::gpr_ix(g) as i128), Var::S(o) => (1, o), Var::L(k) => (2, k as i128) }
+}
+
+fn vlt(x: Var, y: Var) -> bool {
+    let (a, b) = (vkey(x), vkey(y));
+    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
+}
+
+/// A congruence `ts ≡ r (mod m)`, `0 <= r < m`, in one form: terms sorted, no zero term, the first coefficient
+/// positive; so joins (`has_cong`) and covers see two paths' congruences as the same.
+fn canon_c(ts: Vec<(Var, i128)>, r: i128, m: i128) -> (Vec<(Var, i128)>, i128) {
+    let mut rest = ts;
+    let mut out: Vec<(Var, i128)> = Vec::new();
+    while rest.len() > 0
+        decreases rest.len(),
+    {
+        let mut b = 0;
+        let mut k = 1;
+        while k < rest.len()
+            invariant b < rest.len(), k <= rest.len(),
+            decreases rest.len() - k,
+        {
+            if vlt(rest[k].0, rest[b].0) { b = k; }
+            k += 1;
+        }
+        let t = rest.remove(b);
+        if t.1 != 0 { out.push(t); }
+    }
+    if out.len() > 0 && out[0].1 < 0 && m > 0 && r >= 0 && r < m {
+        let mut neg: Vec<(Var, i128)> = Vec::new();
+        let mut k = 0;
+        while k < out.len()
+            invariant k <= out.len(),
+            decreases out.len() - k,
+        {
+            if out[k].1 == i128::MIN { return (out, r); }
+            neg.push((out[k].0, -out[k].1));
+            k += 1;
+        }
+        return (neg, if r == 0 { 0 } else { m - r });
+    }
+    (out, r)
+}
+
 fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
     if x.len() != y.len() { return false; }
     let mut k = 0;
@@ -341,7 +387,8 @@ fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) 
 }
 
 /// WRAP-NE on `d`: a congruence row `C ≡ r (mod 2^t)` meeting `d` gives `E = d - C + r` (`d ≡ E`); the rows must bound
-/// `E <= 0`, `E > -2^t` and `|d| < 2^t`. Checked by `j2_prem_x`.
+/// `E <= 0`, `E > -2^t` and `|d| < 2^t`. Checked by `j2_prem_x`. A row whose `E` names a variable another row has
+/// with coefficient ±1 is also tried with that variable eliminated (der_shape: `rax ≡ s + i`, `s ≡ -len`).
 fn wrap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
     let mut k = 0;
     while k < crs.len()
@@ -349,38 +396,78 @@ fn wrap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64
         decreases crs.len() - k,
     {
         let cr = &crs[k];
-        if cr.t >= 1 && cr.t <= 64 && meets(&cr.ts, &dl.ts) && -LIM < cr.r && cr.r < LIM && -CLIM < dl.c && dl.c < CLIM {
-            let m = p2(cr.t);
-            let ec = dl.c + cr.r;
-            match (ev_comb(&dl.ts, 1, &cr.ts, -1), ev_comb(&dl.ts, -1, &dl.ts, 0), cwit_of(&cr.kc, &cr.ke)) {
-                (Some(e), Some(nd), Some(cg)) => if e.len() > 0 {
-                    match ev_comb(&e, -1, &e, 0) {
-                        Some(ne) => {
-                            let w1 = wit(rows, &e, ec, WCAP, fuel);
-                            let w2 = wit(rows, &ne, 1 - m - ec, WCAP, fuel);
-                            let w3 = wit(rows, &dl.ts, dl.c + 1 - m, WCAP, fuel);
-                            let w4 = wit(rows, &nd, 1 - m - dl.c, WCAP, fuel);
-                            match (w1, w2, w3, w4) {
-                                (Some(a1), Some(a2), Some(a3), Some(a4)) => {
-                                    match (fwit_of(&a1.0, &a1.1, a1.2), fwit_of(&a2.0, &a2.1, a2.2), fwit_of(&a3.0, &a3.1, a3.2), fwit_of(&a4.0, &a4.1, a4.2)) {
-                                        (Some(le), Some(lo), Some(dh), Some(dlw)) => {
-                                            let x = J2 { t: cr.t, swap: false, le, cg, wr: Some(Wr { e, ec, lo, dh, dl: dlw }) };
-                                            let w = Some(x);
-                                            if j2_prem_x(clone_prem(p), &Some(clone_lfx(dl)), &w).is_some() { return w; }
-                                        },
-                                        _ => {},
+        if meets(&cr.ts, &dl.ts) {
+            match wrap_try(p, rows, cr, dl, fuel) { Some(x) => return Some(x), None => {} }
+            match ev_comb(&dl.ts, 1, &cr.ts, -1) {
+                Some(e) => {
+                    let mut q = 0;
+                    while q < e.len()
+                        invariant q <= e.len(), k < crs.len(),
+                        decreases e.len() - q,
+                    {
+                        let v = e[q].0;
+                        let mut h = 0;
+                        while h < crs.len() && *fuel > 0
+                            invariant h <= crs.len(), k < crs.len(),
+                            decreases crs.len() - h,
+                        {
+                            let b = coef(&crs[h].ts, v);
+                            if h != k && (b == 1 || b == -1) {
+                                *fuel = *fuel - 1;
+                                // `E = d - C` becomes `E + x·C_h`, its `v` coefficient `c_E + x·b`: zero at `x = -c_E·b`
+                                let ce = coef(&e, v);
+                                if ce != i128::MIN {
+                                    match crow_sub2(cr, if b == 1 { -ce } else { ce }, &crs[h]) {
+                                        Some(c2) => match wrap_try(p, rows, &c2, dl, fuel) { Some(x) => return Some(x), None => {} },
+                                        None => {},
                                     }
-                                },
-                                _ => {},
+                                }
                             }
-                        },
-                        None => {},
+                            h += 1;
+                        }
+                        q += 1;
                     }
                 },
-                _ => {},
+                None => {},
             }
         }
         k += 1;
+    }
+    None
+}
+
+/// WRAP-NE on `d` by the congruence row `cr`.
+fn wrap_try(p: &PremX, rows: &Vec<Row>, cr: &CRow, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    if cr.t >= 1 && cr.t <= 64 && meets(&cr.ts, &dl.ts) && -LIM < cr.r && cr.r < LIM && -CLIM < dl.c && dl.c < CLIM {
+        let m = p2(cr.t);
+        let ec = dl.c + cr.r;
+        match (ev_comb(&dl.ts, 1, &cr.ts, -1), ev_comb(&dl.ts, -1, &dl.ts, 0), cwit_of(&cr.kc, &cr.ke)) {
+            (Some(e), Some(nd), Some(cg)) => if e.len() > 0 {
+                match ev_comb(&e, -1, &e, 0) {
+                    Some(ne) => {
+                        let w1 = wit(rows, &e, ec, WCAP, fuel);
+                        let w2 = wit(rows, &ne, 1 - m - ec, WCAP, fuel);
+                        let w3 = wit(rows, &dl.ts, dl.c + 1 - m, WCAP, fuel);
+                        let w4 = wit(rows, &nd, 1 - m - dl.c, WCAP, fuel);
+                        match (w1, w2, w3, w4) {
+                            (Some(a1), Some(a2), Some(a3), Some(a4)) => {
+                                match (fwit_of(&a1.0, &a1.1, a1.2), fwit_of(&a2.0, &a2.1, a2.2), fwit_of(&a3.0, &a3.1, a3.2), fwit_of(&a4.0, &a4.1, a4.2)) {
+                                    (Some(le), Some(lo), Some(dh), Some(dlw)) => {
+                                        let x = J2 { t: cr.t, swap: false, le, cg, wr: Some(Wr { e, ec, lo, dh, dl: dlw }) };
+                                        let w = Some(x);
+                                        if j2_prem_x(clone_prem(p), &Some(clone_lfx(dl)), &w).is_some() { return w; }
+                                    },
+                                    _ => {},
+                                }
+                            },
+                            _ => {},
+                        }
+                    },
+                    None => {},
+                }
+            },
+            _ => {},
+        }
     }
     None
 }
@@ -561,7 +648,8 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
                     let m = p2(r.t);
                     let rr = r.r % m;
                     let rr = if rr < 0 { rr + m } else { rr };
-                    if ts.len() > 0 { cs.push(GC { ts, t: r.t, r: rr }); }
+                    let (ts, rr) = canon_c(ts, rr, m);
+                    if ts.len() > 0 && !has_cong(&cs, &GC { ts: clone_vt(&ts), t: r.t, r: rr }) { cs.push(GC { ts, t: r.t, r: rr }); }
                 },
                 None => {},
             }
@@ -697,6 +785,12 @@ fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut G
                             z = z / 2;
                         }
                         match first_ent(&rows, &cand, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                        // the lower bound, when the windows leave it open (`span_lo_fact`)
+                        if -0x1_0000_0000_0000_0000 <= m.disp as i128 && m.disp as i128 <= 0x1_0000_0000_0000_0000 {
+                            let mut lc: Vec<Fact> = Vec::new();
+                            lc.push(crate::span_rel_x::span_lo_fact_x(d, r, b, m.index, m.scale, m.disp as i128));
+                            match first_ent(&rows, &lc, fuel) { Some(f) => add_span(c, g, f), None => {} }
+                        }
                     }
                 },
                 None => {},
@@ -978,7 +1072,12 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         k += 1;
     }
-    if js.len() == 0 { return (p, js, Vec::new(), nb0); }
+    if js.len() == 0 {
+        let mut ws: Vec<Narrow> = Vec::new();
+        sig_narrows(&s.ri, b, &mut ws);
+        let nb = if ws.len() == 0 { nb0 } else { wnar_x(b, &ws) };
+        return (p, js, ws, nb);
+    }
     let (np, ne) = (p.pi.len() as u64, p.pe.len() as u64);
     let nj = js.len() as u64;
     if np > LIM as u64 || ne > LIM as u64 { return (p, Vec::new(), Vec::new(), nb0); }
@@ -1015,7 +1114,8 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
             match j.ts[0].0 {
                 EV::Post(Var::G(r)) => {
                     let v = b.gpr[gi(r) as usize];
-                    if matches!(v.kind, Kind::Num) && v.range.lo >= 0 && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
+                    if matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128)
+                        && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
                         let mut lh: Vec<(u64, u64)> = Vec::new();
                         lh.push((ih, 1));
                         let mut ll: Vec<(u64, u64)> = Vec::new();
@@ -1028,8 +1128,49 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         x += 1;
     }
+    sig_narrows(&s.ri, b, &mut ws);
     let nb = wnar_x(b, &ws);
     (q, js, ws, nb)
+}
+
+/// NUMB2: each signed window of `b` (narrower than 2^64) that `rows` bound to `[lo, hi]` with `lo >= 0` narrows to it,
+/// unless `ws` already narrows its register (memcpy's `n - min(n, k)`: its window reaches below 0, its facts do not).
+fn sig_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
+    let mut k: usize = 0;
+    while k < 16 && k < b.gpr.len()
+        invariant k <= 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        if matches!(v.kind, Kind::Num) && v.range.lo < 0 && v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128 {
+            let r = crate::decode_core::gpr_of_x(k as u8);
+            let mut seen = false;
+            let mut z: usize = 0;
+            while z < ws.len()
+                invariant z <= ws.len(),
+                decreases ws.len() - z,
+            {
+                if gi(ws[z].r) == gi(r) { seen = true; }
+                z += 1;
+            }
+            let mut ts: Vec<(EV, i128)> = Vec::new();
+            ts.push((EV::Post(Var::G(r)), 1));
+            if !seen {
+                // the upper end: a row's, else the window's own (`nar_ok` needs no witness for it)
+                let (hi, fh) = match bound_of(rows, &ts, true) {
+                    Some((h, lh, eh)) if h < v.range.hi => match fwit_of(&lh, &eh, 1) { Some(w) => (h, w), None => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }) },
+                    _ => (v.range.hi, FWit { li: Vec::new(), le: Vec::new(), mu: 1 }),
+                };
+                match bound_of(rows, &ts, false) {
+                    Some((lo, ll, el)) => if 0 <= lo && lo <= hi {
+                        match fwit_of(&ll, &el, 1) { Some(fl) => ws.push(Narrow { r, lo, hi, fl, fh }), None => {} }
+                    },
+                    None => {},
+                }
+            }
+        }
+        k += 1;
+    }
 }
 
 /// `ts`'s coefficients are all multiples of `m`.
@@ -1465,6 +1606,18 @@ fn cover(q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, b: &AbsState, c: &AbsState
                 if scale_of(&crs[z].ts, &ts) == 1 && ts.len() == x.ts.len() {
                     match cwit_of(&crs[z].kc, &crs[z].ke) {
                         Some(w) => { if cwit_x(q, &w, &lc) { cw.push(w); got = true; } },
+                        None => {},
+                    }
+                }
+                // the row negated (`canon_c` may have flipped the target's sign)
+                if !got && ts.len() == x.ts.len() {
+                    match crow_sub2(&crs[z], 2, &crs[z]) {
+                        Some(nr) => if scale_of(&nr.ts, &ts) == 1 {
+                            match cwit_of(&nr.kc, &nr.ke) {
+                                Some(w) => { if cwit_x(q, &w, &lc) { cw.push(w); got = true; } },
+                                None => {},
+                            }
+                        },
                         None => {},
                     }
                 }

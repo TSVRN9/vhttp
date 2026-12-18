@@ -191,6 +191,13 @@ pub open spec fn span_fact(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c:
     }
 }
 
+/// The fact `-G(b) - s*G(x) + reg_lo - d <= 0`: the offset `G(b) + s*G(x) + d` is at least the region's low end (the
+/// lower bound from the facts when the windows do not give it).
+pub open spec fn span_lo_fact(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, d: int) -> Fact {
+    let t1 = match x { Some(g) => Term { v: Var::G(g), a: (-s) as i64 }, None => Term { v: Var::G(b), a: 0 } };
+    Fact { t0: Term { v: Var::G(b), a: -1i64 }, t1, t2: Term { v: Var::G(b), a: 0 }, c: (reg_lo(e, r) - d) as i128 }
+}
+
 /// `g` is one of the facts `r` or the sum of two (`l1 = 1`, `l2` 0 or 1 in `rel_ops::comb_ok`): the "directly or by
 /// one combination" of §15.3 with unit multipliers, so the checker decides it exactly (`span_rel_x::unit_got_x`).
 pub open spec fn unit_got(r: NumRelS, g: Fact) -> bool {
@@ -203,18 +210,21 @@ pub open spec fn small80(x: int) -> bool { -0x1_0000_0000_0000_0000_0000 < x < 0
 
 /// `acc`'s relational rule (`span_rel`): an `n`-byte access at `m`, its base `b` a pointer into the stack or view `k`
 /// and its index a number scaled by `s`, is inside the region when the windows give the offset `G(b) + s*G(x) + d`
-/// at least the region's low end and the facts give `G(b) + s*G(x) + d + n` at most view `k`'s length (or the frame's
-/// top). The offsets: from the windows' low bound to the top less `n`.
+/// at least the region's low end (or a fact does, `span_lo_fact`) and the facts give `G(b) + s*G(x) + d + n` at most
+/// view `k`'s length (or the frame's top). The offsets: from the windows' low bound (the region's low end when a fact
+/// gives it) to the top less `n`.
 #[verifier::opaque]
 pub open spec fn span_rel(e: Env, a: AbsSt, m: Mem, n: nat, wr: bool) -> Option<(Region, Range)> {
     let p = ea_b0(a.gpr, m);
     let q = ea_i0(a.gpr, m);
     match (m.base, p.kind) {
         (Some(b), Kind::Ptr(r)) => {
-            let lo = p.range.lo + m.scale as int * q.range.lo + m.disp as int;
+            let lw = p.range.lo + m.scale as int * q.range.lo + m.disp as int;
+            let lo = if reg_lo(e, r) <= lw { lw } else { reg_lo(e, r) };
             let hi = reg_top(e, r) - n;
             if !m.rip && n > 0 && q.kind is Num && rel_reg(e, r, wr) && small80(p.range.lo as int) && small80(q.range.lo as int)
-                && reg_lo(e, r) <= lo <= hi && unit_got(a.rel, span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
+                && (reg_lo(e, r) <= lw || (small80(reg_lo(e, r)) && unit_got(a.rel, span_lo_fact(e, r, b, m.index, m.scale as int, m.disp as int)))) && lo <= hi
+                && unit_got(a.rel, span_fact(e, r, b, m.index, m.scale as int, m.disp as int + n as int)) {
                 Some((r, Range { lo: lo as i128, hi: hi as i128, lt: None }))
             } else {
                 None

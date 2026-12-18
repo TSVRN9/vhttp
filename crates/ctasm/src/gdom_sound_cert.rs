@@ -117,16 +117,20 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
 {
     let x = EV::Post(Var::G(w.r));
     let (gh, gl) = (LF { ts: seq![(x, 1int)], c: -(w.hi as int) }, LF { ts: seq![(x, -1int)], c: w.lo as int });
-    crate::gdom_arith::lemma_farkas_at(n2, q, w.fh, gh);
-    crate::gdom_arith::lemma_farkas_at(n2, q, w.fl, gl);
-    assert(gh.ts.drop_last() =~= seq![]);
-    assert(gl.ts.drop_last() =~= seq![]);
-    reveal_with_fuel(glin, 2);
-    assert(n2(x) == y as int);
-    assert(glin(n2, gh.ts) == n2(x));
-    assert(glin(n2, gl.ts) == -n2(x));
-    assert(w.lo <= y <= w.hi);
     let v = b.gpr[gpr_index(w.r) as int];
+    reveal(nar_ok);
+    if !(v.range.hi <= w.hi) { crate::gdom_arith::lemma_farkas_at(n2, q, w.fh, gh); }
+    crate::gdom_arith::lemma_farkas_at(n2, q, w.fl, gl);
+    crate::gdom_edge::lemma_glin1(n2, x, 1);
+    crate::gdom_edge::lemma_glin1(n2, x, -1);
+    if v.range.lo < 0 {
+        // A signed window: the premises read `num_rep`, which `w.lo >= 0` makes `y` itself.
+        crate::sound_rel::lemma_rep_num(f, v, v, y);
+        crate::sound_val::lemma_win_val(f, v, y);
+    }
+    assert(n2(x) == y as int);
+    if v.range.lo >= 0 { assert(y <= v.range.hi); } else { assert(n2(x) <= v.range.hi); }
+    assert(w.lo <= y <= w.hi);
     assert(crate::sound::lt_ok(f, v.range.lt, y as int));
     assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
 }

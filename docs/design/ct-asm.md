@@ -870,9 +870,9 @@ and `gdom_sound.rs`.
 | `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares whose window, of one kind, widens or narrows (`gdom_prem::gkeep`: `keep_v`, or `compat` the other way, as a compare's refinement narrows; either window holds the other, below `2^64` wide, so one raw value is one number in both; L6 takes the narrowed case from `desc` of the successor) | L6 |
 | `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
 | `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `p_imm` (L7-IMM): after `cmp x, k` at any width but 16 bytes, `Pre(x) rel k` with `k` at its `w`-wide unsigned value, and `Pre(x) = 0` on the `==` edge of a narrower `test`/`Res`, over `Pre` so an infeasible edge (whose NUM-refined window of `x` is empty, so no frame equality) is killed by `x`'s `Pre` window; `ne_lin`: the `!=` form | L7 |
-| `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form | L8 |
+| `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form. A `Len(k)` register at one offset (`lo == hi`) also gives the equality `r - L(k) = lo` (`beq`, COORD-CT68): congruence witnesses combine equalities, not inequality pairs, so a length's identity can enter a congruence | L8 |
 | `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·Post(r) = Post(L(k))` (Post: seed targets are Post facts) at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
-| `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
+| `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (`wrap_cong`: numbers and lengths, whose representative is the value mod 2^64, `mrep`; the affine forms include `neg`, `rel_alu::aff`, COORD-CT68) | L9 |
 
 The judge side of these (COORD-CT52, GDOM-X):
 - **C1 `Car`.** A 64-bit `add`/`sub` of a register and another register or an immediate into it records `CmpFact::Car`
@@ -898,8 +898,16 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
   (congruence witness), `E <= 0`, `E > -2^t` and `|d| < 2^t` (four Farkas witnesses), add `E + 1 <= 0`: `E = 0` would
   make `d` a multiple of `2^t` inside `(-2^t, 2^t)`, so 0. LLVM's strength-reduced bounds check (`neg len; add i;
   cmp $1; je`, der_shape_into) is the case. Infer: `infer_g::wrap_of` takes `E = d - C + r` from a congruence row `C ≡ r`
-  meeting `d`; it needs the congruence to reach the compare's entry, which infer does not yet carry across a `mov`/`sub`
-  chain (fixture `tests/infer.rs::wrap_ne_rule_fires` exercises the exec checker on the rule's premises).
+  meeting `d`, or from that row with one variable of `E` eliminated by another row naming it with coefficient ±1
+  (`rax ≡ s + i`, `s ≡ -len`). Fixtures: `tests/infer.rs::wrap_ne_rule_fires` (the exec checker on the rule's
+  premises) and `wrap_ne_cert` (an inferred cert `check_cert` accepts only through WRAP-NE; controls `cmp $2` and `not`
+  for `neg`).
+- **Congruences through the projection (COORD-CT68, infer only).** `infer_gfm::project` eliminates a `Pre` variable
+  with no equality from the congruences by one naming it with coefficient ±1 (`cpivot`, the combination `cwit_ok`
+  accepts) instead of dropping them; prefers an equality relating the variable to another over a constant one
+  (`take_eq`), so `i` stays symbolic in `rax ≡ s + i`; and keeps each `Post` equality also as a congruence mod 2^64, so
+  the next edge can pivot on it. `facts_of` stores congruences in one form (`canon_c`: terms sorted, first coefficient
+  positive), so joins and covers match two paths' congruences.
 - **J, a window snapped by a congruence (COORD-CT57, `gdom::jprem`, `gdom_arith::lemma_jprem_at`).** A witness
   `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
   and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and
@@ -913,6 +921,10 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
     to bounds its premises prove (`nar_ok`) before the window order (`le_base`); `gdom_sound_cert::lemma_wnar_desc`
     shows the narrowed state still describes the step's result, so `st_gedge` also gives that `desc`. This is how a
     loop counter `add $4; cmp $256; jne` keeps the window `[0, 252]` that its `K[t]` load needs (sha256_block).
+    - NUMB2: the narrowed window may also be signed, if it is narrower than 2^64. The premises read its
+      representative, and a lower bound `>= 0` makes that the value itself (memcpy's `n - min(n, -dst & 7)` has the
+      window `[-7, n]`, and its facts give `>= 0`). An upper end at or above the old window's needs no Farkas
+      witness. Infer (`infer_g::sig_narrows`) narrows each such window that a projected row bounds below by `>= 0`.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
@@ -983,6 +995,10 @@ already carry callee-saved facts through the callee's body. It is added only if 
 - **Cutover** (after the fills and infer's gdom certs).
   - `judge_mem::span_rel` and `judge_sse::rep_rel` read their span fact from the entry's `GRel`: a fact of the entry
     that dominates it. The span fact itself is what infer adds to the entry.
+  - NUMB2: `span_rel`'s lower end may also come from a fact, `span_lo_fact` (`reg_lo - d - b - x·s <= 0`, i.e. the
+    access starts at or above the region's start), when the windows leave it open: an index whose window reaches
+    below `-d` but whose facts keep `x·s + d >= 0` (an `add $16` with no carry, then `-16(%rdi,%rax)`). Infer's
+    `mirror` adds it as a candidate span fact beside the upper one. Proof: `sound_rel_acc::lemma_span_lo_lin`.
   - The soundness invariant `desc ∧ rel_ok` becomes `desc ∧ grel_ok`, using `lemma_gseed` at the root and
     `lemma_gedge` per step.
   - `gdom_sound::gctx` and `g_one`'s antecedent carry `rel_ok` until then (COORD-CT50): `judge_mem::acc` may bound

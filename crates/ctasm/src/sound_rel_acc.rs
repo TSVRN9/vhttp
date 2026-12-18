@@ -136,6 +136,29 @@ proof fn lemma_span_lin(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, c: in
     assert(lin(nv, g) == g.t0.a as int * y0 + g.t1.a as int * y1 + g.t2.a as int * y2);
 }
 
+/// `span_lo_fact`'s linear part under a valuation, and its constant.
+proof fn lemma_span_lo_lin(e: Env, r: Region, b: Gpr, x: Option<Gpr>, s: int, d: int, nv: spec_fn(Var) -> int)
+    requires 0 <= s <= 255, small80(d), small80(reg_lo(e, r)),
+    ensures
+        lin(nv, span_lo_fact(e, r, b, x, s, d)) == -nv(Var::G(b)) - (match x { Some(g) => s * nv(Var::G(g)), None => 0 }),
+        span_lo_fact(e, r, b, x, s, d).c == reg_lo(e, r) - d,
+{
+    let g = span_lo_fact(e, r, b, x, s, d);
+    let (y0, y1, y2) = (nv(g.t0.v), nv(g.t1.v), nv(g.t2.v));
+    assert(g.t0.a as int * y0 == -y0) by (nonlinear_arith) requires g.t0.a as int == -1;
+    match x {
+        Some(xr) => {
+            assert(g.t1.a as int == -s && y1 == nv(Var::G(xr)));
+            assert(g.t1.a as int * y1 == -(s * y1)) by (nonlinear_arith) requires g.t1.a as int == -s;
+        },
+        None => {
+            assert(g.t1.a as int * y1 == 0) by (nonlinear_arith) requires g.t1.a as int == 0;
+        },
+    }
+    assert(g.t2.a as int * y2 == 0) by (nonlinear_arith) requires g.t2.a as int == 0;
+    assert(lin(nv, g) == g.t0.a as int * y0 + g.t1.a as int * y1 + g.t2.a as int * y2);
+}
+
 /// The offset of an access at `m` (base and index registers): `G(b) + s*G(x) + d` in `s`.
 pub open spec fn span_off(f: Frame, a: AbsSt, s: MState, m: Mem) -> int {
     let p = a.gpr[gpr_index(m.base->Some_0) as int];
@@ -180,11 +203,21 @@ proof fn lemma_span_rel_fact(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, n: n
     let gb = nv(Var::G(b));
     let off = span_off(f, a, s, m);
     assert(off == gb + sc * gq + d);
-    let lo = p.range.lo + sc * q.range.lo + d;
+    let lw = p.range.lo + sc * q.range.lo + d;
+    let lo = if reg_lo(e, r) <= lw { lw } else { reg_lo(e, r) };
     let hi = reg_top(e, r) - n;
     let rg = span_rel(e, a, m, n, w)->Some_0.1;
     assert(reg_lo(e, r) <= lo <= hi && hi <= two64());
     assert(rg.lo as int == lo && rg.hi as int == hi);
+    if reg_lo(e, r) <= lw {
+        assert(lw <= off);
+    } else {
+        let gl = span_lo_fact(e, r, b, m.index, sc, d);
+        lemma_unit_holds(e, f, a, s, gl);
+        lemma_span_lo_lin(e, r, b, m.index, sc, d, nv);
+        assert(holds(nv, gl));
+        assert(reg_lo(e, r) <= off);
+    }
     assert(lo <= off);
     assert(holds(nv, g));
     let v1 = match m.index { Some(xr) => sc * nv(Var::G(xr)), None => 0 };

@@ -241,3 +241,56 @@ fn rep_frame_control() {
     let e = rep_frame_fixture(3).err().expect("the slot is written: rejected");
     assert!(String::from_utf8_lossy(&e).contains("000000000000102a")); // at the store after the reload
 }
+
+/// WRAP-NE at cert level (COORD-CT68), der_shape_into's strength-reduced loop exit: `1 <= i <= 256`, `i <= L + 1`
+/// (`L` the view's length register), `rax = -L + i` by `neg` and `add` (mod 2^64 only: `-L` is no window) and
+/// `cmp $k,%rax; je`. With `k = 1`, `i - L - 1 <= 0`, `(i - L - 1) mod 2^64 != 0` and WRAP-NE give `i <= L`, so the store
+/// `-1(%rdi,%rcx)` is in the view; with `k = 2` (WRAP-NE's control) nothing bounds `i` by `L`. With `not` for `neg`
+/// (the `neg` congruence's control, `rel_alu::aff`) `rax` has no congruence.
+fn wrap_img(k: u8, neg: bool) -> ctasm::elf::Image {
+    use ctasm::elf::{Image, Seg};
+    let code = vec![
+        0x0f, 0xb6, 0xca, // movzbl %dl,%ecx
+        0x48, 0xff, 0xc1, // inc %rcx
+        0x48, 0x8d, 0x56, 0x01, // lea 0x1(%rsi),%rdx
+        0x48, 0x39, 0xd1, // cmp %rdx,%rcx
+        0x77, 0x13, // ja ret
+        0x48, 0x89, 0xf0, // mov %rsi,%rax
+        0x48, 0xf7, if neg { 0xd8 } else { 0xd0 }, // neg %rax (not %rax)
+        0x48, 0x01, 0xc8, // add %rcx,%rax
+        0x48, 0x83, 0xf8, k, // cmp $k,%rax
+        0x74, 0x04, // je ret
+        0x88, 0x44, 0x0f, 0xff, // mov %al,-0x1(%rdi,%rcx,1)
+        0xc3, // ret
+    ];
+    let n = code.len() as u64;
+    Image { segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 }
+}
+
+fn wrap_seed() -> Seed {
+    Seed {
+        pub_bytes: vec![(Loc::Reg(Gpr::Rdx), 8)],
+        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }],
+        stack_args: 0,
+    }
+}
+
+#[test]
+fn wrap_ne_cert() {
+    let (img, seed) = (wrap_img(1, true), wrap_seed());
+    let mut c = infer(&img, 0x1000, &seed, 10_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
+    assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+    assert!(infer(&wrap_img(2, true), 0x1000, &seed, 10_000_000).is_err(), "control: no WRAP-NE, no bound");
+    assert!(infer(&wrap_img(1, false), 0x1000, &seed, 10_000_000).is_err(), "control: `not` has no congruence");
+    // the cert holds through WRAP-NE only: without its `Wr` witnesses `check_cert` rejects it
+    let mut n = 0;
+    for e in c.g.iter_mut() {
+        for w in e.wit.iter_mut() {
+            if let ctasm::gdom::EdgeWit::To { j2: Some(x), .. } = w {
+                if x.wr.is_some() { x.wr = None; n += 1; }
+            }
+        }
+    }
+    assert!(n >= 1);
+    assert!(!ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+}
