@@ -551,7 +551,8 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
     let js1 = pair_snaps(&s0);
     let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
-    let mut s = sys_of2(&p, &skip, &skip_e, *fuel);
+    // the system again only when J's premises changed `p` (INF-6: else `s0` is it)
+    let mut s = if js1.len() == 0 { s0 } else { sys_of2(&p, &skip, &skip_e, *fuel) };
     s.dead = const_dead(&p);
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
@@ -595,34 +596,26 @@ fn nar_kind(v: AbsVal) -> bool {
     matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
 }
 
-/// `rows` and, for each two-variable row with a register `±x` (`x` over `Post`), that row with its other variable
-/// replaced by the best single-variable bound `rows` give it: a bound on `x` alone (`x ≤ y + 5, y ≤ 7` gives `x ≤ 12`).
-fn one_step(rows: &Vec<Row>) -> Vec<Row> {
+/// For each two-variable row of `rows` with a register `±x` of `want` (`x` over `Post`), that row with its other
+/// variable replaced by the best single-variable bound `rows` give it: a bound on `x` alone (`x ≤ y + 5, y ≤ 7` gives
+/// `x ≤ 12`). Only the new rows (INF-6: `rows` is not copied; `bound2` reads both).
+fn one_step(rows: &Vec<Row>, want: &Vec<u8>) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let mut k = 0;
-    while k < rows.len()
-        invariant k <= rows.len(), out.len() == k,
-        decreases rows.len() - k,
-    {
-        out.push(clone_row(&rows[k]));
-        k += 1;
-    }
-    let mut k = 0;
-    assert(out.len() == rows.len());
-    let n0 = rows.len();
-    while k < n0 && out.len() - n0 < 64
-        invariant k <= rows.len(), n0 == rows.len(), out.len() >= n0,
+    while k < rows.len() && out.len() < 64
+        invariant k <= rows.len(),
         decreases rows.len() - k,
     {
         let r = &rows[k];
         if r.ts.len() == 2 {
             let mut sd: usize = 0;
             while sd < 2
-                invariant sd <= 2, r.ts.len() == 2, out.len() >= n0,
+                invariant sd <= 2, r.ts.len() == 2,
                 decreases 2 - sd,
             {
                 let ((x, ax), (y, ay)) = (r.ts[sd], r.ts[1 - sd]);
-                if (ax == 1 || ax == -1) && matches!(x, EV::Post(Var::G(_))) && -LIM < ay && ay < LIM && ay != 0 {
+                let wanted = match x { EV::Post(Var::G(g)) => has_u8(want, gi(g)), _ => false };
+                if (ax == 1 || ax == -1) && wanted && -LIM < ay && ay < LIM && ay != 0 {
                     let mut yt: Vec<(EV, i128)> = Vec::new();
                     yt.push((y, 1));
                     // `ay < 0` needs `y`'s upper bound (`y - hi <= 0`), else its lower (`lo - y <= 0`)
@@ -644,18 +637,38 @@ fn one_step(rows: &Vec<Row>) -> Vec<Row> {
     out
 }
 
+fn has_u8(v: &Vec<u8>, x: u8) -> bool {
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    {
+        if v[k] == x { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `bound_of` over `rows` followed by `ext`.
+fn bound2(rows: &Vec<Row>, ext: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    match (bound_of(rows, ts, up), bound_of(ext, ts, up)) {
+        (Some(a), Some(b)) => if (up && b.0 < a.0) || (!up && b.0 > a.0) { Some(b) } else { Some(a) },
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+}
+
 /// J's direct window use (PTR-NARROW): each register no snap narrowed whose edge rows bound it on both sides inside
 /// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`.
 fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
     if b.gpr.len() != 16 || !wf_x(b) { return (ws, nb); }
-    let ext = one_step(rows);
-    let mut cand: Vec<Narrow> = Vec::new();
+    // the registers `nar_ok` may narrow that no snap named (INF-6: none, no work)
+    let mut want: Vec<u8> = Vec::new();
     let mut k: usize = 0;
     while k < 16
         invariant k <= 16, b.gpr.len() == 16,
         decreases 16 - k,
     {
-        let v = b.gpr[k];
         let r = crate::decode_core::gpr_of_x(k as u8);
         let mut named = false;
         let mut x = 0;
@@ -666,10 +679,23 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
             if gi(ws[x].r) == gi(r) { named = true; }
             x += 1;
         }
-        if !named && nar_kind(v) {
+        if !named && nar_kind(b.gpr[k]) { want.push(gi(r)); }
+        k += 1;
+    }
+    if want.len() == 0 { return (ws, nb); }
+    let ext = one_step(rows, &want);
+    let mut cand: Vec<Narrow> = Vec::new();
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        let r = crate::decode_core::gpr_of_x(k as u8);
+        if has_u8(&want, gi(r)) {
             let mut ts: Vec<(EV, i128)> = Vec::new();
             ts.push((EV::Post(Var::G(r)), 1));
-            match (bound_of(&ext, &ts, true), bound_of(&ext, &ts, false)) {
+            match (bound2(rows, &ext, &ts, true), bound2(rows, &ext, &ts, false)) {
                 (Some((hi, lh, eh)), Some((lo, ll, el))) => {
                     if v.range.lo <= lo && lo <= hi && hi <= v.range.hi && (v.range.lo < lo || hi < v.range.hi) {
                         match (fwit_of(&lh, &eh, 1), fwit_of(&ll, &el, 1)) {
@@ -728,18 +754,30 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     // INF-4: unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the denser and
     // scaled combinations a projection makes, not the bounds and equalities they came from (open_ct_into: `offset +
     // 16 <= len` and `rdx = slot` lost on the way to encrypt_rk).
+    // each row's rank once (INF-6), 3 for a row with no variable
+    let mut rk: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < e.rows.len()
+        invariant k <= e.rows.len(), rk.len() == k,
+        decreases e.rows.len() - k,
+    {
+        let g = ts_gcd(&e.rows[k].ts);
+        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
+        k += 1;
+    }
     let mut pass: usize = 0;
     while pass < 3
+        invariant rk.len() == e.rows.len(),
         decreases 3 - pass,
     {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
-        invariant k <= e.rows.len(),
+        invariant k <= e.rows.len(), rk.len() == e.rows.len(),
         decreases e.rows.len() - k,
     {
         let r = &e.rows[k];
-        let g = ts_gcd(&r.ts);
-        if g > 0 && fact_rank(&r.ts, g) == pass {
+        let g = if rk[k] == pass { ts_gcd(&r.ts) } else { 0 };
+        if g > 0 {
             let c = cdiv(r.c, g);
             match var_of(&r.ts, g) {
                 Some(ts) => {
