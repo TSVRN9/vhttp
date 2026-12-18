@@ -8,9 +8,9 @@
 - **Escape**: the affine list was built from the forms the first roots used; nothing checks it against the ISA's
   affine forms.
 - **Class**: transfer coverage (a sound rule's case list misses a form, so precision is lost silently).
-- **Fix**: 0666a8f7 (branch phase-ctasm-ptrnar-neg) adds `Neg` (`aff1(d, -1, 0)`), proves `val_alu` for it
-  (`lemma_fv_un`), and the witness `tests/witness.rs::neg_aff` (accepted only with the case; control rejected). It is held: with it pem_shape_into
-  rejects at 59990 (infer fragility, COORD-CT74/CT77), and seal_ct_into still stops at a5369 because the join at
-  a5360 drops `rax + 1 <= rbx` (the vector edge states it only as `rax - rbx - r11 <= 0` with `r11 <= -1`).
-  phase-ctasm-ptrnar does not carry it; the coordinator decides.
-- **Catch**: `neg_aff` (with 0666a8f7). Still open: `not` (`d = -d - 1`) is affine too and missing.
+- **Fix**: CONG (137e9028, COORD-CT78) added `Neg` to `aff` independently; this branch found the same gap from
+  seal_ct_into and drops its own copy. With it seal_ct_into still stops at a5369: the join at a5360 drops
+  `rax + 1 <= rbx`, which the vector-exit edge states only as `rax - rbx - r11 <= 0` with the window `r11 <= -1`
+  (the other entry has `rax = 1`, `rbx >= 2`). That join is the next root (ptrnar-report.md).
+- **Catch**: `tests/infer.rs`'s wrap_img fixture (`neg %rax`, with `not %rax` as its control), from CONG. Still
+  open: `not` (`d = -d - 1`) is affine too and missing from `aff`.
