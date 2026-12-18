@@ -1097,13 +1097,25 @@ pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         lemma_seed_rel(e, f, b2, t);
         return;
     }
+    assert(desc(e, f, b, t));
+    lemma_rel_alu_k(e, f, i, a, b, b2, s, t);
+}
+
+/// `lemma_rel_alu` once the step's frame and values are known.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_alu_k(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState)
+    requires
+        alu_cls(i), desc(e, f, a, s), rel_ok(e, f, a, s), desc(e, f, b, t), frame_alu(i, s, t), val_alu(i, s, t),
+        s.gpr.len() == 16, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk, b2.rel == rel_post_alu(i, a, b),
+    ensures rel_ok(e, f, b2, t),
+{
+    hide(desc);
     let kl = kill_alu(i);
     assert forall|v: Var| !kl(v) implies #[trigger] same_at(e, f, s, t, v) by {
         lemma_same(e, f, i, s, t, v);
     }
     lemma_rel_kill(e, f, a, b, b2, s, t, kl);
     if let Some(d) = wd(i) {
-        assert(desc(e, f, b, t));
         lemma_rel_alu_w(e, f, i, a, b, b2, s, t, d);
     } else {
         reveal(rel_ok);

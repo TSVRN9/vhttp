@@ -293,16 +293,32 @@ proof fn lemma_root_ent(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, re
     let e = env(img, seed, d);
     let (at, g) = (cert.at@, cert.g@);
     let k = lemma_gpart(img, sym, seed, cert);
-    crate::sound_entry::lemma_entry_sound(img, seed, d);
+    lemma_root_rel(img, b, sym, ret, seed, d, s1, s2);
     lemma_gsteps(e);
     let f = frame_of(seed, b, ret, s1);
-    lemma_frame_of(seed, b, ret, s1);
-    assert(rel(e, f, seed_state(seed), s1, s2));
     lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s1);
-    assert(crate::sound_entry::entries(img, b, sym, ret, seed, d, s1, s2)) by { reveal(crate::sound_entry::entries); }
-    crate::sound_entry::lemma_frame_eq(img, b, sym, ret, seed, d, s1, s2);
     lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s2);
     k
+}
+
+/// The seed state relates a root's two runs, which share one frame.
+#[verifier::spinoff_prover]
+proof fn lemma_root_rel(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState)
+    requires entry_ok(img, b, sym, ret, seed, d, s1), entry_ok(img, b, sym, ret, seed, d, s2), pub_eq(img, b, seed, s1, s2),
+    ensures ({
+        let f = frame_of(seed, b, ret, s1);
+        &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s1) && f == frame_of(seed, b, ret, s2)
+        &&& rel(env(img, seed, d), f, seed_state(seed), s1, s2)
+        &&& desc(env(img, seed, d), f, seed_state(seed), s1) && desc(env(img, seed, d), f, seed_state(seed), s2)
+    }),
+{
+    hide(desc);
+    hide(entry_ok);
+    hide(pub_eq);
+    crate::sound_entry::lemma_entry_sound(img, seed, d);
+    lemma_frame_of(seed, b, ret, s1);
+    assert(crate::sound_entry::entries(img, b, sym, ret, seed, d, s1, s2)) by { reveal(crate::sound_entry::entries); }
+    crate::sound_entry::lemma_frame_eq(img, b, sym, ret, seed, d, s1, s2);
 }
 
 
