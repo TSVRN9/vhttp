@@ -61,13 +61,14 @@ pub open spec fn nar_ok(q: Prem, b: AbsSt, w: Narrow) -> bool {
     let v = b.gpr[gpr_index(w.r) as int];
     let x = EV::Post(Var::G(w.r));
     &&& (v.kind is Num && (0 <= v.range.lo || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000int) && 0 <= w.lo)
-        || nar_reg(v.kind)
+        || (nar_reg(v.kind) && v.range.lo <= w.lo)
     &&& v.range.hi <= w.hi || farkas_ok(q, w.fh, LF { ts: seq![(x, 1int)], c: -(w.hi as int) })
     &&& farkas_ok(q, w.fl, LF { ts: seq![(x, -1int)], c: w.lo as int })
 }
 
 /// A pointer kind `nar_ok` narrows: into one view or the image, whose value is its least offset in the window (§16
 /// PTR-NARROW).
+/// Its new window starts no lower (NUMB4), so the representative stays the same offset (`lemma_nar1_ok`).
 pub open spec fn nar_reg(k: Kind) -> bool {
     match k { Kind::Ptr(r) => r is Image || r is View, _ => false }
 }
@@ -96,7 +97,7 @@ pub open spec fn gedge_ok(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int
             &&& (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
             &&& forall|x: int| 0 <= x < ws@.len() ==> nar_ok(q, b, #[trigger] ws@[x])
             &&& le_base(wnar(b, ws@), at[k2 as int].1@)
-            &&& tgt_cov(q, b, at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
+            &&& tgt_cov(q, wnar(b, ws@), at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
         },
     }
 }
@@ -294,7 +295,7 @@ pub fn nars_x(q: &PremX, b: &AbsState, ws: &Vec<Narrow>) -> (r: bool)
         let w = &ws[k];
         let v = b.gpr[gi(w.r) as usize];
         let num = matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128) && w.lo >= 0;
-        let ptr = matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)));
+        let ptr = matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_))) && v.range.lo <= w.lo;
         if !(num || ptr) || w.hi == i128::MIN { return false; }
         let x = EV::Post(Var::G(w.r));
         let mut th: Vec<(EV, i128)> = Vec::new();
@@ -364,7 +365,7 @@ fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n
             if !wf_x(b) || !nars_x(&q, b, ws) { return false; }
             let b1 = wnar_x(b, ws);
             if !le_base_x(&b1, c) { return false; }
-            tgt_cov_x(&q, b, c, &cert.g[k2 as usize].rel, fw, cw)
+            tgt_cov_x(&q, &b1, c, &cert.g[k2 as usize].rel, fw, cw)
         },
     }
 }
