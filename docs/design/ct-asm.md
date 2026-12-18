@@ -924,6 +924,13 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
       representative, and a lower bound `>= 0` makes that the value itself (memcpy's `n - min(n, -dst & 7)` has the
       window `[-7, n]`, and its facts give `>= 0`). An upper end at or above the old window's needs no Farkas
       witness. Infer (`infer_g::sig_narrows`) narrows each such window that a projected row bounds below by `>= 0`.
+    - CONG3 (infer only): a join's unsigned number window widened to `2^64 - 1` is capped at the bound a fact
+      `x <= L + c` and `L`'s window give, when the old and incoming windows lie under it (`infer_g::len_caps`, a
+      widening threshold), so a loop counter's `inc` stays exact and keeps `x >= 1` (der_shape's `i + 1 <= L`
+      load). Each edge carries candidate narrows from the best one- or two-row bounds (`infer_g::uns_narrows`) and
+      uses those whose target window ends lower (`infer_g::pick`); `nar_ok` checks them as before. Caps can make
+      an entry's facts lean on narrowed windows the edge's snaps do not see, so `ginfer` retries a root that
+      fails with them without them.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
