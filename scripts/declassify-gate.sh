@@ -25,7 +25,7 @@ grep -q '^checked crypto::rsa::modulus_bits secret= ret=' "$report" || fail "mod
 mkdir -p "$g"
 awk '$1 == "declassify" { s = $NF; $1 = ""; $NF = ""; gsub(/^ +| +$/, ""); print $0, s }' "$report" | LC_ALL=C sort > "$g/report"
 awk -F'|' '/^\| ct-declassify: / { k = $2; sub(/^ ct-declassify: /, "", k); sub(/: .*/, "", k); s = $3; gsub(/^ +| +$/, "", s); print k, s }' TRUSTED.md | LC_ALL=C sort > "$g/trusted"
-{ grep -rn --include='*.rs' 'declassify(' crates/crypto/src || [ $? -eq 1 ]; } | { grep -v '/ct\.rs:' || [ $? -eq 1 ]; } | { grep -vE '^[^:]*:[0-9]+:[[:space:]]*//' || [ $? -eq 1 ]; } | cut -d: -f1,2 | LC_ALL=C sort > "$g/source"
+{ grep -rnE --include='*.rs' 'declassify(\(|::<)' crates/crypto/src || [ $? -eq 1 ]; } | { grep -v '/ct\.rs:' || [ $? -eq 1 ]; } | { grep -vE '^[^:]*:[0-9]+:[[:space:]]*//' || [ $? -eq 1 ]; } | cut -d: -f1,2 | LC_ALL=C sort > "$g/source"
 awk '{ print $NF }' "$g/report" | LC_ALL=C sort > "$g/report-sites"
 d=$(wc -l < "$g/report" | tr -d ' ')
 [ "$d" -gt 0 ] || fail "no declassify site in $report"

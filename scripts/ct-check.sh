@@ -391,8 +391,8 @@ nb=$(grep -c '^bounded ' "$got" || true)
 echo "ct-check: cost $nb/$nt bounded"
 
 # The pipeline keys declassify sites by file:line, so a second call on a line would go uncounted.
-calls=$({ grep -rho --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
-lines=$({ grep -rh --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
+calls=$({ grep -rhoE --include='*.rs' 'declassify(\(|::<)' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
+lines=$({ grep -rhE --include='*.rs' 'declassify(\(|::<)' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
 [ "$calls" -eq "$lines" ] || fail "one declassify per line"
 
 # Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
