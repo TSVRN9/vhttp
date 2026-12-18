@@ -1154,6 +1154,21 @@ cmp %rbp,%r13 | jae
 F crypto::sha256::sha256_work insns=5 jcc=0
 ```
 
+- **2026-12-17, CT-ASM SHA-BLK2 on phase-ctasm-shablk2 (base phase-sc-ctasm 3fd9900a), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Source change (COORD-CT38): `sha256_cat`'s message loop iterates a block index (`nbk = len / 64`, `load_block(msg, 64 * b)`), and the tail copy is a fixed 64 iterations behind the public guard `i < r`. Only `sha256_cat` changed (231 insns, 10 jcc; every other digest and shape line is equal). Read against the previous build: `shr $0x6,%r14 | je` is `nbk == 0`; `cmp %r13,%r14 | jne` the block loop's back-edge; `cmp $0x40,%rdx | je` the public prefix length; the five `jae` are slice bounds checks on public lengths and public indices (panic stubs); `cmp $0x37,%r13 | jbe` is `r < 56`, public. LLVM strength-reduced `64 * b` back into a carried offset (`add $0x40,%r13` before `cmp %r13,%r14`, `r14 = nbk << 6`), so the loop's offset is a carried register again. The tail's fixed-count loop was unrolled to the guarded compares above. No secret operand reaches a compare, an index or a jump.
+
+```
+F crypto::sha256::sha256_cat insns=231 jcc=10
+shr $0x6,%r14 | je
+cmp %r13,%r14 | jne
+cmp $0x40,%rdx | je
+cmp %r13,%rcx | jae
+cmp %rbp,%rax | jae
+cmp %r13,%rdx | jae
+cmp %rbp,%rdi | jae
+cmp $0x80,%r13 | jae
+cmp $0x37,%r13 | jbe
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

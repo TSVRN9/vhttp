@@ -83,7 +83,7 @@ pub fn hkdf_label(label: &[u8], context: &[u8], len: u16) -> (r: Vec<u8>)
 /// (`ll`-octet label, `cl`-octet context) and one HKDF-Expand to `len` octets over it.
 pub open spec fn c_expand_label(ll: nat, cl: nat, len: nat) -> nat {
     let il = 10 + ll + cl;
-    ((len + 31) / 32) as nat * (3 * il + 1000) + 2 * il + len + 100 + 2 * (ll + cl) + 21
+    ((len + 31) / 32) as nat * (3 * il + 1100) + 2 * il + len + 100 + 2 * (ll + cl) + 21
 }
 
 /// `hkdf_label`, with its work: the buffer's allocation and `hkdf_label_into`'s five copies.

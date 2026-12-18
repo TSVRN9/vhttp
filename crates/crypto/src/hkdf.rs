@@ -168,7 +168,7 @@ pub fn hkdf_extract_work(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
         // RFC 5869 §2.2: an empty salt is the absent salt, HashLen zeros
         salt@.len() == 0 ==> r.0@ == spec_hkdf_extract(Seq::new(32, |i: int| 0u8), ikm@),
         // one HMAC (one unit per loop iteration)
-        r.1@ <= 3 * (salt@.len() + ikm@.len()) + 1400,
+        r.1@ <= 3 * (salt@.len() + ikm@.len()) + 1600,
 {
     proof {
         lemma_hkdf_extract_absent_salt(ikm@);
@@ -205,7 +205,7 @@ pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Gh
     ensures
         r.0@ == spec_hkdf_expand(prk@, info@, len as nat),
         // per output block one HMAC over T(i-1) | info | i and the copies; the buffers' allocations
-        r.1@ <= ((len + 31) / 32) as nat * (3 * info@.len() + 1000) + 2 * info@.len() + len + 100,
+        r.1@ <= ((len + 31) / 32) as nat * (3 * info@.len() + 1100) + 2 * info@.len() + len + 100,
 {
     let mut out: Vec<u8> = vec![0u8; len];
     let mut buf: Vec<u8> = vec![0u8; info.len() + 33];
@@ -228,14 +228,14 @@ pub fn hkdf_expand_into(prk: &[u8], info: &[u8], buf: &mut [u8], out: &mut [u8])
     ensures
         final(out)@ == spec_hkdf_expand(prk@, info@, old(out)@.len() as nat),
         // per output block one HMAC over T(i-1) | info | i and the copies; the buffers' octets
-        w@ <= ((old(out)@.len() + 31) / 32) as nat * (3 * info@.len() + 1000) + 2 * info@.len() + old(out)@.len() + 100,
+        w@ <= ((old(out)@.len() + 31) / 32) as nat * (3 * info@.len() + 1100) + 2 * info@.len() + old(out)@.len() + 100,
 {
     hide(spec_hmac_sha256);
     hide(c_hmac);
     let len = out.len();
     let n = (len + 31) / 32;
     let ghost iln: nat = info@.len();
-    let ghost k1: nat = 3 * iln + 1000;
+    let ghost k1: nat = 3 * iln + 1100;
     // out is len octets (filled to pos), buf[..info.len() + 33] is T(i-1) | info | i, rewritten in place.
     let ghost mut work: nat = len as nat + 1;
     if n == 0 {
@@ -289,7 +289,7 @@ pub fn hkdf_expand_into(prk: &[u8], info: &[u8], buf: &mut [u8], out: &mut [u8])
             buf@.len() >= il + 33,
             il == info@.len(),
             iln == info@.len(),
-            k1 == 3 * iln + 1000,
+            k1 == 3 * iln + 1100,
             work <= i as nat * k1 + 2 * iln + len + 100,
             buf@.subrange(32, il + 32) == info@,
             t@ == hkdf_t(prk@, info@, i as nat),
@@ -332,9 +332,9 @@ pub fn hkdf_expand_into(prk: &[u8], info: &[u8], buf: &mut [u8], out: &mut [u8])
                 requires
                     work <= (i - 1) as nat * k1 + 2 * iln + len + 100,
                     wt == 32,
-                    wh <= 3 * (iln + 33) + 832,
+                    wh <= 3 * (iln + 33) + 928,
                     wc <= 32,
-                    k1 == 3 * iln + 1000,
+                    k1 == 3 * iln + 1100,
                     i >= 1,
             ;
             work = work + 1 + wt + wh + wc;

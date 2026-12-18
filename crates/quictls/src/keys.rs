@@ -106,15 +106,15 @@ pub open spec fn x_initial_keys(d: nat) -> nat {
 
 proof fn lemma_expand_consts()
     ensures
-        c_expand_label(8, 0, 16) + 16 <= 1300,
-        c_expand_label(7, 0, 12) + 12 <= 1300,
-        c_expand_label(7, 0, 16) + 16 <= 1300,
-        c_expand_label(9, 0, 32) + 32 <= 1300,
+        c_expand_label(8, 0, 16) + 16 <= 1360,
+        c_expand_label(7, 0, 12) + 12 <= 1360,
+        c_expand_label(7, 0, 16) + 16 <= 1360,
+        c_expand_label(9, 0, 32) + 32 <= 1400,
 {
-    assert(c_expand_label(8, 0, 16) == 1243) by (compute);
-    assert(c_expand_label(7, 0, 12) == 1232) by (compute);
-    assert(c_expand_label(7, 0, 16) == 1236) by (compute);
-    assert(c_expand_label(9, 0, 32) == 1266) by (compute);
+    assert(c_expand_label(8, 0, 16) == 1343) by (compute);
+    assert(c_expand_label(7, 0, 12) == 1332) by (compute);
+    assert(c_expand_label(7, 0, 16) == 1336) by (compute);
+    assert(c_expand_label(9, 0, 32) == 1366) by (compute);
 }
 
 /// `packet_keys`, with its work: `packet_keys_into` on keys of zeros.

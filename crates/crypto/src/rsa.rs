@@ -264,15 +264,15 @@ pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
     assert(c_pad_be(em_len, 8 * nl) <= 16 * nl);
     assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 9 * nl + 2 * k);
     lemma_c_sha256_le(ml);
-    assert(c_sha256(36) == 188 && c_sha256(72) == 305) by (compute);
+    assert(c_sha256(36) == 216 && c_sha256(72) == 361) by (compute);
     let blocks = (((em_len - 33) as nat + 31) / 32) as nat;
-    assert(blocks <= 15 && c_mgf1((em_len - 33) as nat) <= 6000) by (nonlinear_arith)
+    assert(blocks <= 15 && c_mgf1((em_len - 33) as nat) <= 6500) by (nonlinear_arith)
         requires
             256 <= em_len <= 512,
             blocks == (((em_len - 33) as nat + 31) / 32) as nat,
-            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 188) + 2 * (em_len - 33),
+            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 216) + 2 * (em_len - 33),
     ;
-    assert(c_emsa(em_len, ml) <= 9000);
+    assert(c_emsa(em_len, ml) <= 9500);
     assert(c_modulus_bits(nb) <= 4608);
 }
 

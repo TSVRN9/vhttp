@@ -121,13 +121,13 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     (out, Ghost(work + w1 + w2))
 }
 
-// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 440: per 64 octets one 145-unit block,
+// `sha256_cat`'s work over a 64-octet prefix and `m` octets is at most 3m + 504: per 64 octets one 145-unit block,
 // the tail's copy, at most two padded blocks of 144, the prefix block and words_be's 8.
 proof fn lemma_c_sha256_cat_le(p: nat, m: nat)
     requires
         p == 0 || p == 64,
     ensures
-        c_sha256_cat(p, m) <= 3 * m + 440,
+        c_sha256_cat(p, m) <= 3 * m + 504,
 {
     let q = m / 64;
     let r = m % 64;
@@ -143,23 +143,23 @@ proof fn lemma_c_sha256_cat_le(p: nat, m: nat)
     ;
 }
 
-/// `c_hmac` is linear in both lengths: at most 3 per octet of key and message, plus 1400.
+/// `c_hmac` is linear in both lengths: at most 3 per octet of key and message, plus 1600.
 proof fn lemma_c_hmac_le(klen: nat, mlen: nat)
     ensures
-        c_hmac(klen, mlen) <= 3 * (klen + mlen) + 1400,
+        c_hmac(klen, mlen) <= 3 * (klen + mlen) + 1600,
 {
     lemma_c_sha256_cat_le(64, mlen);
     lemma_c_sha256_cat_le(64, 32);
     lemma_c_sha256_cat_le(0, klen);
 }
 
-/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 832.
+/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 928.
 pub(crate) proof fn lemma_c_hmac32(m: nat)
     ensures
-        c_hmac(32, m) <= 3 * m + 832,
+        c_hmac(32, m) <= 3 * m + 928,
 {
     lemma_c_sha256_cat_le(64, m);
-    assert(c_sha256_cat(64, 32) == 328) by (compute_only);
+    assert(c_sha256_cat(64, 32) == 360) by (compute_only);
 }
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).
@@ -171,7 +171,7 @@ pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
     ensures
         r.0@ == spec_hmac_sha256(key@, msg@),
         r.1@ == c_hmac(key@.len(), msg@.len()),
-        r.1@ <= 3 * (key@.len() + msg@.len()) + 1400,
+        r.1@ <= 3 * (key@.len() + msg@.len()) + 1600,
 {
     proof {
         lemma_c_hmac_le(key@.len(), msg@.len());
