@@ -133,5 +133,6 @@ pub mod infer_call;
 pub mod infer_norm;
 pub mod infer_gfm;
 pub mod infer_g;
+pub mod infer_gprune;
 pub mod pipeline;
 pub mod pipeline_x;

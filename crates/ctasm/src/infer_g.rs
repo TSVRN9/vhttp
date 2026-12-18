@@ -360,8 +360,13 @@ fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, d: &Vec<(EV, i128)>, fuel:
 fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
     let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
     let dl = match ne_lin_x(i, pc, n, a, j, b) { Some(x) => x, None => return None };
-    let skip: Vec<bool> = Vec::new();
-    let mut s = sys_of(&p, &skip, *fuel);
+    // INF-2: skip the windows and frame equalities of variables no other premise names (infer_gprune)
+    let nb = match p_bound_x(a, b) { Some(x) => x.pi.len(), None => 0 };
+    let nr = match crate::gdom_eff_x::p_rem_x(i, a, b) { Some(x) => x.pi.len(), None => 0 };
+    let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
+    let blo = if nb <= bhi { bhi - nb } else { bhi };
+    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dl);
+    let mut s = sys_of2(&p, &skip, &skip_e, *fuel);
     project(&mut s, CAP);
     *fuel = s.fuel;
     let mut j2: Option<J2> = None;
