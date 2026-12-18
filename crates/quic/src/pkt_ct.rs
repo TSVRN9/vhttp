@@ -326,6 +326,12 @@ pub fn open_ct_into(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>, 
     hide(spec_gcm_open);
     hide(rfc_decode_pn);
     hide(rfc_nonce);
+    // A public bound on `o` before any arithmetic on it (dead under `requires`). CT-ASM's seed has no `requires`, so `o`
+    // is any u64 to it: `o + 4` and `o + 20` may wrap, and their relation to `pkt.len()` is lost at the overflow check
+    // (INF-3: encrypt_rk's read of the header-protection sample).
+    if o > pkt.len() {
+        return (None, Ghost(0));
+    }
     let Ghost(wu) = remove_hp_into(pkt, o, &k.hp, u);
     let us = &*u;
     let ghost uv = u@;

@@ -37,8 +37,9 @@ pub const CAP: usize = 600;
 pub const WCAP: usize = 48;
 pub const FCAP: usize = 256;
 pub const GW: u64 = 6;
-/// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound.
-pub const GFUEL: u64 = 150_000_000;
+/// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
+/// roots and open_ct_into took to their INF-2 sites; p256_ecdh spends it in about 45 s at 1.2 GB.
+pub const GFUEL: u64 = 300_000_000;
 
 // ---- small helpers ----
 
@@ -992,9 +993,8 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
             let dd = st.at[k].1.depth;
             let mut j = join_x(&st.at[k].1, &s, dd >= 3);
             if dd >= 3 {
-                let ts = crate::infer::chain_consts(img, &mut st.cache, pc, &s);
                 let jn = join_x(&st.at[k].1, &s, false);
-                j = crate::infer::thr_x(&ts, &jn, j);
+                j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
             }
             j = crate::infer_norm::wide_x(j);
             j.rel = none();
