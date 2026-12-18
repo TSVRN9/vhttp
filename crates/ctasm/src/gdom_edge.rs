@@ -224,6 +224,45 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
     }
 }
 
+/// `rel_ev`'s facts hold of values in relation `r`.
+proof fn lemma_rel_ev(n: spec_fn(EV) -> int, r: Rel, x: EV, y: EV)
+    requires holds_ctl(r, n(x), n(y)),
+    ensures forall|k: int| 0 <= k < rel_ev(r, x, y).len() ==> gholds(n, #[trigger] rel_ev(r, x, y)[k]),
+{
+    lemma_glin2(n, x, 1, y, -1);
+    lemma_glin2(n, y, 1, x, -1);
+}
+
+/// `weak(r)` holds of `x r y`, and of equal values.
+proof fn lemma_weak_ctl(r: Rel, x: int, y: int)
+    requires holds_ctl(r, x, y) || x == y,
+    ensures holds_ctl(weak(r), x, y),
+{
+}
+
+/// CMOV-MIN's facts hold: the compare's relation of the old values on the taken side, and the moved result.
+proof fn lemma_cmov_mm(n: spec_fn(EV) -> int, c: Cond, tk: bool, p: Var, q: Var, d: Gpr, y: Gpr)
+    requires
+        d != y, (p, q) == (Var::G(d), Var::G(y)) || (p, q) == (Var::G(y), Var::G(d)),
+        holds_ctl(rel_of(c, tk), n(EV::Pre(p)), n(EV::Pre(q))),
+        n(EV::Post(Var::G(d))) == if tk { n(EV::Pre(Var::G(y))) } else { n(EV::Pre(Var::G(d))) },
+    ensures forall|k: int| 0 <= k < cmov_mm(c, p, q, d, y).len() ==> gholds(n, #[trigger] cmov_mm(c, p, q, d, y)[k]),
+{
+    let (pd, ad, ay) = (EV::Post(Var::G(d)), EV::Pre(Var::G(d)), EV::Pre(Var::G(y)));
+    let (x1, y1) = (if p == Var::G(y) { pd } else { ad }, if q == Var::G(y) { pd } else { ad });
+    let (x2, y2) = (if p == Var::G(d) { pd } else { ay }, if q == Var::G(d) { pd } else { ay });
+    assert(Var::G(d) != Var::G(y));
+    lemma_weak_ctl(rel_of(c, true), n(x1), n(y1));
+    lemma_weak_ctl(rel_of(c, false), n(x2), n(y2));
+    lemma_rel_ev(n, weak(rel_of(c, true)), x1, y1);
+    lemma_rel_ev(n, weak(rel_of(c, false)), x2, y2);
+    let (l1, l2) = (rel_ev(weak(rel_of(c, true)), x1, y1), rel_ev(weak(rel_of(c, false)), x2, y2));
+    assert(cmov_mm(c, p, q, d, y) == l1 + l2);
+    assert forall|k: int| 0 <= k < (l1 + l2).len() implies gholds(n, #[trigger] (l1 + l2)[k]) by {
+        if k >= l1.len() { assert((l1 + l2)[k] == l2[k - l1.len()]); }
+    }
+}
+
 /// A `cmovcc`: `weak` of the not-taken relation of the result and the source.
 #[verifier::spinoff_prover]
 proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -244,6 +283,19 @@ proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
             assert(gpr_index(y) != gpr_index(dst));
             lemma_cmov_gen(e, f, a, b, b, s, t, c, dst, y);
             lemma_rel_lf(n2, weak(rel_of(c, false)), p, q);
+            let l1 = rel_lf(weak(rel_of(c, false)), p, q);
+            if a.gpr.len() == 16 && uvl(var_av(a.gpr, a.stk, p)) && uvl(var_av(a.gpr, a.stk, q)) {
+                let tk = cond(c, s.flags)->Some_0;
+                lemma_cmp_vals(e, f, a, a, s, s, c, tk, p, q);
+                lemma_val_g(e, f, a, s, dst);
+                lemma_val_g(e, f, a, s, y);
+                lemma_val_g(e, f, b, t, dst);
+                lemma_cmov_mm(n2, c, tk, p, q, dst, y);
+                let l2 = cmov_mm(c, p, q, dst, y);
+                assert forall|k: int| 0 <= k < (l1 + l2).len() implies gholds(n2, #[trigger] (l1 + l2)[k]) by {
+                    if k >= l1.len() { assert((l1 + l2)[k] == l2[k - l1.len()]); }
+                }
+            }
         }
     }
 }

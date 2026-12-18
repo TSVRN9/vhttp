@@ -205,6 +205,28 @@ pub open spec fn p_car(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) ->
     }
 }
 
+/// `x r y` over two chosen sides (`rel_lf`'s forms).
+pub open spec fn rel_ev(r: Rel, x: EV, y: EV) -> Seq<LF<EV>> {
+    match r {
+        Rel::Lt => seq![LF { ts: d2(x, y), c: 1 }],
+        Rel::Le => seq![LF { ts: d2(x, y), c: 0 }],
+        Rel::Gt => seq![LF { ts: d2(y, x), c: 1 }],
+        Rel::Ge => seq![LF { ts: d2(y, x), c: 0 }],
+        Rel::Eq => seq![LF { ts: d2(x, y), c: 0 }, LF { ts: d2(y, x), c: 0 }],
+        _ => seq![],
+    }
+}
+
+/// CMOV-MIN: `cmovcc d, y` after a compare of `d` and `y`, the result against each old operand. Taken, `Post(d)` is
+/// `Pre(y)` and the taken relation held of the old values, so `Post(d)` stands in for `y` in it against `Pre(d)`; not
+/// taken, `Post(d)` is `Pre(d)` and stands in for `d` in the not-taken one against `Pre(y)`. The other branch makes
+/// each side equal, so `weak` holds of both (a min: `Post(d) <= Pre(d)`, `Post(d) <= Pre(y)`).
+pub open spec fn cmov_mm(c: Cond, p: Var, q: Var, d: Gpr, y: Gpr) -> Seq<LF<EV>> {
+    let (pd, ad, ay) = (EV::Post(Var::G(d)), EV::Pre(Var::G(d)), EV::Pre(Var::G(y)));
+    rel_ev(weak(rel_of(c, true)), if p == Var::G(y) { pd } else { ad }, if q == Var::G(y) { pd } else { ad })
+        + rel_ev(weak(rel_of(c, false)), if p == Var::G(d) { pd } else { ay }, if q == Var::G(d) { pd } else { ay })
+}
+
 /// The compare, `test`/`Res` and `cmovcc` facts of edge `j`.
 pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
     match jrel(i, pc, n, j) {
@@ -218,7 +240,13 @@ pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) 
         None => match i {
             Instr::Cmov { c, w: Width::W8, dst, src: Opnd::Reg(y) } => match cmp_vars(a.cmp) {
                 Some((p, q)) => if cmov_pair(cmp_vars(a.cmp), dst, y) && uvl(var_av(b.gpr, b.stk, p))
-                    && uvl(var_av(b.gpr, b.stk, q)) { rel_lf(weak(rel_of(c, false)), p, q) } else { seq![] },
+                    && uvl(var_av(b.gpr, b.stk, q)) {
+                    rel_lf(weak(rel_of(c, false)), p, q) + if a.gpr.len() == 16 && uvl(var_av(a.gpr, a.stk, p)) && uvl(var_av(a.gpr, a.stk, q)) {
+                        cmov_mm(c, p, q, dst, y)
+                    } else {
+                        seq![]
+                    }
+                } else { seq![] },
                 None => seq![],
             },
             _ => seq![],

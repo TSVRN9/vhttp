@@ -126,3 +126,30 @@ fn len_to_num_frame() {
     assert!(!c.g.is_empty()); // the gdom carries it
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
+
+/// CMOV-MIN's non-vacuity witness: `rax = min(len0, len1)` by `cmp %rax,%rcx; cmovb %rcx,%rax`. The join drops
+/// `rax`'s `lt` (two views), and the compare's own fact bounds it by `rcx <= len1` only; the store into view 0 at
+/// `rdi + rax - 1` needs `rax <= len0`, which only the cmov edge's `Post(rax) <= Pre(rax)` gives.
+#[test]
+fn cmov_min_frame() {
+    use ctasm::elf::{Image, Seg};
+    // test %rsi,%rsi; je ret; test %rcx,%rcx; je ret; mov %rsi,%rax; cmp %rax,%rcx; cmovb %rcx,%rax;
+    // mov %bl,-0x1(%rdi,%rax,1); mov %bl,-0x1(%rdx,%rax,1); ret
+    let code = vec![0x48, 0x85, 0xf6, 0x74, 0x17, 0x48, 0x85, 0xc9, 0x74, 0x12, 0x48, 0x89, 0xf0, 0x48, 0x39, 0xc1, 0x48, 0x0f, 0x42,
+        0xc1, 0x88, 0x5c, 0x07, 0xff, 0x88, 0x5c, 0x02, 0xff, 0xc3];
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: code, memsz: 29, r: true, w: false, x: true }],
+        syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0,
+    };
+    let seed = Seed {
+        pub_bytes: vec![],
+        views: vec![
+            ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true },
+            ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx), 1), secret: false, writable: true },
+        ],
+        stack_args: 0,
+    };
+    let c = match infer(&img, 0x1000, &seed, 100_000) { Ok(c) => c, Err(e) => panic!("{}", String::from_utf8_lossy(&e)) };
+    assert!(!c.g.is_empty()); // the gdom carries it
+    assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+}

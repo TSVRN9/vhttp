@@ -456,6 +456,40 @@ fn car_x(r: Rel, x: Gpr, o: Opnd, sub: bool, out: &mut Vec<LFX>)
     proof { assert(vlf(out@) =~= o0 + car_lf(r, x, o, sub)); }
 }
 
+/// `rel_ev`.
+fn rel_ev_x(r: &Rel, x: EV, y: EV, out: &mut Vec<LFX>)
+    ensures vlf(final(out)@) == vlf(old(out)@) + rel_ev(*r, x, y),
+{
+    let ghost o = vlf(out@);
+    match r {
+        Rel::Lt => push_lf(out, t2(x, 1, y, -1), 1),
+        Rel::Le => push_lf(out, t2(x, 1, y, -1), 0),
+        Rel::Gt => push_lf(out, t2(y, 1, x, -1), 1),
+        Rel::Ge => push_lf(out, t2(y, 1, x, -1), 0),
+        Rel::Eq => {
+            push_lf(out, t2(x, 1, y, -1), 0);
+            push_lf(out, t2(y, 1, x, -1), 0);
+        },
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o + rel_ev(*r, x, y)); }
+}
+
+/// `cmov_mm`.
+fn cmov_mm_x(c: Cond, p: Var, q: Var, d: Gpr, y: Gpr, out: &mut Vec<LFX>)
+    ensures vlf(final(out)@) == vlf(old(out)@) + cmov_mm(c, p, q, d, y),
+{
+    let ghost o = vlf(out@);
+    let (pd, ad, ay) = (EV::Post(Var::G(d)), EV::Pre(Var::G(d)), EV::Pre(Var::G(y)));
+    let x1 = if eq_var(p, Var::G(y)) { pd } else { ad };
+    let y1 = if eq_var(q, Var::G(y)) { pd } else { ad };
+    let x2 = if eq_var(p, Var::G(d)) { pd } else { ay };
+    let y2 = if eq_var(q, Var::G(d)) { pd } else { ay };
+    rel_ev_x(&weak_x(rel_of_x(c, true)), x1, y1, out);
+    rel_ev_x(&weak_x(rel_of_x(c, false)), x2, y2, out);
+    proof { assert(vlf(out@) =~= o + cmov_mm(c, p, q, d, y)); }
+}
+
 /// Both variables of a compare read their unsigned values after the edge (`uvl`).
 fn both_uvl(b: &AbsState, p: Var, q: Var) -> (r: bool)
     requires b@.gpr.len() == 16,
@@ -488,6 +522,9 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
             Instr::Cmov { c, w: Width::W8, dst, src: Opnd::Reg(y) } => match cmp_vars_x(a.cmp) {
                 Some((p, q)) => if cmov_pair_x(cmp_vars_x(a.cmp), dst, y) && both_uvl(b, p, q) {
                     rel_lf_x(&weak_x(rel_of_x(c, false)), p, q, &mut pi);
+                    if a.gpr.len() == 16 && both_uvl(a, p, q) {
+                        cmov_mm_x(c, p, q, dst, y, &mut pi);
+                    }
                 },
                 None => {},
             },
