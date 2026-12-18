@@ -886,6 +886,13 @@ The judge side of these (COORD-CT52, GDOM-X):
 
 - **j2 (`gdom::j2_prem`).** On an edge whose `ne_lin` is `d`, `d != 0`. A witness of `±d <= 0` and of `d ≡ 0 (mod 2^t)`
   adds `±d + 2^t <= 0`. With `t = 0` this is the integer gap of a `!=`.
+  `ne_lin` is a form with a constant (`LF`, COORD-CT65): L7-IMM adds `x - k` on the `!=` edge of `cmp x, k`.
+- **WRAP-NE (COORD-CT65, `gdom::Wr`, `gdom_arith::lemma_wr_at`), j2's family.** From `d != 0`, `d ≡ E (mod 2^t)`
+  (congruence witness), `E <= 0`, `E > -2^t` and `|d| < 2^t` (four Farkas witnesses), add `E + 1 <= 0`: `E = 0` would
+  make `d` a multiple of `2^t` inside `(-2^t, 2^t)`, so 0. LLVM's strength-reduced bounds check (`neg len; add i;
+  cmp $1; je`, der_shape_into) is the case. Infer: `infer_g::wrap_of` takes `E = d - C + r` from a congruence row `C ≡ r`
+  meeting `d`; it needs the congruence to reach the compare's entry, which infer does not yet carry across a `mov`/`sub`
+  chain (fixture `tests/infer.rs::wrap_ne_rule_fires` exercises the exec checker on the rule's premises).
 - **J, a window snapped by a congruence (COORD-CT57, `gdom::jprem`, `gdom_arith::lemma_jprem_at`).** A witness
   `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
   and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and

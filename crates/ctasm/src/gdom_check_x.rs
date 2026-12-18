@@ -403,23 +403,77 @@ fn copy_ts(ts: &Vec<(EV, i128)>, neg: bool) -> (r: Option<Vec<(EV, i128)>>)
     Some(r)
 }
 
+/// `a` then `b`.
+fn cat_ts(a: &Vec<(EV, i128)>, b: Vec<(EV, i128)>) -> (r: Option<Vec<(EV, i128)>>)
+    ensures r matches Some(v) ==> etsv(v@) == etsv(a@) + etsv(b@),
+{
+    let mut v = match copy_ts(a, false) { Some(v) => v, None => return None };
+    let ghost v0 = v@;
+    let mut bb = b;
+    let ghost b0 = bb@;
+    v.append(&mut bb);
+    proof { assert(v@ == v0 + b0); assert(etsv(v@) =~= etsv(v0) + etsv(b0)); }
+    Some(v)
+}
+
 /// `j2_prem` (`None`: rejected).
-pub fn j2_prem_x(p: PremX, d: &Option<Vec<(EV, i128)>>, w: &Option<J2>) -> (r: Option<PremX>)
+pub fn j2_prem_x(p: PremX, d: &Option<LFX>, w: &Option<J2>) -> (r: Option<PremX>)
     ensures r matches Some(q) ==> q@ == j2_prem(p@, ne_view(*d), *w),
 {
     let (dv, x) = match (d, w) { (Some(dv), Some(x)) => (dv, x), _ => return Some(p) };
     if x.t > 64 { return None; }
-    let dd = match copy_ts(dv, x.swap) { Some(v) => v, None => return None };
-    let dc = match copy_ts(dv, false) { Some(v) => v, None => return None };
-    let ge = LFX { ts: dd, c: 0 };
-    let ce = LCX { ts: dc, t: x.t, r: 0 };
-    if !farkas_x(&p, &x.le, &ge) || !cwit_x(&p, &x.cg, &ce) { return None; }
     let m = pow2_x(x.t);
-    let mut q = p;
-    let ghost (p0, gts) = (q@, ge@.ts);
-    q.pi.push(LFX { ts: ge.ts, c: m });
-    proof { assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: m as int })); }
-    Some(q)
+    proof {
+        lemma_pow2_pos(x.t as nat);
+        vstd::arithmetic::power2::lemma2_to64();
+        if x.t < 64 { vstd::arithmetic::power2::lemma_pow2_strictly_increases(x.t as nat, 64); }
+    }
+    assert(m <= 0x1_0000_0000_0000_0000);
+    if !(-0x4000_0000_0000_0000_0000_0000 < dv.c && dv.c < 0x4000_0000_0000_0000_0000_0000) { return None; }
+    match &x.wr {
+        None => {
+            let dd = match copy_ts(&dv.ts, x.swap) { Some(v) => v, None => return None };
+            let dc = match copy_ts(&dv.ts, false) { Some(v) => v, None => return None };
+            let gc = if x.swap { -dv.c } else { dv.c };
+            let ge = LFX { ts: dd, c: gc };
+            let ce = LCX { ts: dc, t: x.t, r: -dv.c };
+            proof { if !x.swap { assert(sc(etsv(dv.ts@), 1) =~= etsv(dv.ts@)); } }
+            if !farkas_x(&p, &x.le, &ge) || !cwit_x(&p, &x.cg, &ce) { return None; }
+            let mut q = p;
+            let ghost (p0, gts) = (q@, ge@.ts);
+            q.pi.push(LFX { ts: ge.ts, c: gc + m });
+            proof {
+                let sg: int = if x.swap { -1 } else { 1 };
+                assert(gts == sc(etsv(dv.ts@), sg));
+                assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: gc + m }));
+                assert(q@ =~= j2_prem(p0, ne_view(*d), *w));
+            }
+            Some(q)
+        },
+        Some(r) => {
+            if !(-0x4000_0000_0000_0000_0000_0000 < r.ec && r.ec < 0x4000_0000_0000_0000_0000_0000) { return None; }
+            let ge = match copy_ts(&r.e, false) { Some(v) => v, None => return None };
+            let gl = match copy_ts(&r.e, true) { Some(v) => v, None => return None };
+            let gn = match copy_ts(&r.e, true) { Some(v) => v, None => return None };
+            let gh = match copy_ts(&dv.ts, false) { Some(v) => v, None => return None };
+            let gd = match copy_ts(&dv.ts, true) { Some(v) => v, None => return None };
+            let gc = match cat_ts(&dv.ts, gn) { Some(v) => v, None => return None };
+            let fe = LFX { ts: ge, c: r.ec };
+            let fl = LFX { ts: gl, c: 1 - m - r.ec };
+            let fh = LFX { ts: gh, c: dv.c + 1 - m };
+            let fd = LFX { ts: gd, c: 1 - m - dv.c };
+            let ce = LCX { ts: gc, t: x.t, r: r.ec - dv.c };
+            if !(farkas_x(&p, &x.le, &fe) && farkas_x(&p, &r.lo, &fl) && farkas_x(&p, &r.dh, &fh) && farkas_x(&p, &r.dl, &fd) && cwit_x(&p, &x.cg, &ce)) {
+                return None;
+            }
+            assert(wr_ok(p@, dv@, *x, *r)) by { reveal(wr_ok); }
+            let mut q = p;
+            let ghost (p0, gts) = (q@, fe@.ts);
+            q.pi.push(LFX { ts: fe.ts, c: r.ec + 1 });
+            proof { assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: r.ec + 1 })); assert(q@ =~= j2_prem(p0, ne_view(*d), *w)); }
+            Some(q)
+        },
+    }
 }
 
 /// J's three premises for `j` over `p` (`None`: its witness fails, rejected).

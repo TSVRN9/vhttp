@@ -235,13 +235,19 @@ pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -
 }
 
 /// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.
-pub open spec fn ne_lin(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Option<Seq<(EV, int)>> {
+pub open spec fn ne_lin(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Option<LF<EV>> {
     match jrel(i, pc, n, j) {
         Some(Rel::Ne) => match cmp_vars(a.cmp) {
-            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { Some(d2(EV::Post(p), EV::Post(q))) } else { None },
+            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { Some(LF { ts: d2(EV::Post(p), EV::Post(q)), c: 0 }) } else { None },
             None => match zvar(a.cmp) {
-                Some(x) => if uv(b.gpr[gi(x)]) { Some(seq![(EV::Post(Var::G(x)), 1int)]) } else { None },
-                None => None,
+                Some(x) => if uv(b.gpr[gi(x)]) { Some(LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: 0 }) } else { None },
+                // L7-IMM: `x != k` after `cmp x, k`, `k` at its `w`-wide value
+                None => match a.cmp {
+                    Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits_w(b.gpr[gi(x)], w) {
+                        Some(LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: -(k as int % crate::sem_core::wmod(w) as int) })
+                    } else { None },
+                    _ => None,
+                },
             },
         },
         _ => None,

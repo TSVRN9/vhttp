@@ -219,7 +219,41 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
                     lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
                     lemma_glin1(n2, EV::Post(Var::G(x)), 1);
                 }
+            } else if r is Ne {
+                lemma_ne_imm(e, f, pc, a, s, c, tg, n, succ, t, j);
             },
+        }
+    }
+}
+
+/// L7-IMM's `!=`: `ne_lin`'s `x - k` after `cmp x, k` on the `!=` edge.
+#[verifier::spinoff_prover]
+proof fn lemma_ne_imm(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), jrel(Instr::Jcc { c, t: tg }, pc, n, j) == Some(Rel::Ne),
+        cmp_vars(a.cmp) is None, zvar(a.cmp) is None,
+    ensures ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(Instr::Jcc { c, t: tg }, pc, n, a, j, succ[j].1)),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    assert(cond(c, s.flags) == Some(tk) && Rel::Ne == rel_of(c, tk));
+    if let Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) = a.cmp {
+        if fits_w(b.gpr[gi(x)], w) {
+            lemma_gpr_of(x);
+            let xs = s.gpr[gi(x)] as int;
+            let m = crate::sem_core::wmod(w) as int;
+            assert(val_ok(f, b.gpr[gi(x)], t.gpr[gi(x)]));
+            lemma_val_g(e, f, b, t, x);
+            assert(xs < m);
+            lemma_small_mod(xs as nat, m as nat);
+            assert(crate::sound::cmp_ok(e, f, a.cmp, s));
+            lemma_rel_cmp_ctl(s.flags, c, tk, xs, k as int % m);
+            lemma_glin1(n2, EV::Post(Var::G(x)), 1);
         }
     }
 }

@@ -132,3 +132,27 @@ fn empty_window_kills_edge() {
     let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
+
+/// WRAP-NE (COORD-CT65, non-vacuity at the rule): over the premises `E <= 0`, `E > -2^64`, `|d| < 2^64` and
+/// `d ≡ E (mod 2^64)` (`d = rax - 1`, `E = rcx - rsi - 1`), the exec checker adds `E + 1 <= 0`. No inferred cert reaches
+/// the rule yet: infer does not carry `rax ≡ rcx - rsi` from the `sub` to the `cmp $1; jne` entry (report).
+#[test]
+fn wrap_ne_rule_fires() {
+    use ctasm::gdom::{CWit, FWit, LCX, LFX, PremX, Wr, EV, J2};
+    use ctasm::rel::Var;
+    let (a, i, l) = (EV::Post(Var::G(Gpr::Rax)), EV::Post(Var::G(Gpr::Rcx)), EV::Post(Var::G(Gpr::Rsi)));
+    let m: i128 = 1 << 64;
+    let lf = |ts: Vec<(EV, i128)>, c: i128| LFX { ts, c };
+    let one = |k: u64| FWit { li: vec![(k, 1)], le: vec![], mu: 1 };
+    let p = PremX {
+        pi: vec![lf(vec![(i, 1), (l, -1)], -1), lf(vec![(i, -1), (l, 1)], 2 - m), lf(vec![(a, 1)], -m), lf(vec![(a, -1)], 2 - m)],
+        pe: vec![],
+        pc: vec![LCX { ts: vec![(a, 1), (i, -1), (l, 1)], t: 64, r: 0 }],
+    };
+    let d = Some(lf(vec![(a, 1)], -1));
+    let wr = Wr { e: vec![(i, 1), (l, -1)], ec: -1, lo: one(1), dh: one(2), dl: one(3) };
+    let w = Some(J2 { t: 64, swap: false, le: one(0), cg: CWit { kc: vec![(0, 1)], ke: vec![] }, wr: Some(wr) });
+    let q = ctasm::gdom_check_x::j2_prem_x(p, &d, &w).expect("WRAP-NE accepted");
+    assert_eq!(q.pi.len(), 5);
+    assert_eq!(q.pi[4].c, 0);
+}

@@ -200,7 +200,7 @@ fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
 
 /// An edge's premises, its rows over `Post` (j2's row included), its congruence rows, a contradiction, j2.
 /// `nb`: the successor with its windows narrowed by J (`ws`); `js`: J's witnesses, whose premises `p` has.
-pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<Vec<(EV, i128)>>, pub j2: Option<J2>,
+pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<LFX>, pub j2: Option<J2>,
     pub js: Vec<Snap>, pub ws: Vec<Narrow>, pub nb: AbsState }
 
 fn fwit_of(li: &Vec<(u64, i128)>, le: &Vec<(u64, i128)>, mu: i128) -> Option<FWit> {
@@ -282,7 +282,7 @@ fn p2(t: u8) -> (r: i128)
 }
 
 /// The finest congruence row giving `d ≡ 0 (mod 2^t)`: `(t, its witness)`; `t = 0` with no row always holds.
-fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> (u8, CWit) {
+fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
     let mut best: (u8, CWit) = (0, CWit { kc: Vec::new(), ke: Vec::new() });
     let mut k = 0;
     while k < crs.len()
@@ -290,7 +290,7 @@ fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> (u8, CWit) {
         decreases crs.len() - k,
     {
         if scale_of(&crs[k].ts, d) == 1 {
-            let z = tz(crs[k].r);
+            let z = match crs[k].r.checked_add(dc) { Some(x) => tz(x), None => 0 };
             let t = if z < crs[k].t { z } else { crs[k].t };
             if t > best.0 && t <= 64 {
                 match cwit_of(&crs[k].kc, &crs[k].ke) { Some(w) => { best = (t, w); }, None => {} }
@@ -334,20 +334,73 @@ fn clone_prem(p: &PremX) -> PremX {
     PremX { pi, pe, pc }
 }
 
-/// j2 (§16.4) on `d`: `±d <= 0` and `d ≡ 0 (mod 2^t)` from the rows, both checked against the premises.
-fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, d: &Vec<(EV, i128)>, fuel: &mut u64) -> Option<J2> {
-    let (t, cg) = cong0(crs, d);
+/// j2 (§16.4) on `d`: `±d <= 0` and `d ≡ 0 (mod 2^t)` from the rows, both checked against the premises; else WRAP-NE.
+fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    match gap_of(p, rows, crs, dl, fuel) { Some(x) => Some(x), None => wrap_of(p, rows, crs, dl, fuel) }
+}
+
+/// WRAP-NE on `d`: a congruence row `C ≡ r (mod 2^t)` meeting `d` gives `E = d - C + r` (`d ≡ E`); the rows must bound
+/// `E <= 0`, `E > -2^t` and `|d| < 2^t`. Checked by `j2_prem_x`.
+fn wrap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        let cr = &crs[k];
+        if cr.t >= 1 && cr.t <= 64 && meets(&cr.ts, &dl.ts) && -LIM < cr.r && cr.r < LIM && -CLIM < dl.c && dl.c < CLIM {
+            let m = p2(cr.t);
+            let ec = dl.c + cr.r;
+            match (ev_comb(&dl.ts, 1, &cr.ts, -1), ev_comb(&dl.ts, -1, &dl.ts, 0), cwit_of(&cr.kc, &cr.ke)) {
+                (Some(e), Some(nd), Some(cg)) => if e.len() > 0 {
+                    match ev_comb(&e, -1, &e, 0) {
+                        Some(ne) => {
+                            let w1 = wit(rows, &e, ec, WCAP, fuel);
+                            let w2 = wit(rows, &ne, 1 - m - ec, WCAP, fuel);
+                            let w3 = wit(rows, &dl.ts, dl.c + 1 - m, WCAP, fuel);
+                            let w4 = wit(rows, &nd, 1 - m - dl.c, WCAP, fuel);
+                            match (w1, w2, w3, w4) {
+                                (Some(a1), Some(a2), Some(a3), Some(a4)) => {
+                                    match (fwit_of(&a1.0, &a1.1, a1.2), fwit_of(&a2.0, &a2.1, a2.2), fwit_of(&a3.0, &a3.1, a3.2), fwit_of(&a4.0, &a4.1, a4.2)) {
+                                        (Some(le), Some(lo), Some(dh), Some(dlw)) => {
+                                            let x = J2 { t: cr.t, swap: false, le, cg, wr: Some(Wr { e, ec, lo, dh, dl: dlw }) };
+                                            let w = Some(x);
+                                            if j2_prem_x(clone_prem(p), &Some(clone_lfx(dl)), &w).is_some() { return w; }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                _ => {},
+                            }
+                        },
+                        None => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    let d = &dl.ts;
+    if !(-CLIM < dl.c && dl.c < CLIM) { return None; }
+    let (t, cg) = cong0(crs, d, dl.c);
     let mut sw = 0;
     while sw < 2
+        invariant -CLIM < dl.c < CLIM,
         decreases 2 - sw,
     {
         let swap = sw == 1;
         let dd = if swap { match ev_comb(d, -1, d, 0) { Some(x) => x, None => return None } } else { clone_ts(d) };
-        match wit(rows, &dd, 0, WCAP, fuel) {
+        let gc = if swap { -dl.c } else { dl.c };
+        match wit(rows, &dd, gc, WCAP, fuel) {
             Some((li, le, mu)) => match fwit_of(&li, &le, mu) {
                 Some(w) => {
-                    let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: 0 }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: 0 });
-                    if ok { return Some(J2 { t, swap, le: w, cg }); }
+                    let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: gc }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: -dl.c });
+                    if ok { return Some(J2 { t, swap, le: w, cg: clone_cwit(&cg), wr: None }); }
                 },
                 None => {},
             },
@@ -367,7 +420,8 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let nr = match crate::gdom_eff_x::p_rem_x(i, a, b) { Some(x) => x.pi.len(), None => 0 };
     let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
     let blo = if nb <= bhi { bhi - nb } else { bhi };
-    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dl);
+    let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
+    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts);
     // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
     let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
     let js1 = pair_snaps(&s0);
@@ -387,11 +441,18 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
                 j2 = j2_of(&p, &s.ri, &s.rc, dv, fuel);
                 match &j2 {
                     Some(x) => {
-                        let ts = if x.swap { match ev_comb(dv, -1, dv, 0) { Some(t) => t, None => return None } } else { clone_ts(dv) };
                         let mut li: Vec<(u64, i128)> = Vec::new();
                         li.push((p.pi.len() as u64, 1));
-                        let c = if x.t <= 64 { p2(x.t) } else { LIM };
-                        if c < LIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                        if -CLIM < dv.c && dv.c < CLIM && x.t <= 64 {
+                            let (ts, c) = match &x.wr {
+                                None => {
+                                    let ts = if x.swap { match ev_comb(&dv.ts, -1, &dv.ts, 0) { Some(t) => t, None => return None } } else { clone_ts(&dv.ts) };
+                                    (ts, (if x.swap { -dv.c } else { dv.c }) + p2(x.t))
+                                },
+                                Some(r) => (clone_ts(&r.e), if -CLIM < r.ec && r.ec < CLIM { r.ec + 1 } else { CLIM }),
+                            };
+                            if c < CLIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                        }
                     },
                     None => {},
                 }
@@ -1469,7 +1530,7 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
                 st.fuel = fz;
                 match t {
                     Ok((k2, fw, cw)) => {
-                        let j2 = match &e.j2 { Some(x) => Some(J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg) }), None => None };
+                        let j2 = match &e.j2 { Some(x) => Some(clone_j2(x)), None => None };
                         wits.push(EdgeWit::To { k: k2, j2, js: clone_snaps(&e.js), ws: clone_nars(&e.ws), fw, cw });
                     },
                     Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); return Ok(None); },
@@ -1534,6 +1595,11 @@ fn emit(img: &Image, sym: u64, seed: &Seed, d: u64, st: &mut GSt) -> Result<(Vec
 }
 
 fn clone_fwit(w: &FWit) -> FWit { FWit { li: crate::taint_ops::clone_vec(&w.li), le: crate::taint_ops::clone_vec(&w.le), mu: w.mu } }
+
+fn clone_j2(x: &J2) -> J2 {
+    let wr = match &x.wr { Some(r) => Some(Wr { e: clone_ts(&r.e), ec: r.ec, lo: clone_fwit(&r.lo), dh: clone_fwit(&r.dh), dl: clone_fwit(&r.dl) }), None => None };
+    J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg), wr }
+}
 
 fn clone_cwit(w: &CWit) -> CWit { CWit { kc: crate::taint_ops::clone_vec(&w.kc), ke: crate::taint_ops::clone_vec(&w.ke) } }
 

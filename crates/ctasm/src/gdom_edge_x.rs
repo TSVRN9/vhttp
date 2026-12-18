@@ -488,6 +488,27 @@ fn imm_x(r: Rel, x: Gpr, k: i128, out: &mut Vec<LFX>)
     proof { assert(vlf(out@) =~= o0 + imm_lf(r, x, k as int)); }
 }
 
+/// `k` at its `w`-wide unsigned value.
+fn kmod_x(k: i64, w: Width) -> (kk: i128)
+    requires w != Width::W16,
+    ensures kk as int == k as int % crate::sem_core::wmod(w) as int, 0 <= kk <= two64(),
+{
+    let m = wmod_x(w);
+    let ku = u64v_x(k);
+    let kk = ((ku as u128) % (m as u128)) as i128;
+    proof {
+        let q: int = if m == 0x100 { 0x100_0000_0000_0000 } else if m == 0x1_0000 { 0x1_0000_0000_0000 } else if m == 0x1_0000_0000 { 0x1_0000_0000 } else { 1 };
+        assert(m as int * q == two64()) by {
+            if m == 0x100 { assert(0x100 * 0x100_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
+            else if m == 0x1_0000 { assert(0x1_0000 * 0x1_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
+            else if m == 0x1_0000_0000 { assert(0x1_0000_0000 * 0x1_0000_0000 == 0x1_0000_0000_0000_0000int); }
+        }
+        vstd::arithmetic::div_mod::lemma_mod_mod(k as int, m as int, q);
+        assert(kk as int == (k as int % two64()) % (m as int));
+    }
+    kk
+}
+
 /// `p_imm`.
 fn p_imm_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState, out: &mut Vec<LFX>)
     requires a@.gpr.len() == 16,
@@ -496,19 +517,7 @@ fn p_imm_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState, out:
     let ghost o0 = vlf(out@);
     match (jrel_x(i, pc, n, j), a.cmp) {
         (Some(r), Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) })) => if fits_w_x(a.gpr[gpr_ix(x)], w) {
-            let m = wmod_x(w);
-            let ku = u64v_x(k);
-            let kk = ((ku as u128) % (m as u128)) as i128;
-            proof {
-                let q: int = if m == 0x100 { 0x100_0000_0000_0000 } else if m == 0x1_0000 { 0x1_0000_0000_0000 } else if m == 0x1_0000_0000 { 0x1_0000_0000 } else { 1 };
-                assert(m as int * q == two64()) by {
-                    if m == 0x100 { assert(0x100 * 0x100_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
-                    else if m == 0x1_0000 { assert(0x1_0000 * 0x1_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
-                    else if m == 0x1_0000_0000 { assert(0x1_0000_0000 * 0x1_0000_0000 == 0x1_0000_0000_0000_0000int); }
-                }
-                vstd::arithmetic::div_mod::lemma_mod_mod(k as int, m as int, q);
-                assert(kk as int == (k as int % two64()) % (m as int));
-            }
+            let kk = kmod_x(k, w);
             imm_x(r, x, kk, out);
         },
         (Some(r), Some(CmpFact::Test { w, a: x })) | (Some(r), Some(CmpFact::Res { w, a: x })) =>
@@ -575,7 +584,7 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
     Some(r)
 }
 
-pub fn ne_lin_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<Option<Vec<(EV, i128)>>>)
+pub fn ne_lin_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<Option<LFX>>)
     ensures r matches Some(d) ==> ne_view(d) == ne_lin(i, pc, n as nat, a@, j as int, b@),
 {
     if b.gpr.len() != 16 {
@@ -583,10 +592,16 @@ pub fn ne_lin_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
     }
     match jrel_x(i, pc, n, j) {
         Some(Rel::Ne) => match cmp_vars_x(a.cmp) {
-            Some((p, q)) => if both_uvl(b, p, q) { Some(Some(t2(EV::Post(p), 1, EV::Post(q), -1))) } else { Some(None) },
+            Some((p, q)) => if both_uvl(b, p, q) { Some(Some(LFX { ts: t2(EV::Post(p), 1, EV::Post(q), -1), c: 0 })) } else { Some(None) },
             None => match zvar_x(a.cmp) {
-                Some(x) => if uv_x(b.gpr[gpr_ix(x)]) { Some(Some(t1(EV::Post(Var::G(x)), 1))) } else { Some(None) },
-                None => Some(None),
+                Some(x) => if uv_x(b.gpr[gpr_ix(x)]) { Some(Some(LFX { ts: t1(EV::Post(Var::G(x)), 1), c: 0 })) } else { Some(None) },
+                None => match a.cmp {
+                    Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits_w_x(b.gpr[gpr_ix(x)], w) {
+                        let kk = kmod_x(k, w);
+                        Some(Some(LFX { ts: t1(EV::Post(Var::G(x)), 1), c: -kk }))
+                    } else { Some(None) },
+                    _ => Some(None),
+                },
             },
         },
         _ => Some(None),

@@ -435,27 +435,70 @@ pub proof fn lemma_cwit_at(n: spec_fn(EV) -> int, p: Prem, w: CWit, c: LC<EV>)
     lemma_mod0_add((gk - rk) - (gk + ge - gc), rk - ce - c.r, m);
 }
 
-pub proof fn lemma_j2_at(n: spec_fn(EV) -> int, p: Prem, d: Option<Seq<(EV, int)>>, w: Option<J2>)
+/// A multiple of `m` strictly inside `(-m, m)` is 0.
+proof fn lemma_mod0_small(x: int, m: int)
+    requires m > 0, x % m == 0, -m < x < m,
+    ensures x == 0,
+{
+    if x >= 0 {
+        vstd::arithmetic::div_mod::lemma_small_mod(x as nat, m as nat);
+    } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(x, m);
+        vstd::arithmetic::div_mod::lemma_small_mod((x + m) as nat, m as nat);
+    }
+}
+
+/// WRAP-NE: `d != 0`, `d ≡ E (mod m)`, `|d| < m` and `-m < E <= 0` give `E + 1 <= 0`.
+#[verifier::spinoff_prover]
+proof fn lemma_wr_at(n: spec_fn(EV) -> int, p: Prem, d: LF<EV>, x: J2, r: Wr)
+    requires prem_holds(n, p), glin(n, d.ts) + d.c != 0, x.t <= 64, wr_ok(p, d, x, r),
+    ensures glin(n, etsv(r.e@)) + r.ec + 1 <= 0,
+{
+    reveal(wr_ok);
+    let (e, m) = (etsv(r.e@), pow2(x.t as nat) as int);
+    lemma_pow2_pos(x.t as nat);
+    lemma_farkas_at(n, p, x.le, LF { ts: e, c: r.ec as int });
+    lemma_farkas_at(n, p, r.lo, LF { ts: sc(e, -1), c: 1 - m - r.ec });
+    lemma_farkas_at(n, p, r.dh, LF { ts: d.ts, c: d.c + 1 - m });
+    lemma_farkas_at(n, p, r.dl, LF { ts: sc(d.ts, -1), c: 1 - m - d.c });
+    lemma_cwit_at(n, p, x.cg, LC { ts: d.ts + sc(e, -1), t: x.t as nat, r: r.ec - d.c });
+    lemma_glin_sc_at(n, e, -1);
+    lemma_glin_sc_at(n, d.ts, -1);
+    lemma_glin_cat_at(n, d.ts, sc(e, -1));
+    let (dv, ev) = (glin(n, d.ts) + d.c, glin(n, e) + r.ec);
+    assert((dv - ev) % m == 0);
+    if ev == 0 { lemma_mod0_small(dv, m); }
+}
+
+pub proof fn lemma_j2_at(n: spec_fn(EV) -> int, p: Prem, d: Option<LF<EV>>, w: Option<J2>)
     requires prem_holds(n, p), ne_ok(n, d),
     ensures prem_holds(n, j2_prem(p, d, w)),
 {
     if let (Some(d), Some(x)) = (d, w) {
-        let dd = if x.swap { sc(d, -1) } else { d };
-        let g = LF { ts: dd, c: 0 };
-        let c = LC { ts: d, t: x.t as nat, r: 0 };
-        if x.t <= 64 && farkas_ok(p, x.le, g) && cwit_ok(p, x.cg, c) {
-            let m = pow2(x.t as nat) as int;
-            lemma_pow2_pos(x.t as nat);
-            lemma_farkas_at(n, p, x.le, g);
-            lemma_cwit_at(n, p, x.cg, c);
-            lemma_glin_sc_at(n, d, -1);
-            let y = glin(n, dd);
-            if x.swap { lemma_mod0_mul(glin(n, d), -1, m); }
-            lemma_neg_mult(y, m);
-            let q = j2_prem(p, Some(d), Some(x));
-            assert forall|j: int| 0 <= j < q.pi.len() implies gholds(n, #[trigger] q.pi[j]) by {
-                if j < p.pi.len() { assert(q.pi[j] == p.pi[j]); }
-            }
+        let q = j2_prem(p, Some(d), Some(x));
+        match x.wr {
+            None => {
+                let s: int = if x.swap { -1 } else { 1 };
+                let g = LF { ts: sc(d.ts, s), c: if x.swap { -d.c } else { d.c } };
+                let c = LC { ts: d.ts, t: x.t as nat, r: -d.c };
+                if x.t <= 64 && farkas_ok(p, x.le, g) && cwit_ok(p, x.cg, c) {
+                    let m = pow2(x.t as nat) as int;
+                    lemma_pow2_pos(x.t as nat);
+                    lemma_farkas_at(n, p, x.le, g);
+                    lemma_cwit_at(n, p, x.cg, c);
+                    lemma_glin_sc_at(n, d.ts, s);
+                    let dv = glin(n, d.ts) + d.c;
+                    assert(dv % m == 0);
+                    let y = s * dv;
+                    if x.swap { assert(glin(n, g.ts) + g.c == y); } else { assert(glin(n, g.ts) + g.c == y); }
+                    if x.swap { lemma_mod0_mul(dv, -1, m); }
+                    lemma_neg_mult(y, m);
+                }
+            },
+            Some(r) => if x.t <= 64 && wr_ok(p, d, x, r) { lemma_wr_at(n, p, d, x, r); },
+        }
+        assert forall|j: int| 0 <= j < q.pi.len() implies gholds(n, #[trigger] q.pi[j]) by {
+            if j < p.pi.len() { assert(q.pi[j] == p.pi[j]); }
         }
     }
 }
@@ -472,7 +515,7 @@ pub proof fn lemma_cwit()
 pub proof fn lemma_j2()
     ensures st_j2(),
 {
-    assert forall|n: spec_fn(EV) -> int, p: Prem, d: Option<Seq<(EV, int)>>, w: Option<J2>|
+    assert forall|n: spec_fn(EV) -> int, p: Prem, d: Option<LF<EV>>, w: Option<J2>|
         prem_holds(n, p) && ne_ok(n, d) implies #[trigger] prem_holds(n, j2_prem(p, d, w)) by {
         lemma_j2_at(n, p, d, w);
     }

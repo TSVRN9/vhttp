@@ -141,8 +141,8 @@ impl View for PremX {
 }
 
 /// `ne_lin`'s exec form.
-pub open spec fn ne_view(d: Option<Vec<(EV, i128)>>) -> Option<Seq<(EV, int)>> {
-    match d { Some(v) => Some(etsv(v@)), None => None }
+pub open spec fn ne_view(d: Option<LFX>) -> Option<LF<EV>> {
+    match d { Some(v) => Some(v@), None => None }
 }
 
 // ---- the witnesses ----
@@ -154,8 +154,13 @@ pub struct FWit { pub li: Vec<(u64, u64)>, pub le: Vec<(u64, i64)>, pub mu: u64 
 pub struct CWit { pub kc: Vec<(u64, i64)>, pub ke: Vec<(u64, i64)> }
 
 /// j2 (§16.4): on an edge whose `ne_lin` is `d` (`d != 0`), a witness of `±d <= 0` and of `d ≡ 0 (mod 2^t)` adds the
-/// premise `±d + 2^t <= 0` (`-d` when `swap`).
-pub struct J2 { pub t: u8, pub swap: bool, pub le: FWit, pub cg: CWit }
+/// premise `±d + 2^t <= 0` (`-d` when `swap`). With `wr`, WRAP-NE instead (`Wr`).
+pub struct J2 { pub t: u8, pub swap: bool, pub le: FWit, pub cg: CWit, pub wr: Option<Wr> }
+
+/// WRAP-NE (COORD-CT65, j2's family): `E = Σ e + ec`, with `E <= 0` (j2's `le`), `E > -2^t` (`lo`), `|d| < 2^t` (`dh`,
+/// `dl`) and `d ≡ E (mod 2^t)` (j2's `cg`): `d != 0` excludes `E = 0`, so `E + 1 <= 0`. LLVM's strength-reduced bounds
+/// check `neg len; add i; cmp $1; je` (`d = (i - len) mod 2^64 - 1`, `E = i - len - 1`).
+pub struct Wr { pub e: Vec<(EV, i128)>, pub ec: i128, pub lo: FWit, pub dh: FWit, pub dl: FWit }
 
 /// J (COORD-CT57): the form `L = Σ ts`, with `lo <= L <= hi` (Farkas `fl`, `fh`) and `L ≡ r (mod 2^t)` (`cw`), lies
 /// in `[lo2, hi2]`: each end moved in to a value `≡ r` less than `2^t` away (`jprem`). One point is an equality, an
@@ -255,18 +260,31 @@ pub open spec fn cwit_ok(p: Prem, w: CWit, c: LC<EV>) -> bool {
 }
 
 /// `p` with j2's premise when `w` proves its two antecedents for `d` (else `p`).
-pub open spec fn j2_prem(p: Prem, d: Option<Seq<(EV, int)>>, w: Option<J2>) -> Prem {
+pub open spec fn j2_prem(p: Prem, d: Option<LF<EV>>, w: Option<J2>) -> Prem {
     match (d, w) {
-        (Some(d), Some(x)) => {
-            let dd = if x.swap { sc(d, -1) } else { d };
-            if x.t <= 64 && farkas_ok(p, x.le, LF { ts: dd, c: 0 }) && cwit_ok(p, x.cg, LC { ts: d, t: x.t as nat, r: 0 }) {
-                Prem { pi: p.pi.push(LF { ts: dd, c: pow2(x.t as nat) as int }), ..p }
-            } else {
-                p
-            }
+        (Some(d), Some(x)) => match x.wr {
+            None => {
+                let s: int = if x.swap { -1 } else { 1 };
+                let dd = LF { ts: sc(d.ts, s), c: if x.swap { -d.c } else { d.c } };
+                if x.t <= 64 && farkas_ok(p, x.le, dd) && cwit_ok(p, x.cg, LC { ts: d.ts, t: x.t as nat, r: -d.c }) {
+                    Prem { pi: p.pi.push(LF { ts: dd.ts, c: dd.c + pow2(x.t as nat) as int }), ..p }
+                } else {
+                    p
+                }
+            },
+            Some(r) => if x.t <= 64 && wr_ok(p, d, x, r) { Prem { pi: p.pi.push(LF { ts: etsv(r.e@), c: r.ec + 1 }), ..p } } else { p },
         },
         _ => p,
     }
+}
+
+/// WRAP-NE's antecedents over `p` (`Wr`).
+#[verifier::opaque]
+pub open spec fn wr_ok(p: Prem, d: LF<EV>, x: J2, r: Wr) -> bool {
+    let (e, m) = (etsv(r.e@), pow2(x.t as nat) as int);
+    &&& farkas_ok(p, x.le, LF { ts: e, c: r.ec as int }) && farkas_ok(p, r.lo, LF { ts: sc(e, -1), c: 1 - m - r.ec })
+    &&& farkas_ok(p, r.dh, LF { ts: d.ts, c: d.c + 1 - m }) && farkas_ok(p, r.dl, LF { ts: sc(d.ts, -1), c: 1 - m - d.c })
+    &&& cwit_ok(p, x.cg, LC { ts: d.ts + sc(e, -1), t: x.t as nat, r: r.ec - d.c })
 }
 
 /// The fact `0 <= 0` (a J premise whose witness fails).
