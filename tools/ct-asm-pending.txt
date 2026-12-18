@@ -31,7 +31,7 @@ loader::load::pem::pem_text_into	DOM-ELEM
 loader::load::pemshape::pem_shape_into	DOM-LEN
 loader::load::pkcs8::pkcs8_fill_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
-loader::load::pratt::key_cert_fill_into	DOM-LEN
+loader::load::pratt::key_cert_fill_into	DOM-ELEM
 loader::load::pratt::prime_listed	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
 quic::hp::hp_mask	DOM-LEN
