@@ -931,6 +931,13 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
       (`infer_g::uns_narrows`, `infer_g::pick`); `nar_ok` checks them as before. Caps can make an entry's facts
       lean on narrowed windows the edge's snaps do not see, so `ginfer` retries a root that fails after using
       them without them.
+    - PTR-NARROW: a pointer window into the image or one view may also narrow, of any width. Its premises read the
+      representative, the least offset in the window that names the address; `val_ok`'s offset is at least that,
+      so the representative meets the window's `lt` bound too, and it lies in the narrowed window. Infer
+      (`infer_g::dnar`) narrows each such window that the edge's rows bound on both sides inside the old one, also
+      from two-variable rows with the other variable's bound substituted (`one_step`: `x <= y + 4, y <= k`). This
+      keeps copy_at's source pointer `rcx <= r13 + 4` bounded through `inc %rcx` (derive_secret, app_secrets,
+      verify_data and hkdf_expand_label_into pass af275; master_secret's copy_at context does not yet).
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
