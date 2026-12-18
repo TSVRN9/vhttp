@@ -951,6 +951,20 @@ already carry callee-saved facts through the callee's body. It is added only if 
     a store's or a load's slot by a span fact of `a.rel`, so L5 and L6 need it. At the cutover that `rel_ok` becomes
     `grel_ok`, with the span facts read from `g`.
   - `GEnt.rel` moves into `AbsState.rel`.
+  - **As built (CUTOVER, ruling CUT-R1).** Both domains stay until retirement; a cert picks one by `g`.
+    - `g` empty: `cert_ok` is the NUM form (`covered`, `ok_at`) as before.
+    - `g` nonempty: `cert_ok` drops `covered`/`ok_at` and rests on `gcert_ok`. `gedge_ok`/`gseed_ok` order states by
+      `le_base` (windows, kinds, taint), and each entry also proves `rel_in(at[k].rel, g[k].rel)`: the entry's NUM
+      facts are among its `GRel` facts (`fact_lf`) and it has no congruences. So `grel_ok ⇒ rel_ok`
+      (`sound_gthm::lemma_rel_in`), which carries the span facts `span_rel`/`rep_rel` read, and L5/L6 keep their
+      `rel_ok` antecedent unchanged.
+    - Soundness for `g` nonempty: `sound_gthm::lemma_cert_ct_g`, the run induction over `desc ∧ grel_ok`.
+    - Infer (`infer_g`, `infer_gfm`): the transfer is Fourier–Motzkin projection of `gprem_x`'s exact premises
+      onto the Post variables, with provenance, so each kept row is its own Farkas witness (gcd-normalised, so the
+      CG rounding is used). Join keeps the facts the other side entails, and widens after 6 joins. An entry whose
+      memory operand fails on windows gets the strongest entailed span fact, in both `g` and `at.rel`. Emission
+      checks every witness with the checker's own `farkas_x`/`cwit_x`/`dead_x`, drops the facts no witness
+      covers, and repeats. `infer` tries the NUM path first and falls back to gdom when `check_cert` rejects it.
 - **Retirement.**
   - **When:** once gdom's check is proved and infer's gdom certs pass every root that passes today (rsa_arith_ok
     included). This leaves one domain in the trusted checker.

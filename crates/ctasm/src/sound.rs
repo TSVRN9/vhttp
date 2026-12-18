@@ -739,6 +739,10 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
         steps_all(env(img, seed, cert.depth as nat)),
     ensures ct_asm(img, sym, seed, cert.depth as nat),
 {
+    if cert.g@.len() > 0 {
+        crate::sound_gthm::lemma_cert_ct_g(img, sym, seed, cert);
+        return;
+    }
     let d = cert.depth as nat;
     let e = env(img, seed, d);
     let at = cert.at@;

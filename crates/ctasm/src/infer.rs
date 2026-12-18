@@ -30,7 +30,7 @@ use vstd::prelude::*;
 
 verus! {
 
-fn hex(v: u64) -> (r: Vec<u8>) {
+pub fn hex(v: u64) -> (r: Vec<u8>) {
     let mut r: Vec<u8> = Vec::new();
     let mut k: u64 = 0;
     while k < 16
@@ -80,7 +80,7 @@ fn fetch(img: &Image, pc: u64) -> (r: Option<(crate::isa::Instr, usize)>) {
 }
 
 /// The `[start, end)` of the function symbol covering `pc`.
-fn fn_span(img: &Image, pc: u64) -> (r: Option<(u64, u64)>) {
+pub fn fn_span(img: &Image, pc: u64) -> (r: Option<(u64, u64)>) {
     let mut k = 0;
     while k < img.syms.len()
         invariant k <= img.syms.len(),
@@ -139,7 +139,7 @@ pub fn thr_range(ts: &Vec<i128>, jn: Range, w: Range) -> (r: Range) {
 }
 
 /// The widening `w` of a join `jn`, its numbers' bounds pulled to thresholds (`thr_range`).
-fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
+pub fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut w = w;
     let (ng, ns) = (w.gpr.len(), w.stk.len());
     let mut k = 0;
@@ -266,12 +266,24 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
     Ok((at, need, fuel))
 }
 
-pub fn infer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> (r: Result<Cert, Vec<u8>>) {
+/// The NUM path's certificate (no gdom part).
+fn infer_num(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> (r: Result<Cert, Vec<u8>>) {
     // pass 1 at the stack bound finds the depth `d` the root needs, pass 2 re-derives the entries at exactly `d`
     let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128) { Ok(x) => x, Err(e) => { return Err(e); } };
     match run(img, sym, seed, left, need) {
         Ok((at, need2, _)) => Ok(Cert { at, depth: if need2 > need { need2 } else { need }, g: Vec::new(), g0: None }),
         Err(e) => Err(e),
+    }
+}
+
+/// The NUM path's certificate if `check_cert` takes it, else one with a gdom part (`infer_g`, §16.7 cutover); the
+/// NUM path stays until gdom covers every root it does (the retirement, §16.7).
+pub fn infer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> (r: Result<Cert, Vec<u8>>) {
+    let r = infer_num(img, sym, seed, fuel);
+    match &r { Ok(c) => { if crate::judge::check_cert(img, sym, seed, c) { return r; } }, Err(_) => {} }
+    match crate::infer_g::ginfer(img, sym, seed, fuel) {
+        Ok(c) => Ok(c),
+        Err(e) => match r { Ok(c) => Ok(c), Err(e0) => Err(cat(e0.as_slice(), cat(b"; gdom: ", e.as_slice()).as_slice())) },
     }
 }
 

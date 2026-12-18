@@ -190,12 +190,13 @@ pub open spec fn ok_at(e: Env, at: Seq<(u64, AbsState)>, k: int) -> bool {
     }
 }
 
-/// §6.2: the seed is below an entry at the root's symbol value `sym`, and every entry is `ok_at`.
+/// §6.2: the seed is below an entry at the root's symbol value `sym`, and every entry is `ok_at`; with a gdom part
+/// (§16.7 cutover), that part's own cover (`gdom_cert::gcert_ok`) instead.
 pub open spec fn cert_ok(img: Image, sym: u64, seed: Seed, cert: Cert) -> bool {
     let e = env(img, seed, cert.depth as nat);
     let at = cert.at@;
-    &&& covered(at, sym, seed_state(seed), rel_none())
-    &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] ok_at(e, at, k)
+    &&& cert.g@.len() == 0 ==> covered(at, sym, seed_state(seed), rel_none())
+    &&& cert.g@.len() == 0 ==> forall|k: int| 0 <= k < at.len() ==> #[trigger] ok_at(e, at, k)
     &&& crate::gdom_cert::gcert_ok(img, sym, seed, cert)
 }
 
@@ -221,15 +222,17 @@ pub fn check_cert(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     ensures r ==> cert_ok(*img, sym, *seed, *cert),
 {
     hide(ok_at);
-    let s0 = crate::infer_call::seed_state_x(seed);
-    if !crate::judge_x::covered_x(&cert.at, sym, &s0, &s0.rel) { return false; }
-    let mut k = 0;
-    while k < cert.at.len()
-        invariant k <= cert.at@.len(), forall|j: int| 0 <= j < k ==> #[trigger] ok_at(env(*img, *seed, cert.depth as nat), cert.at@, j),
-        decreases cert.at.len() - k,
-    {
-        if !crate::judge_x::ok_at_x(img, seed, cert.depth, &cert.at, k) { return false; }
-        k += 1;
+    if cert.g.len() == 0 {
+        let s0 = crate::infer_call::seed_state_x(seed);
+        if !crate::judge_x::covered_x(&cert.at, sym, &s0, &s0.rel) { return false; }
+        let mut k = 0;
+        while k < cert.at.len()
+            invariant k <= cert.at@.len(), forall|j: int| 0 <= j < k ==> #[trigger] ok_at(env(*img, *seed, cert.depth as nat), cert.at@, j),
+            decreases cert.at.len() - k,
+        {
+            if !crate::judge_x::ok_at_x(img, seed, cert.depth, &cert.at, k) { return false; }
+            k += 1;
+        }
     }
     crate::gdom_cert::gcert_x(img, sym, seed, cert)
 }

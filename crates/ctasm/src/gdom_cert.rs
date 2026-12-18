@@ -12,8 +12,8 @@ use crate::infer_call::{seed_state_x, wf_x};
 use crate::isa::Instr;
 use crate::judge_x::insn_at_x;
 use crate::post_x::{post_x, ranges_ok_x};
-use crate::rel::{NumRel, Var};
-use crate::rel_x::{compat_x, rel_le_cert_x, rel_post_x};
+use crate::rel::{Fact, NumRel, Var};
+use crate::rel_x::compat_x;
 use crate::taint_ops::le_base_x;
 use crate::gdom::*;
 use crate::seed::Seed;
@@ -28,11 +28,11 @@ use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
-use crate::rel::{compat, rel_none, rel_post};
+use crate::rel::{compat, NumRelS};
 #[cfg(verus_keep_ghost)]
 use crate::post_x::succ_v;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::le_cert;
+use crate::taint_ops::le_base;
 
 verus! {
 
@@ -57,7 +57,7 @@ pub open spec fn gedge_ok(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int
         EdgeWit::Dead(w) => farkas_dead(p, w),
         EdgeWit::To { k: k2, j2, fw, cw } => {
             &&& (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
-            &&& le_cert(b, rel_post(e, i, pc, n, a, j, b), at[k2 as int].1@)
+            &&& le_base(b, at[k2 as int].1@)
             &&& tgt_cov(j2_prem(p, ne_lin(i, pc, n, a, j, b), j2), b, at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
         },
     }
@@ -86,20 +86,38 @@ pub open spec fn gseed_ok(sym: u64, seed: Seed, at: Seq<(u64, AbsState)>, g: Seq
     match w {
         Some(EdgeWit::To { k, j2: None, fw, cw }) => {
             &&& (k as int) < at.len() && at[k as int].0 == sym
-            &&& le_cert(seed_state(seed), rel_none(), at[k as int].1@)
+            &&& le_base(seed_state(seed), at[k as int].1@)
             &&& tgt_cov(seed_prem(seed), seed_state(seed), at[k as int].1@, g[k as int].rel@, fw@, cw@)
         },
         _ => false,
     }
 }
 
-/// §16.2: no gdom part, or a gdom part every entry and the seed meet.
+/// A NUM fact as a general one (`lin` is `glin` of its three terms).
+pub open spec fn fact_lf(g: Fact) -> LF<Var> {
+    LF { ts: seq![(g.t0.v, g.t0.a as int), (g.t1.v, g.t1.a as int), (g.t2.v, g.t2.a as int)], c: g.c as int }
+}
+
+/// §16.7 cutover: an entry's NUM facts (what `judge_mem::span_rel` and `judge_sse::rep_rel` read) are facts of its
+/// `GRel`, and it has no NUM congruence; so `grel_ok` gives `rel_ok`.
+pub open spec fn rel_in(r: NumRelS, ga: GRelS) -> bool {
+    r.cong.len() == 0 && forall|j: int| 0 <= j < r.facts.len() ==> ga.fs.contains(fact_lf(#[trigger] r.facts[j]))
+}
+
+/// §16.2: no gdom part, or a gdom part every entry and the seed meet. With one, the gdom part carries the induction
+/// (§16.7): each successor is dead or below an entry in the window order (`le_base`) with that entry's facts, and the
+/// NUM facts are the `GRel`'s (`rel_in`); `judge::cert_ok` drops the NUM path's `ok_at` then.
 pub open spec fn gcert_ok(img: Image, sym: u64, seed: Seed, cert: Cert) -> bool {
     let (e, at, g) = (env(img, seed, cert.depth as nat), cert.at@, cert.g@);
     g.len() == 0 || {
         &&& g.len() == at.len() && gseed_ok(sym, seed, at, g, cert.g0)
-        &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] gok_at(e, at, g, k)
+        &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] gent(e, at, g, k)
     }
+}
+
+/// Entry `k` meets its gdom part, and its NUM facts are `GRel` facts.
+pub open spec fn gent(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int) -> bool {
+    gok_at(e, at, g, k) && rel_in(at[k].1@.rel, g[k].rel@)
 }
 
 // ---- exec ----
@@ -207,9 +225,7 @@ pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
             let s0 = seed_state_x(seed);
             let c = &cert.at[k as usize].1;
             if s0.gpr.len() != 16 || c.gpr.len() != 16 { return false; }
-            let none = NumRel { facts: Vec::new(), cong: Vec::new() };
-            assert(none@ =~= rel_none());
-            if !(le_base_x(&s0, c) && rel_le_cert_x(&s0, &none, c)) { return false; }
+            if !le_base_x(&s0, c) { return false; }
             let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return false; } };
             let p = match p_link_x(&s0, &seed.views) { Some(l) => pcat_x(p, l), None => { return false; } };
             tgt_cov_x(&p, &s0, c, &cert.g[k as usize].rel, fw, cw)
@@ -236,8 +252,7 @@ fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n
             if k2 >= cert.at.len() as u64 || cert.at[k2 as usize].0 != succ[j].0 { return false; }
             let c = &cert.at[k2 as usize].1;
             if b.gpr.len() != 16 || c.gpr.len() != 16 { return false; }
-            let rp = rel_post_x(img, seed, cert.depth, i, pc, n, a, j, b);
-            if !(le_base_x(b, c) && rel_le_cert_x(b, &rp, c)) { return false; }
+            if !le_base_x(b, c) { return false; }
             let d = match ne_lin_x(i, pc, n, a, j, b) { Some(d) => d, None => { return false; } };
             let q = match j2_prem_x(p, &d, j2) { Some(q) => q, None => { return false; } };
             tgt_cov_x(&q, b, c, &cert.g[k2 as usize].rel, fw, cw)
@@ -272,6 +287,49 @@ pub fn gok_at_x(img: &Image, seed: &Seed, cert: &Cert, k: usize) -> (r: bool)
     true
 }
 
+/// `fact_lf(f)` is `g`.
+fn is_lf_x(f: Fact, g: &GF) -> (r: bool)
+    ensures r ==> g@ == fact_lf(f),
+{
+    if g.ts.len() != 3 || g.c != f.c { return false; }
+    let ts = [f.t0, f.t1, f.t2];
+    let mut x = 0;
+    while x < 3
+        invariant x <= 3, g.ts@.len() == 3, ts@ == seq![f.t0, f.t1, f.t2],
+            forall|q: int| 0 <= q < x ==> #[trigger] tsv(g.ts@)[q] == fact_lf(f).ts[q],
+        decreases 3 - x,
+    {
+        let t = ts[x];
+        if !(crate::rel_x::eq_var(g.ts[x].0, t.v) && g.ts[x].1 == t.a as i128) { return false; }
+        x += 1;
+    }
+    assert(tsv(g.ts@) =~= fact_lf(f).ts);
+    true
+}
+
+/// `rel_in`.
+fn rel_in_x(r: &NumRel, ga: &GRel) -> (res: bool)
+    ensures res ==> rel_in(r@, ga@),
+{
+    if r.cong.len() != 0 { return false; }
+    let mut j = 0;
+    while j < r.facts.len()
+        invariant j <= r.facts@.len(), forall|q: int| 0 <= q < j ==> ga@.fs.contains(fact_lf(#[trigger] r@.facts[q])),
+        decreases r.facts.len() - j,
+    {
+        let f = r.facts[j];
+        let mut x = 0;
+        while x < ga.fs.len() && !is_lf_x(f, &ga.fs[x])
+            invariant x <= ga.fs@.len(),
+            decreases ga.fs.len() - x,
+        { x += 1; }
+        if x == ga.fs.len() { return false; }
+        assert(ga@.fs[x as int] == fact_lf(f));
+        j += 1;
+    }
+    true
+}
+
 /// `gcert_ok`.
 pub fn gcert_x(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     ensures r ==> gcert_ok(*img, sym, *seed, *cert),
@@ -281,10 +339,14 @@ pub fn gcert_x(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     if cert.g.len() != cert.at.len() || !gseed_x(sym, seed, cert) { return false; }
     let mut k = 0;
     while k < cert.at.len()
-        invariant k <= cert.at@.len(), cert.g@.len() == cert.at@.len(), forall|j: int| 0 <= j < k ==> #[trigger] gok_at(env(*img, *seed, cert.depth as nat), cert.at@, cert.g@, j),
+        invariant k <= cert.at@.len(), cert.g@.len() == cert.at@.len(),
+            forall|j: int| 0 <= j < k ==> #[trigger] gent(env(*img, *seed, cert.depth as nat), cert.at@, cert.g@, j),
         decreases cert.at.len() - k,
     {
         if !gok_at_x(img, seed, cert, k) { return false; }
+        if !rel_in_x(&cert.at[k].1.rel, &cert.g[k].rel) { return false; }
+        assert(cert.at@[k as int].1@.rel == cert.at[k as int].1.rel@);
+        assert(gent(env(*img, *seed, cert.depth as nat), cert.at@, cert.g@, k as int));
         k += 1;
     }
     true

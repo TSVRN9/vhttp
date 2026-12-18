@@ -36,12 +36,8 @@ pub proof fn theorem_cert_ct(img: Image, sym: u64, seed: Seed, cert: Cert)
     lemma_step_ctl(e);
     lemma_step_sh_ar_fl(e);
     lemma_step_sse_str(e);
+    // a certificate with a gdom part goes through the general domain's composition (§16.7, `sound_gthm`)
     lemma_cert_ct_steps(img, sym, seed, cert);
-    // The general domain's composition (§16.5); the cutover feeds it to the step lemma.
-    assert(crate::gdom_sound::g_steps(e) && crate::gdom_sound::st_gedge(e) && crate::gdom_sound::st_gseed(e)) by {
-        crate::gdom_sound_cert::lemma_st_gdom();
-        crate::gdom_sound_cert::lemma_gdom(e);
-    }
 }
 
 } // verus!

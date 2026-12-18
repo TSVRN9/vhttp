@@ -1060,6 +1060,22 @@ proof fn lemma_rel_alu_d(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: Abs
     }
 }
 
+/// `lemma_rel_alu` for an instruction that writes `d`.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_alu_w(e: Env, f: Frame, i: Instr, a: AbsSt, b: AbsSt, b2: AbsSt, s: MState, t: MState, d: Gpr)
+    requires
+        alu_cls(i), wd(i) == Some(d), desc(e, f, a, s), rel_ok(e, f, a, s), desc(e, f, b, t), frame_alu(i, s, t), val_alu(i, s, t),
+        s.gpr.len() == 16, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk, b2.rel == rel_post_alu(i, a, b),
+        forall|j: int| 0 <= j < kept(a, b, kill_alu(i)).facts.len() ==> holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill_alu(i)).facts[j]),
+        forall|j: int| 0 <= j < kept(a, b, kill_alu(i)).cong.len() ==> cong_holds(nu(e, f, b2, t), #[trigger] kept(a, b, kill_alu(i)).cong[j]),
+    ensures rel_ok(e, f, b2, t),
+{
+    assert forall|v: Var| keep_v(a, b, kill_alu(i), v) implies #[trigger] nu(e, f, b2, t)(v) == nu(e, f, a, s)(v) by {
+        lemma_kept_val(e, f, i, a, b, b2, s, t, v);
+    }
+    lemma_rel_alu_d(e, f, i, a, b, b2, s, t, d);
+}
+
 /// `sound::rel_one` for `rel_alu::alu_cls`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -1088,10 +1104,7 @@ pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
     lemma_rel_kill(e, f, a, b, b2, s, t, kl);
     if let Some(d) = wd(i) {
         assert(desc(e, f, b, t));
-        assert forall|v: Var| keep_v(a, b, kill_alu(i), v) implies #[trigger] nu(e, f, b2, t)(v) == nu(e, f, a, s)(v) by {
-            lemma_kept_val(e, f, i, a, b, b2, s, t, v);
-        }
-        lemma_rel_alu_d(e, f, i, a, b, b2, s, t, d);
+        lemma_rel_alu_w(e, f, i, a, b, b2, s, t, d);
     } else {
         reveal(rel_ok);
         assert(b2.rel == kept(a, b, kl));
