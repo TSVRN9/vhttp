@@ -34,9 +34,11 @@ fn seal_open_ct_every_pn_len() {
 fn reset_scan_vectors() {
     let t1 = hex("00112233445566778899aabbccddeeff");
     let t2 = hex("0f0e0d0c0b0a09080706050403020100");
-    let toks = [t1.clone(), t2.clone()].concat();
-    assert!(reset_scan(&toks, &[0, 1], &t2.clone().try_into().unwrap()));
-    assert!(!reset_scan(&toks, &[0, 1], &t1.try_into().unwrap()));
+    let mut toks = [0u8; 128];
+    toks[..32].copy_from_slice(&[t1.clone(), t2.clone()].concat());
+    let live = [0, 1, 0, 0, 0, 0, 0, 0];
+    assert!(reset_scan(&toks, &live, &t2.clone().try_into().unwrap()));
+    assert!(!reset_scan(&toks, &live, &t1.try_into().unwrap()));
 }
 
 // The `_into` roots' vectors (tools/ct-driver/selftest.txt): seal_ct_into's packet, its staging buffer u (the header

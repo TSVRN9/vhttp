@@ -55,6 +55,7 @@ pub open spec fn sse_val(op: Sse, d: u128, s: u128, imm: u8) -> Option<u128> {
         Sse::Punpckhbw => Some(unpack(true, 8, d, s)),
         Sse::Punpckhdq => Some(unpack(true, 32, d, s)),
         Sse::Pcmpeqb => Some(pack(8, 16, |j: nat| if lane(d, 8, j) == lane(s, 8, j) { 255 } else { 0 }) as u128),
+        Sse::Pcmpeqd => Some(pack(32, 4, |j: nat| if lane(d, 32, j) == lane(s, 32, j) { 0xffff_ffff } else { 0 }) as u128),
         Sse::Pcmpgtb => Some(pack(8, 16, |j: nat| if sxn(8, lane(d, 8, j)) > sxn(8, lane(s, 8, j)) { 255 } else { 0 }) as u128),
         Sse::Packuswb => Some(pack(8, 16, |j: nat| if j < 8 { usat8(sxn(16, lane(d, 16, j))) }
             else { usat8(sxn(16, lane(s, 16, (j - 8) as nat))) }) as u128),
@@ -240,12 +241,14 @@ pub open spec fn exec_sse(ctx: Ctx, i: Instr, s: MState) -> Option<(MState, Seq<
     }
 }
 
-/// SDM witnesses on concrete 128-bit inputs: PCMPEQB (0xff per equal byte), PXOR/PAND/PANDN/POR, PADDB/PADDQ (lane
+/// SDM witnesses on concrete 128-bit inputs: PCMPEQB (0xff per equal byte), PCMPEQD (per equal dword), PXOR/PAND/PANDN/POR, PADDB/PADDQ (lane
 /// wraparound), PSHUFD (`imm` 0x1b reverses the dwords), PUNPCKLBW, and the lane and whole-register shifts.
 proof fn witness_sse_lanes()
     ensures
         sse_val(Sse::Pcmpeqb, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccdd00ff, 0)
             == Some(0xffffffffffffffff00ffffffffff00ffu128),
+        sse_val(Sse::Pcmpeqd, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccddeeff, 0)
+            == Some(0xffffffffffffffff00000000ffffffffu128),
         sse_val(Sse::Pxor, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
             == Some(0xfedcba9876543210fedcba9876543210u128),
         sse_val(Sse::Pand, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0)
@@ -265,6 +268,7 @@ proof fn witness_sse_lanes()
 {
     reveal(vstd::arithmetic::power::pow);
     assert(sse_val(Sse::Pcmpeqb, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccdd00ff, 0) == Some(0xffffffffffffffff00ffffffffff00ffu128)) by (compute_only);
+    assert(sse_val(Sse::Pcmpeqd, 0x00112233445566778899aabbccddeeff, 0x00112233445566770099aabbccddeeff, 0) == Some(0xffffffffffffffff00000000ffffffffu128)) by (compute_only);
     assert(sse_val(Sse::Pxor, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0xfedcba9876543210fedcba9876543210u128)) by (compute_only);
     assert(sse_val(Sse::Pand, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0x0123456789abcdef0000000000000000u128)) by (compute_only);
     assert(sse_val(Sse::Pandn, 0x0123456789abcdeffedcba9876543210, 0xffffffffffffffff0000000000000000, 0) == Some(0xfedcba98765432100000000000000000u128)) by (compute_only);

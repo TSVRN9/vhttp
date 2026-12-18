@@ -185,6 +185,8 @@ pub fn sse_mask_x(op: Sse, d: u16, s: u16, imm: u8, same: bool) -> (r: Option<u1
 {
     match op {
         Sse::Pxor | Sse::Xorps | Sse::Xorpd | Sse::Pcmpeqb => Some(if same { 0 } else { d | s }),
+        // a dword lane: one secret byte decides all four result bytes
+        Sse::Pcmpeqd => Some(if same { 0 } else { elem16_x(d | s, 4) }),
         Sse::Pand | Sse::Pandn | Sse::Por | Sse::Pcmpgtb | Sse::Paddb => Some(d | s),
         Sse::Paddq => Some(elem16_x(d | s, 8)),
         Sse::Punpcklbw => Some(unpack16_x(false, 1, d, s)),

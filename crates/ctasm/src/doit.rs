@@ -20,7 +20,7 @@ pub open spec fn doit_sse(op: Sse, ps: PsKind) -> bool {
         Sse::Movd | Sse::Movq | Sse::Movaps | Sse::Movups | Sse::Movdqa | Sse::Movdqu => true, // MOVD, MOVQ, MOVAPS, MOVUPS, MOVDQA, MOVDQU
         Sse::Pxor | Sse::Pand | Sse::Pandn | Sse::Por | Sse::Xorps => true, // PXOR, PAND, PANDN, POR, XORPS
         Sse::Punpcklbw | Sse::Punpcklwd | Sse::Punpckldq | Sse::Punpcklqdq | Sse::Punpckhbw | Sse::Punpckhdq => true, // PUNPCK*
-        Sse::Pcmpeqb | Sse::Pcmpgtb | Sse::Packuswb | Sse::Paddb | Sse::Paddq => true, // PCMPEQB, PCMPGTB, PACKUSWB, PADDB, PADDQ
+        Sse::Pcmpeqb | Sse::Pcmpeqd | Sse::Pcmpgtb | Sse::Packuswb | Sse::Paddb | Sse::Paddq => true, // PCMPEQD, PCMPEQB, PCMPGTB, PACKUSWB, PADDB, PADDQ
         Sse::Pshufd | Sse::Pshuflw | Sse::Pshufhw | Sse::Pinsrw | Sse::Pmovmskb => true, // PSHUFD, PSHUFLW, PSHUFHW, PINSRW, PMOVMSKB
         Sse::PsImm => doit_ps(ps),
         Sse::Movsd | Sse::Movupd | Sse::Xorpd => false, // not named (MOVSD is the string form; no MOVUPD, XORPD)

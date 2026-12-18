@@ -4,7 +4,7 @@
 //!   successor to `a`: a refined window lies inside the old one, R-A1), minus those on the register a `cmovcc`
 //!   writes.
 //! - `jcc`: a 64-bit `cmp p, q` (two registers, or a register and a stack slot) gives `p rel q` on each edge as a
-//!   linear fact when both read as unsigned values in the successor (`uv`). On a `!=` edge a kept `p - q <= 0`
+//!   linear fact when both read as unsigned values in the successor (`uvl`: a number, or a slice length, NUM-B). On a `!=` edge a kept `p - q <= 0`
 //!   becomes `p - q + 1 <= 0`, or `+ 2^t` when `p` and `q` have the same congruence mod `2^t` (N3). A `jcc` whose
 //!   target is its fall-through refines neither edge (the run's successor index is not determined by its pc).
 //! - `cmovcc dst, y` (64-bit) after `cmp` of `dst` and `y`: the result is `y`, or `dst` when the not-taken relation
@@ -45,6 +45,12 @@ pub open spec fn cmp_vars(c: Option<CmpFact>) -> Option<(Var, Var)> {
 
 /// `v`'s representative is the unsigned value it describes: a number in `[0, 2^64)`.
 pub open spec fn uv(v: AbsVal) -> bool { v.kind is Num && 0 <= v.range.lo && v.range.hi < two64() }
+
+/// `uv`, or a view's length plus an offset in `[0, 2^63)` (NUM-B): a length is at most `user_top` (`frame_ok`), so the
+/// representative `len + o` is the unsigned value too. A `cmp` of an index against a slice length reads it.
+pub open spec fn uvl(v: AbsVal) -> bool {
+    uv(v) || (v.kind matches Kind::Ptr(Region::Len(_)) && 0 <= v.range.lo && v.range.hi < 0x8000_0000_0000_0000)
+}
 
 /// `ap*p + aq*q + c <= 0`.
 pub open spec fn fact2(p: Var, ap: i64, q: Var, aq: i64, c: i128) -> Fact {
@@ -87,7 +93,7 @@ pub open spec fn ne_facts(k: NumRelS, p: Var, q: Var) -> Seq<Fact> {
 /// What `p r q` adds to the kept facts `k`, when both read as unsigned values in the successor `b`.
 pub open spec fn gen(b: AbsSt, cv: Option<(Var, Var)>, r: Rel, k: NumRelS) -> Seq<Fact> {
     match cv {
-        Some((p, q)) => if uv(var_av(b.gpr, b.stk, p)) && uv(var_av(b.gpr, b.stk, q)) {
+        Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
             if r is Ne { ne_facts(k, p, q) } else { rel_facts(r, p, q) }
         } else {
             seq![]
@@ -174,10 +180,13 @@ pub fn cmp_vars_x(c: Option<CmpFact>) -> (r: Option<(Var, Var)>)
     }
 }
 
-fn uv_x(v: AbsVal) -> (r: bool)
-    ensures r == uv(v),
+fn uvl_x(v: AbsVal) -> (r: bool)
+    ensures r == uvl(v),
 {
-    eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi <= 0xffff_ffff_ffff_ffff
+    match v.kind {
+        Kind::Ptr(Region::Len(_)) => 0 <= v.range.lo && v.range.hi < 0x8000_0000_0000_0000,
+        _ => eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi <= 0xffff_ffff_ffff_ffff,
+    }
 }
 
 fn fact2_x(p: Var, ap: i64, q: Var, aq: i64, c: i128) -> (r: Fact)
@@ -253,7 +262,7 @@ fn gen_x(b: &AbsState, cv: Option<(Var, Var)>, r: &Rel, k: &NumRel, out: &mut Ve
 {
     let ghost o = out@;
     if let Some((p, q)) = cv {
-        if uv_x(var_av_x(&b.gpr, &b.stk, p)) && uv_x(var_av_x(&b.gpr, &b.stk, q)) {
+        if uvl_x(var_av_x(&b.gpr, &b.stk, p)) && uvl_x(var_av_x(&b.gpr, &b.stk, q)) {
             match r {
                 Rel::Ne => { ne_facts_x(k, p, q, out); },
                 _ => { rel_facts_x(r, p, q, out); },

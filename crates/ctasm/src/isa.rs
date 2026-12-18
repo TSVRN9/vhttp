@@ -60,7 +60,7 @@ pub enum Sse {
     Movd, Movq, Movaps, Movups, Movdqa, Movdqu, Movsd, Movupd,
     Pxor, Pand, Pandn, Por, Xorps, Xorpd,
     Punpcklbw, Punpcklwd, Punpckldq, Punpcklqdq, Punpckhbw, Punpckhdq,
-    Pcmpeqb, Pcmpgtb, Packuswb, Paddb, Paddq,
+    Pcmpeqb, Pcmpeqd, Pcmpgtb, Packuswb, Paddb, Paddq,
     Pshufd, Pshuflw, Pshufhw, Pinsrw, Pmovmskb,
     PsImm,
 }

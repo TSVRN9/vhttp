@@ -207,12 +207,18 @@ proof fn lemma_fk_sse(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::se
     }
 }
 
-/// `setcc`, `bt*` on a register.
+/// `setcc` (on a register or to memory), `bt*` on a register.
 #[verifier::spinoff_prover]
 proof fn lemma_fk_flag(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::Leak>)
     requires kcls(i), i is Setcc || i is Bit, u.gpr.len() == 16, crate::sem_flag::exec_flag(ctx, i, u) == Some((t, l)),
     ensures gfr(i, u, t), mfr(i, u, t),
 {
+    if let Instr::Setcc { c, dst: Opnd::Mem(m) } = i {
+        let v: u64 = if crate::sem_core::cond(c, u.flags)->Some_0 { 1 } else { 0 };
+        lemma_wo(u, Opnd::Mem(m), Width::W1, v, u.rip, t, l);
+        assert(kst(i) == Some((m, 1nat)));
+        assert(t.mem == put_bytes(u.mem, ea(u, kst(i)->Some_0.0, u.rip), kst(i)->Some_0.1, v as nat));
+    }
 }
 
 /// `shld`, `shrd` on a register.

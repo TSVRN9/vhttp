@@ -336,8 +336,9 @@ pub fn too_deep(a: &AbsState) -> (r: bool) {
 pub fn stack_need(a: &AbsState, cur: u64) -> (r: u64) {
     if a.gpr.len() != 16 { return cur; }
     let lo = a.gpr[4].range.lo;
-    if lo >= 0 || lo < -MAX_STACK { return cur; }
-    let d = (-lo) as u64 + 128;
+    if lo < -MAX_STACK { return cur; }
+    // a leaf that never moves rsp still writes its red zone
+    let d = (if lo < 0 { -lo } else { 0 }) as u64 + 128;
     if d > cur { d } else { cur }
 }
 
