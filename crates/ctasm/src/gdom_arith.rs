@@ -536,35 +536,24 @@ proof fn lemma_snap_at(n: spec_fn(EV) -> int, p: Prem, j: Snap)
 pub proof fn lemma_jprem_at(n: spec_fn(EV) -> int, p: Prem, js: Seq<Snap>)
     requires prem_holds(n, p),
     ensures prem_holds(n, jprem(p, js)),
+    decreases js.len(),
 {
-    let q = jprem(p, js);
-    let (a, b) = (p.pi.len() as int, js.len() as int);
-    assert forall|j: int| 0 <= j < js.len() implies gholds(n, #[trigger] snap_hi(p, js[j])) && gholds(n, snap_lo(p, js[j]))
-        && gzero(n, snap_eq(p, js[j])) by {
-        lemma_snap_at(n, p, js[j]);
-    }
-    assert forall|j: int| 0 <= j < q.pi.len() implies gholds(n, #[trigger] q.pi[j]) by {
-        if j < a {
-            assert(q.pi[j] == p.pi[j]);
-            assert(gholds(n, p.pi[j]));
-        } else if j < a + b {
-            assert(q.pi[j] == snap_hi(p, js[j - a]));
-            assert(gholds(n, snap_hi(p, js[j - a])));
-        } else {
-            assert(q.pi[j] == snap_lo(p, js[j - a - b]));
-            assert(gholds(n, snap_hi(p, js[j - a - b])));
+    if js.len() > 0 {
+        lemma_jprem_at(n, p, js.drop_last());
+        let q = jprem(p, js.drop_last());
+        let j = js.last();
+        lemma_snap_at(n, q, j);
+        let r = jadd(q, j);
+        assert forall|k: int| 0 <= k < r.pi.len() implies gholds(n, #[trigger] r.pi[k]) by {
+            if k < q.pi.len() { assert(r.pi[k] == q.pi[k]); assert(gholds(n, q.pi[k])); }
+            else if k == q.pi.len() { assert(r.pi[k] == snap_hi(q, j)); }
+            else { assert(r.pi[k] == snap_lo(q, j)); }
         }
-    }
-    assert forall|j: int| 0 <= j < q.pe.len() implies gzero(n, #[trigger] q.pe[j]) by {
-        if j < p.pe.len() {
-            assert(q.pe[j] == p.pe[j]);
-            assert(gzero(n, p.pe[j]));
-        } else {
-            assert(q.pe[j] == snap_eq(p, js[j - p.pe.len()]));
-            assert(gholds(n, snap_hi(p, js[j - p.pe.len()])));
+        assert forall|k: int| 0 <= k < r.pe.len() implies gzero(n, #[trigger] r.pe[k]) by {
+            if k < q.pe.len() { assert(r.pe[k] == q.pe[k]); assert(gzero(n, q.pe[k])); } else { assert(r.pe[k] == snap_eq(q, j)); }
         }
+        assert forall|k: int| 0 <= k < r.pc.len() implies gcong(n, #[trigger] r.pc[k]) by { assert(gcong(n, q.pc[k])); }
     }
-    assert forall|j: int| 0 <= j < q.pc.len() implies gcong(n, #[trigger] q.pc[j]) by { assert(gcong(n, p.pc[j])); }
 }
 
 // ---- the accumulator (gdom_check_x) ----

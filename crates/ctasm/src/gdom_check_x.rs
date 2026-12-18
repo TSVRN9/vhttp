@@ -452,66 +452,28 @@ fn snap_x(p: &PremX, j: &Snap) -> (r: Option<(LFX, LFX, LFX)>)
 pub fn jprem_x(p: PremX, js: &Vec<Snap>) -> (r: Option<PremX>)
     ensures r matches Some(q) ==> q@ == jprem(p@, js@),
 {
-    let mut hs: Vec<LFX> = Vec::new();
-    let mut ls: Vec<LFX> = Vec::new();
-    let mut es: Vec<LFX> = Vec::new();
+    let ghost p0 = p@;
+    let mut q = p;
     let mut k: usize = 0;
     while k < js.len()
-        invariant
-            k <= js@.len(), hs@.len() == k, ls@.len() == k, es@.len() == k,
-            forall|q: int| 0 <= q < k ==> (#[trigger] hs@[q])@ == snap_hi(p@, js@[q]) && ls@[q]@ == snap_lo(p@, js@[q])
-                && es@[q]@ == snap_eq(p@, js@[q]),
+        invariant k <= js@.len(), q@ == jprem(p0, js@.subrange(0, k as int)),
         decreases js.len() - k,
     {
-        match snap_x(&p, &js[k]) {
-            Some((h, l, e)) => { hs.push(h); ls.push(l); es.push(e); },
-            None => { return None; },
+        let (h, l, e) = match snap_x(&q, &js[k]) { Some(x) => x, None => { return None; } };
+        let ghost q0 = q@;
+        q.pi.push(h);
+        q.pi.push(l);
+        q.pe.push(e);
+        proof {
+            let s1 = js@.subrange(0, k + 1);
+            assert(s1.drop_last() =~= js@.subrange(0, k as int));
+            assert(s1.last() == js@[k as int]);
+            assert(q@.pi =~= jadd(q0, js@[k as int]).pi);
+            assert(q@.pe =~= jadd(q0, js@[k as int]).pe);
         }
         k += 1;
     }
-    let ghost (p0, h0, l0, e0, pi0, pe0) = (p@, hs@, ls@, es@, p.pi@, p.pe@);
-    let mut q = p;
-    q.pi.append(&mut hs);
-    q.pi.append(&mut ls);
-    q.pe.append(&mut es);
-    proof {
-        let j0 = jprem(p0, js@);
-        let (a, b) = (pi0.len() as int, js@.len() as int);
-        assert(q.pi@ =~= pi0 + h0 + l0);
-        assert(q.pe@ =~= pe0 + e0);
-        assert(q@.pi =~= j0.pi) by {
-            assert forall|x: int| 0 <= x < j0.pi.len() implies #[trigger] q@.pi[x] == j0.pi[x] by {
-                assert(q@.pi[x] == q.pi@[x]@);
-                if x < a {
-                    assert(p0.pi[x] == pi0[x]@);
-                    assert(q.pi@[x] == pi0[x]);
-                    assert(j0.pi[x] == p0.pi[x]);
-                } else if x < a + b {
-                    assert(q.pi@[x] == h0[x - a]);
-                    assert(h0[x - a]@ == snap_hi(p0, js@[x - a]));
-                    assert(j0.pi[x] == snap_hi(p0, js@[x - a]));
-                } else {
-                    assert(q.pi@[x] == l0[x - a - b]);
-                    assert(h0[x - a - b]@ == snap_hi(p0, js@[x - a - b]));
-                    assert(j0.pi[x] == snap_lo(p0, js@[x - a - b]));
-                }
-            }
-        }
-        assert(q@.pe =~= j0.pe) by {
-            assert forall|x: int| 0 <= x < j0.pe.len() implies #[trigger] q@.pe[x] == j0.pe[x] by {
-                assert(q@.pe[x] == q.pe@[x]@);
-                if x < pe0.len() {
-                    assert(p0.pe[x] == pe0[x]@);
-                    assert(q.pe@[x] == pe0[x]);
-                    assert(j0.pe[x] == p0.pe[x]);
-                } else {
-                    assert(q.pe@[x] == e0[x - pe0.len()]);
-                    assert(h0[x - pe0.len()]@ == snap_hi(p0, js@[x - pe0.len()]));
-                    assert(j0.pe[x] == snap_eq(p0, js@[x - pe0.len()]));
-                }
-            }
-        }
-    }
+    proof { assert(js@.subrange(0, js@.len() as int) =~= js@); }
     Some(q)
 }
 

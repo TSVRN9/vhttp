@@ -296,14 +296,17 @@ pub open spec fn snap_eq(p: Prem, j: Snap) -> LF<EV> {
     if snap_ok(p, j) && j.lo2 == j.hi2 { LF { ts: etsv(j.ts@), c: -(j.lo2 as int) } } else { ftriv() }
 }
 
-/// `p` with J's premises of each of `js` (each checked against `p`): `snap_hi`s then `snap_lo`s after `p.pi`,
-/// `snap_eq`s after `p.pe`.
-pub open spec fn jprem(p: Prem, js: Seq<Snap>) -> Prem {
-    Prem {
-        pi: p.pi + js.map_values(|j: Snap| snap_hi(p, j)) + js.map_values(|j: Snap| snap_lo(p, j)),
-        pe: p.pe + js.map_values(|j: Snap| snap_eq(p, j)),
-        pc: p.pc,
-    }
+/// `q` with J's premises for `j` (checked against `q`): `snap_hi`, `snap_lo` after `q.pi`, `snap_eq` after `q.pe`.
+pub open spec fn jadd(q: Prem, j: Snap) -> Prem {
+    Prem { pi: q.pi.push(snap_hi(q, j)).push(snap_lo(q, j)), pe: q.pe.push(snap_eq(q, j)), pc: q.pc }
+}
+
+/// `p` with J's premises of each of `js` in turn, each checked against `p` and the earlier ones' (so a J may use one
+/// before it): J `k` adds `pi` entries `2k`, `2k + 1` and `pe` entry `k` past `p`'s.
+pub open spec fn jprem(p: Prem, js: Seq<Snap>) -> Prem
+    decreases js.len(),
+{
+    if js.len() == 0 { p } else { jadd(jprem(p, js.drop_last()), js.last()) }
 }
 
 } // verus!

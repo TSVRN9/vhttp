@@ -5,7 +5,7 @@ use crate::decode_core::gpr_of_x;
 use crate::gdom::*;
 use crate::isa::*;
 use crate::judge_ctl::Rel;
-use crate::post_xv::gpr_ix;
+use crate::post_xv::{gpr_ix, wmod_x};
 use crate::refine_ctl_x::rel_of_x;
 use crate::rel::Var;
 use crate::rel_alu::{narrow_x, uv_x};
@@ -26,6 +26,8 @@ use crate::rel_alu::{gi, narrow};
 use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::two64;
+#[cfg(verus_keep_ghost)]
+use crate::sem_core::wmod;
 
 verus! {
 
@@ -456,6 +458,61 @@ fn car_x(r: Rel, x: Gpr, o: Opnd, sub: bool, out: &mut Vec<LFX>)
     proof { assert(vlf(out@) =~= o0 + car_lf(r, x, o, sub)); }
 }
 
+/// `fits_w`.
+fn fits_w_x(v: AbsVal, w: Width) -> (r: bool)
+    ensures r == fits_w(v, w),
+{
+    if matches!(w, Width::W16) { false } else if matches!(w, Width::W8) { uvl_x(v) } else { uv_x(v) && v.range.hi < wmod_x(w) }
+}
+
+/// `imm_lf` (`k` below `2^64`).
+fn imm_x(r: Rel, x: Gpr, k: i128, out: &mut Vec<LFX>)
+    requires 0 <= k <= two64(),
+    ensures vlf(final(out)@) == vlf(old(out)@) + imm_lf(r, x, k as int),
+{
+    let ghost o0 = vlf(out@);
+    let v = EV::Pre(Var::G(x));
+    match r {
+        Rel::Lt => push_lf(out, t1(v, 1), 1 - k),
+        Rel::Le => push_lf(out, t1(v, 1), -k),
+        Rel::Gt => push_lf(out, t1(v, -1), k + 1),
+        Rel::Ge => push_lf(out, t1(v, -1), k),
+        Rel::Eq => { push_lf(out, t1(v, 1), -k); push_lf(out, t1(v, -1), k); },
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o0 + imm_lf(r, x, k as int)); }
+}
+
+/// `p_imm`.
+fn p_imm_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState, out: &mut Vec<LFX>)
+    requires a@.gpr.len() == 16,
+    ensures vlf(final(out)@) == vlf(old(out)@) + p_imm(i, pc, n as nat, a@, j as int, b@),
+{
+    let ghost o0 = vlf(out@);
+    match (jrel_x(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) })) => if fits_w_x(a.gpr[gpr_ix(x)], w) {
+            let m = wmod_x(w);
+            let ku = u64v_x(k);
+            let kk = ((ku as u128) % (m as u128)) as i128;
+            proof {
+                let q: int = if m == 0x100 { 0x100_0000_0000_0000 } else if m == 0x1_0000 { 0x1_0000_0000_0000 } else if m == 0x1_0000_0000 { 0x1_0000_0000 } else { 1 };
+                assert(m as int * q == two64()) by {
+                    if m == 0x100 { assert(0x100 * 0x100_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
+                    else if m == 0x1_0000 { assert(0x1_0000 * 0x1_0000_0000_0000 == 0x1_0000_0000_0000_0000int); }
+                    else if m == 0x1_0000_0000 { assert(0x1_0000_0000 * 0x1_0000_0000 == 0x1_0000_0000_0000_0000int); }
+                }
+                vstd::arithmetic::div_mod::lemma_mod_mod(k as int, m as int, q);
+                assert(kk as int == (k as int % two64()) % (m as int));
+            }
+            imm_x(r, x, kk, out);
+        },
+        (Some(r), Some(CmpFact::Test { w, a: x })) | (Some(r), Some(CmpFact::Res { w, a: x })) =>
+            if !matches!(w, Width::W8) && matches!(r, Rel::Eq) && fits_w_x(a.gpr[gpr_ix(x)], w) { imm_x(Rel::Eq, x, 0, out); },
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o0 + p_imm(i, pc, n as nat, a@, j as int, b@)); }
+}
+
 /// Both variables of a compare read their unsigned values after the edge (`uvl`).
 fn both_uvl(b: &AbsState, p: Var, q: Var) -> (r: bool)
     requires b@.gpr.len() == 16,
@@ -467,7 +524,7 @@ fn both_uvl(b: &AbsState, p: Var, q: Var) -> (r: bool)
 pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<PremX>)
     ensures r matches Some(p) ==> p@ == p_edge(i, pc, n as nat, a@, j as int, b@),
 {
-    if b.gpr.len() != 16 {
+    if b.gpr.len() != 16 || a.gpr.len() != 16 {
         return None;
     }
     let mut pi: Vec<LFX> = Vec::new();
@@ -502,6 +559,7 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
         },
         _ => {},
     }
+    p_imm_x(i, pc, n, a, j, b, &mut pi);
     let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
     proof {
         let e = p_edge(i, pc, n as nat, a@, j as int, b@);

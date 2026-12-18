@@ -104,3 +104,17 @@ fn red_zone_leaf_depth() {
     assert_eq!(c.depth, 128);
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
+
+/// L7-IMM (docs/rca/2026-12-18-ctasm-dangling-empty-prefix.md's class): `cmp $0x40,%rdx; jne` with `rdx` exactly 0
+/// makes the fall-through edge dead, so its load through the number `rdx` is never judged.
+#[test]
+fn imm_compare_kills_edge() {
+    use ctasm::elf::{Image, Seg};
+    // xor %edx,%edx; cmp $0x40,%rdx; jne +2; mov (%rdx),%al; ret
+    let code = vec![0x31, 0xd2, 0x48, 0x83, 0xfa, 0x40, 0x75, 0x02, 0x8a, 0x02, 0xc3];
+    let n = code.len() as u64;
+    let img = Image { segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
+    assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
+}

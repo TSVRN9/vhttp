@@ -867,7 +867,7 @@ and `gdom_sound.rs`.
 | `p_pre` | the entry's facts and congruences over `Pre` | L4 |
 | `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares that stays `compat` (`rel_mem::keep_v`) | L6 |
 | `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
-| `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `ne_lin`: the `!=` form | L7 |
+| `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `p_imm` (L7-IMM): after `cmp x, k` at any width but 16 bytes, `Pre(x) rel k` with `k` at its `w`-wide unsigned value, and `Pre(x) = 0` on the `==` edge of a narrower `test`/`Res`, over `Pre` so an infeasible edge (whose NUM-refined window of `x` is empty, so no frame equality) is killed by `x`'s `Pre` window; `ne_lin`: the `!=` form | L7 |
 | `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form | L8 |
 | `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·r = L(k)` at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
 | `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
@@ -890,7 +890,9 @@ The judge side of these (COORD-CT52, GDOM-X):
   `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
   and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and
   `L = lo2` when `lo2 == hi2` (an equality, usable by congruence witnesses; with `t = 0` a point window becomes one).
-  An empty snap (`lo2 > hi2`) makes the edge dead. Each J is checked against the edge's own premises; j2 comes after.
+  An empty snap (`lo2 > hi2`) makes the edge dead. `jprem` is sequential (L7-IMM): J `k` is checked against the
+  edge's premises plus J `0..k`'s (J `k` adds `pi` entries `2k`, `2k+1` past the edge's and `pe` entry `k`), so a J
+  found before the projection can feed later ones. j2 comes after.
   - C8's no-wrap equality is an instance: after `sub x, o`, `x' ≡ x - o (mod 2^64)` (`p_rem`) with `|x' - (x - o)| <
     2^64` from the windows and a carry or compare fact snaps to `x' = x - o`.
   - **Window use (`Narrow`, `gdom_cert::wnar`).** A `To` witness may narrow the successor's unsigned number windows
@@ -901,6 +903,10 @@ The judge side of these (COORD-CT52, GDOM-X):
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
     C8's `2^64`-wide snap only when tighter bounds exist.
+  - Infer before the projection (`infer_g::pair_snaps`, L7-IMM): for each congruence `L ≡ r (mod 2^t)` of the
+    premises, a form `D` equal to `L` mod `2^t` coefficient-wise, bounded above and below by one premise or the sum of
+    two, whose snap is a point: `D = lo2`. This is memset's tail (`and $7`: `x - 8·(x >> 3) - (x & 7) = 0`), which the
+    projection loses because it drops the `Pre` congruence first. `jsnap` then runs on the projected rows.
 - **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first).
 - **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact::gen` gives `Res` for a 32- or 64-bit
   SHL or SHR into a register by a constant count whose masked value is not 0; `sound_fact::lemma_res_sh`). Its gdom

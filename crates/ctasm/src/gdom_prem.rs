@@ -176,6 +176,39 @@ pub open spec fn p_car(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) ->
     }
 }
 
+/// L7-IMM: a `w`-wide compare reads `v`'s value itself: an unsigned window below `2^w` (at 64 bits also a length
+/// plus an offset, `uvl`).
+pub open spec fn fits_w(v: AbsVal, w: Width) -> bool {
+    w != Width::W16 && if w == Width::W8 { uvl(v) } else { uv(v) && v.range.hi < crate::sem_core::wmod(w) }
+}
+
+/// `x r k` over `Post`.
+pub open spec fn imm_lf(r: Rel, x: Gpr, k: int) -> Seq<LF<EV>> {
+    let (xx, nx) = (seq![(EV::Pre(Var::G(x)), 1int)], seq![(EV::Pre(Var::G(x)), -1int)]);
+    match r {
+        Rel::Lt => seq![LF { ts: xx, c: 1 - k }],
+        Rel::Le => seq![LF { ts: xx, c: -k }],
+        Rel::Gt => seq![LF { ts: nx, c: k + 1 }],
+        Rel::Ge => seq![LF { ts: nx, c: k }],
+        Rel::Eq => seq![LF { ts: xx, c: -k }, LF { ts: nx, c: k }],
+        _ => seq![],
+    }
+}
+
+/// L7-IMM: a `jcc` edge's relation after `cmp x, k` (any width but 128; `k` at its `w`-wide unsigned value, SDM CMP),
+/// and `x == 0` on the `==` edge of a narrower `test x, x` or result (64-bit ones are `edge_pi`'s).
+/// Over `Pre(x)` (a `jcc` changes no register): on an infeasible edge the NUM refinement leaves `x`'s successor window
+/// empty, so no frame equality links `Post(x)`, while `x`'s `Pre` window contradicts the relation (eliminated by FM).
+pub open spec fn p_imm(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
+    match (jrel(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) })) =>
+            if fits_w(a.gpr[gi(x)], w) { imm_lf(r, x, k as int % crate::sem_core::wmod(w) as int) } else { seq![] },
+        (Some(r), Some(CmpFact::Test { w, a: x })) | (Some(r), Some(CmpFact::Res { w, a: x })) =>
+            if w != Width::W8 && r is Eq && fits_w(a.gpr[gi(x)], w) { imm_lf(Rel::Eq, x, 0) } else { seq![] },
+        _ => seq![],
+    }
+}
+
 /// The compare, `test`/`Res` and `cmovcc` facts of edge `j`.
 pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
     match jrel(i, pc, n, j) {
@@ -198,7 +231,7 @@ pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) 
 }
 
 pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
-    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
+    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b) + p_imm(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
 }
 
 /// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.
