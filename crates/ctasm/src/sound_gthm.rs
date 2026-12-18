@@ -95,10 +95,10 @@ pub proof fn lemma_run1g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
                     assert(gctx(e, f, pc, a, s, i, len, succ, t, j));
                     assert(gedge_ok(e, at, g, k, i, len, succ, j));
                     match g[k].wit@[j] {
-                        EdgeWit::Dead(_) => {},
-                        EdgeWit::To { k: k2, .. } => {
+                        EdgeWit::Dead { .. } => {},
+                        EdgeWit::To { k: k2, ws, .. } => {
                             let k2 = k2 as int;
-                            lemma_le_desc(e, f, succ[j].1, at[k2].1@, t);
+                            lemma_le_desc(e, f, crate::gdom_cert::wnar(succ[j].1, ws@), at[k2].1@, t);
                             lemma_run1g(e, f, at, g, k2, t, (n - 1) as nat);
                         },
                     }
@@ -158,12 +158,14 @@ pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
                     assert(gctx(e, f, pc, a, s2, i, len, succ, t2, j));
                     assert(gedge_ok(e, at, g, k, i, len, succ, j));
                     match g[k].wit@[j] {
-                        EdgeWit::Dead(_) => {},
-                        EdgeWit::To { k: k2, .. } => {
+                        EdgeWit::Dead { .. } => {},
+                        EdgeWit::To { k: k2, ws, .. } => {
                             let k2 = k2 as int;
-                            lemma_le_desc(e, f, succ[j].1, at[k2].1@, t1);
-                            lemma_le_desc(e, f, succ[j].1, at[k2].1@, t2);
-                            lemma_le_agree(e, f, succ[j].1, at[k2].1@, t1, t2);
+                            let b1 = crate::gdom_cert::wnar(succ[j].1, ws@);
+                            lemma_le_desc(e, f, b1, at[k2].1@, t1);
+                            lemma_le_desc(e, f, b1, at[k2].1@, t2);
+                            crate::gdom_sound_cert::lemma_wnar_agree(e, f, succ[j].1, ws@, t1, t2);
+                            lemma_le_agree(e, f, b1, at[k2].1@, t1, t2);
                             lemma_run2g(e, f, at, g, k2, t1, t2, (n - 1) as nat);
                             lemma_obs_prefix(l1, r1, r2);
                         },

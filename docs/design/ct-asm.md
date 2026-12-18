@@ -842,7 +842,7 @@ and `gdom_sound.rs`.
 - **The new conjunct.** `cert_ok` gains `gdom_cert::gcert_ok`, which holds when `g` is empty or when every entry and
   the seed meet their witnesses. `theorem_cert_ct`'s statement is unchanged.
 - **An edge's witness is one of two forms:**
-  - **`Dead(w)`:** the premises combine to `0 < 0` (`farkas_dead`).
+  - **`Dead { w, js }`:** the premises (with J's, §16.4) combine to `0 < 0` (`farkas_dead`).
   - **`To { k, j2, fw, cw }`:** all of the following hold.
     - Entry `k` is at the successor's pc.
     - It covers the successor in the window order (`le_cert`).
@@ -886,7 +886,22 @@ The judge side of these (COORD-CT52, GDOM-X):
 
 - **j2 (`gdom::j2_prem`).** On an edge whose `ne_lin` is `d`, `d != 0`. A witness of `±d <= 0` and of `d ≡ 0 (mod 2^t)`
   adds `±d + 2^t <= 0`. With `t = 0` this is the integer gap of a `!=`.
-- **Dead edge.** `Dead(w)` replaces the prototype's bot.
+- **J, a window snapped by a congruence (COORD-CT57, `gdom::jprem`, `gdom_arith::lemma_jprem_at`).** A witness
+  `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
+  and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and
+  `L = lo2` when `lo2 == hi2` (an equality, usable by congruence witnesses; with `t = 0` a point window becomes one).
+  An empty snap (`lo2 > hi2`) makes the edge dead. Each J is checked against the edge's own premises; j2 comes after.
+  - C8's no-wrap equality is an instance: after `sub x, o`, `x' ≡ x - o (mod 2^64)` (`p_rem`) with `|x' - (x - o)| <
+    2^64` from the windows and a carry or compare fact snaps to `x' = x - o`.
+  - **Window use (`Narrow`, `gdom_cert::wnar`).** A `To` witness may narrow the successor's unsigned number windows
+    to bounds its premises prove (`nar_ok`) before the window order (`le_base`); `gdom_sound_cert::lemma_wnar_desc`
+    shows the narrowed state still describes the step's result, so `st_gedge` also gives that `desc`. This is how a
+    loop counter `add $4; cmp $256; jne` keeps the window `[0, 252]` that its `K[t]` load needs (sha256_block).
+  - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
+    each point window; joins carry a register's residue (two points or congruences, to their common power of two),
+    and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
+    C8's `2^64`-wide snap only when tighter bounds exist.
+- **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first).
 - **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact::gen` gives `Res` for a 32- or 64-bit
   SHL or SHR into a register by a constant count whose masked value is not 0; `sound_fact::lemma_res_sh`). Its gdom
   side is `p_edge`'s `Res` case. It belongs to L7's fill.

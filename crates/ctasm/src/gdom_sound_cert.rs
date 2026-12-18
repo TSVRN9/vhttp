@@ -22,7 +22,17 @@ use crate::rel::nu;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{step, MState, StepOut};
 #[cfg(verus_keep_ghost)]
-use crate::sound::{at_pc, at_succ, desc, Frame};
+use crate::sound::{agree, at_pc, at_succ, desc, val_ok, Frame};
+#[cfg(verus_keep_ghost)]
+use crate::gdom_arith::lemma_jprem_at;
+#[cfg(verus_keep_ghost)]
+use crate::isa::gpr_index;
+#[cfg(verus_keep_ghost)]
+use crate::rel::Var;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::pub_at;
+#[cfg(verus_keep_ghost)]
+use crate::sound::lanes_eq;
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -98,6 +108,85 @@ pub proof fn lemma_tgt(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, c: AbsSt
     }
 }
 
+/// One narrowed window: `nar_ok` bounds `w.r`'s value `y` (`n2` reads it), so its new window holds it.
+proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Prem, w: Narrow)
+    requires
+        prem_holds(n2, q), nar_ok(q, b, w), val_ok(f, b.gpr[gpr_index(w.r) as int], y),
+        n2(EV::Post(Var::G(w.r))) == crate::rel::rep(f, b.gpr[gpr_index(w.r) as int], y),
+    ensures val_ok(f, nar1(b, w), y),
+{
+    let x = EV::Post(Var::G(w.r));
+    let (gh, gl) = (LF { ts: seq![(x, 1int)], c: -(w.hi as int) }, LF { ts: seq![(x, -1int)], c: w.lo as int });
+    crate::gdom_arith::lemma_farkas_at(n2, q, w.fh, gh);
+    crate::gdom_arith::lemma_farkas_at(n2, q, w.fl, gl);
+    assert(gh.ts.drop_last() =~= seq![]);
+    assert(gl.ts.drop_last() =~= seq![]);
+    reveal_with_fuel(glin, 2);
+    assert(n2(x) == y as int);
+    assert(glin(n2, gh.ts) == n2(x));
+    assert(glin(n2, gl.ts) == -n2(x));
+    assert(w.lo <= y <= w.hi);
+    let v = b.gpr[gpr_index(w.r) as int];
+    assert(crate::sound::lt_ok(f, v.range.lt, y as int));
+    assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
+}
+
+/// J's window use: a successor described by `b` is described by `b` with each `nar_ok` window of `ws` narrowed.
+pub proof fn lemma_wnar_desc(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, q: Prem, ws: Seq<Narrow>)
+    requires
+        st_gdom(), desc(e, f, b, t), prem_holds(nu2(e, f, a, s, b, t), q),
+        forall|x: int| 0 <= x < ws.len() ==> nar_ok(q, b, #[trigger] ws[x]),
+    ensures desc(e, f, wnar(b, ws), t),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        assert(nar_ok(q, b, ws[ws.len() - 1]));
+        assert forall|x: int| 0 <= x < ws.drop_last().len() implies nar_ok(q, b, #[trigger] ws.drop_last()[x]) by {
+            assert(ws.drop_last()[x] == ws[x]);
+        }
+        lemma_wnar_desc(e, f, a, s, b, t, q, ws.drop_last());
+        let w = ws.last();
+        crate::seed_wit::lemma_gpr_of(w.r);
+        let ix = gpr_index(w.r) as int;
+        assert(val_ok(f, b.gpr[ix], t.gpr[ix]));
+        lemma_nar1_ok(f, nu2(e, f, a, s, b, t), b, t.gpr[ix], q, w);
+        crate::sound_fact::lemma_desc_set(e, f, wnar(b, ws.drop_last()), ws.last().r, nar1(b, ws.last()), t);
+    }
+}
+
+/// `wnar` keeps the register count.
+pub proof fn lemma_wnar_len(b: AbsSt, ws: Seq<Narrow>)
+    requires b.gpr.len() == 16,
+    ensures wnar(b, ws).gpr.len() == 16,
+    decreases ws.len(),
+{
+    if ws.len() > 0 { lemma_wnar_len(b, ws.drop_last()); crate::seed_wit::lemma_gpr_of(ws.last().r); }
+}
+
+/// A pair agreeing at `b` agrees at `b` with windows narrowed (`nar1` keeps the lanes).
+pub proof fn lemma_wnar_agree(e: Env, f: Frame, b: AbsSt, ws: Seq<Narrow>, t1: MState, t2: MState)
+    requires agree(e, f, b, t1, t2), b.gpr.len() == 16,
+    ensures agree(e, f, wnar(b, ws), t1, t2),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        lemma_wnar_agree(e, f, b, ws.drop_last(), t1, t2);
+        lemma_wnar_len(b, ws.drop_last());
+        let c = wnar(b, ws.drop_last());
+        let d = wnar(b, ws);
+        crate::seed_wit::lemma_gpr_of(ws.last().r);
+        assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] d.gpr[k]).sec, t1.gpr[k], t2.gpr[k]) by {
+            if k != gpr_index(ws.last().r) as int {
+                assert(d.gpr[k] == c.gpr[k]);
+            } else {
+                assert(d.gpr[k].sec == b.gpr[k].sec);
+            }
+            assert(lanes_eq(b.gpr[k].sec, t1.gpr[k], t2.gpr[k]));
+        }
+        assert forall|r: Region, o: int| #[trigger] pub_at(d, r, o) ==> pub_at(c, r, o) by {}
+    }
+}
+
 /// One covered edge (`st_gedge`'s body).
 pub proof fn lemma_gedge1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s: MState, i: Instr, n: nat,
     succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -106,9 +195,9 @@ pub proof fn lemma_gedge1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEn
         gctx(e, f, at[k].0, at[k].1@, s, i, n, succ, t, j), grel_ok(e, f, at[k].1@, g[k].rel@, s),
     ensures
         match g[k].wit@[j] {
-            EdgeWit::Dead(_) => false,
-            EdgeWit::To { k: k2, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
-                && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t),
+            EdgeWit::Dead { .. } => false,
+            EdgeWit::To { k: k2, ws, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
+                && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t) && desc(e, f, wnar(succ[j].1, ws@), t),
         },
 {
     let (pc, a, b) = (at[k].0, at[k].1@, succ[j].1);
@@ -117,13 +206,16 @@ pub proof fn lemma_gedge1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEn
     lemma_gprem_holds(e, f, pc, a, g[k].rel@, s, i, n, succ, t, j);
     assert(gedge_ok(e, at, g, k, i, n, succ, j));
     match g[k].wit@[j] {
-        EdgeWit::Dead(w) => {
-            assert(farkas_dead(p, w) && prem_holds(n2, p));
+        EdgeWit::Dead { w, js } => {
+            lemma_jprem_at(n2, p, js@);
+            assert(farkas_dead(jprem(p, js@), w) && prem_holds(n2, jprem(p, js@)));
         },
-        EdgeWit::To { k: k2, j2, fw, cw } => {
-            let q = j2_prem(p, ne_lin(i, pc, n, a, j, b), j2);
+        EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
+            lemma_jprem_at(n2, p, js@);
+            let q = j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2);
             assert(prem_holds(n2, q));
             lemma_tgt(e, f, a, s, b, at[k2 as int].1@, t, q, g[k2 as int].rel@, fw@, cw@);
+            lemma_wnar_desc(e, f, a, s, b, t, q, ws@);
         },
     }
 }
@@ -138,9 +230,9 @@ pub proof fn lemma_gedge(e: Env)
         #![trigger gok_at(e, at, g, k), gctx(e, f, at[k].0, at[k].1@, s, i, n, succ, t, j)]
         (0 <= k < at.len() && g.len() == at.len() && gok_at(e, at, g, k) && gctx(e, f, at[k].0, at[k].1@, s, i, n, succ, t, j)
             && grel_ok(e, f, at[k].1@, g[k].rel@, s)) implies match g[k].wit@[j] {
-                EdgeWit::Dead(_) => false,
-                EdgeWit::To { k: k2, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
-                    && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t),
+                EdgeWit::Dead { .. } => false,
+                EdgeWit::To { k: k2, ws, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
+                    && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t) && desc(e, f, wnar(succ[j].1, ws@), t),
             } by {
         lemma_gedge1(e, f, at, g, k, s, i, n, succ, t, j);
     }
@@ -159,7 +251,7 @@ pub proof fn lemma_gseed(e: Env)
             _ => false,
         } by {
         let s0 = crate::judge::seed_state(seed);
-        if let Some(EdgeWit::To { k, j2, fw, cw }) = w {
+        if let Some(EdgeWit::To { k, j2, fw, cw, .. }) = w {
             let n2 = nu2(e, f, s0, s, s0, s);
             assert(prem_holds(n2, p_bound(s0, s0)));
             lemma_seed_links(e, f, sym, seed, s);

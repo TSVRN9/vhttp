@@ -494,6 +494,79 @@ pub proof fn lemma_g1()
     lemma_j2();
 }
 
+// ---- J (COORD-CT57): a window snapped by a congruence ----
+
+/// `x ≡ r (mod m)` in `[lo, hi]`, with `lo2`, `hi2` the ends moved in to values `≡ r` less than `m` away, lies in
+/// `[lo2, hi2]`.
+proof fn lemma_snap_ends(x: int, r: int, m: int, lo: int, hi: int, lo2: int, hi2: int)
+    requires m > 0, (x - r) % m == 0, lo <= x <= hi, (hi2 - r) % m == 0, hi < hi2 + m, (lo2 - r) % m == 0, lo2 < lo + m,
+    ensures lo2 <= x <= hi2,
+{
+    lemma_mod0_add(x - r, hi2 - r, m);
+    lemma_mod0_add(x - r, lo2 - r, m);
+    assert((x - r) - (hi2 - r) == x - hi2);
+    assert((x - r) - (lo2 - r) == x - lo2);
+    if x > hi2 {
+        lemma_mod0_mul(x - hi2, -1, m);
+        assert((x - hi2) * -1 == hi2 - x);
+        lemma_neg_mult(hi2 - x, m);
+    }
+    if x < lo2 { lemma_neg_mult(x - lo2, m); }
+}
+
+/// J's three premises hold where `p` does.
+proof fn lemma_snap_at(n: spec_fn(EV) -> int, p: Prem, j: Snap)
+    requires prem_holds(n, p),
+    ensures gholds(n, snap_hi(p, j)), gholds(n, snap_lo(p, j)), gzero(n, snap_eq(p, j)),
+{
+    let ts = etsv(j.ts@);
+    assert(glin(n, ftriv().ts) == 0);
+    if snap_ok(p, j) {
+        let m = pow2(j.t as nat) as int;
+        lemma_pow2_pos(j.t as nat);
+        lemma_farkas_at(n, p, j.fh, LF { ts, c: -(j.hi as int) });
+        lemma_farkas_at(n, p, j.fl, LF { ts: sc(ts, -1), c: j.lo as int });
+        lemma_cwit_at(n, p, j.cw, LC { ts, t: j.t as nat, r: j.r as int });
+        lemma_glin_sc_at(n, ts, -1);
+        lemma_snap_ends(glin(n, ts), j.r as int, m, j.lo as int, j.hi as int, j.lo2 as int, j.hi2 as int);
+    }
+}
+
+/// J (COORD-CT57): `jprem(p, js)` holds where `p` does.
+pub proof fn lemma_jprem_at(n: spec_fn(EV) -> int, p: Prem, js: Seq<Snap>)
+    requires prem_holds(n, p),
+    ensures prem_holds(n, jprem(p, js)),
+{
+    let q = jprem(p, js);
+    let (a, b) = (p.pi.len() as int, js.len() as int);
+    assert forall|j: int| 0 <= j < js.len() implies gholds(n, #[trigger] snap_hi(p, js[j])) && gholds(n, snap_lo(p, js[j]))
+        && gzero(n, snap_eq(p, js[j])) by {
+        lemma_snap_at(n, p, js[j]);
+    }
+    assert forall|j: int| 0 <= j < q.pi.len() implies gholds(n, #[trigger] q.pi[j]) by {
+        if j < a {
+            assert(q.pi[j] == p.pi[j]);
+            assert(gholds(n, p.pi[j]));
+        } else if j < a + b {
+            assert(q.pi[j] == snap_hi(p, js[j - a]));
+            assert(gholds(n, snap_hi(p, js[j - a])));
+        } else {
+            assert(q.pi[j] == snap_lo(p, js[j - a - b]));
+            assert(gholds(n, snap_hi(p, js[j - a - b])));
+        }
+    }
+    assert forall|j: int| 0 <= j < q.pe.len() implies gzero(n, #[trigger] q.pe[j]) by {
+        if j < p.pe.len() {
+            assert(q.pe[j] == p.pe[j]);
+            assert(gzero(n, p.pe[j]));
+        } else {
+            assert(q.pe[j] == snap_eq(p, js[j - p.pe.len()]));
+            assert(gholds(n, snap_hi(p, js[j - p.pe.len()])));
+        }
+    }
+    assert forall|j: int| 0 <= j < q.pc.len() implies gcong(n, #[trigger] q.pc[j]) by { assert(gcong(n, p.pc[j])); }
+}
+
 // ---- the accumulator (gdom_check_x) ----
 
 pub proof fn lemma_ecsum_cat(x: Seq<(EV, int)>, y: Seq<(EV, int)>, u: EV)

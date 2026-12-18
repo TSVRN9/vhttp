@@ -422,4 +422,97 @@ pub fn j2_prem_x(p: PremX, d: &Option<Vec<(EV, i128)>>, w: &Option<J2>) -> (r: O
     Some(q)
 }
 
+/// J's three premises for `j` over `p` (`None`: its witness fails, rejected).
+fn snap_x(p: &PremX, j: &Snap) -> (r: Option<(LFX, LFX, LFX)>)
+    ensures r matches Some((h, l, e)) ==> h@ == snap_hi(p@, *j) && l@ == snap_lo(p@, *j) && e@ == snap_eq(p@, *j),
+{
+    if j.t > 64 || j.hi == i128::MIN || j.hi2 == i128::MIN || j.lo2 == i128::MIN { return None; }
+    let m = pow2_x(j.t);
+    proof { lemma_pow2_pos(j.t as nat); }
+    let d1 = match j.hi2.checked_sub(j.r) { Some(x) => x, None => return None };
+    let d2 = match j.lo2.checked_sub(j.r) { Some(x) => x, None => return None };
+    let u1 = match j.hi2.checked_add(m) { Some(x) => x, None => return None };
+    let u2 = match j.lo.checked_add(m) { Some(x) => x, None => return None };
+    if !(mod0_x(d1, m) && j.hi2 <= j.hi && j.hi < u1 && mod0_x(d2, m) && j.lo <= j.lo2 && j.lo2 < u2) { return None; }
+    let th = match copy_ts(&j.ts, false) { Some(v) => v, None => return None };
+    let tl = match copy_ts(&j.ts, true) { Some(v) => v, None => return None };
+    let tc = match copy_ts(&j.ts, false) { Some(v) => v, None => return None };
+    let te = match copy_ts(&j.ts, false) { Some(v) => v, None => return None };
+    let gh = LFX { ts: th, c: -j.hi };
+    let gl = LFX { ts: tl, c: j.lo };
+    let gc = LCX { ts: tc, t: j.t, r: j.r };
+    if !(farkas_x(p, &j.fh, &gh) && farkas_x(p, &j.fl, &gl) && cwit_x(p, &j.cw, &gc)) { return None; }
+    assert(snap_ok(p@, *j));
+    let e = if j.lo2 == j.hi2 { LFX { ts: te, c: -j.lo2 } } else { LFX { ts: Vec::new(), c: 0 } };
+    proof { if j.lo2 != j.hi2 { assert(etsv(e.ts@) =~= seq![]); } }
+    Some((LFX { ts: gh.ts, c: -j.hi2 }, LFX { ts: gl.ts, c: j.lo2 }, e))
+}
+
+/// `jprem` (`None`: a J witness fails, rejected).
+pub fn jprem_x(p: PremX, js: &Vec<Snap>) -> (r: Option<PremX>)
+    ensures r matches Some(q) ==> q@ == jprem(p@, js@),
+{
+    let mut hs: Vec<LFX> = Vec::new();
+    let mut ls: Vec<LFX> = Vec::new();
+    let mut es: Vec<LFX> = Vec::new();
+    let mut k: usize = 0;
+    while k < js.len()
+        invariant
+            k <= js@.len(), hs@.len() == k, ls@.len() == k, es@.len() == k,
+            forall|q: int| 0 <= q < k ==> (#[trigger] hs@[q])@ == snap_hi(p@, js@[q]) && ls@[q]@ == snap_lo(p@, js@[q])
+                && es@[q]@ == snap_eq(p@, js@[q]),
+        decreases js.len() - k,
+    {
+        match snap_x(&p, &js[k]) {
+            Some((h, l, e)) => { hs.push(h); ls.push(l); es.push(e); },
+            None => { return None; },
+        }
+        k += 1;
+    }
+    let ghost (p0, h0, l0, e0, pi0, pe0) = (p@, hs@, ls@, es@, p.pi@, p.pe@);
+    let mut q = p;
+    q.pi.append(&mut hs);
+    q.pi.append(&mut ls);
+    q.pe.append(&mut es);
+    proof {
+        let j0 = jprem(p0, js@);
+        let (a, b) = (pi0.len() as int, js@.len() as int);
+        assert(q.pi@ =~= pi0 + h0 + l0);
+        assert(q.pe@ =~= pe0 + e0);
+        assert(q@.pi =~= j0.pi) by {
+            assert forall|x: int| 0 <= x < j0.pi.len() implies #[trigger] q@.pi[x] == j0.pi[x] by {
+                assert(q@.pi[x] == q.pi@[x]@);
+                if x < a {
+                    assert(p0.pi[x] == pi0[x]@);
+                    assert(q.pi@[x] == pi0[x]);
+                    assert(j0.pi[x] == p0.pi[x]);
+                } else if x < a + b {
+                    assert(q.pi@[x] == h0[x - a]);
+                    assert(h0[x - a]@ == snap_hi(p0, js@[x - a]));
+                    assert(j0.pi[x] == snap_hi(p0, js@[x - a]));
+                } else {
+                    assert(q.pi@[x] == l0[x - a - b]);
+                    assert(h0[x - a - b]@ == snap_hi(p0, js@[x - a - b]));
+                    assert(j0.pi[x] == snap_lo(p0, js@[x - a - b]));
+                }
+            }
+        }
+        assert(q@.pe =~= j0.pe) by {
+            assert forall|x: int| 0 <= x < j0.pe.len() implies #[trigger] q@.pe[x] == j0.pe[x] by {
+                assert(q@.pe[x] == q.pe@[x]@);
+                if x < pe0.len() {
+                    assert(p0.pe[x] == pe0[x]@);
+                    assert(q.pe@[x] == pe0[x]);
+                    assert(j0.pe[x] == p0.pe[x]);
+                } else {
+                    assert(q.pe@[x] == e0[x - pe0.len()]);
+                    assert(h0[x - pe0.len()]@ == snap_hi(p0, js@[x - pe0.len()]));
+                    assert(j0.pe[x] == snap_eq(p0, js@[x - pe0.len()]));
+                }
+            }
+        }
+    }
+    Some(q)
+}
+
 } // verus!
