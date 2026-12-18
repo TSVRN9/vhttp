@@ -311,3 +311,26 @@ fn narrow_signed_win() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// memcpy's tail (NUMB3): after `rep movsq` moved `8·(rdx >> 3)` bytes, `and $7,%edx` is the rest, so the last
+/// `rep movsb` ends at `dst + n`. Control: `and $15` (up to 8 bytes past the end).
+#[test]
+fn memcpy_tail() {
+    // cmp $64,%rdx; ja 1f; mov %rdi,%rax; mov %eax,%r8d; neg %r8d; and $7,%r8d; cmp %r8,%rdx; cmovb %rdx,%r8
+    // mov %r8,%rcx; rep movsb; sub %r8,%rdx; mov %rdx,%rcx; shr $3,%rcx; rep movsq; and $7,%edx; mov %rdx,%rcx
+    // rep movsb; 1: ret
+    let code = [
+        0x48, 0x83, 0xfa, 0x40, 0x77, 0x2e, 0x48, 0x89, 0xf8, 0x41, 0x89, 0xc0, 0x41, 0xf7, 0xd8, 0x41, 0x83, 0xe0, 0x07,
+        0x4c, 0x39, 0xc2, 0x4c, 0x0f, 0x42, 0xc2, 0x4c, 0x89, 0xc1, 0xf3, 0xa4, 0x4c, 0x29, 0xc2, 0x48, 0x89, 0xd1, 0x48,
+        0xc1, 0xe9, 0x03, 0xf3, 0x48, 0xa5, 0x83, 0xe2, 0x07, 0x48, 0x89, 0xd1, 0xf3, 0xa4, 0xc3,
+    ];
+    let mut ctl = code;
+    ctl[46] = 0x0f;
+    let vs = vec![
+        ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::Fixed(64), secret: false, writable: true },
+        view(Gpr::Rsi, ViewLen::Fixed(64)),
+    ];
+    let sd = seed_p(vs, &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

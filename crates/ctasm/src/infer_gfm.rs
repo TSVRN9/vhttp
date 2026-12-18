@@ -454,6 +454,11 @@ fn pivot(s: &mut Sys, e: &Row, v: EV) {
             match crow_sub(&r, a / b, e) { Some(n) => s.rc.push(n), None => {} }
         }
     }
+    // NUMB3: `e` itself as a congruence, so `cdrop` keeps what `b·v` leaves (`rdi' - rdi ≡ 0 (mod 8)` from `8·rcx`)
+    if (b > 1 || b < -1) && e.li.len() == 0 && e.c != i128::MIN && sm(e.c) {
+        s.rc.push(CRow { ts: clone_ts(&e.ts), r: -e.c, t: 64, kc: Vec::new(), ke: clone_ix(&e.le) });
+        cdrop(s, v);
+    }
 }
 
 /// Adds `r` unless the same congruence is already there.
@@ -494,7 +499,7 @@ fn cpivot(s: &mut Sys, v: EV) {
         if (a == 1 || a == -1) && (best == s.rc.len() || s.rc[k].t > s.rc[best].t) { best = k; }
         k += 1;
     }
-    if best == s.rc.len() { return; }
+    if best == s.rc.len() { cdrop(s, v); return; }
     let e = s.rc.remove(best);
     let b = coef(&e.ts, v);
     let mut old = Vec::new();
@@ -509,6 +514,50 @@ fn cpivot(s: &mut Sys, v: EV) {
         } else if s.fuel > 0 && a != i128::MIN && (b == 1 || b == -1) {
             s.fuel = s.fuel - 1;
             match crow_sub2(&r, if b == 1 { a } else { -a }, &e) { Some(n) => cput(&mut s.rc, n), None => {} }
+        }
+    }
+}
+
+/// NUMB3: with no ±1 pivot, a congruence naming `v` with coefficient `a = 2^z·odd` keeps its other terms mod
+/// `2^min(t, z)` (`a·v` is a multiple of it; `cwit_ok` accepts the same row for that modulus). memcpy's
+/// `rdi' = rdi + 8·rcx` then leaves `rdi' ≡ rdi (mod 8)` once `rcx` is gone.
+fn cdrop(s: &mut Sys, v: EV) {
+    let mut old = Vec::new();
+    std::mem::swap(&mut old, &mut s.rc);
+    let mut q = 0;
+    while q < old.len()
+        invariant q <= old.len(),
+        decreases old.len() - q,
+    {
+        let r = clone_crow(&old[q]);
+        q += 1;
+        let a = coef(&r.ts, v);
+        if a == 0 {
+            s.rc.push(r);
+        } else if a != i128::MIN {
+            let mut x = a;
+            let mut z: u8 = 0;
+            let mut m: i128 = 1;
+            while z < r.t && z < 62 && m <= 0x2000_0000_0000_0000 && x % 2 == 0
+                invariant 0 <= z <= 62, 1 <= m <= 0x4000_0000_0000_0000,
+                decreases 62 - z,
+            {
+                x = x / 2;
+                z = z + 1;
+                m = m * 2;
+            }
+            if z >= 1 {
+                let mut one: Vec<(EV, i128)> = Vec::new();
+                one.push((v, a));
+                match ev_comb(&r.ts, 1, &one, -1) {
+                    Some(ts) => {
+                        let rr = r.r % m;
+                        let rr = if rr < 0 { rr + m } else { rr };
+                        if ts.len() > 0 { cput(&mut s.rc, CRow { ts, r: rr, t: z, kc: r.kc, ke: r.ke }); }
+                    },
+                    None => {},
+                }
+            }
         }
     }
 }

@@ -89,7 +89,7 @@ pub open spec fn gedge_ok(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int
             &&& (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
             &&& forall|x: int| 0 <= x < ws@.len() ==> nar_ok(q, b, #[trigger] ws@[x])
             &&& le_base(wnar(b, ws@), at[k2 as int].1@)
-            &&& tgt_cov(q, b, at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
+            &&& tgt_cov(q, wnar(b, ws@), at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
         },
     }
 }
@@ -356,7 +356,7 @@ fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n
             if !wf_x(b) || !nars_x(&q, b, ws) { return false; }
             let b1 = wnar_x(b, ws);
             if !le_base_x(&b1, c) { return false; }
-            tgt_cov_x(&q, b, c, &cert.g[k2 as usize].rel, fw, cw)
+            tgt_cov_x(&q, &b1, c, &cert.g[k2 as usize].rel, fw, cw)
         },
     }
 }

@@ -113,7 +113,7 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     requires
         prem_holds(n2, q), nar_ok(q, b, w), val_ok(f, b.gpr[gpr_index(w.r) as int], y),
         n2(EV::Post(Var::G(w.r))) == crate::rel::rep(f, b.gpr[gpr_index(w.r) as int], y),
-    ensures val_ok(f, nar1(b, w), y),
+    ensures val_ok(f, nar1(b, w), y), n2(EV::Post(Var::G(w.r))) == y as int,
 {
     let x = EV::Post(Var::G(w.r));
     let (gh, gl) = (LF { ts: seq![(x, 1int)], c: -(w.hi as int) }, LF { ts: seq![(x, -1int)], c: w.lo as int });
@@ -156,6 +156,53 @@ pub proof fn lemma_wnar_desc(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t:
         lemma_nar1_ok(f, nu2(e, f, a, s, b, t), b, t.gpr[ix], q, w);
         crate::sound_fact::lemma_desc_set(e, f, wnar(b, ws.drop_last()), ws.last().r, nar1(b, ws.last()), t);
     }
+}
+
+/// A narrowed window reads each variable as `b` does (NUMB3): a narrowed register's representative is its value
+/// under both (`lemma_nar1_ok`), so the target's facts may be compared with `wnar(b, ws)` (`gedge_ok`).
+pub proof fn lemma_wnar_val(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, q: Prem, ws: Seq<Narrow>, v: Var)
+    requires
+        desc(e, f, b, t), prem_holds(nu2(e, f, a, s, b, t), q),
+        forall|x: int| 0 <= x < ws.len() ==> nar_ok(q, b, #[trigger] ws[x]),
+    ensures crate::rel::val(e, f, wnar(b, ws), t, v) == crate::rel::val(e, f, b, t, v),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        assert forall|x: int| 0 <= x < ws.drop_last().len() implies nar_ok(q, b, #[trigger] ws.drop_last()[x]) by {
+            assert(ws.drop_last()[x] == ws[x]);
+        }
+        lemma_wnar_val(e, f, a, s, b, t, q, ws.drop_last(), v);
+        lemma_wnar_len(b, ws.drop_last());
+        let w = ws.last();
+        assert(nar_ok(q, b, ws[ws.len() - 1]));
+        crate::seed_wit::lemma_gpr_of(w.r);
+        let ix = gpr_index(w.r) as int;
+        if let Var::G(r) = v {
+            crate::seed_wit::lemma_gpr_of(r);
+            if gpr_index(r) as int == ix {
+                let y = t.gpr[ix];
+                lemma_nar1_ok(f, nu2(e, f, a, s, b, t), b, y, q, w);
+                reveal(nar_ok);
+                let nv = nar1(b, w);
+                assert(0 <= y as int - nv.range.lo < crate::taint_ops::two64());
+                vstd::arithmetic::div_mod::lemma_small_mod((y as int - nv.range.lo) as nat, crate::taint_ops::two64() as nat);
+                assert(crate::rel::rep(f, nv, y) == y as int);
+            }
+        }
+    }
+}
+
+/// `wnar` reads every variable as `b` does (`lemma_wnar_val`).
+pub proof fn lemma_wnar_nu2(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, q: Prem, ws: Seq<Narrow>)
+    requires
+        desc(e, f, b, t), prem_holds(nu2(e, f, a, s, b, t), q),
+        forall|x: int| 0 <= x < ws.len() ==> nar_ok(q, b, #[trigger] ws[x]),
+    ensures nu2(e, f, a, s, wnar(b, ws), t) == nu2(e, f, a, s, b, t),
+{
+    assert forall|x: EV| #[trigger] nu2(e, f, a, s, wnar(b, ws), t)(x) == nu2(e, f, a, s, b, t)(x) by {
+        if let EV::Post(v) = x { lemma_wnar_val(e, f, a, s, b, t, q, ws, v); }
+    }
+    assert(nu2(e, f, a, s, wnar(b, ws), t) =~= nu2(e, f, a, s, b, t));
 }
 
 /// `wnar` keeps the register count.
@@ -218,8 +265,9 @@ pub proof fn lemma_gedge1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEn
             lemma_jprem_at(n2, p, js@);
             let q = j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2);
             assert(prem_holds(n2, q));
-            lemma_tgt(e, f, a, s, b, at[k2 as int].1@, t, q, g[k2 as int].rel@, fw@, cw@);
             lemma_wnar_desc(e, f, a, s, b, t, q, ws@);
+            lemma_wnar_nu2(e, f, a, s, b, t, q, ws@);
+            lemma_tgt(e, f, a, s, wnar(b, ws@), at[k2 as int].1@, t, q, g[k2 as int].rel@, fw@, cw@);
         },
     }
 }
