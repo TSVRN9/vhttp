@@ -807,6 +807,7 @@ pub proof fn lemma_op_rep(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx
     requires pr(e, f, a, s1, s2, nx), post_rep(e, a, w, movs) is Some,
     ensures rrs(e, f, post_rep(e, a, w, movs)->Some_0, s1, s2, rep_instr(w, movs), ctx),
 {
+    hide(crate::sound::cmp_ok);
     let (od1, od2, os1, os2) = lemma_rep_spans(e, f, a, s1, s2, w, movs);
     lemma_rep_hyp(e, f, a, s1, s2, w, movs, od1, od2, os1, os2);
     lemma_rep_gpr(e, f, a, s1, s2, w, movs, od1, od2, os1, os2);

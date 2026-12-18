@@ -68,7 +68,7 @@ pub open spec fn fam_at(bs: Seq<u8>, p: Pfx, n: nat) -> u8 {
             || o == 0xc6 || o == 0xc7 || (0x91 <= o && o <= 0x97) || (o == 0x90 && rex_bit(p, 0) == 1) {
             1
         } else if (0x50 <= o && o <= 0x5f) || (0x70 <= o && o <= 0x7f) || o == 0xe8 || o == 0xe9 || o == 0xeb
-            || o == 0xc3 || o == 0x8f || (o == 0x90 && rex_bit(p, 0) == 0) {
+            || o == 0xc3 || o == 0x8f || o == 0x68 || (o == 0x90 && rex_bit(p, 0) == 0) {
             2
         } else if o == 0xc0 || o == 0xc1 || (0xd0 <= o && o <= 0xd3) {
             3

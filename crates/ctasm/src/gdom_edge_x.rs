@@ -24,6 +24,8 @@ use crate::rel::var_av;
 use crate::rel_alu::{gi, narrow};
 #[cfg(verus_keep_ghost)]
 use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::two64;
 
 verus! {
 
@@ -336,6 +338,7 @@ fn zvar_x(c: Option<CmpFact>) -> (r: Option<Gpr>)
     match c {
         Some(CmpFact::Test { w: Width::W8, a: x }) => Some(x),
         Some(CmpFact::Res { w: Width::W8, a: x }) => Some(x),
+        Some(CmpFact::Car { a: x, .. }) => Some(x),
         _ => None,
     }
 }
@@ -379,6 +382,80 @@ fn rel_lf_x(r: &Rel, p: Var, q: Var, out: &mut Vec<LFX>)
     proof { assert(vlf(out@) =~= o + rel_lf(*r, p, q)); }
 }
 
+/// `p_link`.
+pub fn p_link_x(ss: &AbsState, vs: &Vec<crate::seed::ArgView>) -> (r: Option<PremX>)
+    ensures r matches Some(p) ==> p@ == p_link(ss@, vs@),
+{
+    if ss.gpr.len() != 16 {
+        return None;
+    }
+    let mut pe: Vec<LFX> = Vec::new();
+    let mut k: usize = 0;
+    proof { assert(vlf(pe@) =~= links(ss@, vs@.subrange(0, 0))); }
+    while k < vs.len()
+        invariant ss.gpr@.len() == 16, k <= vs@.len(), vlf(pe@) == links(ss@, vs@.subrange(0, k as int)),
+        decreases vs@.len() - k,
+    {
+        let ghost o = vlf(pe@);
+        if let crate::seed::ViewLen::At(crate::seed::Loc::Reg(r), z) = vs[k].len {
+            if uv_x(ss.gpr[gpr_ix(r)]) && z <= i64::MAX as u64 {
+                push_lf(&mut pe, t2(EV::Pre(Var::G(r)), z as i128, EV::Pre(Var::L(k as u64)), -1), 0);
+            } else if uv_x(ss.gpr[gpr_ix(r)]) {
+                return None;
+            }
+        }
+        proof {
+            let s2 = vs@.subrange(0, k + 1);
+            assert(s2.drop_last() =~= vs@.subrange(0, k as int));
+            assert(vlf(pe@) =~= o + link_k(ss@, vs@[k as int], k as int));
+        }
+        k += 1;
+    }
+    proof { assert(vs@.subrange(0, vs@.len() as int) =~= vs@); }
+    let r = PremX { pi: Vec::new(), pe, pc: Vec::new() };
+    proof {
+        let e = p_link(ss@, vs@);
+        assert(r@.pi =~= e.pi);
+        assert(r@.pe =~= e.pe);
+        assert(r@.pc =~= e.pc);
+    }
+    Some(r)
+}
+
+/// An immediate's 64-bit value.
+fn u64v_x(k: i64) -> (r: i128)
+    ensures r as int == k as int % two64(), 0 <= r < two64(),
+{
+    proof {
+        if k < 0 {
+            vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(k as int, two64());
+            vstd::arithmetic::div_mod::lemma_small_mod((k as int + two64()) as nat, two64() as nat);
+        } else {
+            vstd::arithmetic::div_mod::lemma_small_mod(k as nat, two64() as nat);
+        }
+    }
+    if k >= 0 { k as i128 } else { k as i128 + 0x1_0000_0000_0000_0000 }
+}
+
+/// `car_lf`.
+fn car_x(r: Rel, x: Gpr, o: Opnd, sub: bool, out: &mut Vec<LFX>)
+    ensures vlf(final(out)@) == vlf(old(out)@) + car_lf(r, x, o, sub),
+{
+    let ghost o0 = vlf(out@);
+    let lt = matches!(r, Rel::Lt);
+    if lt || matches!(r, Rel::Ge) {
+        let ax: i128 = if lt != sub { 1 } else { -1 };
+        let ay: i128 = if sub { ax } else { -ax };
+        let c: i128 = if sub { if lt { 0x1_0000_0000_0000_0000 } else { 1 - 0x1_0000_0000_0000_0000 } } else { if lt { 1 } else { 0 } };
+        match o {
+            Opnd::Reg(y) => push_lf(out, t2(EV::Post(Var::G(x)), ax, EV::Post(Var::G(y)), ay), c),
+            Opnd::Imm(k) => push_lf(out, t1(EV::Post(Var::G(x)), ax), if ay == 1 { c + u64v_x(k) } else { c - u64v_x(k) }),
+            _ => {},
+        }
+    }
+    proof { assert(vlf(out@) =~= o0 + car_lf(r, x, o, sub)); }
+}
+
 /// Both variables of a compare read their unsigned values after the edge (`uvl`).
 fn both_uvl(b: &AbsState, p: Var, q: Var) -> (r: bool)
     requires b@.gpr.len() == 16,
@@ -416,6 +493,14 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
             },
             _ => {},
         },
+    }
+    proof { assert(vlf(pi@) =~= edge_pi(i, pc, n as nat, a@, j as int, b@)); }
+    match (jrel_x(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::Car { a: x, b: o, sub })) => {
+            let ok = match o { Opnd::Reg(y) => uvl_x(b.gpr[gpr_ix(y)]), _ => true };
+            if uvl_x(b.gpr[gpr_ix(x)]) && ok { car_x(r, x, o, sub, &mut pi); }
+        },
+        _ => {},
     }
     let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
     proof {

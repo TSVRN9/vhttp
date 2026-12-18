@@ -186,16 +186,44 @@ pub open spec fn and_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
     num(sec & wmask(w), num_w(w, 0, hi, None))
 }
 
+/// `n` with every bit below its top bit set: the least `2^k - 1 >= n`.
+pub open spec fn smear(n: u64) -> u64 {
+    let a = n | (n >> 1u64);
+    let b = a | (a >> 2u64);
+    let c = b | (b >> 4u64);
+    let d = c | (c >> 8u64);
+    let e = d | (d >> 16u64);
+    e | (e >> 32u64)
+}
+
+/// The bound of `p ^ q` (C7): two numbers in `[0, 2^k)` XOR to one in `[0, 2^k)`, `2^k - 1` the smear of the larger
+/// bound; else the `w`-wide maximum.
+pub open spec fn xor_hi(w: Width, p: AbsVal, q: AbsVal) -> int {
+    let n: int = if uhi(w, p) < uhi(w, q) { uhi(w, q) } else { uhi(w, p) };
+    if 0 <= n < wmod(w) && (smear(n as u64) as int) < wmod(w) { smear(n as u64) as int } else { wmod(w) - 1 }
+}
+
 /// The value `op` writes (`sem_alu::alu_val`); `same` is a register with itself (`xor eax, eax` and `sub` give 0).
 pub open spec fn alu_abs(op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool) -> AbsVal {
     match op {
         Alu::Add => add_val(w, p, q),
         Alu::Sub | Alu::Cmp => if same { cst(w, 0) } else { sub_val(w, p, q) },
-        Alu::Xor => if same { cst(w, 0) } else { num((p.sec | q.sec) & wmask(w), full_w(w)) },
+        Alu::Xor => if same { cst(w, 0) } else { num((p.sec | q.sec) & wmask(w), num_w(w, 0, xor_hi(w, p, q), None)) },
         Alu::And | Alu::Test => and_val(w, p, q),
         Alu::Or => num((p.sec | q.sec) & wmask(w), full_w(w)),
         Alu::Adc | Alu::Sbb => num(pfx8(p.sec | q.sec | (if csec { 1u8 } else { 0u8 })) & wmask(w), full_w(w)),
     }
+}
+
+/// C3 (DOM-LEN): a 64-bit `add` of a memory pointer and a length reads the length as the number `nvw` gives under the
+/// length ranges `l`, so the sum is a pointer at that offset (as `ea_base` does for an address).
+pub open spec fn len_add(op: Alu, w: Width, p: AbsVal, q: AbsVal) -> bool {
+    op is Add && w == Width::W8 && ((is_mptr(p) && is_len(q)) || (is_len(p) && is_mptr(q)))
+}
+
+/// The value `post_alu` writes: `alu_abs`, with C3's length read.
+pub open spec fn alu_res(l: Seq<(i128, i128)>, op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool) -> AbsVal {
+    if len_add(op, w, p, q) { alu_abs(op, w, nvw(l, p, Width::W8), nvw(l, q, Width::W8), csec, same) } else { alu_abs(op, w, p, q, csec, same) }
 }
 
 /// The flags `op` sets (`sem_alu::alu_flags`).
@@ -226,7 +254,7 @@ pub open spec fn post_alu(e: Env, a: AbsSt, op: Alu, w: Width, dst: Opnd, src: O
             let same = dst is Reg && dst == src;
             let r = alu_abs(op, w, p, q, csec, same);
             let a1 = AbsSt { flags: alu_fl(op, w, p, q, csec, same, r), cmp: fact(op, w, dst, src), ..a };
-            if op is Cmp || op is Test { Some(a1) } else { wr(e, a1, dst, w, r, next) }
+            if op is Cmp || op is Test { Some(a1) } else { wr(e, a1, dst, w, alu_res(a.lens, op, w, p, q, csec, same), next) }
         },
         _ => None,
     }

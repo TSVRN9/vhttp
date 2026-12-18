@@ -22,12 +22,12 @@ verus! {
 
 /// The register a fact compares (the one its refinement always cuts).
 pub open spec fn fact_reg(c: CmpFact) -> Gpr {
-    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } => a }
+    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a }
 }
 
 /// The fact names register `r`.
 pub open spec fn names(c: CmpFact, r: Gpr) -> bool {
-    match c { CmpFact::Cmp { a, b, .. } => a == r || b == Opnd::Reg(r), _ => fact_reg(c) == r }
+    match c { CmpFact::Cmp { a, b, .. } | CmpFact::Car { a, b, .. } => a == r || b == Opnd::Reg(r), _ => fact_reg(c) == r }
 }
 
 /// `i` writes neither the flags nor a register `c` names, nor (for a slot fact) memory: `c` still holds after it.
@@ -56,13 +56,16 @@ pub open spec fn sh_nz(w: Width, c: Count) -> bool {
     match c { Count::Imm(k) => shift_count(w, k as nat) != 0, Count::One => true, Count::Cl => false }
 }
 
-/// The fact `i` sets beyond `post_alu`'s `fact`: a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or
+/// The fact `i` sets beyond `post_alu`'s `fact`: a 64-bit ADD or SUB of a register and another register or an
+/// immediate into it (`Car`: ZF and CF, C1); a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or
 /// SHR by a nonzero constant count, into a register (`Res`: ZF is the result's), or a 64-bit `cmp` of a register
 /// with an exact stack slot (`Slot`).
 pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
     match i {
         Instr::Alu { op, w, dst: Opnd::Reg(r), src } =>
-            if res_alu(op) && (w == Width::W4 || w == Width::W8) {
+            if (op is Add || op is Sub) && w == Width::W8 && (src matches Opnd::Imm(_) || (src matches Opnd::Reg(y) && y != r)) {
+                Some(CmpFact::Car { a: r, b: src, sub: op is Sub })
+            } else if res_alu(op) && (w == Width::W4 || w == Width::W8) {
                 Some(CmpFact::Res { w, a: r })
             } else if op is Cmp && w == Width::W8 {
                 match src {
@@ -82,7 +85,8 @@ pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
     }
 }
 
-/// The flags' origin after `i`: `post_alu`'s record `c1`, else what `i` sets, else the old fact if `i` keeps it.
+/// The flags' origin after `i`: `post_alu`'s record `c1`, else what `i` sets, else the old fact if `i` keeps it, else
+/// a carry fact's ZF part (`Res`) if `i` keeps that.
 pub open spec fn fin_cmp(e: Env, a: AbsSt, i: Instr, next: u64, c1: Option<CmpFact>) -> Option<CmpFact> {
     if c1 is Some {
         c1
@@ -90,6 +94,8 @@ pub open spec fn fin_cmp(e: Env, a: AbsSt, i: Instr, next: u64, c1: Option<CmpFa
         gen(e, a, i, next)
     } else if a.cmp is Some && keeps(i, a.cmp->Some_0) {
         a.cmp
+    } else if a.cmp is Some && a.cmp->Some_0 is Car && keeps(i, CmpFact::Res { w: Width::W8, a: a.cmp->Some_0->Car_a }) {
+        Some(CmpFact::Res { w: Width::W8, a: a.cmp->Some_0->Car_a })
     } else {
         None
     }

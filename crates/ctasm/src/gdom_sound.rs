@@ -183,11 +183,13 @@ pub open spec fn st_gedge(e: Env) -> bool {
             }
 }
 
-/// The seed: the entry `g0` names has its facts in a state the seed describes.
+/// The seed: the entry `g0` names has its facts in a root's entry state `s` (`entry_ok`, frame `f` its frame) that the
+/// seed describes. The entry gives C5's links (`p_link`), which the seed's abstract values cannot state.
 pub open spec fn st_gseed(e: Env) -> bool {
     forall|f: Frame, sym: u64, seed: crate::seed::Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, s: MState|
         #![trigger gseed_ok(sym, seed, at, g, w), desc(e, f, crate::judge::seed_state(seed), s)]
-        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s)) ==> match w {
+        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s)
+            && crate::seed::entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s) && f == crate::sound::frame_of(seed, f.b, f.ret, s)) ==> match w {
             Some(EdgeWit::To { k, .. }) => (k as int) < at.len() && grel_ok(e, f, at[k as int].1@, g[k as int].rel@, s),
             _ => false,
         }

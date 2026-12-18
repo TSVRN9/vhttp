@@ -4,8 +4,10 @@
 //! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning.
 //! - `p_xfer` (L5): `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for an exact affine effect (`rel_alu::ex`), spills and
 //!   reloads, and `rep`'s `rdi`/`rsi` updates.
-//! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), and `ne_lin`, the `!=` an edge gives (j2's input).
-//! - `p_bound` (L8): each variable's window as facts, before (from `a`) and after (from `b`), with view-length links.
+//! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), an `add`'s or `sub`'s carry (C1), and `ne_lin`, the
+//!   `!=` an edge gives (j2's input).
+//! - `p_bound` (L8): each variable's window as facts, before (from `a`) and after (from `b`), with view-length links;
+//!   `p_link`, the seed's scaled length links (C5).
 //! - `p_rem` (L9): `and $2^q-1` remainders, `shr`'s quotient, and the affine value mod 2^64.
 use crate::rel::Var;
 use vstd::prelude::*;
@@ -27,6 +29,8 @@ use crate::rel_keep::{kcls, kill_keep};
 use crate::rel_mem::{eq_mem, keep_v, kill_mem, mem_cls};
 #[cfg(verus_keep_ghost)]
 use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
+#[cfg(verus_keep_ghost)]
+use crate::seed::{ArgView, Loc, ViewLen};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
@@ -137,12 +141,44 @@ pub open spec fn zvar(c: Option<CmpFact>) -> Option<Gpr> {
     match c {
         Some(CmpFact::Test { w: Width::W8, a: x }) => Some(x),
         Some(CmpFact::Res { w: Width::W8, a: x }) => Some(x),
+        Some(CmpFact::Car { a: x, .. }) => Some(x),
         _ => None,
     }
 }
 
-pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
-    let pi = match jrel(i, pc, n, j) {
+/// C1: a carry fact's CF on an edge whose relation is `Lt` (CF set: `jb` taken, `jae` not) or `Ge` (CF clear), over
+/// `Post` (SDM ADD, SUB): after `add x, o`, `x < o` or `x >= o`; after `sub x, o`, `x + o >= 2^64` or `x + o < 2^64`.
+/// `ax·x + ay·o + c <= 0`, an immediate `o` read as its 64-bit value.
+pub open spec fn car_lf(r: Rel, x: Gpr, o: Opnd, sub: bool) -> Seq<LF<EV>> {
+    let lt = r is Lt;
+    let ax: int = if lt != sub { 1 } else { -1 };
+    let ay: int = if sub { ax } else { -ax };
+    let c: int = if sub { if lt { two64() } else { 1 - two64() } } else { if lt { 1 } else { 0 } };
+    if !(r is Lt || r is Ge) {
+        seq![]
+    } else {
+        match o {
+            Opnd::Reg(y) => seq![LF { ts: seq![(EV::Post(Var::G(x)), ax), (EV::Post(Var::G(y)), ay)], c }],
+            Opnd::Imm(k) => seq![LF { ts: seq![(EV::Post(Var::G(x)), ax)], c: if ay == 1 { c + k as int % two64() } else { c - k as int % two64() } }],
+            _ => seq![],
+        }
+    }
+}
+
+/// C1: edge `j`'s carry facts, when the result and a register operand read their unsigned values (`uvl`).
+pub open spec fn p_car(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
+    match (jrel(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::Car { a: x, b: o, sub })) => {
+            let ok = match o { Opnd::Reg(y) => uvl(b.gpr[gi(y)]), _ => true };
+            if uvl(b.gpr[gi(x)]) && ok { car_lf(r, x, o, sub) } else { seq![] }
+        },
+        _ => seq![],
+    }
+}
+
+/// The compare, `test`/`Res` and `cmovcc` facts of edge `j`.
+pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
+    match jrel(i, pc, n, j) {
         Some(r) => match cmp_vars(a.cmp) {
             Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { rel_lf(r, p, q) } else { seq![] },
             None => match zvar(a.cmp) {
@@ -158,8 +194,11 @@ pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -
             },
             _ => seq![],
         },
-    };
-    Prem { pi, pe: seq![], pc: seq![] }
+    }
+}
+
+pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
+    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
 }
 
 /// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.
@@ -235,6 +274,29 @@ pub open spec fn tpost() -> spec_fn(Var) -> EV { |v: Var| EV::Post(v) }
 pub open spec fn p_bound(a: AbsSt, b: AbsSt) -> Prem {
     Prem { pi: bnds(a, gvars(a), tpre()) + bnds(b, gvars(b), tpost()), pe: seq![], pc: seq![] }
 }
+
+/// C5 (the seed's scaled length link): view `k` of `At(Reg(r), z)` holds `z` bytes per element, so at the root's entry
+/// `z·r == L(k)` (`seed::view_at`), when the seed reads `r` as its unsigned value. An index `i < r` then bounds
+/// `z·i + z <= L(k)`.
+pub open spec fn link_k(ss: AbsSt, v: ArgView, k: int) -> Seq<LF<EV>> {
+    match v.len {
+        ViewLen::At(Loc::Reg(r), z) => if uv(ss.gpr[gi(r)]) {
+            seq![LF { ts: seq![(EV::Pre(Var::G(r)), z as int), (EV::Pre(Var::L(k as u64)), -1int)], c: 0 }]
+        } else {
+            seq![]
+        },
+        _ => seq![],
+    }
+}
+
+pub open spec fn links(ss: AbsSt, vs: Seq<ArgView>) -> Seq<LF<EV>>
+    decreases vs.len(),
+{
+    if vs.len() == 0 { seq![] } else { links(ss, vs.drop_last()) + link_k(ss, vs.last(), vs.len() - 1) }
+}
+
+/// The seed state `ss`'s links for the views `vs`, as equalities.
+pub open spec fn p_link(ss: AbsSt, vs: Seq<ArgView>) -> Prem { Prem { pi: seq![], pe: links(ss, vs), pc: seq![] } }
 
 // ---- L9: remainders, quotients, wrap ----
 

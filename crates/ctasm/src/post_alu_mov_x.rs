@@ -84,6 +84,28 @@ fn num_x(sec: u8, range: Range) -> (r: AbsVal)
     AbsVal { sec, kind: Kind::Num, range }
 }
 
+/// `smear`.
+fn smear_x(n: u64) -> (r: u64)
+    ensures r == smear(n),
+{
+    let a = n | (n >> 1u64);
+    let b = a | (a >> 2u64);
+    let c = b | (b >> 4u64);
+    let d = c | (c >> 8u64);
+    let e = d | (d >> 16u64);
+    e | (e >> 32u64)
+}
+
+/// `xor_hi`.
+fn xor_hi_x(w: Width, p: AbsVal, q: AbsVal) -> (r: i128)
+    requires w != Width::W16, vok(p), vok(q),
+    ensures r == xor_hi(w, p, q), 0 <= r,
+{
+    let (hp, hq) = (uhi_x(w, p), uhi_x(w, q));
+    let n: i128 = if hp < hq { hq } else { hp };
+    if 0 <= n && n < wmod_x(w) && (smear_x(n as u64) as i128) < wmod_x(w) { smear_x(n as u64) as i128 } else { wmod_x(w) - 1 }
+}
+
 /// `alu_abs`.
 fn alu_abs_x(op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool) -> (r: AbsVal)
     requires w != Width::W16, vok(p), vok(q),
@@ -92,7 +114,7 @@ fn alu_abs_x(op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool) ->
     match op {
         Alu::Add => add_val_x(w, p, q),
         Alu::Sub | Alu::Cmp => if same { cst_x(w, 0) } else { sub_val_x(w, p, q) },
-        Alu::Xor => if same { cst_x(w, 0) } else { num_x((p.sec | q.sec) & wmask_x(w), full_w_x(w)) },
+        Alu::Xor => if same { cst_x(w, 0) } else { num_x((p.sec | q.sec) & wmask_x(w), num_w_x(w, 0, xor_hi_x(w, p, q), None)) },
         Alu::And | Alu::Test => and_val_x(w, p, q),
         Alu::Or => num_x((p.sec | q.sec) & wmask_x(w), full_w_x(w)),
         Alu::Adc | Alu::Sbb => num_x(pfx8_x(p.sec | q.sec | (if csec { 1u8 } else { 0u8 })) & wmask_x(w), full_w_x(w)),
@@ -172,11 +194,19 @@ fn alu_x(img: &Image, seed: &Seed, depth: u64, a: AbsState, op: Alu, w: Width, d
         return None;
     }
     let csec = carry && matches!(a.flags[0], FlagT::Sec);
+    let same = matches!(dst, Opnd::Reg(_)) && eq_opnd(dst, src);
+    let v = if matches!(op, Alu::Add) && matches!(w, Width::W8)
+        && ((is_mptr_x(p) && is_len_x(q)) || (is_len_x(p) && is_mptr_x(q))) {
+        let (p2, q2) = (nvw_x(&a.lens, p, Width::W8), nvw_x(&a.lens, q, Width::W8));
+        alu_abs_x(op, w, p2, q2, csec, same)
+    } else {
+        alu_abs_x(op, w, p, q, csec, same)
+    };
     let (a1, r) = alu_mid_x(a, op, w, dst, src, p, q, csec);
     if matches!(op, Alu::Cmp | Alu::Test) {
         Some(a1)
     } else {
-        wr_x(img, seed, depth, a1, dst, w, r, next)
+        wr_x(img, seed, depth, a1, dst, w, v, next)
     }
 }
 

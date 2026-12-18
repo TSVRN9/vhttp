@@ -7,7 +7,7 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge_mem::{add_range, add_val, sub_range, sub_val};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, and_val, fl_arith, fl_logic, ft, known, nz8, pow2_8, sext, uhi};
+use crate::judge_post::{alu_abs, alu_fl, and_val, fl_arith, fl_logic, ft, known, nz8, pow2_8, sext, smear, uhi, xor_hi};
 #[cfg(verus_keep_ghost)]
 use crate::sem_alu::{alu_flags, alu_val};
 #[cfg(verus_keep_ghost)]
@@ -547,6 +547,40 @@ pub proof fn lemma_alu_val_logic_alu_mov(f: Frame, op: Alu, w: Width, p: AbsVal,
     } else if op is Xor && same {
         assert(x ^ y == 0u64) by (bit_vector) requires x == y;
         assert(r == 0);
+    } else if op is Xor {
+        lemma_xor_hi(f, w, p, q, x, y);
+    }
+}
+
+/// C7: two numbers no larger than `n` XOR to one no larger than `smear(n)`, which is `2^k - 1` (SDM XOR: bitwise).
+pub proof fn lemma_smear_xor(n: u64, x: u64, y: u64)
+    requires x <= n, y <= n,
+    ensures (x ^ y) <= smear(n),
+{
+    let a = n | (n >> 1u64);
+    let b = a | (a >> 2u64);
+    let c = b | (b >> 4u64);
+    let d = c | (c >> 8u64);
+    let e = d | (d >> 16u64);
+    let m = e | (e >> 32u64);
+    assert(m == smear(n));
+    assert(n <= m && m & add(m, 1u64) == 0u64) by (bit_vector)
+        requires a == n | (n >> 1u64), b == a | (a >> 2u64), c == b | (b >> 4u64), d == c | (c >> 8u64),
+            e == d | (d >> 16u64), m == e | (e >> 32u64);
+    assert((x ^ y) <= m) by (bit_vector) requires x <= n, y <= n, n <= m, m & add(m, 1u64) == 0u64;
+}
+
+/// `xor_hi` bounds the XOR of two values its operands describe.
+proof fn lemma_xor_hi(f: Frame, w: Width, p: AbsVal, q: AbsVal, x: u64, y: u64)
+    requires w != Width::W16, (x as nat) < wmod(w), (y as nat) < wmod(w), val_ok(f, p, x), val_ok(f, q, y),
+    ensures (x ^ y) as int <= xor_hi(w, p, q),
+{
+    lemma_bitop_lt_alu_mov(w, x, y);
+    if p.kind is Num && 0 <= p.range.lo { lemma_win_unsigned(f, p, x); }
+    if q.kind is Num && 0 <= q.range.lo { lemma_win_unsigned(f, q, y); }
+    let n: int = if uhi(w, p) < uhi(w, q) { uhi(w, q) } else { uhi(w, p) };
+    if 0 <= n < wmod(w) && (smear(n as u64) as int) < wmod(w) {
+        lemma_smear_xor(n as u64, x, y);
     }
 }
 

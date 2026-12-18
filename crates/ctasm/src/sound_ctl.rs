@@ -482,6 +482,7 @@ pub proof fn lemma_pop2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
             && lanes_eq(pop(e, a, next)->Some_0.0.sec, y1, y2) && agree(e, f, pop(e, a, next)->Some_0.1, q1, q2),
 {
     hide(desc);
+    hide(crate::sound::cmp_ok);
     lemma_desc_parts_ctl(e, f, a, s1);
     lemma_desc_parts_ctl(e, f, a, s2);
     let m = at_rsp(0i64);
@@ -899,6 +900,7 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
 {
     hide(crate::decode::encodes);
+    hide(crate::sound::cmp_ok);
     lemma_pre_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ);
     lemma_pre_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ);
     reveal(post_ctl);

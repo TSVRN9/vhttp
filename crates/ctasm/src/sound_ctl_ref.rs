@@ -237,10 +237,13 @@ pub proof fn lemma_refine_reg_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond
 /// `refine` after `test x, x`.
 pub proof fn lemma_refine_test_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, w: Width, x: Gpr)
     requires
-        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Test { w, a: x }) || a.cmp == Some(CmpFact::Res { w, a: x }),
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::Test { w, a: x }) || a.cmp == Some(CmpFact::Res { w, a: x })
+            || (w == Width::W8 && a.cmp is Some && a.cmp->Some_0 is Car && a.cmp->Some_0->Car_a == x),
         cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
     ensures ref_ok_ctl(f, a, refine_test(a, w, x, rel_of(c, taken)), s),
 {
+    lemma_gpr_of(x);
+    assert(s.flags.zf == Some(s.gpr[gpr_index(x) as int] as int % wmod(w) as int == 0)) by { reveal(crate::sound::car_ok); }
     reveal(refine_test);
     let rel = rel_of(c, taken);
     lemma_gpr_of(x);
@@ -311,6 +314,7 @@ pub proof fn lemma_refine_vals_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => lemma_refine_reg_ctl(e, f, a, s, c, taken, w, x, y),
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => lemma_refine_test_ctl(e, f, a, s, c, taken, w, x),
         Some(CmpFact::Slot { a: x, o, swap }) => lemma_refine_slot_ctl(e, f, a, s, c, taken, x, o, swap),
+        Some(CmpFact::Car { a: x, .. }) => lemma_refine_test_ctl(e, f, a, s, c, taken, Width::W8, x),
         _ => {},
     }
 }

@@ -867,9 +867,20 @@ and `gdom_sound.rs`.
 | `p_pre` | the entry's facts and congruences over `Pre` | L4 |
 | `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares that stays `compat` (`rel_mem::keep_v`) | L6 |
 | `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
-| `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; `ne_lin`: the `!=` form | L7 |
+| `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `ne_lin`: the `!=` form | L7 |
 | `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form | L8 |
+| `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·r = L(k)` at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
 | `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
+
+The judge side of these (COORD-CT52, GDOM-X):
+- **C1 `Car`.** A 64-bit `add`/`sub` of a register and another register or an immediate into it records `CmpFact::Car`
+  (`judge_fact::gen`; `sound::car_ok`, opaque, ZF as `Res` and CF by `car_cf`; `sound_fact::lemma_car_gen`). The
+  judge refines on it as on `Res`.
+- **C3.** `post_alu` writes `alu_res`: a 64-bit `add` of a memory pointer and a length reads the length through `nvw`, so
+  the sum is a pointer at that offset (`sound_alu_mov::lemma_alu_res_ok`).
+- **C4.** `68 id` (`push imm32`, sign-extended) decodes as `Push { src: Imm }`; the push rule is unchanged.
+- **C7.** `x ^ y` of two numbers in `[0, 2^k)` is in `[0, 2^k)` (`judge_post::xor_hi`, `smear`;
+  `sound_alu_mov_val::lemma_smear_xor`).
 
 ### 16.4 j2, dead edges, Sh-as-Res
 

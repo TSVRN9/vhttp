@@ -11,9 +11,9 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge::insn_at;
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::{abs_ea, gpr, rd, wr, Env};
+use crate::judge_mem::{abs_ea, gpr, nvw, rd, wr, Env};
 #[cfg(verus_keep_ghost)]
-use crate::judge_post::{alu_abs, alu_fl, fact, post, post_alu, post_data, sext, simm, vt_ok};
+use crate::judge_post::{alu_abs, alu_fl, alu_res, fact, len_add, post, post_alu, post_data, sext, simm, vt_ok};
 #[cfg(verus_keep_ghost)]
 use crate::elf::byte_of;
 #[cfg(verus_keep_ghost)]
@@ -558,6 +558,31 @@ pub proof fn lemma_alu_desc_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: A
     lemma_desc_xfer_alu_mov(e, f, a, a1, s, s1);
 }
 
+/// `alu_res` is `alu_abs` off a 64-bit `add` of a pointer and a length.
+pub proof fn lemma_alu_res_abs(l: Seq<(i128, i128)>, op: Alu, w: Width, p: AbsVal, q: AbsVal, csec: bool, same: bool)
+    requires !len_add(op, w, p, q),
+    ensures alu_res(l, op, w, p, q, csec, same) == alu_abs(op, w, p, q, csec, same),
+{
+}
+
+/// C3: `alu_res` describes the value an ALU op writes, with `alu_abs`'s lanes (`nvw` keeps a value's lanes).
+pub proof fn lemma_alu_res_ok(f: Frame, l: Seq<(i128, i128)>, op: Alu, w: Width, p: AbsVal, q: AbsVal, x: u64, y: u64, c: bool,
+    csec: bool, same: bool)
+    requires
+        w != Width::W16, (x as nat) < wmod(w), (y as nat) < wmod(w), val_ok(f, p, x), val_ok(f, q, y), same ==> x == y,
+        lens_ok(f, l),
+    ensures
+        val_ok(f, alu_res(l, op, w, p, q, csec, same), alu_val(op, w, x, y, c)),
+        alu_res(l, op, w, p, q, csec, same).sec == alu_abs(op, w, p, q, csec, same).sec,
+{
+    lemma_alu_val_ok_alu_mov(f, op, w, p, q, x, y, c, csec, same);
+    if len_add(op, w, p, q) {
+        crate::sound_val::lemma_nvw(f, l, p, x, Width::W8);
+        crate::sound_val::lemma_nvw(f, l, q, y, Width::W8);
+        lemma_alu_val_ok_alu_mov(f, op, w, nvw(l, p, Width::W8), nvw(l, q, Width::W8), x, y, c, csec, same);
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn k1_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64)
     requires
@@ -585,7 +610,7 @@ pub proof fn k1_alu_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu, w: W
     }
     let csec = carry && a.flags[0] is Sec;
     let same = dst is Reg && dst == src;
-    lemma_alu_val_ok_alu_mov(f, op, w, p, q, x, y, c, csec, same);
+    lemma_alu_res_ok(f, a.lens, op, w, p, q, x, y, c, csec, same);
     lemma_alu_desc_alu_mov(e, f, a, s, op, w, dst, src, nx, p, q, x, y, c, csec, same);
     k1_alu_tail_alu_mov(e, f, a, s, op, w, dst, src, nx, p, q, x, y, c);
 }
@@ -606,7 +631,7 @@ pub proof fn k1_alu_tail_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu,
             let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
             let same = dst is Reg && dst == src;
             &&& desc(e, f, alu_a1(a, op, w, dst, src, p, q, csec, same), with_flags(s, alu_flags(op, w, x, y, c, alu_val(op, w, x, y, c))))
-            &&& val_ok(f, alu_abs(op, w, p, q, csec, same), alu_val(op, w, x, y, c))
+            &&& val_ok(f, alu_res(a.lens, op, w, p, q, csec, same), alu_val(op, w, x, y, c))
         }),
     ensures k1_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s),
 {
@@ -616,7 +641,7 @@ pub proof fn k1_alu_tail_alu_mov(e: Env, f: Frame, a: AbsSt, s: MState, op: Alu,
     let same = dst is Reg && dst == src;
     let fv = alu_flags(op, w, x, y, c, alu_val(op, w, x, y, c));
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
-    let r_abs = alu_abs(op, w, p, q, csec, same);
+    let r_abs = alu_res(a.lens, op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
         crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s, with_flags(s, fv));
         lemma_wr11_alu_mov(e, f, a1, with_flags(s, fv), dst, w, r_abs, alu_val(op, w, x, y, c), nx);
@@ -686,6 +711,8 @@ pub proof fn k2_alu_cmp_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
@@ -737,6 +764,8 @@ pub proof fn k2_alu_logic_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
@@ -778,7 +807,7 @@ pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         ({
             let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
             let same = dst is Reg && dst == src;
-            let r = alu_abs(op, w, p, q, csec, same);
+            let r = alu_res(a.lens, op, w, p, q, csec, same);
             let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
             let t1 = with_flags(s1, alu_flags(op, w, x1, y1, c1, alu_val(op, w, x1, y1, c1)));
             let t2 = with_flags(s2, alu_flags(op, w, x2, y2, c2, alu_val(op, w, x2, y2, c2)));
@@ -797,7 +826,7 @@ pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
     let t1 = with_flags(s1, fv1);
     let t2 = with_flags(s2, fv2);
     let a1 = alu_a1(a, op, w, dst, src, p, q, csec, same);
-    let r_abs = alu_abs(op, w, p, q, csec, same);
+    let r_abs = alu_res(a.lens, op, w, p, q, csec, same);
     if !(op is Cmp || op is Test) {
         crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s1, t1);
         crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a1, s2, t2);
@@ -839,6 +868,8 @@ pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
+    hide(alu_res);
+    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
@@ -899,12 +930,17 @@ pub proof fn k2_alu_rel_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MSta
         &&& desc(e, f, a1, t1) && desc(e, f, a1, t2) && agree(e, f, a1, t1, t2)
         &&& lanes_eq(r.sec, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2))
         &&& val_ok(f, r, alu_val(op, w, x1, y1, c1)) && val_ok(f, r, alu_val(op, w, x2, y2, c2))
+        &&& lanes_eq(alu_res(a.lens, op, w, p, q, csec, same).sec, alu_val(op, w, x1, y1, c1), alu_val(op, w, x2, y2, c2))
+        &&& val_ok(f, alu_res(a.lens, op, w, p, q, csec, same), alu_val(op, w, x1, y1, c1))
+        &&& val_ok(f, alu_res(a.lens, op, w, p, q, csec, same), alu_val(op, w, x2, y2, c2))
     }),
 {
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
     let same = dst is Reg && dst == src;
     lemma_alu_val_ok_alu_mov(f, op, w, p, q, x1, y1, c1, csec, same);
     lemma_alu_val_ok_alu_mov(f, op, w, p, q, x2, y2, c2, csec, same);
+    lemma_alu_res_ok(f, a.lens, op, w, p, q, x1, y1, c1, csec, same);
+    lemma_alu_res_ok(f, a.lens, op, w, p, q, x2, y2, c2, csec, same);
     lemma_alu_agree_alu_mov(e, f, a, s1, s2, op, w, dst, src, nx, p, q, x1, x2, y1, y2, c1, c2, csec, same);
 }
 

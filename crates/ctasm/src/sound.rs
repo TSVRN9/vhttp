@@ -200,7 +200,7 @@ pub open spec fn flag_ok(t: FlagT, x: Option<bool>) -> bool { t is Undef || x is
 
 /// The flags are those of the recorded comparison on the named registers' current values: `cmp a, b` sets CF to
 /// `a < b` and ZF to `a == b` (unsigned, `w`-wide), `test a, a` and a result in `a` set ZF to `a == 0`, a slot
-/// comparison is `slot_cmp`. What `judge_ctl::refine` reads.
+/// comparison is `slot_cmp`, a carry fact (`Car`) ZF as a result and CF by `car_cf`. What `judge_ctl::refine` reads.
 pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool {
     match c {
         None => true,
@@ -221,8 +221,26 @@ pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool
         Some(CmpFact::Test { w, a }) | Some(CmpFact::Res { w, a }) =>
             s.flags.zf == Some(s.gpr[gpr_index(a) as int] as int % wmod(w) as int == 0),
         Some(CmpFact::Slot { a, o, swap }) => slot_cmp(e, f, o as int, swap, s.gpr[gpr_index(a) as int], s.flags, s.mem),
+        Some(CmpFact::Car { a, b, sub }) => car_ok(sub, s.gpr[gpr_index(a) as int], opv(b, s.gpr), s.flags),
     }
 }
+
+/// A carry fact's second operand: a register's value or an immediate's 64-bit value.
+pub open spec fn opv(b: Opnd, g: Seq<u64>) -> Option<int> {
+    match b { Opnd::Reg(r) => Some(g[gpr_index(r) as int] as int), Opnd::Imm(k) => Some(k as int % wmod(Width::W8) as int), _ => None }
+}
+
+/// C1: the flags after a 64-bit `add` (`sub`: `sub`) whose result is `x`, second operand `y`: ZF as `Res`, CF by
+/// `car_cf`. Opaque (`desc` carries it everywhere; only the carry rules read it).
+#[verifier::opaque]
+pub open spec fn car_ok(sub: bool, x: u64, y: Option<int>, fl: Flags) -> bool {
+    &&& fl.zf == Some(x as int % wmod(Width::W8) as int == 0)
+    &&& match y { Some(v) => fl.cf == Some(car_cf(sub, x as int, v)), None => true }
+}
+
+/// C1: CF after a 64-bit `add` (`sub`: `sub`) whose result is `x` and whose second operand is `y` (SDM ADD, SUB: the
+/// carry out, the borrow): `x < y` after `add`, `x + y >= 2^64` after `sub`.
+pub open spec fn car_cf(sub: bool, x: int, y: int) -> bool { if sub { x + y >= 0x1_0000_0000_0000_0000int } else { x < y } }
 
 /// `cmp x, [o]` (`swap`: `cmp [o], x`), `x`'s value `xv`, on the 8 bytes of stack slot `o` in `mem`, which lie
 /// inside the stack: CF is the unsigned `<`, ZF the `==`, of the two 64-bit values in `fl`. Opaque, and over the
