@@ -70,21 +70,78 @@ pub proof fn lemma_cmp_keep(e: Env, f: Frame, c: CmpFact, s: MState, t: MState)
     }
 }
 
+/// `lemma_keep_exec` for `Mov`: only this variant's arm of `exec_instr` unfolds.
+proof fn lemma_keep_mov(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
+    requires i is Mov, keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
+{
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    if let Instr::Mov { dst: Opnd::Reg(d), .. } = i { lemma_gpr_of(d); }
+    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
+        lemma_gpr_of(r);
+    }
+}
+
+/// `lemma_keep_exec` for `Setcc`: only this variant's arm of `exec_instr` unfolds.
+proof fn lemma_keep_setcc(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
+    requires i is Setcc, keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
+{
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    if let Instr::Setcc { dst: Opnd::Reg(d), .. } = i { lemma_gpr_of(d); }
+    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
+        lemma_gpr_of(r);
+    }
+}
+
+/// `lemma_keep_exec` for `Movx`: only this variant's arm of `exec_instr` unfolds.
+proof fn lemma_keep_movx(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
+    requires i is Movx, keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
+{
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    if let Instr::Movx { dst: d, .. } = i { lemma_gpr_of(d); }
+    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
+        lemma_gpr_of(r);
+    }
+}
+
+/// `lemma_keep_exec` for `Lea`: only this variant's arm of `exec_instr` unfolds.
+proof fn lemma_keep_lea(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
+    requires i is Lea, keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
+{
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    if let Instr::Lea { dst: d, .. } = i { lemma_gpr_of(d); }
+    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
+        lemma_gpr_of(r);
+    }
+}
+
+/// `lemma_keep_exec` for `Cmov`: only this variant's arm of `exec_instr` unfolds.
+proof fn lemma_keep_cmov(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
+    requires i is Cmov, keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
+{
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    if let Instr::Cmov { dst: d, .. } = i { lemma_gpr_of(d); }
+    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
+        lemma_gpr_of(r);
+    }
+}
+
 /// An instruction `keeps` a fact: its step leaves what the fact reads.
-#[verifier::spinoff_prover]
 pub proof fn lemma_keep_exec(ctx: Ctx, i: Instr, c: CmpFact, s: MState)
     requires keeps(i, c), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
     ensures kept_by(c, s, exec_instr(ctx, i, s)->Some_0.0),
 {
-    let t = exec_instr(ctx, i, s)->Some_0.0;
-    let d: Gpr = match i {
-        Instr::Mov { dst: Opnd::Reg(d), .. } | Instr::Setcc { dst: Opnd::Reg(d), .. } => d,
-        Instr::Movx { dst: d, .. } | Instr::Lea { dst: d, .. } | Instr::Cmov { dst: d, .. } => d,
-        _ => Gpr::Rax,
-    };
-    lemma_gpr_of(d);
-    assert forall|r: Gpr| #[trigger] names(c, r) implies t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
-        lemma_gpr_of(r);
+    match i {
+        Instr::Mov { .. } => lemma_keep_mov(ctx, i, c, s),
+        Instr::Setcc { .. } => lemma_keep_setcc(ctx, i, c, s),
+        Instr::Movx { .. } => lemma_keep_movx(ctx, i, c, s),
+        Instr::Lea { .. } => lemma_keep_lea(ctx, i, c, s),
+        Instr::Cmov { .. } => lemma_keep_cmov(ctx, i, c, s),
+        _ => {},
     }
 }
 
