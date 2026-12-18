@@ -1,7 +1,8 @@
 //! CT-ASM GDOM (docs/design/ct-asm.md §16.3): an edge's premises, the one place the instruction's effect enters.
 //! Each part is one lemma's obligation (`gdom_sound::GdomProof`).
 //! - `p_pre` (L4): the entry's facts and congruences over `Pre`.
-//! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning.
+//! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning, or
+//!   that goes from `Len(k)` to a number with no renormalisation (`len_keep`).
 //! - `p_xfer` (L5): `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for an exact affine effect (`rel_alu::ex`), spills and
 //!   reloads, and `rep`'s `rdi`/`rsi` updates.
 //! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), an `add`'s or `sub`'s carry (C1), and `ne_lin`, the
@@ -74,6 +75,34 @@ pub open spec fn p_pre(ga: GRelS) -> Prem {
 
 // ---- L6: the frame ----
 
+/// `|z| < 2^96`: sums of three such bounds fit an `i128`.
+pub open spec fn sm96(z: i128) -> bool { -0x1_0000_0000_0000_0000_0000_0000i128 < z < 0x1_0000_0000_0000_0000_0000_0000i128 }
+
+/// LENREL2: register `v` goes from `Len(k)` (representative `len_k + o`, `o` in `x`'s window) to a number (`y`'s
+/// window) with no renormalisation: both representatives are congruent to the register mod 2^64, and `len_k`'s range
+/// with the two windows keeps them under 2^64 apart, so they are equal.
+pub open spec fn len_num(a: AbsSt, b: AbsSt, v: Var) -> bool {
+    match v {
+        Var::G(r) => {
+            let (x, y) = (a.gpr[gi(r)], b.gpr[gi(r)]);
+            match x.kind {
+                Kind::Ptr(Region::Len(k)) => {
+                    let l = a.lens[k as int];
+                    &&& k < a.lens.len() && y.kind is Num
+                    &&& sm96(l.0) && sm96(l.1) && sm96(x.range.lo) && sm96(x.range.hi) && sm96(y.range.lo) && sm96(y.range.hi)
+                    &&& x.range.hi - x.range.lo < two64() && y.range.hi - y.range.lo < two64()
+                    &&& l.1 + x.range.hi - y.range.lo < two64() && y.range.hi - l.0 - x.range.lo < two64()
+                },
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// L6's second case: a register the instruction leaves that `len_num` relates.
+pub open spec fn len_keep(a: AbsSt, b: AbsSt, kill: spec_fn(Var) -> bool, v: Var) -> bool { !kill(v) && len_num(a, b, v) }
+
 /// A variable the frame keeps: `i` does not write it and its window, of one kind, widens (`keep_v`) or narrows (the
 /// new window inside the old: a compare's refinement). Either way one window holds the other, below `2^64` wide, so
 /// the same raw value means the same number in both.
@@ -85,7 +114,7 @@ pub open spec fn p_frame(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) 
     let k = gkill(e, i, pc, n, a);
     Prem {
         pi: seq![],
-        pe: gvars(a).filter(|v: Var| gkeep(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+        pe: gvars(a).filter(|v: Var| gkeep(a, b, k, v) || len_keep(a, b, k, v)).map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
         pc: seq![],
     }
 }
@@ -202,6 +231,18 @@ pub open spec fn imm_lf(r: Rel, x: Gpr, k: int) -> Seq<LF<EV>> {
     }
 }
 
+/// `x r y` over two chosen sides (`rel_lf`'s forms).
+pub open spec fn rel_ev(r: Rel, x: EV, y: EV) -> Seq<LF<EV>> {
+    match r {
+        Rel::Lt => seq![LF { ts: d2(x, y), c: 1 }],
+        Rel::Le => seq![LF { ts: d2(x, y), c: 0 }],
+        Rel::Gt => seq![LF { ts: d2(y, x), c: 1 }],
+        Rel::Ge => seq![LF { ts: d2(y, x), c: 0 }],
+        Rel::Eq => seq![LF { ts: d2(x, y), c: 0 }, LF { ts: d2(y, x), c: 0 }],
+        _ => seq![],
+    }
+}
+
 /// L7-IMM: a `jcc` edge's relation after `cmp x, k` (any width but 128; `k` at its `w`-wide unsigned value, SDM CMP),
 /// and `x == 0` on the `==` edge of a narrower `test x, x` or result (64-bit ones are `edge_pi`'s).
 /// Over `Pre(x)` (a `jcc` changes no register): on an infeasible edge the NUM refinement leaves `x`'s successor window
@@ -214,6 +255,16 @@ pub open spec fn p_imm(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) ->
             if w != Width::W8 && r is Eq && fits_w(a.gpr[gi(x)], w) { imm_lf(Rel::Eq, x, 0) } else { seq![] },
         _ => seq![],
     }
+}
+
+/// CMOV-MIN: `cmovcc d, y` after a compare of `d` and `y`, the result against each old operand. Taken, `Post(d)` is
+/// `Pre(y)` and the taken relation held of the old values, so `Post(d)` stands in for `y` in it against `Pre(d)`; not
+/// taken, `Post(d)` is `Pre(d)` and stands in for `d` in the not-taken one against `Pre(y)`. The other branch makes
+/// each side equal, so `weak` holds of both (a min: `Post(d) <= Pre(d)`, `Post(d) <= Pre(y)`).
+pub open spec fn cmov_mm(c: Cond, p: Var, q: Var, d: Gpr, y: Gpr) -> Seq<LF<EV>> {
+    let (pd, ad, ay) = (EV::Post(Var::G(d)), EV::Pre(Var::G(d)), EV::Pre(Var::G(y)));
+    rel_ev(weak(rel_of(c, true)), if p == Var::G(y) { pd } else { ad }, if q == Var::G(y) { pd } else { ad })
+        + rel_ev(weak(rel_of(c, false)), if p == Var::G(d) { pd } else { ay }, if q == Var::G(d) { pd } else { ay })
 }
 
 /// The compare, `test`/`Res` and `cmovcc` facts of edge `j`.
@@ -229,7 +280,13 @@ pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) 
         None => match i {
             Instr::Cmov { c, w: Width::W8, dst, src: Opnd::Reg(y) } => match cmp_vars(a.cmp) {
                 Some((p, q)) => if cmov_pair(cmp_vars(a.cmp), dst, y) && uvl(var_av(b.gpr, b.stk, p))
-                    && uvl(var_av(b.gpr, b.stk, q)) { rel_lf(weak(rel_of(c, false)), p, q) } else { seq![] },
+                    && uvl(var_av(b.gpr, b.stk, q)) {
+                    rel_lf(weak(rel_of(c, false)), p, q) + if a.gpr.len() == 16 && uvl(var_av(a.gpr, a.stk, p)) && uvl(var_av(a.gpr, a.stk, q)) {
+                        cmov_mm(c, p, q, dst, y)
+                    } else {
+                        seq![]
+                    }
+                } else { seq![] },
                 None => seq![],
             },
             _ => seq![],

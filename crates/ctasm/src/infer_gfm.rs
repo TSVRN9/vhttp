@@ -363,7 +363,7 @@ fn put(out: &mut Vec<Row>, r: Row) {
         decreases out.len() - k,
     {
         if scale_of(&out[k].ts, &r.ts) == 1 {
-            if r.c > out[k].c { out.set(k, r); }
+            if r.c > out[k].c || (r.c == out[k].c && uses_goal(&r.li) && !uses_goal(&out[k].li)) { out.set(k, r); }
             return;
         }
         k += 1;

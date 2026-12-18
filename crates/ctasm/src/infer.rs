@@ -138,8 +138,36 @@ pub fn thr_range(ts: &Vec<i128>, jn: Range, w: Range) -> (r: Range) {
     Range { lo, hi, lt: w.lt }
 }
 
-/// The widening `w` of a join `jn`, its numbers' bounds pulled to thresholds (`thr_range`).
-pub fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
+/// A widened pointer window `w` (join `jn`) kept inside its region, so under 2^64 wide and its relations kept (`compat`):
+/// an image pointer within the segment `jn` lies in, a view pointer within `[0, len_k]`'s widest `len_k`.
+pub fn ptr_clamp(img: &Image, lens: &Vec<(i128, i128)>, k: Kind, jn: Range, w: Range) -> (r: Range) {
+    let (lo, hi) = match k {
+        Kind::Ptr(Region::Image) => {
+            let mut q = 0;
+            let mut b: Option<(i128, i128)> = None;
+            while q < img.segs.len()
+                invariant q <= img.segs.len(),
+                decreases img.segs.len() - q,
+            {
+                let (va, ms) = (img.segs[q].vaddr as i128, img.segs[q].memsz as i128);
+                if ms > 0 && va <= jn.lo && jn.hi < va + ms { b = Some((va, va + ms - 1)); }
+                q += 1;
+            }
+            match b { Some(x) => x, None => return w }
+        },
+        Kind::Ptr(Region::View(v)) => if v < lens.len() as u64 && 0 <= lens[v as usize].1 { (0, lens[v as usize].1) } else { return w },
+        _ => return w,
+    };
+    Range {
+        lo: if w.lo < jn.lo && w.lo < lo { if jn.lo < lo { jn.lo } else { lo } } else { w.lo },
+        hi: if w.hi > jn.hi && w.hi > hi { if jn.hi > hi { jn.hi } else { hi } } else { w.hi },
+        lt: w.lt,
+    }
+}
+
+/// The widening `w` of a join `jn`, its numbers' bounds pulled to thresholds (`thr_range`), its pointers' to their
+/// regions (`ptr_clamp`).
+pub fn thr_x(img: &Image, ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
     let mut w = w;
     let (ng, ns) = (w.gpr.len(), w.stk.len());
     let mut k = 0;
@@ -150,6 +178,8 @@ pub fn thr_x(ts: &Vec<i128>, jn: &AbsState, w: AbsState) -> (r: AbsState) {
         let v = w.gpr[k];
         if v.kind == Kind::Num && jn.gpr[k].kind == Kind::Num {
             w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: thr_range(ts, jn.gpr[k].range, v.range) });
+        } else if v.kind == jn.gpr[k].kind {
+            w.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: ptr_clamp(img, &jn.lens, v.kind, jn.gpr[k].range, v.range) });
         }
         k += 1;
     }
@@ -198,7 +228,7 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
                     { c += 1; }
                     if c == cache.len() { let v = cmp_consts(img, lo, hi); cache.push((lo, v)); }
                     let jn = join_x(&at[k].1, &s, false);
-                    j = thr_x(&cache[c].1, &jn, j);
+                    j = thr_x(img, &cache[c].1, &jn, j);
                 }
             }
             // the windows moved (thresholds, R-W5): the facts are the entry's and `s`'s that keep their meaning in `j`
