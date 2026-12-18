@@ -62,7 +62,7 @@ verus! {
 
 // ---- linear forms of one and two terms ----
 
-proof fn lemma_glin1(n: spec_fn(EV) -> int, x: EV, k: int)
+pub proof fn lemma_glin1(n: spec_fn(EV) -> int, x: EV, k: int)
     ensures glin(n, seq![(x, k)]) == k * n(x),
 {
     assert(seq![(x, k)].drop_last() =~= Seq::<(EV, int)>::empty());

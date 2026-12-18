@@ -191,6 +191,16 @@ pub fn span_fact_x(seed: &Seed, r: Region, b: Gpr, x: Option<Gpr>, s: u8, c: i12
     }
 }
 
+/// `span_lo_fact`.
+pub fn span_lo_fact_x(depth: u64, r: Region, b: Gpr, x: Option<Gpr>, s: u8, d: i128) -> (g: Fact)
+    requires -0x1_0000_0000_0000_0000 <= d <= 0x1_0000_0000_0000_0000,
+    ensures forall|img: Image, seed: Seed| g == span_lo_fact(#[trigger] env(img, seed, depth as nat), r, b, x, s as int, d as int),
+{
+    let t1 = match x { Some(g) => Term { v: Var::G(g), a: -(s as i64) }, None => Term { v: Var::G(b), a: 0 } };
+    let rlo: i128 = match r { Region::Stack => -(depth as i128), _ => 0 };
+    Fact { t0: Term { v: Var::G(b), a: -1 }, t1, t2: Term { v: Var::G(b), a: 0 }, c: rlo - d }
+}
+
 /// `small80`.
 fn small80_x(x: i128) -> (r: bool)
     ensures r == small80(x as int),
@@ -220,10 +230,14 @@ pub fn span_rel_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, m: Mem, n:
         assert(-0x100_0000_0000_0000_0000_0000 < m.scale as int * q.range.lo < 0x100_0000_0000_0000_0000_0000) by (nonlinear_arith)
             requires 0 <= m.scale <= 255, small80(q.range.lo as int);
     }
-    let lo = p.range.lo + m.scale as i128 * q.range.lo + m.disp as i128;
+    let lw = p.range.lo + m.scale as i128 * q.range.lo + m.disp as i128;
     let (rlo, top): (i128, i128) = match r { Region::Stack => (-(depth as i128), 8 + 8 * seed.stack_args as i128), _ => (0, 0x1_0000_0000_0000_0000) };
+    let lo = if rlo <= lw { lw } else { rlo };
     let hi = top - n as i128;
-    if !(rlo <= lo && lo <= hi) {
+    if !(lo <= hi) {
+        return None;
+    }
+    if !(rlo <= lw) && !(small80_x(rlo) && unit_got_x(&a.rel, span_lo_fact_x(depth, r, b, m.index, m.scale, m.disp as i128))) {
         return None;
     }
     let g = span_fact_x(seed, r, b, m.index, m.scale, m.disp as i128 + n as i128);

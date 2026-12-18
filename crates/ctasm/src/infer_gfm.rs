@@ -500,20 +500,53 @@ pub fn fm(s: &mut Sys, v: EV, cap: usize) {
     }
 }
 
-/// An equality row naming `v`, its coefficient ±1 if one is (removed from the system).
+/// The terms of `ts` with a coefficient other than 0.
+fn nz(ts: &Vec<(EV, i128)>) -> usize {
+    let mut n: usize = 0;
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), n <= k,
+        decreases ts.len() - k,
+    {
+        if ts[k].1 != 0 { n += 1; }
+        k += 1;
+    }
+    n
+}
+
+/// An equality row naming `v` and another variable (removed from the system), its coefficient ±1 if one is. An
+/// equality naming `v` alone (`v = c`, a J snap of a point window) is never pivoted on: that would turn every relation
+/// of `v` into a constant one, and a loop's relation to its bound would not survive the edge. It becomes two
+/// inequality rows instead, for Fourier-Motzkin, which keeps each relation (docs/rca/2026-12-18-ctasm-point-pivot.md).
 fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
     let mut best: usize = s.re.len();
+    let mut rank: u8 = 0;
     let mut k = 0;
     while k < s.re.len()
         invariant k <= s.re.len(), best <= s.re.len(),
         decreases s.re.len() - k,
     {
         let a = coef(&s.re[k].ts, v);
-        if a == 1 || a == -1 { best = k; break; }
-        if a != 0 && best == s.re.len() { best = k; }
+        let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { 2 } else { 1 };
+        if r > rank { rank = r; best = k; }
+        if rank == 2 { break; }
         k += 1;
     }
-    if best < s.re.len() { Some(s.re.remove(best)) } else { None }
+    if best < s.re.len() { return Some(s.re.remove(best)); }
+    let mut old = Vec::new();
+    std::mem::swap(&mut old, &mut s.re);
+    while old.len() > 0
+        decreases old.len(),
+    {
+        let r = match old.pop() { Some(r) => r, None => break };
+        if coef(&r.ts, v) != 0 {
+            match row_comb(&r, -1, &r, 0) { Some(n) => keep(&mut s.ri, &mut s.dead, n), None => {} }
+            keep(&mut s.ri, &mut s.dead, r);
+        } else {
+            s.re.push(r);
+        }
+    }
+    None
 }
 
 /// `v` occurs in some row.

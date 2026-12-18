@@ -252,3 +252,82 @@ fn c1_car_imm() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// span_rel's lower bound from a fact (`span_lo_fact`), with C1 `Car`'s no-carry edge: after `add $16` that does not
+/// carry, `rax >= 16`, a fact (the window stays `[0, 64]`), so the read at `rax - 16` starts inside the view.
+/// Control: the `jb` replaced by a 2-byte nop.
+#[test]
+fn span_lo_car_nocarry() {
+    // mov %rsi,%rax; add $16,%rax; jb 1f; cmp $64,%rax; ja 1f; movzbl -16(%rdi,%rax,1),%eax; 1: ret
+    let code = [
+        0x48, 0x89, 0xf0, 0x48, 0x83, 0xc0, 0x10, 0x72, 0x0b, 0x48, 0x83, 0xf8, 0x40, 0x77, 0x05, 0x0f, 0xb6, 0x44, 0x07,
+        0xf0, 0xc3,
+    ];
+    // control: mov %rsi,%rax; add $16,%rax; xchg %ax,%ax; cmp $64,%rax; ja 1f; movzbl -16(%rdi,%rax,1),%eax; 1: ret
+    let ctl = [
+        0x48, 0x89, 0xf0, 0x48, 0x83, 0xc0, 0x10, 0x66, 0x90, 0x48, 0x83, 0xf8, 0x40, 0x77, 0x05, 0x0f, 0xb6, 0x44, 0x07,
+        0xf0, 0xc3,
+    ];
+    let sd = seed_p(fixed(64), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// span_rel's lower bound from a fact: `rsi >> 3 != 0` and L9's `8·(rsi >> 3) <= rsi` give `rsi >= 8`, a fact (the
+/// window stays `[0, 71]`), so the read at `rsi - 8` starts inside the view. Control: `shr $2` (`rsi >= 4` only).
+#[test]
+fn span_lo_shift() {
+    // cmp $71,%rsi; ja 1f; mov %rsi,%rax; shr $3,%rax; je 1f; movzbl -8(%rdi,%rsi,1),%eax; 1: ret
+    let code = [
+        0x48, 0x83, 0xfe, 0x47, 0x77, 0x0e, 0x48, 0x89, 0xf0, 0x48, 0xc1, 0xe8, 0x03, 0x74, 0x05, 0x0f, 0xb6, 0x44, 0x37,
+        0xf8, 0xc3,
+    ];
+    // control: the same with shr $2
+    let ctl = [
+        0x48, 0x83, 0xfe, 0x47, 0x77, 0x0e, 0x48, 0x89, 0xf0, 0x48, 0xc1, 0xe8, 0x02, 0x74, 0x05, 0x0f, 0xb6, 0x44, 0x37,
+        0xf8, 0xc3,
+    ];
+    let sd = seed_p(fixed(64), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// Infer keeps a loop counter's relation to its bound when the counter's window is a point on the edge (the first
+/// trip) and its register is overwritten: the relation moves to the copy by Fourier-Motzkin, not through a point
+/// equality pivoted away (docs/rca/2026-12-18-ctasm-point-pivot.md; pem_shape_into's shape, the length in a slot).
+/// Control: the slot holds `r8` instead of the length.
+#[test]
+fn infer_point_pivot() {
+    // sub $8,%rsp; mov %rsi,(%rsp); xor %ecx,%ecx; 1: cmp %rcx,(%rsp); je 2f; mov %rcx,%rdx; xor %ecx,%ecx
+    // mov %rdx,%rcx; movzbl (%rdi,%rcx,1),%eax; inc %rcx; jmp 1b; 2: add $8,%rsp; ret
+    let code = [
+        0x48, 0x83, 0xec, 0x08, 0x48, 0x89, 0x34, 0x24, 0x31, 0xc9, 0x48, 0x39, 0x0c, 0x24, 0x74, 0x11, 0x48, 0x89, 0xca,
+        0x31, 0xc9, 0x48, 0x89, 0xd1, 0x0f, 0xb6, 0x04, 0x0f, 0x48, 0xff, 0xc1, 0xeb, 0xe9, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+    ];
+    // control: mov %r8,(%rsp)
+    let mut ctl = code;
+    ctl[4] = 0x4c;
+    ctl[6] = 0x04;
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::R8]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// Narrow on a signed window (NUMB2, memcpy's `rep movsq` count): `rdx - min(rdx, r8)` has the window `[-7, 64]`, the
+/// facts give it `>= 0`, so the edge narrows it to `[0, 64]` and `shr $3` bounds the index by 8. Control: no `cmovb`
+/// (`r8` may exceed `rdx`, so the difference wraps).
+#[test]
+fn narrow_signed_win() {
+    // cmp $64,%rdx; ja 1f; mov %esi,%r8d; neg %r8d; and $7,%r8d; cmp %r8,%rdx; cmovb %rdx,%r8; sub %r8,%rdx
+    // mov %rdx,%rcx; shr $3,%rcx; movzbl (%rdi,%rcx,1),%eax; 1: ret
+    let code = [
+        0x48, 0x83, 0xfa, 0x40, 0x77, 0x1f, 0x41, 0x89, 0xf0, 0x41, 0xf7, 0xd8, 0x41, 0x83, 0xe0, 0x07, 0x4c, 0x39, 0xc2,
+        0x4c, 0x0f, 0x42, 0xc2, 0x4c, 0x29, 0xc2, 0x48, 0x89, 0xd1, 0x48, 0xc1, 0xe9, 0x03, 0x0f, 0xb6, 0x04, 0x0f, 0xc3,
+    ];
+    // control: nopl 0(%rax) for the cmovb
+    let mut ctl = code;
+    ctl[19..23].copy_from_slice(&[0x0f, 0x1f, 0x40, 0x00]);
+    let sd = seed_p(fixed(9), &[Gpr::Rdx, Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
