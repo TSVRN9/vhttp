@@ -910,41 +910,57 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && has_cong(&f.cs, x) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
-    // a register's congruence joined: points or single-term congruences, to their common power of two (J's input)
+    // a register's or stack slot's congruence joined: points or single-term congruences, to their common power of
+    // two (J's input); slots too, since a callee keeps a pushed callee-saved register's congruence on its slot (INF-6)
     let mut k = 0;
     while k < 16
         invariant k <= 16, c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases 16 - k,
     {
-        match (cong_v(g, c, k), cong_v(f, b, k)) {
-            (Some((r1, t1)), Some((r2, t2))) => {
-                let mut t = if t1 < t2 { t1 } else { t2 };
-                match r1.checked_sub(r2) { Some(dd) => { let z = tz(dd); if z < t { t = z; } }, None => { t = 0; } }
-                if t >= 1 && t <= 64 {
-                    let m = p2(t);
-                    let rr = r1 % m;
-                    let rr = if rr < 0 { rr + m } else { rr };
-                    let mut ts: Vec<(Var, i128)> = Vec::new();
-                    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
-                    let gc = GC { ts, t, r: rr };
-                    if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
-                }
-            },
-            _ => {},
-        }
+        let v = Var::G(crate::decode_core::gpr_of_x(k as u8));
+        cjoin(&mut out, c, b, j, v, cong_v(g, Some(c.gpr[k]), v), cong_v(f, Some(b.gpr[k]), v));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < c.stk.len()
+        invariant k <= c.stk.len(),
+        decreases c.stk.len() - k,
+    {
+        let (o, w) = c.stk[k];
+        let v = Var::S(o);
+        cjoin(&mut out, c, b, j, v, cong_v(g, Some(w), v), cong_v(f, crate::taint_ops::slot_at_x(&b.stk, o), v));
         k += 1;
     }
     out
 }
 
-/// Register `k`'s residue in state `a` with facts `g`: a point window (mod `2^64`) or its finest single-term
-/// congruence, as `(r, t)`.
-fn cong_v(g: &GRel, a: &AbsState, k: usize) -> Option<(i128, u8)> {
-    if k >= a.gpr.len() || k >= 16 { return None; }
-    let v = a.gpr[k];
-    if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 { return Some((v.range.lo, 64)); }
+/// `v`'s residues `x1` (entry `c`) and `x2` (successor `b`) joined to their common power of two, added to `out`.
+fn cjoin(out: &mut GRel, c: &AbsState, b: &AbsState, j: &AbsState, v: Var, x1: Option<(i128, u8)>, x2: Option<(i128, u8)>) {
+    if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    match (x1, x2) {
+        (Some((r1, t1)), Some((r2, t2))) => {
+            let mut t = if t1 < t2 { t1 } else { t2 };
+            match r1.checked_sub(r2) { Some(dd) => { let z = tz(dd); if z < t { t = z; } }, None => { t = 0; } }
+            if t >= 1 && t <= 64 {
+                let m = p2(t);
+                let rr = r1 % m;
+                let rr = if rr < 0 { rr + m } else { rr };
+                let mut ts: Vec<(Var, i128)> = Vec::new();
+                ts.push((v, 1));
+                let gc = GC { ts, t, r: rr };
+                if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// `x`'s residue with window `w` and facts `g`: a point window (mod `2^64`), its finest single-term congruence, or one
+/// through a 2^64 equality (`cong_link`), as `(r, t)`.
+fn cong_v(g: &GRel, w: Option<AbsVal>, x: Var) -> Option<(i128, u8)> {
+    match w { Some(v) => if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 { return Some((v.range.lo, 64)); }, None => {} }
     let mut ts: Vec<(Var, i128)> = Vec::new();
-    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
+    ts.push((x, 1));
     let mut best: Option<(i128, u8)> = None;
     let mut z = 0;
     while z < g.cs.len()
@@ -958,7 +974,46 @@ fn cong_v(g: &GRel, a: &AbsState, k: usize) -> Option<(i128, u8)> {
         }
         z += 1;
     }
+    if best.is_none() { best = cong_link(g, ts[0].0); }
     best
+}
+
+/// INF-6: `v`'s congruence through a 2^64 equality `±(v - y) ≡ r0` and a single-term congruence `y ≡ ry (mod 2^t)`
+/// (a callee-saved register pushed: the projection keeps the congruence on the slot), `v ≡ ±r0 + ry (mod 2^t)`.
+fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
+    let mut z = 0;
+    while z < g.cs.len()
+        invariant z <= g.cs.len(),
+        decreases g.cs.len() - z,
+    {
+        let x = &g.cs[z];
+        if x.t == 64 && x.ts.len() == 2 && -LIM < x.r && x.r < LIM {
+            let (a0, a1) = (x.ts[0], x.ts[1]);
+            // `±(v - y) ≡ r0`: `v ≡ y ± r0`
+            let y = if crate::rel_x::eq_var(a0.0, v) && (a0.1 == 1 || a0.1 == -1) && a1.1 == -a0.1 { Some((a1.0, a0.1 * x.r)) }
+                else if crate::rel_x::eq_var(a1.0, v) && (a1.1 == 1 || a1.1 == -1) && a0.1 == -a1.1 { Some((a0.0, a1.1 * x.r)) } else { None };
+            match y {
+                Some((y, r0)) => {
+                    let mut q = 0;
+                    while q < g.cs.len()
+                        invariant q <= g.cs.len(), z < g.cs.len(), -LIM < r0 < LIM,
+                        decreases g.cs.len() - q,
+                    {
+                        let c = &g.cs[q];
+                        if c.t >= 1 && c.t < 64 && c.ts.len() == 1 && crate::rel_x::eq_var(c.ts[0].0, y) && c.ts[0].1 == 1 && -LIM < c.r && c.r < LIM {
+                            let m = p2(c.t);
+                            let rr = (r0 + c.r) % m;
+                            return Some((if rr < 0 { rr + m } else { rr }, c.t));
+                        }
+                        q += 1;
+                    }
+                },
+                None => {},
+            }
+        }
+        z += 1;
+    }
+    None
 }
 
 /// `j`'s unsigned number windows snapped in to the residues of `g`'s single-term congruences (J; the edges into the
