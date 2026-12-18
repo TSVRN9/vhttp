@@ -11,8 +11,8 @@
 //!   checker's own `farkas_x`/`cwit_x`/`dead_x`; a fact some edge cannot witness is dropped and the pass repeats.
 use crate::elf::Image;
 use crate::gdom::*;
-use crate::gdom_cert::{cpost_x, lpost_x, tgt_ok_x};
-use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x};
+use crate::gdom_cert::{cpost_x, lpost_x, tgt_ok_x, wnar_x};
+use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x, jprem_x};
 use crate::gdom_edge_x::{ne_lin_x, p_bound_x};
 use crate::gdom_prem_x::gprem_x;
 use crate::infer_call::*;
@@ -26,7 +26,7 @@ use crate::rel::{Fact, NumRel, Var};
 use crate::seed::Seed;
 use crate::span_rel_x::span_fact_x;
 use crate::taint::*;
-use crate::taint_ops::{clone_state, join_x, le_base_x};
+use crate::taint_ops::{clone_state, gi, join_x, le_base_x};
 use ctmir::pipeline::cat;
 use vstd::prelude::*;
 
@@ -199,7 +199,9 @@ fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
 // ---- an edge ----
 
 /// An edge's premises, its rows over `Post` (j2's row included), its congruence rows, a contradiction, j2.
-pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<Vec<(EV, i128)>>, pub j2: Option<J2> }
+/// `nb`: the successor with its windows narrowed by J (`ws`); `js`: J's witnesses, whose premises `p` has.
+pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<Vec<(EV, i128)>>, pub j2: Option<J2>,
+    pub js: Vec<Snap>, pub ws: Vec<Narrow>, pub nb: AbsState }
 
 fn fwit_of(li: &Vec<(u64, i128)>, le: &Vec<(u64, i128)>, mu: i128) -> Option<FWit> {
     if mu < 1 || mu >= LIM { return None; }
@@ -364,6 +366,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let mut s = sys_of(&p, &skip, *fuel);
     project(&mut s, CAP);
     *fuel = s.fuel;
+    let (p, js, ws, nb) = jsnap(p, &mut s, b);
     let mut j2: Option<J2> = None;
     if s.dead.is_none() {
         match &dl {
@@ -383,7 +386,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
             None => {},
         }
     }
-    Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2 })
+    Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
@@ -637,6 +640,249 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && has_cong(&f.cs, x) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
+    // a register's congruence joined: points or single-term congruences, to their common power of two (J's input)
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        match (cong_v(g, c, k), cong_v(f, b, k)) {
+            (Some((r1, t1)), Some((r2, t2))) => {
+                let mut t = if t1 < t2 { t1 } else { t2 };
+                match r1.checked_sub(r2) { Some(dd) => { let z = tz(dd); if z < t { t = z; } }, None => { t = 0; } }
+                if t >= 1 && t <= 64 {
+                    let m = p2(t);
+                    let rr = r1 % m;
+                    let rr = if rr < 0 { rr + m } else { rr };
+                    let mut ts: Vec<(Var, i128)> = Vec::new();
+                    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
+                    let gc = GC { ts, t, r: rr };
+                    if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
+                }
+            },
+            _ => {},
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Register `k`'s residue in state `a` with facts `g`: a point window (mod `2^64`) or its finest single-term
+/// congruence, as `(r, t)`.
+fn cong_v(g: &GRel, a: &AbsState, k: usize) -> Option<(i128, u8)> {
+    if k >= a.gpr.len() || k >= 16 { return None; }
+    let v = a.gpr[k];
+    if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 { return Some((v.range.lo, 64)); }
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
+    let mut best: Option<(i128, u8)> = None;
+    let mut z = 0;
+    while z < g.cs.len()
+        invariant z <= g.cs.len(),
+        decreases g.cs.len() - z,
+    {
+        let x = &g.cs[z];
+        if x.t >= 1 && x.t <= 64 && eq_vt(&x.ts, &ts) {
+            let better = match best { Some((_, t)) => x.t > t, None => true };
+            if better { best = Some((x.r, x.t)); }
+        }
+        z += 1;
+    }
+    best
+}
+
+/// `j`'s unsigned number windows snapped in to the residues of `g`'s single-term congruences (J; the edges into the
+/// entry justify it, or emission drops it).
+fn snap_wins(j: &mut AbsState, g: &GRel) {
+    if j.gpr.len() != 16 { return; }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, j.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        let v = j.gpr[k];
+        if matches!(v.kind, Kind::Num) && v.range.lo >= 0 && v.range.hi < LIM && v.range.lo < v.range.hi {
+            let mut ts: Vec<(Var, i128)> = Vec::new();
+            ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
+            let mut z = 0;
+            let mut nr = v.range;
+            while z < g.cs.len()
+                invariant z <= g.cs.len(), 0 <= nr.lo <= nr.hi < LIM,
+                decreases g.cs.len() - z,
+            {
+                let x = &g.cs[z];
+                if x.t >= 1 && x.t <= 64 && eq_vt(&x.ts, &ts) && -LIM < x.r && x.r < LIM {
+                    let m = p2(x.t);
+                    let dh = (nr.hi - x.r) % m;
+                    let dh = if dh < 0 { dh + m } else { dh };
+                    let dl = (x.r - nr.lo) % m;
+                    let dl = if dl < 0 { dl + m } else { dl };
+                    if nr.lo + dl <= nr.hi - dh { nr = Range { lo: nr.lo + dl, hi: nr.hi - dh, lt: nr.lt }; }
+                }
+                z += 1;
+            }
+            j.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: nr });
+        }
+        k += 1;
+    }
+}
+
+// ---- J on an edge (COORD-CT57) ----
+
+/// The best bound among `rows` on exactly `ts` (`up`: `ts <= hi`; else `ts >= lo`), with its provenance.
+fn bound_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let g = if up { clone_ts(ts) } else { match ev_comb(ts, -1, ts, 0) { Some(x) => x, None => return None } };
+    let mut best: Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> = None;
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        let r = &rows[k];
+        if -LIM < r.c && r.c < LIM && scale_of(&r.ts, &g) == 1 {
+            let v = if up { -r.c } else { r.c };
+            let better = match &best { Some((x, _, _)) => if up { v < *x } else { v > *x }, None => true };
+            if better { best = Some((v, clone_ix(&r.li), clone_ix(&r.le))); }
+        }
+        k += 1;
+    }
+    best
+}
+
+/// J for the form `ts ≡ r (mod 2^t)` (witness `cw`) when `rows` bound it on both sides and an end moves (or, with
+/// `point`, the bounds meet).
+fn snap_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool) -> Option<Snap> {
+    if t > 64 || !(-LIM < r && r < LIM) { return None; }
+    let (hi, lh, eh) = match bound_of(rows, ts, true) { Some(x) => x, None => return None };
+    let (lo, ll, el) = match bound_of(rows, ts, false) { Some(x) => x, None => return None };
+    if !(-LIM < hi && hi < LIM && -LIM < lo && lo < LIM) { return None; }
+    let m = p2(t);
+    let dh = (hi - r) % m;
+    let dh = if dh < 0 { dh + m } else { dh };
+    let dl = (r - lo) % m;
+    let dl = if dl < 0 { dl + m } else { dl };
+    let (hi2, lo2) = (hi - dh, lo + dl);
+    if hi2 == hi && lo2 == lo && !(point && lo == hi) { return None; }
+    let fh = match fwit_of(&lh, &eh, 1) { Some(w) => w, None => return None };
+    let fl = match fwit_of(&ll, &el, 1) { Some(w) => w, None => return None };
+    Some(Snap { ts: clone_ts(ts), t, r, lo, hi, lo2, hi2, fl, fh, cw })
+}
+
+/// J's snaps on an edge whose projected rows and congruence rows are `s`'s, successor `b`: each congruence over
+/// `Post` alone, and each point window of an unsigned number (its equality). `p` gains their premises, `s` their
+/// rows (an empty window its contradiction); `ws` narrow `b`'s windows to the snapped ones (`nb`).
+fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>, AbsState) {
+    let mut js: Vec<Snap> = Vec::new();
+    let nb0 = clone_state(b);
+    if s.dead.is_some() || b.gpr.len() != 16 || !wf_x(b) { return (p, js, Vec::new(), nb0); }
+    let mut k = 0;
+    while k < s.rc.len() && js.len() < 32
+        invariant k <= s.rc.len(), js.len() <= 32,
+        decreases s.rc.len() - k,
+    {
+        let cr = &s.rc[k];
+        if cr.t >= 1 && cr.t <= 64 && !has_pre(&cr.ts) && cr.ts.len() > 0 {
+            match cwit_of(&cr.kc, &cr.ke) {
+                Some(cw) => match snap_of(&s.ri, &cr.ts, cr.t, cr.r, cw, false) { Some(j) => js.push(j), None => {} },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < 16 && js.len() < 48
+        invariant k <= 16, js.len() <= 48,
+        decreases 16 - k,
+    {
+        if k < b.gpr.len() {
+            let v = b.gpr[k];
+            if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 {
+                let mut ts: Vec<(EV, i128)> = Vec::new();
+                ts.push((EV::Post(Var::G(crate::decode_core::gpr_of_x(k as u8))), 1));
+                match snap_of(&s.ri, &ts, 0, 0, CWit { kc: Vec::new(), ke: Vec::new() }, true) { Some(j) => js.push(j), None => {} }
+            }
+        }
+        k += 1;
+    }
+    if js.len() == 0 { return (p, js, Vec::new(), nb0); }
+    let (np, ne) = (p.pi.len() as u64, p.pe.len() as u64);
+    let nj = js.len() as u64;
+    if np > LIM as u64 || ne > LIM as u64 { return (p, Vec::new(), Vec::new(), nb0); }
+    let q = match jprem_x(clone_prem(&p), &js) { Some(q) => q, None => { return (p, Vec::new(), Vec::new(), nb0); } };
+    let mut ws: Vec<Narrow> = Vec::new();
+    let mut x: usize = 0;
+    while x < js.len()
+        invariant x <= js.len(), np <= LIM as u64, ne <= LIM as u64, nj == js.len(), js.len() <= 48, b.gpr.len() == 16,
+        decreases js.len() - x,
+    {
+        let j = &js[x];
+        let xi = x as u64;
+        if j.hi2 == i128::MIN || j.lo2 == i128::MIN { return (p, Vec::new(), Vec::new(), nb0); }
+        let (ih, il, ie) = (np + xi, np + nj + xi, ne + xi);
+        let mut li: Vec<(u64, i128)> = Vec::new();
+        li.push((ih, 1));
+        s.ri.push(Row { ts: clone_ts(&j.ts), c: -j.hi2, li, le: Vec::new() });
+        match ev_comb(&j.ts, -1, &j.ts, 0) {
+            Some(nts) => { let mut li: Vec<(u64, i128)> = Vec::new(); li.push((il, 1)); s.ri.push(Row { ts: nts, c: j.lo2, li, le: Vec::new() }); },
+            None => {},
+        }
+        if j.lo2 == j.hi2 {
+            let mut ke: Vec<(u64, i128)> = Vec::new();
+            ke.push((ie, 1));
+            s.rc.push(CRow { ts: clone_ts(&j.ts), r: j.lo2, t: 64, kc: Vec::new(), ke });
+        }
+        if j.lo2 > j.hi2 && j.hi2 > -LIM && j.lo2 < LIM && s.dead.is_none() {
+            let mut li: Vec<(u64, i128)> = Vec::new();
+            li.push((ih, 1));
+            li.push((il, 1));
+            s.dead = Some(Row { ts: Vec::new(), c: j.lo2 - j.hi2, li, le: Vec::new() });
+        }
+        if j.ts.len() == 1 && j.ts[0].1 == 1 && j.lo2 >= 0 && j.lo2 <= j.hi2 {
+            match j.ts[0].0 {
+                EV::Post(Var::G(r)) => {
+                    let v = b.gpr[gi(r) as usize];
+                    if matches!(v.kind, Kind::Num) && v.range.lo >= 0 && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
+                        let mut lh: Vec<(u64, u64)> = Vec::new();
+                        lh.push((ih, 1));
+                        let mut ll: Vec<(u64, u64)> = Vec::new();
+                        ll.push((il, 1));
+                        ws.push(Narrow { r, lo: j.lo2, hi: j.hi2, fl: FWit { li: ll, le: Vec::new(), mu: 1 }, fh: FWit { li: lh, le: Vec::new(), mu: 1 } });
+                    }
+                },
+                _ => {},
+            }
+        }
+        x += 1;
+    }
+    let nb = wnar_x(b, &ws);
+    (q, js, ws, nb)
+}
+
+fn clone_snap(j: &Snap) -> Snap {
+    Snap { ts: clone_ts(&j.ts), t: j.t, r: j.r, lo: j.lo, hi: j.hi, lo2: j.lo2, hi2: j.hi2, fl: clone_fwit(&j.fl), fh: clone_fwit(&j.fh), cw: clone_cwit(&j.cw) }
+}
+
+fn clone_snaps(v: &Vec<Snap>) -> Vec<Snap> {
+    let mut out: Vec<Snap> = Vec::new();
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    { out.push(clone_snap(&v[k])); k += 1; }
+    out
+}
+
+fn clone_nars(v: &Vec<Narrow>) -> Vec<Narrow> {
+    let mut out: Vec<Narrow> = Vec::new();
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    {
+        let w = &v[k];
+        out.push(Narrow { r: w.r, lo: w.lo, hi: w.hi, fl: clone_fwit(&w.fl), fh: clone_fwit(&w.fh) });
+        k += 1;
+    }
     out
 }
 
@@ -731,6 +977,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 j.rel = none();
                 let mut fuel = st.fuel;
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
+                snap_wins(&mut j, &g);
                 j.depth = if dd < u64::MAX { dd + 1 } else { dd };
                 mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
                 st.fuel = fuel;
@@ -775,7 +1022,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u6
             let mut s = sys_of(&p, &skip, st.fuel);
             project(&mut s, CAP);
             st.fuel = s.fuel;
-            let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None };
+            let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None, js: Vec::new(), ws: Vec::new(), nb: clone_state(&s0) };
             g0 = keep_ok(&facts_of(&e, &wins(&s0)), &s0, &s0);
         },
         None => {},
@@ -816,8 +1063,8 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> Result<(GSt, u6
             match e {
                 Some(e) => {
                     if e.dead.is_none() {
-                        let f = facts_of(&e, &wins(b));
-                        absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), f);
+                        let f = facts_of(&e, &wins(&e.nb));
+                        absorb(img, seed, d, &mut st, succ[j].0, clone_state(&e.nb), f);
                     }
                 },
                 None => absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), gnone()),
@@ -946,9 +1193,9 @@ fn has_ix(v: &Vec<usize>, x: usize) -> bool {
     false
 }
 
-/// The witness of successor `(p2, b)` from premises `q` and rows: the first entry at `p2` above `b` whose facts it
+/// The witness of successor `(p2, b)` (`nb` with J's windows) from premises `q` and rows: the first entry at `p2` above `b` whose facts it
 /// covers; else the facts it does not cover of the first entry above `b` (`Err`), or none above it (`Err` of `None`).
-fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, p2: u64, b: &AbsState, fuel: &mut u64)
+fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, p2: u64, nb: &AbsState, b: &AbsState, fuel: &mut u64)
     -> Result<(u64, Vec<FWit>, Vec<CWit>), Option<(usize, Vec<usize>, Vec<usize>)>>
 {
     let lb = crate::infer::lower_bound(at, p2);
@@ -958,7 +1205,7 @@ fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>,
         invariant lb <= k <= at.len(),
         decreases at.len() - k,
     {
-        if k < gs.len() && le_base_x(b, &at[k].1) {
+        if k < gs.len() && le_base_x(nb, &at[k].1) {
             let mut bad: Vec<usize> = Vec::new();
             let mut badc: Vec<usize> = Vec::new();
             match cover(q, rows, crs, b, &at[k].1, &gs[k], fuel, &mut bad, &mut badc) {
@@ -1005,7 +1252,7 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
         st.fuel = fz;
         let w = match &e.dead {
             Some(r) => match fwit_of(&r.li, &r.le, 1) {
-                Some(w) => { if dead_x(&e.p, &w) { Some(EdgeWit::Dead(w)) } else { None } },
+                Some(w) => { if dead_x(&e.p, &w) { Some(EdgeWit::Dead { w, js: clone_snaps(&e.js) }) } else { None } },
                 None => None,
             },
             None => None,
@@ -1015,12 +1262,12 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
             None => {
                 let q = match j2_prem_x(clone_prem(&e.p), &e.d, &e.j2) { Some(q) => q, None => { return Err(fail(b"gdom: j2", pc)); } };
                 let mut fz = st.fuel;
-                let t = target(&st.at, &st.gs, &q, &e.rows, &e.crs, succ[j].0, b, &mut fz);
+                let t = target(&st.at, &st.gs, &q, &e.rows, &e.crs, succ[j].0, &e.nb, b, &mut fz);
                 st.fuel = fz;
                 match t {
                     Ok((k2, fw, cw)) => {
                         let j2 = match &e.j2 { Some(x) => Some(J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg) }), None => None };
-                        wits.push(EdgeWit::To { k: k2, j2, fw, cw });
+                        wits.push(EdgeWit::To { k: k2, j2, js: clone_snaps(&e.js), ws: clone_nars(&e.ws), fw, cw });
                     },
                     Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); return Ok(None); },
                     Err(None) => { return Err(fail(b"gdom: uncovered successor of", pc)); },
@@ -1041,10 +1288,10 @@ fn emit_seed(sym: u64, seed: &Seed, st: &mut GSt) -> Result<Option<EdgeWit>, Vec
     project(&mut s, CAP);
     st.fuel = s.fuel;
     let mut fz = st.fuel;
-    let t = target(&st.at, &st.gs, &p, &s.ri, &s.rc, sym, &s0, &mut fz);
+    let t = target(&st.at, &st.gs, &p, &s.ri, &s.rc, sym, &s0, &s0, &mut fz);
     st.fuel = fz;
     match t {
-        Ok((k0, fw, cw)) => Ok(Some(EdgeWit::To { k: k0, j2: None, fw, cw })),
+        Ok((k0, fw, cw)) => Ok(Some(EdgeWit::To { k: k0, j2: None, js: Vec::new(), ws: Vec::new(), fw, cw })),
         Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); Ok(None) },
         Err(None) => Err(cat(b"gdom: seed uncovered", b"")),
     }

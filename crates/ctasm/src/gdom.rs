@@ -157,8 +157,17 @@ pub struct CWit { pub kc: Vec<(u64, i64)>, pub ke: Vec<(u64, i64)> }
 /// premise `±d + 2^t <= 0` (`-d` when `swap`).
 pub struct J2 { pub t: u8, pub swap: bool, pub le: FWit, pub cg: CWit }
 
-/// Successor `j`'s witness: dead, or covered by entry `k` with one witness per fact and congruence of `k`'s.
-pub enum EdgeWit { Dead(FWit), To { k: u64, j2: Option<J2>, fw: Vec<FWit>, cw: Vec<CWit> } }
+/// J (COORD-CT57): the form `L = Σ ts`, with `lo <= L <= hi` (Farkas `fl`, `fh`) and `L ≡ r (mod 2^t)` (`cw`), lies
+/// in `[lo2, hi2]`: each end moved in to a value `≡ r` less than `2^t` away (`jprem`). One point is an equality, an
+/// empty window a contradiction.
+pub struct Snap { pub ts: Vec<(EV, i128)>, pub t: u8, pub r: i128, pub lo: i128, pub hi: i128, pub lo2: i128, pub hi2: i128, pub fl: FWit, pub fh: FWit, pub cw: CWit }
+
+/// A successor's window of `r` narrowed to `[lo, hi]` by the edge's premises (`gdom_cert::wnar`, J's window use).
+pub struct Narrow { pub r: crate::isa::Gpr, pub lo: i128, pub hi: i128, pub fl: FWit, pub fh: FWit }
+
+/// Successor `j`'s witness: dead, or covered by entry `k` with one witness per fact and congruence of `k`'s. `js`
+/// add J's premises (`jprem`) before j2's; `ws` narrow the successor's windows for the window order.
+pub enum EdgeWit { Dead { w: FWit, js: Vec<Snap> }, To { k: u64, j2: Option<J2>, js: Vec<Snap>, ws: Vec<Narrow>, fw: Vec<FWit>, cw: Vec<CWit> } }
 
 /// The certificate's gdom part of one entry: its facts and one witness per successor of its instruction.
 pub struct GEnt { pub rel: GRel, pub wit: Vec<EdgeWit> }
@@ -257,6 +266,43 @@ pub open spec fn j2_prem(p: Prem, d: Option<Seq<(EV, int)>>, w: Option<J2>) -> P
             }
         },
         _ => p,
+    }
+}
+
+/// The fact `0 <= 0` (a J premise whose witness fails).
+pub open spec fn ftriv() -> LF<EV> { LF { ts: seq![], c: 0 } }
+
+/// J's witness holds over `p`: `L <= hi`, `-L + lo <= 0`, `L ≡ r (mod 2^t)`, and `lo2`, `hi2` are `≡ r` with
+/// `lo <= lo2 < lo + 2^t` and `hi2 <= hi < hi2 + 2^t`.
+pub open spec fn snap_ok(p: Prem, j: Snap) -> bool {
+    let (ts, m) = (etsv(j.ts@), pow2(j.t as nat) as int);
+    &&& j.t <= 64
+    &&& farkas_ok(p, j.fh, LF { ts, c: -(j.hi as int) }) && farkas_ok(p, j.fl, LF { ts: sc(ts, -1), c: j.lo as int })
+    &&& cwit_ok(p, j.cw, LC { ts, t: j.t as nat, r: j.r as int })
+    &&& (j.hi2 as int - j.r as int) % m == 0 && j.hi2 <= j.hi && (j.hi as int) < j.hi2 as int + m
+    &&& (j.lo2 as int - j.r as int) % m == 0 && j.lo <= j.lo2 && (j.lo2 as int) < j.lo as int + m
+}
+
+/// J's premises: `L - hi2 <= 0`, `-L + lo2 <= 0`, and `L - lo2 = 0` when `lo2 == hi2` (each `ftriv` unless `snap_ok`).
+pub open spec fn snap_hi(p: Prem, j: Snap) -> LF<EV> {
+    if snap_ok(p, j) { LF { ts: etsv(j.ts@), c: -(j.hi2 as int) } } else { ftriv() }
+}
+
+pub open spec fn snap_lo(p: Prem, j: Snap) -> LF<EV> {
+    if snap_ok(p, j) { LF { ts: sc(etsv(j.ts@), -1), c: j.lo2 as int } } else { ftriv() }
+}
+
+pub open spec fn snap_eq(p: Prem, j: Snap) -> LF<EV> {
+    if snap_ok(p, j) && j.lo2 == j.hi2 { LF { ts: etsv(j.ts@), c: -(j.lo2 as int) } } else { ftriv() }
+}
+
+/// `p` with J's premises of each of `js` (each checked against `p`): `snap_hi`s then `snap_lo`s after `p.pi`,
+/// `snap_eq`s after `p.pe`.
+pub open spec fn jprem(p: Prem, js: Seq<Snap>) -> Prem {
+    Prem {
+        pi: p.pi + js.map_values(|j: Snap| snap_hi(p, j)) + js.map_values(|j: Snap| snap_lo(p, j)),
+        pe: p.pe + js.map_values(|j: Snap| snap_eq(p, j)),
+        pc: p.pc,
     }
 }
 

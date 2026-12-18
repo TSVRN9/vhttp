@@ -5,7 +5,9 @@
 //! premises (`gdom_prem::gprem`, plus j2's), and each of their variables means there what it means in the successor
 //! (`tgt_ok`, R-A1).
 use crate::elf::Image;
-use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x};
+use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x, jprem_x};
+use crate::post_xm::set_gpr_x;
+use crate::taint_ops::{clone_state, gi};
 use crate::gdom_edge_x::{ne_lin_x, p_bound_x, p_link_x};
 use crate::gdom_prem_x::{gprem_x, pcat_x};
 use crate::infer_call::{seed_state_x, wf_x};
@@ -24,7 +26,9 @@ use crate::gdom_prem::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge::{env, insn_at, seed_state};
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::Env;
+use crate::judge_mem::{set_gpr, Env};
+#[cfg(verus_keep_ghost)]
+use crate::isa::gpr_index;
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
@@ -49,16 +53,40 @@ pub open spec fn tgt_cov(p: Prem, b: AbsSt, c: AbsSt, gt: GRelS, fw: Seq<FWit>, 
     &&& forall|q: int| 0 <= q < gt.cs.len() ==> tgt_ok(b, c, (#[trigger] gt.cs[q]).ts) && cwit_ok(p, cw[q], cpost(gt.cs[q]))
 }
 
+/// J's window use (COORD-CT57): `w` bounds the successor `b`'s number `r` (an unsigned window) by premises `q`.
+pub open spec fn nar_ok(q: Prem, b: AbsSt, w: Narrow) -> bool {
+    let v = b.gpr[gpr_index(w.r) as int];
+    let x = EV::Post(Var::G(w.r));
+    &&& v.kind is Num && 0 <= v.range.lo && 0 <= w.lo
+    &&& farkas_ok(q, w.fh, LF { ts: seq![(x, 1int)], c: -(w.hi as int) })
+    &&& farkas_ok(q, w.fl, LF { ts: seq![(x, -1int)], c: w.lo as int })
+}
+
+/// `b`'s value of `w.r` with the window `[w.lo, w.hi]`.
+pub open spec fn nar1(b: AbsSt, w: Narrow) -> AbsVal {
+    let v = b.gpr[gpr_index(w.r) as int];
+    AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }
+}
+
+/// `b` with each window `ws` names narrowed (`nar_ok` makes it describe what `b` does).
+pub open spec fn wnar(b: AbsSt, ws: Seq<Narrow>) -> AbsSt
+    decreases ws.len(),
+{
+    if ws.len() == 0 { b } else { set_gpr(wnar(b, ws.drop_last()), ws.last().r, nar1(b, ws.last())) }
+}
+
 /// Successor `j` (of `succ`, `post`'s successors of entry `k`'s instruction `i`, length `n`) meets its witness.
 pub open spec fn gedge_ok(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, j: int) -> bool {
     let (pc, a, b) = (at[k].0, at[k].1@, succ[j].1);
     let p = gprem(e, i, pc, n, a, g[k].rel@, j, b);
     match g[k].wit@[j] {
-        EdgeWit::Dead(w) => farkas_dead(p, w),
-        EdgeWit::To { k: k2, j2, fw, cw } => {
+        EdgeWit::Dead { w, js } => farkas_dead(jprem(p, js@), w),
+        EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
+            let q = j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2);
             &&& (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
-            &&& le_base(b, at[k2 as int].1@)
-            &&& tgt_cov(j2_prem(p, ne_lin(i, pc, n, a, j, b), j2), b, at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
+            &&& forall|x: int| 0 <= x < ws@.len() ==> nar_ok(q, b, #[trigger] ws@[x])
+            &&& le_base(wnar(b, ws@), at[k2 as int].1@)
+            &&& tgt_cov(q, b, at[k2 as int].1@, g[k2 as int].rel@, fw@, cw@)
         },
     }
 }
@@ -84,7 +112,7 @@ pub open spec fn seed_prem(seed: Seed) -> Prem {
 /// The entry `w` names covers the seed at `sym`, and its facts follow from the seed's windows.
 pub open spec fn gseed_ok(sym: u64, seed: Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>) -> bool {
     match w {
-        Some(EdgeWit::To { k, j2: None, fw, cw }) => {
+        Some(EdgeWit::To { k, j2: None, fw, cw, .. }) => {
             &&& (k as int) < at.len() && at[k as int].0 == sym
             &&& le_base(seed_state(seed), at[k as int].1@)
             &&& tgt_cov(seed_prem(seed), seed_state(seed), at[k as int].1@, g[k as int].rel@, fw@, cw@)
@@ -219,7 +247,7 @@ pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
 {
     if cert.g.len() != cert.at.len() { return false; }
     match &cert.g0 {
-        Some(EdgeWit::To { k, j2: None, fw, cw }) => {
+        Some(EdgeWit::To { k, j2: None, fw, cw, .. }) => {
             let k = *k;
             if k >= cert.at.len() as u64 || cert.at[k as usize].0 != sym { return false; }
             let s0 = seed_state_x(seed);
@@ -234,6 +262,62 @@ pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
     }
 }
 
+/// `nar_ok` of each of `ws`.
+pub fn nars_x(q: &PremX, b: &AbsState, ws: &Vec<Narrow>) -> (r: bool)
+    requires b.gpr@.len() == 16,
+    ensures r ==> forall|x: int| 0 <= x < ws@.len() ==> nar_ok(q@, b@, #[trigger] ws@[x]),
+{
+    let mut k: usize = 0;
+    while k < ws.len()
+        invariant b.gpr@.len() == 16, k <= ws@.len(), forall|x: int| 0 <= x < k ==> nar_ok(q@, b@, #[trigger] ws@[x]),
+        decreases ws.len() - k,
+    {
+        let w = &ws[k];
+        let v = b.gpr[gi(w.r) as usize];
+        if !(matches!(v.kind, Kind::Num) && v.range.lo >= 0 && w.lo >= 0) || w.hi == i128::MIN { return false; }
+        let x = EV::Post(Var::G(w.r));
+        let mut th: Vec<(EV, i128)> = Vec::new();
+        th.push((x, 1i128));
+        let mut tl: Vec<(EV, i128)> = Vec::new();
+        tl.push((x, -1i128));
+        let gh = LFX { ts: th, c: -w.hi };
+        let gl = LFX { ts: tl, c: w.lo };
+        proof {
+            assert(gh@.ts =~= seq![(x, 1int)]);
+            assert(gl@.ts =~= seq![(x, -1int)]);
+        }
+        if !(farkas_x(q, &w.fh, &gh) && farkas_x(q, &w.fl, &gl)) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// `wnar`.
+pub fn wnar_x(b: &AbsState, ws: &Vec<Narrow>) -> (r: AbsState)
+    requires crate::taint_ops::wf(b@),
+    ensures r@ == wnar(b@, ws@),
+{
+    let mut c = clone_state(b);
+    let mut k: usize = 0;
+    while k < ws.len()
+        invariant k <= ws@.len(), crate::taint_ops::wf(c@), crate::taint_ops::wf(b@), c@ == wnar(b@, ws@.subrange(0, k as int)),
+        decreases ws.len() - k,
+    {
+        let w = &ws[k];
+        let v = b.gpr[gi(w.r) as usize];
+        let nv = AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt } };
+        proof {
+            let s1 = ws@.subrange(0, k + 1);
+            assert(s1.drop_last() =~= ws@.subrange(0, k as int));
+            assert(s1.last() == ws@[k as int]);
+        }
+        set_gpr_x(&mut c, w.r, nv);
+        k += 1;
+    }
+    proof { assert(ws@.subrange(0, ws@.len() as int) =~= ws@); }
+    c
+}
+
 /// Successor `j` of entry `k` (instruction `i` of length `n` at `pc`, successors `succ`) meets its witness.
 fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n: u64, succ: &Vec<(u64, AbsState)>, j: usize) -> (r: bool)
     requires
@@ -246,15 +330,18 @@ fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n
     if j >= cert.g[k].wit.len() { return false; }
     let p = match gprem_x(img, seed, cert.depth, i, pc, n, a, &cert.g[k].rel, j, b) { Some(p) => p, None => { return false; } };
     match &cert.g[k].wit[j] {
-        EdgeWit::Dead(w) => dead_x(&p, w),
-        EdgeWit::To { k: k2, j2, fw, cw } => {
+        EdgeWit::Dead { w, js } => match jprem_x(p, js) { Some(q) => dead_x(&q, w), None => false },
+        EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
             let k2 = *k2;
             if k2 >= cert.at.len() as u64 || cert.at[k2 as usize].0 != succ[j].0 { return false; }
             let c = &cert.at[k2 as usize].1;
             if b.gpr.len() != 16 || c.gpr.len() != 16 { return false; }
-            if !le_base_x(b, c) { return false; }
             let d = match ne_lin_x(i, pc, n, a, j, b) { Some(d) => d, None => { return false; } };
+            let p = match jprem_x(p, js) { Some(q) => q, None => { return false; } };
             let q = match j2_prem_x(p, &d, j2) { Some(q) => q, None => { return false; } };
+            if !wf_x(b) || !nars_x(&q, b, ws) { return false; }
+            let b1 = wnar_x(b, ws);
+            if !le_base_x(&b1, c) { return false; }
             tgt_cov_x(&q, b, c, &cert.g[k2 as usize].rel, fw, cw)
         },
     }

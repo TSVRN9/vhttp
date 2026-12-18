@@ -170,16 +170,16 @@ pub open spec fn st_gdom() -> bool {
 }
 
 // ---- the composition (G4: `lemma_g_steps`, `lemma_gedge`, `lemma_gseed` prove these from `st_gdom()`) ----
-/// One covered edge: entry `k`'s facts before the step give the facts of the entry its witness names after it, or
-/// the edge is dead. The cutover's step lemma uses it.
+/// One covered edge: entry `k`'s facts before the step give the facts of the entry its witness names after it, and
+/// the successor with its narrowed windows (J, `gdom_cert::wnar`) describes the new state; or the edge is dead. The cutover's step lemma uses it.
 pub open spec fn st_gedge(e: Env) -> bool {
     forall|f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
         #![trigger gok_at(e, at, g, k), gctx(e, f, at[k].0, at[k].1@, s, i, n, succ, t, j)]
         (0 <= k < at.len() && g.len() == at.len() && gok_at(e, at, g, k) && gctx(e, f, at[k].0, at[k].1@, s, i, n, succ, t, j)
             && grel_ok(e, f, at[k].1@, g[k].rel@, s)) ==> match g[k].wit@[j] {
-                EdgeWit::Dead(_) => false,
-                EdgeWit::To { k: k2, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
-                    && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t),
+                EdgeWit::Dead { .. } => false,
+                EdgeWit::To { k: k2, ws, .. } => (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
+                    && grel_ok(e, f, at[k2 as int].1@, g[k2 as int].rel@, t) && desc(e, f, crate::gdom_cert::wnar(succ[j].1, ws@), t),
             }
 }
 
