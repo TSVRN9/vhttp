@@ -750,6 +750,40 @@ proof fn lemma_bnds(e: Env, f: Frame, a: AbsSt, s: MState, vs: Seq<Var>, tg: spe
     }
 }
 
+/// A `Len` register's point window as an equality: its two `bnd` facts.
+proof fn lemma_beq(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < beq(a, r, tg).len() ==> gzero(n, #[trigger] beq(a, r, tg)[k]),
+{
+    let av = var_av(a.gpr, a.stk, Var::G(r));
+    if let Kind::Ptr(Region::Len(k)) = av.kind {
+        if narrow(av) && av.range.lo == av.range.hi {
+            lemma_bnd_g(e, f, a, s, r, tg, n);
+            let x = seq![(tg(Var::G(r)), 1int), (tg(Var::L(k)), -1int)];
+            let w = bnd(a, Var::G(r), tg);
+            assert(w == win2(x, av.range.lo as int, av.range.hi as int));
+            assert(gholds(n, w[0]) && gholds(n, w[1]));
+            lemma_glin_neg(n, x);
+            assert(gzero(n, beq(a, r, tg)[0]));
+        }
+    }
+}
+
+proof fn lemma_beqs(e: Env, f: Frame, a: AbsSt, s: MState, m: nat, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < beqs(a, m, tg).len() ==> gzero(n, #[trigger] beqs(a, m, tg)[k]),
+    decreases m,
+{
+    if m > 0 {
+        let (x, y) = (beqs(a, (m - 1) as nat, tg), beq(a, crate::decode_core::gpr_of((m - 1) as u8), tg));
+        lemma_beqs(e, f, a, s, (m - 1) as nat, tg, n);
+        lemma_beq(e, f, a, s, crate::decode_core::gpr_of((m - 1) as u8), tg, n);
+        assert forall|k: int| 0 <= k < (x + y).len() implies gzero(n, #[trigger] (x + y)[k]) by {
+            if k < x.len() { assert((x + y)[k] == x[k]); } else { assert((x + y)[k] == y[k - x.len()]); }
+        }
+    }
+}
+
 proof fn lemma_p_bound1(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState)
     requires desc(e, f, a, s), desc(e, f, b, t),
     ensures prem_holds(nu2(e, f, a, s, b, t), p_bound(a, b)),
@@ -760,6 +794,12 @@ proof fn lemma_p_bound1(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MSta
     lemma_bnds(e, f, a, s, gvars(a), tpre(), n2);
     lemma_bnds(e, f, b, t, gvars(b), tpost(), n2);
     lemma_cat_holds(n2, bnds(a, gvars(a), tpre()), bnds(b, gvars(b), tpost()));
+    let (x, y) = (beqs(a, 16, tpre()), beqs(b, 16, tpost()));
+    lemma_beqs(e, f, a, s, 16, tpre(), n2);
+    lemma_beqs(e, f, b, t, 16, tpost(), n2);
+    assert forall|k: int| 0 <= k < (x + y).len() implies gzero(n2, #[trigger] (x + y)[k]) by {
+        if k < x.len() { assert((x + y)[k] == x[k]); } else { assert((x + y)[k] == y[k - x.len()]); }
+    }
 }
 
 /// C5 (L8's seed link): a view `At(Reg(r), z)` whose count `r` the state reads as its unsigned value and whose length

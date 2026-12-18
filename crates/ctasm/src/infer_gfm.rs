@@ -456,6 +456,63 @@ fn pivot(s: &mut Sys, e: &Row, v: EV) {
     }
 }
 
+/// Adds `r` unless the same congruence is already there.
+fn cput(out: &mut Vec<CRow>, r: CRow) {
+    let mut k = 0;
+    while k < out.len()
+        invariant k <= out.len(),
+        decreases out.len() - k,
+    {
+        if out[k].t == r.t && out[k].r == r.r && scale_of(&out[k].ts, &r.ts) == 1 { return; }
+        k += 1;
+    }
+    out.push(r);
+}
+
+/// `c1 - k c2`, its modulus the smaller one.
+pub fn crow_sub2(c1: &CRow, k: i128, c2: &CRow) -> Option<CRow> {
+    if k == i128::MIN { return None; }
+    let ts = match ev_comb(&c1.ts, 1, &c2.ts, -k) { Some(x) => x, None => return None };
+    let kr = match k.checked_mul(c2.r) { Some(x) => x, None => return None };
+    let r = match c1.r.checked_sub(kr) { Some(x) => x, None => return None };
+    if !sm(r) { return None; }
+    let kc = match ix_comb(&c1.kc, 1, &c2.kc, -k) { Some(x) => x, None => return None };
+    let ke = match ix_comb(&c1.ke, 1, &c2.ke, -k) { Some(x) => x, None => return None };
+    Some(CRow { ts, r, t: if c1.t < c2.t { c1.t } else { c2.t }, kc, ke })
+}
+
+/// Eliminates `v` from the congruences by one naming it with coefficient ±1 (removed): the others keep their
+/// constraint mod the smaller modulus instead of dropping with `v` (`cwit_ok` combines congruences the same way).
+fn cpivot(s: &mut Sys, v: EV) {
+    let mut best: usize = s.rc.len();
+    let mut k = 0;
+    while k < s.rc.len()
+        invariant k <= s.rc.len(), best <= s.rc.len(),
+        decreases s.rc.len() - k,
+    {
+        let a = coef(&s.rc[k].ts, v);
+        if (a == 1 || a == -1) && (best == s.rc.len() || s.rc[k].t > s.rc[best].t) { best = k; }
+        k += 1;
+    }
+    if best == s.rc.len() { return; }
+    let e = s.rc.remove(best);
+    let b = coef(&e.ts, v);
+    let mut old = Vec::new();
+    std::mem::swap(&mut old, &mut s.rc);
+    while old.len() > 0
+        decreases old.len(),
+    {
+        let r = match old.pop() { Some(r) => r, None => break };
+        let a = coef(&r.ts, v);
+        if a == 0 {
+            s.rc.push(r);
+        } else if s.fuel > 0 && a != i128::MIN && (b == 1 || b == -1) {
+            s.fuel = s.fuel - 1;
+            match crow_sub2(&r, if b == 1 { a } else { -a }, &e) { Some(n) => cput(&mut s.rc, n), None => {} }
+        }
+    }
+}
+
 /// Eliminates `v` from the inequality rows by Fourier-Motzkin (at most `cap` rows after); congruences on `v` drop.
 pub fn fm(s: &mut Sys, v: EV, cap: usize) {
     let mut pos: Vec<Row> = Vec::new();
@@ -500,16 +557,21 @@ pub fn fm(s: &mut Sys, v: EV, cap: usize) {
     }
 }
 
-/// An equality row naming `v`, its coefficient ±1 if one is (removed from the system).
+/// An equality row naming `v`, its coefficient ±1 if one is, one naming another variable if one does (removed from
+/// the system): `v == 1` would turn `rax ≡ s + v` into `rax ≡ s + 1`, losing `v` where `v' == v + 1` keeps it.
 fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
     let mut best: usize = s.re.len();
+    let mut unit = false;
     let mut k = 0;
     while k < s.re.len()
         invariant k <= s.re.len(), best <= s.re.len(),
         decreases s.re.len() - k,
     {
         let a = coef(&s.re[k].ts, v);
-        if a == 1 || a == -1 { best = k; break; }
+        if a == 1 || a == -1 {
+            if s.re[k].ts.len() > 1 { best = k; break; }
+            if !unit { best = k; unit = true; }
+        }
         if a != 0 && best == s.re.len() { best = k; }
         k += 1;
     }
@@ -633,9 +695,9 @@ pub fn project(s: &mut Sys, cap: usize) {
             k += 1;
         }
         let v = left.remove(best);
-        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => fm(s, v, cap) }
+        match take_eq(s, v) { Some(e) => pivot(s, &e, v), None => { cpivot(s, v); fm(s, v, cap) } }
     }
-    // equalities left over `Post`: two inequality rows each
+    // equalities left over `Post`: two inequality rows each, and the congruence mod 2^64 a later pivot can use
     let mut old = Vec::new();
     std::mem::swap(&mut old, &mut s.re);
     while old.len() > 0
@@ -643,6 +705,9 @@ pub fn project(s: &mut Sys, cap: usize) {
     {
         let r = match old.pop() { Some(r) => r, None => break };
         if !has_pre(&r.ts) {
+            if r.li.len() == 0 && r.ts.len() > 1 && r.c != i128::MIN && sm(r.c) {
+                cput(&mut s.rc, CRow { ts: clone_ts(&r.ts), r: -r.c, t: 64, kc: Vec::new(), ke: clone_ix(&r.le) });
+            }
             match row_comb(&r, -1, &r, 0) { Some(n) => keep(&mut s.ri, &mut s.dead, n), None => {} }
             keep(&mut s.ri, &mut s.dead, r);
         }
