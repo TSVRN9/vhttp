@@ -6,8 +6,8 @@
 //! (`tgt_ok`, R-A1).
 use crate::elf::Image;
 use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x};
-use crate::gdom_edge_x::{ne_lin_x, p_bound_x};
-use crate::gdom_prem_x::gprem_x;
+use crate::gdom_edge_x::{ne_lin_x, p_bound_x, p_link_x};
+use crate::gdom_prem_x::{gprem_x, pcat_x};
 use crate::infer_call::{seed_state_x, wf_x};
 use crate::isa::Instr;
 use crate::judge_x::insn_at_x;
@@ -75,8 +75,11 @@ pub open spec fn gok_at(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int) 
     }
 }
 
-/// The seed's premises: its windows (`p_bound` of the seed state with itself, so `Pre` and `Post` both read it; L8).
-pub open spec fn seed_prem(seed: Seed) -> Prem { p_bound(seed_state(seed), seed_state(seed)) }
+/// The seed's premises: its windows (`p_bound` of the seed state with itself, so `Pre` and `Post` both read it; L8)
+/// and its scaled length links (`p_link`, C5).
+pub open spec fn seed_prem(seed: Seed) -> Prem {
+    pcat(p_bound(seed_state(seed), seed_state(seed)), p_link(seed_state(seed), seed.views@))
+}
 
 /// The entry `w` names covers the seed at `sym`, and its facts follow from the seed's windows.
 pub open spec fn gseed_ok(sym: u64, seed: Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>) -> bool {
@@ -208,6 +211,7 @@ pub fn gseed_x(sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
             assert(none@ =~= rel_none());
             if !(le_base_x(&s0, c) && rel_le_cert_x(&s0, &none, c)) { return false; }
             let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return false; } };
+            let p = match p_link_x(&s0, &seed.views) { Some(l) => pcat_x(p, l), None => { return false; } };
             tgt_cov_x(&p, &s0, c, &cert.g[k as usize].rel, fw, cw)
         },
         _ => false,

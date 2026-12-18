@@ -204,6 +204,7 @@ pub open spec fn refine(a: AbsSt, c: Cond, taken: bool) -> AbsSt {
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg(a, w, x, y, rel),
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test(a, w, x, rel),
         Some(CmpFact::Slot { a: x, o, swap }) => refine_slot(a, x, o, swap, rel),
+        Some(CmpFact::Car { a: x, .. }) => refine_test(a, Width::W8, x, rel),
         _ => a,
     }
 }

@@ -235,6 +235,7 @@ pub fn refine_x(a: &AbsState, c: Cond, taken: bool) -> (r: AbsState)
         Some(CmpFact::Cmp { w, a: x, b: Opnd::Reg(y) }) => refine_reg_x(a, w, x, y, rel),
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test_x(a, w, x, rel),
         Some(CmpFact::Slot { a: x, o, swap }) => refine_slot_x(a, x, o, swap, rel),
+        Some(CmpFact::Car { a: x, .. }) => refine_test_x(a, Width::W8, x, rel),
         _ => clone_state(a),
     }
 }

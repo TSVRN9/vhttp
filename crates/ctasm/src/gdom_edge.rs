@@ -5,7 +5,7 @@
 //!   no target fact (`le_opaque`).
 //! - L7 `lemma_p_edge`: a `jcc` edge's compare outcome (`sound_rel_ref::lemma_cmp_vals` with `lemma_jcc_t`), a
 //!   `test` or `Res` ZF (`lemma_rel_test_ctl`; a shift's `Res` is Sh-as-Res, `sound_fact::lemma_res_sh`), `cmovcc`'s
-//!   weak relation (`lemma_cmov_gen`) and `ne_lin`'s `!=`.
+//!   weak relation (`lemma_cmov_gen`), an `add`'s or `sub`'s carry (C1, `lemma_edge_car`) and `ne_lin`'s `!=`.
 //! - L8 `lemma_p_bound`: each variable's window from `desc` (`val_ok`, `lens_ok`): under a window less than 2^64
 //!   wide the representative is the value the window holds (as in `sound_rel::lemma_rep_eq`).
 #[cfg(verus_keep_ghost)]
@@ -29,7 +29,7 @@ use crate::rel_alu::{gi, narrow};
 #[cfg(verus_keep_ghost)]
 use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
 #[cfg(verus_keep_ghost)]
-use crate::seed::read64;
+use crate::seed::{read64, ArgView, Loc, ViewLen};
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::lemma_gpr_of;
 #[cfg(verus_keep_ghost)]
@@ -189,7 +189,7 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
     requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j),
     ensures ({
         let (i, b) = (Instr::Jcc { c, t: tg }, succ[j].1);
-        &&& prem_holds(nu2(e, f, a, s, b, t), p_edge(i, pc, n, a, j, b))
+        &&& prem_holds(nu2(e, f, a, s, b, t), Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] })
         &&& ne_ok(nu2(e, f, a, s, b, t), ne_lin(i, pc, n, a, j, b))
     }),
 {
@@ -214,6 +214,7 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
                     let k = gi(x);
                     lemma_val_g(e, f, b, t, x);
                     lemma_small_mod(s.gpr[k] as nat, two64() as nat);
+                    assert(s.flags.zf == Some(s.gpr[k] as int % two64() == 0)) by { reveal(crate::sound::car_ok); }
                     assert(s.flags.zf == Some(s.gpr[k] as int == 0));
                     lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
                     lemma_glin1(n2, EV::Post(Var::G(x)), 1);
@@ -227,7 +228,7 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
 #[verifier::spinoff_prover]
 proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires i is Cmov, gctx(e, f, pc, a, s, i, n, succ, t, j),
-    ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), p_edge(i, pc, n, a, j, succ[j].1)),
+    ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), Prem { pi: edge_pi(i, pc, n, a, j, succ[j].1), pe: seq![], pc: seq![] }),
 {
     hide(crate::judge_post::post);
     hide(desc);
@@ -254,11 +255,132 @@ proof fn lemma_p_edge1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
         ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(i, pc, n, a, j, succ[j].1)),
 {
     hide(gctx);
+    let (b, n2) = (succ[j].1, nu2(e, f, a, s, succ[j].1, t));
     match i {
         Instr::Jcc { c, t: tg } => lemma_edge_jcc(e, f, pc, a, s, c, tg, n, succ, t, j),
         Instr::Cmov { .. } => lemma_edge_cmov(e, f, pc, a, s, i, n, succ, t, j),
         _ => {},
     }
+    lemma_edge_car(e, f, pc, a, s, i, n, succ, t, j);
+    lemma_p_edge_cat(n2, i, pc, n, a, j, b);
+}
+
+/// C1's facts hold of the values `xv` (the result) and `yv` (the second operand) whose carry is the edge's.
+proof fn lemma_car_lf(n2: spec_fn(EV) -> int, r: Rel, x: Gpr, o: Opnd, sub: bool, xv: int, yv: int)
+    requires
+        n2(EV::Post(Var::G(x))) == xv, 0 <= xv < two64(), 0 <= yv < two64(),
+        o matches Opnd::Reg(y) ==> n2(EV::Post(Var::G(y))) == yv,
+        o matches Opnd::Imm(k) ==> yv == k as int % two64(),
+        (r is Lt || r is Ge) && (o is Reg || o is Imm) ==> crate::sound::car_cf(sub, xv, yv) == r is Lt,
+    ensures forall|k: int| 0 <= k < car_lf(r, x, o, sub).len() ==> gholds(n2, #[trigger] car_lf(r, x, o, sub)[k]),
+{
+    let lt = r is Lt;
+    let ax: int = if lt != sub { 1 } else { -1 };
+    let ay: int = if sub { ax } else { -ax };
+    let l = car_lf(r, x, o, sub);
+    if r is Lt || r is Ge {
+        assert(ax * xv == if ax == 1 { xv } else { -xv }) by (nonlinear_arith) requires ax == 1 || ax == -1;
+        assert(ay * yv == if ay == 1 { yv } else { -yv }) by (nonlinear_arith) requires ay == 1 || ay == -1;
+        match o {
+            Opnd::Reg(y) => {
+                lemma_glin2(n2, EV::Post(Var::G(x)), ax, EV::Post(Var::G(y)), ay);
+                assert(gholds(n2, l[0]));
+            },
+            Opnd::Imm(_) => {
+                lemma_glin1(n2, EV::Post(Var::G(x)), ax);
+                assert(gholds(n2, l[0]));
+            },
+            _ => {},
+        }
+    }
+}
+
+/// C1: a carry fact's CF on a `jb`/`jae` edge (`car_cf`, SDM ADD, SUB), over the values after the edge.
+proof fn lemma_edge_car(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures ({
+        let b = succ[j].1;
+        forall|k: int| 0 <= k < p_car(i, pc, n, a, j, b).len() ==> gholds(nu2(e, f, a, s, b, t), #[trigger] p_car(i, pc, n, a, j, b)[k])
+    }),
+{
+    let b = succ[j].1;
+    if let (Some(r), Some(CmpFact::Car { a: x, b: o, sub }), Instr::Jcc { c, t: tg }) = (jrel(i, pc, n, j), a.cmp, i) {
+        let ok = match o { Opnd::Reg(y) => uvl(b.gpr[gi(y)]), _ => true };
+        if uvl(b.gpr[gi(x)]) && ok {
+            lemma_car_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
+        }
+    }
+}
+
+/// `lemma_edge_car` on a `jcc` whose edge relation is `rel_of(c, j == 0)` after a carry fact.
+#[verifier::spinoff_prover]
+proof fn lemma_car_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), pc + n < two64(), tg != (pc + n) as u64,
+        a.cmp is Some, a.cmp->Some_0 is Car,
+        uvl(succ[j].1.gpr[gi(a.cmp->Some_0->Car_a)]),
+        a.cmp->Some_0->Car_b matches Opnd::Reg(y) ==> uvl(succ[j].1.gpr[gi(y)]),
+    ensures ({
+        let cf = a.cmp->Some_0;
+        let l = car_lf(rel_of(c, j == 0), cf->Car_a, cf->Car_b, cf->Car_sub);
+        forall|k: int| 0 <= k < l.len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] l[k])
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    hide(desc);
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    let (x, o, sub) = (a.cmp->Some_0->Car_a, a.cmp->Some_0->Car_b, a.cmp->Some_0->Car_sub);
+    let r = rel_of(c, j == 0);
+    lemma_car_desc(e, f, a, s);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    lemma_gpr_of(x);
+    lemma_val_g(e, f, b, t, x);
+    let xv = s.gpr[gi(x)] as int;
+    let yv: int = match o { Opnd::Reg(y) => s.gpr[gi(y)] as int, Opnd::Imm(k) => k as int % two64(), _ => 0 };
+    match o {
+        Opnd::Reg(y) => {
+            lemma_gpr_of(y);
+            lemma_val_g(e, f, b, t, y);
+            assert(crate::sound::opv(o, s.gpr) == Some(yv));
+        },
+        Opnd::Imm(k) => assert(crate::sound::opv(o, s.gpr) == Some(yv)),
+        _ => {},
+    }
+    if (r is Lt || r is Ge) && (o is Reg || o is Imm) {
+        assert(s.flags.cf == Some(r is Lt));
+        assert(s.flags.cf == Some(crate::sound::car_cf(sub, xv, yv))) by { reveal(crate::sound::car_ok); }
+    }
+    lemma_car_lf(n2, r, x, o, sub, xv, yv);
+}
+
+/// A carry fact's flags in a state `a` describes.
+proof fn lemma_car_desc(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s), a.cmp is Some, a.cmp->Some_0 is Car,
+    ensures ({
+        let c = a.cmp->Some_0;
+        crate::sound::car_ok(c->Car_sub, s.gpr[gi(c->Car_a)], crate::sound::opv(c->Car_b, s.gpr), s.flags)
+    }),
+{
+}
+
+/// `p_edge`'s facts from its two parts'.
+proof fn lemma_p_edge_cat(n2: spec_fn(EV) -> int, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt)
+    requires
+        prem_holds(n2, Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] }),
+        forall|k: int| 0 <= k < p_car(i, pc, n, a, j, b).len() ==> gholds(n2, #[trigger] p_car(i, pc, n, a, j, b)[k]),
+    ensures prem_holds(n2, p_edge(i, pc, n, a, j, b)),
+{
+    hide(edge_pi);
+    hide(p_car);
+    let (x, y) = (edge_pi(i, pc, n, a, j, b), p_car(i, pc, n, a, j, b));
+    let pp = Prem { pi: x, pe: seq![], pc: seq![] };
+    assert forall|k: int| 0 <= k < x.len() implies gholds(n2, #[trigger] x[k]) by { assert(gholds(n2, pp.pi[k])); }
+    lemma_cat_holds(n2, x, y);
+    let q = p_edge(i, pc, n, a, j, b);
+    assert(q.pi == x + y && q.pe.len() == 0 && q.pc.len() == 0);
 }
 
 /// L7: a step's edge premises and `ne_lin`'s `!=`.
@@ -460,6 +582,54 @@ proof fn lemma_p_bound1(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MSta
     lemma_bnds(e, f, a, s, gvars(a), tpre(), n2);
     lemma_bnds(e, f, b, t, gvars(b), tpost(), n2);
     lemma_cat_holds(n2, bnds(a, gvars(a), tpre()), bnds(b, gvars(b), tpost()));
+}
+
+/// C5 (L8's seed link): a view `At(Reg(r), z)` whose count `r` the state reads as its unsigned value and whose length
+/// is that count times `z` (the root's entry) has `z·r - L(k) == 0`.
+pub proof fn lemma_links(e: Env, f: Frame, ss: AbsSt, s: MState, vs: Seq<ArgView>)
+    requires
+        desc(e, f, ss, s), vs.len() <= u64::MAX,
+        forall|k: int| 0 <= k < vs.len() ==> (match (#[trigger] vs[k]).len {
+            ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
+            _ => true,
+        }),
+    ensures forall|q: int| 0 <= q < links(ss, vs).len() ==> gzero(nu2(e, f, ss, s, ss, s), #[trigger] links(ss, vs)[q]),
+    decreases vs.len(),
+{
+    hide(desc);
+    if vs.len() > 0 {
+        let p = vs.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies (match (#[trigger] p[k]).len {
+            ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
+            _ => true,
+        }) by { assert(p[k] == vs[k]); }
+        lemma_links(e, f, ss, s, p);
+        let k = vs.len() - 1;
+        let n2 = nu2(e, f, ss, s, ss, s);
+        let lk = link_k(ss, vs.last(), k);
+        if let ViewLen::At(Loc::Reg(r), z) = vs.last().len {
+            if uv(ss.gpr[gi(r)]) {
+                assert(vs[k] == vs.last());
+                lemma_gpr_of(r);
+                lemma_val_g(e, f, ss, s, r);
+                let xr = s.gpr[gi(r)] as int;
+                assert(match vs[k].len {
+                    ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
+                    _ => true,
+                });
+                assert(xr * z as int == f.views[k].1);
+                assert(n2(EV::Pre(Var::G(r))) == xr);
+                assert(n2(EV::Pre(Var::L(k as u64))) == f.views[k].1);
+                assert(z as int * xr == xr * z as int) by (nonlinear_arith);
+                lemma_glin2(n2, EV::Pre(Var::G(r)), z as int, EV::Pre(Var::L(k as u64)), -1);
+                assert(gzero(n2, lk[0]));
+            }
+        }
+        let ls = links(ss, p);
+        assert forall|q: int| 0 <= q < (ls + lk).len() implies gzero(n2, #[trigger] (ls + lk)[q]) by {
+            if q < ls.len() { assert((ls + lk)[q] == ls[q]); } else { assert((ls + lk)[q] == lk[q - ls.len()]); }
+        }
+    }
 }
 
 /// L8: the windows before and after a step as facts.

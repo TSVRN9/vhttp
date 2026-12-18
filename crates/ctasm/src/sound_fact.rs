@@ -64,7 +64,7 @@ pub proof fn lemma_cmp_keep(e: Env, f: Frame, c: CmpFact, s: MState, t: MState)
 {
     assert(names(c, fact_reg(c)));
     match c {
-        CmpFact::Cmp { b, .. } => if let Opnd::Reg(y) = b { assert(names(c, y)); },
+        CmpFact::Cmp { b, .. } | CmpFact::Car { b, .. } => if let Opnd::Reg(y) = b { assert(names(c, y)); },
         CmpFact::Slot { .. } => {},
         _ => {},
     }
@@ -311,6 +311,79 @@ pub proof fn lemma_res_flags(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx:
     }
 }
 
+/// C1's arithmetic (SDM ADD, SUB): the 64-bit sum's carry is `r < y`, the difference's borrow is `r + y >= 2^64`.
+pub proof fn lemma_car_arith(sub: bool, x: u64, y: u64)
+    ensures ({
+        let m = wmod(Width::W8);
+        let r: int = if sub { (x as int - y as int) % m as int } else { (x + y) as int % m as int };
+        car_cf(sub, r, y as int) == if sub { x < y } else { x + y >= m }
+    }),
+{
+    let m = wmod(Width::W8);
+    assert(m == 0x1_0000_0000_0000_0000int);
+    if sub {
+        if x < y { lemma_mod_add_multiples_vanish(x as int - y as int, m as int); lemma_small_mod((x as int - y as int + m) as nat, m); }
+        else { lemma_small_mod((x - y) as nat, m); }
+    } else {
+        if x + y >= m { lemma_mod_add_multiples_vanish(x + y - m, m as int); lemma_small_mod((x + y - m) as nat, m); }
+        else { lemma_small_mod((x + y) as nat, m); }
+    }
+}
+
+/// C1's step: a 64-bit `add r, b` or `sub r, b` writes the sum or difference to `r`, keeps `b`'s register, and sets
+/// CF to the carry or borrow (`sem_alu::alu_exec`, `flags_add`/`flags_sub`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_car_exec(ctx: Ctx, op: Alu, r: Gpr, b: Opnd, s: MState)
+    requires
+        op is Add || op is Sub, s.gpr.len() == 16, b is Imm || (b matches Opnd::Reg(q) && q != r),
+        exec_instr(ctx, Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(r), src: b }, s) is Some,
+    ensures ({
+        let t = exec_instr(ctx, Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(r), src: b }, s)->Some_0.0;
+        let (x, y) = (s.gpr[gpr_index(r) as int], read_opnd(s, b, Width::W8, s.rip)->Some_0.0);
+        &&& t.gpr[gpr_index(r) as int] == alu_val(op, Width::W8, x, y, false)
+        &&& opv(b, t.gpr) == Some(y as int)
+        &&& t.flags.cf == Some(if op is Sub { x < y } else { x + y >= wmod(Width::W8) })
+    }),
+{
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_ctl);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+    hide(crate::sem::exec_shift);
+    let w = Width::W8;
+    let i = Instr::Alu { op, w, dst: Opnd::Reg(r), src: b };
+    lemma_gpr_of(r);
+    let m = wmod(w);
+    let x = s.gpr[gpr_index(r) as int];
+    let y = read_opnd(s, b, w, s.rip)->Some_0.0;
+    assert(exec_instr(ctx, i, s) == alu_exec(i, s));
+    lemma_small_mod(x as nat, m);
+    lemma_small_mod(y as nat, m);
+    lemma_merge_res(x, w, alu_val(op, w, x, y, false));
+    if let Opnd::Reg(q) = b {
+        lemma_gpr_of(q);
+    }
+}
+
+/// C1: after a 64-bit `add r, b` or `sub r, b` (`b` a register other than `r`, or an immediate), ZF is `r == 0` and CF
+/// is `car_cf` of `r` and `b` (SDM ADD, SUB: CF the carry out, the borrow).
+pub proof fn lemma_car_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, r: Gpr, b: Opnd, sub: bool)
+    requires gen(e, a, i, nx) == Some(CmpFact::Car { a: r, b, sub }), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures cmp_ok(e, f, Some(CmpFact::Car { a: r, b, sub }), exec_instr(ctx, i, s)->Some_0.0),
+{
+    let op = if sub { Alu::Sub } else { Alu::Add };
+    assert(i == Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(r), src: b });
+    lemma_res_alu(ctx, op, Width::W8, r, b, s);
+    lemma_car_exec(ctx, op, r, b, s);
+    let (x, y) = (s.gpr[gpr_index(r) as int], read_opnd(s, b, Width::W8, s.rip)->Some_0.0);
+    lemma_small_mod(x as nat, wmod(Width::W8));
+    lemma_small_mod(y as nat, wmod(Width::W8));
+    lemma_car_arith(sub, x, y);
+    reveal(car_ok);
+}
+
 /// An 8-byte read of `m` at the exact stack slot `o` reads the slot, inside the stack.
 #[verifier::spinoff_prover]
 pub proof fn lemma_slot_read(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, o: i128)
@@ -445,12 +518,20 @@ pub proof fn lemma_fin_cmp(e: Env, f: Frame, ctx: Ctx, i: Instr, nx: u64, a: Abs
         match gen(e, a, i, nx) {
             Some(CmpFact::Res { w, a: r }) => lemma_res_flags(e, f, ctx, a, i, nx, s, w, r),
             Some(CmpFact::Slot { a: x, o, swap }) => lemma_slot_gen(e, f, ctx, a, i, nx, s, x, o, swap),
+            Some(CmpFact::Car { a: r, b, sub }) => lemma_car_gen(e, f, ctx, a, i, nx, s, r, b, sub),
             Some(_) => {
                 assert(false) by { assert(gen(e, a, i, nx) is None || gen(e, a, i, nx)->Some_0 is Res || gen(e, a, i, nx)->Some_0 is Slot); }
             },
             None => if a.cmp is Some && keeps(i, a.cmp->Some_0) {
                 lemma_keep_exec(ctx, i, a.cmp->Some_0, s);
                 lemma_cmp_keep(e, f, a.cmp->Some_0, s, t);
+            } else if a.cmp is Some && a.cmp->Some_0 is Car {
+                let c = CmpFact::Res { w: Width::W8, a: a.cmp->Some_0->Car_a };
+                if keeps(i, c) {
+                    assert(cmp_ok(e, f, Some(c), s)) by { reveal(car_ok); }
+                    lemma_keep_exec(ctx, i, c, s);
+                    lemma_cmp_keep(e, f, c, s, t);
+                }
             },
         }
     }

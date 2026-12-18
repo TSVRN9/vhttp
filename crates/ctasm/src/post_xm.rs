@@ -76,13 +76,13 @@ fn disp_x(d: i64) -> (r: i128)
     if d < 0 { d as i128 + 0x1_0000_0000_0000_0000 } else { d as i128 }
 }
 
-fn is_len_x(v: AbsVal) -> (r: bool)
+pub fn is_len_x(v: AbsVal) -> (r: bool)
     ensures r == is_len(v),
 {
     matches!(v.kind, Kind::Ptr(Region::Len(_)))
 }
 
-fn is_mptr_x(v: AbsVal) -> (r: bool)
+pub fn is_mptr_x(v: AbsVal) -> (r: bool)
     ensures r == is_mptr(v),
 {
     matches!(v.kind, Kind::Ptr(_)) && !is_len_x(v)

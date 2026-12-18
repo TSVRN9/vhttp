@@ -1,4 +1,4 @@
-//! The control decode group (docs/design/ct-asm.md §2.3, §5.2): 50-5F (push, pop), FF /2 /4 /6, 8F /0, E8, E9, EB,
+//! The control decode group (docs/design/ct-asm.md §2.3, §5.2): 50-5F (push, pop), 68 (push imm32), FF /2 /4 /6, 8F /0, E8, E9, EB,
 //! 70-7F, 0F 80-8F, C3, 0F 0B, 90, 0F 1F /0. `dec_ctl` reads one SDM row per arm (direct targets as the relative
 //! displacement, in `rebase`d form) and `encodes_ctl(i, bs)` says `bs` is exactly one such instruction. F2/F3
 //! (`bnd`, `repz ret`) are refused; the branches take no prefix at all, and the push/pop/indirect forms take REX
@@ -19,7 +19,8 @@ pub open spec fn bare(p: Pfx) -> bool { !p.opsize && !p.cs && p.rex is None }
 pub open spec fn ctl_rex_ok(p: Pfx) -> bool { !p.opsize && !p.cs && rex_bit(p, 3) == 0 }
 
 /// A relative transfer (E8 `call`, E9 `jmp`: `f` 0, 1, 2 for `jcc` with condition `c`): the displacement is read at
-/// `at` and kept as the two's complement `u64` `rebase` produces.
+/// `at` and kept as the two's complement `u64` `rebase` produces. `f` 3 is 68 `push imm32` (SDM PUSH: the immediate
+/// sign-extended to 64 bits), read the same way.
 pub open spec fn rel_row(bs: Seq<u8>, p: Pfx, at: nat, w: Width, f: u8, c: Cond) -> Option<(Instr, nat)> {
     if !bare(p) {
         None
@@ -29,8 +30,10 @@ pub open spec fn rel_row(bs: Seq<u8>, p: Pfx, at: nat, w: Width, f: u8, c: Cond)
                 let t = u64_of(v);
                 Some((if f == 0 { Instr::Call { t: Target::Direct(t) } } else if f == 1 {
                     Instr::Jmp { t: Target::Direct(t) }
-                } else {
+                } else if f == 2 {
                     Instr::Jcc { c, t }
+                } else {
+                    Instr::Push { src: Opnd::Imm(v) }
                 }, at + l))
             },
             None => None,
@@ -99,6 +102,8 @@ pub open spec fn dec_ctl(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
             rel_row(bs, p, n + 1, Width::W1, 1, Cond::O)
         } else if 0x70 <= o && o <= 0x7f {
             rel_row(bs, p, n + 1, Width::W1, 2, cond_of(o & 15))
+        } else if o == 0x68 {
+            rel_row(bs, p, n + 1, Width::W4, 3, Cond::O)
         } else if o == 0xc3 {
             if bare(p) { Some((Instr::Ret, n + 1)) } else { None }
         } else if o == 0x90 {
@@ -200,6 +205,8 @@ pub proof fn lemma_dec_ctl_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
         }
         if o == 0xe8 || o == 0xe9 {
             lemma_rel_row_sub(s, e, p, n + 1, Width::W4, if o == 0xe8 { 0 } else { 1 }, Cond::O);
+        } else if o == 0x68 {
+            lemma_rel_row_sub(s, e, p, n + 1, Width::W4, 3, Cond::O);
         } else if o == 0xeb {
             lemma_rel_row_sub(s, e, p, n + 1, Width::W1, 1, Cond::O);
         } else if 0x70 <= o && o <= 0x7f {
@@ -282,8 +289,10 @@ fn rel_row_x(s: &[u8], p: Pfx, at: usize, w: Width, f: u8, c: Cond) -> (r: Optio
                 let t = u64_of_x(v);
                 Some((if f == 0 { Instr::Call { t: Target::Direct(t) } } else if f == 1 {
                     Instr::Jmp { t: Target::Direct(t) }
-                } else {
+                } else if f == 2 {
                     Instr::Jcc { c, t }
+                } else {
+                    Instr::Push { src: Opnd::Imm(v) }
                 }, at + l))
             },
             None => None,
@@ -380,6 +389,8 @@ pub fn decode_ctl(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
         rel_row_x(s, p, n + 1, Width::W1, 1, Cond::O)
     } else if 0x70 <= o && o <= 0x7f {
         rel_row_x(s, p, n + 1, Width::W1, 2, cond_of_x(o & 15))
+    } else if o == 0x68 {
+        rel_row_x(s, p, n + 1, Width::W4, 3, Cond::O)
     } else if o == 0xc3 {
         if bare_x(p) { Some((Instr::Ret, n + 1)) } else { None }
     } else if o == 0x90 {
@@ -415,6 +426,9 @@ proof fn witness_dec_ctl() {
     assert(encodes_ctl(Instr::Push { src: Opnd::Reg(Gpr::Rbp) }, seq![0x55u8])) by (compute);
     assert(encodes_ctl(Instr::Push { src: Opnd::Reg(Gpr::R15) }, seq![0x41u8, 0x57u8])) by (compute);
     assert(encodes_ctl(Instr::Pop { dst: Opnd::Reg(Gpr::Rbx) }, seq![0x5bu8])) by (compute);
+    // rsa_arith_ok's 582ad `push $0x601`, and a negative immediate sign-extended.
+    assert(encodes_ctl(Instr::Push { src: Opnd::Imm(0x601) }, seq![0x68u8, 0x01u8, 0x06u8, 0u8, 0u8])) by (compute);
+    assert(encodes_ctl(Instr::Push { src: Opnd::Imm(-2i64) }, seq![0x68u8, 0xfeu8, 0xffu8, 0xffu8, 0xffu8])) by (compute);
     assert(encodes_ctl(Instr::Call { t: Target::Ind(Opnd::Reg(Gpr::Rax)) }, seq![0xffu8, 0xd0u8])) by (compute);
     witness_dec_ctl_jmp();
     assert(encodes_ctl(Instr::Ret, seq![0xc3u8])) by (compute);

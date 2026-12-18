@@ -31,14 +31,14 @@ verus! {
 fn fact_reg_x(c: CmpFact) -> (r: Gpr)
     ensures r == fact_reg(c),
 {
-    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } => a }
+    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a }
 }
 
 fn names_x(c: CmpFact, r: Gpr) -> (b: bool)
     ensures b == names(c, r),
 {
     match c {
-        CmpFact::Cmp { a, b, .. } => eq_gpr(a, r) || match b { Opnd::Reg(y) => eq_gpr(y, r), _ => false },
+        CmpFact::Cmp { a, b, .. } | CmpFact::Car { a, b, .. } => eq_gpr(a, r) || match b { Opnd::Reg(y) => eq_gpr(y, r), _ => false },
         _ => eq_gpr(fact_reg_x(c), r),
     }
 }
@@ -70,7 +70,10 @@ fn gen_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, i: Instr, next: u64
 {
     match i {
         Instr::Alu { op, w, dst: Opnd::Reg(r), src } =>
-            if matches!(op, Alu::Add | Alu::Sub | Alu::And | Alu::Or | Alu::Xor) && matches!(w, Width::W4 | Width::W8) {
+            if matches!(op, Alu::Add | Alu::Sub) && matches!(w, Width::W8)
+                && match src { Opnd::Imm(_) => true, Opnd::Reg(y) => !eq_gpr(y, r), _ => false } {
+                Some(CmpFact::Car { a: r, b: src, sub: matches!(op, Alu::Sub) })
+            } else if matches!(op, Alu::Add | Alu::Sub | Alu::And | Alu::Or | Alu::Xor) && matches!(w, Width::W4 | Width::W8) {
                 Some(CmpFact::Res { w, a: r })
             } else if matches!(op, Alu::Cmp) && matches!(w, Width::W8) {
                 match src {
@@ -115,7 +118,14 @@ fn fin_cmp_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, i: Instr, next:
         return g;
     }
     match a.cmp {
-        Some(c) => if keeps_x(i, c) { a.cmp } else { None },
+        Some(c) => if keeps_x(i, c) {
+            a.cmp
+        } else {
+            match c {
+                CmpFact::Car { a: x, .. } => if keeps_x(i, CmpFact::Res { w: Width::W8, a: x }) { Some(CmpFact::Res { w: Width::W8, a: x }) } else { None },
+                _ => None,
+            }
+        },
         None => None,
     }
 }
