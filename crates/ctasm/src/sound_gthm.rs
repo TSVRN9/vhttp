@@ -235,70 +235,58 @@ proof fn lemma_root_g(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret:
     let d = cert.depth as nat;
     let e = env(img, seed, d);
     let f = frame_of(seed, b, ret, s1);
-    let k = lemma_root_seed(img, sym, seed, cert, b, ret, s1, s2);
-    lemma_dec_sound(e);
+    let k = lemma_gpart(img, sym, seed, cert);
     lemma_gsteps(e);
+    lemma_root_seed(img, sym, seed, d, cert.at@, cert.g@, cert.g0, k, b, ret, s1, s2);
+    lemma_dec_sound(e);
     lemma_run2g(e, f, cert.at@, cert.g@, k, s1, s2, n);
 }
 
-/// The root entry `k`: both runs start in its state with `grel_ok`.
+/// The root entry `k` describes both runs' first states, with `grel_ok`.
 #[verifier::spinoff_prover]
-proof fn lemma_root_seed(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret: u64, s1: MState, s2: MState) -> (k: int)
+proof fn lemma_root_seed(img: Image, sym: u64, seed: Seed, d: nat, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, k: int,
+    b: u64, ret: u64, s1: MState, s2: MState)
     requires
-        cert_ok(img, sym, seed, cert), cert.g@.len() > 0,
-        entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
-        pub_eq(img, b, seed, s1, s2),
+        st_gseed(env(img, seed, d)), gseed_ok(sym, seed, at, g, w), w matches Some(EdgeWit::To { k: k2, .. }) && k2 == k,
+        0 <= k < at.len(), g.len() == at.len(), at[k].0 == sym, le_base(seed_state(seed), at[k].1@),
+        entry_ok(img, b, sym, ret, seed, d, s1), entry_ok(img, b, sym, ret, seed, d, s2), pub_eq(img, b, seed, s1, s2),
     ensures ({
-        let (e, f, at, g) = (env(img, seed, cert.depth as nat), frame_of(seed, b, ret, s1), cert.at@, cert.g@);
-        &&& gall(e, at, g) && g.len() == at.len() && 0 <= k < at.len()
+        let (e, f) = (env(img, seed, d), frame_of(seed, b, ret, s1));
         &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s1)
         &&& s1.rip == wrap(f.b + at[k].0) && rel(e, f, at[k].1@, s1, s2)
         &&& grel_ok(e, f, at[k].1@, g[k].rel@, s1) && grel_ok(e, f, at[k].1@, g[k].rel@, s2)
     }),
 {
-    let d = cert.depth as nat;
     let e = env(img, seed, d);
-    let at = cert.at@;
     let f = frame_of(seed, b, ret, s1);
-    let k = lemma_root_ent(img, sym, seed, cert, b, ret, s1, s2);
+    lemma_root_ent(img, sym, seed, d, at, g, w, k, b, ret, s1, s2);
     lemma_le_desc(e, f, seed_state(seed), at[k].1@, s1);
     lemma_le_desc(e, f, seed_state(seed), at[k].1@, s2);
     lemma_le_agree(e, f, seed_state(seed), at[k].1@, s1, s2);
-    k
 }
 
-/// The root entry `k`: the seed state relates both runs, and `g[k]` holds of both.
+/// The seed state relates both runs, and `g[k]` holds of both.
 #[verifier::spinoff_prover]
-proof fn lemma_root_ent(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret: u64, s1: MState, s2: MState) -> (k: int)
+proof fn lemma_root_ent(img: Image, sym: u64, seed: Seed, d: nat, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, k: int,
+    b: u64, ret: u64, s1: MState, s2: MState)
     requires
-        cert_ok(img, sym, seed, cert), cert.g@.len() > 0,
-        entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
-        pub_eq(img, b, seed, s1, s2),
+        st_gseed(env(img, seed, d)), gseed_ok(sym, seed, at, g, w), w matches Some(EdgeWit::To { k: k2, .. }) && k2 == k,
+        entry_ok(img, b, sym, ret, seed, d, s1), entry_ok(img, b, sym, ret, seed, d, s2), pub_eq(img, b, seed, s1, s2),
     ensures ({
-        let (e, f, at, g) = (env(img, seed, cert.depth as nat), frame_of(seed, b, ret, s1), cert.at@, cert.g@);
-        &&& gall(e, at, g) && g.len() == at.len() && 0 <= k < at.len() && at[k].0 == sym
-        &&& le_base(seed_state(seed), at[k].1@)
+        let (e, f) = (env(img, seed, d), frame_of(seed, b, ret, s1));
         &&& f.b == b && f.ret == ret && f.rsp0 == rsp(s1)
         &&& rel(e, f, seed_state(seed), s1, s2)
-        &&& grel_ok(e, f, at[k].1@, g[k].rel@, s1) && grel_ok(e, f, at[k].1@, g[k].rel@, s2)
+        &&& 0 <= k < at.len() && grel_ok(e, f, at[k].1@, g[k].rel@, s1) && grel_ok(e, f, at[k].1@, g[k].rel@, s2)
     }),
 {
-    hide(cert_ok);
-    hide(gall);
-    hide(st_gedge);
     hide(desc);
     hide(entry_ok);
     hide(pub_eq);
-    let d = cert.depth as nat;
     let e = env(img, seed, d);
-    let (at, g) = (cert.at@, cert.g@);
-    let k = lemma_gpart(img, sym, seed, cert);
     lemma_root_rel(img, b, sym, ret, seed, d, s1, s2);
-    lemma_gsteps(e);
     let f = frame_of(seed, b, ret, s1);
-    lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s1);
-    lemma_root_grel(e, f, sym, seed, at, g, cert.g0, s2);
-    k
+    lemma_root_grel(e, f, sym, seed, at, g, w, s1);
+    lemma_root_grel(e, f, sym, seed, at, g, w, s2);
 }
 
 /// The seed state relates a root's two runs, which share one frame.

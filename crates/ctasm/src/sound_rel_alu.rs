@@ -1085,6 +1085,7 @@ pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
+    hide(insn_at);
     hide(post);
     hide(step);
     let b = succ[j].1;
