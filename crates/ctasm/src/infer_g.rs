@@ -35,7 +35,9 @@ verus! {
 /// Rows one elimination may leave; rows of one witness search; facts per entry; joins before the widening.
 pub const CAP: usize = 600;
 pub const WCAP: usize = 48;
-pub const FCAP: usize = 256;
+/// Facts kept per entry (INF-5: 64, was 256; with NUMB2's unpivoted points entries filled 256 and gjoin's searches
+/// spent open_ct_into's fuel; `facts_of` keeps the best-ranked ones).
+pub const FCAP: usize = 64;
 pub const GW: u64 = 6;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
 /// roots and open_ct_into took to their INF-2 sites; p256_ecdh spends it in about 45 s at 1.2 GB.
