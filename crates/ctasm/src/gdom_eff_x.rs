@@ -450,7 +450,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
     let tot = 16 + ns + nl;
     let ghost e = env(*img, *seed, depth as nat);
     let ghost k = gkill(e, i, pc, n as nat, a@);
-    let ghost pr = |v: Var| keep_v(a@, b@, k, v) || len_keep(a@, b@, k, v);
+    let ghost pr = |v: Var| crate::gdom_prem::gkeep(a@, b@, k, v) || len_keep(a@, b@, k, v);
     let ghost fm = |v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0);
     let ghost gv = gvars(a@);
     let next = pc + n;
@@ -463,7 +463,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
         invariant
             j <= tot, tot == 16 + a.stk@.len() + a.lens@.len(), gv == gvars(a@), gv.len() == tot, a.gpr@.len() == 16, b.gpr@.len() == 16,
             pc + n <= u64::MAX, next == pc + n, e == env(*img, *seed, depth as nat), k == gkill(e, i, pc, n as nat, a@),
-            pr == (|v: Var| keep_v(a@, b@, k, v) || len_keep(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
+            pr == (|v: Var| crate::gdom_prem::gkeep(a@, b@, k, v) || len_keep(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
             sa == st_acc(e, i, next, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
             sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
             sk == st_acc_k(e, i, next, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
@@ -474,7 +474,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
         let v = gvar_x(a, j);
         let ghost old_pe = lfs(pe@);
         let kl = gkill_x(i, sa, nb, sk, nk, a, v, Ghost(e), Ghost(pc), Ghost(n as nat));
-        if !kl && (compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v) || len_num_x(a, b, v)) {
+        if !kl && (compat_x(&a.gpr, &a.stk, &b.gpr, &b.stk, v) || compat_x(&b.gpr, &b.stk, &a.gpr, &a.stk, v) || len_num_x(a, b, v)) {
             push_f(&mut pe, LFX { ts: d2_x(EV::Post(v), EV::Pre(v)), c: 0 });
         }
         proof {

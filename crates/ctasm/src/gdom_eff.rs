@@ -158,14 +158,19 @@ proof fn lemma_gsame(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n
     }
 }
 
-/// A variable `p_frame` names has one value before and after.
+/// A variable `p_frame` names has one value before and after: a widened window reads the raw value as `a` does in
+/// `s` (`desc(a, s)`), a narrowed one as `b` does in `t` (`desc(b, t)`, `at_succ`).
 proof fn lemma_gkept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, v: Var)
-    requires gctx(e, f, pc, a, s, i, n, succ, t, j), keep_v(a, succ[j].1, gkill(e, i, pc, n, a), v),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), crate::gdom_prem::gkeep(a, succ[j].1, gkill(e, i, pc, n, a), v),
     ensures val(e, f, succ[j].1, t, v) == val(e, f, a, s, v),
 {
     let b = succ[j].1;
     lemma_gsame(e, f, pc, a, s, i, n, succ, t, j, v);
-    lemma_val_eq(e, f, a, a, b, s, v);
+    if keep_v(a, b, gkill(e, i, pc, n, a), v) {
+        lemma_val_eq(e, f, a, a, b, s, v);
+    } else {
+        lemma_val_eq(e, f, b, b, a, t, v);
+    }
     if let Var::G(r) = v { lemma_gpr_of(r); }
 }
 
@@ -226,14 +231,14 @@ proof fn lemma_p_frame_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
     let b = succ[j].1;
     let k = gkill(e, i, pc, n, a);
     let nn = nu2(e, f, a, s, b, t);
-    let pr = |v: Var| keep_v(a, b, k, v) || len_keep(a, b, k, v);
+    let pr = |v: Var| crate::gdom_prem::gkeep(a, b, k, v) || len_keep(a, b, k, v);
     let fl = gvars(a).filter(pr);
     let p = p_frame(e, i, pc, n, a, b);
     assert(p.pe == fl.map_values(|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)));
     assert forall|q: int| 0 <= q < p.pe.len() implies gzero(nn, #[trigger] p.pe[q]) by {
         gvars(a).lemma_filter_pred(pr, q);
         let v = fl[q];
-        if keep_v(a, b, k, v) {
+        if crate::gdom_prem::gkeep(a, b, k, v) {
             lemma_gkept(e, f, pc, a, s, i, n, succ, t, j, v);
         } else {
             lemma_len_kept(e, f, pc, a, s, i, n, succ, t, j, v);
