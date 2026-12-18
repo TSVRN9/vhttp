@@ -159,6 +159,12 @@ proof fn lemma_fv_alu(i: Instr, u: MState, t: MState)
         let gd = gi(d);
         lemma_m64(u.gpr[gd]);
         if op != Alu::Cmp && op != Alu::Test {
+            if let Opnd::Reg(z) = src {
+                if w == Width::W8 && (op == Alu::Add || op == Alu::Sub) {
+                    lemma_gpr_of(z);
+                    lemma_m64(u.gpr[gi(z)]);
+                }
+            }
             if let Opnd::Imm(k) = src {
                 let x = u.gpr[gd] as int;
                 if w == Width::W8 && (op == Alu::Add || op == Alu::Sub) {
@@ -505,23 +511,34 @@ proof fn lemma_ex2(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, xd: u64
         xd == crate::sem_core::wrap(x.sy * xy + x.sz * xz + x.c),
     ensures rep(f, vd, xd) == x.sy * rep(f, vy, xy) + x.sz * rep(f, vz, xz) + x.c,
 {
+    let (ry, rz) = (rep(f, vy, xy), rep(f, vz, xz));
+    if x.sy != 0 {
+        lemma_rep_in(f, vy, xy);
+        lemma_lin_bnd(x.sy, vy, ry);
+    } else {
+        assert(x.sy * ry == 0) by (nonlinear_arith) requires x.sy == 0;
+    }
+    if x.sz != 0 {
+        lemma_rep_in(f, vz, xz);
+        lemma_lin_bnd(x.sz, vz, rz);
+    } else {
+        assert(x.sz * rz == 0) by (nonlinear_arith) requires x.sz == 0;
+    }
+    lemma_ex2_in(f, vd, x, vy, vz, xd, xy, xz);
+}
+
+/// `ex2`'s structure with the affine value of the representatives in `vd`'s window (by windows or by facts).
+pub proof fn lemma_ex2_in(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, xd: u64, xy: u64, xz: u64)
+    requires ex2s(vd, x, vy, vz), val_ok(f, vy, xy), val_ok(f, vz, xz),
+        xd == crate::sem_core::wrap(x.sy * xy + x.sz * xz + x.c),
+        vd.range.lo <= x.sy * rep(f, vy, xy) + x.sz * rep(f, vz, xz) + x.c < vd.range.lo + two64(),
+    ensures rep(f, vd, xd) == x.sy * rep(f, vy, xy) + x.sz * rep(f, vz, xz) + x.c,
+{
     let m = two64();
     let (ry, rz) = (rep(f, vy, xy), rep(f, vz, xz));
     let kd = lemma_rep_lo(f, vd, xd);
-    let ky = if x.sy != 0 {
-        lemma_rep_in(f, vy, xy);
-        lemma_lin_bnd(x.sy, vy, ry);
-        lemma_rep_lo(f, vy, xy)
-    } else {
-        0
-    };
-    let kz = if x.sz != 0 {
-        lemma_rep_in(f, vz, xz);
-        lemma_lin_bnd(x.sz, vz, rz);
-        lemma_rep_lo(f, vz, xz)
-    } else {
-        0
-    };
+    let ky = if x.sy != 0 { lemma_rep_lo(f, vy, xy) } else { 0 };
+    let kz = if x.sz != 0 { lemma_rep_lo(f, vz, xz) } else { 0 };
     let (sy, sz) = (x.sy as int, x.sz as int);
     if sy == 0 { assert(sy * ry == 0 && sy * (xy - bs(f, vy) + m * ky) == 0) by (nonlinear_arith) requires sy == 0; }
     if sz == 0 { assert(sz * rz == 0 && sz * (xz - bs(f, vz) + m * kz) == 0) by (nonlinear_arith) requires sz == 0; }
@@ -531,6 +548,73 @@ proof fn lemma_ex2(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, xd: u64
     lemma_bal(f, vd, x, vy, vz);
     lemma_lin_eq(m, x.sy as int, x.sz as int, x.c as int, ry, rz, rep(f, vd, xd), xy as int, xz as int, xd as int, bs(f, vy), bs(f, vz),
         bs(f, vd), ky, kz, kd, v / m, vd.range.lo as int);
+}
+
+/// A fact `has_f` finds holds of the representatives.
+proof fn lemma_has_f(e: Env, f: Frame, a: AbsSt, s: MState, g: Fact)
+    requires rel_ok(e, f, a, s), has_f(a, g),
+    ensures holds(nu(e, f, a, s), g),
+{
+    reveal(rel_ok);
+    let k = choose|k: int| 0 <= k < a.rel.facts.len() && #[trigger] a.rel.facts[k].t0 == g.t0 && a.rel.facts[k].t1 == g.t1
+        && a.rel.facts[k].t2 == g.t2 && a.rel.facts[k].c >= g.c;
+    assert(holds(nu(e, f, a, s), a.rel.facts[k]));
+}
+
+/// L5 by entailment (§16): `exr`'s affine write is an integer equation over the representatives.
+pub proof fn lemma_exr(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, d: Gpr, x: Aff)
+    requires exr(a, b, d, x), rel_ok(e, f, a, s),
+        forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
+        t.gpr[gi(d)] == crate::sem_core::wrap(x.sy * s.gpr[gi(x.y)] + x.sz * s.gpr[gi(x.z)] + x.c),
+    ensures rep(f, b.gpr[gi(d)], t.gpr[gi(d)]) == x.sy * nu(e, f, a, s)(Var::G(x.y)) + x.sz * nu(e, f, a, s)(Var::G(x.z)) + x.c,
+{
+    lemma_gpr_of(x.y);
+    lemma_gpr_of(x.z);
+    let (vd, vy, vz) = (b.gpr[gi(d)], a.gpr[gi(x.y)], a.gpr[gi(x.z)]);
+    let (xy, xz) = (s.gpr[gi(x.y)], s.gpr[gi(x.z)]);
+    let (ry, rz) = (rep(f, vy, xy), rep(f, vz, xz));
+    let n = nu(e, f, a, s);
+    assert(n(Var::G(x.y)) == ry && n(Var::G(x.z)) == rz);
+    let lo = vd.range.lo as int;
+    let (sy, sz) = (x.sy as int, x.sz as int);
+    if x.sy != 0 {
+        lemma_rep_in(f, vy, xy);
+        lemma_lin_bnd(x.sy, vy, ry);
+    } else {
+        assert(sy * ry == 0) by (nonlinear_arith) requires sy == 0;
+    }
+    if x.sz != 0 {
+        lemma_rep_in(f, vz, xz);
+        lemma_lin_bnd(x.sz, vz, rz);
+    } else {
+        assert(sz * rz == 0) by (nonlinear_arith) requires sz == 0;
+    }
+    let ly = if x.sy == 0 { 0 } else { lin_lo(x.sy, vy) };
+    let lz = if x.sz == 0 { 0 } else { lin_lo(x.sz, vz) };
+    let hy = if x.sy == 0 { 0 } else { lin_hi(x.sy, vy) };
+    let hz = if x.sz == 0 { 0 } else { lin_hi(x.sz, vz) };
+    assert(ly <= sy * ry <= hy && lz <= sz * rz <= hz);
+    let v = sy * ry + sz * rz + x.c;
+    if has_f(a, lo_fact(x, lo)) {
+        let g = lo_fact(x, lo);
+        lemma_has_f(e, f, a, s, g);
+        assert(g.t0.a as int == -sy && g.t1.a as int == -sz && g.t2.a as int == 0 && g.c as int == lo - x.c);
+        assert(lin(n, g) == -sy * ry + -sz * rz + 0 * ry);
+        assert(lo <= v) by (nonlinear_arith) requires -sy * ry + -sz * rz + 0 * ry + (lo - x.c) <= 0, v == sy * ry + sz * rz + x.c;
+    } else {
+        assert(lo <= ly + lz + x.c);
+    }
+    if has_f(a, hi_fact(x, lo)) {
+        let g = hi_fact(x, lo);
+        lemma_has_f(e, f, a, s, g);
+        assert(g.t0.a as int == sy && g.t1.a as int == sz && g.t2.a as int == 0 && g.c as int == x.c - lo - two64() + 1);
+        assert(lin(n, g) == sy * ry + sz * rz + 0 * ry);
+        assert(v < lo + two64()) by (nonlinear_arith)
+            requires sy * ry + sz * rz + 0 * ry + (x.c - lo - two64() + 1) <= 0, v == sy * ry + sz * rz + x.c;
+    } else {
+        assert(hy + hz + x.c < lo + two64());
+    }
+    lemma_ex2_in(f, vd, x, vy, vz, t.gpr[gi(d)], xy, xz);
 }
 
 /// An affine value `ex` accepts is an integer equation over the representatives.

@@ -589,6 +589,39 @@ fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut G
         }
         k += 1;
     }
+    mirror_aff(img, seed, d, pc, n as u64, i, &rows, c, g, fuel);
+}
+
+/// §16 L5 by entailment: `i`'s affine write, when its windows leave a no-wrap bound of `exr` open, gets that bound as a
+/// fact of the entry when `rows` entail it (the cert's Farkas witnesses then carry it, and `p_xfer` reads it).
+fn mirror_aff(img: &Image, seed: &Seed, d: u64, pc: u64, n: u64, i: Instr, rows: &Vec<Row>, c: &mut AbsState, g: &mut GRel, fuel: &mut u64) {
+    let (r, x) = match (crate::rel_alu::wd_x(i), crate::rel_alu::aff_x(i)) { (Some(r), Some(x)) => (r, x), _ => return };
+    if c.gpr.len() != 16 || pc > u64::MAX - n || !ranges_ok_x(c) { return; }
+    if !(-0x1_0000 <= x.sy && x.sy <= 0x1_0000 && -0x1_0000 <= x.sz && x.sz <= 0x1_0000
+        && -0x1_0000_0000_0000_0000_0000i128 < x.c && x.c < 0x1_0000_0000_0000_0000_0000i128) { return; }
+    let mut k = 0;
+    while k < 2
+        invariant k <= 2, pc <= u64::MAX - n,
+        decreases 2 - k,
+    {
+        if c.gpr.len() != 16 || !ranges_ok_x(c) { return; }
+        let succ = match post_x(img, seed, d, i, pc, n, c) { Some(v) => v, None => return };
+        if succ.len() != 1 || succ[0].1.gpr.len() != 16 { return; }
+        let b = &succ[0].1;
+        if crate::rel_alu::ex_x(c, b, r, x) || crate::rel_alu::exr_x(c, b, r, x) { return; }
+        let (wl, wh) = match crate::rel_alu::wins_x(c, b, r, x) { Some(w) => w, None => return };
+        let lo = b.gpr[gx(r)].range.lo;
+        if !(-0x2_0000_0000_0000_0000i128 < lo && lo < 0x2_0000_0000_0000_0000i128) { return; }
+        // only the bound the windows leave open gets a fact
+        if (k == 0 && wl) || (k == 1 && wh) { k += 1; continue; }
+        let f = if k == 0 { crate::rel_alu::lo_fact_x(x, lo) } else { crate::rel_alu::hi_fact_x(x, lo) };
+        let mut ts: Vec<(Var, i128)> = Vec::new();
+        ts.push((f.t0.v, f.t0.a as i128));
+        ts.push((f.t1.v, f.t1.a as i128));
+        ts.push((f.t2.v, f.t2.a as i128));
+        if ent(rows, &GF { ts, c: f.c }, fuel) { add_span(c, g, f); }
+        k += 1;
+    }
 }
 
 fn rel_reg(r: Region) -> bool { match r { Region::Stack => true, Region::View(_) => true, _ => false } }
