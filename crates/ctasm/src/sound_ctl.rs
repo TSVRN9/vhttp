@@ -81,6 +81,7 @@ pub proof fn lemma_desc_gpr_ctl(e: Env, f: Frame, a: AbsSt, g: Seq<AbsVal>, s: M
 }
 
 /// The same for two runs: the claims' public lanes agree.
+#[verifier::spinoff_prover]
 pub proof fn lemma_agree_gpr_ctl(e: Env, f: Frame, a: AbsSt, g: Seq<AbsVal>, s1: MState, s2: MState, t1: MState,
     t2: MState)
     requires
