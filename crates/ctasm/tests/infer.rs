@@ -205,3 +205,39 @@ fn cmov_min_frame() {
     assert!(!c.g.is_empty()); // the gdom carries it
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
+
+/// REP-FRAME's non-vacuity witness (COORD-CT80): `rdx + 16 <= len0` (the `lea`/`jb`/`ja` checks) is spilled to a slot,
+/// `rdx` is cleared, and `rep stosq` zeroes the two words below the slot; the store at `r8 + rdx + 15` after the reload
+/// needs the slot's fact, which survives only because `kill_keep` spares the slots outside `rep`'s written window.
+/// `count` 3 (the control) writes the slot too, and the root is rejected.
+fn rep_frame_fixture(count: u8) -> Result<bool, Vec<u8>> {
+    use ctasm::elf::{Image, Seg};
+    // lea 0x10(%rdx),%rax; cmp %rdx,%rax; jb ret; cmp %rsi,%rax; ja ret; mov %rdi,%r8; push %rdx; sub $0x10,%rsp;
+    // xor %edx,%edx; mov %rsp,%rdi; mov $count,%ecx; xor %eax,%eax; rep stosq; add $0x10,%rsp; pop %rdx;
+    // mov %al,0xf(%r8,%rdx,1); ret
+    let code = vec![0x48, 0x8d, 0x42, 0x10, 0x48, 0x39, 0xd0, 0x72, 0x26, 0x48, 0x39, 0xf0, 0x77, 0x21, 0x49, 0x89, 0xf8, 0x52,
+        0x48, 0x83, 0xec, 0x10, 0x31, 0xd2, 0x48, 0x89, 0xe7, 0xb9, count, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xf3, 0x48, 0xab, 0x48,
+        0x83, 0xc4, 0x10, 0x5a, 0x41, 0x88, 0x44, 0x10, 0x0f, 0xc3];
+    let n = code.len() as u64;
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }],
+        syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0,
+    };
+    let seed = Seed {
+        pub_bytes: vec![(Loc::Reg(Gpr::Rsi), 8), (Loc::Reg(Gpr::Rdx), 8)],
+        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }],
+        stack_args: 0,
+    };
+    infer(&img, 0x1000, &seed, 100_000).map(|c| ctasm::judge::check_cert(&img, 0x1000, &seed, &c))
+}
+
+#[test]
+fn rep_frame() {
+    match rep_frame_fixture(2) { Ok(ok) => assert!(ok), Err(e) => panic!("{}", String::from_utf8_lossy(&e)) }
+}
+
+#[test]
+fn rep_frame_control() {
+    let e = rep_frame_fixture(3).err().expect("the slot is written: rejected");
+    assert!(String::from_utf8_lossy(&e).contains("000000000000102a")); // at the store after the reload
+}

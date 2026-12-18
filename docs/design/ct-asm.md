@@ -796,8 +796,10 @@ and it shows which sites have cleared.
 NUM-K (keep-only arm, `rel_keep.rs`): SSE, `setcc`, `bt*`, `shld`/`shrd` on a register, one-operand `mul`/`div`, `xchg` of a register and
 `rep movs`/`rep stos` keep every fact and congruence whose variables they do not write and that stays `compat` (R-A1). Written
 GPRs are bounded per instruction (`wg`); an SSE store kills the slots `rel_mem::hit_at` says its span may overlap, at its own
-width; `rep` kills every slot (R-A2). A memory destination of `bt*`, `shd` or `xchg` is not in the class and keeps
-nothing, as does any instruction without an arm whose writes the model cannot bound.
+width; `rep` kills the slots `post_rep` drops, `[rdi.lo, h)` of a Stack `rep_reg` (none for another region), and
+every slot when the count guard or `rep_reg` fails (REP-FRAME, COORD-CT80; R-A2 killed every slot). A memory
+destination of `bt*`, `shd` or `xchg` is not in the class and keeps nothing, as does any instruction without an arm
+whose writes the model cannot bound.
 
 NUM-B (COORD-CT34, roots first):
 - `setcc` to memory joins the keep-only class: a one-byte store, which kills the slots `hit_at` says it may overlap

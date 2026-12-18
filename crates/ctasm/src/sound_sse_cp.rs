@@ -55,7 +55,7 @@ proof fn lemma_put_keeps(m: Map<u64, u8>, di: u64, eb: nat, v: nat)
 
 /// A forward copy over mapped bytes keeps the domain and every byte outside the destination.
 pub proof fn lemma_copy_props(m: Map<u64, u8>, si: u64, di: u64, k: nat, eb: nat)
-    requires 1 <= eb, si + k * eb <= 0x1_0000_0000_0000_0000int, di + k * eb <= 0x1_0000_0000_0000_0000int,
+    requires 1 <= eb, di + k * eb <= 0x1_0000_0000_0000_0000int,
         forall|y: u64| di <= y < di + k * eb ==> m.dom().contains(y),
     ensures
         copy_fwd(m, si, di, k, eb).dom() == m.dom(),
@@ -67,7 +67,6 @@ pub proof fn lemma_copy_props(m: Map<u64, u8>, si: u64, di: u64, k: nat, eb: nat
         let m1 = put_bytes(m, di, eb, le_bytes(m, si, eb));
         lemma_put_keeps(m, di, eb, le_bytes(m, si, eb));
         if k > 1 {
-            lemma_wrap_id(si + eb);
             lemma_wrap_id(di + eb);
         }
         assert forall|y: u64| !(di <= y < di + eb) implies m1[y] == m[y] by {
