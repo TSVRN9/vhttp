@@ -52,23 +52,21 @@ fn gap_static_reader_public() {
     assert!(!accepts(&img, 0x1010, &all_secret()), "writer: a root's store into the image is rejected");
 }
 
-/// GAP-DECLASS-WIDTH (observation gap): `step` emits `Declass(rdi)`, all 64 bits, whatever the shim instance's type.
-/// For `declassify::<u32>` (and `u8`/`u16`/`bool`) the bits of `rdi` above the type are not part of the declassified
-/// value (psABI: undefined; LLVM passes a truncation `x as u32` in the untruncated register), yet the statement
-/// releases them, and the judge marks the whole of `rdi` public. Here the root's secret `rdi` goes to the u32 shim and
-/// then the root branches on `rdi >> 32`, a part never declassified. Control: the same code with the shim renamed is
-/// rejected.
-fn declass_img(shim_name: &str) -> Image {
-    let code = vec![
-        0xe8, 0x0b, 0x00, 0x00, 0x00, // 0x1000 call 0x1010
-        0x48, 0xc1, 0xef, 0x20, // 0x1005 shr $32,%rdi
+/// GAP-DECLASS-WIDTH, closed (docs/rca/2026-12-18-ctasm-stmt-declass-width.md): `step` emits `Declass` of `rdi`'s
+/// low `w` bytes, `w` the shim instance's argument width read from its v0 name, and the judge makes only those lanes
+/// public. The root's secret `rdi` goes to `crypto::ct::declassify::<u32>`; a branch on `rdi >> 32`, never
+/// declassified, is rejected, and a branch on `edi`, the declassified u32, is accepted.
+fn declass_img(shim_name: &str, high: bool) -> Image {
+    let mut code = vec![0xe8, 0x0b, 0x00, 0x00, 0x00]; // 0x1000 call 0x1010
+    code.extend(if high { vec![0x48, 0xc1, 0xef, 0x20] } else { vec![0x90, 0x90, 0x90, 0x90] }); // shr $32,%rdi | nops
+    code.extend([
         0x85, 0xff, // 0x1009 test %edi,%edi
         0x74, 0x01, // 0x100b je 0x100e
         0x90, // 0x100d nop
         0xc3, // 0x100e ret
         0x90, // pad
         0x89, 0xf8, 0xc3, // 0x1010 shim: mov %edi,%eax; ret (the u32 identity)
-    ];
+    ]);
     Image { segs: vec![code_seg(code)], syms: vec![sym(shim_name, 0x1010, 3)], rels: vec![], relro_lo: 0, relro_hi: 0 }
 }
 
@@ -76,11 +74,13 @@ fn declass_img(shim_name: &str) -> Image {
 const SHIM_U32: &str = "_RINvNtCs32c5NL6ze1P_6crypto2ct10declassifymEB2_";
 
 #[test]
-#[ignore]
-fn gap_declass_releases_all_of_rdi() {
-    assert!(!accepts(&declass_img("_RINvNtCs32c5NL6ze1P_6crypto2ct10declassifxmEB2_"), 0x1000, &all_secret()),
-        "control: no declassify, the branch on secret rdi is rejected");
-    assert!(accepts(&declass_img(SHIM_U32), 0x1000, &all_secret()), "the u32 shim releases rdi's high half");
+fn declass_releases_only_its_width() {
+    assert!(!accepts(&declass_img("_RINvNtCs32c5NL6ze1P_6crypto2ct10declassifxmEB2_", false), 0x1000, &all_secret()),
+        "control: no declassify, the branch on secret edi is rejected");
+    assert!(accepts(&declass_img(SHIM_U32, false), 0x1000, &all_secret()), "the u32 shim releases edi");
+    assert!(!accepts(&declass_img(SHIM_U32, true), 0x1000, &all_secret()), "rdi's high half stays secret");
+    // a declassify name without a known basic-type argument releases nothing
+    assert!(!accepts(&declass_img("_RNvNtCs32c5NL6ze1P_6crypto2ct10declassify", false), 0x1000, &all_secret()));
 }
 
 /// GAP-TERMINAL (observation gap): a direct call to a `terminal_paths` entry halts with only `Pc` in the trace; the

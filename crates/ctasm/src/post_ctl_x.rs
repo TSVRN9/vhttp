@@ -8,7 +8,8 @@ use crate::post_xm::{gpr_x, ind_target_x, pop_x, push_x, rd_x, set_gpr_x, target
 use crate::post_xv::cond_t_x;
 use crate::refine_ctl_x::refine_x;
 use crate::taint_ops::clone_state;
-use crate::v0_path_x::sym_at_x;
+use crate::v0_path_x::{decl_w_x, sym_at_x};
+use crate::post_xv::wmask_x;
 #[cfg(verus_keep_ghost)]
 use crate::judge::env;
 #[cfg(verus_keep_ghost)]
@@ -69,10 +70,10 @@ pub fn post_ctl_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: 
         Instr::Call { t: Target::Direct(x) } => if sym_at_x(img, x, false) {
             none_x()
         } else {
-            call_to_x(img, seed, depth, a, x, next, sym_at_x(img, x, true))
+            call_to_x(img, seed, depth, a, x, next, decl_w_x(img, x))
         },
         Instr::Call { t: Target::Ind(o) } => match ind_target_x(img, seed, depth, a, o, next) {
-            Some(x) => call_to_x(img, seed, depth, a, x, next, false),
+            Some(x) => call_to_x(img, seed, depth, a, x, next, None),
             None => None,
         },
         Instr::Jmp { t: Target::Direct(x) } => one_x(x, Some(clone_state(a))),
@@ -97,9 +98,9 @@ fn none_x() -> (r: Option<Vec<(u64, AbsState)>>)
 }
 
 /// `call_to`.
-fn call_to_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, t: u64, next: u64, declass: bool) -> (r: Option<Vec<(u64, AbsState)>>)
+fn call_to_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, t: u64, next: u64, dw: Option<Width>) -> (r: Option<Vec<(u64, AbsState)>>)
     requires wf(a@), ranges_ok(a@),
-    ensures succ_v(r) == call_to(env(*img, *seed, depth as nat), a@, t, next, declass),
+    ensures succ_v(r) == call_to(env(*img, *seed, depth as nat), a@, t, next, dw),
 {
     let a0 = clear_cmp_x(a);
     let ret = AbsVal { sec: 0, kind: Kind::Code(next), range: Range { lo: 0, hi: 0, lt: None } };
@@ -107,9 +108,9 @@ fn call_to_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, t: u64, next: u
     match push_x(img, seed, depth, a0, ret, next) {
         Some(a1) => {
             let mut a2 = a1;
-            if declass {
+            if let Some(w) = dw {
                 let rdi = gpr_x(&a2, Gpr::Rdi);
-                set_gpr_x(&mut a2, Gpr::Rdi, AbsVal { sec: 0, ..rdi });
+                set_gpr_x(&mut a2, Gpr::Rdi, AbsVal { sec: rdi.sec & !wmask_x(w), ..rdi });
             }
             one_x(t, Some(a2))
         },

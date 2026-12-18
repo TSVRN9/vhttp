@@ -28,8 +28,9 @@ pub struct MState { pub rip: u64, pub gpr: Seq<u64>, pub xmm: Seq<u128>, pub fla
 pub enum Leak { Pc(u64), Rd(u64, nat), Wr(u64, nat), Vt(Seq<u64>), Declass(u64) }
 
 /// The addresses that end or annotate a run, fixed by the image at load base `b` (`theorem::ctx_of`): the entry
-/// points of `elf`'s terminal std paths, the declassify shims, and the import slots (GLOB_DAT, JUMP_SLOT).
-pub struct Ctx { pub term: Set<u64>, pub declass: Set<u64>, pub import_slots: Set<u64> }
+/// points of `elf`'s terminal std paths, the declassify shims with the width of their argument, and the import slots
+/// (GLOB_DAT, JUMP_SLOT).
+pub struct Ctx { pub term: Set<u64>, pub declass: Map<u64, crate::isa::Width>, pub import_slots: Set<u64> }
 
 pub enum StepOut { Next(MState, Seq<Leak>), Halt(Seq<Leak>), Fault }
 
@@ -85,7 +86,8 @@ pub open spec fn call_target(i: Instr) -> Option<u64> {
 }
 
 /// One step: `Pc(rip)`, then the instruction's events. A direct call to a terminal entry point halts (CTASM-R10); one
-/// to a declassify shim emits `Declass(rdi)` and then runs the shim like any call (CTASM-R13).
+/// to a declassify shim of argument width `w` emits `Declass` of `rdi`'s low `w` bytes, the argument the psABI
+/// defines, and then runs the shim like any call (CTASM-R13).
 pub open spec fn step(ctx: Ctx, s: MState) -> StepOut {
     match decoded(s) {
         None => StepOut::Fault,
@@ -96,7 +98,9 @@ pub open spec fn step(ctx: Ctx, s: MState) -> StepOut {
             } else {
                 let s1 = MState { rip: ((s.rip + n) % 0x1_0000_0000_0000_0000) as u64, gpr: s.gpr, xmm: s.xmm,
                     flags: s.flags, mem: s.mem, wr: s.wr };
-                let dc = if call_target(i) matches Some(a) && ctx.declass.contains(a) { seq![Leak::Declass(s.gpr[7])] } else { seq![] };
+                let dc = if call_target(i) matches Some(a) && ctx.declass.dom().contains(a) {
+                    seq![Leak::Declass((s.gpr[7] as nat % crate::sem_core::wmod(ctx.declass[call_target(i)->Some_0])) as u64)]
+                } else { seq![] };
                 match exec_instr(ctx, i, s1) {
                     None => StepOut::Fault,
                     Some((s2, ev)) => {
