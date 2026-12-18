@@ -958,6 +958,7 @@ pub proof fn lemma_sub64_moved(b: u64, x: u64, c: int)
 }
 
 /// An encoding at image offset `pc` is one at `b + pc` with its direct targets moved by `b`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_encodes_moved(i: Instr, pc: u64, b: u64, bs: Seq<u8>)
     requires encodes(i, pc, bs), b + pc + bs.len() <= u64::MAX,
     ensures encodes(moved(i, b), (b + pc) as u64, bs),
