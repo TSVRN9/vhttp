@@ -403,23 +403,77 @@ fn copy_ts(ts: &Vec<(EV, i128)>, neg: bool) -> (r: Option<Vec<(EV, i128)>>)
     Some(r)
 }
 
+/// `a` then `b`.
+fn cat_ts(a: &Vec<(EV, i128)>, b: Vec<(EV, i128)>) -> (r: Option<Vec<(EV, i128)>>)
+    ensures r matches Some(v) ==> etsv(v@) == etsv(a@) + etsv(b@),
+{
+    let mut v = match copy_ts(a, false) { Some(v) => v, None => return None };
+    let ghost v0 = v@;
+    let mut bb = b;
+    let ghost b0 = bb@;
+    v.append(&mut bb);
+    proof { assert(v@ == v0 + b0); assert(etsv(v@) =~= etsv(v0) + etsv(b0)); }
+    Some(v)
+}
+
 /// `j2_prem` (`None`: rejected).
-pub fn j2_prem_x(p: PremX, d: &Option<Vec<(EV, i128)>>, w: &Option<J2>) -> (r: Option<PremX>)
+pub fn j2_prem_x(p: PremX, d: &Option<LFX>, w: &Option<J2>) -> (r: Option<PremX>)
     ensures r matches Some(q) ==> q@ == j2_prem(p@, ne_view(*d), *w),
 {
     let (dv, x) = match (d, w) { (Some(dv), Some(x)) => (dv, x), _ => return Some(p) };
     if x.t > 64 { return None; }
-    let dd = match copy_ts(dv, x.swap) { Some(v) => v, None => return None };
-    let dc = match copy_ts(dv, false) { Some(v) => v, None => return None };
-    let ge = LFX { ts: dd, c: 0 };
-    let ce = LCX { ts: dc, t: x.t, r: 0 };
-    if !farkas_x(&p, &x.le, &ge) || !cwit_x(&p, &x.cg, &ce) { return None; }
     let m = pow2_x(x.t);
-    let mut q = p;
-    let ghost (p0, gts) = (q@, ge@.ts);
-    q.pi.push(LFX { ts: ge.ts, c: m });
-    proof { assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: m as int })); }
-    Some(q)
+    proof {
+        lemma_pow2_pos(x.t as nat);
+        vstd::arithmetic::power2::lemma2_to64();
+        if x.t < 64 { vstd::arithmetic::power2::lemma_pow2_strictly_increases(x.t as nat, 64); }
+    }
+    assert(m <= 0x1_0000_0000_0000_0000);
+    if !(-0x4000_0000_0000_0000_0000_0000 < dv.c && dv.c < 0x4000_0000_0000_0000_0000_0000) { return None; }
+    match &x.wr {
+        None => {
+            let dd = match copy_ts(&dv.ts, x.swap) { Some(v) => v, None => return None };
+            let dc = match copy_ts(&dv.ts, false) { Some(v) => v, None => return None };
+            let gc = if x.swap { -dv.c } else { dv.c };
+            let ge = LFX { ts: dd, c: gc };
+            let ce = LCX { ts: dc, t: x.t, r: -dv.c };
+            proof { if !x.swap { assert(sc(etsv(dv.ts@), 1) =~= etsv(dv.ts@)); } }
+            if !farkas_x(&p, &x.le, &ge) || !cwit_x(&p, &x.cg, &ce) { return None; }
+            let mut q = p;
+            let ghost (p0, gts) = (q@, ge@.ts);
+            q.pi.push(LFX { ts: ge.ts, c: gc + m });
+            proof {
+                let sg: int = if x.swap { -1 } else { 1 };
+                assert(gts == sc(etsv(dv.ts@), sg));
+                assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: gc + m }));
+                assert(q@ =~= j2_prem(p0, ne_view(*d), *w));
+            }
+            Some(q)
+        },
+        Some(r) => {
+            if !(-0x4000_0000_0000_0000_0000_0000 < r.ec && r.ec < 0x4000_0000_0000_0000_0000_0000) { return None; }
+            let ge = match copy_ts(&r.e, false) { Some(v) => v, None => return None };
+            let gl = match copy_ts(&r.e, true) { Some(v) => v, None => return None };
+            let gn = match copy_ts(&r.e, true) { Some(v) => v, None => return None };
+            let gh = match copy_ts(&dv.ts, false) { Some(v) => v, None => return None };
+            let gd = match copy_ts(&dv.ts, true) { Some(v) => v, None => return None };
+            let gc = match cat_ts(&dv.ts, gn) { Some(v) => v, None => return None };
+            let fe = LFX { ts: ge, c: r.ec };
+            let fl = LFX { ts: gl, c: 1 - m - r.ec };
+            let fh = LFX { ts: gh, c: dv.c + 1 - m };
+            let fd = LFX { ts: gd, c: 1 - m - dv.c };
+            let ce = LCX { ts: gc, t: x.t, r: r.ec - dv.c };
+            if !(farkas_x(&p, &x.le, &fe) && farkas_x(&p, &r.lo, &fl) && farkas_x(&p, &r.dh, &fh) && farkas_x(&p, &r.dl, &fd) && cwit_x(&p, &x.cg, &ce)) {
+                return None;
+            }
+            assert(wr_ok(p@, dv@, *x, *r)) by { reveal(wr_ok); }
+            let mut q = p;
+            let ghost (p0, gts) = (q@, fe@.ts);
+            q.pi.push(LFX { ts: fe.ts, c: r.ec + 1 });
+            proof { assert(q@.pi =~= p0.pi.push(LF { ts: gts, c: r.ec + 1 })); assert(q@ =~= j2_prem(p0, ne_view(*d), *w)); }
+            Some(q)
+        },
+    }
 }
 
 /// J's three premises for `j` over `p` (`None`: its witness fails, rejected).
@@ -452,66 +506,28 @@ fn snap_x(p: &PremX, j: &Snap) -> (r: Option<(LFX, LFX, LFX)>)
 pub fn jprem_x(p: PremX, js: &Vec<Snap>) -> (r: Option<PremX>)
     ensures r matches Some(q) ==> q@ == jprem(p@, js@),
 {
-    let mut hs: Vec<LFX> = Vec::new();
-    let mut ls: Vec<LFX> = Vec::new();
-    let mut es: Vec<LFX> = Vec::new();
+    let ghost p0 = p@;
+    let mut q = p;
     let mut k: usize = 0;
     while k < js.len()
-        invariant
-            k <= js@.len(), hs@.len() == k, ls@.len() == k, es@.len() == k,
-            forall|q: int| 0 <= q < k ==> (#[trigger] hs@[q])@ == snap_hi(p@, js@[q]) && ls@[q]@ == snap_lo(p@, js@[q])
-                && es@[q]@ == snap_eq(p@, js@[q]),
+        invariant k <= js@.len(), q@ == jprem(p0, js@.subrange(0, k as int)),
         decreases js.len() - k,
     {
-        match snap_x(&p, &js[k]) {
-            Some((h, l, e)) => { hs.push(h); ls.push(l); es.push(e); },
-            None => { return None; },
+        let (h, l, e) = match snap_x(&q, &js[k]) { Some(x) => x, None => { return None; } };
+        let ghost q0 = q@;
+        q.pi.push(h);
+        q.pi.push(l);
+        q.pe.push(e);
+        proof {
+            let s1 = js@.subrange(0, k + 1);
+            assert(s1.drop_last() =~= js@.subrange(0, k as int));
+            assert(s1.last() == js@[k as int]);
+            assert(q@.pi =~= jadd(q0, js@[k as int]).pi);
+            assert(q@.pe =~= jadd(q0, js@[k as int]).pe);
         }
         k += 1;
     }
-    let ghost (p0, h0, l0, e0, pi0, pe0) = (p@, hs@, ls@, es@, p.pi@, p.pe@);
-    let mut q = p;
-    q.pi.append(&mut hs);
-    q.pi.append(&mut ls);
-    q.pe.append(&mut es);
-    proof {
-        let j0 = jprem(p0, js@);
-        let (a, b) = (pi0.len() as int, js@.len() as int);
-        assert(q.pi@ =~= pi0 + h0 + l0);
-        assert(q.pe@ =~= pe0 + e0);
-        assert(q@.pi =~= j0.pi) by {
-            assert forall|x: int| 0 <= x < j0.pi.len() implies #[trigger] q@.pi[x] == j0.pi[x] by {
-                assert(q@.pi[x] == q.pi@[x]@);
-                if x < a {
-                    assert(p0.pi[x] == pi0[x]@);
-                    assert(q.pi@[x] == pi0[x]);
-                    assert(j0.pi[x] == p0.pi[x]);
-                } else if x < a + b {
-                    assert(q.pi@[x] == h0[x - a]);
-                    assert(h0[x - a]@ == snap_hi(p0, js@[x - a]));
-                    assert(j0.pi[x] == snap_hi(p0, js@[x - a]));
-                } else {
-                    assert(q.pi@[x] == l0[x - a - b]);
-                    assert(h0[x - a - b]@ == snap_hi(p0, js@[x - a - b]));
-                    assert(j0.pi[x] == snap_lo(p0, js@[x - a - b]));
-                }
-            }
-        }
-        assert(q@.pe =~= j0.pe) by {
-            assert forall|x: int| 0 <= x < j0.pe.len() implies #[trigger] q@.pe[x] == j0.pe[x] by {
-                assert(q@.pe[x] == q.pe@[x]@);
-                if x < pe0.len() {
-                    assert(p0.pe[x] == pe0[x]@);
-                    assert(q.pe@[x] == pe0[x]);
-                    assert(j0.pe[x] == p0.pe[x]);
-                } else {
-                    assert(q.pe@[x] == e0[x - pe0.len()]);
-                    assert(h0[x - pe0.len()]@ == snap_hi(p0, js@[x - pe0.len()]));
-                    assert(j0.pe[x] == snap_eq(p0, js@[x - pe0.len()]));
-                }
-            }
-        }
-    }
+    proof { assert(js@.subrange(0, js@.len() as int) =~= js@); }
     Some(q)
 }
 

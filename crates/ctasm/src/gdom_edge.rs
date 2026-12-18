@@ -41,7 +41,7 @@ use crate::sound::*;
 #[cfg(verus_keep_ghost)]
 use crate::sound_ctl::lemma_desc_parts_ctl;
 #[cfg(verus_keep_ghost)]
-use crate::sound_ctl_ref::{holds_ctl, lemma_rel_test_ctl};
+use crate::sound_ctl_ref::{holds_ctl, lemma_rel_cmp_ctl, lemma_rel_test_ctl};
 #[cfg(verus_keep_ghost)]
 use crate::sound_rd::lemma_slot_at;
 #[cfg(verus_keep_ghost)]
@@ -208,18 +208,76 @@ proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond,
                 lemma_cmp_vals(e, f, a, b, s, t, c, tk, p, q);
                 lemma_rel_lf(n2, r, p, q);
             },
-            None => if let Some(x) = zvar(a.cmp) {
-                if uv(b.gpr[gi(x)]) {
-                    lemma_gpr_of(x);
-                    let k = gi(x);
-                    lemma_val_g(e, f, b, t, x);
-                    lemma_small_mod(s.gpr[k] as nat, two64() as nat);
-                    assert(s.flags.zf == Some(s.gpr[k] as int % two64() == 0)) by { reveal(crate::sound::car_ok); }
-                    assert(s.flags.zf == Some(s.gpr[k] as int == 0));
-                    lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
-                    lemma_glin1(n2, EV::Post(Var::G(x)), 1);
-                }
-            },
+            None => lemma_edge_jz(e, f, pc, a, s, c, tg, n, succ, t, j),
+        }
+    }
+}
+
+/// `lemma_edge_jcc` with no compared pair: `test`/`Res`'s ZF, or L7-IMM's `!=` (split for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_edge_jz(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), cmp_vars(a.cmp) is None,
+    ensures ({
+        let (i, b) = (Instr::Jcc { c, t: tg }, succ[j].1);
+        &&& prem_holds(nu2(e, f, a, s, b, t), Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] })
+        &&& ne_ok(nu2(e, f, a, s, b, t), ne_lin(i, pc, n, a, j, b))
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let i = Instr::Jcc { c, t: tg };
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    if let Some(r) = jrel(i, pc, n, j) {
+        assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
+        if let Some(x) = zvar(a.cmp) {
+            if uv(b.gpr[gi(x)]) {
+                lemma_gpr_of(x);
+                let k = gi(x);
+                lemma_val_g(e, f, b, t, x);
+                lemma_small_mod(s.gpr[k] as nat, two64() as nat);
+                assert(s.flags.zf == Some(s.gpr[k] as int % two64() == 0)) by { reveal(crate::sound::car_ok); }
+                assert(s.flags.zf == Some(s.gpr[k] as int == 0));
+                lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
+                lemma_glin1(n2, EV::Post(Var::G(x)), 1);
+            }
+        } else if r is Ne {
+            lemma_ne_imm(e, f, pc, a, s, c, tg, n, succ, t, j);
+        }
+    }
+}
+
+/// L7-IMM's `!=`: `ne_lin`'s `x - k` after `cmp x, k` on the `!=` edge.
+#[verifier::spinoff_prover]
+proof fn lemma_ne_imm(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), jrel(Instr::Jcc { c, t: tg }, pc, n, j) == Some(Rel::Ne),
+        cmp_vars(a.cmp) is None, zvar(a.cmp) is None,
+    ensures ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(Instr::Jcc { c, t: tg }, pc, n, a, j, succ[j].1)),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    assert(cond(c, s.flags) == Some(tk) && Rel::Ne == rel_of(c, tk));
+    if let Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) = a.cmp {
+        if fits_w(b.gpr[gi(x)], w) {
+            lemma_gpr_of(x);
+            let xs = s.gpr[gi(x)] as int;
+            let m = crate::sem_core::wmod(w) as int;
+            assert(val_ok(f, b.gpr[gi(x)], t.gpr[gi(x)]));
+            lemma_val_g(e, f, b, t, x);
+            assert(xs < m);
+            lemma_small_mod(xs as nat, m as nat);
+            assert(crate::sound::cmp_ok(e, f, a.cmp, s));
+            lemma_rel_cmp_ctl(s.flags, c, tk, xs, k as int % m);
+            lemma_glin1(n2, EV::Post(Var::G(x)), 1);
         }
     }
 }
@@ -257,7 +315,10 @@ proof fn lemma_p_edge1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
     hide(gctx);
     let (b, n2) = (succ[j].1, nu2(e, f, a, s, succ[j].1, t));
     match i {
-        Instr::Jcc { c, t: tg } => lemma_edge_jcc(e, f, pc, a, s, c, tg, n, succ, t, j),
+        Instr::Jcc { c, t: tg } => {
+            lemma_edge_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
+            lemma_imm_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
+        },
         Instr::Cmov { .. } => lemma_edge_cmov(e, f, pc, a, s, i, n, succ, t, j),
         _ => {},
     }
@@ -366,21 +427,83 @@ proof fn lemma_car_desc(e: Env, f: Frame, a: AbsSt, s: MState)
 {
 }
 
-/// `p_edge`'s facts from its two parts'.
+/// `p_edge`'s facts from its three parts'.
 proof fn lemma_p_edge_cat(n2: spec_fn(EV) -> int, i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt)
     requires
         prem_holds(n2, Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] }),
         forall|k: int| 0 <= k < p_car(i, pc, n, a, j, b).len() ==> gholds(n2, #[trigger] p_car(i, pc, n, a, j, b)[k]),
+        forall|k: int| 0 <= k < p_imm(i, pc, n, a, j, b).len() ==> gholds(n2, #[trigger] p_imm(i, pc, n, a, j, b)[k]),
     ensures prem_holds(n2, p_edge(i, pc, n, a, j, b)),
 {
     hide(edge_pi);
     hide(p_car);
-    let (x, y) = (edge_pi(i, pc, n, a, j, b), p_car(i, pc, n, a, j, b));
+    hide(p_imm);
+    let (x, y, z) = (edge_pi(i, pc, n, a, j, b), p_car(i, pc, n, a, j, b), p_imm(i, pc, n, a, j, b));
     let pp = Prem { pi: x, pe: seq![], pc: seq![] };
     assert forall|k: int| 0 <= k < x.len() implies gholds(n2, #[trigger] x[k]) by { assert(gholds(n2, pp.pi[k])); }
     lemma_cat_holds(n2, x, y);
+    assert forall|k: int| 0 <= k < z.len() implies gholds(n2, #[trigger] z[k]) by { assert(gholds(n2, p_imm(i, pc, n, a, j, b)[k])); }
+    lemma_cat_holds(n2, x + y, z);
     let q = p_edge(i, pc, n, a, j, b);
-    assert(q.pi == x + y && q.pe.len() == 0 && q.pc.len() == 0);
+    assert(q.pi == x + y + z && q.pe.len() == 0 && q.pc.len() == 0);
+}
+
+/// `imm_lf(r, x, k)` holds when `x r k` does of `x`'s value after the edge.
+proof fn lemma_imm_lf(n2: spec_fn(EV) -> int, r: Rel, x: Gpr, k: int)
+    requires holds_ctl(r, n2(EV::Pre(Var::G(x))), k),
+    ensures forall|q: int| 0 <= q < imm_lf(r, x, k).len() ==> gholds(n2, #[trigger] imm_lf(r, x, k)[q]),
+{
+    lemma_glin1(n2, EV::Pre(Var::G(x)), 1);
+    lemma_glin1(n2, EV::Pre(Var::G(x)), -1);
+}
+
+/// L7-IMM: a `jcc` edge after a compare with an immediate, or a narrower `test`/result (`p_imm`). The flags are the
+/// compare's on the registers' current values (`cmp_ok`), and `jcc` changes no register.
+#[verifier::spinoff_prover]
+proof fn lemma_imm_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j),
+    ensures ({
+        let l = p_imm(Instr::Jcc { c, t: tg }, pc, n, a, j, succ[j].1);
+        forall|q: int| 0 <= q < l.len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] l[q])
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let i = Instr::Jcc { c, t: tg };
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    if let Some(r) = jrel(i, pc, n, j) {
+        assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
+        match a.cmp {
+            Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits_w(a.gpr[gi(x)], w) {
+                lemma_gpr_of(x);
+                let xs = s.gpr[gi(x)] as int;
+                let m = crate::sem_core::wmod(w) as int;
+                assert(val_ok(f, a.gpr[gi(x)], s.gpr[gi(x)]));
+                lemma_val_g(e, f, a, s, x);
+                assert(xs < m);
+                lemma_small_mod(xs as nat, m as nat);
+                assert(crate::sound::cmp_ok(e, f, a.cmp, s));
+                lemma_rel_cmp_ctl(s.flags, c, tk, xs, k as int % m);
+                lemma_imm_lf(n2, r, x, k as int % m);
+            },
+            Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => if w != Width::W8 && r is Eq && fits_w(a.gpr[gi(x)], w) {
+                lemma_gpr_of(x);
+                let xs = s.gpr[gi(x)] as int;
+                let m = crate::sem_core::wmod(w) as int;
+                assert(val_ok(f, a.gpr[gi(x)], s.gpr[gi(x)]));
+                lemma_val_g(e, f, a, s, x);
+                lemma_small_mod(xs as nat, m as nat);
+                assert(crate::sound::cmp_ok(e, f, a.cmp, s));
+                lemma_rel_test_ctl(s.flags, c, tk, xs);
+                lemma_imm_lf(n2, Rel::Eq, x, 0);
+            },
+            _ => {},
+        }
+    }
 }
 
 /// L7: a step's edge premises and `ne_lin`'s `!=`.
@@ -496,7 +619,10 @@ proof fn lemma_bnd_g(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, tg: spec_fn(
 {
     let v = Var::G(r);
     let av = var_av(a.gpr, a.stk, v);
-    if narrow(av) {
+    if crate::gdom_prem::empty_w(av) {
+        let x = lemma_val_of(e, f, a, s, v);
+        assert(false);
+    } else if narrow(av) {
         let x = lemma_val_of(e, f, a, s, v);
         lemma_rep_win(f, av, x);
         assert(n(tg(v)) == val(e, f, a, s, v));

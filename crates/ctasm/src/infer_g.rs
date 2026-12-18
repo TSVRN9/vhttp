@@ -200,7 +200,7 @@ fn eq_vt(x: &Vec<(Var, i128)>, y: &Vec<(Var, i128)>) -> bool {
 
 /// An edge's premises, its rows over `Post` (j2's row included), its congruence rows, a contradiction, j2.
 /// `nb`: the successor with its windows narrowed by J (`ws`); `js`: J's witnesses, whose premises `p` has.
-pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<Vec<(EV, i128)>>, pub j2: Option<J2>,
+pub struct Edge { pub p: PremX, pub rows: Vec<Row>, pub crs: Vec<CRow>, pub dead: Option<Row>, pub d: Option<LFX>, pub j2: Option<J2>,
     pub js: Vec<Snap>, pub ws: Vec<Narrow>, pub nb: AbsState }
 
 fn fwit_of(li: &Vec<(u64, i128)>, le: &Vec<(u64, i128)>, mu: i128) -> Option<FWit> {
@@ -282,7 +282,7 @@ fn p2(t: u8) -> (r: i128)
 }
 
 /// The finest congruence row giving `d ≡ 0 (mod 2^t)`: `(t, its witness)`; `t = 0` with no row always holds.
-fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> (u8, CWit) {
+fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
     let mut best: (u8, CWit) = (0, CWit { kc: Vec::new(), ke: Vec::new() });
     let mut k = 0;
     while k < crs.len()
@@ -290,7 +290,7 @@ fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> (u8, CWit) {
         decreases crs.len() - k,
     {
         if scale_of(&crs[k].ts, d) == 1 {
-            let z = tz(crs[k].r);
+            let z = match crs[k].r.checked_add(dc) { Some(x) => tz(x), None => 0 };
             let t = if z < crs[k].t { z } else { crs[k].t };
             if t > best.0 && t <= 64 {
                 match cwit_of(&crs[k].kc, &crs[k].ke) { Some(w) => { best = (t, w); }, None => {} }
@@ -334,20 +334,73 @@ fn clone_prem(p: &PremX) -> PremX {
     PremX { pi, pe, pc }
 }
 
-/// j2 (§16.4) on `d`: `±d <= 0` and `d ≡ 0 (mod 2^t)` from the rows, both checked against the premises.
-fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, d: &Vec<(EV, i128)>, fuel: &mut u64) -> Option<J2> {
-    let (t, cg) = cong0(crs, d);
+/// j2 (§16.4) on `d`: `±d <= 0` and `d ≡ 0 (mod 2^t)` from the rows, both checked against the premises; else WRAP-NE.
+fn j2_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    match gap_of(p, rows, crs, dl, fuel) { Some(x) => Some(x), None => wrap_of(p, rows, crs, dl, fuel) }
+}
+
+/// WRAP-NE on `d`: a congruence row `C ≡ r (mod 2^t)` meeting `d` gives `E = d - C + r` (`d ≡ E`); the rows must bound
+/// `E <= 0`, `E > -2^t` and `|d| < 2^t`. Checked by `j2_prem_x`.
+fn wrap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        let cr = &crs[k];
+        if cr.t >= 1 && cr.t <= 64 && meets(&cr.ts, &dl.ts) && -LIM < cr.r && cr.r < LIM && -CLIM < dl.c && dl.c < CLIM {
+            let m = p2(cr.t);
+            let ec = dl.c + cr.r;
+            match (ev_comb(&dl.ts, 1, &cr.ts, -1), ev_comb(&dl.ts, -1, &dl.ts, 0), cwit_of(&cr.kc, &cr.ke)) {
+                (Some(e), Some(nd), Some(cg)) => if e.len() > 0 {
+                    match ev_comb(&e, -1, &e, 0) {
+                        Some(ne) => {
+                            let w1 = wit(rows, &e, ec, WCAP, fuel);
+                            let w2 = wit(rows, &ne, 1 - m - ec, WCAP, fuel);
+                            let w3 = wit(rows, &dl.ts, dl.c + 1 - m, WCAP, fuel);
+                            let w4 = wit(rows, &nd, 1 - m - dl.c, WCAP, fuel);
+                            match (w1, w2, w3, w4) {
+                                (Some(a1), Some(a2), Some(a3), Some(a4)) => {
+                                    match (fwit_of(&a1.0, &a1.1, a1.2), fwit_of(&a2.0, &a2.1, a2.2), fwit_of(&a3.0, &a3.1, a3.2), fwit_of(&a4.0, &a4.1, a4.2)) {
+                                        (Some(le), Some(lo), Some(dh), Some(dlw)) => {
+                                            let x = J2 { t: cr.t, swap: false, le, cg, wr: Some(Wr { e, ec, lo, dh, dl: dlw }) };
+                                            let w = Some(x);
+                                            if j2_prem_x(clone_prem(p), &Some(clone_lfx(dl)), &w).is_some() { return w; }
+                                        },
+                                        _ => {},
+                                    }
+                                },
+                                _ => {},
+                            }
+                        },
+                        None => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64) -> Option<J2> {
+    let d = &dl.ts;
+    if !(-CLIM < dl.c && dl.c < CLIM) { return None; }
+    let (t, cg) = cong0(crs, d, dl.c);
     let mut sw = 0;
     while sw < 2
+        invariant -CLIM < dl.c < CLIM,
         decreases 2 - sw,
     {
         let swap = sw == 1;
         let dd = if swap { match ev_comb(d, -1, d, 0) { Some(x) => x, None => return None } } else { clone_ts(d) };
-        match wit(rows, &dd, 0, WCAP, fuel) {
+        let gc = if swap { -dl.c } else { dl.c };
+        match wit(rows, &dd, gc, WCAP, fuel) {
             Some((li, le, mu)) => match fwit_of(&li, &le, mu) {
                 Some(w) => {
-                    let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: 0 }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: 0 });
-                    if ok { return Some(J2 { t, swap, le: w, cg }); }
+                    let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: gc }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: -dl.c });
+                    if ok { return Some(J2 { t, swap, le: w, cg: clone_cwit(&cg), wr: None }); }
                 },
                 None => {},
             },
@@ -367,11 +420,20 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let nr = match crate::gdom_eff_x::p_rem_x(i, a, b) { Some(x) => x.pi.len(), None => 0 };
     let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
     let blo = if nb <= bhi { bhi - nb } else { bhi };
-    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dl);
+    let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
+    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts);
+    // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
+    let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
+    let js1 = pair_snaps(&s0);
+    let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
     let mut s = sys_of2(&p, &skip, &skip_e, *fuel);
-    project(&mut s, CAP);
+    s.dead = const_dead(&p);
+    if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
-    let (p, js, ws, nb) = jsnap(p, &mut s, b);
+    let (p, js2, ws, nb) = jsnap(p, &mut s, b);
+    let mut js = js1;
+    let mut js2 = js2;
+    js.append(&mut js2);
     let mut j2: Option<J2> = None;
     if s.dead.is_none() {
         match &dl {
@@ -379,11 +441,18 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
                 j2 = j2_of(&p, &s.ri, &s.rc, dv, fuel);
                 match &j2 {
                     Some(x) => {
-                        let ts = if x.swap { match ev_comb(dv, -1, dv, 0) { Some(t) => t, None => return None } } else { clone_ts(dv) };
                         let mut li: Vec<(u64, i128)> = Vec::new();
                         li.push((p.pi.len() as u64, 1));
-                        let c = if x.t <= 64 { p2(x.t) } else { LIM };
-                        if c < LIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                        if -CLIM < dv.c && dv.c < CLIM && x.t <= 64 {
+                            let (ts, c) = match &x.wr {
+                                None => {
+                                    let ts = if x.swap { match ev_comb(&dv.ts, -1, &dv.ts, 0) { Some(t) => t, None => return None } } else { clone_ts(&dv.ts) };
+                                    (ts, (if x.swap { -dv.c } else { dv.c }) + p2(x.t))
+                                },
+                                Some(r) => (clone_ts(&r.e), if -CLIM < r.ec && r.ec < CLIM { r.ec + 1 } else { CLIM }),
+                            };
+                            if c < CLIM { s.ri.push(Row { ts, c, li, le: Vec::new() }); }
+                        }
                     },
                     None => {},
                 }
@@ -856,7 +925,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         let j = &js[x];
         let xi = x as u64;
         if j.hi2 == i128::MIN || j.lo2 == i128::MIN { return (p, Vec::new(), Vec::new(), nb0); }
-        let (ih, il, ie) = (np + xi, np + nj + xi, ne + xi);
+        let (ih, il, ie) = (np + 2 * xi, np + 2 * xi + 1, ne + xi);
         let mut li: Vec<(u64, i128)> = Vec::new();
         li.push((ih, 1));
         s.ri.push(Row { ts: clone_ts(&j.ts), c: -j.hi2, li, le: Vec::new() });
@@ -894,6 +963,163 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
     }
     let nb = wnar_x(b, &ws);
     (q, js, ws, nb)
+}
+
+/// `ts`'s coefficients are all multiples of `m`.
+fn zmod(ts: &Vec<(EV, i128)>, m: i128) -> bool {
+    if m <= 0 { return false; }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), m > 0,
+        decreases ts.len() - k,
+    {
+        if ts[k].1 % m != 0 { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// `x` and `y` share a variable.
+fn meets(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(),
+        decreases x.len() - k,
+    {
+        if coef(y, x[k].0) != 0 { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// Bounds `D + c <= 0` from one row of `rows` or two rows' sum, where `D - g` has every coefficient a multiple of
+/// `m` (`m > 0`), or `D == g` exactly (`m == 0`): `(D, -c, li, le)`, at most 8. Only rows meeting `g` are tried.
+fn pair_bound(rows: &Vec<Row>, g: &Vec<(EV, i128)>, m: i128, budget: &mut u64) -> Vec<(Vec<(EV, i128)>, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let mut out: Vec<(Vec<(EV, i128)>, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> = Vec::new();
+    let mut a = 0;
+    while a < rows.len() && *budget > 0 && out.len() < 8
+        invariant a <= rows.len(),
+        decreases rows.len() - a,
+    {
+        let ra = &rows[a];
+        if meets(&ra.ts, g) && -CLIM < ra.c && ra.c < CLIM {
+            match ev_comb(g, 1, &ra.ts, -1) {
+                Some(rr) => {
+                    let ok1 = if m == 0 { rr.len() == 0 } else { zmod(&rr, m) };
+                    if ok1 {
+                        out.push((clone_ts(&ra.ts), -ra.c, clone_ix(&ra.li), clone_ix(&ra.le)));
+                    } else {
+                        let mut bb = a + 1;
+                        while bb < rows.len() && *budget > 0 && out.len() < 8
+                            invariant bb <= rows.len(),
+                            decreases rows.len() - bb,
+                        {
+                            *budget = *budget - 1;
+                            let rb = &rows[bb];
+                            if meets(&rb.ts, &rr) && -CLIM < rb.c && rb.c < CLIM {
+                                match ev_comb(&rr, 1, &rb.ts, -1) {
+                                    Some(r2) => {
+                                        let ok2 = if m == 0 { r2.len() == 0 } else { zmod(&r2, m) };
+                                        if ok2 {
+                                            match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
+                                                (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
+                                                    Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
+                                                    None => {},
+                                                },
+                                                _ => {},
+                                            }
+                                        }
+                                    },
+                                    None => {},
+                                }
+                            }
+                            bb += 1;
+                        }
+                    }
+                },
+                None => {},
+            }
+        }
+        a += 1;
+    }
+    out
+}
+
+/// C8 before the projection: for each congruence `L ≡ r (mod 2^t)` of the premises, a form `D` with `D - L` a multiple
+/// of `2^t` coefficient-wise, bounded above and below by one or two premises each, so tightly that the snap is a
+/// point: the equality `D = lo2` (e.g. `x - 8·(x >> 3) - (x & 7) = 0` at `and $7`). `L`'s witness serves `D`.
+fn pair_snaps(s0: &Sys) -> Vec<Snap> {
+    let mut js: Vec<Snap> = Vec::new();
+    let mut budget: u64 = 4096;
+    let mut k = 0;
+    while k < s0.rc.len() && js.len() < 8
+        invariant k <= s0.rc.len(),
+        decreases s0.rc.len() - k,
+    {
+        let cr = &s0.rc[k];
+        if cr.t >= 1 && cr.t <= 64 && cr.ts.len() > 0 && -LIM < cr.r && cr.r < LIM {
+            let m = p2(cr.t);
+            let r = cr.r;
+            let his = pair_bound(&s0.ri, &cr.ts, m, &mut budget);
+            let mut h = 0;
+            while h < his.len() && js.len() < 8
+                invariant h <= his.len(), 1 <= m <= 0x1_0000_0000_0000_0000, -LIM < r < LIM,
+                decreases his.len() - h,
+            {
+                let (d, hi, lh, eh) = (&his[h].0, his[h].1, &his[h].2, &his[h].3);
+                match ev_comb(d, -1, d, 0) {
+                    Some(nd) => {
+                        let los = pair_bound(&s0.ri, &nd, 0, &mut budget);
+                        let mut l = 0;
+                        while l < los.len() && js.len() < 8
+                            invariant l <= los.len(), 1 <= m <= 0x1_0000_0000_0000_0000, -LIM < r < LIM,
+                            decreases los.len() - l,
+                        {
+                            let lo = los[l].1;
+                            let lo = if lo == i128::MIN { 0 } else { -lo };
+                            if -LIM < hi && hi < LIM && -LIM < lo && lo < LIM && lo <= hi {
+                                let dh = (hi - r) % m;
+                                let dh = if dh < 0 { dh + m } else { dh };
+                                let dl = (r - lo) % m;
+                                let dl = if dl < 0 { dl + m } else { dl };
+                                if lo + dl == hi - dh {
+                                    match (fwit_of(lh, eh, 1), fwit_of(&los[l].2, &los[l].3, 1), cwit_of(&cr.kc, &cr.ke)) {
+                                        (Some(fh), Some(fl), Some(cw)) => {
+                                            js.push(Snap { ts: clone_ts(d), t: cr.t, r: cr.r, lo, hi, lo2: lo + dl, hi2: hi - dh, fl, fh, cw });
+                                            l = los.len();
+                                        },
+                                        _ => {},
+                                    }
+                                }
+                            }
+                            if l < los.len() { l += 1; }
+                        }
+                    },
+                    None => {},
+                }
+                h += 1;
+            }
+        }
+        k += 1;
+    }
+    js
+}
+
+/// A premise with no variable and a positive constant (EMPTY's `1 <= 0`): the edge is dead.
+fn const_dead(p: &PremX) -> Option<Row> {
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if p.pi[k].ts.len() == 0 && p.pi[k].c > 0 && p.pi[k].c < CLIM {
+            let mut li: Vec<(u64, i128)> = Vec::new();
+            li.push((k as u64, 1));
+            return Some(Row { ts: Vec::new(), c: p.pi[k].c, li, le: Vec::new() });
+        }
+        k += 1;
+    }
+    None
 }
 
 fn clone_snap(j: &Snap) -> Snap {
@@ -1304,7 +1530,7 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
                 st.fuel = fz;
                 match t {
                     Ok((k2, fw, cw)) => {
-                        let j2 = match &e.j2 { Some(x) => Some(J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg) }), None => None };
+                        let j2 = match &e.j2 { Some(x) => Some(clone_j2(x)), None => None };
                         wits.push(EdgeWit::To { k: k2, j2, js: clone_snaps(&e.js), ws: clone_nars(&e.ws), fw, cw });
                     },
                     Err(Some((k2, bad, badc))) => { drop_at(st, k2, &bad, &badc); return Ok(None); },
@@ -1369,6 +1595,11 @@ fn emit(img: &Image, sym: u64, seed: &Seed, d: u64, st: &mut GSt) -> Result<(Vec
 }
 
 fn clone_fwit(w: &FWit) -> FWit { FWit { li: crate::taint_ops::clone_vec(&w.li), le: crate::taint_ops::clone_vec(&w.le), mu: w.mu } }
+
+fn clone_j2(x: &J2) -> J2 {
+    let wr = match &x.wr { Some(r) => Some(Wr { e: clone_ts(&r.e), ec: r.ec, lo: clone_fwit(&r.lo), dh: clone_fwit(&r.dh), dl: clone_fwit(&r.dl) }), None => None };
+    J2 { t: x.t, swap: x.swap, le: clone_fwit(&x.le), cg: clone_cwit(&x.cg), wr }
+}
 
 fn clone_cwit(w: &CWit) -> CWit { CWit { kc: crate::taint_ops::clone_vec(&w.kc), ke: crate::taint_ops::clone_vec(&w.ke) } }
 

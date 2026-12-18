@@ -183,6 +183,39 @@ pub open spec fn p_car(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) ->
     }
 }
 
+/// L7-IMM: a `w`-wide compare reads `v`'s value itself: an unsigned window below `2^w` (at 64 bits also a length
+/// plus an offset, `uvl`).
+pub open spec fn fits_w(v: AbsVal, w: Width) -> bool {
+    w != Width::W16 && if w == Width::W8 { uvl(v) } else { uv(v) && v.range.hi < crate::sem_core::wmod(w) }
+}
+
+/// `x r k` over `Post`.
+pub open spec fn imm_lf(r: Rel, x: Gpr, k: int) -> Seq<LF<EV>> {
+    let (xx, nx) = (seq![(EV::Pre(Var::G(x)), 1int)], seq![(EV::Pre(Var::G(x)), -1int)]);
+    match r {
+        Rel::Lt => seq![LF { ts: xx, c: 1 - k }],
+        Rel::Le => seq![LF { ts: xx, c: -k }],
+        Rel::Gt => seq![LF { ts: nx, c: k + 1 }],
+        Rel::Ge => seq![LF { ts: nx, c: k }],
+        Rel::Eq => seq![LF { ts: xx, c: -k }, LF { ts: nx, c: k }],
+        _ => seq![],
+    }
+}
+
+/// L7-IMM: a `jcc` edge's relation after `cmp x, k` (any width but 128; `k` at its `w`-wide unsigned value, SDM CMP),
+/// and `x == 0` on the `==` edge of a narrower `test x, x` or result (64-bit ones are `edge_pi`'s).
+/// Over `Pre(x)` (a `jcc` changes no register): on an infeasible edge the NUM refinement leaves `x`'s successor window
+/// empty, so no frame equality links `Post(x)`, while `x`'s `Pre` window contradicts the relation (eliminated by FM).
+pub open spec fn p_imm(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
+    match (jrel(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) })) =>
+            if fits_w(a.gpr[gi(x)], w) { imm_lf(r, x, k as int % crate::sem_core::wmod(w) as int) } else { seq![] },
+        (Some(r), Some(CmpFact::Test { w, a: x })) | (Some(r), Some(CmpFact::Res { w, a: x })) =>
+            if w != Width::W8 && r is Eq && fits_w(a.gpr[gi(x)], w) { imm_lf(Rel::Eq, x, 0) } else { seq![] },
+        _ => seq![],
+    }
+}
+
 /// The compare, `test`/`Res` and `cmovcc` facts of edge `j`.
 pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Seq<LF<EV>> {
     match jrel(i, pc, n, j) {
@@ -205,17 +238,23 @@ pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) 
 }
 
 pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
-    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
+    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b) + p_imm(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
 }
 
 /// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.
-pub open spec fn ne_lin(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Option<Seq<(EV, int)>> {
+pub open spec fn ne_lin(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Option<LF<EV>> {
     match jrel(i, pc, n, j) {
         Some(Rel::Ne) => match cmp_vars(a.cmp) {
-            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { Some(d2(EV::Post(p), EV::Post(q))) } else { None },
+            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) { Some(LF { ts: d2(EV::Post(p), EV::Post(q)), c: 0 }) } else { None },
             None => match zvar(a.cmp) {
-                Some(x) => if uv(b.gpr[gi(x)]) { Some(seq![(EV::Post(Var::G(x)), 1int)]) } else { None },
-                None => None,
+                Some(x) => if uv(b.gpr[gi(x)]) { Some(LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: 0 }) } else { None },
+                // L7-IMM: `x != k` after `cmp x, k`, `k` at its `w`-wide value
+                None => match a.cmp {
+                    Some(CmpFact::Cmp { w, a: x, b: Opnd::Imm(k) }) => if fits_w(b.gpr[gi(x)], w) {
+                        Some(LF { ts: seq![(EV::Post(Var::G(x)), 1int)], c: -(k as int % crate::sem_core::wmod(w) as int) })
+                    } else { None },
+                    _ => None,
+                },
             },
         },
         _ => None,
@@ -239,13 +278,21 @@ pub open spec fn lt_lf(lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV) ->
 /// pointer's) in `[lo, hi]` and its `lt`, a `Len(k)` pointer's `v - len_k` in `[lo, hi]`, a view length in its `lens`
 /// range. A stack slot outside the stack reads as 0 (`rel::val`), so a slot's window is widened to hold 0, with no
 /// `lt` and no `Len` form.
+/// EMPTY (COORD-CT65): an unsigned number's or a pointer's window with `lo > hi` describes no value (`sound::val_ok`),
+/// e.g. NUM's refinement on an infeasible `jcc` edge; its premise is `1 <= 0`, so the edge is dead.
+pub open spec fn empty_w(av: AbsVal) -> bool {
+    av.range.lo > av.range.hi && (av.kind is Ptr || (av.kind is Num && av.range.lo >= 0))
+}
+
 pub open spec fn bnd(a: AbsSt, v: Var, tg: spec_fn(Var) -> EV) -> Seq<LF<EV>> {
     match v {
         Var::L(k) => if k < a.lens.len() { win2(seq![(tg(v), 1int)], a.lens[k as int].0 as int, a.lens[k as int].1 as int) } else { seq![] },
         Var::G(_) => {
             let av = var_av(a.gpr, a.stk, v);
             let (lo, hi) = (av.range.lo as int, av.range.hi as int);
-            if !narrow(av) {
+            if empty_w(av) {
+                seq![LF { ts: seq![], c: 1 }]
+            } else if !narrow(av) {
                 seq![]
             } else {
                 match av.kind {

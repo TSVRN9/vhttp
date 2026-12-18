@@ -50,8 +50,8 @@ pub open spec fn gctx(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
 }
 
 /// `ne_lin`'s form is nonzero after the step (j2's antecedent).
-pub open spec fn ne_ok(n2: spec_fn(EV) -> int, d: Option<Seq<(EV, int)>>) -> bool {
-    match d { Some(d) => glin(n2, d) != 0, None => true }
+pub open spec fn ne_ok(n2: spec_fn(EV) -> int, d: Option<LF<EV>>) -> bool {
+    match d { Some(d) => glin(n2, d.ts) + d.c != 0, None => true }
 }
 
 /// The domain's obligation at one state.
@@ -114,7 +114,7 @@ pub open spec fn st_cwit() -> bool {
 }
 
 pub open spec fn st_j2() -> bool {
-    forall|n: spec_fn(EV) -> int, p: Prem, d: Option<Seq<(EV, int)>>, w: Option<J2>|
+    forall|n: spec_fn(EV) -> int, p: Prem, d: Option<LF<EV>>, w: Option<J2>|
         prem_holds(n, p) && ne_ok(n, d) ==> #[trigger] prem_holds(n, j2_prem(p, d, w))
 }
 
