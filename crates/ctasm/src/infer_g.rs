@@ -461,7 +461,123 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
             None => {},
         }
     }
+    let (ws, nb) = if s.dead.is_none() { dnar(&p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
+}
+
+/// `nar_ok` may narrow `v`'s window: an unsigned number, or a pointer into the image or one view (PTR-NARROW).
+fn nar_kind(v: AbsVal) -> bool {
+    (matches!(v.kind, Kind::Num) && v.range.lo >= 0) || matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
+}
+
+/// `rows` and, for each two-variable row with a register `±x` (`x` over `Post`), that row with its other variable
+/// replaced by the best single-variable bound `rows` give it: a bound on `x` alone (`x ≤ y + 5, y ≤ 7` gives `x ≤ 12`).
+fn one_step(rows: &Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(), out.len() == k,
+        decreases rows.len() - k,
+    {
+        out.push(clone_row(&rows[k]));
+        k += 1;
+    }
+    let mut k = 0;
+    assert(out.len() == rows.len());
+    let n0 = rows.len();
+    while k < n0 && out.len() - n0 < 64
+        invariant k <= rows.len(), n0 == rows.len(), out.len() >= n0,
+        decreases rows.len() - k,
+    {
+        let r = &rows[k];
+        if r.ts.len() == 2 {
+            let mut sd: usize = 0;
+            while sd < 2
+                invariant sd <= 2, r.ts.len() == 2, out.len() >= n0,
+                decreases 2 - sd,
+            {
+                let ((x, ax), (y, ay)) = (r.ts[sd], r.ts[1 - sd]);
+                if (ax == 1 || ax == -1) && matches!(x, EV::Post(Var::G(_))) && -LIM < ay && ay < LIM && ay != 0 {
+                    let mut yt: Vec<(EV, i128)> = Vec::new();
+                    yt.push((y, 1));
+                    // `ay < 0` needs `y`'s upper bound (`y - hi <= 0`), else its lower (`lo - y <= 0`)
+                    match bound_of(rows, &yt, ay < 0) {
+                        Some((bv, li, le)) => if -LIM < bv && bv < LIM {
+                            let mut ts: Vec<(EV, i128)> = Vec::new();
+                            ts.push((y, if ay < 0 { 1 } else { -1 }));
+                            let yr = Row { ts, c: if ay < 0 { -bv } else { bv }, li, le };
+                            match row_comb(r, 1, &yr, if ay < 0 { -ay } else { ay }) { Some(nr) => out.push(nr), None => {} }
+                        },
+                        None => {},
+                    }
+                }
+                sd += 1;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// J's direct window use (PTR-NARROW): each register no snap narrowed whose edge rows bound it on both sides inside
+/// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`.
+fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
+    if b.gpr.len() != 16 || !wf_x(b) { return (ws, nb); }
+    let ext = one_step(rows);
+    let mut cand: Vec<Narrow> = Vec::new();
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        let r = crate::decode_core::gpr_of_x(k as u8);
+        let mut named = false;
+        let mut x = 0;
+        while x < ws.len()
+            invariant x <= ws.len(),
+            decreases ws.len() - x,
+        {
+            if gi(ws[x].r) == gi(r) { named = true; }
+            x += 1;
+        }
+        if !named && nar_kind(v) {
+            let mut ts: Vec<(EV, i128)> = Vec::new();
+            ts.push((EV::Post(Var::G(r)), 1));
+            match (bound_of(&ext, &ts, true), bound_of(&ext, &ts, false)) {
+                (Some((hi, lh, eh)), Some((lo, ll, el))) => {
+                    if v.range.lo <= lo && lo <= hi && hi <= v.range.hi && (v.range.lo < lo || hi < v.range.hi) {
+                        match (fwit_of(&lh, &eh, 1), fwit_of(&ll, &el, 1)) {
+                            (Some(fh), Some(fl)) => cand.push(Narrow { r, lo, hi, fl, fh }),
+                            _ => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    if cand.len() == 0 { return (ws, nb); }
+    let q = match j2_prem_x(clone_prem(p), dl, j2) { Some(q) => q, None => return (ws, nb) };
+    let mut ws = ws;
+    let n0 = ws.len();
+    while cand.len() > 0
+        decreases cand.len(),
+    {
+        let w = match cand.pop() { Some(w) => w, None => break };
+        let x = EV::Post(Var::G(w.r));
+        let mut th: Vec<(EV, i128)> = Vec::new();
+        th.push((x, 1));
+        let mut tl: Vec<(EV, i128)> = Vec::new();
+        tl.push((x, -1));
+        if w.hi != i128::MIN && farkas_x(&q, &w.fh, &LFX { ts: th, c: -w.hi }) && farkas_x(&q, &w.fl, &LFX { ts: tl, c: w.lo }) {
+            ws.push(w);
+        }
+    }
+    if ws.len() == n0 { return (ws, nb); }
+    let nb = wnar_x(b, &ws);
+    (ws, nb)
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.

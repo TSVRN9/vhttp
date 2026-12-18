@@ -122,13 +122,41 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     assert(gh.ts.drop_last() =~= seq![]);
     assert(gl.ts.drop_last() =~= seq![]);
     reveal_with_fuel(glin, 2);
-    assert(n2(x) == y as int);
     assert(glin(n2, gh.ts) == n2(x));
     assert(glin(n2, gl.ts) == -n2(x));
-    assert(w.lo <= y <= w.hi);
+    assert(w.lo <= n2(x) <= w.hi);
     let v = b.gpr[gpr_index(w.r) as int];
-    assert(crate::sound::lt_ok(f, v.range.lt, y as int));
-    assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
+    match v.kind {
+        Kind::Num => {
+            assert(n2(x) == y as int);
+            assert(crate::sound::lt_ok(f, v.range.lt, y as int));
+            assert(nar1(b, w).kind is Num && nar1(b, w).range.lo >= 0);
+        },
+        Kind::Ptr(r) => {
+            // The representative is the least offset in the window naming `y`: at most `val_ok`'s, so `lt` holds.
+            let m = crate::elf::two64();
+            let o = choose|o: int| #[trigger] crate::sound::ptr_off(f, r, o, y) && v.range.lo <= o <= v.range.hi
+                && crate::sound::lt_ok(f, v.range.lt, o);
+            let bs = crate::sound::base(f, r);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(bs + o, m);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(o - v.range.lo, m);
+            let (qq, k) = ((bs + o) / m, (o - v.range.lo) / m);
+            assert(y as int == (bs + o) % m);
+            assert(y as int - bs - v.range.lo == m * (-qq) + (o - v.range.lo));
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-qq, o - v.range.lo, m);
+            vstd::arithmetic::div_mod::lemma_mod_bound(o - v.range.lo, m);
+            vstd::arithmetic::div_mod::lemma_div_pos_is_pos(o - v.range.lo, m);
+            let o2 = v.range.lo + (o - v.range.lo) % m;
+            assert(n2(x) == o2);
+            assert(o2 == o - m * k);
+            assert(o2 <= o) by (nonlinear_arith) requires k >= 0, m > 0, o2 == o - m * k;
+            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, bs + o, m);
+            assert(bs + o2 == m * (-k) + (bs + o));
+            assert(crate::sound::ptr_off(f, r, o2, y));
+            assert(crate::sound::lt_ok(f, v.range.lt, o2));
+        },
+        _ => {},
+    }
 }
 
 /// J's window use: a successor described by `b` is described by `b` with each `nar_ok` window of `ws` narrowed.

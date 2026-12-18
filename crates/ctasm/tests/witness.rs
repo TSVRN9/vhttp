@@ -169,6 +169,26 @@ fn j_snap_narrow() {
     assert!(!accepts(&ctl, &sd));
 }
 
+/// PTR-NARROW: `rcx` points at the image's last byte; `inc` takes it one past the image, where its window opens to
+/// the top, and `Post rcx == Pre rcx + 1` narrows it back to the one offset (`Narrow` on a pointer), which the read
+/// after the `dec` needs. Control: `rcx` one past the image from the start.
+#[test]
+fn ptr_narrow() {
+    // lea 9(%rip),%rcx; inc %rcx; dec %rcx; movzbl (%rcx),%eax; ret
+    let code = [0x48, 0x8d, 0x0d, 0x09, 0x00, 0x00, 0x00, 0x48, 0xff, 0xc1, 0x48, 0xff, 0xc9, 0x0f, 0xb6, 0x01, 0xc3];
+    // control: lea 10(%rip),%rcx; inc %rcx; dec %rcx; movzbl (%rcx),%eax; ret
+    let ctl = [0x48, 0x8d, 0x0d, 0x0a, 0x00, 0x00, 0x00, 0x48, 0xff, 0xc1, 0x48, 0xff, 0xc9, 0x0f, 0xb6, 0x01, 0xc3];
+    let sd = seed(fixed(1));
+    let i = img(&code);
+    let c = ctasm::infer_g::ginfer(&i, BASE, &sd, 1_000_000).expect("accepted");
+    assert!(ctasm::judge::check_cert(&i, BASE, &sd, &c));
+    assert!(c.g.iter().flat_map(|e| e.wit.iter()).any(|w| match w {
+        EdgeWit::To { ws, .. } => ws.iter().any(|n| n.r == Gpr::Rcx),
+        _ => false,
+    }), "a Narrow of the pointer rcx");
+    assert!(!accepts(&ctl, &sd));
+}
+
 /// exr (L5 by entailment): `rax = rsi - rcx` with `rcx = min(rsi, 16)`; the windows allow a wrap, the fact
 /// `rcx <= rsi` rules it out, so `rax <= 40` bounds `rsi`. Control: `cmova` (`rcx >= rsi`).
 #[test]

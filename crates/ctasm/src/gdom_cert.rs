@@ -57,9 +57,15 @@ pub open spec fn tgt_cov(p: Prem, b: AbsSt, c: AbsSt, gt: GRelS, fw: Seq<FWit>, 
 pub open spec fn nar_ok(q: Prem, b: AbsSt, w: Narrow) -> bool {
     let v = b.gpr[gpr_index(w.r) as int];
     let x = EV::Post(Var::G(w.r));
-    &&& v.kind is Num && 0 <= v.range.lo && 0 <= w.lo
+    &&& (v.kind is Num && 0 <= v.range.lo && 0 <= w.lo) || nar_reg(v.kind)
     &&& farkas_ok(q, w.fh, LF { ts: seq![(x, 1int)], c: -(w.hi as int) })
     &&& farkas_ok(q, w.fl, LF { ts: seq![(x, -1int)], c: w.lo as int })
+}
+
+/// A pointer kind `nar_ok` narrows: into one view or the image, whose value is its least offset in the window (§16
+/// PTR-NARROW).
+pub open spec fn nar_reg(k: Kind) -> bool {
+    match k { Kind::Ptr(r) => r is Image || r is View, _ => false }
 }
 
 /// `b`'s value of `w.r` with the window `[w.lo, w.hi]`.
@@ -283,7 +289,9 @@ pub fn nars_x(q: &PremX, b: &AbsState, ws: &Vec<Narrow>) -> (r: bool)
     {
         let w = &ws[k];
         let v = b.gpr[gi(w.r) as usize];
-        if !(matches!(v.kind, Kind::Num) && v.range.lo >= 0 && w.lo >= 0) || w.hi == i128::MIN { return false; }
+        let num = matches!(v.kind, Kind::Num) && v.range.lo >= 0 && w.lo >= 0;
+        let ptr = matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)));
+        if !(num || ptr) || w.hi == i128::MIN { return false; }
         let x = EV::Post(Var::G(w.r));
         let mut th: Vec<(EV, i128)> = Vec::new();
         th.push((x, 1i128));
