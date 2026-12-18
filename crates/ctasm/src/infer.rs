@@ -176,7 +176,8 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
         invariant lb <= k <= at.len(),
         decreases at.len() - k,
     {
-        if le_x(&s, &at[k].1) { return; }
+        // only an entry of the same return chain covers `s` (§17.1: a slot-less entry would absorb every context)
+        if chain_eq(&s, &at[k].1) && le_x(&s, &at[k].1) { return; }
         k += 1;
     }
     let end = k;
@@ -185,7 +186,7 @@ fn absorb(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, at: &mut Vec<(u64, Abs
         invariant k <= end <= at.len(),
         decreases end - k,
     {
-        if wf_x(&at[k].1) && wf_x(&s) {
+        if wf_x(&at[k].1) && wf_x(&s) && chain_eq(&at[k].1, &s) {
             let d = at[k].1.depth;
             let mut j = join_x(&at[k].1, &s, d >= 3);
             if d >= 3 {
@@ -245,7 +246,10 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64) -> (r: Result<(Vec
         if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
         let mut succ = match post_x(img, seed, d, i, pc, n as u64, &s) {
             Some(v) => v,
-            None => { return Err(fail(b"ctasm: rule fails", pc)); },
+            None => {
+                let m: &[u8] = match i { Instr::Ret => b"ctasm: rule fails (ret: no code address at rsp)", _ => b"ctasm: rule fails" };
+                return Err(fail(m, pc));
+            },
         };
         while succ.len() > 0
             invariant crate::taint_ops::wf(s@), crate::post_xm::ranges_ok(s@), pc + n <= u64::MAX,
