@@ -270,7 +270,7 @@ pub fn infer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> (r: Result<Cert, 
     // pass 1 at the stack bound finds the depth `d` the root needs, pass 2 re-derives the entries at exactly `d`
     let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128) { Ok(x) => x, Err(e) => { return Err(e); } };
     match run(img, sym, seed, left, need) {
-        Ok((at, need2, _)) => Ok(Cert { at, depth: if need2 > need { need2 } else { need } }),
+        Ok((at, need2, _)) => Ok(Cert { at, depth: if need2 > need { need2 } else { need }, g: Vec::new(), g0: None }),
         Err(e) => Err(e),
     }
 }

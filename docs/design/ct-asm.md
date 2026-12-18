@@ -811,3 +811,180 @@ X1 (b64_dec, pem_text, pkcs8_fill, key_cert_fill, rsa_arith_ok reach the allocat
 roots modelled on A10b. Their pending lines carry the tag `A10c`. X2 (the deleted `declassify` call in
 p256_ecdsa_sign) is a new task, DECL-KEEP: an RCA in `docs/rca/` and a `crypto::ct::declassify` that the optimiser
 must keep, with its class closed by a check.
+
+## 16. CT-ASM GDOM: the general linear domain (COORD-CT44; interface first, rule 14)
+
+The NUM rounds (CT17, CT34, CT35, CT43) each added a fixed-arity rule, and 2 of 29 pending roots passed. The NUM-A4
+measurement (`.superpowers` report ctasm-numa4) ran a general domain: facts with any number of terms and one generic
+transfer, untrusted infer, and a checked certificate. This is the VPL split (Fouilhé, Monniaux and Périn) and the result
+checking of Besson, Jensen and Pichardie. Across three sweeps every gap it found was an infer precision operation:
+contradiction pruning, octagon-seeded joins, and window links. The checker's lemma list stayed fixed. This section
+freezes that checker; infer's precision is separate, unproved work. Code: `gdom.rs`, `gdom_prem.rs`, `gdom_cert.rs`
+and `gdom_sound.rs`.
+
+### 16.1 Representation
+
+- **Variables.** `rel::Var` (`G(gpr)`, `S(off)`, `L(k)`). Their meaning is R-A1's `rel::val`: a number's value, a
+  pointer's offset, and `len_k + o` for a `Len(k)` pointer.
+- **Facts and congruences.**
+  - A fact is `GF { ts: Vec<(Var, i128)>, c }`, meaning `Σ a·v + c <= 0`.
+  - A congruence is `GC { ts, t <= 64, r }`, meaning `Σ a·v ≡ r (mod 2^t)`.
+  - An entry holds `GRel { fs, cs }`.
+  - Their spec forms are `LF<V>`, `LC<V>` and `GRelS`, with any number of terms. There are no `t0..t3` fields.
+- **Premise vocabulary.** An edge's premises range over `EV::Pre(v)` (before the instruction) and `EV::Post(v)` (after
+  it). The valuation `gdom_sound::nu2` reads `Pre` in the old state under the entry and `Post` in the new state under
+  the successor.
+
+### 16.2 Certificate form
+
+- **`Cert` gains two fields.** `g: Vec<GEnt>` holds one entry per `at` entry: its `GRel` and one `EdgeWit` per successor
+  of its instruction. `g0: Option<EdgeWit>` is the seed's witness.
+- **The new conjunct.** `cert_ok` gains `gdom_cert::gcert_ok`, which holds when `g` is empty or when every entry and
+  the seed meet their witnesses. `theorem_cert_ct`'s statement is unchanged.
+- **An edge's witness is one of two forms:**
+  - **`Dead(w)`:** the premises combine to `0 < 0` (`farkas_dead`).
+  - **`To { k, j2, fw, cw }`:** all of the following hold.
+    - Entry `k` is at the successor's pc.
+    - It covers the successor in the window order (`le_cert`).
+    - Each of its facts has a Farkas witness `fw[q]` from the premises, with j2's added (§16.4).
+    - Each of its congruences has a congruence witness `cw[q]`.
+    - Every variable of the target means in `k`'s state what it means in the successor (`tgt_ok`, R-A1).
+- **The checker sums; it never projects.**
+  - **Farkas (`farkas_ok`):** the witness gives `λ >= 0` on the inequalities, `ν` of any sign on the equalities, and
+    `μ >= 1`. Then `Σλ·pi + Σν·pe - μ·g` must have every variable's coefficients cancel (`emod(_, 0)`), and
+    `μ·g.c <= C + μ - 1`, where C is the combination's constant. That last condition is Chvátal–Gomory rounding: an
+    integer `x` with `μx + C <= 0` has `x + g.c <= 0`.
+  - **Congruence (`cwit_ok`):** integer `κ` on congruences of modulus `>= 2^t` and on equalities. Every coefficient of
+    the combination minus the target is a multiple of `2^t`, and the constants agree mod `2^t`. The shl congruence
+    (eliminate `x` from `y = 2^k·x`) and congruence crossing (a residue through an equality) are instances of this,
+    not rules.
+  - **Pre variables** are never eliminated by the checker. Infer picks a combination in which they cancel.
+
+### 16.3 Premises (`gdom_prem::gprem`), one lemma each
+
+| part | premises | lemma |
+|---|---|---|
+| `p_pre` | the entry's facts and congruences over `Pre` | L4 |
+| `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares that stays `compat` (`rel_mem::keep_v`) | L6 |
+| `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
+| `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; `ne_lin`: the `!=` form | L7 |
+| `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens` | L8 |
+| `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
+
+### 16.4 j2, dead edges, Sh-as-Res
+
+- **j2 (`gdom::j2_prem`).** On an edge whose `ne_lin` is `d`, `d != 0`. A witness of `±d <= 0` and of `d ≡ 0 (mod 2^t)`
+  adds `±d + 2^t <= 0`. With `t = 0` this is the integer gap of a `!=`.
+- **Dead edge.** `Dead(w)` replaces the prototype's bot.
+- **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact`'s `cmp` for `Sh`, proved in the shift
+  flags' step lemma). Its gdom side is `p_edge`'s `Res` case. It belongs to L7's fill.
+
+### 16.5 Lemmas (`gdom_sound::st_*`, frozen statements)
+
+Each lemma's statement is an open spec predicate `st_X()` (`forall … requires ==> ensures`), and `st_gdom()` is the conjunction of L1 to L9. A fill proves `proof fn lemma_X() ensures st_X()`, and the composition is proved from `st_gdom()`. No escape is needed and nothing is unverified.
+
+| lemma | statement | est. lines |
+|---|---|---|
+| L1 `lemma_glin_cat`, `_sc`, `_emod`, `lemma_prem_cat` | linear forms add, scale, vanish or divide when their coefficients do | 120 |
+| L2 `lemma_farkas`, `lemma_farkas_dead` | premises holding and `farkas_ok` give the target; `farkas_dead` gives false | 150 |
+| L3 `lemma_cwit`, `lemma_j2` | congruence combination; j2's premise holds | 150 |
+| L4 `lemma_p_pre`, `lemma_gmean` | entry facts over `Pre`; a target's `Post` value is its value in the target entry (`sound_rel::lemma_val_eq`); `le_opaque` is this: a variable not `tgt_ok` carries no target fact | 100 |
+| L5 `lemma_p_xfer` | exact effects (`sound_rel_alu::lemma_exact`, the spill and reload proofs of `sound_rel_mem`, `rep` from `sem_str`) | 250 |
+| L6 `lemma_p_frame` | unwritten variables keep their value (the kill sets' proofs in `sound_rel_mem::lemma_rel_kill`, `sound_rel_alu`, `sound_rel_keep`) | 100 |
+| L7 `lemma_p_edge` | compare outcomes (`sound_rel_ref`'s), test/Res, cmov, `ne_lin != 0`; Sh-as-Res's judge rule | 160 |
+| L8 `lemma_p_bound` | windows as facts (`val_ok`, `lemma_rep_eq`, `lens_ok`) | 100 |
+| L9 `lemma_p_rem` | remainder, quotient (`lemma_rel_gen_shift`), 64-bit wrap | 100 |
+| `lemma_g_steps`, `lemma_gedge`, `lemma_gseed` | the obligation from L1 and L4 to L9; one covered edge from L2, L3 and L4; the seed | 200 |
+
+The total is about 1430 lines, plus the exec checker (§16.8).
+
+**L10 (call summaries) has no signature.** Calls are inlined into the judge's contexts, so `p_frame` and `p_xfer`
+already carry callee-saved facts through the callee's body. It is added only if summaries land.
+
+### 16.6 R-A1 to R-A3 for the general domain
+
+- **R-A1 (meaning).**
+  - A fact holds iff `glin(val, ts) + c <= 0`, with `val` read under the state's own `AbsVal`.
+  - A target fact may name only variables that are `compat` from the successor to the target entry (`tgt_ok`), so its
+    value is the same under both (`lemma_val_eq`).
+  - Facts across classes are fine, because every variable is an integer.
+- **R-A2 (transfer).** Every premise is one of these, each holding by its lemma:
+  - an entry fact (by induction);
+  - a frame equality (L6), only for variables outside the instruction's kill set;
+  - an exact-effect equality (L5);
+  - an edge fact (L7);
+  - a window fact (L8);
+  - a remainder fact (L9).
+  A written variable with no equality appears only as a `Pre` variable that the witness must cancel. That is all
+  "killed" means. A call kills what the kill sets say (R-A2 of §15.6, unchanged).
+- **R-A3.** L1 to L9 (`st_gdom`) are used by `lemma_g_steps`, `lemma_gedge` and `lemma_gseed`, and those from the
+  cutover's step lemma (§16.7). Nothing goes into `tools/proof-uncalled.txt`.
+
+### 16.7 Loop bounds, cutover, retirement
+
+- **Loop bounds** (NUM-A4 maxima).
+  - Facts per entry: ≤ 300, and 1383 on pkcs8 with infer's octagon seeds.
+  - Terms per fact: ≤ 4, and 6 on pkcs8.
+  - Congruences: ≤ 35.
+  - Premises per edge are ≤ facts + 2·|vars| (frame) + 2·(16 + |stk| + |lens|) (windows) + 6.
+  - A witness has at most the premise count of entries.
+  - The exec checker's sums are O(witness × terms) per target fact, in i128 with checked arithmetic. Overflow rejects
+    the cert.
+- **Cutover** (after the fills and infer's gdom certs).
+  - `judge_mem::span_rel` and `judge_sse::rep_rel` read their span fact from the entry's `GRel`: a fact of the entry
+    that dominates it. The span fact itself is what infer adds to the entry.
+  - The soundness invariant `desc ∧ rel_ok` becomes `desc ∧ grel_ok`, using `lemma_gseed` at the root and
+    `lemma_gedge` per step.
+  - `GEnt.rel` moves into `AbsState.rel`.
+- **Retirement.**
+  - **When:** once gdom's check is proved and infer's gdom certs pass every root that passes today (rsa_arith_ok
+    included). This leaves one domain in the trusted checker.
+  - **Goes:**
+    - `rel.rs`'s `Term`, `Fact`, `Cong`, `NumRel`, `lin`, `holds`, `cong_holds`, `rel_ok`, `fact_compat` and
+      `rel_post`;
+    - `rel_ops.rs` whole;
+    - `rel_x.rs` whole;
+    - `rel_alu.rs`'s `Upd`, `upd`, `rw*`, `rest_keep`, `gen_eq`, `const_*`, `aff_cong`, `gen_cong` and
+      `rel_post_alu`;
+    - `rel_ref.rs`'s `keep_*`, `ne_*`, `gen`, `add_facts` and `rel_ref`;
+    - `rel_mem.rs`'s `keep_f`, `kept`, `eq_facts`, `cong_copy` and `rel_post_mem`;
+    - `rel_keep.rs`'s `rel_post_keep`;
+    - `span_rel_x.rs`'s `unit_got_x` path;
+    - the 3-term parts of `taint_ops::le_cert` (`rel_le_cert`) and `judge::covered`'s `r`;
+    - `sound_rel.rs`'s `lemma_fm_comb`, `lemma_rel_le`, `lemma_rel_steps`, `lemma_cong_*` and `lemma_rel_join`;
+    - `sound_rel_alu.rs`'s `lemma_rel_*`, `lemma_cong_alu` and `lemma_cong_and`;
+    - `sound_rel_keep.rs`, `sound_rel_mem.rs` and `sound_rel_ref.rs`, except the helpers L5 to L7 call (moved
+      beside them);
+    - `sound_rel_acc.rs`'s `lemma_unit_holds`, `lemma_desc_rel` and `lemma_agree_rel`.
+  - **Stays:** `Var`, `val`, `nu`, `rep`, `var_av`, `compat`, `win_le`, `aff`, `ex`, `wd`, `shr_t`, the kill sets,
+    `eq_mem`, `cmp_vars`, `uv(l)`, `lemma_rep_eq`, `lemma_val_eq` and `lemma_exact`.
+
+### 16.8 Exec checker and fill split
+
+The interface stubs return "reject":
+- `gdom_cert::gok_at_x` and `gseed_x` (SC-STUB `sc-ct-asm`).
+- Each premise builder (`Option<PremX>`, `None` = reject) in its fill's file.
+
+`gcert_x` is real. It accepts an empty `g`, which is all infer emits today.
+
+| fill | files (sole owner) | lemmas and exec fns | calls (owner, status) | est. |
+|---|---|---|---|---|
+| G1 arith | `gdom_arith.rs` (new), `gdom_check_x.rs` | L1, L2, L3; `farkas_x`, `dead_x`, `cwit_x`, `j2_prem_x` | none | 420 + 250 |
+| G2 effects | `gdom_eff.rs` (new), `gdom_eff_x.rs` | L5, L6, L9; `p_frame_x`, `p_xfer_x`, `p_rem_x` | `lemma_exact`, `lemma_rel_kill`, `lemma_rel_gen_shift`, `lemma_val_eq` (all exist) | 450 + 250 |
+| G3 edge | `gdom_edge.rs` (new), `gdom_edge_x.rs` | L4, L7, L8; `p_pre_x`, `p_edge_x`, `ne_lin_x`, `p_bound_x`; Sh-as-Res in `judge_fact`/`fact_x` | `sound_rel_ref` helpers, `lemma_rep_eq`, `lemma_val_eq` (exist) | 360 + 250 |
+| G4 compose | `gdom_sound_cert.rs` (new), `gdom_prem_x.rs`, `gdom_cert.rs` bodies | `lemma_g_steps` (`ensures g_steps(e)`), `lemma_gedge` (`st_gedge(e)`) and `lemma_gseed` (`st_gseed(e)`), each `requires st_gdom()`, so there is no wait on G1 to G3; `gprem_x`, `gok_at_x`, `gseed_x`; `lemma_st_gdom() ensures st_gdom()` once G1 to G3 merge | G1 to G3's lemmas through the trait; their exec builders after merge | 200 + 250 |
+
+**Why predicates, not a trait.** A trait `GdomProof` holding the signatures was the first form. With it in the crate,
+`seed_wit::lemma_loc_val_stack` (a `nonlinear_arith` proof, 1.76M) exceeded rlimit 4 (12.0M). Removing only the
+trait restored 1.76M. The statements as spec predicates freeze the same content, with no such effect.
+
+**What each fill finishes.**
+- **Proofs.** It proves its `st_X` predicates. Its exec builders replace the SC-STUB bodies in its own `*_x.rs` file,
+  with the ensures unchanged.
+- **Dependencies.**
+  - G1, G2 and G3 do not depend on each other.
+  - G4's proofs depend only on the predicates.
+  - G4's `gprem_x` calls G2's and G3's builders: it is written last, or against their signatures, which are frozen
+    here.
+- **G3 also owns Sh-as-Res.** That changes the judge's flag fact for shifts, in `judge_fact.rs` and `fact_x.rs`.
+  Those are judge files outside gdom; that is G3's only file outside the gdom set.

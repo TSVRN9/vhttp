@@ -97,7 +97,7 @@ impl View for AbsState {
 }
 
 /// A certificate: the abstract state at each reachable pc (image offsets), sorted by pc, plus the stack depth the
-/// root needs (the `d` of its report line).
-pub struct Cert { pub at: Vec<(u64, AbsState)>, pub depth: u64 }
+/// root needs (the `d` of its report line), and the gdom part (§16.2; none when `g` is empty).
+pub struct Cert { pub at: Vec<(u64, AbsState)>, pub depth: u64, pub g: Vec<crate::gdom::GEnt>, pub g0: Option<crate::gdom::EdgeWit> }
 
 } // verus!

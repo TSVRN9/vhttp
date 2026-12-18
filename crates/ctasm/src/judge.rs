@@ -196,6 +196,7 @@ pub open spec fn cert_ok(img: Image, sym: u64, seed: Seed, cert: Cert) -> bool {
     let at = cert.at@;
     &&& covered(at, sym, seed_state(seed), rel_none())
     &&& forall|k: int| 0 <= k < at.len() ==> #[trigger] ok_at(e, at, k)
+    &&& crate::gdom_cert::gcert_ok(img, sym, seed, cert)
 }
 
 /// Why entry `k` fails, for the report (`ok` if it does not).
@@ -230,7 +231,7 @@ pub fn check_cert(img: &Image, sym: u64, seed: &Seed, cert: &Cert) -> (r: bool)
         if !crate::judge_x::ok_at_x(img, seed, cert.depth, &cert.at, k) { return false; }
         k += 1;
     }
-    true
+    crate::gdom_cert::gcert_x(img, sym, seed, cert)
 }
 
 } // verus!
