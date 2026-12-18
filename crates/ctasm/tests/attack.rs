@@ -83,24 +83,30 @@ fn declass_releases_only_its_width() {
     assert!(!accepts(&declass_img("_RNvNtCs32c5NL6ze1P_6crypto2ct10declassify", false), 0x1000, &all_secret()));
 }
 
-/// GAP-TERMINAL (observation gap): a direct call to a `terminal_paths` entry halts with only `Pc` in the trace; the
-/// arguments it is given are not observed. `panic_bounds_check(index, len)` formats `index` in decimal (time depends
-/// on its digits) and writes it to stderr; under the shipped `panic_unwind` the unwind also runs the root's landing
-/// pads, which no run of the statement reaches. Here the root passes its secret `rdi` straight to it.
-#[test]
-#[ignore]
-fn gap_terminal_args_unobserved() {
-    let code = vec![
-        0xe8, 0x0b, 0x00, 0x00, 0x00, // 0x1000 call 0x1010 (panic_bounds_check, rdi = the secret)
-        0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, // 0x1005 ret; pad
-        0x0f, 0x0b, // 0x1010 ud2 (std's body is not analysed)
-    ];
-    let img = Image {
-        segs: vec![code_seg(code)],
-        syms: vec![sym("_RNvNtCs32c5NL6ze1P_4core9panicking18panic_bounds_check", 0x1010, 2)],
-        rels: vec![], relro_lo: 0, relro_hi: 0,
+/// GAP-TERMINAL, closed (docs/rca/2026-12-18-ctasm-stmt-terminal-args.md): a direct call to a `terminal_paths` entry
+/// halts leaking its argument registers `rdi, rsi, rdx, rcx, r8, r9` (`sem::term_args`), and the judge wants them
+/// public. A root passing its secret `rdi` to `panic_bounds_check` is rejected; one that clears the six first passes.
+fn terminal_img(clear: bool) -> Image {
+    let mut code: Vec<u8> = if clear {
+        // xor %edi,%edi; xor %esi,%esi; xor %edx,%edx; xor %ecx,%ecx; xor %r8d,%r8d; xor %r9d,%r9d
+        vec![0x31, 0xff, 0x31, 0xf6, 0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9]
+    } else {
+        vec![0x90; 14]
     };
-    assert!(accepts(&img, 0x1000, &all_secret()));
+    code.extend([0xe8, 0x0d, 0x00, 0x00, 0x00]); // 0x100e call 0x1020 (panic_bounds_check)
+    code.extend([0xc3; 13]); // 0x1013 ret; pad to 0x1020
+    code.extend([0x0f, 0x0b]); // 0x1020 ud2 (std's body is not analysed)
+    Image {
+        segs: vec![code_seg(code)],
+        syms: vec![sym("_RNvNtCs32c5NL6ze1P_4core9panicking18panic_bounds_check", 0x1020, 2)],
+        rels: vec![], relro_lo: 0, relro_hi: 0,
+    }
+}
+
+#[test]
+fn terminal_args_must_be_public() {
+    assert!(!accepts(&terminal_img(false), 0x1000, &all_secret()), "secret rdi handed to panic_bounds_check");
+    assert!(accepts(&terminal_img(true), 0x1000, &all_secret()), "argument registers cleared first");
 }
 
 /// GAP-JCC-SAMEPC, closed (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md): a `Jcc` leaks its direction as its

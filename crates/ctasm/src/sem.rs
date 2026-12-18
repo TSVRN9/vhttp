@@ -85,7 +85,12 @@ pub open spec fn call_target(i: Instr) -> Option<u64> {
     match i { Instr::Call { t: Target::Direct(a) } => Some(a), _ => None }
 }
 
-/// One step: `Pc(rip)`, then the instruction's events. A direct call to a terminal entry point halts (CTASM-R10); one
+/// The psABI argument registers `rdi, rsi, rdx, rcx, r8, r9` in order: what a terminal call hands its std entry
+/// point, which formats or reports them (a `panic_bounds_check` index, an `unwrap_failed` error).
+pub open spec fn term_args(s: MState) -> Seq<u64> { seq![s.gpr[7], s.gpr[6], s.gpr[2], s.gpr[1], s.gpr[8], s.gpr[9]] }
+
+/// One step: `Pc(rip)`, then the instruction's events. A direct call to a terminal entry point halts, leaking its
+/// argument registers as `Vt` (CTASM-R10); one
 /// to a declassify shim of argument width `w` emits `Declass` of `rdi`'s low `w` bytes, the argument the psABI
 /// defines, and then runs the shim like any call (CTASM-R13).
 pub open spec fn step(ctx: Ctx, s: MState) -> StepOut {
@@ -94,7 +99,7 @@ pub open spec fn step(ctx: Ctx, s: MState) -> StepOut {
         Some((i, n)) => {
             let pc = seq![Leak::Pc(s.rip)];
             if call_target(i) matches Some(a) && ctx.term.contains(a) {
-                StepOut::Halt(pc)
+                StepOut::Halt(pc + seq![Leak::Vt(term_args(s))])
             } else {
                 let s1 = MState { rip: ((s.rip + n) % 0x1_0000_0000_0000_0000) as u64, gpr: s.gpr, xmm: s.xmm,
                     flags: s.flags, mem: s.mem, wr: s.wr };

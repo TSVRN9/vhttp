@@ -144,7 +144,7 @@ proof fn lemma_gap(x: int, y: int, m: int, r: int)
 }
 
 /// Two image offsets at the same address are equal.
-proof fn lemma_wrap_inj(b: int, x: u64, y: u64)
+pub proof fn lemma_wrap_inj(b: int, x: u64, y: u64)
     requires wrap(b + x) == wrap(b + y),
     ensures x == y,
 {

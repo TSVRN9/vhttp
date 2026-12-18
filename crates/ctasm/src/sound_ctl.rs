@@ -244,6 +244,64 @@ pub proof fn lemma_term_ctl(img: Image, b: u64, x: u64)
     assert(ms.to_set().contains(ms[idx]));
 }
 
+/// An element of a filtered sequence is an element of the sequence.
+pub proof fn lemma_filter_in<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int)
+    requires 0 <= i < s.filter(p).len(),
+    ensures exists|k: int| 0 <= k < s.len() && s[k] == s.filter(p)[i],
+    decreases s.len(),
+{
+    reveal_with_fuel(Seq::filter, 1);
+    if s.len() > 0 {
+        let t = s.drop_last();
+        if p(s.last()) && i == t.filter(p).len() {
+            assert(s[s.len() - 1] == s.filter(p)[i]);
+        } else {
+            lemma_filter_in(t, p, i);
+            let k = choose|k: int| 0 <= k < t.len() && t[k] == t.filter(p)[i];
+            assert(s[k] == s.filter(p)[i]);
+        }
+    }
+}
+
+/// The converse of `lemma_term_ctl`: an address `ctx_of` treats as terminal is a terminal symbol's value.
+pub proof fn lemma_term_conv_ctl(img: Image, b: u64, x: u64)
+    requires ctx_of(img, b).term.contains(wrap(b + x)),
+    ensures is_term(img, x),
+{
+    let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::terminal_paths().contains(p);
+    let at = |s: crate::elf::Sym| wrap(b as int + s.value as int);
+    let fs = img.syms@.filter(pred);
+    let ms = fs.map_values(at);
+    ms.to_set_ensures();
+    let idx = choose|idx: int| 0 <= idx < ms.len() && ms[idx] == wrap(b + x);
+    fs.filter_lemma(pred);
+    img.syms@.filter_lemma(pred);
+    assert(pred(fs[idx]));
+    lemma_filter_in(img.syms@, pred, idx);
+    let k = choose|k: int| 0 <= k < img.syms@.len() && img.syms@[k] == fs[idx];
+    crate::sound_rel_ref::lemma_wrap_inj(b as int, img.syms@[k].value, x);
+    assert(img.syms@[k].value == x);
+}
+
+/// A terminal call's leaked arguments agree when `post` let it through.
+pub proof fn lemma_term_args_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState)
+    requires agree(e, f, a, s1, s2), term_args_pub(a), a.gpr.len() == 16,
+    ensures crate::sem::term_args(s1) == crate::sem::term_args(s2),
+{
+    assert(lanes_eq(a.gpr[7].sec, s1.gpr[7], s2.gpr[7]));
+    assert(lanes_eq(a.gpr[6].sec, s1.gpr[6], s2.gpr[6]));
+    assert(lanes_eq(a.gpr[2].sec, s1.gpr[2], s2.gpr[2]));
+    assert(lanes_eq(a.gpr[1].sec, s1.gpr[1], s2.gpr[1]));
+    assert(lanes_eq(a.gpr[8].sec, s1.gpr[8], s2.gpr[8]));
+    assert(lanes_eq(a.gpr[9].sec, s1.gpr[9], s2.gpr[9]));
+    crate::sound::lemma_lanes_all(s1.gpr[7], s2.gpr[7]);
+    crate::sound::lemma_lanes_all(s1.gpr[6], s2.gpr[6]);
+    crate::sound::lemma_lanes_all(s1.gpr[2], s2.gpr[2]);
+    crate::sound::lemma_lanes_all(s1.gpr[1], s2.gpr[1]);
+    crate::sound::lemma_lanes_all(s1.gpr[8], s2.gpr[8]);
+    crate::sound::lemma_lanes_all(s1.gpr[9], s2.gpr[9]);
+}
+
 /// A declassify shim's symbol value is in `ctx_of`'s `declass` at `b`, with its width.
 pub proof fn lemma_declass_ctl(img: Image, b: u64, x: u64)
     requires crate::theorem::decl_w(img, x) is Some,
@@ -944,7 +1002,9 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
     if term_ctl(e, t) {
         if let Target::Direct(x) = t { lemma_term_ctl(e.img, f.b, x); }
+        lemma_term_args_ctl(e, f, a, s1, s2);
     } else if crate::sem::call_target(mi) matches Some(z) && c.term.contains(z) {
+        if let Target::Direct(x) = t { lemma_term_conv_ctl(e.img, f.b, x); }
     } else {
         let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
         let a0 = AbsSt { cmp: None, ..a };

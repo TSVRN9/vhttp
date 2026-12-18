@@ -68,7 +68,12 @@ pub fn post_ctl_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: 
             }
         },
         Instr::Call { t: Target::Direct(x) } => if sym_at_x(img, x, false) {
-            none_x()
+            if gpr_x(a, Gpr::Rdi).sec == 0 && gpr_x(a, Gpr::Rsi).sec == 0 && gpr_x(a, Gpr::Rdx).sec == 0
+                && gpr_x(a, Gpr::Rcx).sec == 0 && gpr_x(a, Gpr::R8).sec == 0 && gpr_x(a, Gpr::R9).sec == 0 {
+                none_x()
+            } else {
+                None
+            }
         } else {
             call_to_x(img, seed, depth, a, x, next, decl_w_x(img, x))
         },
