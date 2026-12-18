@@ -868,7 +868,7 @@ and `gdom_sound.rs`.
 | `p_frame` | `Post(v) = Pre(v)` for each variable `gkill` spares that stays `compat` (`rel_mem::keep_v`) | L6 |
 | `p_xfer` | `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for `rel_alu::aff` when `rel_alu::ex` (no wrap); spill and reload `Post(d) = Pre(x)` (`rel_mem::eq_mem`, same `AbsVal`); `rep`'s `rdi`/`rsi += w·rcx` when `ex` | L5 |
 | `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; `ne_lin`: the `!=` form | L7 |
-| `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens` | L8 |
+| `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form | L8 |
 | `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (numbers) | L9 |
 
 ### 16.4 j2, dead edges, Sh-as-Res
@@ -876,8 +876,9 @@ and `gdom_sound.rs`.
 - **j2 (`gdom::j2_prem`).** On an edge whose `ne_lin` is `d`, `d != 0`. A witness of `±d <= 0` and of `d ≡ 0 (mod 2^t)`
   adds `±d + 2^t <= 0`. With `t = 0` this is the integer gap of a `!=`.
 - **Dead edge.** `Dead(w)` replaces the prototype's bot.
-- **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact`'s `cmp` for `Sh`, proved in the shift
-  flags' step lemma). Its gdom side is `p_edge`'s `Res` case. It belongs to L7's fill.
+- **Sh-as-Res.** A shift's ZF read from its result is a judge rule (`judge_fact::gen` gives `Res` for a 32- or 64-bit
+  SHL or SHR into a register by a constant count whose masked value is not 0; `sound_fact::lemma_res_sh`). Its gdom
+  side is `p_edge`'s `Res` case. It belongs to L7's fill.
 
 ### 16.5 Lemmas (`gdom_sound::st_*`, frozen statements)
 

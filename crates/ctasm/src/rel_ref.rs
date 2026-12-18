@@ -180,7 +180,7 @@ pub fn cmp_vars_x(c: Option<CmpFact>) -> (r: Option<(Var, Var)>)
     }
 }
 
-fn uvl_x(v: AbsVal) -> (r: bool)
+pub fn uvl_x(v: AbsVal) -> (r: bool)
     ensures r == uvl(v),
 {
     match v.kind {

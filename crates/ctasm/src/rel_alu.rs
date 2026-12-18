@@ -529,7 +529,7 @@ fn plain_x(v: AbsVal) -> (r: bool)
     match v.kind { Kind::Num => true, Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false }
 }
 
-fn narrow_x(v: AbsVal) -> (r: bool)
+pub fn narrow_x(v: AbsVal) -> (r: bool)
     ensures r == narrow(v),
 {
     -0x2_0000_0000_0000_0000i128 < v.range.lo && v.range.lo < 0x2_0000_0000_0000_0000i128 && v.range.lo <= v.range.hi
@@ -611,7 +611,7 @@ fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     vd.range.lo <= mn && mx - 0x1_0000_0000_0000_0000i128 < vd.range.lo
 }
 
-fn uv_x(v: AbsVal) -> (r: bool)
+pub fn uv_x(v: AbsVal) -> (r: bool)
     ensures r == uv(v),
 {
     eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi <= 0xffff_ffff_ffff_ffff

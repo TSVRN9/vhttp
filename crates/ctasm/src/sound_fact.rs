@@ -191,7 +191,56 @@ pub proof fn lemma_res_un(ctx: Ctx, op: Unary, w: Width, r: Gpr, s: MState)
     lemma_merge_res(v, w, un_val(op, w, x, s.flags, true)->Some_0.0);
 }
 
-/// §15.4 `lemma_res_flags`: after a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG into `r`, ZF is `r == 0`.
+/// The SHL/SHR half of `lemma_res_flags` (Sh-as-Res, §16.4): a nonzero masked count sets ZF from the result.
+#[verifier::spinoff_prover]
+pub proof fn lemma_res_sh(ctx: Ctx, op: Shift, w: Width, r: Gpr, count: Count, s: MState)
+    requires
+        op is Shl || op is Shr, w == Width::W4 || w == Width::W8, sh_nz(w, count), s.gpr.len() == 16,
+        exec_instr(ctx, Instr::Sh { op, w, dst: Opnd::Reg(r), count }, s) is Some,
+    ensures ({
+        let t = exec_instr(ctx, Instr::Sh { op, w, dst: Opnd::Reg(r), count }, s)->Some_0.0;
+        t.flags.zf == Some(t.gpr[gpr_index(r) as int] as int % wmod(w) as int == 0)
+    }),
+{
+    hide(crate::sem::exec_alu);
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_ctl);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+    hide(rcl_ext);
+    hide(sx);
+    lemma_gpr_of(r);
+    let i = Instr::Sh { op, w, dst: Opnd::Reg(r), count };
+    let v = s.gpr[gpr_index(r) as int];
+    let x = (v as nat % wmod(w)) as u64;
+    let cnt = crate::sem_shift::count_val(s, count);
+    let t2 = shift_count(w, cnt);
+    let m = wmod(w);
+    assert(t2 != 0);
+    vstd::arithmetic::power2::lemma_pow2_pos(t2);
+    let p = vstd::arithmetic::power2::pow2(t2);
+    let xn = x as nat % m;
+    assert(x as nat == v as nat % m);
+    vstd::arithmetic::div_mod::lemma_mod_bound(v as int, m as int);
+    lemma_small_mod(x as nat, m);
+    let rv: nat = if op is Shl { (xn * p) % m } else { xn / p };
+    if op is Shl {
+        vstd::arithmetic::div_mod::lemma_mod_bound((xn * p) as int, m as int);
+    } else {
+        assert(xn / p <= xn) by (nonlinear_arith) requires p >= 1;
+    }
+    assert(shift_val(op, w, x, cnt, s.flags.cf == Some(true)) as nat == rv);
+    let val = shift_val(op, w, x, cnt, s.flags.cf == Some(true));
+    assert(exec_instr(ctx, i, s) == crate::sem_shift::exec_shift(ctx, i, s));
+    lemma_merge_res(v, w, val);
+    assert(flags_shift(op, w, x, cnt, s.flags).zf == Some(rv % m == 0));
+    lemma_small_mod(rv, m);
+}
+
+/// §15.4 `lemma_res_flags`: after a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or SHR by a nonzero
+/// constant count, into `r`, ZF is `r == 0`.
 pub proof fn lemma_res_flags(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, w: Width, r: Gpr)
     requires gen(e, a, i, nx) == Some(CmpFact::Res { w, a: r }), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
     ensures cmp_ok(e, f, Some(CmpFact::Res { w, a: r }), exec_instr(ctx, i, s)->Some_0.0),
@@ -199,6 +248,7 @@ pub proof fn lemma_res_flags(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx:
     match i {
         Instr::Alu { op, src, .. } => lemma_res_alu(ctx, op, w, r, src, s),
         Instr::Un { op, .. } => lemma_res_un(ctx, op, w, r, s),
+        Instr::Sh { op, count, .. } => lemma_res_sh(ctx, op, w, r, count, s),
         _ => {},
     }
 }

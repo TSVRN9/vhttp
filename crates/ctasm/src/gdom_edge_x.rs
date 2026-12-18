@@ -1,40 +1,448 @@
 //! CT-ASM GDOM (docs/design/ct-asm.md §16.8, fill G3): the exec premise builders of the entry's facts, the edge and
-//! the windows (`p_pre`, `p_edge`, `ne_lin`, `p_bound`). `None` rejects the edge.
+//! the windows (`p_pre`, `p_edge`, `ne_lin`, `p_bound`), exact. `None` rejects the edge: a state with other than 16
+//! registers, or a window end whose negation leaves i128.
+use crate::decode_core::gpr_of_x;
 use crate::gdom::*;
-use crate::isa::Instr;
+use crate::isa::*;
+use crate::judge_ctl::Rel;
+use crate::post_xv::gpr_ix;
+use crate::refine_ctl_x::rel_of_x;
+use crate::rel::Var;
+use crate::rel_alu::{narrow_x, uv_x};
+use crate::rel_ref::{cmp_vars_x, uvl_x};
+use crate::rel_x::{eq_var, var_av_x};
 use crate::taint::*;
+use crate::taint_ops::eq_gpr;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::gdom_prem::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_ctl::rel_of;
+#[cfg(verus_keep_ghost)]
+use crate::rel::var_av;
+#[cfg(verus_keep_ghost)]
+use crate::rel_alu::{gi, narrow};
+#[cfg(verus_keep_ghost)]
+use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
 
 verus! {
 
-// SC-STUB: sc-ct-asm
-pub fn p_pre_x(g: &GRel) -> (r: Option<PremX>)
-    ensures r matches Some(p) ==> p@ == p_pre(g@),
+// ---- building facts ----
+
+pub open spec fn vlf(s: Seq<LFX>) -> Seq<LF<EV>> { s.map_values(|f: LFX| f@) }
+
+pub open spec fn vlc(s: Seq<LCX>) -> Seq<LC<EV>> { s.map_values(|c: LCX| c@) }
+
+/// `tpost()` or `tpre()`.
+pub open spec fn tgf(post: bool) -> spec_fn(Var) -> EV { if post { tpost() } else { tpre() } }
+
+fn ev_x(post: bool, v: Var) -> (r: EV)
+    ensures r == tgf(post)(v),
 {
-    None
+    if post { EV::Post(v) } else { EV::Pre(v) }
 }
 
-// SC-STUB: sc-ct-asm
-pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<PremX>)
-    ensures r matches Some(p) ==> p@ == p_edge(i, pc, n as nat, a@, j as int, b@),
+fn push_lf(out: &mut Vec<LFX>, ts: Vec<(EV, i128)>, c: i128)
+    ensures vlf(final(out)@) == vlf(old(out)@).push(LF { ts: etsv(ts@), c: c as int }),
 {
-    None
+    let ghost o = vlf(old(out)@);
+    let ghost g = LF { ts: etsv(ts@), c: c as int };
+    out.push(LFX { ts, c });
+    proof { assert(vlf(out@) =~= o.push(g)); }
 }
 
-// SC-STUB: sc-ct-asm
-pub fn ne_lin_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<Option<Vec<(EV, i128)>>>)
-    ensures r matches Some(d) ==> ne_view(d) == ne_lin(i, pc, n as nat, a@, j as int, b@),
+fn t1(x: EV, k: i128) -> (r: Vec<(EV, i128)>)
+    ensures etsv(r@) == seq![(x, k as int)],
 {
-    None
+    let mut v = Vec::new();
+    v.push((x, k));
+    proof { assert(etsv(v@) =~= seq![(x, k as int)]); }
+    v
 }
 
-// SC-STUB: sc-ct-asm
+fn t2(x: EV, a: i128, y: EV, b: i128) -> (r: Vec<(EV, i128)>)
+    ensures etsv(r@) == seq![(x, a as int), (y, b as int)],
+{
+    let mut v = Vec::new();
+    v.push((x, a));
+    v.push((y, b));
+    proof { assert(etsv(v@) =~= seq![(x, a as int), (y, b as int)]); }
+    v
+}
+
+/// `win2` of one variable.
+fn win1_x(out: &mut Vec<LFX>, x: EV, lo: i128, hi: i128) -> (ok: bool)
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + win2(seq![(x, 1int)], lo as int, hi as int),
+{
+    if hi == i128::MIN {
+        return false;
+    }
+    let ghost o = vlf(out@);
+    push_lf(out, t1(x, 1), -hi);
+    push_lf(out, t1(x, -1), lo);
+    proof {
+        assert(sc(seq![(x, 1int)], -1) =~= seq![(x, -1int)]);
+        assert(vlf(out@) =~= o + win2(seq![(x, 1int)], lo as int, hi as int));
+    }
+    true
+}
+
+/// `win2` of `x - y`.
+fn win_len_x(out: &mut Vec<LFX>, x: EV, y: EV, lo: i128, hi: i128) -> (ok: bool)
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + win2(seq![(x, 1int), (y, -1int)], lo as int, hi as int),
+{
+    if hi == i128::MIN {
+        return false;
+    }
+    let ghost o = vlf(out@);
+    push_lf(out, t2(x, 1, y, -1), -hi);
+    push_lf(out, t2(x, -1, y, 1), lo);
+    proof {
+        assert(sc(seq![(x, 1int), (y, -1int)], -1) =~= seq![(x, -1int), (y, 1int)]);
+        assert(vlf(out@) =~= o + win2(seq![(x, 1int), (y, -1int)], lo as int, hi as int));
+    }
+    true
+}
+
+fn lt_lf_x(out: &mut Vec<LFX>, lt: Option<(Sym, i64)>, x: EV, post: bool)
+    ensures vlf(final(out)@) == vlf(old(out)@) + lt_lf(lt, x, tgf(post)),
+{
+    let ghost o = vlf(out@);
+    match lt {
+        Some((Sym::ViewLen(k), c)) => {
+            push_lf(out, t2(x, 1, ev_x(post, Var::L(k)), -1), 1 - c as i128);
+            proof { assert(vlf(out@) =~= o + lt_lf(lt, x, tgf(post))); }
+        },
+        None => {
+            proof { assert(vlf(out@) =~= o + lt_lf(lt, x, tgf(post))); }
+        },
+    }
+}
+
+// ---- L8: the windows ----
+
+/// A register's window (`bnd`'s `G` arm).
+fn bnd_g_x(a: &AbsState, v: Var, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
+    requires a@.gpr.len() == 16, v is G,
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + bnd(a@, v, tgf(post)),
+{
+    let ghost o = vlf(out@);
+    let av = var_av_x(&a.gpr, &a.stk, v);
+    let x = ev_x(post, v);
+    if !narrow_x(av) {
+        proof { assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
+        return true;
+    }
+    let (lo, hi) = (av.range.lo, av.range.hi);
+    match av.kind {
+        Kind::Num => if lo >= 0 {
+            if !win1_x(out, x, lo, hi) {
+                return false;
+            }
+            lt_lf_x(out, av.range.lt, x, post);
+        },
+        Kind::Ptr(Region::Len(k)) => {
+            if !win_len_x(out, x, ev_x(post, Var::L(k)), lo, hi) {
+                return false;
+            }
+        },
+        Kind::Ptr(_) => {
+            if !win1_x(out, x, lo, hi) {
+                return false;
+            }
+            lt_lf_x(out, av.range.lt, x, post);
+        },
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
+    true
+}
+
+/// `bnd`, exactly (a window end at `i128::MIN` rejects).
+fn bnd_x(a: &AbsState, v: Var, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
+    requires a@.gpr.len() == 16,
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + bnd(a@, v, tgf(post)),
+{
+    let ghost o = vlf(out@);
+    match v {
+        Var::G(_) => bnd_g_x(a, v, post, out),
+        Var::S(_) => {
+            let av = var_av_x(&a.gpr, &a.stk, v);
+            let (lo, hi) = (av.range.lo, av.range.hi);
+            let kind_ok = match av.kind { Kind::Num => lo >= 0, Kind::Ptr(Region::Len(_)) => false, Kind::Ptr(_) => true, _ => false };
+            if narrow_x(av) && kind_ok {
+                win1_x(out, ev_x(post, v), if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 })
+            } else {
+                proof { assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
+                true
+            }
+        },
+        Var::L(k) => if k < a.lens.len() as u64 {
+            win1_x(out, ev_x(post, v), a.lens[k as usize].0, a.lens[k as usize].1)
+        } else {
+            proof { assert(vlf(out@) =~= o + bnd(a@, v, tgf(post))); }
+            true
+        },
+    }
+}
+
+proof fn lemma_bnds_take(a: AbsSt, vs: Seq<Var>, i: int, tg: spec_fn(Var) -> EV)
+    requires 0 <= i < vs.len(),
+    ensures bnds(a, vs.take(i + 1), tg) == bnds(a, vs.take(i), tg) + bnd(a, vs[i], tg),
+{
+    assert(vs.take(i + 1).drop_last() =~= vs.take(i));
+}
+
+/// `bnds` over `gvars`.
+fn bnds_x(a: &AbsState, post: bool, out: &mut Vec<LFX>) -> (ok: bool)
+    requires a@.gpr.len() == 16,
+    ensures ok ==> vlf(final(out)@) == vlf(old(out)@) + bnds(a@, gvars(a@), tgf(post)),
+{
+    let ghost o = vlf(out@);
+    let ghost vs = gvars(a@);
+    let ns = a.stk.len();
+    let nl = a.lens.len();
+    if ns > usize::MAX - 16 || nl > usize::MAX - 16 - ns {
+        return false;
+    }
+    let len = 16 + ns + nl;
+    assert(vs.len() == len);
+    assert(vs.take(0) =~= Seq::<Var>::empty());
+    assert(o + bnds(a@, vs.take(0), tgf(post)) =~= o);
+    let mut idx: usize = 0;
+    while idx < len
+        invariant
+            0 <= idx <= len, len == 16 + ns + nl, ns == a.stk@.len(), nl == a.lens@.len(), vs == gvars(a@),
+            vs.len() == len, a@.gpr.len() == 16,
+            vlf(out@) == o + bnds(a@, vs.take(idx as int), tgf(post)),
+        decreases len - idx,
+    {
+        let v = if idx < 16 {
+            Var::G(gpr_of_x(idx as u8))
+        } else if idx < 16 + ns {
+            Var::S(a.stk[idx - 16].0)
+        } else {
+            Var::L((idx - 16 - ns) as u64)
+        };
+        assert(v == vs[idx as int]);
+        let ghost before = vlf(out@);
+        if !bnd_x(a, v, post, out) {
+            return false;
+        }
+        proof {
+            lemma_bnds_take(a@, vs, idx as int, tgf(post));
+            assert(vlf(out@) =~= o + bnds(a@, vs.take(idx + 1), tgf(post)));
+        }
+        idx += 1;
+    }
+    assert(vs.take(len as int) =~= vs);
+    true
+}
+
 pub fn p_bound_x(a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
     ensures r matches Some(p) ==> p@ == p_bound(a@, b@),
 {
-    None
+    if a.gpr.len() != 16 || b.gpr.len() != 16 {
+        return None;
+    }
+    let mut pi: Vec<LFX> = Vec::new();
+    assert(vlf(pi@) =~= Seq::<LF<EV>>::empty());
+    if !bnds_x(a, false, &mut pi) {
+        return None;
+    }
+    if !bnds_x(b, true, &mut pi) {
+        return None;
+    }
+    let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
+    proof {
+        assert(r@.pi =~= p_bound(a@, b@).pi);
+        assert(r@.pe =~= p_bound(a@, b@).pe);
+        assert(r@.pc =~= p_bound(a@, b@).pc);
+    }
+    Some(r)
+}
+
+// ---- L4: the entry's facts ----
+
+/// `ts` over `Pre`.
+fn pre_ts_x(ts: &Vec<(Var, i128)>) -> (r: Vec<(EV, i128)>)
+    ensures etsv(r@) == pre_ts(tsv(ts@)),
+{
+    let mut r: Vec<(EV, i128)> = Vec::new();
+    let mut q: usize = 0;
+    while q < ts.len()
+        invariant 0 <= q <= ts@.len(), r@.len() == q,
+            forall|k: int| 0 <= k < q ==> #[trigger] r@[k] == (EV::Pre(ts@[k].0), ts@[k].1),
+        decreases ts@.len() - q,
+    {
+        r.push((EV::Pre(ts[q].0), ts[q].1));
+        q += 1;
+    }
+    assert(etsv(r@) =~= pre_ts(tsv(ts@)));
+    r
+}
+
+pub fn p_pre_x(g: &GRel) -> (r: Option<PremX>)
+    ensures r matches Some(p) ==> p@ == p_pre(g@),
+{
+    let mut pi: Vec<LFX> = Vec::new();
+    let mut k: usize = 0;
+    while k < g.fs.len()
+        invariant 0 <= k <= g.fs@.len(), pi@.len() == k,
+            forall|q: int| 0 <= q < k ==> #[trigger] pi@[q]@ == lpre(g.fs@[q]@),
+        decreases g.fs@.len() - k,
+    {
+        let ts = pre_ts_x(&g.fs[k].ts);
+        pi.push(LFX { ts, c: g.fs[k].c });
+        k += 1;
+    }
+    let mut pc: Vec<LCX> = Vec::new();
+    let mut k: usize = 0;
+    while k < g.cs.len()
+        invariant 0 <= k <= g.cs@.len(), pc@.len() == k,
+            forall|q: int| 0 <= q < k ==> #[trigger] pc@[q]@ == cpre(g.cs@[q]@),
+        decreases g.cs@.len() - k,
+    {
+        let ts = pre_ts_x(&g.cs[k].ts);
+        pc.push(LCX { ts, t: g.cs[k].t, r: g.cs[k].r });
+        k += 1;
+    }
+    let r = PremX { pi, pe: Vec::new(), pc };
+    proof {
+        assert(r@.pi =~= p_pre(g@).pi);
+        assert(r@.pe =~= p_pre(g@).pe);
+        assert(r@.pc =~= p_pre(g@).pc);
+    }
+    Some(r)
+}
+
+// ---- L7: the edge ----
+
+fn jrel_x(i: Instr, pc: u64, n: u64, j: usize) -> (r: Option<Rel>)
+    ensures r == jrel(i, pc, n as nat, j as int),
+{
+    match i {
+        Instr::Jcc { c, t } => match pc.checked_add(n) {
+            None => None,
+            Some(nx) => if t == nx { None } else { Some(rel_of_x(c, j == 0)) },
+        },
+        _ => None,
+    }
+}
+
+fn zvar_x(c: Option<CmpFact>) -> (r: Option<Gpr>)
+    ensures r == zvar(c),
+{
+    match c {
+        Some(CmpFact::Test { w: Width::W8, a: x }) => Some(x),
+        Some(CmpFact::Res { w: Width::W8, a: x }) => Some(x),
+        _ => None,
+    }
+}
+
+fn weak_x(r: Rel) -> (s: Rel)
+    ensures s == weak(r),
+{
+    match r {
+        Rel::Lt | Rel::Le => Rel::Le,
+        Rel::Gt | Rel::Ge => Rel::Ge,
+        Rel::Eq => Rel::Eq,
+        _ => Rel::No,
+    }
+}
+
+fn cmov_pair_x(cv: Option<(Var, Var)>, dst: Gpr, y: Gpr) -> (r: bool)
+    ensures r == cmov_pair(cv, dst, y),
+{
+    !eq_gpr(dst, y) && match cv {
+        Some((p, q)) => (eq_var(p, Var::G(dst)) && eq_var(q, Var::G(y))) || (eq_var(p, Var::G(y)) && eq_var(q, Var::G(dst))),
+        None => false,
+    }
+}
+
+fn rel_lf_x(r: &Rel, p: Var, q: Var, out: &mut Vec<LFX>)
+    ensures vlf(final(out)@) == vlf(old(out)@) + rel_lf(*r, p, q),
+{
+    let ghost o = vlf(out@);
+    let (pp, qq) = (EV::Post(p), EV::Post(q));
+    match r {
+        Rel::Lt => push_lf(out, t2(pp, 1, qq, -1), 1),
+        Rel::Le => push_lf(out, t2(pp, 1, qq, -1), 0),
+        Rel::Gt => push_lf(out, t2(qq, 1, pp, -1), 1),
+        Rel::Ge => push_lf(out, t2(qq, 1, pp, -1), 0),
+        Rel::Eq => {
+            push_lf(out, t2(pp, 1, qq, -1), 0);
+            push_lf(out, t2(qq, 1, pp, -1), 0);
+        },
+        _ => {},
+    }
+    proof { assert(vlf(out@) =~= o + rel_lf(*r, p, q)); }
+}
+
+/// Both variables of a compare read their unsigned values after the edge (`uvl`).
+fn both_uvl(b: &AbsState, p: Var, q: Var) -> (r: bool)
+    requires b@.gpr.len() == 16,
+    ensures r == (uvl(var_av(b@.gpr, b@.stk, p)) && uvl(var_av(b@.gpr, b@.stk, q))),
+{
+    uvl_x(var_av_x(&b.gpr, &b.stk, p)) && uvl_x(var_av_x(&b.gpr, &b.stk, q))
+}
+
+pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<PremX>)
+    ensures r matches Some(p) ==> p@ == p_edge(i, pc, n as nat, a@, j as int, b@),
+{
+    if b.gpr.len() != 16 {
+        return None;
+    }
+    let mut pi: Vec<LFX> = Vec::new();
+    assert(vlf(pi@) =~= Seq::<LF<EV>>::empty());
+    match jrel_x(i, pc, n, j) {
+        Some(r) => match cmp_vars_x(a.cmp) {
+            Some((p, q)) => if both_uvl(b, p, q) {
+                rel_lf_x(&r, p, q, &mut pi);
+            },
+            None => match zvar_x(a.cmp) {
+                Some(x) => if matches!(r, Rel::Eq) && uv_x(b.gpr[gpr_ix(x)]) {
+                    push_lf(&mut pi, t1(EV::Post(Var::G(x)), 1), 0);
+                },
+                None => {},
+            },
+        },
+        None => match i {
+            Instr::Cmov { c, w: Width::W8, dst, src: Opnd::Reg(y) } => match cmp_vars_x(a.cmp) {
+                Some((p, q)) => if cmov_pair_x(cmp_vars_x(a.cmp), dst, y) && both_uvl(b, p, q) {
+                    rel_lf_x(&weak_x(rel_of_x(c, false)), p, q, &mut pi);
+                },
+                None => {},
+            },
+            _ => {},
+        },
+    }
+    let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
+    proof {
+        let e = p_edge(i, pc, n as nat, a@, j as int, b@);
+        assert(r@.pi =~= e.pi);
+        assert(r@.pe =~= e.pe);
+        assert(r@.pc =~= e.pc);
+    }
+    Some(r)
+}
+
+pub fn ne_lin_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState) -> (r: Option<Option<Vec<(EV, i128)>>>)
+    ensures r matches Some(d) ==> ne_view(d) == ne_lin(i, pc, n as nat, a@, j as int, b@),
+{
+    if b.gpr.len() != 16 {
+        return None;
+    }
+    match jrel_x(i, pc, n, j) {
+        Some(Rel::Ne) => match cmp_vars_x(a.cmp) {
+            Some((p, q)) => if both_uvl(b, p, q) { Some(Some(t2(EV::Post(p), 1, EV::Post(q), -1))) } else { Some(None) },
+            None => match zvar_x(a.cmp) {
+                Some(x) => if uv_x(b.gpr[gpr_ix(x)]) { Some(Some(t1(EV::Post(Var::G(x)), 1))) } else { Some(None) },
+                None => Some(None),
+            },
+        },
+        _ => Some(None),
+    }
 }
 
 } // verus!

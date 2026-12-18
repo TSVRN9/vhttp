@@ -1,0 +1,475 @@
+//! CT-ASM GDOM (docs/design/ct-asm.md §16.5, fill G3): L4 (meaning), L7 (the edge) and L8 (the windows).
+//! - L4 `lemma_p_pre`: the entry's facts over `Pre` are its facts in the state before (`nu2` reads `Pre` with `val`
+//!   under the entry). `lemma_gmean`: a target fact over variables `compat` from the successor to the target entry
+//!   (`tgt_ok`) has one value under both (`sound_rel::lemma_val_eq`, R-A1); a variable that is not `tgt_ok` carries
+//!   no target fact (`le_opaque`).
+//! - L7 `lemma_p_edge`: a `jcc` edge's compare outcome (`sound_rel_ref::lemma_cmp_vals` with `lemma_jcc_t`), a
+//!   `test` or `Res` ZF (`lemma_rel_test_ctl`; a shift's `Res` is Sh-as-Res, `sound_fact::lemma_res_sh`), `cmovcc`'s
+//!   weak relation (`lemma_cmov_gen`) and `ne_lin`'s `!=`.
+//! - L8 `lemma_p_bound`: each variable's window from `desc` (`val_ok`, `lens_ok`): under a window less than 2^64
+//!   wide the representative is the value the window holds (as in `sound_rel::lemma_rep_eq`).
+#[cfg(verus_keep_ghost)]
+use crate::gdom::*;
+#[cfg(verus_keep_ghost)]
+use crate::gdom_cert::tgt_ok;
+#[cfg(verus_keep_ghost)]
+use crate::gdom_prem::*;
+#[cfg(verus_keep_ghost)]
+use crate::gdom_sound::*;
+#[cfg(verus_keep_ghost)]
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::judge_ctl::{rel_of, Rel};
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::Env;
+#[cfg(verus_keep_ghost)]
+use crate::rel::*;
+#[cfg(verus_keep_ghost)]
+use crate::rel_alu::{gi, narrow};
+#[cfg(verus_keep_ghost)]
+use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
+#[cfg(verus_keep_ghost)]
+use crate::seed::read64;
+#[cfg(verus_keep_ghost)]
+use crate::seed_wit::lemma_gpr_of;
+#[cfg(verus_keep_ghost)]
+use crate::sem::MState;
+#[cfg(verus_keep_ghost)]
+use crate::sem_core::cond;
+#[cfg(verus_keep_ghost)]
+use crate::sound::*;
+#[cfg(verus_keep_ghost)]
+use crate::sound_ctl::lemma_desc_parts_ctl;
+#[cfg(verus_keep_ghost)]
+use crate::sound_ctl_ref::{holds_ctl, lemma_rel_test_ctl};
+#[cfg(verus_keep_ghost)]
+use crate::sound_rd::lemma_slot_at;
+#[cfg(verus_keep_ghost)]
+use crate::sound_rel::lemma_val_eq;
+#[cfg(verus_keep_ghost)]
+use crate::sound_rel_ref::{lemma_cmov_exec, lemma_cmov_gen, lemma_cmp_vals, lemma_jcc_t, lemma_val_g};
+#[cfg(verus_keep_ghost)]
+use crate::taint::*;
+#[cfg(verus_keep_ghost)]
+use crate::taint_ops::{slot_at, two64};
+#[cfg(verus_keep_ghost)]
+use crate::theorem::ctx_of;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_multiples_vanish, lemma_small_mod};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- linear forms of one and two terms ----
+
+proof fn lemma_glin1(n: spec_fn(EV) -> int, x: EV, k: int)
+    ensures glin(n, seq![(x, k)]) == k * n(x),
+{
+    assert(seq![(x, k)].drop_last() =~= Seq::<(EV, int)>::empty());
+    reveal_with_fuel(glin, 2);
+}
+
+proof fn lemma_glin2(n: spec_fn(EV) -> int, x: EV, a: int, y: EV, b: int)
+    ensures glin(n, seq![(x, a), (y, b)]) == a * n(x) + b * n(y),
+{
+    assert(seq![(x, a), (y, b)].drop_last() =~= seq![(x, a)]);
+    lemma_glin1(n, x, a);
+}
+
+proof fn lemma_glin_neg(n: spec_fn(EV) -> int, x: Seq<(EV, int)>)
+    ensures glin(n, sc(x, -1)) == -glin(n, x),
+    decreases x.len(),
+{
+    let y = sc(x, -1);
+    if x.len() > 0 {
+        assert(y.drop_last() =~= sc(x.drop_last(), -1));
+        lemma_glin_neg(n, x.drop_last());
+        let (v, k) = x.last();
+        assert(y.last() == (v, -1 * k));
+        assert((-1 * k) * n(v) == -(k * n(v))) by (nonlinear_arith);
+    } else {
+        assert(y.len() == 0);
+    }
+}
+
+/// `win2(x, lo, hi)` holds when `x`'s value lies in `[lo, hi]`.
+proof fn lemma_win2(n: spec_fn(EV) -> int, x: Seq<(EV, int)>, lo: int, hi: int)
+    requires lo <= glin(n, x) <= hi,
+    ensures forall|k: int| 0 <= k < win2(x, lo, hi).len() ==> gholds(n, #[trigger] win2(x, lo, hi)[k]),
+{
+    lemma_glin_neg(n, x);
+}
+
+// ---- L4: meaning ----
+
+/// `v` over `Post` (`post`) or `Pre`.
+pub open spec fn ev(post: bool, v: Var) -> EV { if post { EV::Post(v) } else { EV::Pre(v) } }
+
+pub open spec fn ets(ts: Seq<(Var, int)>, post: bool) -> Seq<(EV, int)> { if post { post_ts(ts) } else { pre_ts(ts) } }
+
+/// A form over `Pre` or `Post` has the value of the form over `Var` when each of its variables does.
+proof fn lemma_glin_ev(n2: spec_fn(EV) -> int, n: spec_fn(Var) -> int, ts: Seq<(Var, int)>, post: bool)
+    requires forall|q: int| 0 <= q < ts.len() ==> n2(ev(post, (#[trigger] ts[q]).0)) == n(ts[q].0),
+    ensures glin(n2, ets(ts, post)) == glin(n, ts),
+    decreases ts.len(),
+{
+    if ts.len() > 0 {
+        let d = ts.drop_last();
+        assert(ets(ts, post).drop_last() =~= ets(d, post));
+        assert forall|q: int| 0 <= q < d.len() implies n2(ev(post, (#[trigger] d[q]).0)) == n(d[q].0) by {
+            assert(d[q] == ts[q]);
+        }
+        lemma_glin_ev(n2, n, d, post);
+        assert(n2(ev(post, ts[ts.len() - 1].0)) == n(ts[ts.len() - 1].0));
+    }
+}
+
+proof fn lemma_p_pre1(e: Env, f: Frame, a: AbsSt, ga: GRelS, s: MState, b: AbsSt, t: MState)
+    requires grel_ok(e, f, a, ga, s),
+    ensures prem_holds(nu2(e, f, a, s, b, t), p_pre(ga)),
+{
+    let n2 = nu2(e, f, a, s, b, t);
+    let n = nu(e, f, a, s);
+    let p = p_pre(ga);
+    assert forall|j: int| 0 <= j < p.pi.len() implies gholds(n2, #[trigger] p.pi[j]) by {
+        let ts = ga.fs[j].ts;
+        assert forall|q: int| 0 <= q < ts.len() implies n2(ev(false, (#[trigger] ts[q]).0)) == n(ts[q].0) by {}
+        lemma_glin_ev(n2, n, ts, false);
+        assert(gholds(n, ga.fs[j]));
+    }
+    assert forall|j: int| 0 <= j < p.pc.len() implies gcong(n2, #[trigger] p.pc[j]) by {
+        let ts = ga.cs[j].ts;
+        assert forall|q: int| 0 <= q < ts.len() implies n2(ev(false, (#[trigger] ts[q]).0)) == n(ts[q].0) by {}
+        lemma_glin_ev(n2, n, ts, false);
+        assert(gcong(n, ga.cs[j]));
+    }
+}
+
+/// L4: the entry's facts over `Pre`.
+pub proof fn lemma_p_pre()
+    ensures st_p_pre(),
+{
+    assert forall|e: Env, f: Frame, a: AbsSt, ga: GRelS, s: MState, b: AbsSt, t: MState|
+        grel_ok(e, f, a, ga, s) implies #[trigger] prem_holds(nu2(e, f, a, s, b, t), p_pre(ga)) by {
+        lemma_p_pre1(e, f, a, ga, s, b, t);
+    }
+}
+
+/// L4: a target fact's `Post` value is its value in the target entry's state (R-A1, `le_opaque`).
+pub proof fn lemma_gmean()
+    ensures st_gmean(),
+{
+    assert forall|e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, c: AbsSt, t: MState, ts: Seq<(Var, int)>|
+        #![trigger glin(nu2(e, f, a, s, b, t), post_ts(ts)), tgt_ok(b, c, ts)]
+        desc(e, f, b, t) && tgt_ok(b, c, ts) implies glin(nu2(e, f, a, s, b, t), post_ts(ts)) == glin(nu(e, f, c, t), ts) by {
+        let n2 = nu2(e, f, a, s, b, t);
+        assert forall|q: int| 0 <= q < ts.len() implies n2(ev(true, (#[trigger] ts[q]).0)) == nu(e, f, c, t)(ts[q].0) by {
+            lemma_val_eq(e, f, b, b, c, t, ts[q].0);
+        }
+        lemma_glin_ev(n2, nu(e, f, c, t), ts, true);
+    }
+}
+
+// ---- L7: the edge ----
+
+/// `p r q` over `Post` holds when the relation holds of the two values.
+proof fn lemma_rel_lf(n: spec_fn(EV) -> int, r: Rel, p: Var, q: Var)
+    requires holds_ctl(r, n(EV::Post(p)), n(EV::Post(q))),
+    ensures
+        forall|k: int| 0 <= k < rel_lf(r, p, q).len() ==> gholds(n, #[trigger] rel_lf(r, p, q)[k]),
+        glin(n, d2(EV::Post(p), EV::Post(q))) == n(EV::Post(p)) - n(EV::Post(q)),
+{
+    lemma_glin2(n, EV::Post(p), 1, EV::Post(q), -1);
+    lemma_glin2(n, EV::Post(q), 1, EV::Post(p), -1);
+}
+
+/// A `jcc` edge: the compare's relation, `test`/`Res`'s ZF, and the `!=` of `ne_lin`.
+#[verifier::spinoff_prover]
+proof fn lemma_edge_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j),
+    ensures ({
+        let (i, b) = (Instr::Jcc { c, t: tg }, succ[j].1);
+        &&& prem_holds(nu2(e, f, a, s, b, t), p_edge(i, pc, n, a, j, b))
+        &&& ne_ok(nu2(e, f, a, s, b, t), ne_lin(i, pc, n, a, j, b))
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    let i = Instr::Jcc { c, t: tg };
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    if let Some(r) = jrel(i, pc, n, j) {
+        assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
+        match cmp_vars(a.cmp) {
+            Some((p, q)) => if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
+                lemma_cmp_vals(e, f, a, b, s, t, c, tk, p, q);
+                lemma_rel_lf(n2, r, p, q);
+            },
+            None => if let Some(x) = zvar(a.cmp) {
+                if uv(b.gpr[gi(x)]) {
+                    lemma_gpr_of(x);
+                    let k = gi(x);
+                    lemma_val_g(e, f, b, t, x);
+                    lemma_small_mod(s.gpr[k] as nat, two64() as nat);
+                    assert(s.flags.zf == Some(s.gpr[k] as int == 0));
+                    lemma_rel_test_ctl(s.flags, c, tk, s.gpr[k] as int);
+                    lemma_glin1(n2, EV::Post(Var::G(x)), 1);
+                }
+            },
+        }
+    }
+}
+
+/// A `cmovcc`: `weak` of the not-taken relation of the result and the source.
+#[verifier::spinoff_prover]
+proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires i is Cmov, gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), p_edge(i, pc, n, a, j, succ[j].1)),
+{
+    hide(crate::judge_post::post);
+    hide(desc);
+    let (c, w, dst, src) = (i->Cmov_c, i->Cmov_w, i->Cmov_dst, i->Cmov_src);
+    let b = succ[j].1;
+    let n2 = nu2(e, f, a, s, b, t);
+    if let (Width::W8, Opnd::Reg(y), Some((p, q))) = (w, src, cmp_vars(a.cmp)) {
+        if cmov_pair(cmp_vars(a.cmp), dst, y) && uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
+            lemma_desc_parts_ctl(e, f, a, s);
+            lemma_cmov_exec(ctx_of(e.img, f.b), s, c, w, dst, src, n, t);
+            lemma_gpr_of(dst);
+            lemma_gpr_of(y);
+            assert(gpr_index(y) != gpr_index(dst));
+            lemma_cmov_gen(e, f, a, b, b, s, t, c, dst, y);
+            lemma_rel_lf(n2, weak(rel_of(c, false)), p, q);
+        }
+    }
+}
+
+proof fn lemma_p_edge1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures
+        prem_holds(nu2(e, f, a, s, succ[j].1, t), p_edge(i, pc, n, a, j, succ[j].1)),
+        ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(i, pc, n, a, j, succ[j].1)),
+{
+    hide(gctx);
+    match i {
+        Instr::Jcc { c, t: tg } => lemma_edge_jcc(e, f, pc, a, s, c, tg, n, succ, t, j),
+        Instr::Cmov { .. } => lemma_edge_cmov(e, f, pc, a, s, i, n, succ, t, j),
+        _ => {},
+    }
+}
+
+/// L7: a step's edge premises and `ne_lin`'s `!=`.
+pub proof fn lemma_p_edge()
+    ensures st_p_edge(),
+{
+    assert forall|e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int|
+        #[trigger] gctx(e, f, pc, a, s, i, n, succ, t, j) implies {
+            &&& prem_holds(nu2(e, f, a, s, succ[j].1, t), p_edge(i, pc, n, a, j, succ[j].1))
+            &&& ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(i, pc, n, a, j, succ[j].1))
+        } by {
+        lemma_p_edge1(e, f, pc, a, s, i, n, succ, t, j);
+    }
+}
+
+// ---- L8: the windows ----
+
+/// A view length the frame holds is below 2^64, so a `Len(k)` pointer's base is `L(k)`'s value.
+proof fn lemma_len_base(e: Env, f: Frame, a: AbsSt, s: MState, k: u64)
+    requires desc(e, f, a, s),
+    ensures base(f, Region::Len(k)) == val(e, f, a, s, Var::L(k)),
+{
+    if k < f.views.len() {
+        assert(f.views[k as int].0 + f.views[k as int].1 <= 0x1_0000_0000_0000_0000int);
+        assert(crate::seed::user_top() < 0x1_0000_0000_0000_0000int);
+    }
+}
+
+/// Under a window less than 2^64 wide, the representative of a value it describes is the value (a number's) or the
+/// offset (a pointer's, `Len`'s plus its base) the window holds.
+proof fn lemma_rep_win(f: Frame, v: AbsVal, x: u64)
+    requires val_ok(f, v, x), narrow(v),
+    ensures
+        v.kind is Num && v.range.lo >= 0 ==> rep(f, v, x) == x as int && v.range.lo <= x as int <= v.range.hi
+            && lt_ok(f, v.range.lt, x as int),
+        v.kind matches Kind::Ptr(r) ==> ({
+            let o = rep(f, v, x) - if r is Len { base(f, r) } else { 0 };
+            v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o)
+        }),
+{
+    let m = two64();
+    match v.kind {
+        Kind::Num => if v.range.lo >= 0 {
+            lemma_small_mod((x as int - v.range.lo) as nat, m as nat);
+        },
+        Kind::Ptr(r) => {
+            let o = choose|o: int| #[trigger] ptr_off(f, r, o, x) && v.range.lo <= o <= v.range.hi && lt_ok(f, v.range.lt, o);
+            let p = base(f, r) + o;
+            lemma_fundamental_div_mod(p, m);
+            let q = p / m;
+            assert(x as int == p % m);
+            assert(x as int - base(f, r) - v.range.lo == m * (-q) + (o - v.range.lo));
+            lemma_mod_multiples_vanish(-q, o - v.range.lo, m);
+            lemma_small_mod((o - v.range.lo) as nat, m as nat);
+        },
+        _ => {},
+    }
+}
+
+/// A register's or an in-stack slot's value is its representative of a 64-bit value its `AbsVal` describes.
+proof fn lemma_val_of(e: Env, f: Frame, a: AbsSt, s: MState, v: Var) -> (x: u64)
+    requires desc(e, f, a, s), v is G || (v matches Var::S(o) && in_slot(e, f, o as int)),
+    ensures val_ok(f, var_av(a.gpr, a.stk, v), x), val(e, f, a, s, v) == rep(f, var_av(a.gpr, a.stk, v), x),
+{
+    match v {
+        Var::G(r) => {
+            lemma_gpr_of(r);
+            assert(val_ok(f, a.gpr[gpr_index(r) as int], s.gpr[gpr_index(r) as int]));
+            s.gpr[gpr_index(r) as int]
+        },
+        Var::S(o) => {
+            let x = read64(s, addr(f, Region::Stack, o as int))->Some_0;
+            if slot_at(a.stk, o as int) is Some {
+                let k = lemma_slot_at(a.stk, o as int);
+                assert(slot_ok(e, f, a.stk[k], s));
+            } else {
+                assert(val_ok(f, rep_top(), x));
+            }
+            x
+        },
+        Var::L(_) => 0,
+    }
+}
+
+/// `lt_lf`'s fact holds of a value `lt` bounds.
+proof fn lemma_lt_lf(e: Env, f: Frame, a: AbsSt, s: MState, n: spec_fn(EV) -> int, lt: Option<(Sym, i64)>, x: EV, tg: spec_fn(Var) -> EV)
+    requires lt_ok(f, lt, n(x)), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < lt_lf(lt, x, tg).len() ==> gholds(n, #[trigger] lt_lf(lt, x, tg)[k]),
+{
+    if let Some((Sym::ViewLen(k), c)) = lt {
+        lemma_glin2(n, x, 1, tg(Var::L(k)), -1);
+        assert(n(tg(Var::L(k))) == val(e, f, a, s, Var::L(k)));
+    }
+}
+
+/// Every fact of `x + y` holds when every fact of each does.
+proof fn lemma_cat_holds(n: spec_fn(EV) -> int, x: Seq<LF<EV>>, y: Seq<LF<EV>>)
+    requires
+        forall|k: int| 0 <= k < x.len() ==> gholds(n, #[trigger] x[k]),
+        forall|k: int| 0 <= k < y.len() ==> gholds(n, #[trigger] y[k]),
+    ensures forall|k: int| 0 <= k < (x + y).len() ==> gholds(n, #[trigger] (x + y)[k]),
+{
+    assert forall|k: int| 0 <= k < (x + y).len() implies gholds(n, #[trigger] (x + y)[k]) by {
+        if k < x.len() { assert((x + y)[k] == x[k]); } else { assert((x + y)[k] == y[k - x.len()]); }
+    }
+}
+
+/// A register's window.
+#[verifier::spinoff_prover]
+proof fn lemma_bnd_g(e: Env, f: Frame, a: AbsSt, s: MState, r: Gpr, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < bnd(a, Var::G(r), tg).len() ==> gholds(n, #[trigger] bnd(a, Var::G(r), tg)[k]),
+{
+    let v = Var::G(r);
+    let av = var_av(a.gpr, a.stk, v);
+    if narrow(av) {
+        let x = lemma_val_of(e, f, a, s, v);
+        lemma_rep_win(f, av, x);
+        assert(n(tg(v)) == val(e, f, a, s, v));
+        let x1 = seq![(tg(v), 1int)];
+        lemma_glin1(n, tg(v), 1);
+        match av.kind {
+            Kind::Num => if av.range.lo >= 0 {
+                lemma_win2(n, x1, av.range.lo as int, av.range.hi as int);
+                lemma_lt_lf(e, f, a, s, n, av.range.lt, tg(v), tg);
+                lemma_cat_holds(n, win2(x1, av.range.lo as int, av.range.hi as int), lt_lf(av.range.lt, tg(v), tg));
+            },
+            Kind::Ptr(Region::Len(k)) => {
+                lemma_len_base(e, f, a, s, k);
+                assert(n(tg(Var::L(k))) == val(e, f, a, s, Var::L(k)));
+                lemma_glin2(n, tg(v), 1, tg(Var::L(k)), -1);
+                lemma_win2(n, seq![(tg(v), 1int), (tg(Var::L(k)), -1int)], av.range.lo as int, av.range.hi as int);
+            },
+            Kind::Ptr(_) => {
+                lemma_win2(n, x1, av.range.lo as int, av.range.hi as int);
+                lemma_lt_lf(e, f, a, s, n, av.range.lt, tg(v), tg);
+                lemma_cat_holds(n, win2(x1, av.range.lo as int, av.range.hi as int), lt_lf(av.range.lt, tg(v), tg));
+            },
+            _ => {},
+        }
+    }
+}
+
+/// A slot's window, widened to hold 0 (a slot outside the stack reads as 0).
+#[verifier::spinoff_prover]
+proof fn lemma_bnd_s(e: Env, f: Frame, a: AbsSt, s: MState, o: i128, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < bnd(a, Var::S(o), tg).len() ==> gholds(n, #[trigger] bnd(a, Var::S(o), tg)[k]),
+{
+    let v = Var::S(o);
+    let av = var_av(a.gpr, a.stk, v);
+    let (lo, hi) = (av.range.lo as int, av.range.hi as int);
+    if narrow(av) && ((av.kind is Num && lo >= 0) || (av.kind matches Kind::Ptr(r) && !(r is Len))) {
+        assert(n(tg(v)) == val(e, f, a, s, v));
+        if in_slot(e, f, o as int) {
+            let x = lemma_val_of(e, f, a, s, v);
+            lemma_rep_win(f, av, x);
+        }
+        lemma_glin1(n, tg(v), 1);
+        lemma_win2(n, seq![(tg(v), 1int)], if lo < 0 { lo } else { 0 }, if hi > 0 { hi } else { 0 });
+    }
+}
+
+proof fn lemma_bnd(e: Env, f: Frame, a: AbsSt, s: MState, v: Var, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < bnd(a, v, tg).len() ==> gholds(n, #[trigger] bnd(a, v, tg)[k]),
+{
+    match v {
+        Var::G(r) => lemma_bnd_g(e, f, a, s, r, tg, n),
+        Var::S(o) => lemma_bnd_s(e, f, a, s, o, tg, n),
+        Var::L(k) => if k < a.lens.len() {
+            reveal(lens_ok);
+            assert(n(tg(v)) == val(e, f, a, s, v));
+            lemma_glin1(n, tg(v), 1);
+            lemma_win2(n, seq![(tg(v), 1int)], a.lens[k as int].0 as int, a.lens[k as int].1 as int);
+        },
+    }
+}
+
+proof fn lemma_bnds(e: Env, f: Frame, a: AbsSt, s: MState, vs: Seq<Var>, tg: spec_fn(Var) -> EV, n: spec_fn(EV) -> int)
+    requires desc(e, f, a, s), forall|w: Var| #[trigger] n(tg(w)) == val(e, f, a, s, w),
+    ensures forall|k: int| 0 <= k < bnds(a, vs, tg).len() ==> gholds(n, #[trigger] bnds(a, vs, tg)[k]),
+    decreases vs.len(),
+{
+    if vs.len() > 0 {
+        lemma_bnds(e, f, a, s, vs.drop_last(), tg, n);
+        lemma_bnd(e, f, a, s, vs.last(), tg, n);
+        lemma_cat_holds(n, bnds(a, vs.drop_last(), tg), bnd(a, vs.last(), tg));
+    }
+}
+
+proof fn lemma_p_bound1(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState)
+    requires desc(e, f, a, s), desc(e, f, b, t),
+    ensures prem_holds(nu2(e, f, a, s, b, t), p_bound(a, b)),
+{
+    let n2 = nu2(e, f, a, s, b, t);
+    assert forall|w: Var| #[trigger] n2(tpre()(w)) == val(e, f, a, s, w) by {}
+    assert forall|w: Var| #[trigger] n2(tpost()(w)) == val(e, f, b, t, w) by {}
+    lemma_bnds(e, f, a, s, gvars(a), tpre(), n2);
+    lemma_bnds(e, f, b, t, gvars(b), tpost(), n2);
+    lemma_cat_holds(n2, bnds(a, gvars(a), tpre()), bnds(b, gvars(b), tpost()));
+}
+
+/// L8: the windows before and after a step as facts.
+pub proof fn lemma_p_bound()
+    ensures st_p_bound(),
+{
+    assert forall|e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState|
+        desc(e, f, a, s) && desc(e, f, b, t) implies #[trigger] prem_holds(nu2(e, f, a, s, b, t), p_bound(a, b)) by {
+        lemma_p_bound1(e, f, a, s, b, t);
+    }
+}
+
+} // verus!

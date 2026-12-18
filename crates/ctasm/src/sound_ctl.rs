@@ -524,8 +524,12 @@ pub open spec fn s1_ctl(s: MState, n: nat) -> MState {
 
 /// One run at a certified `pc` of the group.
 pub open spec fn pre1_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>) -> bool {
+    pre0_ctl(e, f, pc, a, s, i, n, succ) && rel_ok(e, f, a, s)
+}
+
+/// `pre1_ctl` without the relational facts (what the gdom edge lemmas have, `gdom_sound::gctx`).
+pub open spec fn pre0_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>) -> bool {
     insn_at(e.img, pc) == Some((i, n)) && post(e, i, pc, n, a) == Some(succ) && at_pc(e, f, pc, s) && desc(e, f, a, s)
-        && rel_ok(e, f, a, s)
 }
 
 /// `one_ok`'s conclusion.
@@ -551,6 +555,34 @@ pub open spec fn ok2_ctl(e: Env, f: Frame, succ: Seq<(u64, AbsSt)>, o1: StepOut,
 /// What a certified `pc` gives: the decoding, the next offset without wrap, `rip` there after the fetch, and the
 /// state after the fetch still described.
 #[verifier::spinoff_prover]
+pub proof fn lemma_pre0_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>)
+    requires pre0_ctl(e, f, pc, a, s, i, n, succ),
+    ensures
+        decoded(s) == Some((crate::sound::moved(i, f.b), n)),
+        s.rip as int == f.b + pc, ((pc + n) as u64) as int == pc + n, f.b + pc + n <= user_top(),
+        s1_ctl(s, n).rip == wrap(f.b + ((pc + n) as u64)),
+        desc(e, f, a, s1_ctl(s, n)),
+        wf(a), gpr(a, Gpr::Rsp).sec == 0, s.gpr.len() == 16,
+{
+    hide(crate::decode::encodes);
+    hide(desc);
+    hide(crate::judge_post::post_data);
+    hide(crate::judge_post::vt_ok);
+    lemma_desc_parts_ctl(e, f, a, s);
+    lemma_desc_frame_ctl(e, f, a, s);
+    let img = e.img;
+    let (wi, wn) = choose|i: Instr, n: nat| 1 <= n <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, n) is Some
+        && #[trigger] crate::decode::encodes(i, pc, crate::judge::code_at(img, pc, n)->Some_0);
+    let w = (wi, wn);
+    assert(1 <= w.1 <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, w.1) is Some
+        && crate::decode::encodes(w.0, pc, crate::judge::code_at(img, pc, w.1)->Some_0));
+    assert(crate::judge::code_at(e.img, pc, n) is Some);
+    lemma_fetch_code(e, f, pc, n, s);
+    lemma_desc_same_ctl(e, f, a, s, s1_ctl(s, n));
+}
+
+/// `lemma_pre0_ctl` with the relational facts after the fetch.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pre_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>)
     requires pre1_ctl(e, f, pc, a, s, i, n, succ),
     ensures
@@ -561,23 +593,9 @@ pub proof fn lemma_pre_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
         wf(a), gpr(a, Gpr::Rsp).sec == 0, s.gpr.len() == 16,
         rel_ok(e, f, a, s1_ctl(s, n)), rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s, n)),
 {
-    hide(crate::decode::encodes);
-    hide(desc);
-    hide(crate::judge_post::post_data);
-    hide(crate::judge_post::vt_ok);
-    lemma_desc_parts_ctl(e, f, a, s);
-    lemma_desc_frame_ctl(e, f, a, s);
+    lemma_pre0_ctl(e, f, pc, a, s, i, n, succ);
     lemma_rel_ok_same(e, f, a, a, s, s1_ctl(s, n));
     lemma_rel_ok_same(e, f, a, AbsSt { cmp: None, ..a }, s, s1_ctl(s, n));
-    let img = e.img;
-    let (wi, wn) = choose|i: Instr, n: nat| 1 <= n <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, n) is Some
-        && #[trigger] crate::decode::encodes(i, pc, crate::judge::code_at(img, pc, n)->Some_0);
-    let w = (wi, wn);
-    assert(1 <= w.1 <= crate::decode::MAX_LEN && crate::judge::code_at(img, pc, w.1) is Some
-        && crate::decode::encodes(w.0, pc, crate::judge::code_at(img, pc, w.1)->Some_0));
-    assert(crate::judge::code_at(e.img, pc, n) is Some);
-    lemma_fetch_code(e, f, pc, n, s);
-    lemma_desc_same_ctl(e, f, a, s, s1_ctl(s, n));
 }
 
 /// `[Pc(r), Declass(d1), ..]` and `[Pc(r), Declass(d2), ..]` part at index 1.
