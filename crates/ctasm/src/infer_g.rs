@@ -1229,7 +1229,7 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
         let a = &rows[k];
         if a.ts.len() == 2 && coef(&a.ts, x) == sg && -LIM < a.c && a.c < LIM {
             let y = if eq_ev(a.ts[0].0, x) { a.ts[1] } else { a.ts[0] };
-            if y.1 == -sg && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
+            if (if up { y.1 == -1 } else { y.1 == 1 }) && (!len || matches!(y.0, EV::Post(Var::L(_)))) {
                 let mut yt: Vec<(EV, i128)> = Vec::new();
                 yt.push((y.0, 1));
                 match bound_of(rows, &yt, up) {
@@ -1261,7 +1261,7 @@ fn len_caps(j: &mut AbsState, g: &GRel, old: &AbsState, s: &AbsState) {
     let rows = cat_rows(&rows_of(g), &wins(j));
     let mut k: usize = 0;
     while k < 16
-        invariant k <= 16, j.gpr.len() == 16,
+        invariant k <= 16, j.gpr.len() == 16, old.gpr.len() == 16, s.gpr.len() == 16,
         decreases 16 - k,
     {
         let v = j.gpr[k];
@@ -1854,11 +1854,13 @@ fn pick(ws: &Vec<Narrow>, xw: &Vec<Narrow>, xr: &Vec<(Row, Row)>, nb: &AbsState,
         }
         k += 1;
     }
-    if ws2.len() == ws.len() { (ws2, clone_state(nb), rs) } else { let n2 = wnar_x(b, &ws2); (ws2, n2, rs) }
+    if ws2.len() == ws.len() || !wf_x(b) { (clone_nars(ws), clone_state(nb), Vec::new()) } else { let n2 = wnar_x(b, &ws2); (ws2, n2, rs) }
 }
 
 /// The first entry at `p2` whose chain `nb` shares.
-fn tgt_of(at: &Vec<(u64, AbsState)>, p2: u64, nb: &AbsState) -> Option<usize> {
+fn tgt_of(at: &Vec<(u64, AbsState)>, p2: u64, nb: &AbsState) -> (r: Option<usize>)
+    ensures r matches Some(k) ==> k < at.len(),
+{
     let lb = crate::infer::lower_bound(at, p2);
     let mut k = lb;
     while k < at.len() && at[k].0 == p2
