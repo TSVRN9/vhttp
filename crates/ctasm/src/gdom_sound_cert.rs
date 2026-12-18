@@ -108,6 +108,45 @@ pub proof fn lemma_tgt(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, c: AbsSt
     }
 }
 
+/// `lemma_nar1_ok`'s pointer case: the premise reads `v`'s representative `n` of `y`, and `[w.lo, w.hi]` (no lower
+/// than `v`'s window) holds it, so the narrowed window names `y` at the same offset.
+proof fn lemma_nar1_ptr(f: Frame, n: int, v: AbsVal, r: Region, y: u64, w: Narrow)
+    requires
+        v.kind == Kind::Ptr(r), !(r is Len), val_ok(f, v, y), n == crate::rel::rep(f, v, y),
+        v.range.lo <= w.lo <= n, v.range.hi <= w.hi || n <= w.hi,
+    ensures
+        val_ok(f, AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }, y),
+        n == crate::rel::rep(f, AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }, y),
+{
+    // The representative is the least offset in the window naming `y`: at most `val_ok`'s, so `lt` holds.
+    let m = crate::elf::two64();
+    let o = choose|o: int| #[trigger] crate::sound::ptr_off(f, r, o, y) && v.range.lo <= o <= v.range.hi
+        && crate::sound::lt_ok(f, v.range.lt, o);
+    let bs = crate::sound::base(f, r);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(bs + o, m);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(o - v.range.lo, m);
+    let (qq, k) = ((bs + o) / m, (o - v.range.lo) / m);
+    assert(y as int == (bs + o) % m);
+    assert(y as int - bs - v.range.lo == m * (-qq) + (o - v.range.lo));
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-qq, o - v.range.lo, m);
+    vstd::arithmetic::div_mod::lemma_mod_bound(o - v.range.lo, m);
+    vstd::arithmetic::div_mod::lemma_div_pos_is_pos(o - v.range.lo, m);
+    let o2 = v.range.lo + (o - v.range.lo) % m;
+    assert(n == o2);
+    assert(o2 == o - m * k);
+    assert(o2 <= o) by (nonlinear_arith) requires k >= 0, m > 0, o2 == o - m * k;
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, bs + o, m);
+    assert(bs + o2 == m * (-k) + (bs + o));
+    assert(crate::sound::ptr_off(f, r, o2, y));
+    assert(crate::sound::lt_ok(f, v.range.lt, o2));
+    assert(w.lo <= o2 <= w.hi);
+    // the narrowed window's representative: `v.range.lo <= w.lo <= o2 < v.range.lo + 2^64`
+    assert(y as int - bs - w.lo == m * (k - qq) + (o2 - w.lo));
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(k - qq, o2 - w.lo, m);
+    vstd::arithmetic::div_mod::lemma_small_mod((o2 - w.lo) as nat, m as nat);
+    assert(crate::rel::rep(f, AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }, y) == o2);
+}
+
 /// One narrowed window: `nar_ok` bounds `w.r`'s value `y` (`n2` reads it), so its new window holds it.
 proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Prem, w: Narrow)
     requires
@@ -124,35 +163,7 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     crate::gdom_edge::lemma_glin1(n2, x, 1);
     crate::gdom_edge::lemma_glin1(n2, x, -1);
     match v.kind {
-        Kind::Ptr(r) => {
-            // The representative is the least offset in the window naming `y`: at most `val_ok`'s, so `lt` holds.
-            let m = crate::elf::two64();
-            let o = choose|o: int| #[trigger] crate::sound::ptr_off(f, r, o, y) && v.range.lo <= o <= v.range.hi
-                && crate::sound::lt_ok(f, v.range.lt, o);
-            let bs = crate::sound::base(f, r);
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(bs + o, m);
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(o - v.range.lo, m);
-            let (qq, k) = ((bs + o) / m, (o - v.range.lo) / m);
-            assert(y as int == (bs + o) % m);
-            assert(y as int - bs - v.range.lo == m * (-qq) + (o - v.range.lo));
-            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-qq, o - v.range.lo, m);
-            vstd::arithmetic::div_mod::lemma_mod_bound(o - v.range.lo, m);
-            vstd::arithmetic::div_mod::lemma_div_pos_is_pos(o - v.range.lo, m);
-            let o2 = v.range.lo + (o - v.range.lo) % m;
-            assert(n2(x) == o2);
-            assert(o2 == o - m * k);
-            assert(o2 <= o) by (nonlinear_arith) requires k >= 0, m > 0, o2 == o - m * k;
-            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, bs + o, m);
-            assert(bs + o2 == m * (-k) + (bs + o));
-            assert(crate::sound::ptr_off(f, r, o2, y));
-            assert(crate::sound::lt_ok(f, v.range.lt, o2));
-            assert(w.lo <= o2 <= w.hi);
-            // the narrowed window's representative: `v.range.lo <= w.lo <= o2 < v.range.lo + 2^64`
-            assert(y as int - bs - w.lo == m * (k - qq) + (o2 - w.lo));
-            vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(k - qq, o2 - w.lo, m);
-            vstd::arithmetic::div_mod::lemma_small_mod((o2 - w.lo) as nat, m as nat);
-            assert(crate::rel::rep(f, nar1(b, w), y) == o2);
-        },
+        Kind::Ptr(r) => lemma_nar1_ptr(f, n2(x), v, r, y, w),
         _ => {
             if v.range.lo < 0 {
                 // A signed window: the premises read `num_rep`, which `w.lo >= 0` makes `y` itself.
