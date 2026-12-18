@@ -8,7 +8,7 @@ use crate::judge_mem::Env;
 use crate::isa::*;
 use crate::post_x::ranges_ok_x;
 use crate::rel::Var;
-use crate::rel_alu::{aff_x, alu_cls_x, ex_x, p2s_x, shr_t_x, uv_x, wd_x, Aff};
+use crate::rel_alu::{aff_x, alu_cls_x, ex_x, exr_x, p2s_x, shr_t_x, uv_x, wd_x, Aff};
 use crate::rel_keep::{kcls_x, kill_k_x, st_acc_k_x};
 use crate::rel_mem::{eq_mem_x, kill_x, mem_cls_x, st_acc_x};
 use crate::rel_x::{compat_x, eq_var, var_av_x};
@@ -21,7 +21,7 @@ use crate::gdom_prem::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge::env;
 #[cfg(verus_keep_ghost)]
-use crate::rel_alu::{aff, alu_cls, ex, gi, shr_t, wd};
+use crate::rel_alu::{aff, alu_cls, ex, exr, gi, shr_t, wd};
 #[cfg(verus_keep_ghost)]
 use crate::rel_keep::{kcls, kill_keep, st_acc_k};
 #[cfg(verus_keep_ghost)]
@@ -279,7 +279,7 @@ pub fn p_rem_x(i: Instr, a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
 /// `p_xfer`'s three parts.
 pub open spec fn xf1(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LF<EV>> {
     match (wd(i), aff(i)) {
-        (Some(d), Some(x)) => if ex(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
+        (Some(d), Some(x)) => if ex(a, b, d, x) || exr(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
         _ => seq![],
     }
 }
@@ -323,7 +323,7 @@ pub fn p_xfer_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64,
     let next = pc + n;
     let mut pe: Vec<LFX> = Vec::new();
     if let (Some(d), Some(x)) = (wd_x(i), aff_x(i)) {
-        if ex_x(a, b, d, x) {
+        if ex_x(a, b, d, x) || exr_x(a, b, d, x) {
             push_f(&mut pe, aff_eq_x(d, x));
         }
     }

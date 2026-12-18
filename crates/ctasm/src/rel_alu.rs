@@ -120,6 +120,8 @@ pub open spec fn aff(i: Instr) -> Option<Aff> {
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(_), src: Opnd::Reg(y) } => Some(aff1(y, 1, 0)),
         Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(aff1(d, 1, k as i128)),
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(aff1(d, 1, (-(k as int)) as i128)),
+        Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: 1, c: 0 }),
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1i64, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, 1)),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(aff1(d, 1, -1i128)),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff(dst, m),
@@ -202,6 +204,43 @@ pub open spec fn ex2(vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal) -> bool {
 /// `d`'s representative in `b` is `sy*y + sz*z + c` over the representatives in `a`.
 pub open spec fn ex(a: AbsSt, b: AbsSt, d: Gpr, x: Aff) -> bool {
     ex1(b.gpr[gi(d)], x, a.gpr[gi(x.y)]) || ex2(b.gpr[gi(d)], x, a.gpr[gi(x.y)], a.gpr[gi(x.z)])
+}
+
+// ---- §16 L5 by entailment: the no-wrap bounds from `a`'s NUM facts ----
+
+/// `ex2` without its window bounds.
+pub open spec fn ex2s(vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal) -> bool {
+    plain(vd) && src_ok(x.sy, vy) && src_ok(x.sz, vz) && small(x.sy) && small(x.sz) && cbound(x.c) && bal(vd, x, vy, vz)
+}
+
+/// `lo <= sy*y + sz*z + c`.
+pub open spec fn lo_fact(x: Aff, lo: int) -> Fact {
+    Fact { t0: Term { v: Var::G(x.y), a: (-x.sy) as i64 }, t1: Term { v: Var::G(x.z), a: (-x.sz) as i64 }, t2: Term { v: Var::G(x.y), a: 0 },
+        c: (lo - x.c) as i128 }
+}
+
+/// `sy*y + sz*z + c < lo + 2^64`.
+pub open spec fn hi_fact(x: Aff, lo: int) -> Fact {
+    Fact { t0: Term { v: Var::G(x.y), a: x.sy }, t1: Term { v: Var::G(x.z), a: x.sz }, t2: Term { v: Var::G(x.y), a: 0 },
+        c: (x.c - lo - two64() + 1) as i128 }
+}
+
+/// A fact of `a` is `g` with a constant at least `g`'s, so it implies `g`.
+pub open spec fn has_f(a: AbsSt, g: Fact) -> bool {
+    exists|k: int| 0 <= k < a.rel.facts.len() && #[trigger] a.rel.facts[k].t0 == g.t0 && a.rel.facts[k].t1 == g.t1
+        && a.rel.facts[k].t2 == g.t2 && a.rel.facts[k].c >= g.c
+}
+
+/// `ex2` with each window bound from the windows or from a fact of `a` (§16 L5: "checked by window or by entailment";
+/// `infer_g::mirror` adds the fact when the entry's facts entail it, so the cert's Farkas witnesses carry it).
+pub open spec fn exr(a: AbsSt, b: AbsSt, d: Gpr, x: Aff) -> bool {
+    let (vd, vy, vz) = (b.gpr[gi(d)], a.gpr[gi(x.y)], a.gpr[gi(x.z)]);
+    let lo = vd.range.lo as int;
+    &&& ex2s(vd, x, vy, vz) && -0x2_0000_0000_0000_0000 < lo < 0x2_0000_0000_0000_0000
+    &&& lo <= (if x.sy == 0 { 0 } else { lin_lo(x.sy, vy) }) + (if x.sz == 0 { 0 } else { lin_lo(x.sz, vz) }) + x.c
+        || has_f(a, lo_fact(x, lo))
+    &&& (if x.sy == 0 { 0 } else { lin_hi(x.sy, vy) }) + (if x.sz == 0 { 0 } else { lin_hi(x.sz, vz) }) + x.c < lo + two64()
+        || has_f(a, hi_fact(x, lo))
 }
 
 // ---- the self-update rewrite ----
@@ -485,6 +524,8 @@ pub fn aff_x(i: Instr) -> (r: Option<Aff>)
         Instr::Mov { w: Width::W8, dst: Opnd::Reg(_), src: Opnd::Reg(y) } => Some(Aff { y, sy: 1, z: y, sz: 0, c: 0 }),
         Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: k as i128 }),
         Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: -(k as i128) }),
+        Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: 1, c: 0 }),
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(z) } => Some(Aff { y: d, sy: 1, z, sz: -1, c: 0 }),
         Instr::Un { op: Unary::Inc, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: 1 }),
         Instr::Un { op: Unary::Dec, w: Width::W8, dst: Opnd::Reg(d) } => Some(Aff { y: d, sy: 1, z: d, sz: 0, c: -1 }),
         Instr::Lea { w: Width::W8, dst, m } => lea_aff_x(dst, m),
@@ -609,6 +650,93 @@ pub fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     let mn = ly + lz + x.c;
     let mx = hy + hz + x.c;
     vd.range.lo <= mn && mx - 0x1_0000_0000_0000_0000i128 < vd.range.lo
+}
+
+pub fn lo_fact_x(x: Aff, lo: i128) -> (r: Fact)
+    requires small(x.sy), small(x.sz), cbound(x.c), -0x2_0000_0000_0000_0000 < lo < 0x2_0000_0000_0000_0000,
+    ensures r == lo_fact(x, lo as int),
+{
+    Fact { t0: Term { v: Var::G(x.y), a: -x.sy }, t1: Term { v: Var::G(x.z), a: -x.sz }, t2: Term { v: Var::G(x.y), a: 0 }, c: lo - x.c }
+}
+
+pub fn hi_fact_x(x: Aff, lo: i128) -> (r: Fact)
+    requires small(x.sy), small(x.sz), cbound(x.c), -0x2_0000_0000_0000_0000 < lo < 0x2_0000_0000_0000_0000,
+    ensures r == hi_fact(x, lo as int),
+{
+    Fact { t0: Term { v: Var::G(x.y), a: x.sy }, t1: Term { v: Var::G(x.z), a: x.sz }, t2: Term { v: Var::G(x.y), a: 0 },
+        c: x.c - lo - 0x1_0000_0000_0000_0000i128 + 1 }
+}
+
+fn eq_term(p: Term, q: Term) -> (r: bool)
+    ensures r == (p == q),
+{
+    eq_var(p.v, q.v) && p.a == q.a
+}
+
+pub fn has_f_x(a: &AbsState, g: Fact) -> (r: bool)
+    ensures r == has_f(a@, g),
+{
+    let fs = &a.rel.facts;
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(), fs@ == a@.rel.facts,
+            forall|q: int| 0 <= q < k ==> !(#[trigger] fs@[q].t0 == g.t0 && fs@[q].t1 == g.t1 && fs@[q].t2 == g.t2 && fs@[q].c >= g.c),
+        decreases fs.len() - k,
+    {
+        let f = fs[k];
+        if eq_term(f.t0, g.t0) && eq_term(f.t1, g.t1) && eq_term(f.t2, g.t2) && f.c >= g.c {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// `exr`'s structure and its window bounds (`None`: the structure fails).
+pub fn wins_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: Option<(bool, bool)>)
+    requires a.gpr@.len() == 16, b.gpr@.len() == 16,
+    ensures ({
+        let (vd, vy, vz) = (b@.gpr[gi(d)], a@.gpr[gi(x.y)], a@.gpr[gi(x.z)]);
+        let lo = vd.range.lo as int;
+        match r {
+            None => !(ex2s(vd, x, vy, vz) && -0x2_0000_0000_0000_0000 < lo < 0x2_0000_0000_0000_0000),
+            Some((wl, wh)) => ex2s(vd, x, vy, vz) && -0x2_0000_0000_0000_0000 < lo < 0x2_0000_0000_0000_0000
+                && wl == (lo <= (if x.sy == 0 { 0 } else { lin_lo(x.sy, vy) }) + (if x.sz == 0 { 0 } else { lin_lo(x.sz, vz) }) + x.c)
+                && wh == ((if x.sy == 0 { 0 } else { lin_hi(x.sy, vy) }) + (if x.sz == 0 { 0 } else { lin_hi(x.sz, vz) }) + x.c < lo + two64()),
+        }
+    }),
+{
+    let vd = b.gpr[crate::infer_call::gx(d)];
+    let vy = a.gpr[crate::infer_call::gx(x.y)];
+    let vz = a.gpr[crate::infer_call::gx(x.z)];
+    let lo = vd.range.lo;
+    if !cbound_x(x.c) || !(-0x2_0000_0000_0000_0000i128 < lo && lo < 0x2_0000_0000_0000_0000i128) {
+        return None;
+    }
+    if !(plain_x(vd) && (x.sy == 0 || (plain_x(vy) && narrow_x(vy))) && (x.sz == 0 || (plain_x(vz) && narrow_x(vz)))
+        && small_x(x.sy) && small_x(x.sz)) {
+        return None;
+    }
+    let py = x.sy != 0 && is_ptr_x(vy);
+    let pz = x.sz != 0 && is_ptr_x(vz);
+    let pd = is_ptr_x(vd);
+    let bl = (!pd && !py && !pz) || (pd && x.sy == 1 && eq_kind(vy.kind, vd.kind) && !pz)
+        || (pd && x.sz == 1 && eq_kind(vz.kind, vd.kind) && !py) || (!pd && x.sy as i128 + x.sz as i128 == 0 && py && eq_kind(vz.kind, vy.kind));
+    if !bl {
+        return None;
+    }
+    let (ly, hy) = lin_x(x.sy, vy);
+    let (lz, hz) = lin_x(x.sz, vz);
+    Some((lo <= ly + lz + x.c, hy + hz + x.c - 0x1_0000_0000_0000_0000i128 < lo))
+}
+
+pub fn exr_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
+    requires a.gpr@.len() == 16, b.gpr@.len() == 16,
+    ensures r == exr(a@, b@, d, x),
+{
+    let (wl, wh) = match wins_x(a, b, d, x) { Some(w) => w, None => return false };
+    let lo = b.gpr[crate::infer_call::gx(d)].range.lo;
+    (wl || has_f_x(a, lo_fact_x(x, lo))) && (wh || has_f_x(a, hi_fact_x(x, lo)))
 }
 
 pub fn uv_x(v: AbsVal) -> (r: bool)

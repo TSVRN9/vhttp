@@ -22,7 +22,7 @@ use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
 use crate::rel::var_av;
 #[cfg(verus_keep_ghost)]
-use crate::rel_alu::{aff, alu_cls, ex, gi, kill_alu, narrow, shr_t, wd, Aff};
+use crate::rel_alu::{aff, alu_cls, ex, exr, gi, kill_alu, narrow, shr_t, wd, Aff};
 #[cfg(verus_keep_ghost)]
 use crate::rel_keep::{kcls, kill_keep};
 #[cfg(verus_keep_ghost)]
@@ -98,7 +98,7 @@ pub open spec fn rep_eq(a: AbsSt, b: AbsSt, r: Gpr, w: Width) -> Seq<LF<EV>> {
 
 pub open spec fn p_xfer(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
     let x1 = match (wd(i), aff(i)) {
-        (Some(d), Some(x)) => if ex(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
+        (Some(d), Some(x)) => if ex(a, b, d, x) || exr(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
         _ => seq![],
     };
     let x2 = match eq_mem(e, i, (pc + n) as u64, a) {

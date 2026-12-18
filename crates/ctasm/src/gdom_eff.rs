@@ -18,7 +18,7 @@ use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
 use crate::rel::{rel_ok, rep, val};
 #[cfg(verus_keep_ghost)]
-use crate::rel_alu::{aff, alu_cls, ex, gi, kill_alu, shr_t, wd, Aff};
+use crate::rel_alu::{aff, alu_cls, ex, exr, gi, kill_alu, shr_t, wd, Aff};
 #[cfg(verus_keep_ghost)]
 use crate::rel_keep::kcls;
 #[cfg(verus_keep_ghost)]
@@ -38,7 +38,7 @@ use crate::sound_alu_mov::s1_alu_mov;
 #[cfg(verus_keep_ghost)]
 use crate::sound_rel::lemma_val_eq;
 #[cfg(verus_keep_ghost)]
-use crate::sound_rel_alu::{frame_alu, lemma_exact, lemma_exec_alu, lemma_rel_gen_shift, lemma_step_alu, lemma_uv_rep, val_alu};
+use crate::sound_rel_alu::{frame_alu, lemma_exact, lemma_exec_alu, lemma_exr, lemma_rel_gen_shift, lemma_step_alu, lemma_uv_rep, val_alu};
 #[cfg(verus_keep_ghost)]
 use crate::sound_rel_mem::{eq_ok, lemma_step_mem, pre_mem, same_at, step_ok_mem};
 #[cfg(verus_keep_ghost)]
@@ -277,14 +277,19 @@ proof fn lemma_str_regs(ctx: crate::sem::Ctx, i: Instr, u: MState, t: MState, w:
 
 /// `p_xfer`'s affine part.
 proof fn lemma_x1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int, d: Gpr, x: Aff)
-    requires gctx(e, f, pc, a, s, i, n, succ, t, j), wd(i) == Some(d), aff(i) == Some(x), ex(a, succ[j].1, d, x),
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j), wd(i) == Some(d), aff(i) == Some(x), ex(a, succ[j].1, d, x) || exr(a, succ[j].1, d, x),
     ensures gzero(nu2(e, f, a, s, succ[j].1, t), aff_eq(d, x)),
 {
     lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
     assert(alu_cls(i));
     lemma_step_alu(e, f, pc, s, i, n, t);
     assert(val_alu(i, s, t));
-    lemma_exact_at(e, f, a, s, succ[j].1, t, d, x);
+    if ex(a, succ[j].1, d, x) {
+        lemma_exact_at(e, f, a, s, succ[j].1, t, d, x);
+    } else {
+        lemma_exr(e, f, a, s, succ[j].1, t, d, x);
+        lemma_aff_eq(nu2(e, f, a, s, succ[j].1, t), d, x);
+    }
 }
 
 /// `p_xfer`'s spill or reload part.
@@ -324,7 +329,7 @@ proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     let b = succ[j].1;
     let nn = nu2(e, f, a, s, b, t);
     let x1 = match (wd(i), aff(i)) {
-        (Some(d), Some(x)) => if ex(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
+        (Some(d), Some(x)) => if ex(a, b, d, x) || exr(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
         _ => seq![],
     };
     let x2 = match eq_mem(e, i, (pc + n) as u64, a) {
@@ -340,7 +345,7 @@ proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     assert(p.pe == x1 + x2 + x3);
     assert forall|q: int| 0 <= q < x1.len() implies gzero(nn, #[trigger] x1[q]) by {
         if let (Some(d), Some(x)) = (wd(i), aff(i)) {
-            if ex(a, b, d, x) { lemma_x1(e, f, pc, a, s, i, n, succ, t, j, d, x); }
+            if ex(a, b, d, x) || exr(a, b, d, x) { lemma_x1(e, f, pc, a, s, i, n, succ, t, j, d, x); }
         }
     }
     assert forall|q: int| 0 <= q < x2.len() implies gzero(nn, #[trigger] x2[q]) by {
