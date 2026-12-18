@@ -875,7 +875,8 @@ and `gdom_sound.rs`.
 The judge side of these (COORD-CT52, GDOM-X):
 - **C1 `Car`.** A 64-bit `add`/`sub` of a register and another register or an immediate into it records `CmpFact::Car`
   (`judge_fact::gen`; `sound::car_ok`, opaque, ZF as `Res` and CF by `car_cf`; `sound_fact::lemma_car_gen`). The
-  judge refines on it as on `Res`.
+  judge refines on it as on `Res`. An unsigned number moved by a constant whose window would cross zero gets the full unsigned
+  window (`taint_ops::win8u`), so the immediate form's guard (`uvl`) holds where its carry is undecided.
 - **C3.** `post_alu` writes `alu_res`: a 64-bit `add` of a memory pointer and a length reads the length through `nvw`, so
   the sum is a pointer at that offset (`sound_alu_mov::lemma_alu_res_ok`).
 - **C4.** `68 id` (`push imm32`, sign-extended) decodes as `Push { src: Imm }`; the push rule is unchanged.

@@ -193,6 +193,15 @@ pub fn win8_x(lo: i128, hi: i128, lt: Option<(Sym, i64)>) -> (r: Range)
     if -m < l && h < m && h - l < m { Range { lo: l, hi: h, lt: t } } else { full_w_x(Width::W8) }
 }
 
+/// `win8u`.
+pub fn win8u_x(u: bool, lo: i128, hi: i128, lt: Option<(Sym, i64)>) -> (r: Range)
+    requires lo <= hi, -2 * two64() < lo, hi < 2 * two64(),
+    ensures r == win8u(u, lo as int, hi as int, lt), r.lo <= r.hi, -two64() < r.lo, r.hi < two64(),
+{
+    let r = win8_x(lo, hi, lt);
+    if u && r.lo < 0 && 0 <= r.hi { full_w_x(Width::W8) } else { r }
+}
+
 /// `rng(lo, hi, lt)` for `lo <= hi` given as checked sums: a missing end left i128.
 pub fn rng_x(lo: Option<i128>, hi: Option<i128>, lt: Option<(Sym, i64)>, Ghost(l): Ghost<int>, Ghost(h): Ghost<int>) -> (r: Range)
     requires l <= h, lo matches Some(x) ==> x == l, lo is None ==> (l < i128_min() || l > i128_max()),
@@ -213,7 +222,7 @@ pub fn add_range_x(w: Width, x: Range, y: Range, ptr: bool) -> (r: Range)
     if ptr {
         rng_x(x.lo.checked_add(dl), x.hi.checked_add(dh), lt, Ghost(x.lo + dl), Ghost(x.hi + dh))
     } else if is_w8(w) {
-        win8_x(x.lo + dl, x.hi + dh, lt)
+        win8u_x(y.lo == y.hi && 0 <= x.lo, x.lo + dl, x.hi + dh, lt)
     } else if 0 <= x.lo && 0 <= y.lo {
         num_w_x(w, x.lo + dl, x.hi + dh, lt)
     } else {
@@ -232,7 +241,7 @@ pub fn sub_range_x(w: Width, x: Range, y: Range, ptr: bool) -> (r: Range)
     if ptr {
         rng_x(x.lo.checked_sub(dh), x.hi.checked_sub(dl), lt, Ghost(x.lo - dh), Ghost(x.hi - dl))
     } else if is_w8(w) {
-        win8_x(x.lo - dh, x.hi - dl, lt)
+        win8u_x(y.lo == y.hi && 0 <= x.lo, x.lo - dh, x.hi - dl, lt)
     } else if 0 <= x.lo && 0 <= y.lo {
         num_w_x(w, x.lo - dh, x.hi - dl, lt)
     } else {

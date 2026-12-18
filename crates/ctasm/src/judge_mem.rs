@@ -51,7 +51,7 @@ pub open spec fn add_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
 pub open spec fn add_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = if dl == dh { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
-    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else if w == Width::W8 { win8(x.lo + dl, x.hi + dh, lt) }
+    if ptr { rng(x.lo + dl, x.hi + dh, lt) } else if w == Width::W8 { win8u(exact(y) && 0 <= x.lo, x.lo + dl, x.hi + dh, lt) }
         else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo + dl, x.hi + dh, lt) } else { full_w(w) }
 }
 
@@ -71,7 +71,7 @@ pub open spec fn sub_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
 pub open spec fn sub_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
     let lt = lt_add(x.lt, -dl);
-    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else if w == Width::W8 { win8(x.lo - dh, x.hi - dl, lt) }
+    if ptr { rng(x.lo - dh, x.hi - dl, lt) } else if w == Width::W8 { win8u(exact(y) && 0 <= x.lo, x.lo - dh, x.hi - dl, lt) }
         else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo - dh, x.hi - dl, lt) } else { full_w(w) }
 }
 

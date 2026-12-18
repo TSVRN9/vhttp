@@ -26,6 +26,11 @@ A rule whose guard cannot hold in any state its trigger produces (a vacuous rule
 
 - The COORD-CT63 witness policy: every premise part and checker extension has a fixture in `tests/witness.rs`
   that must be accepted through gdom. A rule with no such fixture is reported as vacuous.
-- Open, for the coordinator: the fix is to make the judge's result window of a 64-bit `add`/`sub` by an immediate
-  the full unsigned window when the shifted window crosses zero, as the register form already gets. The Car fact
-  then fires on both edges. This changes `judge_post`'s window rule and its proofs, so it is outside C5-FIX.
+- Fix (CAR-IMM, COORD-CT66): `taint_ops::win8u`. For a 64-bit `add` or `sub` of a constant to an unsigned number
+  (`judge_mem::add_range`/`sub_range`, exec `post_xv::win8u_x`), a result window that crosses zero becomes the full
+  unsigned window `[0, 2^64)`: the result reads as the machine value. That is the case where the carry is undecided,
+  and `p_car` now fires on it.
+  - It is proved by `sound_val::lemma_win8u` from `lemma_win8`, since a coarser window still holds the value.
+  - Windows that were signed before the step (C8's negative counters) keep `win8`.
+  - `tests/witness.rs::c1_car_imm` witnesses the form: on the carry edge of `add $16`, `rax < 16` bounds a read. The
+    control, with the `jae` replaced by a nop, is rejected. Without `win8u` the positive fixture is rejected too.

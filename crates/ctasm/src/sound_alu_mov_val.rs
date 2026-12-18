@@ -380,7 +380,7 @@ pub proof fn lemma_sub_num8_alu_mov(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u
     lemma_wmod_pow(Width::W8);
     lemma_lt_add(f, p.range.lt, rp, -dl);
     lemma_lt_mono_alu_mov(f, lt_add(p.range.lt, -dl), rp - dl, o);
-    lemma_win8(f, sec, p.range.lo - dh, p.range.hi - dl, lt_add(p.range.lt, -dl), o, wrap(z));
+    crate::sound_val::lemma_win8u(f, sec, exact(q.range) && 0 <= p.range.lo, p.range.lo - dh, p.range.hi - dl, lt_add(p.range.lt, -dl), o, wrap(z));
 }
 
 /// A pointer minus a number.
