@@ -453,6 +453,51 @@ pub open spec fn andm(i: Instr) -> Option<(Gpr, nat)> {
     }
 }
 
+/// AND-EFF (NUMC): a register that reads as one constant, an unsigned number's point window.
+pub open spec fn kpt(v: AbsVal) -> bool { v.kind is Num && 0 <= v.range.lo && v.range.lo == v.range.hi && v.range.hi < two64() }
+
+/// AND-EFF: `and y, d` (64-bit registers) with one operand a constant `m` (`kpt` in `a`): `(d, x, m)`, `x` the other.
+pub open spec fn andk(i: Instr, a: AbsSt) -> Option<(Gpr, Gpr, u64)> {
+    match i {
+        Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
+            if kpt(a.gpr[gi(y)]) { Some((d, d, a.gpr[gi(y)].range.lo as u64)) }
+            else if kpt(a.gpr[gi(d)]) { Some((d, y, a.gpr[gi(d)].range.lo as u64)) }
+            else { None },
+        _ => None,
+    }
+}
+
+/// `m`'s trailing zero bits, at most `k`.
+pub open spec fn tzc(m: u64, k: nat) -> nat
+    decreases k,
+{
+    if k == 0 || m == 0 || m % 2 == 1 { 0 } else { 1 + tzc(m / 2, (k - 1) as nat) }
+}
+
+/// `m` with its low `t` bits set covers every value up to `hi`: it is `2^h - 1` (each bit's lower neighbour set) and
+/// at least `hi`. Then `x & m` clears only `x`'s low `t` bits.
+pub open spec fn mcov(m: u64, t: nat, hi: int) -> bool {
+    let mm = m | ((pow2(t) - 1) as u64);
+    hi <= mm as int && (mm >> 1u64) & !mm == 0u64
+}
+
+/// AND-EFF's facts (SDM AND): `d' = x & m` is at most `x`, and a multiple of `2^t` when `m`'s low `t` bits are 0; when
+/// `m` covers `x`'s window above them (`mcov`), `d' = x - x mod 2^t`, so `x - d' <= 2^t - 1`.
+pub open spec fn rem_and(i: Instr, a: AbsSt, b: AbsSt) -> (Seq<LF<EV>>, Seq<LC<EV>>) {
+    match andk(i, a) {
+        Some((d, x, m)) => if uvl(a.gpr[gi(x)]) && uv(b.gpr[gi(d)]) {
+            let t = tzc(m, 63);
+            let (pd, px) = (EV::Post(Var::G(d)), EV::Pre(Var::G(x)));
+            (seq![LF { ts: d2(pd, px), c: 0 }]
+                + if uv(a.gpr[gi(x)]) && mcov(m, t, a.gpr[gi(x)].range.hi as int) { seq![LF { ts: d2(px, pd), c: -(pow2(t) - 1) }] } else { seq![] },
+                if t >= 1 { seq![LC { ts: seq![(pd, 1int)], t, r: 0 }] } else { seq![] })
+        } else {
+            (seq![], seq![])
+        },
+        None => (seq![], seq![]),
+    }
+}
+
 /// A value whose representative is its 64-bit value mod 2^64: a number or a length (`rel::rep`).
 pub open spec fn mrep(v: AbsVal) -> bool { v.kind is Num || v.kind matches Kind::Ptr(Region::Len(_)) }
 
@@ -489,7 +534,8 @@ pub open spec fn p_rem(i: Instr, a: AbsSt, b: AbsSt) -> Prem {
         },
         _ => seq![],
     };
-    Prem { pi: r1.0 + r2, pe: seq![], pc: r1.1 + wrap_cong(i, a, b) }
+    let r4 = rem_and(i, a, b);
+    Prem { pi: r1.0 + r2 + r4.0, pe: seq![], pc: r1.1 + wrap_cong(i, a, b) + r4.1 }
 }
 
 // ---- all of them ----

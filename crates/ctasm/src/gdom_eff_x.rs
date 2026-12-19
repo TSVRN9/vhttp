@@ -238,6 +238,84 @@ fn rem2_x(i: Instr, a: &AbsState, b: &AbsState, pi: &mut Vec<LFX>)
     proof { assert(lfs(pi@) =~= lfs(old(pi)@) + rem2(i, a@, b@)); }
 }
 
+/// `kpt`.
+fn kpt_x(v: AbsVal) -> (r: bool)
+    ensures r == kpt(v),
+{
+    eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.lo == v.range.hi && v.range.hi <= 0xffff_ffff_ffff_ffff
+}
+
+/// `andk`.
+fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
+    requires a.gpr@.len() == 16,
+    ensures r == andk(i, a@),
+{
+    match i {
+        Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
+            if kpt_x(a.gpr[gx(y)]) { Some((d, d, a.gpr[gx(y)].range.lo as u64)) }
+            else if kpt_x(a.gpr[gx(d)]) { Some((d, y, a.gpr[gx(d)].range.lo as u64)) }
+            else { None },
+        _ => None,
+    }
+}
+
+/// `tzc(m, 63)` and `2^tzc(m, 63)`.
+fn tzc_x(m: u64) -> (r: (u8, u64))
+    ensures r.0 as nat == tzc(m, 63), r.0 <= 63, r.1 as nat == pow2(r.0 as nat),
+{
+    let mut x = m;
+    let mut t: u8 = 0;
+    let mut p: u64 = 1;
+    proof { lemma2_to64(); }
+    while t < 63 && x != 0 && x % 2 == 0
+        invariant t <= 63, t + tzc(x, (63 - t) as nat) == tzc(m, 63), p as nat == pow2(t as nat),
+        decreases 63 - t,
+    {
+        proof {
+            lemma_pow2_unfold((t + 1) as nat);
+            lemma_pow2_strictly_increases(t as nat, 63);
+            vstd::arithmetic::power2::lemma2_to64_rest();
+        }
+        x = x / 2;
+        t = t + 1;
+        p = p * 2;
+    }
+    (t, p)
+}
+
+/// `mcov(m, t, hi)` for `p == 2^t`.
+fn mcov_x(m: u64, t: u8, p: u64, hi: i128) -> (r: bool)
+    requires t <= 63, p as nat == pow2(t as nat),
+    ensures r == mcov(m, t as nat, hi as int),
+{
+    proof { vstd::arithmetic::power2::lemma_pow2_pos(t as nat); }
+    let mm = m | (p - 1);
+    hi <= mm as i128 && (mm >> 1u64) & !mm == 0u64
+}
+
+/// `p_rem`'s AND-EFF part appended.
+fn rem_and_x(i: Instr, a: &AbsState, b: &AbsState, pi: &mut Vec<LFX>, pc: &mut Vec<LCX>)
+    requires a.gpr@.len() == 16, b.gpr@.len() == 16,
+    ensures
+        lfs(final(pi)@) == lfs(old(pi)@) + rem_and(i, a@, b@).0,
+        lcs(final(pc)@) == lcs(old(pc)@) + rem_and(i, a@, b@).1,
+{
+    if let Some((d, x, m)) = andk_x(i, a) {
+        if crate::rel_ref::uvl_x(a.gpr[gx(x)]) && uv_x(b.gpr[gx(d)]) {
+            push_f(pi, LFX { ts: d2_x(EV::Post(Var::G(d)), EV::Pre(Var::G(x))), c: 0 });
+            let (t, p) = tzc_x(m);
+            proof { vstd::arithmetic::power2::lemma_pow2_pos(t as nat); }
+            if uv_x(a.gpr[gx(x)]) && mcov_x(m, t, p, a.gpr[gx(x)].range.hi) {
+                push_f(pi, LFX { ts: d2_x(EV::Pre(Var::G(x)), EV::Post(Var::G(d))), c: -((p - 1) as i128) });
+            }
+            if t >= 1 { push_c(pc, LCX { ts: one_x(EV::Post(Var::G(d)), 1), t, r: 0 }); }
+            proof { assert(lfs(pi@) =~= lfs(old(pi)@) + rem_and(i, a@, b@).0); assert(lcs(pc@) =~= lcs(old(pc)@) + rem_and(i, a@, b@).1); }
+            return;
+        }
+    }
+    proof { assert(lfs(pi@) =~= lfs(old(pi)@) + rem_and(i, a@, b@).0); assert(lcs(pc@) =~= lcs(old(pc)@) + rem_and(i, a@, b@).1); }
+}
+
 fn mrep_x(v: AbsVal) -> (r: bool)
     ensures r == mrep(v),
 {
@@ -270,11 +348,12 @@ pub fn p_rem_x(i: Instr, a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
     rem1_x(i, a, b, &mut pi, &mut pc);
     rem2_x(i, a, b, &mut pi);
     wrap_cong_x(i, a, b, &mut pc);
+    rem_and_x(i, a, b, &mut pi, &mut pc);
     let r = PremX { pi, pe: Vec::new(), pc };
     proof {
         let p = p_rem(i, a@, b@);
-        assert(p.pi == rem1(i, a@, b@).0 + rem2(i, a@, b@));
-        assert(p.pc == rem1(i, a@, b@).1 + wrap_cong(i, a@, b@));
+        assert(p.pi == rem1(i, a@, b@).0 + rem2(i, a@, b@) + rem_and(i, a@, b@).0);
+        assert(p.pc == rem1(i, a@, b@).1 + wrap_cong(i, a@, b@) + rem_and(i, a@, b@).1);
         assert(r@.pe =~= p.pe);
     }
     Some(r)
