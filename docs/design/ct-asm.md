@@ -206,7 +206,8 @@ Each step emits:
   pops, and `rep` ranges as `(start, count, width)`;
 - `Vt(op, operands)` for an instruction not on Intel's DOIT list (Data Operand Independent Timing) and its
   data operands. In the measured subset that covers no instruction once `div` is absent. A secret operand to one
-  fails, by construction of the judgement.
+  fails, by construction of the judgement. A `jcc`'s data operand is its direction (taken or not), so a branch whose
+  target is its fall-through still leaks the direction the predictor sees (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md).
 - `Declass(v)` at a declassify shim's call (CTASM-R13).
 
 DOIT is Intel's published list of instructions whose latency does not depend on data operands. On Ice Lake and
@@ -417,8 +418,11 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
   the image (P-OS 2: a sufficient stack).
 - **H3.** Each view `[p_k, p_k + len_k)` is mapped (writable for `&mut`). Each `&mut` view is disjoint from every
   other view, which is Rust's aliasing at the call. Views do not overlap the image's writable parts.
-- **H4.** Memory holds the image as loaded at `b`, per §5.1.
-- **H5** (`pub_eq`). The two states agree on `rsp`, `rip` and `[rsp]`, on every `Pub`-seeded register lane, on
+- **H4.** Memory holds the image as loaded at `b`, per §5.1, except its writable bytes (`elf::img_w`: the
+  segment mapped there is writable and the byte is outside RELRO). Code outside the root writes `.data` and `.bss`
+  between load and entry, so those bytes are arbitrary, and H5 does not equate them: they are secret. The judge reads
+  an image byte only where `judge_mem::span_ro` shows it read-only (CTASM-STMT gap 1).
+- **H5** (`pub_eq`). The two states agree on the read-only image bytes, on `rsp`, `rip` and `[rsp]`, on every `Pub`-seeded register lane, on
   every view's pointer and length, and on every public view's bytes. Pointer values are public inputs, as in
   ct-verif. Where a caller's buffers sit is the caller's leakage.
 - **H6.** No other writer touches the run's memory. The server's event loop is single-threaded, and other processes
@@ -796,8 +800,10 @@ and it shows which sites have cleared.
 NUM-K (keep-only arm, `rel_keep.rs`): SSE, `setcc`, `bt*`, `shld`/`shrd` on a register, one-operand `mul`/`div`, `xchg` of a register and
 `rep movs`/`rep stos` keep every fact and congruence whose variables they do not write and that stays `compat` (R-A1). Written
 GPRs are bounded per instruction (`wg`); an SSE store kills the slots `rel_mem::hit_at` says its span may overlap, at its own
-width; `rep` kills every slot (R-A2). A memory destination of `bt*`, `shd` or `xchg` is not in the class and keeps
-nothing, as does any instruction without an arm whose writes the model cannot bound.
+width; `rep` kills the slots `post_rep` drops, `[rdi.lo, h)` of a Stack `rep_reg` (none for another region), and
+every slot when the count guard or `rep_reg` fails (REP-FRAME, COORD-CT80; R-A2 killed every slot). A memory
+destination of `bt*`, `shd` or `xchg` is not in the class and keeps nothing, as does any instruction without an arm
+whose writes the model cannot bound.
 
 NUM-B (COORD-CT34, roots first):
 - `setcc` to memory joins the keep-only class: a one-byte store, which kills the slots `hit_at` says it may overlap

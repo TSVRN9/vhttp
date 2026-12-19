@@ -159,7 +159,7 @@ pub proof fn lemma_ent_pubeq(img: Image, b: u64, sym: u64, ret: u64, seed: Seed,
 /// The image's bytes.
 pub proof fn lemma_ent_image(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s1: MState, s2: MState)
     requires entries(img, b, sym, ret, seed, d, s1, s2),
-    ensures forall|x: u64| #[trigger] in_image(img, b, x) ==> s1.mem[x] == s2.mem[x],
+    ensures forall|x: u64| #[trigger] crate::seed::in_image_ro(img, b, x) ==> s1.mem[x] == s2.mem[x],
 {
     reveal(entries);
 }

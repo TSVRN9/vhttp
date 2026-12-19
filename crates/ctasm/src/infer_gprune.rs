@@ -3,6 +3,9 @@
 //! window already states, yet each costs a Fourier-Motzkin elimination per edge. In a callee every caller frame's slot brings four window rows
 //! and a frame equality, so most of an edge's premises are these. Untrusted: a skipped premise is one the witness does
 //! not use, and `gcert_x` checks the witness against the whole premise list.
+//! - INF-5 pass-through: an entry fact (one of the first `npre` premises) over variables no other premise names, each
+//!   with a frame equality, goes to `Post` unprojected (`pass`): it is the fact plus those equalities, exactly what the
+//!   projection would give, at no elimination cost.
 use crate::gdom::*;
 use crate::rel::Var;
 use crate::taint::*;
@@ -125,18 +128,56 @@ fn frame_eq(f: &LFX) -> bool {
     same && ((a == 1 && b == -1) || (a == -1 && b == 1))
 }
 
+/// The frame equality on `v` (`Post(v) - Pre(v) == 0` either way round) and the coefficient that cancels `a·Pre(v)`.
+pub fn frame_of(p: &PremX, v: Var, a: i128) -> Option<(u64, i128)> {
+    if a == i128::MIN { return None; }
+    let key = vkey(v);
+    let mut k = 0;
+    while k < p.pe.len()
+        invariant k <= p.pe.len(), a != i128::MIN,
+        decreases p.pe.len() - k,
+    {
+        let f = &p.pe[k];
+        if f.ts.len() == 2 && frame_eq(f) {
+            let (x, q) = f.ts[1];
+            let (y, _) = f.ts[0];
+            let (pre, qp) = match (x, y) { (EV::Pre(w), _) => (w, q), (_, EV::Pre(w)) => (w, f.ts[0].1), _ => (v, 0) };
+            let kk = vkey(pre);
+            if qp != 0 && kk.0 == key.0 && kk.1 == key.1 { return Some((k as u64, if qp == 1 { -a } else { a })); }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Entry fact `f` passes through: every term a `Pre` variable `live` does not hold, with a frame equality.
+fn passes(p: &PremX, live: &Vec<(u8, i128)>, f: &LFX) -> bool {
+    let mut i = 0;
+    while i < f.ts.len()
+        invariant i <= f.ts.len(),
+        decreases f.ts.len() - i,
+    {
+        match f.ts[i].0 {
+            EV::Pre(v) => { if is_live(live, vkey(v)) || frame_of(p, v, f.ts[i].1).is_none() { return false; } },
+            EV::Post(_) => { return false; },
+        }
+        i += 1;
+    }
+    f.ts.len() > 0
+}
+
 /// The inequality and equality premises to skip: the `Pre` windows (`p.pi[blo..bhi)`, `p_bound`'s) and frame
 /// equalities of variables named by no other premise, by no congruence and not by `d` (the edge's `!=` form, which j2
 /// bounds), and whose window `a` and `b` give alike. Their `Post` windows stay: a target entry's fact may name the variable, and its witness reads them. With
 /// the `Pre` side gone, no `Pre` variable of theirs is left to eliminate, which is the work saved.
-pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &Option<Vec<(EV, i128)>>) -> (r: (Vec<bool>, Vec<bool>)) {
+pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &Option<Vec<(EV, i128)>>, npre: usize) -> (r: (Vec<bool>, Vec<bool>, Vec<bool>)) {
     let mut live: Vec<(u8, i128)> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
         invariant k <= p.pi.len(),
         decreases p.pi.len() - k,
     {
-        if k < blo || k >= bhi { add_all(&mut live, &p.pi[k].ts); }
+        if (k < blo || k >= bhi) && k >= npre { add_all(&mut live, &p.pi[k].ts); }
         k += 1;
     }
     let mut k = 0;
@@ -165,7 +206,49 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         wins_differ(&mut live, a, b, &p.pi[k].ts);
         k += 1;
     }
-    // a window over several variables (a length plus an offset) keeps them together: close `live` over the windows
+    close(&mut live, p, blo, bhi);
+    // the entry facts that pass through; the others name live variables
+    let mut pass: Vec<bool> = Vec::new();
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k]));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < p.pi.len() && k < pass.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if k < npre && !pass[k] && (k < blo || k >= bhi) { add_all(&mut live, &p.pi[k].ts); }
+        k += 1;
+    }
+    close(&mut live, p, blo, bhi);
+    let mut si: Vec<bool> = Vec::new();
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        si.push((blo <= k && k < bhi && all_pre(&p.pi[k].ts) && all_dead(&live, &p.pi[k].ts)) || (k < pass.len() && pass[k]));
+        k += 1;
+    }
+    let mut se: Vec<bool> = Vec::new();
+    let mut k = 0;
+    while k < p.pe.len()
+        invariant k <= p.pe.len(),
+        decreases p.pe.len() - k,
+    {
+        se.push(frame_eq(&p.pe[k]) && all_dead(&live, &p.pe[k].ts));
+        k += 1;
+    }
+    (si, se, pass)
+}
+
+/// A window over several variables (a length plus an offset) keeps them together: close `live` over the windows.
+fn close(live: &mut Vec<(u8, i128)>, p: &PremX, blo: usize, bhi: usize) {
     let mut changed = true;
     let mut round: usize = 0;
     while changed && round < p.pi.len()
@@ -179,33 +262,14 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
             invariant blo <= k,
             decreases p.pi.len() - k,
         {
-            if !all_dead(&live, &p.pi[k].ts) {
+            if !all_dead(live, &p.pi[k].ts) {
                 let n0 = live.len();
-                add_all(&mut live, &p.pi[k].ts);
+                add_all(live, &p.pi[k].ts);
                 if live.len() != n0 { changed = true; }
             }
             k += 1;
         }
     }
-    let mut si: Vec<bool> = Vec::new();
-    let mut k = 0;
-    while k < p.pi.len()
-        invariant k <= p.pi.len(),
-        decreases p.pi.len() - k,
-    {
-        si.push(blo <= k && k < bhi && all_pre(&p.pi[k].ts) && all_dead(&live, &p.pi[k].ts));
-        k += 1;
-    }
-    let mut se: Vec<bool> = Vec::new();
-    let mut k = 0;
-    while k < p.pe.len()
-        invariant k <= p.pe.len(),
-        decreases p.pe.len() - k,
-    {
-        se.push(frame_eq(&p.pe[k]) && all_dead(&live, &p.pe[k].ts));
-        k += 1;
-    }
-    (si, se)
 }
 
 } // verus!

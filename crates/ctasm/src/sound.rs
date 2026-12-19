@@ -106,7 +106,7 @@ pub open spec fn in_reg(e: Env, f: Frame, r: Region, o: int) -> bool {
     match r {
         Region::View(k) => k < f.views.len() && 0 <= o < f.views[k as int].1,
         Region::Stack => -(e.depth as int) <= o < 8 + 8 * e.seed.stack_args as int,
-        Region::Image => in_image(e.img, f.b, addr(f, r, o)),
+        Region::Image => crate::seed::in_image_ro(e.img, f.b, addr(f, r, o)),
         Region::Len(_) => false,
     }
 }
@@ -329,7 +329,7 @@ pub open spec fn agree(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState) -> bo
     &&& forall|k: int| 0 <= k < 16 ==> lanes16_eq(#[trigger] a.xmm[k], s1.xmm[k], s2.xmm[k])
     &&& forall|r: Region, o: int| #[trigger] pub_at(a, r, o) && in_reg(e, f, r, o) ==> s1.mem[addr(f, r, o)] == s2.mem[addr(f, r, o)]
     &&& forall|j: int| 0 <= j < a.stk.len() ==> slot_eq(e, f, #[trigger] a.stk[j], s1, s2)
-    &&& forall|x: u64| #[trigger] in_image(e.img, f.b, x) ==> s1.mem[x] == s2.mem[x]
+    &&& forall|x: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, x) ==> s1.mem[x] == s2.mem[x]
 }
 
 /// The pair relation at an abstract state: both described, agreeing, at one `rip`.
@@ -941,6 +941,7 @@ pub proof fn lemma_code_byte(e: Env, f: Frame, s: MState, o: int)
     assert(wrap(b + o) == a);
     assert(covers(img, b, a as int));
     lemma_mem_byte_shift(img, b, o, img.rels@.len());
+    assert(!crate::elf::img_w(img, b, b + o));
 }
 
 pub proof fn lemma_sub64_moved(b: u64, x: u64, c: int)

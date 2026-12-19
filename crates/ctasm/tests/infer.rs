@@ -206,6 +206,92 @@ fn cmov_min_frame() {
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
 
+/// REP-FRAME's non-vacuity witness (COORD-CT80): `rdx + 16 <= len0` (the `lea`/`jb`/`ja` checks) is spilled to a slot,
+/// `rdx` is cleared, and `rep stosq` zeroes the two words below the slot; the store at `r8 + rdx + 15` after the reload
+/// needs the slot's fact, which survives only because `kill_keep` spares the slots outside `rep`'s written window.
+/// `count` 3 (the control) writes the slot too, and the root is rejected.
+fn rep_frame_fixture(count: u8) -> Result<bool, Vec<u8>> {
+    use ctasm::elf::{Image, Seg};
+    // lea 0x10(%rdx),%rax; cmp %rdx,%rax; jb ret; cmp %rsi,%rax; ja ret; mov %rdi,%r8; push %rdx; sub $0x10,%rsp;
+    // xor %edx,%edx; mov %rsp,%rdi; mov $count,%ecx; xor %eax,%eax; rep stosq; add $0x10,%rsp; pop %rdx;
+    // mov %al,0xf(%r8,%rdx,1); ret
+    let code = vec![0x48, 0x8d, 0x42, 0x10, 0x48, 0x39, 0xd0, 0x72, 0x26, 0x48, 0x39, 0xf0, 0x77, 0x21, 0x49, 0x89, 0xf8, 0x52,
+        0x48, 0x83, 0xec, 0x10, 0x31, 0xd2, 0x48, 0x89, 0xe7, 0xb9, count, 0x00, 0x00, 0x00, 0x31, 0xc0, 0xf3, 0x48, 0xab, 0x48,
+        0x83, 0xc4, 0x10, 0x5a, 0x41, 0x88, 0x44, 0x10, 0x0f, 0xc3];
+    let n = code.len() as u64;
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }],
+        syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0,
+    };
+    let seed = Seed {
+        pub_bytes: vec![(Loc::Reg(Gpr::Rsi), 8), (Loc::Reg(Gpr::Rdx), 8)],
+        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }],
+        stack_args: 0,
+    };
+    infer(&img, 0x1000, &seed, 100_000).map(|c| ctasm::judge::check_cert(&img, 0x1000, &seed, &c))
+}
+
+#[test]
+fn rep_frame() {
+    match rep_frame_fixture(2) { Ok(ok) => assert!(ok), Err(e) => panic!("{}", String::from_utf8_lossy(&e)) }
+}
+
+#[test]
+fn rep_frame_control() {
+    let e = rep_frame_fixture(3).err().expect("the slot is written: rejected");
+    assert!(String::from_utf8_lossy(&e).contains("000000000000102a")); // at the store after the reload
+}
+
+/// INF-6 (CJ2's target, open_ct_into's encrypt_rk at a98aa): `r13` runs 16, 32, .. by `add $16; cmp $k; jne` across a
+/// call to `f`, which saves `r13` and calls `g`, which saves and clobbers it. The load `(r14,r13)` of 16 bytes from a
+/// view of `rsi >= 160` bytes needs `r13 <= 144` at the head: the congruence `r13 ≡ 0 (mod 16)` must survive both
+/// callees' push and pop (on the slots meanwhile: `cong_link`, the slot join), `g`'s widening of its caller's
+/// caller's spill needs the loop's `cmp` constant, and `f`'s `pop` must narrow `r13`'s NUM window to the facts' 144
+/// (CONG3's `uns_narrows`). With `k = 160` j2 turns `r13 + 16 <= 160`, `!= 160` into `<= 144`; with `k = 168` (control)
+/// the loop never exits there.
+fn cj2_fixture(k: u8) -> Result<bool, Vec<u8>> {
+    use ctasm::elf::{Image, Seg, Sym};
+    let sym = |n: &[u8], value, size| Sym { name: n.to_vec(), value, size, global: true, default_vis: true };
+    let code = vec![
+        0x48, 0x81, 0xfe, 0xa0, 0x00, 0x00, 0x00, // cmp $0xa0,%rsi
+        0x72, 0x2a, // jb ret
+        0x41, 0x55, 0x41, 0x56, // push %r13; push %r14
+        0x49, 0x89, 0xfe, // mov %rdi,%r14
+        0x41, 0xbd, 0x10, 0x00, 0x00, 0x00, // mov $0x10,%r13d
+        0x90, // 1016: nop (the loop head, as encrypt_rk's a96d0)
+        0xe8, 0x18, 0x00, 0x00, 0x00, // 1017: call f
+        0xf3, 0x43, 0x0f, 0x6f, 0x04, 0x2e, // 101c: movdqu (%r14,%r13,1),%xmm0
+        0x49, 0x83, 0xc5, 0x10, // add $0x10,%r13
+        0x49, 0x81, 0xfd, k, 0x00, 0x00, 0x00, // cmp $k,%r13
+        0x75, 0xe7, // jne 1016
+        0x41, 0x5e, 0x41, 0x5d, 0xc3, // pop %r14; pop %r13; ret
+        0x41, 0x55, 0xe8, 0x03, 0x00, 0x00, 0x00, 0x41, 0x5d, 0xc3, // f: push %r13; call g; pop %r13; ret
+        0x41, 0x55, 0x41, 0xbd, 0x05, 0x00, 0x00, 0x00, 0x41, 0x5d, 0xc3, // g: push %r13; mov $5,%r13d; pop %r13; ret
+    ];
+    let n = code.len() as u64;
+    let img = Image {
+        segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }],
+        syms: vec![sym(b"r", 0x1000, 0x34), sym(b"f", 0x1034, 10), sym(b"g", 0x103e, 11)], rels: vec![], relro_lo: 0, relro_hi: 0,
+    };
+    let seed = Seed {
+        pub_bytes: vec![(Loc::Reg(Gpr::Rsi), 8)],
+        views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: false }],
+        stack_args: 0,
+    };
+    infer(&img, 0x1000, &seed, 10_000_000).map(|c| ctasm::judge::check_cert(&img, 0x1000, &seed, &c))
+}
+
+#[test]
+fn cj2_loop() {
+    match cj2_fixture(0xa0) { Ok(ok) => assert!(ok), Err(e) => panic!("{}", String::from_utf8_lossy(&e)) }
+}
+
+#[test]
+fn cj2_loop_control() {
+    let e = cj2_fixture(0xa8).err().expect("no exit at 168: rejected");
+    assert!(String::from_utf8_lossy(&e).contains("000000000000101c")); // at the load
+}
+
 /// WRAP-NE at cert level (COORD-CT68), der_shape_into's strength-reduced loop exit: `1 <= i <= 256`, `i <= L + 1`
 /// (`L` the view's length register), `rax = -L + i` by `neg` and `add` (mod 2^64 only: `-L` is no window) and
 /// `cmp $k,%rax; je`. With `k = 1`, `i - L - 1 <= 0`, `(i - L - 1) mod 2^64 != 0` and WRAP-NE give `i <= L`, so the store

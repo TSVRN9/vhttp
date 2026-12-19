@@ -319,6 +319,17 @@ proof fn lemma_desc_len(e: Env, f: Frame, a: AbsSt, s: MState)
 }
 
 /// `push64`'s state: `rsp` moved down 8 and the value stored there.
+/// A call's state: the return address pushed and `rsp` lowered by 8, whatever the context.
+proof fn lemma_call_exec(ctx: Ctx, i: Instr, u: MState, t: MState)
+    requires i is Call, ctl_exec(ctx, i, u) matches Some((t2, _)) && t2 == t,
+    ensures t.gpr == u.gpr.update(4, cwrap(rsp_of(u) as int - 8)),
+        t.mem == put_bytes(u.mem, cwrap(rsp_of(u) as int - 8), 8, u.rip as nat),
+{
+    lemma_push64(u, u.rip);
+    let s2 = push64(u, u.rip)->Some_0.0;
+    assert(t.gpr =~= s2.gpr);
+}
+
 proof fn lemma_push64(u: MState, y: u64)
     requires push64(u, y) is Some,
     ensures
@@ -411,13 +422,13 @@ proof fn lemma_st_call(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
 {
     hide(post);
     hide(desc);
+    hide(crate::sem::step);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
-    lemma_push64(u, u.rip);
-    let s2 = push64(u, u.rip)->Some_0.0;
-    lemma_desc_len(e, f, a, s);
+    lemma_call_exec(ctx_of(e.img, f.b), moved(i, f.b), u, t);
     assert(t.gpr =~= s.gpr.update(4, cwrap(rsp_of(u) as int - 8)));
+    lemma_desc_len(e, f, a, s);
     lemma_st_push8(e, f, i, next, a, s, t, u.rip, cwrap(rsp_of(u) as int - 8));
 }
 

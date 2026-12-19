@@ -158,7 +158,7 @@ pub proof fn lemma_ct_cong(img: Image, sym: u64, s1: Seed, s2: Seed, d: nat)
 pub proof fn lemma_root_ok(img: Image, m: MirCrate, pol: Policy, i: nat, abi: FnAbi, s: Seed, sym: u64, cert: Cert, ret: u64)
     requires
         abi_of(m, i) matches Some(g) && g.args@ == abi.args@ && g.ret == abi.ret && g.symbol@ == abi.symbol@,
-        seed_is(m, pol, i, abi, s), root_symbol(img, abi.symbol@, sym), cert_ok(img, sym, s, cert),
+        seed_is(m, pol, i, abi, s), root_symbol(img, abi.symbol@, sym), cert_ok(img, sym, s, cert), inline_never(m, i),
         img_low(img, 0), covers(img, 0, ret as int), cert.depth < 0x100_0000_0000, s.views@.len() < 64,
     ensures root_ok(img, m, pol, i, cert.depth as nat),
 {
@@ -678,6 +678,7 @@ fn ok_root(img: &Image, ms: &Vec<MirCrate>, pol: &Policy, path: &Vec<u8>, k: usi
         img_low(*img, 0), covers(*img, 0, ret as int), has(pol.roots@, path@), k < ms@.len(), root_of(ms@[k as int], path@, i as nat),
         abi_of(ms@[k as int], i as nat) matches Some(g) && g.args@ == abi.args@ && g.ret == abi.ret && g.symbol@ == abi.symbol@,
         seed_is(ms@[k as int], *pol, i as nat, *abi, *seed), root_symbol(*img, abi.symbol@, sym),
+        inline_never(ms@[k as int], i as nat),
     ensures line_ok(*img, ms@, *pol, l@),
 {
     if seed.views.len() >= 64 { return reject(path.as_slice(), b"more than 63 views"); }

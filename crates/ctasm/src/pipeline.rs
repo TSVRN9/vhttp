@@ -57,9 +57,11 @@ pub open spec fn inline_never(m: MirCrate, i: nat) -> bool {
         && trim_spec(m.items@[k].attrs@[a]@) == b"#[inline(never)]"@
 }
 
-/// What `asm-root <path> ok stack=<d>` claims for root `insts[i]` of `m`: rustc's FnAbi and symbol, the seed from
-/// the declared labels, a root symbol in the image, a satisfiable entry, and `ct_asm`.
+/// What `asm-root <path> ok stack=<d>` claims for root `insts[i]` of `m`: `#[inline(never)]` (so no inlined copy of
+/// it ships, rustc correct), rustc's FnAbi and symbol, the seed from the declared labels, a root symbol in the
+/// image, a satisfiable entry, and `ct_asm`.
 pub open spec fn root_ok(img: Image, m: MirCrate, pol: Policy, i: nat, d: nat) -> bool {
+    &&& inline_never(m, i)
     &&& abi_of(m, i) is Some
     &&& seed_of(m, pol, i, abi_of(m, i)->Some_0) is Some
     &&& exists|sym: u64| #![trigger root_symbol(img, abi_of(m, i)->Some_0.symbol@, sym)]

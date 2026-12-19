@@ -47,7 +47,7 @@ verus! {
 /// A claim the two runs agree on at the address `y`, or an image byte.
 pub open spec fn qpub(e: Env, f: Frame, a: AbsSt, y: u64) -> bool {
     (exists|r2: Region, q: int| #[trigger] pub_at(a, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y)
-        || in_image(e.img, f.b, y)
+        || crate::seed::in_image_ro(e.img, f.b, y)
 }
 
 /// Agreeing runs are equal on `qpub`.
@@ -153,7 +153,7 @@ pub proof fn lemma_rep_span(e: Env, f: Frame, s: MState, p: AbsVal, c: AbsVal, e
             Region::Image => {
                 let sg = choose|sg: int| #![trigger e.img.segs@[sg]] 0 <= sg < e.img.segs@.len()
                     && e.img.segs@[sg].vaddr as int <= p.range.lo as int && ehi <= e.img.segs@[sg].vaddr as int + e.img.segs@[sg].memsz as int;
-                lemma_span_image(e, f, s, sg, o, x, n);
+                lemma_span_image(e, f, s, sg, o, x, n, p.range.lo as int, ehi);
             },
             Region::Len(_) => {},
         }
@@ -289,13 +289,13 @@ pub proof fn lemma_rep_desc(e: Env, f: Frame, a: AbsSt, s: MState, a1: AbsSt, g:
 pub proof fn lemma_rep_outside(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, a1: AbsSt, m1: Map<u64, u8>, m2: Map<u64, u8>,
     r: Region, o1: int, o2: int, x: u64, n: nat, lo: i128, h: int, p: bool, y: u64)
     requires rep_hyp(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p),
-        (exists|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y) || in_image(e.img, f.b, y),
+        (exists|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y) || crate::seed::in_image_ro(e.img, f.b, y),
     ensures m1[y] == m2[y],
 {
     if n == 0 {
         assert(!(x <= y < x + n));
         assert(s1.mem[y] == s2.mem[y]) by {
-            if in_image(e.img, f.b, y) {
+            if crate::seed::in_image_ro(e.img, f.b, y) {
             } else {
                 let (r2, q) = choose|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y;
                 if p {
@@ -307,13 +307,13 @@ pub proof fn lemma_rep_outside(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MStat
             }
         }
     } else if p {
-        if in_image(e.img, f.b, y) {
+        if crate::seed::in_image_ro(e.img, f.b, y) {
         } else {
             let (r2, q) = choose|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y;
             assert(pub_at(a, r2, q));
             assert(qpub(e, f, a, y));
         }
-    } else if in_image(e.img, f.b, y) {
+    } else if crate::seed::in_image_ro(e.img, f.b, y) {
         lemma_unwritten_img(e, f, s1, r, o1, x, n, y);
         lemma_unwritten_img(e, f, s2, r, o2, x, n, y);
     } else {
@@ -337,7 +337,7 @@ pub proof fn lemma_rep_agree(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
         implies t1.mem[addr(f, r2, q)] == t2.mem[addr(f, r2, q)] by {
         lemma_rep_outside(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p, addr(f, r2, q));
     }
-    assert forall|y: u64| #[trigger] in_image(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
+    assert forall|y: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
         lemma_rep_outside(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p, y);
     }
     assert forall|k: int| 0 <= k < a1.stk.len() implies slot_eq(e, f, #[trigger] a1.stk[k], t1, t2) by {
@@ -798,51 +798,6 @@ pub proof fn lemma_rep_gpr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
         if j == 1 || j == 7 || (movs && j == 6) {
             assert(g1[j] == g2[j]);
         }
-    }
-}
-
-/// One run's `rep` keeps the stack slot at `p` when it is outside the destination's span `[rdi.lo, h)` on the stack
-/// (`rel_keep::rep_hit`'s spare case; `post_rep` keeps the same slots).
-#[verifier::spinoff_prover]
-pub proof fn lemma_rep_spare(e: Env, f: Frame, a: AbsSt, s: MState, u: MState, w: Width, movs: bool, ctx: Ctx, t: MState, l: Seq<Leak>,
-    p: i128)
-    requires desc(e, f, a, s), rel_ok(e, f, a, s), post_rep(e, a, w, movs) is Some, s.gpr.len() == 16,
-        u.gpr == s.gpr, u.mem == s.mem, u.wr == s.wr, exec_str(ctx, rep_instr(w, movs), u) == Some((t, l)),
-        in_reg(e, f, Region::Stack, p as int), in_reg(e, f, Region::Stack, p + 7),
-        rep_reg(e, a, Gpr::Rdi, width_bytes(w) as int, true) matches Some((r, h))
-            && !(r is Stack && p < h && gpr(a, Gpr::Rdi).range.lo < p + 8),
-    ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
-{
-    lemma_rep_shape(e, a, w, movs);
-    let eb = width_bytes(w);
-    assert(1 <= eb <= 8);
-    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6 && gpr_index(Gpr::Rdi) == 7);
-    let k = s.gpr[1] as nat;
-    let n = (k * eb) as nat;
-    let x = s.gpr[7];
-    let (r, h) = rep_reg(e, a, Gpr::Rdi, eb as int, true)->Some_0;
-    let lo = gpr(a, Gpr::Rdi).range.lo;
-    let sl = (p, a.gpr[0]);
-    if k == 0 {
-        assert(t == u);
-    } else {
-        assert(n > 0) by (nonlinear_arith) requires k > 0, eb >= 1, n == k * eb;
-        let o = lemma_rep_reg(e, f, a, s, Gpr::Rdi, eb, true, x, k);
-        lemma_span_mapped(e, f, s, r, o, x, n);
-        lemma_mapped_dom(s, x, n);
-        if movs {
-            let os = lemma_rep_reg(e, f, a, s, Gpr::Rsi, eb, false, s.gpr[6], k);
-            lemma_span_mapped(e, f, s, rep_reg(e, a, Gpr::Rsi, eb as int, false)->Some_0.0, os, s.gpr[6], n);
-            lemma_copy_props(s.mem, s.gpr[6], x, k, eb);
-        } else {
-            lemma_fill_props(s.mem, x, k, eb, s.gpr[0] as nat % wmod(w));
-        }
-        lemma_rep_exec(ctx, u, w, movs);
-        let m = rep_m(s, w, movs);
-        assert(rep_m(u, w, movs) == m);
-        assert(t == rep_t(u, rep_g(u, w, movs), m));
-        lemma_rep_kept(e, f, s, m, r, o, x, n, lo, h, sl);
-        assert(read64(t, addr(f, Region::Stack, p as int)) == read64(MState { mem: m, ..s }, addr(f, Region::Stack, p as int)));
     }
 }
 

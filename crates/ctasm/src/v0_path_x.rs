@@ -1,13 +1,14 @@
-//! Exec mirror of `elf_v0::v0_path` and of `judge_ctl::{is_term, is_declass}` (CT-ASM PX-ctl): each `==` its spec.
+//! Exec mirror of `elf_v0::v0_path`, `judge_ctl::is_term` and `theorem::decl_w` (CT-ASM PX-ctl): each `==` its spec.
 //! The recursive productions run as loops; a decimal value is kept capped at the name's length plus one, which
 //! decides `ident`'s length check exactly.
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::elf_v0::*;
+use crate::isa::Width;
 #[cfg(verus_keep_ghost)]
-use crate::judge_ctl::{is_declass, is_term};
+use crate::judge_ctl::is_term;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{is_declassify, terminal_paths};
+use crate::theorem::{basic_w, decl_w, declass_arg_w, is_declassify, shim_at, shim_w, terminal_paths};
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -304,20 +305,20 @@ fn declass_path_x(p: &Vec<Vec<u8>>) -> (r: bool)
     p.len() == 3 && eq_bytes(p[1].as_slice(), b"ct") && eq_bytes(p[2].as_slice(), b"declassify")
 }
 
-/// `is_declass(img, t)` if `decl`, else `is_term(img, t)`.
+/// `is_term(img, t)` (`decl` false; the declassify half is `decl_w_x`).
 pub fn sym_at_x(img: &Image, t: u64, decl: bool) -> (r: bool)
-    ensures r == if decl { is_declass(*img, t) } else { is_term(*img, t) },
+    requires !decl,
+    ensures r == is_term(*img, t),
 {
     let mut k = 0;
     while k < img.syms.len()
         invariant k <= img.syms@.len(), forall|k2: int| 0 <= k2 < k ==> !(#[trigger] img.syms@[k2].value == t
-            && (v0_path(img.syms@[k2].name@) matches Some(p) && (if decl { is_declassify(p) } else { terminal_paths().contains(p) }))),
+            && (v0_path(img.syms@[k2].name@) matches Some(p) && terminal_paths().contains(p))),
         decreases img.syms@.len() - k,
     {
         if img.syms[k].value == t {
             if let Some(p) = v0_path_x(img.syms[k].name.as_slice()) {
-                let hit = if decl { declass_path_x(&p) } else { term_path_x(&p) };
-                if hit {
+                if term_path_x(&p) {
                     return true;
                 }
             }
@@ -325,6 +326,82 @@ pub fn sym_at_x(img: &Image, t: u64, decl: bool) -> (r: bool)
         k += 1;
     }
     false
+}
+
+/// `basic_w(c)`.
+fn basic_w_x(c: u8) -> (r: Option<Width>)
+    ensures r == basic_w(c),
+{
+    if c == 104 || c == 97 || c == 98 { Some(Width::W1) }
+    else if c == 116 || c == 115 { Some(Width::W2) }
+    else if c == 109 || c == 108 { Some(Width::W4) }
+    else if c == 121 || c == 120 || c == 106 || c == 105 { Some(Width::W8) }
+    else { None }
+}
+
+/// `declass_arg_w(s)`.
+fn declass_arg_w_x(s: &[u8]) -> (r: Option<Width>)
+    ensures r == declass_arg_w(s@),
+{
+    if !(s.len() >= 3 && s[0] == 95 && s[1] == 82) {
+        return None;
+    }
+    let (p, _) = dec_run_x(s, 2);
+    if p < s.len() && s[p] == 73 {
+        match chain_x(s, p + 1) {
+            Some((q, _)) => if q < s.len() && q + 1 < s.len() && s[q + 1] == 69 { basic_w_x(s[q]) } else { None },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `decl_w(img, t)`: the narrowest declassify instance of known width at `t`.
+pub fn decl_w_x(img: &Image, t: u64) -> (r: Option<Width>)
+    ensures r == decl_w(*img, t),
+{
+    let (mut f1, mut f2, mut f4, mut f8) = (false, false, false, false);
+    let mut k = 0;
+    while k < img.syms.len()
+        invariant
+            k <= img.syms@.len(),
+            f1 == exists|j: int| j < k && #[trigger] shim_at(*img, j, t, Width::W1),
+            f2 == exists|j: int| j < k && #[trigger] shim_at(*img, j, t, Width::W2),
+            f4 == exists|j: int| j < k && #[trigger] shim_at(*img, j, t, Width::W4),
+            f8 == exists|j: int| j < k && #[trigger] shim_at(*img, j, t, Width::W8),
+        decreases img.syms@.len() - k,
+    {
+        let mut hit: Option<Width> = None;
+        if img.syms[k].value == t {
+            if let Some(p) = v0_path_x(img.syms[k].name.as_slice()) {
+                if declass_path_x(&p) {
+                    hit = declass_arg_w_x(img.syms[k].name.as_slice());
+                }
+            }
+        }
+        proof {
+            assert(shim_at(*img, k as int, t, Width::W1) == (hit == Some(Width::W1)));
+            assert(shim_at(*img, k as int, t, Width::W2) == (hit == Some(Width::W2)));
+            assert(shim_at(*img, k as int, t, Width::W4) == (hit == Some(Width::W4)));
+            assert(shim_at(*img, k as int, t, Width::W8) == (hit == Some(Width::W8)));
+        }
+        match hit {
+            Some(Width::W1) => { f1 = true; },
+            Some(Width::W2) => { f2 = true; },
+            Some(Width::W4) => { f4 = true; },
+            Some(Width::W8) => { f8 = true; },
+            _ => {},
+        }
+        k += 1;
+    }
+    proof {
+        assert(f1 == shim_w(*img, t, Width::W1));
+        assert(f2 == shim_w(*img, t, Width::W2));
+        assert(f4 == shim_w(*img, t, Width::W4));
+        assert(f8 == shim_w(*img, t, Width::W8));
+    }
+    if f1 { Some(Width::W1) } else if f2 { Some(Width::W2) } else if f4 { Some(Width::W4) } else if f8 { Some(Width::W8) } else { None }
 }
 
 } // verus!

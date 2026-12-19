@@ -185,28 +185,26 @@ fn fn_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, out: &mut 
     }
 }
 
-/// The caller's widening thresholds for `pc` in context `s`: the `cmp` constants of the innermost code address on the
-/// stack at or above `rsp`. A callee joins its caller's loop counters (callee-saved spills, live registers) once per
+/// The callers' widening thresholds for `pc` in context `s`: the `cmp` constants of every code address on the stack at
+/// or above `rsp` (INF-6: every caller's, not only the nearest; encrypt_rk's `cmp $0xa0,%r13` bounds its r13 spilled two
+/// frames down in `sbox_ct`). A callee joins its caller's loop counters (callee-saved spills, live registers) once per
 /// iteration of the caller, so they need the caller's bounds, which the callee's own constants lack (INF-3:
-/// expand_key's `cmp $0x2d,%rbx` widened to infinity in `sbox_ct`). Only the nearest caller's, and `thr2_x` applies them
+/// expand_key's `cmp $0x2d,%rbx` widened to infinity in `sbox_ct`). `thr2_x` applies them
 /// only to callee-saved registers and stack slots, the values a callee passes through.
 pub fn caller_consts(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, s: &AbsState) -> (r: Vec<i128>) {
     let mut out: Vec<i128> = Vec::new();
     if s.gpr.len() == 16 && matches!(s.gpr[4].kind, Kind::Ptr(Region::Stack)) {
         let sp = s.gpr[4].range.lo;
-        let mut best: Option<(i128, u64)> = None;
         let mut k = 0;
         while k < s.stk.len()
             invariant k <= s.stk.len(),
             decreases s.stk.len() - k,
         {
             if let Kind::Code(x) = s.stk[k].1.kind {
-                let o = s.stk[k].0;
-                if o >= sp && match best { Some((b, _)) => o < b, None => true } { best = Some((o, x)); }
+                if s.stk[k].0 >= sp { fn_consts(img, cache, x, &mut out); }
             }
             k += 1;
         }
-        if let Some((_, x)) = best { fn_consts(img, cache, x, &mut out); }
     }
     out
 }
