@@ -868,7 +868,6 @@ pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
-    hide(alu_res);
     lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
     reveal(post_alu);
     let n = wrap(f.b + nx);

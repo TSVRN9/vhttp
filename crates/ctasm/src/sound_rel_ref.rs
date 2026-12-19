@@ -383,6 +383,25 @@ proof fn lemma_jcc_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MStat
     }
 }
 
+/// `add_facts` keeps what holds: the kept facts and congruences and the added facts.
+proof fn lemma_cat_holds(n: spec_fn(Var) -> int, k: NumRelS, g: Seq<Fact>)
+    requires
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(n, #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(n, #[trigger] k.cong[i]),
+        forall|i: int| 0 <= i < g.len() ==> holds(n, #[trigger] g[i]),
+    ensures
+        forall|x: int| 0 <= x < add_facts(k, g).facts.len() ==> holds(n, #[trigger] add_facts(k, g).facts[x]),
+        forall|x: int| 0 <= x < add_facts(k, g).cong.len() ==> cong_holds(n, #[trigger] add_facts(k, g).cong[x]),
+{
+    let r = add_facts(k, g);
+    assert forall|x: int| 0 <= x < r.facts.len() implies holds(n, #[trigger] r.facts[x]) by {
+        if x >= k.facts.len() { assert(r.facts[x] == g[x - k.facts.len()]); } else { assert(r.facts[x] == k.facts[x]); }
+    }
+    assert forall|x: int| 0 <= x < r.cong.len() implies cong_holds(n, #[trigger] r.cong[x]) by {
+        assert(r.cong[x] == k.cong[x]);
+    }
+}
+
 /// A `jcc` edge's facts.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -413,12 +432,10 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
         lemma_jcc_gen(e, f, a, b, b1, s, t, c, j == 0, k);
     }
     reveal(rel_ok);
-    assert forall|x: int| 0 <= x < r.facts.len() implies holds(nb, #[trigger] r.facts[x]) by {
-        if x >= k.facts.len() { assert(r.facts[x] == g[x - k.facts.len()]); } else { assert(r.facts[x] == k.facts[x]); }
+    assert forall|x: int| 0 <= x < g.len() implies holds(nb, #[trigger] g[x]) by {
+        if !(pc + n >= two64() || tg == next) { assert(g == gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k)); }
     }
-    assert forall|x: int| 0 <= x < r.cong.len() implies cong_holds(nb, #[trigger] r.cong[x]) by {
-        assert(r.cong[x] == k.cong[x]);
-    }
+    lemma_cat_holds(nb, k, g);
 }
 
 // ---- cmovcc ----
