@@ -20,3 +20,9 @@
   restructured to take `(full, acked: bool, la: u64)`, selecting the distance with a mask, so `largest_acked` stays fully
   secret; `pn_encode_len` (outside the roots, as before) does the `match`. The attack tests in crates/ctmir/tests/attack.rs
   run as normal tests: an unmarked `Option`/enum secret is rejected, a marked one passes with its `shape=` label.
+- **Evidence**: on f11db2d7 the attack run reported `root ctattack::fx::atk_secret_enum ok` and
+  `root ctattack::fx::atk_secret_option ok`; with the fix both are rejected (`a1_secret_variant_needs_shape_public`). The
+  shipped ct-check run rejects no other root (14/14 crypto roots, 25/25 glue roots ok); the one fixture with a secret
+  `Option`, `pos_drop_secret_option`, now carries `ct::secret_shape_public(k)` and keeps its pinned verdict. The selftest
+  steps of `pn_len_sel` were 32/32/32 (acked) and 29 (none); they are 31 on all four vectors now, so the variant no longer
+  shows in the step count.

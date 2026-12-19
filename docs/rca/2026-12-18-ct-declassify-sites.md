@@ -18,3 +18,8 @@
   the reader. The stopgap grep (`declassify(\(|::<)`) is gone: scripts/declassify-gate.sh compares the report's
   `declassify` lines one-to-one with TRUSTED.md's `ct-declassify:` rows and reads no source. The attack test
   `two_declassify_on_one_line` runs as a normal test.
+- **Evidence**: on f11db2d7 `atk_two_declass_one_line` gave one `declassify ..#1 lib.rs:<line>` line for two calls; it
+  gives two `declassify ctattack::fx::atk_two_declass_one_line bb<k>` lines now (`a2_two_declassify_on_one_line`).
+  scripts/gate-demos.sh's declassify cases fail on a site with no row, a row with no site, a site listed twice, an old
+  `file:line`-keyed line, a row at another position and a missing `site` line. The shipped crypto report holds the same 10
+  sites as before, re-keyed in TRUSTED.md.
