@@ -35,5 +35,7 @@ A proof obligation is not used because infer is untrusted exec code with no spec
 
 ## Evidence
 
-`key_cert_fill_into` with NUMB5's `rep` frame: before `merge_ts` the gdom stop was g@581f0 (no `r15` fact at
-581e6), after it g@5821f, past the loop's first iteration.
+`key_cert_fill_into` with NUMB5's `rep` frame and a trial `take_eq` tie-break (fewest variables, not shipped): before
+`merge_ts` no `r15` fact was left at 581e6 and the gdom stop was g@581f0; after it `L0 = 16·r15` carried through
+`add %r15,%r15` and the stop was g@5821f, on the loop's second iteration. The shipped configuration (no tie-break)
+still stops at 581f0, for the separate pivot reason recorded in ctasm-numb5-report.md.
