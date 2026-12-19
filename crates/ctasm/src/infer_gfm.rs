@@ -867,18 +867,18 @@ fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fuel: &
     decreases depth,
 {
     if res.len() == 0 { return if need <= 0 { Some((Vec::new(), Vec::new())) } else { None }; }
-    if depth == 0 || !smc(need) { return None; }
+    if depth == 0 || !(-CLIM < need && need < CLIM) { return None; }
     let v = res[0];
     let mut tried: usize = 0;
     let mut k = 0;
     while k < rows.len() && tried < 8
-        invariant k <= rows.len(),
+        invariant k <= rows.len(), depth > 0, -CLIM < need < CLIM,
         decreases rows.len() - k,
     {
         if *fuel == 0 { return None; }
         *fuel = *fuel - 1;
         let r = &rows[k];
-        if smc(r.c) && coef(&r.ts, v.0) == v.1 {
+        if -CLIM < r.c && r.c < CLIM && coef(&r.ts, v.0) == v.1 {
             match ev_comb(res, 1, &r.ts, -1) {
                 Some(res2) => if res2.len() < 4 {
                     tried += 1;
