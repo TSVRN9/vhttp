@@ -915,6 +915,45 @@ fn add_span(c: &mut AbsState, g: &mut GRel, f: Fact) {
     c.rel.facts.push(f);
 }
 
+/// `rows` with each two- or three-term congruence `ts ≡ r (mod 2^64)` of `g` that its terms' windows hold within one
+/// period as its equality (both rows): a join keeps b64's `rdi - r8 ≡ 1` but not `rdi = r8 + 1`, which the edges'
+/// snaps (`jsnap`) give back.
+fn cong_rows(rows: Vec<Row>, g: &GRel) -> Vec<Row> {
+    let mut out = rows;
+    let mut k = 0;
+    while k < g.cs.len() && k < 32
+        invariant k <= g.cs.len(),
+        decreases g.cs.len() - k,
+    {
+        let x = &g.cs[k];
+        let ts = post_of(&x.ts);
+        if x.t == 64 && ts.len() >= 2 && ts.len() <= 3 && -LIM < x.r && x.r < LIM {
+            match (sum_bound(&out, &ts, true), sum_bound(&out, &ts, false)) {
+                (Some((hi, lh, eh)), Some((lo, ll, el))) => if -LIM < hi && hi < LIM && -LIM < lo && lo < LIM {
+                    let m = p2(64);
+                    let dh = (hi - x.r) % m;
+                    let dh = if dh < 0 { dh + m } else { dh };
+                    let dl = (x.r - lo) % m;
+                    let dl = if dl < 0 { dl + m } else { dl };
+                    let (hi2, lo2) = (hi - dh, lo + dl);
+                    if lo2 <= hi2 && -CLIM < hi2 && hi2 < CLIM && -CLIM < lo2 && lo2 < CLIM {
+                        match ev_comb(&ts, -1, &ts, 0) {
+                            Some(nts) => {
+                                out.push(Row { ts: clone_ts(&ts), c: -hi2, li: lh, le: eh });
+                                out.push(Row { ts: nts, c: lo2, li: ll, le: el });
+                            },
+                            None => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
 /// The strongest span fact of `cand` (strongest first) that `rows` entail.
 fn first_ent(rows: &Vec<Row>, cand: &Vec<Fact>, fuel: &mut u64) -> Option<Fact> {
     let mut k = 0;
@@ -954,7 +993,7 @@ fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut G
     let (i, n) = match insn_at_x(img, pc) { Some(x) => x, None => return };
     if n as u64 > u64::MAX - pc || !wf_x(c) || !ranges_ok_x(c) { return; }
     let next = pc + n as u64;
-    let rows = cat_rows(&rows_of(g), &wins(c));
+    let rows = cong_rows(cat_rows(&rows_of(g), &wins(c)), g);
     let ms = mems(i);
     let mut k = 0;
     while k < ms.len()

@@ -862,27 +862,35 @@ fn shares(ts: &Vec<(EV, i128)>, vs: &Vec<EV>) -> bool {
 /// A sum of at most `depth` rows, each with coefficient 1, whose terms are `res` and whose constants add to `need` or
 /// more (so it gives `res + need <= 0`), with its provenance. Goal-directed: each step cancels `res`'s first term
 /// with a row carrying exactly that term, so a span fact's chain through an index and a length (`x - y + 1`,
-/// `y <= L7`, `L7 + p - L2`) is found where FM's capped component is crowded out by other length facts.
+/// `y <= L7`, `L7 + p - L2`) is found where FM's capped component is crowded out by other length facts. A window
+/// (one-variable row) that cancels the term outright costs no depth.
 pub fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)>
-    decreases depth,
+    decreases depth, res.len(),
 {
     if res.len() == 0 { return if need <= 0 { Some((Vec::new(), Vec::new())) } else { None }; }
     if depth == 0 || !(-CLIM < need && need < CLIM) { return None; }
     let v = res[0];
     let mut tried: usize = 0;
+    let n = rows.len();
+    if n > usize::MAX / 4 { return None; }
+    // windows (one-variable rows) first, then rows that shorten the residue, then two-term rows, then the rest
     let mut k = 0;
-    while k < rows.len() && tried < 8
-        invariant k <= rows.len(), depth > 0, -CLIM < need < CLIM,
-        decreases rows.len() - k,
+    while k < 4 * n && tried < 16
+        invariant n <= usize::MAX / 4, k <= 4 * n, n == rows.len(), depth > 0, -CLIM < need < CLIM,
+        decreases 4 * n - k,
     {
         if *fuel == 0 { return None; }
         *fuel = *fuel - 1;
-        let r = &rows[k];
-        if -CLIM < r.c && r.c < CLIM && coef(&r.ts, v.0) == v.1 {
+        let pass = if k < n { 0u8 } else if k < 2 * n { 1u8 } else if k < 3 * n { 2u8 } else { 3u8 };
+        let r = &rows[if k < n { k } else if k < 2 * n { k - n } else if k < 3 * n { k - 2 * n } else { k - 3 * n }];
+        if (r.ts.len() == 1) == (pass == 0) && (pass < 2 || (r.ts.len() == 2) == (pass == 2)) && -CLIM < r.c && r.c < CLIM
+            && coef(&r.ts, v.0) == v.1 {
             match ev_comb(res, 1, &r.ts, -1) {
-                Some(res2) => if res2.len() < 4 {
+                Some(res2) => if res2.len() < 4 && (pass == 0 || (res2.len() < res.len()) == (pass == 1)) {
                     tried += 1;
-                    match chain(rows, &res2, need - r.c, depth - 1, fuel) {
+                    // a window that cancels the term outright costs no depth
+                    let d2 = if pass == 0 && res2.len() < res.len() { depth } else { depth - 1 };
+                    match chain(rows, &res2, need - r.c, d2, fuel) {
                         Some((li, le)) => match (ix_comb(&li, 1, &r.li, 1), ix_comb(&le, 1, &r.le, 1)) {
                             (Some(li2), Some(le2)) => { return Some((li2, le2)); },
                             _ => {},
