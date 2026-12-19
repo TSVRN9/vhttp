@@ -480,9 +480,8 @@ pub proof fn lemma_state_loaded(img: Image, b: u64, mem0: Map<u64, u8>, w0: Set<
     let s = st_of(img, b, mem0, w0, sym, seed, d, ret);
     assert forall|a: u64| #[trigger] covers(img, b, a as int) implies {
         &&& s.mem.dom().contains(a)
-        &&& mem_byte(img, b, a as int, img.rels@.len()) matches Some(v) ==> s.mem[a] == v
-        &&& s.wr.contains(a) <==> (img.segs@[seg_idx(img, b, a as int, img.segs@.len())].w
-            && !((b as int + img.relro_lo as int) <= (a as int) && (a as int) < (b as int + img.relro_hi as int)))
+        &&& !crate::elf::img_w(img, b, a as int) ==> (mem_byte(img, b, a as int, img.rels@.len()) matches Some(v) ==> s.mem[a] == v)
+        &&& s.wr.contains(a) <==> crate::elf::img_w(img, b, a as int)
     } by {
         lemma_covers_lt(img, b, a as int);
         lemma_urange(rsp0() as int - d, rsp0() as int + 8 + 8 * sa, a);

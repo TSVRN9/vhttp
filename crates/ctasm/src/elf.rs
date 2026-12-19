@@ -367,13 +367,19 @@ pub open spec fn mem_byte(img: Image, b: u64, a: int, n: nat) -> Option<u8>
 /// (GLOB_DAT, JUMP_SLOT) and IRELATIVE slots hold values the model does not fix. The image's addresses are mapped;
 /// `mem` and `w` are unconstrained elsewhere (the stack and the views live there). A base at which a segment
 /// would wrap the address space is not a load.
+/// Address `a` of the image loaded at `b` is writable once loaded: the segment the loader maps there (`seg_idx`) is
+/// writable and `a` is outside RELRO. Code outside the root may have changed such a byte, so `loaded` fixes none.
+pub open spec fn img_w(img: Image, b: u64, a: int) -> bool {
+    img.segs@[seg_idx(img, b, a, img.segs@.len())].w
+        && !((b as int + img.relro_lo as int) <= a && a < (b as int + img.relro_hi as int))
+}
+
 pub open spec fn loaded(img: Image, b: u64, mem: Map<u64, u8>, w: Set<u64>) -> bool {
     &&& forall|k: int| 0 <= k < img.segs@.len() ==> #[trigger] img.segs@[k].vaddr as int + img.segs@[k].memsz as int + b as int <= two64()
     &&& forall|a: u64| #[trigger] covers(img, b, a as int) ==> {
         &&& mem.dom().contains(a)
-        &&& mem_byte(img, b, a as int, img.rels@.len()) matches Some(v) ==> mem[a] == v
-        &&& w.contains(a) <==> (img.segs@[seg_idx(img, b, a as int, img.segs@.len())].w
-            && !((b as int + img.relro_lo as int) <= (a as int) && (a as int) < (b as int + img.relro_hi as int)))
+        &&& !img_w(img, b, a as int) ==> (mem_byte(img, b, a as int, img.rels@.len()) matches Some(v) ==> mem[a] == v)
+        &&& w.contains(a) <==> img_w(img, b, a as int)
     }
 }
 

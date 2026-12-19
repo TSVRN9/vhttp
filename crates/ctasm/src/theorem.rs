@@ -8,6 +8,10 @@ use crate::elf::{v0_path, Image, Rel, Sym};
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
 use crate::seed::*;
+#[cfg(verus_keep_ghost)]
+use crate::elf_v0::{chain, dec_run};
+#[cfg(verus_keep_ghost)]
+use crate::isa::Width;
 use vstd::prelude::*;
 
 verus! {
@@ -32,12 +36,57 @@ pub open spec fn terminal_paths() -> Set<Seq<Seq<u8>>> {
 /// A declassify shim's path: `<crate>::ct::declassify`, any instance (CTASM-R13).
 pub open spec fn is_declassify(p: Seq<Seq<u8>>) -> bool { p.len() == 3 && p[1] == b"ct"@ && p[2] == b"declassify"@ }
 
+/// A v0 basic-type letter of `ct::Declassifiable` (`u8 h`, `i8 a`, `bool b`, `u16 t`, `i16 s`, `u32 m`, `i32 l`,
+/// `u64 y`, `i64 x`, `usize j`, `isize i`) and its byte width on x86-64.
+pub open spec fn basic_w(c: u8) -> Option<Width> {
+    if c == 104 || c == 97 || c == 98 { Some(Width::W1) }
+    else if c == 116 || c == 115 { Some(Width::W2) }
+    else if c == 109 || c == 108 { Some(Width::W4) }
+    else if c == 121 || c == 120 || c == 106 || c == 105 { Some(Width::W8) }
+    else { None }
+}
+
+/// The argument width of a declassify instance, from its v0 name: `<c>::ct::declassify::<T>` mangles as
+/// `_R I <path> T E ..` with `T` a basic-type letter (CTASM-R13). `None` for any other name: the psABI leaves the bits
+/// of `rdi` above `T` undefined, so only an instance whose `T` is known declassifies anything.
+pub open spec fn declass_arg_w(sym: Seq<u8>) -> Option<Width> {
+    if sym.len() >= 3 && sym[0] == 95 && sym[1] == 82 {
+        let p = dec_run(sym, 2, 0).0;
+        if 0 <= p < sym.len() && sym[p] == 73 {
+            match chain(sym, p + 1) {
+                Some((q, _)) => if 0 <= q && q + 1 < sym.len() && sym[q + 1] == 69 { basic_w(sym[q]) } else { None },
+                None => None,
+            }
+        } else { None }
+    } else { None }
+}
+
+/// Symbol `k` is a declassify instance of argument width `w` at image offset `x`.
+pub open spec fn shim_at(img: Image, k: int, x: u64, w: Width) -> bool {
+    &&& 0 <= k < img.syms@.len() && img.syms@[k].value == x
+    &&& v0_path(img.syms@[k].name@) matches Some(p) && is_declassify(p)
+    &&& declass_arg_w(img.syms@[k].name@) == Some(w)
+}
+
+pub open spec fn shim_w(img: Image, x: u64, w: Width) -> bool { exists|k: int| #[trigger] shim_at(img, k, x, w) }
+
+/// The width a call to image offset `x` declassifies: the narrowest instance there (instances folded to one address
+/// release only the narrowest's bits); `None` if no declassify instance of known width is there.
+pub open spec fn decl_w(img: Image, x: u64) -> Option<Width> {
+    if shim_w(img, x, Width::W1) { Some(Width::W1) }
+    else if shim_w(img, x, Width::W2) { Some(Width::W2) }
+    else if shim_w(img, x, Width::W4) { Some(Width::W4) }
+    else if shim_w(img, x, Width::W8) { Some(Width::W8) }
+    else { None }
+}
+
 /// The run context at base `b`: the addresses of terminal and declassify symbols, and the import slots.
 pub open spec fn ctx_of(img: Image, b: u64) -> Ctx {
     let at = |s: Sym| wrap(b as int + s.value as int);
     Ctx {
         term: img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p)).map_values(at).to_set(),
-        declass: img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && is_declassify(p)).map_values(at).to_set(),
+        declass: Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && is_declassify(p)
+            && declass_arg_w(s.name@) is Some).map_values(at).to_set(), |a: u64| decl_w(img, wrap(a as int - b as int))->Some_0),
         import_slots: img.rels@.filter(|r: Rel| r.kind is GlobDat || r.kind is JumpSlot)
             .map_values(|r: Rel| wrap(b as int + r.off as int)).to_set(),
     }

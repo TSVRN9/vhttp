@@ -35,9 +35,10 @@ verus! {
 
 // ---- the code at an image offset ----
 
-/// The byte at image offset `o` if it is the same at every load base: inside a segment and under no relocation.
+/// The byte at image offset `o` if it is the same at every load base and every entry: inside a segment, not writable
+/// once loaded, and under no relocation.
 pub open spec fn code_byte(img: Image, o: int) -> Option<u8> {
-    if covers(img, 0, o) && forall|k: int| 0 <= k < img.rels@.len() ==> !(#[trigger] img.rels@[k].off as int <= o
+    if covers(img, 0, o) && !crate::elf::img_w(img, 0, o) && forall|k: int| 0 <= k < img.rels@.len() ==> !(#[trigger] img.rels@[k].off as int <= o
         && o < img.rels@[k].off as int + 8) {
         Some(mem_byte(img, 0, o, 0)->Some_0)
     } else {

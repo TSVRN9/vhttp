@@ -185,7 +185,7 @@ pub proof fn lemma_agree_xfer_alu_mov(e: Env, f: Frame, a: AbsSt, a1: AbsSt, s1:
     assert forall|j: int| 0 <= j < a1.stk.len() implies slot_eq(e, f, #[trigger] a1.stk[j], t1, t2) by {
         assert(slot_eq(e, f, a.stk[j], s1, s2));
     }
-    assert forall|x: u64| #[trigger] in_image(e.img, f.b, x) implies t1.mem[x] == t2.mem[x] by {
+    assert forall|x: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, x) implies t1.mem[x] == t2.mem[x] by {
         assert(s1.mem[x] == s2.mem[x]);
     }
 }

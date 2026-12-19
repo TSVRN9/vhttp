@@ -30,6 +30,9 @@ pub open spec fn count_of(s: MState, c: Count) -> u64 {
     match c { Count::Imm(k) => k as u64, Count::Cl => (s.gpr[1] as nat % 256) as u64, Count::One => 1 }
 }
 
+/// A `Jcc`'s direction as its data operand: 1 taken, 0 not taken (an undefined flag faults the step, so 0 is moot).
+pub open spec fn jcc_dir(b: Option<bool>) -> u64 { if b == Some(true) { 1 } else { 0 } }
+
 pub open spec fn data_operands(i: Instr, s: MState) -> Seq<u64> {
     match i {
         Instr::Alu { w, dst, src, .. } => seq![rv(s, dst, w), rv(s, src, w)],
@@ -51,15 +54,20 @@ pub open spec fn data_operands(i: Instr, s: MState) -> Seq<u64> {
         Instr::Sse { dst, src, .. } => xv(s, dst) + xv(s, src),
         Instr::RepMovs { .. } => seq![s.gpr[1]],
         Instr::RepStos { .. } => seq![s.gpr[0], s.gpr[1]],
+        // the branch's direction, which the predictor records even when the target is the fall-through
+        Instr::Jcc { c, .. } => seq![jcc_dir(cond(c, s.flags))],
         _ => seq![],
     }
 }
 
-/// `Setcc`, `Pop`, direct transfers, `Ret`, `Ud2` and `Nop` have no data operand; an ALU form has two.
+/// `Setcc`, `Pop`, direct `call`/`jmp`, `Ret`, `Ud2` and `Nop` have no data operand; an ALU form has two; a `Jcc` has
+/// its direction.
 proof fn witness_data(s: MState)
     ensures
         data_operands(Instr::Nop, s) == Seq::<u64>::empty(),
         data_operands(Instr::Alu { op: Alu::Add, w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Imm(5) }, s).len() == 2,
+        cond(Cond::E, s.flags) == Some(true) ==> data_operands(Instr::Jcc { c: Cond::E, t: 0 }, s) == seq![1u64],
+        cond(Cond::E, s.flags) == Some(false) ==> data_operands(Instr::Jcc { c: Cond::E, t: 0 }, s) == seq![0u64],
 {
 }
 

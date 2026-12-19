@@ -3,7 +3,7 @@
 //! entry hypotheses H1-H6 (`entry_ok`) and public agreement (`pub_eq`) the theorem quantifies over. Only the public
 //! parts of a seed carry soundness; everything a seed does not name is secret.
 #[cfg(verus_keep_ghost)]
-use crate::elf::{covers, loaded};
+use crate::elf::{covers, img_w, loaded};
 #[cfg(verus_keep_ghost)]
 use crate::elf::Image;
 use crate::isa::*;
@@ -114,6 +114,10 @@ pub open spec fn in_stack(s: MState, seed: Seed, d: nat, a: u64) -> bool {
 /// `a` is one of the image's addresses at base `b`, the ones `loaded` fixes.
 pub open spec fn in_image(img: Image, b: u64, a: u64) -> bool { covers(img, b, a as int) }
 
+/// `a` is a read-only image address at base `b`: covered and not writable once loaded. Only these bytes are the ELF's
+/// at every entry; a writable one (`.data`, `.bss`) holds whatever the process stored there.
+pub open spec fn in_image_ro(img: Image, b: u64, a: u64) -> bool { in_image(img, b, a) && !img_w(img, b, a as int) }
+
 /// The lower canonical half: every user address is below 2^47.
 pub open spec fn user_top() -> int { 0x8000_0000_0000 }
 
@@ -154,7 +158,8 @@ pub open spec fn entry_ok(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d:
 }
 
 /// H5: two entry states agree on every public input (§10): rip, rsp and the return address; each public scalar's
-/// low bytes; every view's pointer and length; every public view's bytes; the image's bytes.
+/// low bytes; every view's pointer and length; every public view's bytes; the image's read-only bytes (a writable
+/// image byte is secret: code outside the root may have stored anything there).
 pub open spec fn pub_eq(img: Image, b: u64, seed: Seed, s1: MState, s2: MState) -> bool {
     let vs = seed.views@;
     let pb = seed.pub_bytes@;
@@ -166,7 +171,7 @@ pub open spec fn pub_eq(img: Image, b: u64, seed: Seed, s1: MState, s2: MState) 
     }
     &&& forall|k: int| 0 <= k < vs.len() ==> #[trigger] view_at(s1, vs[k]) == view_at(s2, vs[k])
     &&& forall|k: int, a: u64| 0 <= k < vs.len() && !vs[k].secret && #[trigger] in_view(s1, vs[k], a) ==> s1.mem[a] == s2.mem[a]
-    &&& forall|a: u64| #[trigger] in_image(img, b, a) ==> s1.mem[a] == s2.mem[a]
+    &&& forall|a: u64| #[trigger] in_image_ro(img, b, a) ==> s1.mem[a] == s2.mem[a]
 }
 
 pub open spec fn pow256(n: nat) -> int
