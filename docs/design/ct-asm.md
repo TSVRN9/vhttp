@@ -435,8 +435,8 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
 - the ELF bytes are `elf_image` of one image;
 - the dump decodes (ctmir's statement) to `m` and the manifests to `pol` (ctmir's `policy_of`);
 - the declassify calls are bound to the dumps (`decl_bind::decl_bound`, CTASM-STMT2):
-  - every direct call to a declassify shim in the image lies in the one symbol of a dumped fn whose MIR calls a
-    `declassify` path;
+  - every direct call to a declassify shim in the image lies in the one symbol of a fn of a dumped crate (in that
+    crate's own dump) whose MIR calls a `declassify` path;
   - each such fn is `#[inline(never)]` and either ships no symbol, or ships one symbol (no clone). The number of calls
     is not bound: a site whose call became a tail `jmp` releases nothing, and a duplicated call is the same site.
 

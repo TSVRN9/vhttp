@@ -32,6 +32,10 @@ Python or shell gate" is open work, and here it was not even recorded.
   - Every offset where `insn_at` decodes a direct call to a declassify shim of known width lies in `[value,
     value + size)` of the one symbol of a dumped instance whose MIR calls a policy `declassify` path.
   - Each such instance is `#[inline(never)]` and either has no symbol (and no clone) or one symbol (no clone).
+  - A reviewed fn is an instance of the dump's own crate (`local`: the dump has its item, so its attributes). Each dump
+    also holds other crates' fns its closure reaches (tls's has `crypto::p256::p256_ecdh`), with no attributes there;
+    the first real-build run failed on those. Such a fn is reviewed in its own crate's dump, and if that crate had no
+    dump its calls would bind to no range, so the check would still fail closed.
   - The script's per-fn call count is not carried over. The real build showed why it is no part of the guarantee:
     `gcm::tag_ne` tail-calls its shim (`jmp`), which the statement does not treat as a release, so the count was 0
     against 1 MIR site and the check failed closed for nothing. A duplicated call is the same site, and a lost call

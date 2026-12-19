@@ -1,6 +1,7 @@
 //! The declassify binding (CTASM-STMT2; replaces scripts/declassify-binary.sh). The judge releases a value at every
 //! direct call to a declassify shim (`theorem::decl_w`). `decl_bound` ties those calls to the dumps' MIR:
-//! - every such call in the image lies in the symbol of a dumped fn whose MIR calls a shim (a reviewed fn);
+//! - every such call in the image lies in the symbol of a dumped fn of the dump's own crate whose MIR calls a shim (a
+//!   reviewed fn);
 //! - each reviewed fn is `#[inline(never)]` and either ships no symbol or one symbol (no clone).
 //!
 //! So each release in the binary is one of the MIR's declassify sites: no other fn's code sits in a reviewed fn's
@@ -69,7 +70,16 @@ pub open spec fn fn_range(img: Image, name: Seq<u8>, lo: int, hi: int) -> bool {
         && forall|j: int| 0 <= j < img.syms@.len() && j != q ==> !same_root_name(#[trigger] img.syms@[j].name@, name)
 }
 
-pub open spec fn reviewed(m: MirCrate, pol: Policy, i: nat) -> bool { i < m.insts@.len() && mir_dcalls(m, pol, i) > 0 }
+/// Instance `i` is of a fn item of `m`'s own crate (the dump holds its attributes, `pipeline::inline_never`).
+pub open spec fn local(m: MirCrate, i: nat) -> bool {
+    exists|k: int| 0 <= k < m.items@.len() && #[trigger] m.items@[k].def == m.insts@[i as int].def
+}
+
+/// Instance `i` is of `m`'s own crate and its MIR calls a declassify shim. An instance of another crate's fn is
+/// reviewed in that crate's dump; if that crate has no dump, its calls bind to no range and `decl_bound` fails.
+pub open spec fn reviewed(m: MirCrate, pol: Policy, i: nat) -> bool {
+    i < m.insts@.len() && local(m, i) && mir_dcalls(m, pol, i) > 0
+}
 
 /// What the binary holds of reviewed fn `i`: no inlined copy, and no symbol or one (no clone).
 pub open spec fn bound_ok(img: Image, m: MirCrate, pol: Policy, i: nat) -> bool {
@@ -246,9 +256,27 @@ fn in_ranges_x(rs: &Vec<(u64, u64)>, o: u64) -> (r: bool)
     false
 }
 
-/// `decl_bound`, checked: the reviewed fns' symbols, then a scan of every image offset.
-pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
-    ensures r ==> decl_bound(*img, ms@, *pol),
+/// `local(m, i)`, exactly.
+fn local_x(m: &MirCrate, i: usize) -> (r: bool)
+    requires i < m.insts@.len(),
+    ensures r == local(*m, i as nat),
+{
+    let mut k: usize = 0;
+    while k < m.items.len()
+        invariant i < m.insts@.len(), k <= m.items@.len(),
+            forall|kk: int| 0 <= kk < k ==> #[trigger] m.items@[kk].def != m.insts@[i as int].def,
+        decreases m.items.len() - k,
+    {
+        if m.items[k].def == m.insts[i].def { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// The reviewed fns' symbol ranges, each `rev_range`, once every reviewed fn is `bound_ok`; `None` otherwise.
+fn ranges_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: Option<Vec<(u64, u64)>>)
+    ensures r matches Some(rs) ==> (forall|kk: int, i: nat| 0 <= kk < ms@.len() && #[trigger] reviewed(ms@[kk], *pol, i) ==> bound_ok(*img, ms@[kk], *pol, i))
+        && forall|q: int| 0 <= q < rs@.len() ==> #[trigger] rev_range(*img, ms@, *pol, rs@[q].0 as int, rs@[q].1 as int),
 {
     let mut rs: Vec<(u64, u64)> = Vec::new();
     let mut k: usize = 0;
@@ -270,12 +298,12 @@ pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
             decreases m.insts.len() - i,
         {
             let c = mir_dcalls_x(m, pol, i);
-            if c > 0 {
-                if !inline_never_x(m, i) { return false; }
+            if c > 0 && local_x(m, i) {
+                if !inline_never_x(m, i) { return None; }
                 match &m.insts[i].mangled {
-                    None => { return false; },
+                    None => { return None; },
                     Some(nm) => match sym_range_x(img, nm) {
-                        SymR::Bad => { return false; },
+                        SymR::Bad => { return None; },
                         SymR::Absent => {},
                         SymR::At(lo, hi) => {
                             proof {
@@ -293,36 +321,54 @@ pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
         }
         k += 1;
     }
+    Some(rs)
+}
+
+/// Every declassify call in segment `s` lies in one of `rs`'s ranges (`false` also when a decode fails closed).
+fn seg_scan_x(img: &Image, rs: &Vec<(u64, u64)>, s: usize) -> (r: bool)
+    requires s < img.segs@.len(),
+    ensures r ==> forall|p: u64| #[trigger] seg_hit(*img, 0, s as int, p as int) && #[trigger] dcall(*img, p)
+        ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= p < rs@[j].1,
+{
+    let lo = img.segs[s].vaddr;
+    let n = img.segs[s].memsz;
+    if lo > u64::MAX - n { return false; }
+    let mut o: u64 = lo;
+    let end = lo + n;
+    while o < end
+        invariant
+            s < img.segs@.len(), lo == img.segs@[s as int].vaddr, n == img.segs@[s as int].memsz, end == lo + n,
+            lo <= o <= end,
+            forall|p: u64| lo <= p < o && #[trigger] dcall(*img, p) ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= p < rs@[j].1,
+        decreases end - o,
+    {
+        let b = match is_dcall_x(img, o) { None => return false, Some(b) => b };
+        if b && !in_ranges_x(rs, o) { return false; }
+        proof {
+            assert forall|p: u64| lo <= p < o + 1 && #[trigger] dcall(*img, p)
+                implies exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= p < rs@[j].1 by {
+                if p == o { assert(b); }
+            }
+        }
+        o += 1;
+    }
+    true
+}
+
+/// `decl_bound`, checked: the reviewed fns' symbols, then a scan of every image offset.
+pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
+    ensures r ==> decl_bound(*img, ms@, *pol),
+{
+    let rs = match ranges_x(img, ms, pol) { Some(rs) => rs, None => return false };
     let mut s: usize = 0;
     while s < img.segs.len()
         invariant
             s <= img.segs@.len(),
-            forall|q: int| 0 <= q < rs@.len() ==> #[trigger] rev_range(*img, ms@, *pol, rs@[q].0 as int, rs@[q].1 as int),
             forall|o: u64, q: int| 0 <= q < s && #[trigger] seg_hit(*img, 0, q, o as int) && #[trigger] dcall(*img, o)
                 ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= o < rs@[j].1,
         decreases img.segs.len() - s,
     {
-        let lo = img.segs[s].vaddr;
-        let n = img.segs[s].memsz;
-        if lo > u64::MAX - n { return false; }
-        let mut o: u64 = lo;
-        let end = lo + n;
-        while o < end
-            invariant
-                s < img.segs@.len(), lo == img.segs@[s as int].vaddr, n == img.segs@[s as int].memsz, end == lo + n,
-                lo <= o <= end,
-                forall|q: int| 0 <= q < rs@.len() ==> #[trigger] rev_range(*img, ms@, *pol, rs@[q].0 as int, rs@[q].1 as int),
-                forall|p: u64, q: int| 0 <= q < s && #[trigger] seg_hit(*img, 0, q, p as int) && #[trigger] dcall(*img, p)
-                    ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= p < rs@[j].1,
-                forall|p: u64| lo <= p < o && #[trigger] dcall(*img, p) ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= p < rs@[j].1,
-            decreases end - o,
-        {
-            match is_dcall_x(img, o) {
-                None => { return false; },
-                Some(b) => if b && !in_ranges_x(&rs, o) { return false; },
-            }
-            o += 1;
-        }
+        if !seg_scan_x(img, &rs, s) { return false; }
         s += 1;
     }
     proof {
