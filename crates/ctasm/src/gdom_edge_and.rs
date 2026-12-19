@@ -38,7 +38,7 @@ use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, lemma_pow2_unfold, p
 verus! {
 
 /// `tzc(m, k)` low bits of `m` are 0.
-proof fn lemma_tzc(m: u64, k: nat)
+pub(crate) proof fn lemma_tzc(m: u64, k: nat)
     ensures tzc(m, k) <= k, m as int % pow2(tzc(m, k)) as int == 0,
     decreases k,
 {
@@ -121,7 +121,7 @@ proof fn lemma_and_val(i: Instr, u: MState, t: MState, d: Gpr, y: Gpr)
 proof fn lemma_and_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, d: Gpr, y: Gpr)
     requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), s.gpr.len() == 16,
         i == (Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) }),
-        crate::sem::step(crate::theorem::ctx_of(e.img, f.b), s) matches crate::sem::StepOut::Next(t1, _) && t1 == t,
+        crate::sem::step(crate::theorem::ctx_of(e.img, e.seed, f.b), s) matches crate::sem::StepOut::Next(t1, _) && t1 == t,
     ensures t.gpr[gi(d)] == s.gpr[gi(d)] & s.gpr[gi(y)],
 {
     hide(crate::sem::step);

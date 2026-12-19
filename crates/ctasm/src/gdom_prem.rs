@@ -294,8 +294,36 @@ pub open spec fn edge_pi(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) 
     }
 }
 
+/// TEST-BIT's modulus for `test x, k` at width `w`, `km` the `w`-wide `k`: the low bits `km` sets from bit 0, at most
+/// `w`'s.
+pub open spec fn tst_t(w: Width, km: u64) -> nat {
+    let t = tzc(!km, 63);
+    if t <= 8 * width_bytes(w) { t } else { 8 * width_bytes(w) }
+}
+
+/// TEST-BIT (NUM-D): a `jcc` edge after `test x, k` (`TestK`, an immediate; SDM TEST: ZF is `x & k == 0` at width
+/// `w`). On the `==` edge `x`'s low `tst_t` bits are 0 (`km` sets them all); on the `!=` edge of `km == 1`, `x` is
+/// odd. Over `Pre(x)` (a `jcc` writes no register), `x` read as its unsigned value (`uvl`).
+pub open spec fn p_tst(i: Instr, pc: u64, n: nat, a: AbsSt, j: int) -> Seq<LC<EV>> {
+    match (jrel(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::TestK { w, a: x, k })) => if w != Width::W16 && uvl(a.gpr[gi(x)]) {
+            let km = (k as int % crate::sem_core::wmod(w) as int) as u64;
+            if r is Eq && tst_t(w, km) >= 1 {
+                seq![LC { ts: seq![(EV::Pre(Var::G(x)), 1int)], t: tst_t(w, km), r: 0 }]
+            } else if r is Ne && km == 1 {
+                seq![LC { ts: seq![(EV::Pre(Var::G(x)), 1int)], t: 1, r: 1 }]
+            } else {
+                seq![]
+            }
+        } else {
+            seq![]
+        },
+        _ => seq![],
+    }
+}
+
 pub open spec fn p_edge(i: Instr, pc: u64, n: nat, a: AbsSt, j: int, b: AbsSt) -> Prem {
-    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b) + p_imm(i, pc, n, a, j, b), pe: seq![], pc: seq![] }
+    Prem { pi: edge_pi(i, pc, n, a, j, b) + p_car(i, pc, n, a, j, b) + p_imm(i, pc, n, a, j, b), pe: seq![], pc: p_tst(i, pc, n, a, j) }
 }
 
 /// The nonzero linear form edge `j` gives (`p - q` on a `!=` edge of a compare, `x` of a `test`), for j2.

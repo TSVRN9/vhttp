@@ -200,7 +200,8 @@ pub open spec fn flag_ok(t: FlagT, x: Option<bool>) -> bool { t is Undef || x is
 
 /// The flags are those of the recorded comparison on the named registers' current values: `cmp a, b` sets CF to
 /// `a < b` and ZF to `a == b` (unsigned, `w`-wide), `test a, a` and a result in `a` set ZF to `a == 0`, a slot
-/// comparison is `slot_cmp`, a carry fact (`Car`) ZF as a result and CF by `car_cf`. What `judge_ctl::refine` reads.
+/// comparison is `slot_cmp`, a carry fact (`Car`) ZF as a result and CF by `car_cf`, `test a, k` (`TestK`) ZF as
+/// `alu_val`'s `a & k`. What `judge_ctl::refine` reads.
 pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool {
     match c {
         None => true,
@@ -222,7 +223,13 @@ pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool
             s.flags.zf == Some(s.gpr[gpr_index(a) as int] as int % wmod(w) as int == 0),
         Some(CmpFact::Slot { a, o, swap }) => slot_cmp(e, f, o as int, swap, s.gpr[gpr_index(a) as int], s.flags, s.mem),
         Some(CmpFact::Car { a, b, sub }) => car_ok(sub, s.gpr[gpr_index(a) as int], opv(b, s.gpr), s.flags),
+        Some(CmpFact::TestK { w, a, k }) => s.flags.zf == Some(tst_z(w, s.gpr[gpr_index(a) as int], k)),
     }
+}
+
+/// `test x, k` (an immediate, `w`-wide) sets ZF: `x & k` is 0 at width `w` (SDM TEST, `sem_alu::alu_exec`'s reads).
+pub open spec fn tst_z(w: Width, x: u64, k: i64) -> bool {
+    crate::sem_alu::alu_val(Alu::Test, w, (x as nat % wmod(w)) as u64, (k as int % wmod(w) as int) as u64, false) as nat % wmod(w) == 0
 }
 
 /// A carry fact's second operand: a register's value or an immediate's 64-bit value.

@@ -438,6 +438,8 @@ pub fn eq_cmp(a: Option<CmpFact>, b: Option<CmpFact>) -> (r: bool)
             eq_gpr(a1, a2) && o1 == o2 && x1 == x2,
         (Some(CmpFact::Car { a: a1, b: b1, sub: x1 }), Some(CmpFact::Car { a: a2, b: b2, sub: x2 })) =>
             eq_gpr(a1, a2) && eq_opnd(b1, b2) && x1 == x2,
+        (Some(CmpFact::TestK { w: w1, a: a1, k: k1 }), Some(CmpFact::TestK { w: w2, a: a2, k: k2 })) =>
+            eq_width(w1, w2) && eq_gpr(a1, a2) && k1 == k2,
         _ => false,
     }
 }

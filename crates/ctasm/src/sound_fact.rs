@@ -396,6 +396,17 @@ pub proof fn lemma_car_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u
     reveal(car_ok);
 }
 
+/// NUM-D: `test r, k` (an immediate) sets ZF from `r & k` at its width (SDM TEST), and writes no register.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tstk_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, w: Width, r: Gpr, k: i64)
+    requires gen(e, a, i, nx) == Some(CmpFact::TestK { w, a: r, k }), exec_instr(ctx, i, s) is Some, s.gpr.len() == 16,
+    ensures cmp_ok(e, f, Some(CmpFact::TestK { w, a: r, k }), exec_instr(ctx, i, s)->Some_0.0),
+{
+    assert(i == Instr::Alu { op: Alu::Test, w, dst: Opnd::Reg(r), src: Opnd::Imm(k) });
+    lemma_gpr_of(r);
+    assert(exec_instr(ctx, i, s) == alu_exec(i, s));
+}
+
 /// An 8-byte read of `m` at the exact stack slot `o` reads the slot, inside the stack.
 #[verifier::spinoff_prover]
 pub proof fn lemma_slot_read(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, nx: u64, o: i128)
@@ -531,6 +542,7 @@ pub proof fn lemma_fin_cmp(e: Env, f: Frame, ctx: Ctx, i: Instr, nx: u64, a: Abs
             Some(CmpFact::Res { w, a: r }) => lemma_res_flags(e, f, ctx, a, i, nx, s, w, r),
             Some(CmpFact::Slot { a: x, o, swap }) => lemma_slot_gen(e, f, ctx, a, i, nx, s, x, o, swap),
             Some(CmpFact::Car { a: r, b, sub }) => lemma_car_gen(e, f, ctx, a, i, nx, s, r, b, sub),
+            Some(CmpFact::TestK { w, a: r, k }) => lemma_tstk_gen(e, f, ctx, a, i, nx, s, w, r, k),
             Some(_) => {
                 assert(false) by { assert(gen(e, a, i, nx) is None || gen(e, a, i, nx)->Some_0 is Res || gen(e, a, i, nx)->Some_0 is Slot); }
             },

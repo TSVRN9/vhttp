@@ -371,6 +371,7 @@ proof fn lemma_p_edge1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
         Instr::Jcc { c, t: tg } => {
             lemma_edge_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
             lemma_imm_jcc(e, f, pc, a, s, c, tg, n, succ, t, j);
+            crate::gdom_edge_test::lemma_edge_test(e, f, pc, a, s, c, tg, n, succ, t, j);
         },
         Instr::Cmov { .. } => lemma_edge_cmov(e, f, pc, a, s, i, n, succ, t, j),
         _ => {},
@@ -486,11 +487,13 @@ proof fn lemma_p_edge_cat(n2: spec_fn(EV) -> int, i: Instr, pc: u64, n: nat, a: 
         prem_holds(n2, Prem { pi: edge_pi(i, pc, n, a, j, b), pe: seq![], pc: seq![] }),
         forall|k: int| 0 <= k < p_car(i, pc, n, a, j, b).len() ==> gholds(n2, #[trigger] p_car(i, pc, n, a, j, b)[k]),
         forall|k: int| 0 <= k < p_imm(i, pc, n, a, j, b).len() ==> gholds(n2, #[trigger] p_imm(i, pc, n, a, j, b)[k]),
+        forall|k: int| 0 <= k < p_tst(i, pc, n, a, j).len() ==> gcong(n2, #[trigger] p_tst(i, pc, n, a, j)[k]),
     ensures prem_holds(n2, p_edge(i, pc, n, a, j, b)),
 {
     hide(edge_pi);
     hide(p_car);
     hide(p_imm);
+    hide(p_tst);
     let (x, y, z) = (edge_pi(i, pc, n, a, j, b), p_car(i, pc, n, a, j, b), p_imm(i, pc, n, a, j, b));
     let pp = Prem { pi: x, pe: seq![], pc: seq![] };
     assert forall|k: int| 0 <= k < x.len() implies gholds(n2, #[trigger] x[k]) by { assert(gholds(n2, pp.pi[k])); }
@@ -498,7 +501,7 @@ proof fn lemma_p_edge_cat(n2: spec_fn(EV) -> int, i: Instr, pc: u64, n: nat, a: 
     assert forall|k: int| 0 <= k < z.len() implies gholds(n2, #[trigger] z[k]) by { assert(gholds(n2, p_imm(i, pc, n, a, j, b)[k])); }
     lemma_cat_holds(n2, x + y, z);
     let q = p_edge(i, pc, n, a, j, b);
-    assert(q.pi == x + y + z && q.pe.len() == 0 && q.pc.len() == 0);
+    assert(q.pi == x + y + z && q.pe.len() == 0 && q.pc == p_tst(i, pc, n, a, j));
 }
 
 /// `imm_lf(r, x, k)` holds when `x r k` does of `x`'s value after the edge.

@@ -260,7 +260,7 @@ fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
 }
 
 /// `tzc(m, 63)` and `2^tzc(m, 63)`.
-fn tzc_x(m: u64) -> (r: (u8, u64))
+pub(crate) fn tzc_x(m: u64) -> (r: (u8, u64))
     ensures r.0 as nat == tzc(m, 63), r.0 <= 63, r.1 as nat == pow2(r.0 as nat),
 {
     let mut x = m;

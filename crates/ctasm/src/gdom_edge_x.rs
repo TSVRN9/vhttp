@@ -588,6 +588,40 @@ fn p_imm_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState, out:
     proof { assert(vlf(out@) =~= o0 + p_imm(i, pc, n as nat, a@, j as int, b@)); }
 }
 
+/// `tst_t`.
+fn tst_t_x(w: Width, km: u64) -> (t: u8)
+    requires w != Width::W16,
+    ensures t as nat == tst_t(w, km), t <= 64,
+{
+    let (t, _) = crate::gdom_eff_x::tzc_x(!km);
+    let b: u8 = match w { Width::W1 => 8, Width::W2 => 16, Width::W4 => 32, _ => 64 };
+    if t <= b { t } else { b }
+}
+
+/// `p_tst`.
+fn p_tst_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize) -> (r: Vec<LCX>)
+    requires a@.gpr.len() == 16,
+    ensures vlc(r@) == p_tst(i, pc, n as nat, a@, j as int),
+{
+    let mut out: Vec<LCX> = Vec::new();
+    match (jrel_x(i, pc, n, j), a.cmp) {
+        (Some(r), Some(CmpFact::TestK { w, a: x, k })) => if !matches!(w, Width::W16) && uvl_x(a.gpr[gpr_ix(x)]) {
+            let kk = kmod_x(k, w);
+            proof { assert(kk < wmod(w)); }
+            let km = kk as u64;
+            let t = tst_t_x(w, km);
+            if matches!(r, Rel::Eq) && t >= 1 {
+                out.push(LCX { ts: t1(EV::Pre(Var::G(x)), 1), t, r: 0 });
+            } else if matches!(r, Rel::Ne) && km == 1 {
+                out.push(LCX { ts: t1(EV::Pre(Var::G(x)), 1), t: 1, r: 1 });
+            }
+        },
+        _ => {},
+    }
+    proof { assert(vlc(out@) =~= p_tst(i, pc, n as nat, a@, j as int)); }
+    out
+}
+
 /// `rel_ev`.
 fn rel_ev_x(r: &Rel, x: EV, y: EV, out: &mut Vec<LFX>)
     ensures vlf(final(out)@) == vlf(old(out)@) + rel_ev(*r, x, y),
@@ -672,7 +706,7 @@ pub fn p_edge_x(i: Instr, pc: u64, n: u64, a: &AbsState, j: usize, b: &AbsState)
         _ => {},
     }
     p_imm_x(i, pc, n, a, j, b, &mut pi);
-    let r = PremX { pi, pe: Vec::new(), pc: Vec::new() };
+    let r = PremX { pi, pe: Vec::new(), pc: p_tst_x(i, pc, n, a, j) };
     proof {
         let e = p_edge(i, pc, n as nat, a@, j as int, b@);
         assert(r@.pi =~= e.pi);

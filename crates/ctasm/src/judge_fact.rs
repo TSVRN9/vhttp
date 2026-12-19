@@ -22,7 +22,7 @@ verus! {
 
 /// The register a fact compares (the one its refinement always cuts).
 pub open spec fn fact_reg(c: CmpFact) -> Gpr {
-    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a }
+    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } | CmpFact::TestK { a, .. } => a }
 }
 
 /// The fact names register `r`.
@@ -58,8 +58,8 @@ pub open spec fn sh_nz(w: Width, c: Count) -> bool {
 
 /// The fact `i` sets beyond `post_alu`'s `fact`: a 64-bit ADD or SUB of a register and another register or an
 /// immediate into it (`Car`: ZF and CF, C1); a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or
-/// SHR by a nonzero constant count, into a register (`Res`: ZF is the result's), or a 64-bit `cmp` of a register
-/// with an exact stack slot (`Slot`).
+/// SHR by a nonzero constant count, into a register (`Res`: ZF is the result's), a `test` of a register with an
+/// immediate (`TestK`, NUM-D), or a 64-bit `cmp` of a register with an exact stack slot (`Slot`).
 pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
     match i {
         Instr::Alu { op, w, dst: Opnd::Reg(r), src } =>
@@ -67,6 +67,8 @@ pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
                 Some(CmpFact::Car { a: r, b: src, sub: op is Sub })
             } else if res_alu(op) && (w == Width::W4 || w == Width::W8) {
                 Some(CmpFact::Res { w, a: r })
+            } else if op is Test && w != Width::W16 && src matches Opnd::Imm(_) {
+                Some(CmpFact::TestK { w, a: r, k: src->Imm_0 })
             } else if op is Cmp && w == Width::W8 {
                 match src {
                     Opnd::Mem(m) => match slot_off(e, a, m, next) { Some(o) => Some(CmpFact::Slot { a: r, o, swap: false }), None => None },
