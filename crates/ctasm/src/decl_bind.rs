@@ -355,38 +355,15 @@ fn seg_scan_x(img: &Image, rs: &Vec<(u64, u64)>, s: usize) -> (r: bool)
     true
 }
 
-/// Segments `0..s` have every declassify call inside one of `rs`'s ranges.
-#[verifier::opaque]
-spec fn scanned(img: Image, rs: Seq<(u64, u64)>, s: int) -> bool {
-    forall|o: u64, q: int| 0 <= q < s && #[trigger] seg_hit(img, 0, q, o as int) && #[trigger] dcall(img, o)
-        ==> exists|j: int| 0 <= j < rs.len() && #[trigger] rs[j].0 <= o < rs[j].1
-}
-
-proof fn lemma_scanned_init(img: &Image, rs: Seq<(u64, u64)>)
-    ensures scanned(*img, rs, 0),
-{
-    reveal(scanned);
-}
-
-/// Segment `s` passed the scan (`seg_scan_x`'s postcondition), so the scanned prefix grows by one.
-proof fn lemma_scanned_step(img: &Image, rs: Seq<(u64, u64)>, s: int)
-    requires scanned(*img, rs, s),
-        forall|p: u64| #[trigger] seg_hit(*img, 0, s, p as int) && #[trigger] dcall(*img, p)
-            ==> exists|j: int| 0 <= j < rs.len() && #[trigger] rs[j].0 <= p < rs[j].1,
-    ensures scanned(*img, rs, s + 1),
-{
-    reveal(scanned);
-}
-
 /// The scan's result gives the second clause of `decl_bound`: every shim call lies in a reviewed range.
 proof fn lemma_decl_bound_scan(img: &Image, ms: Seq<MirCrate>, pol: &Policy, rs: Seq<(u64, u64)>)
     requires
         forall|q: int| 0 <= q < rs.len() ==> #[trigger] rev_range(*img, ms, *pol, rs[q].0 as int, rs[q].1 as int),
-        scanned(*img, rs, img.segs@.len() as int),
+        forall|o: u64, q: int| 0 <= q < img.segs@.len() && #[trigger] seg_hit(*img, 0, q, o as int) && #[trigger] dcall(*img, o)
+            ==> exists|j: int| 0 <= j < rs.len() && #[trigger] rs[j].0 <= o < rs[j].1,
     ensures forall|o: u64| #[trigger] dcall(*img, o) ==> exists|lo: int, hi: int| #[trigger] rev_range(*img, ms, *pol, lo, hi)
         && lo <= o < hi,
 {
-    reveal(scanned);
     assert forall|o: u64| #[trigger] dcall(*img, o) implies exists|lo: int, hi: int| #[trigger] rev_range(*img, ms, *pol, lo, hi)
         && lo <= o < hi by {
         lemma_insn_call(*img, o);
@@ -403,15 +380,14 @@ pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
 {
     let rs = match ranges_x(img, ms, pol) { Some(rs) => rs, None => return false };
     let mut s: usize = 0;
-    proof { lemma_scanned_init(img, rs@); }
     while s < img.segs.len()
         invariant
             s <= img.segs@.len(),
-            scanned(*img, rs@, s as int),
+            forall|o: u64, q: int| 0 <= q < s && #[trigger] seg_hit(*img, 0, q, o as int) && #[trigger] dcall(*img, o)
+                ==> exists|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= o < rs@[j].1,
         decreases img.segs.len() - s,
     {
         if !seg_scan_x(img, &rs, s) { return false; }
-        proof { lemma_scanned_step(img, rs@, s as int); }
         s += 1;
     }
     proof { lemma_decl_bound_scan(img, ms@, pol, rs@); }
