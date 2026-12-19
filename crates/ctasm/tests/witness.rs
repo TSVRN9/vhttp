@@ -384,3 +384,25 @@ fn elem_pair_loop() {
     let sd = seed(vs);
     assert!(accepts_g(&code, &sd));
 }
+
+/// NUMB5 (C5 on the stack): a `&mut [u16]` passed on the stack (pointer at `[rsp+8]`, count at `[rsp+16]`) stores its
+/// last element; only the seed's link `2·S(16) == L(0)` bounds `2·count - 2 + 2 <= L(0)`. Control: one past the end.
+#[test]
+fn stack_len_link() {
+    // mov rcx,[rsp+16]; mov rdx,[rsp+8]; test rcx,rcx; je 1f; mov word [rdx+rcx*2-2],0; 1: ret
+    let code = [
+        0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x07, 0x66, 0xc7, 0x44, 0x4a,
+        0xfe, 0x00, 0x00, 0xc3,
+    ];
+    // the same, storing at [rdx+rcx*2]
+    let ctl = [
+        0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x06, 0x66, 0xc7, 0x04, 0x4a,
+        0x00, 0x00, 0xc3,
+    ];
+    let vs = vec![ArgView { ptr: Loc::Stack(8), len: ViewLen::At(Loc::Stack(16), 2), secret: false, writable: true }];
+    let mut sd = seed(vs);
+    sd.stack_args = 2;
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

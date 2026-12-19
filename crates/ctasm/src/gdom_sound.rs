@@ -188,7 +188,7 @@ pub open spec fn st_gedge(e: Env) -> bool {
 pub open spec fn st_gseed(e: Env) -> bool {
     forall|f: Frame, sym: u64, seed: crate::seed::Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, s: MState|
         #![trigger gseed_ok(sym, seed, at, g, w), desc(e, f, crate::judge::seed_state(seed), s)]
-        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s)
+        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s) && e.seed == seed
             && crate::seed::entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s) && f == crate::sound::frame_of(seed, f.b, f.ret, s)) ==> match w {
             Some(EdgeWit::To { k, .. }) => (k as int) < at.len() && grel_ok(e, f, at[k as int].1@, g[k as int].rel@, s),
             _ => false,

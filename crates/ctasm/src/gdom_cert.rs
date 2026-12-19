@@ -117,7 +117,7 @@ pub open spec fn gok_at(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int) 
 /// The seed's premises: its windows (`p_bound` of the seed state with itself, so `Pre` and `Post` both read it; L8)
 /// and its scaled length links (`p_link`, C5).
 pub open spec fn seed_prem(seed: Seed) -> Prem {
-    pcat(p_bound(seed_state(seed), seed_state(seed)), p_link(seed_state(seed), seed.views@))
+    pcat(p_bound(seed_state(seed), seed_state(seed)), p_link(seed_state(seed), seed.views@, seed.stack_args as nat))
 }
 
 /// The entry `w` names covers the seed at `sym`, and its facts follow from the seed's windows.
@@ -259,7 +259,7 @@ pub fn seed_prem_x(seed: &Seed) -> (r: Option<PremX>)
 {
     let s0 = seed_state_x(seed);
     let p = match p_bound_x(&s0, &s0) { Some(p) => p, None => { return None; } };
-    match p_link_x(&s0, &seed.views) { Some(l) => Some(pcat_x(p, l)), None => None }
+    match p_link_x(&s0, &seed.views, seed.stack_args) { Some(l) => Some(pcat_x(p, l)), None => None }
 }
 
 /// `gseed_ok`.

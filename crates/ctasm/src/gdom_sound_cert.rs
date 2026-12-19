@@ -339,7 +339,7 @@ pub proof fn lemma_gseed(e: Env)
 {
     assert forall|f: Frame, sym: u64, seed: crate::seed::Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, s: MState|
         #![trigger gseed_ok(sym, seed, at, g, w), desc(e, f, crate::judge::seed_state(seed), s)]
-        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s)
+        (gseed_ok(sym, seed, at, g, w) && desc(e, f, crate::judge::seed_state(seed), s) && e.seed == seed
             && crate::seed::entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s) && f == crate::sound::frame_of(seed, f.b, f.ret, s)) implies match w {
             Some(EdgeWit::To { k, .. }) => (k as int) < at.len() && grel_ok(e, f, at[k as int].1@, g[k as int].rel@, s),
             _ => false,
@@ -349,7 +349,7 @@ pub proof fn lemma_gseed(e: Env)
             let n2 = nu2(e, f, s0, s, s0, s);
             assert(prem_holds(n2, p_bound(s0, s0)));
             lemma_seed_links(e, f, sym, seed, s);
-            assert(prem_holds(n2, p_link(s0, seed.views@)));
+            assert(prem_holds(n2, p_link(s0, seed.views@, seed.stack_args as nat)));
             lemma_tgt(e, f, s0, s, s0, at[k as int].1@, s, seed_prem(seed), g[k as int].rel@, fw@, cw@);
         }
     }
@@ -359,23 +359,24 @@ pub proof fn lemma_gseed(e: Env)
 /// times `z`; `frame_of` takes the views at entry).
 proof fn lemma_seed_links(e: Env, f: Frame, sym: u64, seed: crate::seed::Seed, s: MState)
     requires
-        desc(e, f, crate::judge::seed_state(seed), s),
+        desc(e, f, crate::judge::seed_state(seed), s), e.seed == seed,
         crate::seed::entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s), f == crate::sound::frame_of(seed, f.b, f.ret, s),
     ensures prem_holds(nu2(e, f, crate::judge::seed_state(seed), s, crate::judge::seed_state(seed), s),
-        p_link(crate::judge::seed_state(seed), seed.views@)),
+        p_link(crate::judge::seed_state(seed), seed.views@, seed.stack_args as nat)),
 {
     let vs = seed.views@;
+    let sa = seed.stack_args as nat;
     crate::sound::lemma_frame_of(seed, f.b, f.ret, s);
     crate::sound_entry::lemma_views_len(seed);
-    assert forall|k: int| 0 <= k < vs.len() implies (match (#[trigger] vs[k]).len {
-        crate::seed::ViewLen::At(crate::seed::Loc::Reg(r), z) => k < f.views.len()
-            && s.gpr[crate::rel_alu::gi(r)] as int * z as int == f.views[k].1,
-        _ => true,
-    }) by {
+    assert forall|k: int| 0 <= k < vs.len() implies #[trigger] crate::gdom_edge::link_pre(e, f, s, vs[k], k, sa) by {
         reveal(crate::sound::va);
         assert(crate::seed::view_at(s, vs[k]) is Some);
+        if let crate::seed::ViewLen::At(crate::seed::Loc::Stack(o), z) = vs[k].len {
+            // the slot `o` the seed reads the count from is the frame's stack slot `o` (`rsp0 == rsp(s)`)
+            assert(crate::sound::addr(f, crate::taint::Region::Stack, o as int) == crate::seed::wrap(crate::seed::rsp(s) + o));
+        }
     }
-    crate::gdom_edge::lemma_links(e, f, crate::judge::seed_state(seed), s, vs);
+    crate::gdom_edge::lemma_links(e, f, crate::judge::seed_state(seed), s, vs, sa);
 }
 
 /// The domain's three results from L1 to L9: what the cutover's soundness proof uses (integration calls it after
