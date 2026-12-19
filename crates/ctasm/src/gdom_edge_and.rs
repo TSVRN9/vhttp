@@ -186,8 +186,26 @@ proof fn lemma_and_lin(nn: spec_fn(EV) -> int, pd: EV, px: EV, xv: u64, m: u64, 
     let t = tzc(m, 63);
     lemma_tzc(m, 63);
     lemma_and_bits(xv, m, t);
-    reveal_with_fuel(glin, 3);
+    lemma_glin2(nn, pd, px);
+    lemma_glin2(nn, px, pd);
+    lemma_glin1(nn, pd);
     if mcov(m, t, hi) && xv as int <= hi { lemma_and_cov(xv, m, t); }
+}
+
+proof fn lemma_glin2(nn: spec_fn(EV) -> int, p: EV, q: EV)
+    ensures glin(nn, d2(p, q)) == nn(p) - nn(q),
+{
+    let s = d2(p, q);
+    assert(s.drop_last() =~= seq![(p, 1int)]);
+    assert(s.drop_last().drop_last() =~= Seq::<(EV, int)>::empty());
+    reveal_with_fuel(glin, 3);
+}
+
+proof fn lemma_glin1(nn: spec_fn(EV) -> int, p: EV)
+    ensures glin(nn, seq![(p, 1int)]) == nn(p),
+{
+    assert(seq![(p, 1int)].drop_last() =~= Seq::<(EV, int)>::empty());
+    reveal_with_fuel(glin, 2);
 }
 
 /// AND-EFF's facts hold over a step: `Post(d) <= Pre(x)`, `Post(d) ≡ 0 (mod 2^tzc(m, 63))` and, under `mcov`,
