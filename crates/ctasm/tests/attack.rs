@@ -1,7 +1,7 @@
-//! CTASM-ATTACK (adversarial review of the CT-ASM statement): fixtures that the verified checker accepts although the
-//! code is not constant time on real hardware, each naming the statement gap that lets it through. Every test is
-//! `#[ignore]` so the gates stay green; run with `cargo test -p ctasm --test attack -- --ignored`. A passing test is a
-//! live gap. Sanity checks only (rule 10): the gaps themselves are argued in the CTASM-ATTACK report.
+//! CTASM-ATTACK (adversarial review of the CT-ASM statement): fixtures the checker used to accept although the code
+//! is not constant time on real hardware, one per statement gap. CTASM-STMT closed the gaps, so each test now asserts
+//! the rejection (and, where useful, a constant-time control's acceptance). Sanity checks only (rule 10): the
+//! guarantee is the proved statement; each gap's RCA is in docs/rca/2026-12-18-ctasm-stmt-*.md.
 use ctasm::elf::{Image, Seg, Sym};
 use ctasm::infer::infer;
 use ctasm::seed::Seed;
