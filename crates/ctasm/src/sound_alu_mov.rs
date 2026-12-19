@@ -836,6 +836,21 @@ pub proof fn k2_alu_arith_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
     }
 }
 
+/// `post_alu` at `adc`/`sbb`: the flags, then the write of `alu_abs`, standalone.
+proof fn lemma_post_alu_carry(e: Env, a: AbsSt, op: Alu, w: Width, dst: Opnd, src: Opnd, nx: u64, p: AbsVal, q: AbsVal)
+    requires op is Adc || op is Sbb, post_data(e, Instr::Alu { op, w, dst, src }, nx, a) is Some,
+        rd(e, a, dst, w, nx) == Some(p), rd(e, a, src, w, nx) == Some(q),
+    ensures ({
+        let csec = a.flags[0] is Sec;
+        let same = dst is Reg && dst == src;
+        post_data(e, Instr::Alu { op, w, dst, src }, nx, a)
+            == wr(e, alu_a1(a, op, w, dst, src, p, q, csec, same), dst, w, alu_abs(op, w, p, q, csec, same), nx)
+    }),
+{
+    lemma_alu_res_abs(a.lens, op, w, p, q, a.flags[0] is Sec, dst is Reg && dst == src);
+    reveal(post_alu);
+}
+
 /// The same for `adc`/`sbb`: the flags, then the write.
 #[verifier::spinoff_prover]
 pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, op: Alu, w: Width, dst: Opnd, src: Opnd,
@@ -868,8 +883,7 @@ pub proof fn k2_alu_carry_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MS
         }),
     ensures k2_post_alu_mov(e, f, Instr::Alu { op, w, dst, src }, nx, a, s1, s2),
 {
-    lemma_alu_res_abs(a.lens, op, w, p, q, (op is Adc || op is Sbb) && a.flags[0] is Sec, dst is Reg && dst == src);
-    reveal(post_alu);
+    lemma_post_alu_carry(e, a, op, w, dst, src, nx, p, q);
     let n = wrap(f.b + nx);
     let csec = (op is Adc || op is Sbb) && a.flags[0] is Sec;
     let same = dst is Reg && dst == src;
