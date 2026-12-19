@@ -364,6 +364,25 @@ proof fn lemma_jcc_edge(fb: int, tg: u64, next: u64, cnd: bool, rip: u64, j: int
     if j == 0 { if !cnd { lemma_wrap_inj(fb, next, tg); } } else if cnd { lemma_wrap_inj(fb, next, tg); }
 }
 
+/// A taken or fallen-through `jcc` after a `cmp`: the facts `gen` adds hold, standalone.
+proof fn lemma_jcc_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, bb: bool, k: NumRelS)
+    requires desc(e, f, a, s), desc(e, f, b, t), t.gpr == s.gpr, t.mem == s.mem, cond(c, s.flags) == Some(bb),
+        b1.gpr == b.gpr, b1.stk == b.stk,
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(nu(e, f, b1, t), #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(nu(e, f, b1, t), #[trigger] k.cong[i]),
+    ensures forall|x: int| 0 <= x < gen(b, cmp_vars(a.cmp), rel_of(c, bb), k).len()
+        ==> holds(nu(e, f, b1, t), #[trigger] gen(b, cmp_vars(a.cmp), rel_of(c, bb), k)[x]),
+{
+    let nb = nu(e, f, b1, t);
+    if let Some((p, q)) = cmp_vars(a.cmp) {
+        if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
+            lemma_cmp_vals(e, f, a, b, s, t, c, bb, p, q);
+            assert(nb(p) == val(e, f, b, t, p) && nb(q) == val(e, f, b, t, q));
+            if rel_of(c, bb) is Ne { lemma_ne_facts(nb, k, p, q); } else { lemma_rel_facts(nb, rel_of(c, bb), p, q); }
+        }
+    }
+}
+
 /// A `jcc` edge's facts.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -391,14 +410,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     let g = if pc + n >= two64() || tg == next { seq![] } else { gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k) };
     assert(r == add_facts(k, g));
     if !(pc + n >= two64() || tg == next) {
-        let bb = j == 0;
-        if let Some((p, q)) = cmp_vars(a.cmp) {
-            if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
-                lemma_cmp_vals(e, f, a, b, s, t, c, bb, p, q);
-                assert(nb(p) == val(e, f, b, t, p) && nb(q) == val(e, f, b, t, q));
-                if rel_of(c, bb) is Ne { lemma_ne_facts(nb, k, p, q); } else { lemma_rel_facts(nb, rel_of(c, bb), p, q); }
-            }
-        }
+        lemma_jcc_gen(e, f, a, b, b1, s, t, c, j == 0, k);
     }
     reveal(rel_ok);
     assert forall|x: int| 0 <= x < r.facts.len() implies holds(nb, #[trigger] r.facts[x]) by {
