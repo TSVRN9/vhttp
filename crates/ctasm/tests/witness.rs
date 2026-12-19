@@ -340,3 +340,19 @@ fn narrow_signed_win() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// `add_range`: a point index keeps its `lt` when the base pointer has none (b64_dec_into's `-2(%rax,%r8)`). After
+/// `cmp $8,%rsi` the length word is a number (`rsi <= L`, L >= 8), so `rcx = 12 < rsi` bounds the read at offset 10
+/// only through `rcx`'s `lt`. Control: the read through `rdx = 12`, which no compare bounds.
+#[test]
+fn add_range_point_lt() {
+    // cmp $8,%rsi; jb 1f; mov $12,%ecx; mov $12,%edx; cmp %rsi,%rcx; jae 1f; movzbl -2(%rdi,%rcx,1),%eax; 1: ret
+    let code = [0x48, 0x83, 0xfe, 0x08, 0x72, 0x14, 0xb9, 0x0c, 0x00, 0x00, 0x00, 0xba, 0x0c, 0x00, 0x00, 0x00, 0x48, 0x39,
+        0xf1, 0x73, 0x05, 0x0f, 0xb6, 0x44, 0x0f, 0xfe, 0xc3];
+    // control: ... movzbl -2(%rdi,%rdx,1),%eax
+    let ctl = [0x48, 0x83, 0xfe, 0x08, 0x72, 0x14, 0xb9, 0x0c, 0x00, 0x00, 0x00, 0xba, 0x0c, 0x00, 0x00, 0x00, 0x48, 0x39,
+        0xf1, 0x73, 0x05, 0x0f, 0xb6, 0x44, 0x17, 0xfe, 0xc3];
+    let sd = seed(bytes_at_rsi());
+    assert!(accepts(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

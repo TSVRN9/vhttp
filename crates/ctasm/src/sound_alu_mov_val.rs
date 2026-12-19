@@ -326,7 +326,7 @@ pub proof fn lemma_add_num_w_alu_mov(f: Frame, w: Width, p: AbsVal, q: AbsVal, x
             lemma_mod_add_multiples_vanish(z, m);
             lemma_small_mod(z as nat, wmod(w));
         }
-        if dl == dh {
+        if dl == dh && (p.range.lt is Some || !(exact(p.range) && q.range.lt is Some)) {
             lemma_lt_add(f, p.range.lt, x as int, dl);
         } else if exact(p.range) && q.range.lt is Some {
             lemma_lt_add(f, q.range.lt, y as int, p.range.lo as int);

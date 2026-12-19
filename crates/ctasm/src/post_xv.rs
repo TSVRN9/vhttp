@@ -218,7 +218,7 @@ pub fn add_range_x(w: Width, x: Range, y: Range, ptr: bool) -> (r: Range)
 {
     proof { reveal(add_range); }
     let (dl, dh) = delta_x(w, y);
-    let lt = if dl == dh { lt_add_x(x.lt, dl) } else if x.lo == x.hi && y.lt.is_some() { lt_add_x(y.lt, x.lo) } else { None };
+    let lt = if dl == dh && (x.lt.is_some() || !(x.lo == x.hi && y.lt.is_some())) { lt_add_x(x.lt, dl) } else if x.lo == x.hi && y.lt.is_some() { lt_add_x(y.lt, x.lo) } else { None };
     if ptr {
         rng_x(x.lo.checked_add(dl), x.hi.checked_add(dh), lt, Ghost(x.lo + dl), Ghost(x.hi + dh))
     } else if is_w8(w) {

@@ -859,6 +859,45 @@ fn shares(ts: &Vec<(EV, i128)>, vs: &Vec<EV>) -> bool {
     false
 }
 
+/// A sum of at most `depth` rows, each with coefficient 1, whose terms are `res` and whose constants add to `need` or
+/// more (so it gives `res + need <= 0`), with its provenance. Goal-directed: each step cancels `res`'s first term
+/// with a row carrying exactly that term, so a span fact's chain through an index and a length (`x - y + 1`,
+/// `y <= L7`, `L7 + p - L2`) is found where FM's capped component is crowded out by other length facts.
+fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)>
+    decreases depth,
+{
+    if res.len() == 0 { return if need <= 0 { Some((Vec::new(), Vec::new())) } else { None }; }
+    if depth == 0 || !smc(need) { return None; }
+    let v = res[0];
+    let mut tried: usize = 0;
+    let mut k = 0;
+    while k < rows.len() && tried < 8
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if *fuel == 0 { return None; }
+        *fuel = *fuel - 1;
+        let r = &rows[k];
+        if smc(r.c) && coef(&r.ts, v.0) == v.1 {
+            match ev_comb(res, 1, &r.ts, -1) {
+                Some(res2) => if res2.len() < 4 {
+                    tried += 1;
+                    match chain(rows, &res2, need - r.c, depth - 1, fuel) {
+                        Some((li, le)) => match (ix_comb(&li, 1, &r.li, 1), ix_comb(&le, 1, &r.le, 1)) {
+                            (Some(li2), Some(le2)) => { return Some((li2, le2)); },
+                            _ => {},
+                        },
+                        None => {},
+                    }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
 /// A Farkas witness that `rows` give `g.ts + g.c <= 0` (`g.ts` with no zero term): `(li, le, μ)`. One row that is
 /// `μ·g` and strong enough, else Fourier-Motzkin over `rows`' component of `g` and `g`'s negation
 /// `-g.ts + 1 - g.c <= 0` (provenance `GOAL`) down to `0 < C`.
@@ -879,6 +918,7 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         }
         k += 1;
     }
+    match chain(rows, g, gc, 3, fuel) { Some((li, le)) => { return Some((li, le, 1)); }, None => {} }
     let comp = component(rows, g, cap);
     let neg = match ev_comb(g, -1, g, 0) { Some(x) => x, None => return None };
     let nc = match (1i128).checked_sub(gc) { Some(x) => x, None => return None };
