@@ -608,8 +608,8 @@ pend=${CT_ASM_PENDING:-$root/tools/ct-asm-pending.txt}
 a=$CT_OUT/asm
 rm -rf "${a:?}"
 mkdir -p "$a"
-awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A10c|A10d|A11|DOM-SHIFT|DOM-LEN|DOM-ELEM|STMT-[1-5])$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
-    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A10c|A10d|A11|DOM-SHIFT|DOM-LEN|DOM-ELEM|STMT-1..5>"
+awk -F '\t' '!/^#/ && (NF != 2 || $2 !~ /^(A10a|A10b|A10c|A10d|A11|DOM-SHIFT|DOM-LEN|DOM-ELEM|STMT-[1-5]|INF-REG)$/) { print "malformed: " $0; bad = 1 } END { exit bad }' "$pend" >&2 \
+    || fail "asm: $pend: a line is not <root path><TAB><A10a|A10b|A10c|A10d|A11|DOM-SHIFT|DOM-LEN|DOM-ELEM|STMT-1..5|INF-REG>"
 grep -v '^#' "$pend" | cut -f1 | LC_ALL=C sort > "$a/pending.txt"
 [ -z "$(LC_ALL=C uniq -d "$a/pending.txt")" ] || fail "asm: $pend lists a root twice"
 cat "$cm" "$pm" | awk '$1 == "root" { print $2 }' | LC_ALL=C sort -u > "$a/roots.txt"
