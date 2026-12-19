@@ -363,3 +363,24 @@ fn memcpy_tail() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// NUMB5: key_cert_fill_into's loop over `fx: &[(u64, u64)]` (rdi, rsi elements of 16) writing `es: &mut [u16]` (rdx,
+/// rcx): the index `r8 = 2j` steps by 2 and leaves at `r8 == 2m`, so `r8 + 2 <= 2m` at the head needs the parity of
+/// `2m - r8` besides `r8 != 2m`.
+#[test]
+fn elem_pair_loop() {
+    // test rsi,rsi; je 9f; mov r12,rdi; lea r15,[rsi+rsi]; lea rsi,[rcx+rcx]; xor r8d,r8d
+    // 1: mov rax,[r12+r8*8]; mov rcx,[r12+r8*8+8]; cmp rsi,r8; je 9f; mov [rdx+r8],ax; add r8,2; cmp r15,r8; jne 1b
+    // 9: ret
+    let code = [
+        0x48, 0x85, 0xf6, 0x74, 0x2a, 0x49, 0x89, 0xfc, 0x4c, 0x8d, 0x3c, 0x36, 0x48, 0x8d, 0x34, 0x09, 0x45, 0x31, 0xc0,
+        0x4b, 0x8b, 0x04, 0xc4, 0x4b, 0x8b, 0x4c, 0xc4, 0x08, 0x4c, 0x39, 0xc6, 0x74, 0x0e, 0x66, 0x42, 0x89, 0x04, 0x02,
+        0x49, 0x83, 0xc0, 0x02, 0x4d, 0x39, 0xc7, 0x75, 0xe4, 0xc3,
+    ];
+    let vs = vec![
+        view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rsi), 16)),
+        ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx), 2), secret: false, writable: true },
+    ];
+    let sd = seed(vs);
+    assert!(accepts_g(&code, &sd));
+}

@@ -624,6 +624,83 @@ fn nz(ts: &Vec<(EV, i128)>) -> usize {
 /// equality naming `v` alone (`v = c`, a J snap of a point window) is never pivoted on: that would turn every relation
 /// of `v` into a constant one, and a loop's relation to its bound would not survive the edge. It becomes two
 /// inequality rows instead, for Fourier-Motzkin, which keeps each relation (docs/rca/2026-12-18-ctasm-point-pivot.md).
+/// NUMB5: each congruence's one-variable consequences, added to `rc`: `a·v + Σ b_i·u_i ≡ r (mod 2^t)` with `a` odd
+/// gives `a·v ≡ r (mod 2^t')`, `t'` the least of `t` and each `b_i`'s power of 2, when `t' >= 1` (the same witness:
+/// the dropped terms vanish mod `2^t'`). A loop's entry may hold `rsi = 2·rcx` where its back edge holds only
+/// `rsi ≡ 0 (mod 2)`; the join keeps a register's congruence only when both sides state it alone (`gjoin`).
+pub fn csingles(rc: &mut Vec<CRow>) {
+    let n = rc.len();
+    if n > 256 { return; }
+    let mut out: Vec<CRow> = Vec::new();
+    let mut k = 0;
+    while k < n && k < rc.len()
+        invariant k <= n,
+        decreases n - k,
+    {
+        let c = &rc[k];
+        if c.ts.len() >= 2 && c.t >= 1 && c.t <= 64 {
+            let mut x = 0;
+            while x < c.ts.len()
+                invariant x <= c.ts.len(),
+                decreases c.ts.len() - x,
+            {
+                let a = c.ts[x].1;
+                if a % 2 != 0 {
+                    let mut t2 = c.t;
+                    let mut y = 0;
+                    while y < c.ts.len()
+                        invariant y <= c.ts.len(),
+                        decreases c.ts.len() - y,
+                    {
+                        if y != x { let z = tz(c.ts[y].1); if z < t2 { t2 = z; } }
+                        y += 1;
+                    }
+                    if t2 >= 1 {
+                        let mut ts: Vec<(EV, i128)> = Vec::new();
+                        ts.push(c.ts[x]);
+                        if !has_crow(rc, &ts, t2) && !has_crow(&out, &ts, t2) {
+                            out.push(CRow { ts, r: c.r, t: t2, kc: clone_ix(&c.kc), ke: clone_ix(&c.ke) });
+                        }
+                    }
+                }
+                x += 1;
+            }
+        }
+        k += 1;
+    }
+    rc.append(&mut out);
+}
+
+/// `rc` has a congruence on exactly `ts` at modulus `2^t` or finer.
+fn has_crow(rc: &Vec<CRow>, ts: &Vec<(EV, i128)>, t: u8) -> bool {
+    let mut k = 0;
+    while k < rc.len()
+        invariant k <= rc.len(),
+        decreases rc.len() - k,
+    {
+        if rc[k].t >= t && scale_of(&rc[k].ts, ts) == 1 && rc[k].ts.len() == ts.len() { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// The power of 2 in `x` (64 for 0 and beyond).
+pub fn tz(x: i128) -> (r: u8)
+    ensures r <= 64,
+{
+    if x == 0 { return 64; }
+    let mut t: u8 = 0;
+    let mut y = x;
+    while t < 64 && y % 2 == 0
+        invariant t <= 64,
+        decreases 64 - t,
+    {
+        y = y / 2;
+        t += 1;
+    }
+    t
+}
+
 fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
     let mut best: usize = s.re.len();
     let mut rank: u8 = 0;
@@ -633,9 +710,11 @@ fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
         decreases s.re.len() - k,
     {
         let a = coef(&s.re[k].ts, v);
-        let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { 2 } else { 1 };
+        // a unit pivot first, else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
+        // `r15 = 2·rsi` before `L0 = 16·rsi` leaves `r15 ≡ 0 (mod 2)`, not only `8·r15 ≡ 0 (mod 16)`)
+        let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { 70 } else { 65 - tz(a) };
         if r > rank { rank = r; best = k; }
-        if rank == 2 { break; }
+        if rank == 70 { break; }
         k += 1;
     }
     if best < s.re.len() { return Some(s.re.remove(best)); }

@@ -319,18 +319,6 @@ fn cwit_of(kc: &Vec<(u64, i128)>, ke: &Vec<(u64, i128)>) -> Option<CWit> {
     Some(CWit { kc: a, ke: b })
 }
 
-fn tz(x: i128) -> u8 {
-    if x == 0 { return 64; }
-    let mut t: u8 = 0;
-    let mut y = x;
-    while t < 64 && y % 2 == 0
-        decreases 64 - t,
-    {
-        y = y / 2;
-        t += 1;
-    }
-    t
-}
 
 fn p2(t: u8) -> (r: i128)
     requires t <= 64,
@@ -356,16 +344,57 @@ fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
         invariant k <= crs.len(),
         decreases crs.len() - k,
     {
-        if scale_of(&crs[k].ts, d) == 1 {
-            let z = match crs[k].r.checked_add(dc) { Some(x) => tz(x), None => 0 };
-            let t = if z < crs[k].t { z } else { crs[k].t };
-            if t > best.0 && t <= 64 {
-                match cwit_of(&crs[k].kc, &crs[k].ke) { Some(w) => { best = (t, w); }, None => {} }
+        cong0_try(&crs[k], d, dc, &mut best);
+        k += 1;
+    }
+    // NUMB5: also the sum and the difference of two congruences inside `d`'s variables (`r8 = 2j` against `rsi = 2n`:
+    // `rsi ≡ 0 (mod 2)` less `r8 ≡ 0 (mod 2)` makes `rsi != r8` a step of 2)
+    if crs.len() > 256 { return best; }
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        if crs[k].ts.len() > 0 && inside(&crs[k].ts, d) {
+            let mut l = 0;
+            while l < crs.len()
+                invariant l <= crs.len(), k < crs.len(),
+                decreases crs.len() - l,
+            {
+                if l != k && crs[l].ts.len() > 0 && inside(&crs[l].ts, d) && !meets(&crs[k].ts, &crs[l].ts) {
+                    match crow_sub2(&crs[k], 1, &crs[l]) { Some(c) => cong0_try(&c, d, dc, &mut best), None => {} }
+                    match crow_sub2(&crs[k], -1, &crs[l]) { Some(c) => cong0_try(&c, d, dc, &mut best), None => {} }
+                }
+                l += 1;
             }
         }
         k += 1;
     }
     best
+}
+
+/// `cong0`'s step: the congruence `c` on `d` exactly, if its modulus beats `best`'s.
+fn cong0_try(c: &CRow, d: &Vec<(EV, i128)>, dc: i128, best: &mut (u8, CWit)) {
+    if scale_of(&c.ts, d) == 1 {
+        let z = match c.r.checked_add(dc) { Some(x) => tz(x), None => 0 };
+        let t = if z < c.t { z } else { c.t };
+        if t > best.0 && t <= 64 {
+            match cwit_of(&c.kc, &c.ke) { Some(w) => { *best = (t, w); }, None => {} }
+        }
+    }
+}
+
+/// Every variable of `x` is one of `y`'s.
+fn inside(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(),
+        decreases x.len() - k,
+    {
+        if coef(y, x[k].0) == 0 { return false; }
+        k += 1;
+    }
+    true
 }
 
 fn clone_lfx(f: &LFX) -> LFX { LFX { ts: clone_ts(&f.ts), c: f.c } }
@@ -569,6 +598,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
         }
     }
     let (ws, nb) = if s.dead.is_none() { dnar(&p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
+    if s.dead.is_none() { csingles(&mut s.rc); }
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
 
@@ -688,8 +718,8 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
-fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
-    let mut fs: Vec<GF> = Vec::new();
+/// `facts_of`'s rows with `nv` variables (or at least `nv`, with `more`), in order, while `fs` is below FCAP.
+fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, nv: usize, more: bool) {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
         invariant k <= e.rows.len(),
@@ -697,17 +727,35 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     {
         let r = &e.rows[k];
         let g = ts_gcd(&r.ts);
-        if g > 0 {
+        if g > 0 && (r.ts.len() == nv || (more && r.ts.len() >= nv)) {
             let c = cdiv(r.c, g);
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !has_fact(&fs, &ts, c) { fs.push(GF { ts, c }); }
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !has_fact(fs, &ts, c) { fs.push(GF { ts, c }); }
                 },
                 None => {},
             }
         }
         k += 1;
+    }
+}
+
+fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
+    let mut fs: Vec<GF> = Vec::new();
+    facts_pass(e, bw, &mut fs, 1, true);
+    if fs.len() >= FCAP {
+        // NUMB5: at the cap, fewer variables first, so it keeps the bounds and links (`r8 + 2 <= r15`, `L0 = 8·r15`)
+        // ahead of the many-variable by-products a callee's projection leaves (key_cert_fill_into after memcpy: 250)
+        fs = Vec::new();
+        let mut nv: usize = 1;
+        while nv <= 5
+            invariant 1 <= nv <= 6,
+            decreases 6 - nv,
+        {
+            facts_pass(e, bw, &mut fs, nv, nv == 5);
+            nv += 1;
+        }
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
