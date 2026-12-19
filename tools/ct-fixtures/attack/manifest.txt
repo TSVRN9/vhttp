@@ -18,6 +18,7 @@ root ctattack::fx::atk_same_target
 root ctattack::fx::atk_secret_enum
 root ctattack::fx::atk_secret_len
 root ctattack::fx::atk_secret_option
+root ctattack::fx::atk_secret_option_marked
 root ctattack::fx::atk_static_imm
 root ctattack::fx::atk_static_mut
 root ctattack::fx::atk_tls

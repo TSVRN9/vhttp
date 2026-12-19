@@ -78,6 +78,15 @@ pub mod fx {
         }
     }
 
+    // the explicit marker: secret, its variant declared public (printed `shape=o`)
+    #[ct::secret_shape_public(o)]
+    pub fn atk_secret_option_marked(o: Option<u8>) -> u8 {
+        match o {
+            Some(x) => x,
+            None => 0,
+        }
+    }
+
     #[ct::secret(k)]
     pub fn atk_secret_len(k: &[u8]) -> u8 {
         if k.len() == 32 { 1 } else { 0 }

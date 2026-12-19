@@ -4,8 +4,8 @@
 use ctcore::cost::{Atom, Mono, Poly};
 use ctcore::IntTy;
 use ctmir::lower::Reject;
-use ctmir::pipeline::{add_site, at_drop, declass_bodies, dedupe, names_crate, one_checked, pipeline, remap, Declass, Mode};
-use ctmir::policy::{decl_exec, parse_manifests, Policy};
+use ctmir::pipeline::{at_drop, dedupe, names_crate, one_checked, pipeline, remap, Mode};
+use ctmir::policy::{decl_exec, decl_shape_exec, parse_manifests, Policy};
 use ctmir::text::poly_text;
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
@@ -124,6 +124,14 @@ fn labels_by_name_not_position() {
     assert_eq!(r, Ok(Some(vec![false, true])));
     assert_eq!(l(&["#[ct::secret(a, b)]"], &["a", "b"], &[false, false]), Ok(Some(vec![true, true])));
     assert_eq!(l(&[], &["a"], &[false]), Ok(None));
+}
+
+#[test]
+fn secret_shape_public_is_secret_with_its_own_mark() {
+    let r = decl_shape_exec(&vs(&["#[ct::secret_shape_public(o)]", "#[ct::secret(k)]", "#[ct::public(p)]"]), &vs(&["k", "o", "p"]),
+        &vec![false, false, false]);
+    assert_eq!(r, Ok(Some((vec![true, true, false], vec![false, true, false]))));
+    assert!(l(&["#[ct::secret_shape_public(o)]", "#[ct::public(o)]"], &["o"], &[false]).unwrap_err().contains("named twice"));
 }
 
 #[test]
@@ -260,18 +268,6 @@ fn names_crate_boundaries() {
 fn reject_dedupe_keeps_first_per_two_words() {
     let ts = vs(&["Unsupported a.rs:1 f: x", "Unsupported a.rs:1 f: y", "Unsupported a.rs:2 f: x", "Unresolved a.rs:1 f calls g"]);
     assert_eq!(dedupe(&ts), vs(&["Unsupported a.rs:1 f: x", "Unsupported a.rs:2 f: x", "Unresolved a.rs:1 f calls g"]));
-}
-
-#[test]
-fn declassify_numbering_per_fn() {
-    let mut ds: Declass = Vec::new();
-    for (f, site) in [("f", "x.rs:9"), ("g", "y.rs:1"), ("f", "x.rs:10"), ("f", "x.rs:9")] {
-        add_site(&mut ds, &v(f), &v(site));
-    }
-    let mut got: Vec<String> = declass_bodies(&ds).iter().map(|b| s(b)).collect();
-    got.sort();
-    // sites sorted bytewise (as the old BTreeSet), distinct, numbered per fn
-    assert_eq!(got, ["declassify f#1 x.rs:10", "declassify f#2 x.rs:9", "declassify g#1 y.rs:1"]);
 }
 
 #[test]

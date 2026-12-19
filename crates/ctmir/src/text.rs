@@ -338,14 +338,31 @@ pub open spec fn sec_parts(names: Seq<Seq<u8>>, lab: Seq<bool>, n: nat) -> Seq<S
     }
 }
 
-/// `checked <path> secret=<names> ret=<s|p>`: fn `path`'s labels, `lab` one per local.
-pub open spec fn checked_line(path: Seq<u8>, names: Seq<Seq<u8>>, lab: Seq<bool>) -> Seq<u8> {
-    b"checked "@ + path + b" secret="@ + join(sec_parts(names, lab, names.len()), b","@) + b" ret="@
+/// The names of the first `n` parameters `sh` marks (`ct::secret_shape_public`).
+pub open spec fn shape_parts(names: Seq<Seq<u8>>, sh: Seq<bool>, n: nat) -> Seq<Seq<u8>>
+    decreases n,
+{
+    if n == 0 { seq![] } else {
+        let j = (n - 1) as nat;
+        shape_parts(names, sh, j) + if j < sh.len() && sh[j as int] { seq![param_text(names, j)] } else { Seq::<Seq<u8>>::empty() }
+    }
+}
+
+/// ` shape=<names>` when some parameter is `ct::secret_shape_public`, else nothing.
+pub open spec fn shape_text(names: Seq<Seq<u8>>, sh: Seq<bool>) -> Seq<u8> {
+    let ps = shape_parts(names, sh, names.len());
+    if ps.len() > 0 { b" shape="@ + join(ps, b","@) } else { seq![] }
+}
+
+/// `checked <path> secret=<names>[ shape=<names>] ret=<s|p>`: fn `path`'s labels, `lab` one per local; `shape=` lists
+/// the parameters declared `ct::secret_shape_public` (`sh`, one per parameter), secret with a public shape.
+pub open spec fn checked_line(path: Seq<u8>, names: Seq<Seq<u8>>, lab: Seq<bool>, sh: Seq<bool>) -> Seq<u8> {
+    b"checked "@ + path + b" secret="@ + join(sec_parts(names, lab, names.len()), b","@) + shape_text(names, sh) + b" ret="@
         + (if lab.len() > 0 && lab[0] { b"s"@ } else { b"p"@ }) + seq![10u8]
 }
 
-pub fn checked_text(path: &Vec<u8>, names: &Vec<Vec<u8>>, lab: &Vec<bool>) -> (r: Vec<u8>)
-    ensures r@ == checked_line(path@, views(names@), lab@),
+pub fn checked_text(path: &Vec<u8>, names: &Vec<Vec<u8>>, lab: &Vec<bool>, sh: &Vec<bool>) -> (r: Vec<u8>)
+    ensures r@ == checked_line(path@, views(names@), lab@, sh@),
 {
     let ghost ns = views(names@);
     let mut parts: Vec<Vec<u8>> = Vec::new();
@@ -377,10 +394,40 @@ pub fn checked_text(path: &Vec<u8>, names: &Vec<Vec<u8>>, lab: &Vec<bool>) -> (r
     put(&mut out, b" secret=");
     let s = join_exec(&parts, b",");
     put(&mut out, s.as_slice());
+    let mut sps: Vec<Vec<u8>> = Vec::new();
+    let mut j: usize = 0;
+    while j < names.len()
+        invariant j <= names@.len(), ns == views(names@),
+            views(sps@) =~= shape_parts(ns, sh@, j as nat),
+        decreases names.len() - j,
+    {
+        let ghost p0 = sps@;
+        if j < sh.len() && sh[j] {
+            let t = if names[j].len() > 0 { copy(&names[j]) } else {
+                let mut t = Vec::new();
+                put(&mut t, b"#");
+                let d = dec(j as u64 + 1);
+                put(&mut t, d.as_slice());
+                t
+            };
+            proof { assert(t@ =~= param_text(ns, j as nat)); }
+            sps.push(t);
+            proof { assert(views(sps@) =~= views(p0).push(t@)); }
+        }
+        j += 1;
+        proof { assert(views(sps@) =~= shape_parts(ns, sh@, j as nat)); }
+    }
+    let ghost o = out@;
+    if sps.len() > 0 {
+        put(&mut out, b" shape=");
+        let s2 = join_exec(&sps, b",");
+        put(&mut out, s2.as_slice());
+    }
+    proof { assert(out@ =~= o + shape_text(ns, sh@)); }
     put(&mut out, b" ret=");
     put(&mut out, if lab.len() > 0 && lab[0] { b"s" } else { b"p" });
     out.push(10u8);
-    proof { assert(out@ =~= checked_line(path@, ns, lab@)); }
+    proof { assert(out@ =~= checked_line(path@, ns, lab@, sh@)); }
     out
 }
 

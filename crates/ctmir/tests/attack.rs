@@ -2,8 +2,8 @@
 //! `data/attack.json`, the shipped-config dump of tools/ct-fixtures/attack (its src/lib.rs says how it was made),
 //! with that directory's manifest.txt.
 //!
-//! Each `gap_*` test asserts what a sound claim would report and fails today; it is `#[ignore]`d with the gap named,
-//! so gates stay green. `held` pins the classes tried that are rejected today.
+//! `a1_*` and `a2_*` pin the two gaps the review found, closed by COORD-CT92; `held` pins the classes tried that were
+//! rejected already.
 use ctmir::pipeline::{pipeline, Mode};
 
 const DUMP: &[u8] = include_bytes!("data/attack.json");
@@ -16,31 +16,31 @@ fn report() -> String {
 
 fn ok(r: &str, f: &str) -> bool { r.contains(&format!("root ctattack::fx::{f} ok\n")) }
 
-/// GAP CTMIR-A1 (leak model, D7 at the root's entry): a `ct::secret` parameter of an enum type is secret only in its
-/// fields. `pub_agree` relates secret arguments by `shape_eq`, so both runs have the same variant, and a branch on the
-/// variant is accepted while the `checked` line prints the parameter as secret. The shipped tree has one:
-/// `quic::pn::pn_len_sel(full, largest_acked: Option<u64>)`, `#[ct::secret(full, largest_acked)]`, matches on
-/// `largest_acked` (crates/quic/src/pn.rs:223) and is `ok` with `secret=full,largest_acked` (expected-labels-glue.txt).
+/// CTMIR-A1 (docs/rca/2026-12-18-ct-secret-shape-public.md): `pub_agree` relates secret arguments by `shape_eq`
+/// (D7), so a declared-secret parameter whose type has an enum of two or more variants would have its variant taken as
+/// public. The policy now rejects such a `ct::secret` unless `ct::secret_shape_public` names the parameter too, and the
+/// `checked` line then prints it as `shape=`.
 #[test]
-#[ignore = "GAP CTMIR-A1: a declared-secret enum's variant is assumed public (D7); a branch on it is accepted"]
-fn gap_a1_secret_variant_branch_accepted() {
+fn a1_secret_variant_needs_shape_public() {
     let r = report();
-    assert!(r.contains("checked ctattack::fx::atk_secret_enum secret=b "), "{r}");
-    assert!(!ok(&r, "atk_secret_enum"), "a branch on a declared-secret Bit is reported CT");
-    assert!(!ok(&r, "atk_secret_option"), "a branch on a declared-secret Option's variant is reported CT");
+    assert!(!ok(&r, "atk_secret_enum"), "a declared-secret Bit is reported CT:\n{r}");
+    assert!(!ok(&r, "atk_secret_option"), "a declared-secret Option is reported CT:\n{r}");
+    let rej = r.lines().filter(|l| l.contains("secret_shape_public")).count();
+    assert!(rej >= 2, "no shape rejection:\n{r}");
+    assert!(ok(&r, "atk_secret_option_marked"), "{r}");
+    assert!(r.contains("checked ctattack::fx::atk_secret_option_marked secret=o shape=o ret="), "{r}");
 }
 
-/// GAP CTMIR-A2 (accounting only in exec and scripts): the report's `declassify` lines are informational in
-/// `report_sound` (no `line_ok` clause), and the pipeline keeps one site per (fn, file:line). Two releases on one line
-/// give one `declassify` line, and ct-check.sh's "one declassify per line" grep counts `declassify(`, which
-/// `declassify::<u8>(` does not match; so declassify-gate.sh accounts one TRUSTED row for two releases.
+/// CTMIR-A2 (docs/rca/2026-12-18-ct-declassify-sites.md): `report_sound` states that every declassify call site a root
+/// reaches has a `declassify <path> bb<k>` line, once; sites are MIR blocks, so two calls on one source line are two.
 #[test]
-#[ignore = "GAP CTMIR-A2: two declassify calls on one line yield one declassify site; site completeness is not proved"]
-fn gap_a2_declassify_sites_merge() {
+fn a2_two_declassify_on_one_line() {
     let r = report();
     assert!(ok(&r, "atk_two_declass_one_line"), "{r}");
-    let n = r.lines().filter(|l| l.starts_with("declassify ctattack::fx::atk_two_declass_one_line#")).count();
+    let n = r.lines().filter(|l| l.starts_with("declassify ctattack::fx::atk_two_declass_one_line bb")).count();
     assert_eq!(n, 2, "two declassify calls, {n} report sites:\n{r}");
+    let s = r.lines().filter(|l| l.starts_with("site ctattack::fx::atk_two_declass_one_line bb")).count();
+    assert_eq!(s, 2, "two declassify calls, {s} site lines:\n{r}");
 }
 
 /// Classes tried that hold today (each rejected, with the reason the review found).
