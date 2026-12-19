@@ -155,6 +155,10 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
     while done < d.with_body.len() {
         let i = internal(tcx, d.with_body[done]);
         done += 1;
+        // an intrinsic's (fallback) body is no instance MIR (`instance_mir` ICEs on it), and a virtual call has none
+        if matches!(i.def, rustc_middle::ty::InstanceKind::Intrinsic(_) | rustc_middle::ty::InstanceKind::Virtual(..)) {
+            continue;
+        }
         let mut lis = Vec::new();
         for blk in tcx.instance_mir(i.def).basic_blocks.iter() {
             match &blk.terminator().kind {
