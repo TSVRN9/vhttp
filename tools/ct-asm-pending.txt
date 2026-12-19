@@ -32,7 +32,6 @@ loader::load::pratt::check_nodes	DOM-ELEM
 loader::load::pratt::key_cert_fill_into	DOM-ELEM
 loader::load::pratt::prime_listed	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
-quic::hp::hp_mask	DOM-LEN
 quic::pkt_ct::open_ct_into	DOM-LEN
 quic::pkt_ct::seal_ct_into	DOM-LEN
 quictls::keys::packet_keys_into	DOM-LEN
