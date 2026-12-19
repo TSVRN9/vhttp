@@ -891,6 +891,33 @@ proof fn lemma_one_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, t: T
     }
 }
 
+/// The shared start of the two-run steps: both runs' `lemma_pre_ctl` facts, and the fetched states still described and
+/// related with the comparison dropped.
+proof fn two_prep_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, i: Instr, n: nat,
+    succ: Seq<(u64, AbsSt)>)
+    requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, i, n, succ), pre1_ctl(e, f, pc, a, s2, i, n, succ),
+        agree(e, f, a, s1, s2),
+    ensures
+        decoded(s1) == Some((crate::sound::moved(i, f.b), n)), decoded(s2) == Some((crate::sound::moved(i, f.b), n)),
+        s1.rip as int == f.b + pc, s2.rip as int == f.b + pc, ((pc + n) as u64) as int == pc + n,
+        f.b + pc + n <= user_top(),
+        s1_ctl(s1, n).rip == wrap(f.b + ((pc + n) as u64)), s1_ctl(s2, n).rip == wrap(f.b + ((pc + n) as u64)),
+        desc(e, f, a, s1_ctl(s1, n)), desc(e, f, a, s1_ctl(s2, n)),
+        wf(a), gpr(a, Gpr::Rsp).sec == 0, s1.gpr.len() == 16, s2.gpr.len() == 16,
+        rel_ok(e, f, a, s1_ctl(s1, n)), rel_ok(e, f, a, s1_ctl(s2, n)),
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s1, n)), rel_ok(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s2, n)),
+        desc(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s1, n)), desc(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s2, n)),
+        agree(e, f, AbsSt { cmp: None, ..a }, s1_ctl(s1, n), s1_ctl(s2, n)),
+{
+    lemma_pre_ctl(e, f, pc, a, s1, i, n, succ);
+    lemma_pre_ctl(e, f, pc, a, s2, i, n, succ);
+    let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
+    lemma_nocmp_ctl(e, f, a, u1);
+    lemma_nocmp_ctl(e, f, a, u2);
+    lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
+    lemma_nocmp2_ctl(e, f, a, u1, u2);
+}
+
 /// The two runs' `rdi` after a call: either the `Declass` events part, or `rdi` agrees where the successor makes it
 /// public.
 #[verifier::spinoff_prover]
@@ -902,8 +929,7 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
 {
     hide(crate::decode::encodes);
     hide(crate::sound::cmp_ok);
-    lemma_pre_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ);
-    lemma_pre_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ);
+    two_prep_ctl(e, f, pc, a, s1, s2, Instr::Call { t }, n, succ);
     reveal(post_ctl);
     let c = ctx_of(e.img, f.b);
     let next = (pc + n) as u64;
@@ -913,12 +939,28 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
         if let Target::Direct(x) = t { lemma_term_ctl(e.img, f.b, x); }
     } else if crate::sem::call_target(mi) matches Some(z) && c.term.contains(z) {
     } else {
+        lemma_two_call_go_ctl(e, f, pc, a, s1, s2, t, n, succ);
+    }
+}
+
+proof fn lemma_two_call_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, t: Target, n: nat,
+    succ: Seq<(u64, AbsSt)>)
+    requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ),
+        pre1_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ), agree(e, f, a, s1, s2),
+        !term_ctl(e, t), !(crate::sem::call_target(Instr::Call { t: mt_ctl(t, f.b) }) matches Some(z)
+            && ctx_of(e.img, f.b).term.contains(z)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+{
+    hide(crate::decode::encodes);
+    hide(crate::sound::cmp_ok);
+    two_prep_ctl(e, f, pc, a, s1, s2, Instr::Call { t }, n, succ);
+    reveal(post_ctl);
+    let c = ctx_of(e.img, f.b);
+    let next = (pc + n) as u64;
+    let mi = Instr::Call { t: mt_ctl(t, f.b) };
+    assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
         let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
         let a0 = AbsSt { cmp: None, ..a };
-        lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
-        lemma_nocmp_ctl(e, f, a, u1);
-        lemma_nocmp_ctl(e, f, a, u2);
-        lemma_nocmp2_ctl(e, f, a, u1, u2);
         lemma_tgt1_ctl(e, f, a, u1, t, next);
         lemma_tgt2_ctl(e, f, a, u1, u2, t, next);
         assert(crate::sem::data_operands(mi, u1) == crate::sem::data_operands(mi, u2));
@@ -954,7 +996,6 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
             }
             assert(at_succ(e, f, succ, 0, w1) && at_succ(e, f, succ, 0, w2) && agree(e, f, succ[0].1, w1, w2));
         }
-    }
 }
 
 // ---- RET ----
@@ -1087,15 +1128,10 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     hide(crate::sem::exec_flag);
     hide(crate::sem::exec_sse);
     hide(crate::sem::exec_str);
-    lemma_pre_ctl(e, f, pc, a, s1, Instr::Push { src: o }, n, succ);
-    lemma_pre_ctl(e, f, pc, a, s2, Instr::Push { src: o }, n, succ);
+    two_prep_ctl(e, f, pc, a, s1, s2, Instr::Push { src: o }, n, succ);
     let next = (pc + n) as u64;
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     let a0 = AbsSt { cmp: None, ..a };
-    lemma_nocmp_ctl(e, f, a, u1);
-    lemma_nocmp_ctl(e, f, a, u2);
-    lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
-    lemma_nocmp2_ctl(e, f, a, u1, u2);
     let v = rd(e, a0, o, Width::W8, next)->Some_0;
     assert(rd1(e, f, a0, u1, o, Width::W8, next));
     assert(rd1(e, f, a0, u2, o, Width::W8, next));
@@ -1157,15 +1193,10 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     hide(crate::sem::exec_flag);
     hide(crate::sem::exec_sse);
     hide(crate::sem::exec_str);
-    lemma_pre_ctl(e, f, pc, a, s1, Instr::Pop { dst: o }, n, succ);
-    lemma_pre_ctl(e, f, pc, a, s2, Instr::Pop { dst: o }, n, succ);
+    two_prep_ctl(e, f, pc, a, s1, s2, Instr::Pop { dst: o }, n, succ);
     let next = (pc + n) as u64;
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     let a0 = AbsSt { cmp: None, ..a };
-    lemma_nocmp_ctl(e, f, a, u1);
-    lemma_nocmp_ctl(e, f, a, u2);
-    lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
-    lemma_nocmp2_ctl(e, f, a, u1, u2);
     lemma_pop1_ctl(e, f, a0, u1, next);
     lemma_pop1_ctl(e, f, a0, u2, next);
     lemma_pop2_ctl(e, f, a0, u1, u2, next);
