@@ -431,6 +431,13 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
 `asm_report_sound(elf, dump, manifests, out)` holds when:
 - the ELF bytes are `elf_image` of one image;
 - the dump decodes (ctmir's statement) to `m` and the manifests to `pol` (ctmir's `policy_of`);
+- the declassify calls are bound to the dumps (`decl_bind::decl_bound`, CTASM-STMT2):
+  - every direct call to a declassify shim in the image lies in the one symbol of a dumped fn whose MIR calls a
+    `declassify` path;
+  - each such fn is `#[inline(never)]` and either ships no symbol, or ships one symbol (no clone) holding exactly as
+    many such calls as its MIR has.
+
+  This replaces `scripts/declassify-binary.sh`.
 - every `asm-root <path> ok stack=<d>` line names a root `i` of `pol` with symbol and seed from §7, and
   `ct_asm(img, r, seed, d)` holds;
 - every `asm-root <path> absent` line names a root with `#[inline(never)]` in its dumped attributes and no symbol

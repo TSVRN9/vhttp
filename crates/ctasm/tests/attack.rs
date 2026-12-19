@@ -116,3 +116,16 @@ fn jcc_to_fallthrough_rejected() {
     let img = Image { segs: vec![code_seg(code)], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
     assert!(!accepts(&img, 0x1000, &all_secret()));
 }
+
+/// GAP-BIND, closed (CTASM-STMT2, docs/rca/2026-12-18-ctasm-stmt-declass-binding.md): every direct call to a
+/// declassify shim must lie in the one symbol of a dumped fn whose MIR calls a shim (`decl_bind::decl_bound`). With
+/// no dumps, a call to a known-width shim is unbound; a shim of no known width releases nothing and needs no binding.
+#[test]
+fn declass_call_needs_a_reviewed_fn() {
+    let pol = ctmir::policy::Policy {
+        roots: vec![], cost_roots: vec![], labels: vec![], internal_crates: vec![], translate_crates: vec![],
+        declassify: vec![b"crypto::ct::declassify".to_vec()], ghost_unit: vec![],
+    };
+    assert!(!ctasm::decl_bind::decl_bound_x(&declass_img(SHIM_U32, false), &vec![], &pol));
+    assert!(ctasm::decl_bind::decl_bound_x(&declass_img("_RNvNtCs32c5NL6ze1P_6crypto2ct10declassify", false), &vec![], &pol));
+}
