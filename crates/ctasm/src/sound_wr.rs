@@ -153,7 +153,7 @@ pub proof fn lemma_unwritten(e: Env, f: Frame, s: MState, r: Region, o: int, x: 
 
 /// An image address lies outside the stored bytes.
 pub proof fn lemma_unwritten_img(e: Env, f: Frame, s: MState, r: Region, o: int, x: u64, n: nat, y: u64)
-    requires frame_ok(e, f, s), wreg(e, r), span_at(e, f, r, o, x, n), in_image(e.img, f.b, y),
+    requires frame_ok(e, f, s), wreg(e, r), span_at(e, f, r, o, x, n), crate::seed::in_image_ro(e.img, f.b, y),
     ensures !(x <= y < x + n),
 {
     lemma_wrap_id(y as int);
@@ -170,7 +170,7 @@ pub proof fn lemma_frame_put(e: Env, f: Frame, s: MState, r: Region, o: int, x: 
     let t = put_st(s, x, n, v);
     lemma_put_st(s, x, n, v);
     assert(loaded(e.img, f.b, s.mem, s.wr));
-    assert forall|y: u64| #[trigger] covers(e.img, f.b, y as int) implies t.mem[y] == s.mem[y] by {
+    assert forall|y: u64| #[trigger] covers(e.img, f.b, y as int) && !crate::elf::img_w(e.img, f.b, y as int) implies t.mem[y] == s.mem[y] by {
         lemma_unwritten_img(e, f, s, r, o, x, n, y);
     }
     assert(loaded(e.img, f.b, t.mem, t.wr));
@@ -338,7 +338,7 @@ pub proof fn lemma_wr2_claims(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState
         let a2 = store(a, r, rg, n, |j: int| bit8(v.sec, j), v, slot);
         let (t1, t2) = (put_st(s1, x, n, x1 as nat), put_st(s2, x, n, x2 as nat));
         &&& forall|r2: Region, q: int| #[trigger] pub_at(a2, r2, q) && in_reg(e, f, r2, q) ==> t1.mem[addr(f, r2, q)] == t2.mem[addr(f, r2, q)]
-        &&& forall|y: u64| #[trigger] in_image(e.img, f.b, y) ==> t1.mem[y] == t2.mem[y]
+        &&& forall|y: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, y) ==> t1.mem[y] == t2.mem[y]
     }),
 {
     let sec = |j: int| bit8(v.sec, j);
@@ -358,7 +358,7 @@ pub proof fn lemma_wr2_claims(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState
             lemma_unwritten(e, f, s1, r, o, x, n, r2, q);
         }
     }
-    assert forall|y: u64| #[trigger] in_image(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
+    assert forall|y: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
         lemma_unwritten_img(e, f, s1, r, o, x, n, y);
     }
 }

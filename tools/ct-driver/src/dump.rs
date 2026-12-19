@@ -50,6 +50,7 @@ struct Dump {
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
     adt_fields: HashMap<Ty, Vec<Ty>>,
     inst_work: Vec<Instance>, ty_work: Vec<Ty>, alloc_work: Vec<AllocId>, lay_work: Vec<Ty>,
+    with_body: Vec<Instance>,
 }
 
 /// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
@@ -148,6 +149,37 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }
     d.run()?;
+    // the lang-item panic fns a body's `Assert` and `UnwindTerminate` terminators call (rustc's collector's own mapping,
+    // `rustc_monomorphize::collector`): their FnAbi rows give CT-ASM a terminal call's argument registers (CTASM-STMT2)
+    let mut done = 0;
+    while done < d.with_body.len() {
+        let i = internal(tcx, d.with_body[done]);
+        done += 1;
+        // an intrinsic's (fallback) body is no instance MIR (`instance_mir` ICEs on it), and a virtual call has none
+        if matches!(i.def, rustc_middle::ty::InstanceKind::Intrinsic(_) | rustc_middle::ty::InstanceKind::Virtual(..)) {
+            continue;
+        }
+        let mut lis = Vec::new();
+        for blk in tcx.instance_mir(i.def).basic_blocks.iter() {
+            match &blk.terminator().kind {
+                rustc_middle::mir::TerminatorKind::Assert { msg, .. } => lis.push(match &**msg {
+                    rustc_middle::mir::AssertKind::BoundsCheck { .. } => rustc_hir::LangItem::PanicBoundsCheck,
+                    rustc_middle::mir::AssertKind::MisalignedPointerDereference { .. } => rustc_hir::LangItem::PanicMisalignedPointerDereference,
+                    rustc_middle::mir::AssertKind::NullPointerDereference => rustc_hir::LangItem::PanicNullPointerDereference,
+                    rustc_middle::mir::AssertKind::InvalidEnumConstruction(_) => rustc_hir::LangItem::PanicInvalidEnumConstruction,
+                    m => m.panic_function(),
+                }),
+                rustc_middle::mir::TerminatorKind::UnwindTerminate(r) => lis.push(r.lang_item()),
+                _ => {}
+            }
+        }
+        for li in lis {
+            if let Some(def) = tcx.lang_items().get(li) {
+                d.inst(stable(rustc_middle::ty::Instance::mono(tcx, def)));
+            }
+        }
+        d.run()?;
+    }
     // each instance's def path in its defining crate (no re-exports) and its parent's `DefKind` (raw), after `krate`: the first `,"kind":` of a row is
     // its key (a JSON string value escapes its quotes)
     for (row, def) in d.insts.iter_mut().zip(d.inst_defs.iter()) {
@@ -514,6 +546,7 @@ impl Dump {
         let sig = i.ty().kind().fn_sig().map(|s| s.skip_binder());
         let _ = sig.visit(self);
         if let Some(b) = &body {
+            self.with_body.push(i);
             self.body(b)?;
             // a reference parameter's pointee (CT-ASM's seed sizes a `&T` view by `layout_size(T)`, ctasm::seed_core)
             for l in b.arg_locals() {

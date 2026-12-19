@@ -34,9 +34,10 @@ pub open spec fn rel_free(img: Image, o: int, n: int) -> bool {
 }
 
 /// The segment `seg_idx` picks for image offset `o` at base 0.
-fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
+pub fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
     ensures r matches Some(k) ==> k < img.segs@.len() && seg_hit(*img, 0, k as int, o as int)
         && seg_idx(*img, 0, o as int, img.segs@.len()) == k as int,
+        r is None ==> !covers(*img, 0, o as int),
 {
     let mut n = img.segs.len();
     while n > 0
@@ -51,13 +52,32 @@ fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
 }
 
 /// The byte the loader leaves at image offset `o` before relocation, if a segment covers it.
-fn seg_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
+pub fn seg_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
     ensures r matches Some(b) ==> covers(*img, 0, o as int) && mem_byte(*img, 0, o as int, 0) == Some(b),
+        r is None ==> !covers(*img, 0, o as int),
 {
     match seg_of_x(img, o) {
         None => None,
         Some(k) => {
             let s = &img.segs[k];
+            let d = o - s.vaddr;
+            Some(if d < s.data.len() as u64 { s.data[d as usize] } else { 0 })
+        },
+    }
+}
+
+/// `seg_byte_x` where the byte is not writable once loaded (`elf::img_w` at base 0).
+fn ro_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
+    ensures r matches Some(b) ==> covers(*img, 0, o as int) && !crate::elf::img_w(*img, 0, o as int)
+        && mem_byte(*img, 0, o as int, 0) == Some(b),
+{
+    match seg_of_x(img, o) {
+        None => None,
+        Some(k) => {
+            let s = &img.segs[k];
+            if s.w && !(img.relro_lo <= o && o < img.relro_hi) {
+                return None;
+            }
             let d = o - s.vaddr;
             Some(if d < s.data.len() as u64 { s.data[d as usize] } else { 0 })
         },
@@ -102,7 +122,7 @@ fn code_x(img: &Image, pc: u64) -> (r: Vec<u8>)
             forall|q: int| 0 <= q < j ==> #[trigger] code_byte(*img, pc + q) == Some(r@[q]),
         decreases lim - j,
     {
-        match seg_byte_x(img, pc + j) {
+        match ro_byte_x(img, pc + j) {
             Some(b) => {
                 r.push(b);
                 assert(rel_free(*img, pc + j, img.rels@.len() as int));

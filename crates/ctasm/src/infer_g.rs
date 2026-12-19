@@ -35,7 +35,9 @@ verus! {
 /// Rows one elimination may leave; rows of one witness search; facts per entry; joins before the widening.
 pub const CAP: usize = 600;
 pub const WCAP: usize = 96;
-pub const FCAP: usize = 256;
+/// Facts kept per entry (INF-5: 64, was 256; with NUMB2's unpivoted points entries filled 256 and gjoin's searches
+/// spent open_ct_into's fuel; `facts_of` keeps the best-ranked ones).
+pub const FCAP: usize = 64;
 pub const GW: u64 = 6;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
 /// roots and open_ct_into took to their INF-2 sites; p256_ecdh spends it in about 45 s at 1.2 GB.
@@ -611,6 +613,41 @@ fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64)
     None
 }
 
+/// The entry facts `pass` marks, over `Post`: each is its premise plus its variables' frame equalities (INF-5).
+fn pass_rows(p: &PremX, pass: &Vec<bool>, out: &mut Vec<Row>) {
+    let mut k = 0;
+    while k < p.pi.len() && k < pass.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if pass[k] && smc(p.pi[k].c) {
+            let f = &p.pi[k];
+            let mut ts: Vec<(EV, i128)> = Vec::new();
+            let mut le: Vec<(u64, i128)> = Vec::new();
+            let mut ok = true;
+            let mut i = 0;
+            while i < f.ts.len()
+                invariant i <= f.ts.len(),
+                decreases f.ts.len() - i,
+            {
+                let (x, a) = f.ts[i];
+                match (x, crate::infer_gprune::frame_of(p, match x { EV::Pre(v) => v, EV::Post(v) => v }, a)) {
+                    (EV::Pre(v), Some((e, q))) => { if sm(a) { ts.push((EV::Post(v), a)); le.push((e, q)); } else { ok = false; } },
+                    _ => { ok = false; },
+                }
+                i += 1;
+            }
+            if ok {
+                let mut li: Vec<(u64, i128)> = Vec::new();
+                li.push((k as u64, 1));
+                out.push(Row { ts, c: f.c, li, le });
+            }
+        }
+        k += 1;
+    }
+}
+
+
 /// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
 fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
     let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
@@ -621,15 +658,17 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let bhi = if nr <= p.pi.len() { p.pi.len() - nr } else { 0 };
     let blo = if nb <= bhi { bhi - nb } else { bhi };
     let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
-    let (skip, skip_e) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts);
+    let (skip, skip_e, pass) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts, ga.fs.len());
     // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
     let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
     let js1 = pair_snaps(&s0);
     let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
-    let mut s = sys_of2(&p, &skip, &skip_e, *fuel);
+    // the system again only when J's premises changed `p` (INF-6: else `s0` is it)
+    let mut s = if js1.len() == 0 { s0 } else { sys_of2(&p, &skip, &skip_e, *fuel) };
     s.dead = const_dead(&p);
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
+    if s.dead.is_none() { pass_rows(&p, &pass, &mut s.ri); }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -669,34 +708,26 @@ fn nar_kind(v: AbsVal) -> bool {
     matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
 }
 
-/// `rows` and, for each two-variable row with a register `±x` (`x` over `Post`), that row with its other variable
-/// replaced by the best single-variable bound `rows` give it: a bound on `x` alone (`x ≤ y + 5, y ≤ 7` gives `x ≤ 12`).
-fn one_step(rows: &Vec<Row>) -> Vec<Row> {
+/// For each two-variable row of `rows` with a register `±x` of `want` (`x` over `Post`), that row with its other
+/// variable replaced by the best single-variable bound `rows` give it: a bound on `x` alone (`x ≤ y + 5, y ≤ 7` gives
+/// `x ≤ 12`). Only the new rows (INF-6: `rows` is not copied; `bound2` reads both).
+fn one_step(rows: &Vec<Row>, want: &Vec<u8>) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let mut k = 0;
-    while k < rows.len()
-        invariant k <= rows.len(), out.len() == k,
-        decreases rows.len() - k,
-    {
-        out.push(clone_row(&rows[k]));
-        k += 1;
-    }
-    let mut k = 0;
-    assert(out.len() == rows.len());
-    let n0 = rows.len();
-    while k < n0 && out.len() - n0 < 64
-        invariant k <= rows.len(), n0 == rows.len(), out.len() >= n0,
+    while k < rows.len() && out.len() < 64
+        invariant k <= rows.len(),
         decreases rows.len() - k,
     {
         let r = &rows[k];
         if r.ts.len() == 2 {
             let mut sd: usize = 0;
             while sd < 2
-                invariant sd <= 2, r.ts.len() == 2, out.len() >= n0,
+                invariant sd <= 2, r.ts.len() == 2,
                 decreases 2 - sd,
             {
                 let ((x, ax), (y, ay)) = (r.ts[sd], r.ts[1 - sd]);
-                if (ax == 1 || ax == -1) && matches!(x, EV::Post(Var::G(_))) && -LIM < ay && ay < LIM && ay != 0 {
+                let wanted = match x { EV::Post(Var::G(g)) => has_u8(want, gi(g)), _ => false };
+                if (ax == 1 || ax == -1) && wanted && -LIM < ay && ay < LIM && ay != 0 {
                     let mut yt: Vec<(EV, i128)> = Vec::new();
                     yt.push((y, 1));
                     // `ay < 0` needs `y`'s upper bound (`y - hi <= 0`), else its lower (`lo - y <= 0`)
@@ -718,18 +749,39 @@ fn one_step(rows: &Vec<Row>) -> Vec<Row> {
     out
 }
 
+fn has_u8(v: &Vec<u8>, x: u8) -> bool {
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    {
+        if v[k] == x { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `bound_of` over `rows` followed by `ext`.
+fn bound2(rows: &Vec<Row>, ext: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    match (bound_of(rows, ts, up), bound_of(ext, ts, up)) {
+        (Some(a), Some(b)) => if (up && b.0 < a.0) || (!up && b.0 > a.0) { Some(b) } else { Some(a) },
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+}
+
 /// J's direct window use (PTR-NARROW): each register no snap narrowed whose edge rows bound it on both sides inside
-/// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`.
+/// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`. Pointers
+/// into a view or the image.
 fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
     if b.gpr.len() != 16 || !wf_x(b) { return (ws, nb); }
-    let ext = one_step(rows);
-    let mut cand: Vec<Narrow> = Vec::new();
+    // the registers `nar_ok` may narrow that no snap named (INF-6: none, no work)
+    let mut want: Vec<u8> = Vec::new();
     let mut k: usize = 0;
     while k < 16
         invariant k <= 16, b.gpr.len() == 16,
         decreases 16 - k,
     {
-        let v = b.gpr[k];
         let r = crate::decode_core::gpr_of_x(k as u8);
         let mut named = false;
         let mut x = 0;
@@ -740,10 +792,23 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
             if gi(ws[x].r) == gi(r) { named = true; }
             x += 1;
         }
-        if !named && nar_kind(v) {
+        if !named && nar_kind(b.gpr[k]) { want.push(gi(r)); }
+        k += 1;
+    }
+    if want.len() == 0 { return (ws, nb); }
+    let ext = one_step(rows, &want);
+    let mut cand: Vec<Narrow> = Vec::new();
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        let v = b.gpr[k];
+        let r = crate::decode_core::gpr_of_x(k as u8);
+        if has_u8(&want, gi(r)) {
             let mut ts: Vec<(EV, i128)> = Vec::new();
             ts.push((EV::Post(Var::G(r)), 1));
-            match (bound_of(&ext, &ts, true), bound_of(&ext, &ts, false)) {
+            match (bound2(rows, &ext, &ts, true), bound2(rows, &ext, &ts, false)) {
                 (Some((hi, lh, eh)), Some((lo, ll, el))) => {
                     if v.range.lo <= lo && lo <= hi && hi <= v.range.hi && (v.range.lo < lo || hi < v.range.hi) {
                         match (fwit_of(&lh, &eh, 1), fwit_of(&ll, &el, 1)) {
@@ -780,15 +845,51 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+/// `facts_of`'s order: 0 for two terms or fewer with unit coefficients (after the gcd), 1 for other two-term rows,
+/// 2 for the rest.
+fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
+    requires g > 0,
+{
+    if ts.len() > 2 { return 2; }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(), g > 0,
+        decreases ts.len() - k,
+    {
+        if ts[k].1 != g && ts[k].1 != -g { return 1; }
+        k += 1;
+    }
+    0
+}
+
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF> = Vec::new();
+    // INF-4: unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the denser and
+    // scaled combinations a projection makes, not the bounds and equalities they came from (open_ct_into: `offset +
+    // 16 <= len` and `rdx = slot` lost on the way to encrypt_rk).
+    // each row's rank once (INF-6), 3 for a row with no variable
+    let mut rk: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < e.rows.len()
+        invariant k <= e.rows.len(), rk.len() == k,
+        decreases e.rows.len() - k,
+    {
+        let g = ts_gcd(&e.rows[k].ts);
+        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
+        k += 1;
+    }
+    let mut pass: usize = 0;
+    while pass < 3
+        invariant rk.len() == e.rows.len(),
+        decreases 3 - pass,
+    {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
-        invariant k <= e.rows.len(),
+        invariant k <= e.rows.len(), rk.len() == e.rows.len(),
         decreases e.rows.len() - k,
     {
         let r = &e.rows[k];
-        let g = ts_gcd(&r.ts);
+        let g = if rk[k] == pass { ts_gcd(&r.ts) } else { 0 };
         if g > 0 {
             let c = cdiv(r.c, g);
             match var_of(&r.ts, g) {
@@ -800,6 +901,8 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
             }
         }
         k += 1;
+    }
+    pass += 1;
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
@@ -1045,7 +1148,10 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases g.fs.len() - k,
     {
         let x = &g.fs[k];
-        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rb, x, fuel) { out.fs.push(clone_gf(x)); }
+        // INF-5: a fact the other side holds as strongly needs no search
+        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && (has_fact(&f.fs, &x.ts, x.c) || ent(&rb, x, fuel)) {
+            out.fs.push(clone_gf(x));
+        }
         k += 1;
     }
     if !widen {
@@ -1056,7 +1162,8 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
             decreases f.fs.len() - k,
         {
             let x = &f.fs[k];
-            if !has_fact(&out.fs, &x.ts, x.c) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && ent(&rc, x, fuel) {
+            if !has_fact(&out.fs, &x.ts, x.c) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts)
+                && (has_fact(&g.fs, &x.ts, x.c) || ent(&rc, x, fuel)) {
                 out.fs.push(clone_gf(x));
             }
             k += 1;
@@ -1080,41 +1187,57 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         if !has_cong(&out.cs, x) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && cent(&g.cs, x, fuel) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
-    // a register's congruence joined: points or single-term congruences, to their common power of two (J's input)
+    // a register's or stack slot's congruence joined: points or single-term congruences, to their common power of
+    // two (J's input); slots too, since a callee keeps a pushed callee-saved register's congruence on its slot (INF-6)
     let mut k = 0;
     while k < 16
         invariant k <= 16, c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases 16 - k,
     {
-        match (cong_v(g, c, k), cong_v(f, b, k)) {
-            (Some((r1, t1)), Some((r2, t2))) => {
-                let mut t = if t1 < t2 { t1 } else { t2 };
-                match r1.checked_sub(r2) { Some(dd) => { let z = tz(dd); if z < t { t = z; } }, None => { t = 0; } }
-                if t >= 1 && t <= 64 {
-                    let m = p2(t);
-                    let rr = r1 % m;
-                    let rr = if rr < 0 { rr + m } else { rr };
-                    let mut ts: Vec<(Var, i128)> = Vec::new();
-                    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
-                    let gc = GC { ts, t, r: rr };
-                    if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
-                }
-            },
-            _ => {},
-        }
+        let v = Var::G(crate::decode_core::gpr_of_x(k as u8));
+        cjoin(&mut out, c, b, j, v, cong_v(g, Some(c.gpr[k]), v), cong_v(f, Some(b.gpr[k]), v));
+        k += 1;
+    }
+    let mut k = 0;
+    while k < c.stk.len()
+        invariant k <= c.stk.len(),
+        decreases c.stk.len() - k,
+    {
+        let (o, w) = c.stk[k];
+        let v = Var::S(o);
+        cjoin(&mut out, c, b, j, v, cong_v(g, Some(w), v), cong_v(f, crate::taint_ops::slot_at_x(&b.stk, o), v));
         k += 1;
     }
     out
 }
 
-/// Register `k`'s residue in state `a` with facts `g`: a point window (mod `2^64`) or its finest single-term
-/// congruence, as `(r, t)`.
-fn cong_v(g: &GRel, a: &AbsState, k: usize) -> Option<(i128, u8)> {
-    if k >= a.gpr.len() || k >= 16 { return None; }
-    let v = a.gpr[k];
-    if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 { return Some((v.range.lo, 64)); }
+/// `v`'s residues `x1` (entry `c`) and `x2` (successor `b`) joined to their common power of two, added to `out`.
+fn cjoin(out: &mut GRel, c: &AbsState, b: &AbsState, j: &AbsState, v: Var, x1: Option<(i128, u8)>, x2: Option<(i128, u8)>) {
+    if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    match (x1, x2) {
+        (Some((r1, t1)), Some((r2, t2))) => {
+            let mut t = if t1 < t2 { t1 } else { t2 };
+            match r1.checked_sub(r2) { Some(dd) => { let z = tz(dd); if z < t { t = z; } }, None => { t = 0; } }
+            if t >= 1 && t <= 64 {
+                let m = p2(t);
+                let rr = r1 % m;
+                let rr = if rr < 0 { rr + m } else { rr };
+                let mut ts: Vec<(Var, i128)> = Vec::new();
+                ts.push((v, 1));
+                let gc = GC { ts, t, r: rr };
+                if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// `x`'s residue with window `w` and facts `g`: a point window (mod `2^64`), its finest single-term congruence, or one
+/// through a 2^64 equality (`cong_link`), as `(r, t)`.
+fn cong_v(g: &GRel, w: Option<AbsVal>, x: Var) -> Option<(i128, u8)> {
+    match w { Some(v) => if matches!(v.kind, Kind::Num) && v.range.lo == v.range.hi && v.range.lo >= 0 { return Some((v.range.lo, 64)); }, None => {} }
     let mut ts: Vec<(Var, i128)> = Vec::new();
-    ts.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), 1));
+    ts.push((x, 1));
     let mut best: Option<(i128, u8)> = None;
     let mut z = 0;
     while z < g.cs.len()
@@ -1128,7 +1251,46 @@ fn cong_v(g: &GRel, a: &AbsState, k: usize) -> Option<(i128, u8)> {
         }
         z += 1;
     }
+    if best.is_none() { best = cong_link(g, ts[0].0); }
     best
+}
+
+/// INF-6: `v`'s congruence through a 2^64 equality `±(v - y) ≡ r0` and a single-term congruence `y ≡ ry (mod 2^t)`
+/// (a callee-saved register pushed: the projection keeps the congruence on the slot), `v ≡ ±r0 + ry (mod 2^t)`.
+fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
+    let mut z = 0;
+    while z < g.cs.len()
+        invariant z <= g.cs.len(),
+        decreases g.cs.len() - z,
+    {
+        let x = &g.cs[z];
+        if x.t == 64 && x.ts.len() == 2 && -LIM < x.r && x.r < LIM {
+            let (a0, a1) = (x.ts[0], x.ts[1]);
+            // `±(v - y) ≡ r0`: `v ≡ y ± r0`
+            let y = if crate::rel_x::eq_var(a0.0, v) && (a0.1 == 1 || a0.1 == -1) && a1.1 == -a0.1 { Some((a1.0, a0.1 * x.r)) }
+                else if crate::rel_x::eq_var(a1.0, v) && (a1.1 == 1 || a1.1 == -1) && a0.1 == -a1.1 { Some((a0.0, a1.1 * x.r)) } else { None };
+            match y {
+                Some((y, r0)) => {
+                    let mut q = 0;
+                    while q < g.cs.len()
+                        invariant q <= g.cs.len(), z < g.cs.len(), -LIM < r0 < LIM,
+                        decreases g.cs.len() - q,
+                    {
+                        let c = &g.cs[q];
+                        if c.t >= 1 && c.t < 64 && c.ts.len() == 1 && crate::rel_x::eq_var(c.ts[0].0, y) && c.ts[0].1 == 1 && -LIM < c.r && c.r < LIM {
+                            let m = p2(c.t);
+                            let rr = (r0 + c.r) % m;
+                            return Some((if rr < 0 { rr + m } else { rr }, c.t));
+                        }
+                        q += 1;
+                    }
+                },
+                None => {},
+            }
+        }
+        z += 1;
+    }
+    None
 }
 
 /// `j`'s unsigned number windows snapped in to the residues of `g`'s single-term congruences (J; the edges into the
@@ -1795,6 +1957,26 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
 
 fn fail(msg: &[u8], pc: u64) -> Vec<u8> { cat(&cat(msg, b" at pc 0x"), &crate::infer::hex(pc)) }
 
+/// The work item to take next (INF-5): the shallowest frame (highest `rsp`), latest first among equals, so a
+/// caller's pending paths reach a callee's entry before the callee is walked again.
+fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
+    if w.len() == 0 { return 0; }
+    let mut best = w.len() - 1;
+    let mut key = rsp_lo(&w[best].1);
+    let mut k = w.len() - 1;
+    while k > 0
+        invariant k < w.len(), best < w.len(),
+        decreases k,
+    {
+        k -= 1;
+        let x = rsp_lo(&w[k].1);
+        if x > key { key = x; best = k; }
+    }
+    best
+}
+
+fn rsp_lo(s: &AbsState) -> i128 { if s.gpr.len() == 16 { s.gpr[4].range.lo } else { i128::MIN } }
+
 /// One pass at stack depth `d`: the entries, their facts, the stack they need and the fuel left.
 fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: &mut bool) -> Result<(GSt, u64, u64), Vec<u8>> {
     let mut s0 = seed_state_x(seed);
@@ -1828,7 +2010,9 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if fuel == 0 { return Err(cat(b"fuel", b"")); }
         if st.fuel == 0 { return Err(cat(b"gdom fuel", b"")); }
         fuel -= 1;
-        let (pc, s, ga) = match st.work.pop() { Some(p) => p, None => { return Err(cat(b"ctasm: empty worklist", b"")); } };
+        let wi = pick_work(&st.work);
+        if wi >= st.work.len() { return Err(cat(b"ctasm: empty worklist", b"")); }
+        let (pc, s, ga) = st.work.remove(wi);
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -2220,3 +2404,4 @@ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut
 }
 
 } // verus!
+

@@ -74,7 +74,7 @@ pub proof fn lemma_g_steps(e: Env)
         if let Some((i, n)) = insn_at(e.img, pc) {
             if let Some(succ) = post(e, i, pc, n, a) {
                 if at_pc(e, f, pc, s) && desc(e, f, a, s) && crate::rel::rel_ok(e, f, a, s) && grel_ok(e, f, a, ga, s) {
-                    if let StepOut::Next(t, ev) = step(ctx_of(e.img, f.b), s) {
+                    if let StepOut::Next(t, ev) = step(ctx_of(e.img, e.seed, f.b), s) {
                         assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies
                             prem_holds(nu2(e, f, a, s, succ[j].1, t), gprem(e, i, pc, n, a, ga, j, succ[j].1))
                             && ne_ok(nu2(e, f, a, s, succ[j].1, t), ne_lin(i, pc, n, a, j, succ[j].1)) by {

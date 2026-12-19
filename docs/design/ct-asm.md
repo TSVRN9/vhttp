@@ -206,7 +206,8 @@ Each step emits:
   pops, and `rep` ranges as `(start, count, width)`;
 - `Vt(op, operands)` for an instruction not on Intel's DOIT list (Data Operand Independent Timing) and its
   data operands. In the measured subset that covers no instruction once `div` is absent. A secret operand to one
-  fails, by construction of the judgement.
+  fails, by construction of the judgement. A `jcc`'s data operand is its direction (taken or not), so a branch whose
+  target is its fall-through still leaks the direction the predictor sees (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md).
 - `Declass(v)` at a declassify shim's call (CTASM-R13).
 
 DOIT is Intel's published list of instructions whose latency does not depend on data operands. On Ice Lake and
@@ -379,7 +380,10 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   Each is `-> !` in std. A symbol is matched by its v0 path with crate disambiguators ignored (`ctasm::elf::v0_path`,
   a small spec of the v0 grammar's `N`/`C`/`I` productions). The claim covers each run up to its first terminal
   call. ctmir's `ct_runs` likewise constrains completed runs only. Reaching a terminal call is governed by the branch
-  rule, so two public-equal runs halt at the same step.
+  rule, so two public-equal runs halt at the same step. The halt leaks the argument registers the callee takes
+  (`sem::term_args`): its FnAbi's argument words (`seed_core::inst_n`, rustc's answer through ct-dump's `fn_abi` and
+  `mangled` rows; ct-dump also dumps the lang-item panic fns `Assert` terminators call), the most over the terminal
+  symbols at that address, and all six psABI registers when no dump has a row for the symbol (`theorem::term_n`).
 - **Declassify** (CTASM-R13). Each `<crate>::ct::declassify` shim becomes `#[inline(never)]` and is used only at
   integer or `bool` types (the 10 call sites today: `bool` and `u64`). At a call to one, the checker:
   1. checks that the callee's decoded body is a register copy from the first argument's lanes to `rax`'s, then
@@ -417,8 +421,11 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
   the image (P-OS 2: a sufficient stack).
 - **H3.** Each view `[p_k, p_k + len_k)` is mapped (writable for `&mut`). Each `&mut` view is disjoint from every
   other view, which is Rust's aliasing at the call. Views do not overlap the image's writable parts.
-- **H4.** Memory holds the image as loaded at `b`, per §5.1.
-- **H5** (`pub_eq`). The two states agree on `rsp`, `rip` and `[rsp]`, on every `Pub`-seeded register lane, on
+- **H4.** Memory holds the image as loaded at `b`, per §5.1, except its writable bytes (`elf::img_w`: the
+  segment mapped there is writable and the byte is outside RELRO). Code outside the root writes `.data` and `.bss`
+  between load and entry, so those bytes are arbitrary, and H5 does not equate them: they are secret. The judge reads
+  an image byte only where `judge_mem::span_ro` shows it read-only (CTASM-STMT gap 1).
+- **H5** (`pub_eq`). The two states agree on the read-only image bytes, on `rsp`, `rip` and `[rsp]`, on every `Pub`-seeded register lane, on
   every view's pointer and length, and on every public view's bytes. Pointer values are public inputs, as in
   ct-verif. Where a caller's buffers sit is the caller's leakage.
 - **H6.** No other writer touches the run's memory. The server's event loop is single-threaded, and other processes
@@ -427,6 +434,13 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
 `asm_report_sound(elf, dump, manifests, out)` holds when:
 - the ELF bytes are `elf_image` of one image;
 - the dump decodes (ctmir's statement) to `m` and the manifests to `pol` (ctmir's `policy_of`);
+- the declassify calls are bound to the dumps (`decl_bind::decl_bound`, CTASM-STMT2):
+  - every direct call to a declassify shim in the image lies in the one symbol of a fn of a dumped crate (in that
+    crate's own dump) whose MIR calls a `declassify` path;
+  - each such fn is `#[inline(never)]` and either ships no symbol, or ships one symbol (no clone). The number of calls
+    is not bound: a site whose call became a tail `jmp` releases nothing, and a duplicated call is the same site.
+
+  This replaces `scripts/declassify-binary.sh`.
 - every `asm-root <path> ok stack=<d>` line names a root `i` of `pol` with symbol and seed from §7, and
   `ct_asm(img, r, seed, d)` holds;
 - every `asm-root <path> absent` line names a root with `#[inline(never)]` in its dumped attributes and no symbol
@@ -499,7 +513,7 @@ The premise list does not grow. What leaves TRUSTED when CT-ASM lands:
   Indirect transfers go only to `Code` constants. Recursion is a reject.
 - **CTASM-R9.** No summaries of external code. An import call on a completing path is a reject.
 - **CTASM-R10.** A call to a std `-> !` entry point from the spec list `terminal_paths`, matched by v0 path, ends the
-  run (`Halt`).
+  run (`Halt`), leaking the argument registers of the callee's dumped FnAbi (all six when it has none).
 - **CTASM-R11.** Every root carries `#[inline(never)]`, read from the dump by the verified pipeline, and is
   `GLOBAL DEFAULT FUNC` once in the image, or absent. A root symbol with a `.llvm.`/`.specialized.` variant is a
   reject.
@@ -796,8 +810,10 @@ and it shows which sites have cleared.
 NUM-K (keep-only arm, `rel_keep.rs`): SSE, `setcc`, `bt*`, `shld`/`shrd` on a register, one-operand `mul`/`div`, `xchg` of a register and
 `rep movs`/`rep stos` keep every fact and congruence whose variables they do not write and that stays `compat` (R-A1). Written
 GPRs are bounded per instruction (`wg`); an SSE store kills the slots `rel_mem::hit_at` says its span may overlap, at its own
-width; `rep` kills every slot (R-A2). A memory destination of `bt*`, `shd` or `xchg` is not in the class and keeps
-nothing, as does any instruction without an arm whose writes the model cannot bound.
+width; `rep` kills the slots `post_rep` drops, `[rdi.lo, h)` of a Stack `rep_reg` (none for another region), and
+every slot when the count guard or `rep_reg` fails (REP-FRAME, COORD-CT80; R-A2 killed every slot). A memory
+destination of `bt*`, `shd` or `xchg` is not in the class and keeps nothing, as does any instruction without an arm
+whose writes the model cannot bound.
 
 NUM-B (COORD-CT34, roots first):
 - `setcc` to memory joins the keep-only class: a one-byte store, which kills the slots `hit_at` says it may overlap

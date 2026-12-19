@@ -17,7 +17,7 @@ use crate::seed::{abi_of, entry_ok, in_stack, pub_eq, rsp, seed_of};
 use crate::seed_abi::abi_for;
 use crate::seed_core::PKind;
 #[cfg(verus_keep_ghost)]
-use crate::seed_core::{go, kinds_of, layout_size, lemma_seed_wf, loc_n, param_kind, seed_core, seed_is, seed_spec, seed_wf, step, two40, words, ret_words};
+use crate::seed_core::{go, kinds_of, layout_size, lemma_seed_wf, loc_n, param_kind, seed_core, seed_is, seed_spec, seed_wf, step, two40, wabs, words, ret_words};
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::{img_low, lemma_covers_lt, lemma_entry_sat_witness, lemma_urange, urange};
 #[cfg(verus_keep_ghost)]
@@ -135,18 +135,20 @@ pub proof fn lemma_entry_cong(img: Image, b: u64, sym: u64, ret: u64, s1: Seed, 
     }
 }
 
-/// `ct_asm` reads a seed only through its views.
+/// `ct_asm` reads a seed only through its views and its terminal-arity rows.
 pub proof fn lemma_ct_cong(img: Image, sym: u64, s1: Seed, s2: Seed, d: nat)
-    requires s1.pub_bytes@ == s2.pub_bytes@, s1.views@ == s2.views@, s1.stack_args == s2.stack_args, ct_asm(img, sym, s1, d),
+    requires s1.pub_bytes@ == s2.pub_bytes@, s1.views@ == s2.views@, s1.stack_args == s2.stack_args,
+        crate::theorem::ar_rows(s1) == crate::theorem::ar_rows(s2), ct_asm(img, sym, s1, d),
     ensures ct_asm(img, sym, s2, d),
 {
     assert forall|b: u64, ret: u64, x1: MState, x2: MState, n: nat|
-        #![trigger run_root(ctx_of(img, b), x1, ret, rsp(x1), n), run_root(ctx_of(img, b), x2, ret, rsp(x2), n)]
+        #![trigger run_root(ctx_of(img, s2, b), x1, ret, rsp(x1), n), run_root(ctx_of(img, s2, b), x2, ret, rsp(x2), n)]
         entry_ok(img, b, sym, ret, s2, d, x1) && entry_ok(img, b, sym, ret, s2, d, x2) && pub_eq(img, b, s2, x1, x2) implies {
-            let r1 = run_root(ctx_of(img, b), x1, ret, rsp(x1), n);
-            let r2 = run_root(ctx_of(img, b), x2, ret, rsp(x2), n);
+            let r1 = run_root(ctx_of(img, s2, b), x1, ret, rsp(x1), n);
+            let r2 = run_root(ctx_of(img, s2, b), x2, ret, rsp(x2), n);
             !(r1.outcome is Faulted) && !(r2.outcome is Faulted) && crate::theorem::same_obs(r1, r2)
         } by {
+        assert(ctx_of(img, s1, b) == ctx_of(img, s2, b));
         lemma_entry_cong(img, b, sym, ret, s1, s2, d, x1);
         lemma_entry_cong(img, b, sym, ret, s1, s2, d, x2);
         assert(entry_ok(img, b, sym, ret, s1, d, x1) && entry_ok(img, b, sym, ret, s1, d, x2));
@@ -154,11 +156,21 @@ pub proof fn lemma_ct_cong(img: Image, sym: u64, s1: Seed, s2: Seed, d: nat)
     }
 }
 
+/// `term_rows` pins the rows' views.
+proof fn lemma_rows_eq(m: MirCrate, r1: Seq<(Vec<u8>, u64)>, r2: Seq<(Vec<u8>, u64)>)
+    requires crate::seed_core::term_rows(m, r1), crate::seed_core::term_rows(m, r2),
+    ensures r1.len() == r2.len(), forall|j: int| 0 <= j < r1.len() ==> #[trigger] r1[j].0@ == r2[j].0@ && r1[j].1 == r2[j].1,
+{
+    assert forall|j: int| 0 <= j < r1.len() implies #[trigger] r1[j].0@ == r2[j].0@ && r1[j].1 == r2[j].1 by {
+        assert(r1[j].1 as nat == r2[j].1 as nat);
+    }
+}
+
 /// What an `ok` line claims, from an accepted certificate for the seed computed from the exec FnAbi.
 pub proof fn lemma_root_ok(img: Image, m: MirCrate, pol: Policy, i: nat, abi: FnAbi, s: Seed, sym: u64, cert: Cert, ret: u64)
     requires
         abi_of(m, i) matches Some(g) && g.args@ == abi.args@ && g.ret == abi.ret && g.symbol@ == abi.symbol@,
-        seed_is(m, pol, i, abi, s), root_symbol(img, abi.symbol@, sym), cert_ok(img, sym, s, cert),
+        seed_is(m, pol, i, abi, s), root_symbol(img, abi.symbol@, sym), cert_ok(img, sym, s, cert), inline_never(m, i),
         img_low(img, 0), covers(img, 0, ret as int), cert.depth < 0x100_0000_0000, s.views@.len() < 64,
     ensures root_ok(img, m, pol, i, cert.depth as nat),
 {
@@ -170,6 +182,8 @@ pub proof fn lemma_root_ok(img: Image, m: MirCrate, pol: Policy, i: nat, abi: Fn
     assert(seed_is(m, pol, i, g, ss));
     lemma_seed_wf(m, pol, i, g);
     theorem_cert_ct(img, sym, s, cert);
+    lemma_rows_eq(m, s.term_ar@, ss.term_ar@);
+    assert(crate::theorem::ar_rows(s) =~= crate::theorem::ar_rows(ss));
     lemma_ct_cong(img, sym, s, ss, d);
     lemma_entry_sat0(img, sym, ss, d, ret);
     assert(root_symbol(img, g.symbol@, sym));
@@ -525,7 +539,54 @@ fn seed_core_x(args: &Vec<ArgAbi>, ret: ArgAbi, ks: &Vec<PKind>, d: &Vec<bool>) 
         assert(p0 == p@);
         assert(sret + v0 == v@);
     }
-    Some(Seed { pub_bytes: p, views: v, stack_args: if n > 6 { n - 6 } else { 0 } })
+    Some(Seed { pub_bytes: p, views: v, stack_args: if n > 6 { n - 6 } else { 0 }, term_ar: Vec::new() })
+}
+
+/// `inst_n(m, i)`, computed.
+fn inst_n_x(m: &MirCrate, i: usize) -> (r: u64)
+    ensures r as nat == crate::seed_core::inst_n(*m, i as nat),
+{
+    match abi_for(m, i) {
+        None => 6,
+        Some(f) => {
+            let mut w: u64 = if matches!(f.ret, ArgAbi::Indirect { .. }) { 1 } else { 0 };
+            let ghost mut t: nat = ret_words(f.ret);
+            let mut k = 0;
+            while k < f.args.len()
+                invariant
+                    k <= f.args@.len(), w as nat == (if t > 6 { 6 } else { t }),
+                    wabs(f.args@, ret_words(f.ret), 0, f.args@.len()) == wabs(f.args@, t, k as nat, f.args@.len()),
+                decreases f.args@.len() - k,
+            {
+                let x: u64 = match f.args[k] { ArgAbi::Pair { .. } => 2, ArgAbi::Direct { .. } | ArgAbi::Indirect { .. } => 1, _ => 0 };
+                proof { assert(x as nat == words(f.args@[k as int])); t = (t + x) as nat; }
+                w = if w + x > 6 { 6 } else { w + x };
+                k += 1;
+            }
+            w
+        },
+    }
+}
+
+/// `m`'s terminal-arity rows (`term_rows`).
+fn rows_x(m: &MirCrate) -> (r: Vec<(Vec<u8>, u64)>)
+    ensures crate::seed_core::term_rows(*m, r@),
+{
+    let mut r: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut j = 0;
+    while j < m.insts.len()
+        invariant
+            j <= m.insts@.len(), r@.len() == j,
+            forall|q: int| 0 <= q < j ==> (#[trigger] r@[q]).1 as nat == crate::seed_core::inst_n(*m, q as nat)
+                && r@[q].0@ == match m.insts@[q].mangled { Some(x) => x@, None => Seq::<u8>::empty() },
+        decreases m.insts@.len() - j,
+    {
+        let name = match &m.insts[j].mangled { Some(x) => ctmir::lower::copy_bytes(x), None => Vec::new() };
+        let n = inst_n_x(m, j);
+        r.push((name, n));
+        j += 1;
+    }
+    r
 }
 
 /// The seed of root `insts[i]` over `abi` (`seed_is`), or why there is none.
@@ -538,7 +599,7 @@ pub fn seed_x(m: &MirCrate, pol: &Policy, i: usize, abi: &FnAbi) -> (r: Result<S
     let d = declared_x(m, pol, i, b)?;
     let ks = match kinds_x(m, i, b) { Some(ks) => ks, None => return Err(copy_lit(b"seed: a parameter type outside design 7")) };
     match seed_core_x(&abi.args, abi.ret, &ks, &d) {
-        Some(s) => Ok(s),
+        Some(s) => Ok(Seed { pub_bytes: s.pub_bytes, views: s.views, stack_args: s.stack_args, term_ar: rows_x(m) }),
         None => Err(copy_lit(b"seed: a pass mode outside design 7")),
     }
 }
@@ -678,6 +739,7 @@ fn ok_root(img: &Image, ms: &Vec<MirCrate>, pol: &Policy, path: &Vec<u8>, k: usi
         img_low(*img, 0), covers(*img, 0, ret as int), has(pol.roots@, path@), k < ms@.len(), root_of(ms@[k as int], path@, i as nat),
         abi_of(ms@[k as int], i as nat) matches Some(g) && g.args@ == abi.args@ && g.ret == abi.ret && g.symbol@ == abi.symbol@,
         seed_is(ms@[k as int], *pol, i as nat, *abi, *seed), root_symbol(*img, abi.symbol@, sym),
+        inline_never(ms@[k as int], i as nat),
     ensures line_ok(*img, ms@, *pol, l@),
 {
     if seed.views.len() >= 64 { return reject(path.as_slice(), b"more than 63 views"); }

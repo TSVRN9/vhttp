@@ -425,25 +425,37 @@ pub proof fn lemma_sh2_val(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, 
     let p = rd(e, a0, dst, w, nx)->Some_0;
     let (x1, rl1) = read_opnd(s1, dst, w, s1.rip)->Some_0;
     let (x2, rl2) = read_opnd(s2, dst, w, s2.rip)->Some_0;
-    lemma_sh2_tail(e, f, a0, s1, s2, op, w, count, p, x1, x2);
+    lemma_sh2_env(e, f, a0, s1, s2);
+    lemma_sh2_tail(a0, s1, s2, op, w, count, p, x1, x2);
 }
 
-/// `lemma_sh2_val`'s flags and count part, on the values read (split from it for its rlimit).
+/// What `lemma_sh2_tail` reads of the two runs' descriptions (split from it for its rlimit).
 #[verifier::spinoff_prover]
-pub proof fn lemma_sh2_tail(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState, op: Shift, w: Width, count: Count, p: AbsVal,
-    x1: u64, x2: u64)
-    requires desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2), w != Width::W16, x1 < wmod(w), x2 < wmod(w),
-        lanes_eq(p.sec, x1, x2), (op is Rcl || op is Rcr) ==> a0.flags[0] !is Undef,
-    ensures
-        sh2_facts(op, w, count, p, gpr(a0, Gpr::Rcx).sec, a0.flags, x1, x2, s1, s2),
-        (op is Rcl || op is Rcr) ==> s1.flags.cf is Some && s2.flags.cf is Some,
-        (count is Cl ==> !bit8(gpr(a0, Gpr::Rcx).sec, 0)) ==> count_val(s1, count) == count_val(s2, count),
+pub proof fn lemma_sh2_env(e: Env, f: Frame, a0: AbsSt, s1: MState, s2: MState)
+    requires desc(e, f, a0, s1), desc(e, f, a0, s2), agree(e, f, a0, s1, s2),
+    ensures wf(a0), a0.gpr.len() == 16, s1.gpr.len() == 16, s2.gpr.len() == 16, flags_ok6(a0.flags, s1.flags),
+        flags_ok6(a0.flags, s2.flags), flags_pub6(a0.flags, s1.flags, s2.flags), lanes_eq(a0.gpr[1].sec, s1.gpr[1], s2.gpr[1]),
+        a0.gpr[1] == gpr(a0, Gpr::Rcx),
 {
     lemma_desc_fl(e, f, a0, s1);
     lemma_desc_fl(e, f, a0, s2);
     lemma_agree_gpr(e, f, a0, s1, s2, 1);
     lemma_agree_fl(e, f, a0, s1, s2);
     assert(a0.gpr[1] == gpr(a0, Gpr::Rcx));
+}
+
+/// `lemma_sh2_val`'s flags and count part, on the values read (split from it for its rlimit).
+#[verifier::spinoff_prover]
+pub proof fn lemma_sh2_tail(a0: AbsSt, s1: MState, s2: MState, op: Shift, w: Width, count: Count, p: AbsVal, x1: u64, x2: u64)
+    requires wf(a0), a0.gpr.len() == 16, s1.gpr.len() == 16, s2.gpr.len() == 16, flags_ok6(a0.flags, s1.flags),
+        flags_ok6(a0.flags, s2.flags), flags_pub6(a0.flags, s1.flags, s2.flags), lanes_eq(a0.gpr[1].sec, s1.gpr[1], s2.gpr[1]),
+        a0.gpr[1] == gpr(a0, Gpr::Rcx), w != Width::W16, x1 < wmod(w), x2 < wmod(w),
+        lanes_eq(p.sec, x1, x2), (op is Rcl || op is Rcr) ==> a0.flags[0] !is Undef,
+    ensures
+        sh2_facts(op, w, count, p, gpr(a0, Gpr::Rcx).sec, a0.flags, x1, x2, s1, s2),
+        (op is Rcl || op is Rcr) ==> s1.flags.cf is Some && s2.flags.cf is Some,
+        (count is Cl ==> !bit8(gpr(a0, Gpr::Rcx).sec, 0)) ==> count_val(s1, count) == count_val(s2, count),
+{
     lemma_cnt_eq(a0, count, s1, s2);
     let (cnt1, cnt2) = (count_val(s1, count), count_val(s2, count));
     let (cf1, cf2) = (s1.flags.cf == Some(true), s2.flags.cf == Some(true));

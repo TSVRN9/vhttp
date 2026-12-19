@@ -57,9 +57,11 @@ pub open spec fn inline_never(m: MirCrate, i: nat) -> bool {
         && trim_spec(m.items@[k].attrs@[a]@) == b"#[inline(never)]"@
 }
 
-/// What `asm-root <path> ok stack=<d>` claims for root `insts[i]` of `m`: rustc's FnAbi and symbol, the seed from
-/// the declared labels, a root symbol in the image, a satisfiable entry, and `ct_asm`.
+/// What `asm-root <path> ok stack=<d>` claims for root `insts[i]` of `m`: `#[inline(never)]` (so no inlined copy of
+/// it ships, rustc correct), rustc's FnAbi and symbol, the seed from the declared labels, a root symbol in the
+/// image, a satisfiable entry, and `ct_asm`.
 pub open spec fn root_ok(img: Image, m: MirCrate, pol: Policy, i: nat, d: nat) -> bool {
+    &&& inline_never(m, i)
     &&& abi_of(m, i) is Some
     &&& seed_of(m, pol, i, abi_of(m, i)->Some_0) is Some
     &&& exists|sym: u64| #![trigger root_symbol(img, abi_of(m, i)->Some_0.symbol@, sym)]
@@ -87,25 +89,28 @@ pub open spec fn line_ok(img: Image, ms: Seq<MirCrate>, pol: Policy, l: Seq<u8>)
 }
 
 /// **The report is sound**: the file is one image; each dump is the print of a JSON value that decodes to a crate
-/// (ctmir's statements); the manifests give the policy; every line is `line_ok`.
+/// (ctmir's statements); the manifests give the policy; every declassify call is bound to the dumps' MIR
+/// (`decl_bind::decl_bound`); every line is `line_ok`.
 pub open spec fn asm_report_sound(elf: Seq<u8>, dumps: Seq<Vec<u8>>, manifests: Seq<Vec<u8>>, out: Seq<u8>) -> bool {
     exists|img: Image, js: Seq<Json>, ms: Seq<MirCrate>, pol: Policy, lines: Seq<Seq<u8>>|
         elf_image(elf, img) && js.len() == dumps.len() && ms.len() == dumps.len()
         && (forall|k: int| 0 <= k < dumps.len() ==> print(#[trigger] js[k]) == dumps[k]@ && decode_crate(js[k], ms[k]))
-        && policy_of(views(manifests), pol) && out == lines.flatten()
+        && policy_of(views(manifests), pol) && crate::decl_bind::decl_bound(img, ms, pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(img, ms, pol, #[trigger] lines[k])
 }
 
-/// Spec sanity (plan B5 step 1): an image with no dumps and a manifest without roots gives the empty report, so
-/// `asm_report_sound` is met by `Ok("")` and is not vacuous.
+/// Spec sanity (plan B5 step 1): an image without symbols, no dumps and a manifest without roots gives the empty
+/// report, so `asm_report_sound` is met by `Ok("")` and is not vacuous.
 pub proof fn witness_empty_report(elf: Seq<u8>, img: Image, manifests: Seq<Vec<u8>>, pol: Policy)
-    requires elf_image(elf, img), policy_of(views(manifests), pol),
+    requires elf_image(elf, img), policy_of(views(manifests), pol), img.syms@.len() == 0,
     ensures asm_report_sound(elf, Seq::<Vec<u8>>::empty(), manifests, Seq::<u8>::empty()),
 {
+    crate::decl_bind::witness_decl_bound(img, pol);
     let lines = Seq::<Seq<u8>>::empty();
     assert(lines.flatten() =~= Seq::<u8>::empty());
     assert(elf_image(elf, img) && Seq::<Json>::empty().len() == 0 && Seq::<MirCrate>::empty().len() == 0
-        && policy_of(views(manifests), pol) && Seq::<u8>::empty() == lines.flatten());
+        && policy_of(views(manifests), pol) && crate::decl_bind::decl_bound(img, Seq::<MirCrate>::empty(), pol)
+        && Seq::<u8>::empty() == lines.flatten());
 }
 
 /// The pipeline: one line per manifest root, sorted bytewise and distinct (the ensures does not state the order).
@@ -134,11 +139,14 @@ pub fn asm_pipeline(elf: &[u8], dumps: &Vec<Vec<u8>>, manifests: &Vec<Vec<u8>>) 
         k += 1;
     }
     let pol = parse_manifests(manifests)?;
+    if !crate::decl_bind::decl_bound_x(&img, &ms, &pol) {
+        return Err(cat(b"ctasm: a declassify call the dumps do not bind (decl_bind::decl_bound: a call outside a reviewed fn's one symbol, or a reviewed fn without #[inline(never)] or with a clone)", b""));
+    }
     let mut acc: Vec<Vec<u8>> = Vec::new();
     let mut k: usize = 0;
     while k < pol.roots.len()
         invariant
-            k <= pol.roots@.len(), img_low(img, 0), covers(img, 0, ret as int),
+            k <= pol.roots@.len(), img_low(img, 0), covers(img, 0, ret as int), crate::decl_bind::decl_bound(img, ms@, pol),
             forall|q: int| 0 <= q < acc@.len() ==> line_ok(img, ms@, pol, #[trigger] acc@[q]@),
         decreases pol.roots.len() - k,
     {

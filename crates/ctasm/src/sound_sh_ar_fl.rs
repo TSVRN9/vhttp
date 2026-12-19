@@ -31,7 +31,7 @@ use crate::judge_fact::fin;
 #[cfg(verus_keep_ghost)]
 use crate::sound_fact::{lemma_desc_rip, lemma_fin1, lemma_fin2};
 #[cfg(verus_keep_ghost)]
-use crate::sound_saf_gen::{core2_ok, lemma_agree_adv, lemma_desc_adv, lemma_next_rip, lemma_vt_cmp};
+use crate::sound_saf_gen::{lemma_agree_adv, lemma_desc_adv, lemma_next_rip, lemma_vt_cmp};
 #[cfg(verus_keep_ghost)]
 use crate::seed::{user_top, wrap};
 #[cfg(verus_keep_ghost)]
@@ -81,7 +81,7 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
-                let c = ctx_of(e.img, f.b);
+                let c = ctx_of(e.img, e.seed, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
                 let s1 = advanced(s, n);
@@ -105,45 +105,6 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
     }
 }
 
-/// Two runs, one step, first half: both runs decode the instruction, the fetch leaves both at the next offset, and the
-/// instruction's core lemma relates the results.
-#[verifier::spinoff_prover]
-proof fn lemma_two_saf_a(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, i: Instr, n: nat,
-    succ: Seq<(u64, AbsSt)>)
-    requires opnd_ok(e), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ), grp(i) == Grp::ShArFl,
-        at_pc(e, f, pc, s1), at_pc(e, f, pc, s2), desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1),
-        rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
-    ensures
-        decoded(s1) == Some((i, n)), decoded(s2) == Some((i, n)),
-        advanced(s1, n).rip == wrap(f.b + ((pc + n) as u64)), advanced(s2, n).rip == wrap(f.b + ((pc + n) as u64)),
-        post_data(e, i, (pc + n) as u64, AbsSt { cmp: None, ..a }) is Some,
-        crate::judge_post::vt_ok(e, AbsSt { cmp: None, ..a }, i, (pc + n) as u64) == crate::judge_post::vt_ok(e, a, i, (pc + n) as u64),
-        desc(e, f, AbsSt { cmp: None, ..a }, advanced(s1, n)), desc(e, f, AbsSt { cmp: None, ..a }, advanced(s2, n)),
-        agree(e, f, AbsSt { cmp: None, ..a }, advanced(s1, n), advanced(s2, n)),
-        rel_ok(e, f, AbsSt { cmp: None, ..a }, advanced(s1, n)), rel_ok(e, f, AbsSt { cmp: None, ..a }, advanced(s2, n)),
-        f.b + pc + n <= user_top(),
-        core2_ok(e, f, ctx_of(e.img, f.b), i, AbsSt { cmp: None, ..a }, advanced(s1, n), advanced(s2, n), (pc + n) as u64),
-{
-    hide(post_data);
-    let c = ctx_of(e.img, f.b);
-    let next = (pc + n) as u64;
-    let a0 = AbsSt { cmp: None, ..a };
-    let (u1, u2) = (advanced(s1, n), advanced(s2, n));
-    lemma_fetch_bound(e, f, pc, s1);
-    lemma_next_rip(f, pc, n, s1);
-    lemma_next_rip(f, pc, n, s2);
-    assert(decoded(s1) == Some((i, n)));
-    assert(decoded(s2) == Some((i, n)));
-    assert(post_data(e, i, next, a0) is Some);
-    lemma_vt_cmp(e, a, i, next);
-    lemma_desc_adv(e, f, a, s1, u1);
-    lemma_desc_adv(e, f, a, s2, u2);
-    lemma_agree_adv(e, f, a, s1, s2, u1, u2);
-    lemma_rel_ok_same(e, f, a, a0, s1, u1);
-    lemma_rel_ok_same(e, f, a, a0, s2, u2);
-    lemma_core2_saf(e, f, c, i, a0, u1, u2, next);
-}
-
 /// Two runs, one step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState)
@@ -155,11 +116,23 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
                 && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2) {
-                let c = ctx_of(e.img, f.b);
+                let c = ctx_of(e.img, e.seed, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
                 let (u1, u2) = (advanced(s1, n), advanced(s2, n));
-                lemma_two_saf_a(e, f, pc, a, s1, s2, i, n, succ);
+                lemma_fetch_bound(e, f, pc, s1);
+                lemma_next_rip(f, pc, n, s1);
+                lemma_next_rip(f, pc, n, s2);
+                assert(decoded(s1) == Some((i, n)));
+                assert(decoded(s2) == Some((i, n)));
+                assert(post_data(e, i, next, a0) is Some);
+                lemma_vt_cmp(e, a, i, next);
+                lemma_desc_adv(e, f, a, s1, u1);
+                lemma_desc_adv(e, f, a, s2, u2);
+                lemma_agree_adv(e, f, a, s1, s2, u1, u2);
+                lemma_rel_ok_same(e, f, a, a0, s1, u1);
+                lemma_rel_ok_same(e, f, a, a0, s2, u2);
+                lemma_core2_saf(e, f, c, i, a0, u1, u2, next);
                 lemma_step_next(c, i, n, s1);
                 lemma_step_next(c, i, n, s2);
                 let (t1, l1) = exec_instr(c, i, u1)->Some_0;

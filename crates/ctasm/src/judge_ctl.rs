@@ -1,9 +1,9 @@
 //! The control rule (docs/design/ct-asm.md §6.2 items 1 and 4, §8): branches read public defined flags and split
 //! into both edges, refined by the flags' recorded comparison; indirect targets are public code addresses; `call`
 //! pushes its return address as a stack slot and `ret` pops one. A direct call to a terminal entry point halts
-//! (CTASM-R10); one to a declassify shim emits `Declass(rdi)` (CTASM-R13): after it either the two runs' traces have
-//! parted at two different values, which the theorem allows, or `rdi` agrees, so the shim is entered with `rdi`
-//! public and analysed like any callee.
+//! (CTASM-R10); one to a declassify shim of argument width `w` emits `Declass` of `rdi`'s low `w` bytes (CTASM-R13):
+//! after it either the two runs' traces have parted at two different values, which the theorem allows, or those bytes
+//! agree, so the shim is entered with `rdi`'s low `w` lanes public (the rest as before) and analysed like any callee.
 #[cfg(verus_keep_ghost)]
 use crate::elf::{v0_path, Image};
 #[cfg(verus_keep_ghost)]
@@ -19,7 +19,7 @@ use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{is_declassify, terminal_paths};
+use crate::theorem::{ar_rows, decl_w, term_n, terminal_paths};
 use vstd::prelude::*;
 
 verus! {
@@ -30,10 +30,14 @@ pub open spec fn is_term(img: Image, t: u64) -> bool {
         && (v0_path(img.syms@[k].name@) matches Some(p) && terminal_paths().contains(p))
 }
 
-/// Image offset `t` is a declassify shim's symbol value (`ctx_of`'s `declass`).
-pub open spec fn is_declass(img: Image, t: u64) -> bool {
-    exists|k: int| 0 <= k < img.syms@.len() && #[trigger] img.syms@[k].value == t
-        && (v0_path(img.syms@[k].name@) matches Some(p) && is_declassify(p))
+/// The first `n` argument registers, the ones a terminal call leaks (`sem::term_args`), are public.
+pub open spec fn term_args_pub(a: AbsSt, n: nat) -> bool {
+    &&& n > 0 ==> gpr(a, Gpr::Rdi).sec == 0
+    &&& n > 1 ==> gpr(a, Gpr::Rsi).sec == 0
+    &&& n > 2 ==> gpr(a, Gpr::Rdx).sec == 0
+    &&& n > 3 ==> gpr(a, Gpr::Rcx).sec == 0
+    &&& n > 4 ==> gpr(a, Gpr::R8).sec == 0
+    &&& n > 5 ==> gpr(a, Gpr::R9).sec == 0
 }
 
 /// A public code address: a return address `call` pushed, or an exact image pointer.
@@ -65,10 +69,15 @@ pub open spec fn ind_target(e: Env, a: AbsSt, o: Opnd, next: u64) -> Option<u64>
     }
 }
 
-/// A `call`: push the return address `next` as a code slot, then go to `t`.
-pub open spec fn call_to(e: Env, a: AbsSt, t: u64, next: u64, declass: bool) -> Option<Seq<(u64, AbsSt)>> {
+/// `rdi` after a call to a declassify shim of argument width `w`: its low `w` lanes public, the rest as before.
+pub open spec fn decl_rdi(a1: AbsSt, w: Width) -> AbsSt {
+    set_gpr(a1, Gpr::Rdi, AbsVal { sec: gpr(a1, Gpr::Rdi).sec & !wmask(w), ..gpr(a1, Gpr::Rdi) })
+}
+
+/// A `call`: push the return address `next` as a code slot, then go to `t`; `dw` is the declassify width at `t`.
+pub open spec fn call_to(e: Env, a: AbsSt, t: u64, next: u64, dw: Option<Width>) -> Option<Seq<(u64, AbsSt)>> {
     match push(e, AbsSt { cmp: None, ..a }, AbsVal { sec: 0, kind: Kind::Code(next), range: rng(0, 0, None) }, next) {
-        Some(a1) => Some(seq![(t, if declass { set_gpr(a1, Gpr::Rdi, AbsVal { sec: 0, ..gpr(a1, Gpr::Rdi) }) } else { a1 })]),
+        Some(a1) => Some(seq![(t, match dw { Some(w) => decl_rdi(a1, w), None => a1 })]),
         None => None,
     }
 }
@@ -76,8 +85,10 @@ pub open spec fn call_to(e: Env, a: AbsSt, t: u64, next: u64, declass: bool) -> 
 #[verifier::opaque]
 pub open spec fn post_ctl(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Seq<(u64, AbsSt)>> {
     match i {
-        Instr::Call { t: Target::Direct(x) } => if is_term(e.img, x) { Some(seq![]) } else { call_to(e, a, x, next, is_declass(e.img, x)) },
-        Instr::Call { t: Target::Ind(o) } => match ind_target(e, a, o, next) { Some(x) => call_to(e, a, x, next, false), None => None },
+        Instr::Call { t: Target::Direct(x) } => if is_term(e.img, x) {
+            if term_args_pub(a, term_n(e.img, ar_rows(e.seed), x, e.img.syms@.len())) { Some(seq![]) } else { None }
+        } else { call_to(e, a, x, next, decl_w(e.img, x)) },
+        Instr::Call { t: Target::Ind(o) } => match ind_target(e, a, o, next) { Some(x) => call_to(e, a, x, next, None), None => None },
         Instr::Jmp { t: Target::Direct(x) } => Some(seq![(x, a)]),
         Instr::Jmp { t: Target::Ind(o) } => match ind_target(e, a, o, next) { Some(x) => Some(seq![(x, a)]), None => None },
         Instr::Jcc { c, t } => if cond_t(a.flags, c) is Pub { Some(seq![(t, refine(a, c, true)), (next, refine(a, c, false))]) } else { None },

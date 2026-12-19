@@ -71,10 +71,10 @@ pub proof fn lemma_run1g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
     requires
         gall(e, at, g), g.len() == at.len(), steps_all(e), dec_sound(e), st_gedge(e),
         0 <= k < at.len(), s.rip == wrap(f.b + at[k].0), desc(e, f, at[k].1@, s), grel_ok(e, f, at[k].1@, g[k].rel@, s),
-    ensures !(run_root(ctx_of(e.img, f.b), s, f.ret, f.rsp0, n).outcome is Faulted),
+    ensures !(run_root(ctx_of(e.img, e.seed, f.b), s, f.ret, f.rsp0, n).outcome is Faulted),
     decreases n,
 {
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     if returned(f, s) || n == 0 {
     } else {
         let pc = at[k].0;
@@ -146,7 +146,7 @@ pub proof fn lemma_run2g_j(e: Env, f: Frame, pc: u64, a: AbsSt, i: crate::isa::I
         steps_all(e), insn_at(e.img, pc) == Some((i, len)), post(e, i, pc, len, a) == Some(succ),
         at_pc(e, f, pc, s1), at_pc(e, f, pc, s2), desc(e, f, a, s1), desc(e, f, a, s2),
         crate::rel::rel_ok(e, f, a, s1), crate::rel::rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
-        step(ctx_of(e.img, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, f.b), s2) == StepOut::Next(t2, l2),
+        step(ctx_of(e.img, e.seed, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, e.seed, f.b), s2) == StepOut::Next(t2, l2),
         !parts_at_declass(l1, l2), !(returned(f, t1) && returned(f, t2)),
     ensures
         gctx(e, f, pc, a, s1, i, len, succ, t1, j), gctx(e, f, pc, a, s2, i, len, succ, t2, j),
@@ -171,7 +171,7 @@ pub proof fn lemma_run2g_to(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<G
         0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
         grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
         !returned(f, s1),
-        step(ctx_of(e.img, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, f.b), s2) == StepOut::Next(t2, l2),
+        step(ctx_of(e.img, e.seed, f.b), s1) == StepOut::Next(t1, l1), step(ctx_of(e.img, e.seed, f.b), s2) == StepOut::Next(t2, l2),
         !parts_at_declass(l1, l2), !(returned(f, t1) && returned(f, t2)),
     ensures
         0 <= k2 < at.len(), t1.rip == wrap(f.b + at[k2].0), rel(e, f, at[k2].1@, t1, t2),
@@ -216,7 +216,7 @@ pub proof fn lemma_run2g_two(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<
         grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
     ensures
         s1.gpr[4] == s2.gpr[4],
-        !returned(f, s1) ==> two_shape(step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+        !returned(f, s1) ==> two_shape(step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     let pc = at[k].0;
     let a = at[k].1@;
@@ -243,13 +243,13 @@ pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
         0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2),
         grel_ok(e, f, at[k].1@, g[k].rel@, s1), grel_ok(e, f, at[k].1@, g[k].rel@, s2),
     ensures ({
-        let r1 = run_root(ctx_of(e.img, f.b), s1, f.ret, f.rsp0, n);
-        let r2 = run_root(ctx_of(e.img, f.b), s2, f.ret, f.rsp0, n);
+        let r1 = run_root(ctx_of(e.img, e.seed, f.b), s1, f.ret, f.rsp0, n);
+        let r2 = run_root(ctx_of(e.img, e.seed, f.b), s2, f.ret, f.rsp0, n);
         !(r1.outcome is Faulted) && !(r2.outcome is Faulted) && same_obs(r1, r2)
     }),
     decreases n,
 {
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     lemma_run2g_two(e, f, at, g, k, s1, s2);
     lemma_run1g(e, f, at, g, k, s1, n);
     lemma_run1g(e, f, at, g, k, s2, n);
@@ -309,11 +309,11 @@ pub proof fn lemma_cert_ct_g(img: Image, sym: u64, seed: Seed, cert: Cert)
     hide(cert_ok);
     let d = cert.depth as nat;
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
-        #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
+        #![trigger run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) implies
-            !(run_root(ctx_of(img, b), s1, ret, rsp(s1), n).outcome is Faulted)
-            && !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted)
-            && same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)) by {
+            !(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n).outcome is Faulted)
+            && !(run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n).outcome is Faulted)
+            && same_obs(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)) by {
         lemma_root_g(img, sym, seed, cert, b, ret, s1, s2, n);
     }
 }
@@ -327,9 +327,9 @@ proof fn lemma_root_g(img: Image, sym: u64, seed: Seed, cert: Cert, b: u64, ret:
         entry_ok(img, b, sym, ret, seed, cert.depth as nat, s1), entry_ok(img, b, sym, ret, seed, cert.depth as nat, s2),
         pub_eq(img, b, seed, s1, s2),
     ensures
-        !(run_root(ctx_of(img, b), s1, ret, rsp(s1), n).outcome is Faulted),
-        !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted),
-        same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)),
+        !(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n).outcome is Faulted),
+        !(run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n).outcome is Faulted),
+        same_obs(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)),
 {
     let d = cert.depth as nat;
     let e = env(img, seed, d);

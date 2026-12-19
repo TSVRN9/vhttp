@@ -346,7 +346,7 @@ pub proof fn lemma_rel_steps(e: Env)
     assert forall|f: Frame, pc: u64, a: AbsSt, s: MState| #[trigger] rel_one(e, f, pc, a, s) by {
         if let Some((i, n)) = insn_at(e.img, pc) {
             if let Some(succ) = post(e, i, pc, n, a) {
-                if let StepOut::Next(t, ev) = step(ctx_of(e.img, f.b), s) {
+                if let StepOut::Next(t, ev) = step(ctx_of(e.img, e.seed, f.b), s) {
                     if at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
                         assert forall|j: int| #[trigger] at_succ(e, f, succ, j, t) implies rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t) by {
                             if i is Jcc || i is Cmov {

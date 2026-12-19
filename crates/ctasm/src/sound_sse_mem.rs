@@ -228,7 +228,7 @@ pub proof fn lemma_xstore2(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, m
             lemma_unwritten(e, f, s1, r, o, x, n, r2, q);
         }
     }
-    assert forall|y: u64| #[trigger] in_image(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
+    assert forall|y: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
         lemma_unwritten_img(e, f, s1, r, o, x, n, y);
     }
     assert forall|k: int| 0 <= k < a2.stk.len() implies slot_eq(e, f, #[trigger] a2.stk[k], t1, t2) by {

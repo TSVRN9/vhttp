@@ -13,7 +13,9 @@ use crate::isa::*;
 #[cfg(verus_keep_ghost)]
 use crate::judge::{insn_at, succ_at};
 #[cfg(verus_keep_ghost)]
-use crate::judge_mem::{acc, Env};
+use crate::judge_mem::{acc, gpr, Env};
+#[cfg(verus_keep_ghost)]
+use crate::judge_sse::rep_reg;
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
@@ -273,9 +275,9 @@ proof fn lemma_fk(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::L
 #[verifier::spinoff_prover]
 pub proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
-        crate::sem::exec_instr(ctx_of(e.img, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
+        crate::sem::exec_instr(ctx_of(e.img, e.seed, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
         s1_alu_mov(s, n).rip == wrap(f.b + (pc + n) as u64),
 {
     hide(crate::sem::exec_instr);
@@ -291,7 +293,7 @@ pub proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: 
 #[verifier::spinoff_prover]
 proof fn lemma_step_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
         gfr(i, s, t),
         kall(i) || (kst(i) is None && t.mem == s.mem)
@@ -302,8 +304,8 @@ proof fn lemma_step_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat,
     hide(at_pc);
     lemma_exec_keep(e, f, pc, s, i, n, t);
     let u = s1_alu_mov(s, n);
-    let l = crate::sem::exec_instr(ctx_of(e.img, f.b), i, u)->Some_0.1;
-    lemma_fk(ctx_of(e.img, f.b), i, u, t, l);
+    let l = crate::sem::exec_instr(ctx_of(e.img, e.seed, f.b), i, u)->Some_0.1;
+    lemma_fk(ctx_of(e.img, e.seed, f.b), i, u, t, l);
     if let Some((m, nb)) = kst(i) {
         assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + (pc + n) as u64)));
     }
@@ -334,12 +336,52 @@ proof fn lemma_slots_n(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem,
     }
 }
 
+/// A slot outside `rep`'s written span (`!rep_hit`) keeps its bytes (REP-FRAME): the span is `post_rep`'s
+/// (`sound_sse_rep::lemma_rep_reg`), and the bytes outside it are as they were (`lemma_copy_props`, `lemma_fill_props`,
+/// `sound_sse_rep::lemma_rep_kept`).
+#[verifier::spinoff_prover]
+proof fn lemma_rep_spare(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, p: i128)
+    requires
+        kall(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !rep_hit(e, a, i, p as int), in_slot(e, f, p as int),
+    ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
+{
+    hide(step);
+    lemma_exec_keep(e, f, pc, s, i, n, t);
+    let ctx = ctx_of(e.img, e.seed, f.b);
+    let u = s1_alu_mov(s, n);
+    assert(crate::sem_str::exec_str(ctx, i, u) == crate::sem::exec_instr(ctx, i, u));
+    let w = rep_w(i);
+    let eb = width_bytes(w);
+    let (r, h) = rep_reg(e, a, Gpr::Rdi, eb as int, true)->Some_0;
+    let lo = gpr(a, Gpr::Rdi).range.lo;
+    let k = s.gpr[1] as nat;
+    let x = s.gpr[7];
+    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rdi) == 7 && gpr_index(Gpr::Rsi) == 6);
+    let o = crate::sound_sse_rep::lemma_rep_reg(e, f, a, s, Gpr::Rdi, eb, true, x, k);
+    let nn = (k * eb) as nat;
+    if k > 0 {
+        crate::sound_acc::lemma_span_mapped(e, f, s, r, o, x, nn);
+        crate::sound_sse_rep::lemma_mapped_dom(s, x, nn);
+        if i is RepMovs {
+            crate::sound_sse_cp::lemma_copy_props(s.mem, s.gpr[6], x, k, eb);
+        } else {
+            crate::sound_sse_cp::lemma_fill_props(s.mem, x, k, eb, s.gpr[0] as nat % crate::sem_core::wmod(w));
+        }
+    } else {
+        assert(t.mem =~= s.mem);
+    }
+    let sl: (i128, AbsVal) = (p, a.gpr[0]);
+    crate::sound_sse_rep::lemma_rep_kept(e, f, s, t.mem, r, o, x, nn, lo, h, sl);
+    assert(MState { mem: t.mem, ..s }.mem == t.mem);
+}
+
 /// A variable `kill_keep` spares is unchanged by the step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, v: Var)
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !kill_keep(e, i, (pc + n) as u64, a)(v),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !kill_keep(e, i, (pc + n) as u64, a)(v),
     ensures same_at(e, f, s, t, v),
 {
     hide(step);
@@ -349,7 +391,9 @@ pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: 
         Var::G(r) => lemma_gpr_of(r),
         Var::S(p) => {
             if in_slot(e, f, p as int) {
-                match kst(i) {
+                if kall(i) {
+                    lemma_rep_spare(e, f, pc, a, s, i, n, t, p);
+                } else { match kst(i) {
                     None => {
                         assert(t.mem == s.mem);
                         lemma_read64_frame(s, t, addr(f, Region::Stack, p as int));
@@ -360,7 +404,7 @@ pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: 
                         let y = choose|y: nat| t.mem == #[trigger] put_bytes(s.mem, ea(s, m, wrap(f.b + next)), nb, y);
                         lemma_slots_n(e, f, a, s, t, m, next, nb, y);
                     },
-                }
+                } }
             }
         },
         Var::L(_) => {},
@@ -372,7 +416,7 @@ pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: 
 proof fn lemma_keep_kept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, b: AbsSt, b2: AbsSt)
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk,
         b2.rel == rel_post_keep(e, i, pc, n, a, b),
     ensures rel_ok(e, f, b2, t),
 {
@@ -401,7 +445,7 @@ pub proof fn lemma_rel_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: I
     requires
         kcls(i), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
     hide(post);

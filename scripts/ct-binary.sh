@@ -6,8 +6,8 @@
 # hashed from that rlib (X lines), and every symbol crypto imports is listed (I lines). The structural checks
 # (scripts/ct-structure.sh) pin the RSA exponent loop, ct_mask and scalar_in_range; no other workspace rlib may define
 # a crypto:: symbol. Every fn the structural checks name carries #[inline(never)] in its source
-# (scripts/ct-inline-lint.sh), so the structure read is the source's, not the codegen-unit partition's. Every declassify site
-# keeps its call to crypto::ct::declassify in its fn's symbol (scripts/declassify-binary.sh). It detects change, not leaks: a digest change needs a fresh read of every
+# (scripts/ct-inline-lint.sh), so the structure read is the source's, not the codegen-unit partition's. That every declassify site
+# keeps its call in its fn's symbol is ct-check's asm stage, proved (ctasm::decl_bind::decl_bound). It detects change, not leaks: a digest change needs a fresh read of every
 # changed symbol before `--update`. Target dir: $root/target/ct-binary, wiped whenever the content
 # stamp of the workspace sources, the cargo config or the driver changes; the dump and the
 # per-function text stay in its ct-binary/, the shipped build's MIR dumps in its mir/.
@@ -230,9 +230,6 @@ if [ "$update" -eq 0 ] && [ -f "$cmp_to" ]; then
 fi
 # Structural checks, in every mode (scripts/ct-structure.sh); a failure blocks --update.
 "$root/scripts/ct-structure.sh" "$x" || err "the structural checks above failed: the shape the audit read moved; --update cannot clear it (update protocol step 5)"
-# Every declassify site keeps its call (scripts/declassify-binary.sh); a failure blocks --update.
-"$root/scripts/declassify-binary.sh" "$x" "$root/TRUSTED.md" "$root/crates/crypto/src" ||
-    err "a declassify site lost its call (above); --update cannot clear it"
 
 if [ "$update" -eq 1 ]; then
     [ "$errs" -eq 0 ] || die "structural checks failed; $tracked not written"

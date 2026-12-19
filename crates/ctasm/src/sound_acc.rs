@@ -135,9 +135,10 @@ pub proof fn lemma_span_view(e: Env, f: Frame, s: MState, k: u64, o: int, x: u64
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_span_image(e: Env, f: Frame, s: MState, k: int, o: int, x: u64, n: nat)
+pub proof fn lemma_span_image(e: Env, f: Frame, s: MState, k: int, o: int, x: u64, n: nat, xl: int, xh: int)
     requires frame_ok(e, f, s), 0 <= k < e.img.segs@.len(), e.img.segs@[k].vaddr as int <= o,
         o + n <= e.img.segs@[k].vaddr as int + e.img.segs@[k].memsz as int, ptr_off(f, Region::Image, o, x), n > 0,
+        crate::judge_mem::span_ro(e.img, xl, xh), xl <= o, o + n <= xh,
     ensures span_at(e, f, Region::Image, o, x, n),
 {
     assert(loaded(e.img, f.b, s.mem, s.wr));
@@ -148,6 +149,12 @@ pub proof fn lemma_span_image(e: Env, f: Frame, s: MState, k: int, o: int, x: u6
         lemma_wrap_id(f.b + o + j);
         assert(seg_hit(e.img, f.b, k, f.b + o + j));
         lemma_hit_idx(e.img, f.b, k, f.b + o + j, e.img.segs@.len());
+        let a = f.b + o + j;
+        crate::sound::lemma_seg_idx_hit(e.img, f.b, a, e.img.segs@.len());
+        let kk = seg_idx(e.img, f.b, a, e.img.segs@.len());
+        assert(seg_hit(e.img, f.b, kk, a));
+        assert(e.img.segs@[kk].vaddr as int <= o + j < e.img.segs@[kk].vaddr as int + e.img.segs@[kk].memsz as int);
+        assert(!crate::elf::img_w(e.img, f.b, a));
     }
 }
 
@@ -172,7 +179,7 @@ pub proof fn lemma_span_ok(e: Env, f: Frame, s: MState, r: Region, rg: Range, n:
             let k = choose|k: int| #![trigger e.img.segs@[k]] 0 <= k < e.img.segs@.len()
                 && e.img.segs@[k].vaddr as int <= rg.lo as int
                 && rg.hi + n <= e.img.segs@[k].vaddr as int + e.img.segs@[k].memsz as int;
-            lemma_span_image(e, f, s, k, o, x, n);
+            lemma_span_image(e, f, s, k, o, x, n, rg.lo as int, rg.hi + n);
         },
         Region::Len(_) => {},
     }

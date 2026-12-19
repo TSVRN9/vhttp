@@ -217,7 +217,7 @@ pub open spec fn pre_mem(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     ev: Seq<Leak>, j: int) -> bool {
     &&& insn_at(e.img, pc) == Some((i, n)) && post(e, i, pc, n, a) == Some(succ)
     &&& at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)
-    &&& step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev) && 0 <= j < succ.len()
+    &&& step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev) && 0 <= j < succ.len()
 }
 
 /// `acc` does not read the recorded comparison.
@@ -297,8 +297,8 @@ proof fn lemma_ld_slot(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64,
 #[verifier::spinoff_prover]
 proof fn lemma_ctl_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), grp(i) == Grp::Ctl,
-        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
-    ensures (ctl_exec(ctx_of(e.img, f.b), moved(i, f.b), s1_ctl(s, n)) matches Some((t2, _)) && t2 == t),
+        step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev),
+    ensures (ctl_exec(ctx_of(e.img, e.seed, f.b), moved(i, f.b), s1_ctl(s, n)) matches Some((t2, _)) && t2 == t),
 {
     hide(crate::sem::exec_alu);
     hide(crate::sem::exec_mov);
@@ -319,6 +319,17 @@ proof fn lemma_desc_len(e: Env, f: Frame, a: AbsSt, s: MState)
 }
 
 /// `push64`'s state: `rsp` moved down 8 and the value stored there.
+/// A call's state: the return address pushed and `rsp` lowered by 8, whatever the context.
+proof fn lemma_call_exec(ctx: Ctx, i: Instr, u: MState, t: MState)
+    requires i is Call, ctl_exec(ctx, i, u) matches Some((t2, _)) && t2 == t,
+    ensures t.gpr == u.gpr.update(4, cwrap(rsp_of(u) as int - 8)),
+        t.mem == put_bytes(u.mem, cwrap(rsp_of(u) as int - 8), 8, u.rip as nat),
+{
+    lemma_push64(u, u.rip);
+    let s2 = push64(u, u.rip)->Some_0.0;
+    assert(t.gpr =~= s2.gpr);
+}
+
 proof fn lemma_push64(u: MState, y: u64)
     requires push64(u, y) is Some,
     ensures
@@ -411,13 +422,13 @@ proof fn lemma_st_call(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr,
 {
     hide(post);
     hide(desc);
+    hide(crate::sem::step);
     let next = (pc + n) as u64;
     let u = s1_ctl(s, n);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
-    lemma_push64(u, u.rip);
-    let s2 = push64(u, u.rip)->Some_0.0;
-    lemma_desc_len(e, f, a, s);
+    lemma_call_exec(ctx_of(e.img, e.seed, f.b), moved(i, f.b), u, t);
     assert(t.gpr =~= s.gpr.update(4, cwrap(rsp_of(u) as int - 8)));
+    lemma_desc_len(e, f, a, s);
     lemma_st_push8(e, f, i, next, a, s, t, u.rip, cwrap(rsp_of(u) as int - 8));
 }
 
@@ -490,7 +501,7 @@ proof fn lemma_st_jmp(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, 
     hide(step);
     lemma_desc_len(e, f, a, s);
     lemma_ctl_next(e, f, pc, s, i, n, t, ev);
-    lemma_jmp_exec(ctx_of(e.img, f.b), moved(i, f.b), s1_ctl(s, n), t);
+    lemma_jmp_exec(ctx_of(e.img, e.seed, f.b), moved(i, f.b), s1_ctl(s, n), t);
     assert(t.gpr =~= s.gpr);
 }
 
@@ -506,7 +517,7 @@ proof fn lemma_mov_exec(i: Instr, u: MState, t: MState, w: Width, dst: Opnd, src
 #[verifier::spinoff_prover]
 proof fn lemma_mov_next(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd, src: Opnd)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src }),
-        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+        step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev),
     ensures
         s1_alu_mov(s, n).rip == wrap(f.b + (pc + n) as u64), s1_alu_mov(s, n).gpr == s.gpr, s1_alu_mov(s, n).mem == s.mem,
         (read_opnd(s1_alu_mov(s, n), src, w, s1_alu_mov(s, n).rip) matches Some((y, _))
@@ -554,20 +565,34 @@ proof fn lemma_mov_st_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
 proof fn lemma_mov_st_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, m: Mem,
     src: Opnd) -> (y: u64)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst: Opnd::Mem(m), src }),
-        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+        step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev),
     ensures
         t.gpr == s.gpr, 0 < width_bytes(w) <= 8,
         t.mem == put_bytes(s.mem, ea(s, m, wrap(f.b + (pc + n) as u64)), width_bytes(w), y as nat),
         (src matches Opnd::Reg(q) ==> (w == Width::W8 ==> y == s.gpr[gpr_index(q) as int])),
 {
     hide(step);
-    let next = (pc + n) as u64;
+    hide(ctx_of);
+    assert(step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev));
     lemma_mov_next(e, f, pc, s, i, n, t, ev, w, Opnd::Mem(m), src);
     let u = s1_alu_mov(s, n);
+    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + (pc + n) as u64)));
+    lemma_mov_st_write(u, t, w, m, src)
+}
+
+/// A `mov` to memory, from the state after the fetch (split from `lemma_mov_st_state` for its rlimit).
+proof fn lemma_mov_st_write(u: MState, t: MState, w: Width, m: Mem, src: Opnd) -> (y: u64)
+    requires
+        read_opnd(u, src, w, u.rip) matches Some((y, _))
+            && write_opnd(u, Opnd::Mem(m), w, y, u.rip) matches Some((t3, _)) && t3 == t,
+    ensures
+        y == read_opnd(u, src, w, u.rip)->Some_0.0, t.gpr == u.gpr, 0 < width_bytes(w) <= 8,
+        t.mem == put_bytes(u.mem, ea(u, m, u.rip), width_bytes(w), y as nat),
+        (src matches Opnd::Reg(q) ==> (w == Width::W8 ==> y == u.gpr[gpr_index(q) as int])),
+{
     let y = read_opnd(u, src, w, u.rip)->Some_0.0;
-    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
     if let Opnd::Reg(q) = src {
-        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+        lemma_small_mod(u.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
     }
     y
 }
@@ -625,7 +650,7 @@ proof fn lemma_mov_ld_gen(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Ins
 proof fn lemma_mov_ld_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, ev: Seq<Leak>, w: Width, dst: Opnd,
     m: Mem) -> (y: u64)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), i == (Instr::Mov { w, dst, src: Opnd::Mem(m) }), !(dst is Mem),
-        step(ctx_of(e.img, f.b), s) == StepOut::Next(t, ev),
+        step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev),
     ensures
         t.mem == s.mem, dst is Reg || dst is RegH,
         (read_mem(s, ea(s, m, wrap(f.b + (pc + n) as u64)), width_bytes(w)) matches Some(v) && y == v as u64),
