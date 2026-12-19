@@ -6,9 +6,9 @@
 //! - Written GPRs (`wg`): the destination register of `sse` (`movd`/`movq`/`pmovmskb` to a GPR), `setcc`, `bt*`,
 //!   `shd`; `rax`/`rdx` for `mul`; `xchg`'s two registers; `rcx`/`rsi`/`rdi` for `rep`. Flags are no variable.
 //! - Written slots: an SSE store to memory, or a `setcc` to memory (one byte; NUM-B), kills the slots its span may
-//!   overlap (`rel_mem::hit_at`, R2's overlap test, at the store's width `sse_nb`, or 1); `rep` writes memory over a
-//!   range the model does not bound, so it kills every slot (R-A2: no fewer than `stk`'s own rule, which `post_rep`
-//!   applies to the whole region).
+//!   overlap (`rel_mem::hit_at`, R2's overlap test, at the store's width `sse_nb`, or 1); `rep` kills the slots
+//!   `post_rep` drops (REP-FRAME, COORD-CT80: `[rdi.lo, h)` of a Stack `rep_reg`, none for another region), and every
+//!   slot when `post_rep`'s count guard or `rep_reg` fails (`rep_acc`).
 //! - A class member whose write the model cannot bound (a memory destination of `bt*`, `shd`, `xchg`) is not in
 //!   `kcls` and keeps nothing.
 //! Soundness: `sound_rel_keep`.
@@ -22,6 +22,10 @@ use crate::post_xm::acc_x;
 use crate::rel::*;
 #[cfg(verus_keep_ghost)]
 use crate::rel_alu::gi;
+#[cfg(verus_keep_ghost)]
+use crate::judge_mem::gpr;
+#[cfg(verus_keep_ghost)]
+use crate::judge_sse::rep_reg;
 #[cfg(verus_keep_ghost)]
 use crate::rel_mem::{hit_at, keep_f, keep_v, kept};
 use crate::rel_x::compat_x;
@@ -90,14 +94,42 @@ pub open spec fn kall(i: Instr) -> bool {
     i is RepMovs || i is RepStos
 }
 
+/// A `rep`'s element width.
+pub open spec fn rep_w(i: Instr) -> Width {
+    match i { Instr::RepMovs { w } | Instr::RepStos { w } => w, _ => Width::W8 }
+}
+
+/// A `rep`'s destination as `post_rep` reads it: `rdi`'s region and the span `[rdi.lo, h)` it may write; `None` when
+/// `post_rep`'s count guard or `rep_reg` fails.
+pub open spec fn rep_acc(e: Env, a: AbsSt, i: Instr) -> Option<(Region, Range)> {
+    let w = rep_w(i);
+    let c = gpr(a, Gpr::Rcx);
+    if w == Width::W16 || !(c.kind is Num) || c.range.lo < 0 || c.range.hi < 0 {
+        None
+    } else {
+        match rep_reg(e, a, Gpr::Rdi, width_bytes(w) as int, true) {
+            Some((r, h)) => Some((r, Range { lo: gpr(a, Gpr::Rdi).range.lo, hi: h as i128, lt: None })),
+            None => None,
+        }
+    }
+}
+
+/// The slot at `p` is in `rep`'s written span (`post_rep`'s `stk` filter), or the span is unknown.
+pub open spec fn rep_hit(e: Env, a: AbsSt, i: Instr, p: int) -> bool {
+    match rep_acc(e, a, i) {
+        Some((r, rg)) => r is Stack && rg.lo < p + 8 && p < rg.hi,
+        None => true,
+    }
+}
+
 /// The variables `i` may write.
 pub open spec fn kill_keep(e: Env, i: Instr, next: u64, a: AbsSt) -> spec_fn(Var) -> bool {
     |v: Var| match v {
         Var::G(r) => wg(i, gi(r)),
-        Var::S(p) => kall(i) || match kst(i) {
+        Var::S(p) => if kall(i) { rep_hit(e, a, i, p as int) } else { match kst(i) {
             Some((m, nb)) => hit_at(e, a, m, next, nb, p as int),
             None => false,
-        },
+        } },
         Var::L(_) => false,
     }
 }
@@ -169,10 +201,27 @@ fn kall_x(i: Instr) -> (r: bool)
     matches!(i, Instr::RepMovs { .. } | Instr::RepStos { .. })
 }
 
-/// The store's span as `kill_keep` reads it: `None` with no store, `Some(acc(..))` else.
+/// `rep_acc`.
+fn rep_acc_x(img: &Image, seed: &Seed, depth: u64, i: Instr, a: &AbsState) -> (r: Option<(Region, Range)>)
+    requires wf(a@), ranges_ok(a@), kall(i),
+    ensures r == rep_acc(env(*img, *seed, depth as nat), a@, i), r matches Some((_, rg)) ==> rg.hi <= i128::MAX,
+{
+    let w = match i { Instr::RepMovs { w } | Instr::RepStos { w } => w, _ => Width::W8 };
+    let c = crate::post_xm::gpr_x(a, Gpr::Rcx);
+    if matches!(w, Width::W16) || !matches!(c.kind, Kind::Num) || c.range.lo < 0 || c.range.hi < 0 {
+        return None;
+    }
+    let eb = crate::post_xv::wb_x(w) as i128;
+    match crate::rep_ss_x::rep_reg_x(img, seed, depth, a, Gpr::Rdi, c, eb, true) {
+        Some((r, h)) => Some((r, Range { lo: crate::post_xm::gpr_x(a, Gpr::Rdi).range.lo, hi: h, lt: None })),
+        None => None,
+    }
+}
+
+/// The store's span as `kill_keep` reads it: `None` with no store, `Some(acc(..))` else; `rep`'s `rep_acc`.
 pub open spec fn st_acc_k(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Option<(Region, Range)>> {
     match kst(i) {
-        None => None,
+        None => if kall(i) { Some(rep_acc(e, a, i)) } else { None },
         Some((m, nb)) => Some(crate::judge_mem::acc(e, a, m, next, nb, true)),
     }
 }
@@ -185,7 +234,7 @@ pub fn st_acc_k_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: 
         r.0 matches Some(Some((_, rg))) ==> rg.hi + r.1 <= i128::MAX,
 {
     match kst_x(i) {
-        None => (None, 0),
+        None => if kall_x(i) { (Some(rep_acc_x(img, seed, depth, i, a)), 0) } else { (None, 0) },
         Some((m, nb)) => (Some(acc_x(img, seed, depth, a, m, next, nb, true)), nb),
     }
 }
@@ -199,11 +248,19 @@ pub fn kill_k_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, v: Var, 
 {
     match v {
         Var::G(g) => wg_x(i, gx(g)),
-        Var::S(p) => kall_x(i) || match sa {
-            None => false,
-            Some(None) => true,
-            Some(Some((Region::Stack, rg))) => (p > i128::MAX - 8 || rg.lo < p + 8) && p < rg.hi + nb as i128,
-            Some(Some(_)) => false,
+        Var::S(p) => if kall_x(i) {
+            match sa {
+                Some(Some((Region::Stack, rg))) => (p > i128::MAX - 8 || rg.lo < p + 8) && p < rg.hi,
+                Some(Some(_)) => false,
+                _ => true,
+            }
+        } else {
+            match sa {
+                None => false,
+                Some(None) => true,
+                Some(Some((Region::Stack, rg))) => (p > i128::MAX - 8 || rg.lo < p + 8) && p < rg.hi + nb as i128,
+                Some(Some(_)) => false,
+            }
         },
         Var::L(_) => false,
     }

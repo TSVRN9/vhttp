@@ -135,6 +135,8 @@ unset RUSTFLAGS
 # (cg=3000), semconf under 1 s (60), the ctmir eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
 cg=3000
+# The asm stage (ct-front over each linked executable) took 180-187 s of CPU at load (2026-12-18, COORD-CT88): ta=2000.
+ta=2000
 
 front $t check "$CT_OUT/fixtures/mir-ct_fixtures.json" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/manifest.txt"
 got=$CT_OUT/fixtures/verdicts.txt
@@ -619,7 +621,7 @@ for x in $(cat "$shp/executables.txt"); do
     nx=$((nx + 1))
     o=$a/report-$(basename "$x").txt
     arc=0
-    fhang $t "$front_bin" "asm=$x" "$shp/mir-crypto.json" "$o" "$shp/mir-tls.json" "$shp/mir-quictls.json" \
+    fhang $ta "$front_bin" "asm=$x" "$shp/mir-crypto.json" "$o" "$shp/mir-tls.json" "$shp/mir-quictls.json" \
         "$shp/mir-quic.json" "$shp/mir-loader.json" -- "$cm" "$pm" || arc=$?
     { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$o" ] || fail "asm $x: ct-front exited $arc and wrote no report (above)"
 done

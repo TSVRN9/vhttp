@@ -810,8 +810,10 @@ and it shows which sites have cleared.
 NUM-K (keep-only arm, `rel_keep.rs`): SSE, `setcc`, `bt*`, `shld`/`shrd` on a register, one-operand `mul`/`div`, `xchg` of a register and
 `rep movs`/`rep stos` keep every fact and congruence whose variables they do not write and that stays `compat` (R-A1). Written
 GPRs are bounded per instruction (`wg`); an SSE store kills the slots `rel_mem::hit_at` says its span may overlap, at its own
-width; `rep` kills every slot (R-A2). A memory destination of `bt*`, `shd` or `xchg` is not in the class and keeps
-nothing, as does any instruction without an arm whose writes the model cannot bound.
+width; `rep` kills the slots `post_rep` drops, `[rdi.lo, h)` of a Stack `rep_reg` (none for another region), and
+every slot when the count guard or `rep_reg` fails (REP-FRAME, COORD-CT80; R-A2 killed every slot). A memory
+destination of `bt*`, `shd` or `xchg` is not in the class and keeps nothing, as does any instruction without an arm
+whose writes the model cannot bound.
 
 NUM-B (COORD-CT34, roots first):
 - `setcc` to memory joins the keep-only class: a one-byte store, which kills the slots `hit_at` says it may overlap
@@ -919,7 +921,8 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
   accepts) instead of dropping them; prefers an equality relating the variable to another over a constant one
   (`take_eq`), so `i` stays symbolic in `rax ≡ s + i`; and keeps each `Post` equality also as a congruence mod 2^64, so
   the next edge can pivot on it. `facts_of` stores congruences in one form (`canon_c`: terms sorted, first coefficient
-  positive), so joins and covers match two paths' congruences.
+  positive), so joins and covers match two paths' congruences. A join keeps one side's congruence when the other side's span it (`cspan`: Gaussian
+  elimination on ±1 pivots; `s + s' ≡ 0` beside `s ≡ -L`, `s' ≡ L`), and a cover takes the combination as its witness.
 - **J, a window snapped by a congruence (COORD-CT57, `gdom::jprem`, `gdom_arith::lemma_jprem_at`).** A witness
   `Snap` names a form `L` with `lo <= L <= hi` (two Farkas witnesses) and `L ≡ r (mod 2^t)` (a congruence witness),
   and ends `lo2`, `hi2` that are `≡ r` and less than `2^t` inside `lo`, `hi`. It adds `L <= hi2`, `L >= lo2`, and
@@ -952,6 +955,13 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
     same for itself. `pair_snaps` also tries the sum and the difference of two disjoint small-modulus congruences.
     Together they carry memcpy's `rdi' ≡ dst + k (mod 8)` across `rep movsq` and snap `and $7`'s remainder to
     `rdx - 8·(rdx >> 3)`. No checker op: `cwit_ok` already admits both.
+    - CONG3 (infer only): a join's unsigned number window widened to `2^64 - 1` is capped at the bound a fact
+      `x <= L + c` and `L`'s window give, when the old and incoming windows lie under it (`infer_g::len_caps`, a
+      widening threshold), so a loop counter's `inc` stays exact and keeps `x >= 1` (der_shape's `i + 1 <= L`
+      load). An edge narrows each unsigned window that ends above its target's to the best one- or two-row bound
+      (`infer_g::uns_narrows`, `infer_g::pick`); `nar_ok` checks them as before. Caps can make an entry's facts
+      lean on narrowed windows the edge's snaps do not see, so `ginfer` retries a root that fails after using
+      them without them.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
