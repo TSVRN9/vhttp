@@ -161,6 +161,34 @@ fn seg_in_x(img: &Image, xlo: i128, ehi: i128) -> (res: bool)
     false
 }
 
+/// `span_ro`.
+fn span_ro_x(img: &Image, xlo: i128, ehi: i128) -> (res: bool)
+    ensures res == span_ro(*img, xlo as int, ehi as int),
+{
+    if img.relro_lo as i128 <= xlo && ehi <= img.relro_hi as i128 {
+        return true;
+    }
+    let mut s = 0;
+    while s < img.segs.len()
+        invariant
+            s <= img.segs@.len(), !(img.relro_lo as int <= xlo && ehi <= img.relro_hi as int),
+            forall|s2: int| #![trigger img.segs@[s2]] 0 <= s2 < s && img.segs@[s2].w ==> !((img.segs@[s2].vaddr as int) < ehi
+                && xlo < img.segs@[s2].vaddr as int + img.segs@[s2].memsz as int),
+        decreases img.segs@.len() - s,
+    {
+        if img.segs[s].w && (img.segs[s].vaddr as i128) < ehi && xlo < img.segs[s].vaddr as i128 + img.segs[s].memsz as i128 {
+            proof {
+                let k = s as int;
+                assert(0 <= k < img.segs@.len() && img.segs@[k].w && (img.segs@[k].vaddr as int) < ehi
+                    && xlo < img.segs@[k].vaddr as int + img.segs@[k].memsz as int);
+            }
+            return false;
+        }
+        s += 1;
+    }
+    true
+}
+
 /// `span_ok` over `[xlo, hi + n)`.
 pub fn span_ok_x(img: &Image, seed: &Seed, depth: u64, r: Region, xlo: i128, hi: i128, n: i128, elt: Option<(Sym, i64)>,
     wr: bool) -> (res: bool)
@@ -179,7 +207,7 @@ pub fn span_ok_x(img: &Image, seed: &Seed, depth: u64, r: Region, xlo: i128, hi:
             let elt_ok = match elt { Some((Sym::ViewLen(j), c)) => j == k && c <= 1, None => false };
             (!wr || v.writable) && 0 <= xlo && (len_ok || elt_ok)
         },
-        Region::Image => !wr && seg_in_x(img, xlo, ehi),
+        Region::Image => !wr && span_ro_x(img, xlo, ehi) && seg_in_x(img, xlo, ehi),
         Region::Len(_) => false,
     }
 }

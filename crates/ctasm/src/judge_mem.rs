@@ -143,6 +143,14 @@ pub open spec fn abs_ea(a: AbsSt, m: Mem, next: u64) -> AbsVal {
 
 // ---- the memory rule ----
 
+/// No byte of image offsets `[xlo, ehi)` is writable once loaded: the range is inside RELRO, or no writable segment
+/// reaches it.
+pub open spec fn span_ro(img: Image, xlo: int, ehi: int) -> bool {
+    (img.relro_lo as int <= xlo && ehi <= img.relro_hi as int)
+    || forall|s: int| #![trigger img.segs@[s]] 0 <= s < img.segs@.len() && img.segs@[s].w ==>
+        !((img.segs@[s].vaddr as int) < ehi && xlo < img.segs@[s].vaddr as int + img.segs@[s].memsz as int)
+}
+
 /// The bytes `[x, e)` with `x >= xlo` and `e <= ehi` (or `e < len_k + c` for `elt = (ViewLen(k), c)`, `c <= 1`) lie
 /// inside region `r`, writable if `wr`: a view's `[0, len)`, the stack's `[-d, 8 + 8 * stack_args)`, or one image
 /// segment (never written).
@@ -153,7 +161,7 @@ pub open spec fn span_ok(e: Env, r: Region, xlo: int, ehi: int, elt: Option<(Sym
         Region::View(k) => k < e.seed.views@.len() && (wr ==> e.seed.views@[k as int].writable) && 0 <= xlo && (
             (e.seed.views@[k as int].len matches ViewLen::Fixed(n) && ehi <= n as int)
             || (elt matches Some((Sym::ViewLen(j), c)) && j == k && c <= 1)),
-        Region::Image => !wr && exists|s: int| #![trigger e.img.segs@[s]] 0 <= s < e.img.segs@.len()
+        Region::Image => !wr && span_ro(e.img, xlo, ehi) && exists|s: int| #![trigger e.img.segs@[s]] 0 <= s < e.img.segs@.len()
             && e.img.segs@[s].vaddr as int <= xlo && ehi <= e.img.segs@[s].vaddr as int + e.img.segs@[s].memsz as int,
         Region::Len(_) => false,
     }

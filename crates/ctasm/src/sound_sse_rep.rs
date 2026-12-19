@@ -47,7 +47,7 @@ verus! {
 /// A claim the two runs agree on at the address `y`, or an image byte.
 pub open spec fn qpub(e: Env, f: Frame, a: AbsSt, y: u64) -> bool {
     (exists|r2: Region, q: int| #[trigger] pub_at(a, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y)
-        || in_image(e.img, f.b, y)
+        || crate::seed::in_image_ro(e.img, f.b, y)
 }
 
 /// Agreeing runs are equal on `qpub`.
@@ -153,7 +153,7 @@ pub proof fn lemma_rep_span(e: Env, f: Frame, s: MState, p: AbsVal, c: AbsVal, e
             Region::Image => {
                 let sg = choose|sg: int| #![trigger e.img.segs@[sg]] 0 <= sg < e.img.segs@.len()
                     && e.img.segs@[sg].vaddr as int <= p.range.lo as int && ehi <= e.img.segs@[sg].vaddr as int + e.img.segs@[sg].memsz as int;
-                lemma_span_image(e, f, s, sg, o, x, n);
+                lemma_span_image(e, f, s, sg, o, x, n, p.range.lo as int, ehi);
             },
             Region::Len(_) => {},
         }
@@ -289,13 +289,13 @@ pub proof fn lemma_rep_desc(e: Env, f: Frame, a: AbsSt, s: MState, a1: AbsSt, g:
 pub proof fn lemma_rep_outside(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, a1: AbsSt, m1: Map<u64, u8>, m2: Map<u64, u8>,
     r: Region, o1: int, o2: int, x: u64, n: nat, lo: i128, h: int, p: bool, y: u64)
     requires rep_hyp(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p),
-        (exists|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y) || in_image(e.img, f.b, y),
+        (exists|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y) || crate::seed::in_image_ro(e.img, f.b, y),
     ensures m1[y] == m2[y],
 {
     if n == 0 {
         assert(!(x <= y < x + n));
         assert(s1.mem[y] == s2.mem[y]) by {
-            if in_image(e.img, f.b, y) {
+            if crate::seed::in_image_ro(e.img, f.b, y) {
             } else {
                 let (r2, q) = choose|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y;
                 if p {
@@ -307,13 +307,13 @@ pub proof fn lemma_rep_outside(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MStat
             }
         }
     } else if p {
-        if in_image(e.img, f.b, y) {
+        if crate::seed::in_image_ro(e.img, f.b, y) {
         } else {
             let (r2, q) = choose|r2: Region, q: int| #[trigger] pub_at(a1, r2, q) && in_reg(e, f, r2, q) && addr(f, r2, q) == y;
             assert(pub_at(a, r2, q));
             assert(qpub(e, f, a, y));
         }
-    } else if in_image(e.img, f.b, y) {
+    } else if crate::seed::in_image_ro(e.img, f.b, y) {
         lemma_unwritten_img(e, f, s1, r, o1, x, n, y);
         lemma_unwritten_img(e, f, s2, r, o2, x, n, y);
     } else {
@@ -337,7 +337,7 @@ pub proof fn lemma_rep_agree(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState,
         implies t1.mem[addr(f, r2, q)] == t2.mem[addr(f, r2, q)] by {
         lemma_rep_outside(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p, addr(f, r2, q));
     }
-    assert forall|y: u64| #[trigger] in_image(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
+    assert forall|y: u64| #[trigger] crate::seed::in_image_ro(e.img, f.b, y) implies t1.mem[y] == t2.mem[y] by {
         lemma_rep_outside(e, f, a, s1, s2, a1, m1, m2, r, o1, o2, x, n, lo, h, p, y);
     }
     assert forall|k: int| 0 <= k < a1.stk.len() implies slot_eq(e, f, #[trigger] a1.stk[k], t1, t2) by {

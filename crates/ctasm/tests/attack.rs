@@ -28,28 +28,26 @@ fn accepts(img: &Image, at: u64, seed: &Seed) -> bool {
     }
 }
 
-/// GAP-STATIC (seed gap): `entry_ok`'s `loaded` pins every image byte to its ELF value, writable `.data`/`.bss`
-/// included, and `pub_eq` makes all of them public. A root that branches on a `.bss` word is accepted, whatever code
-/// outside the root (the shell, std, a non-root fn) stored there at run time. (A root cannot store there itself: the
-/// writer at 0x1010 is rejected.) In a real process std has written `.bss` before any root runs, so no real entry
-/// state meets `entry_ok`: the theorem applies to no real run without an unstated frame argument.
-fn static_img() -> Image {
+/// GAP-STATIC, closed (docs/rca/2026-12-18-ctasm-stmt-writable-image.md): `entry_ok`'s `loaded` fixes only image
+/// bytes that are not writable once loaded, and `pub_eq` equates only those; `.data`/`.bss` bytes are secret. A root
+/// that branches on a `.bss` word is rejected; the same code reading a read-only segment is accepted. A root's store
+/// into the image stays rejected.
+fn static_img(w: bool) -> Image {
     let code = vec![
         // 0x1000 reader: mov 0xff9(%rip),%rax (= [0x2000]); test %rax,%rax; je +1; nop; ret
         0x48, 0x8b, 0x05, 0xf9, 0x0f, 0x00, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x01, 0x90, 0xc3, 0x90, 0x90,
         // 0x1010 writer: mov %rdi,0xfe9(%rip) (= [0x2000]); ret
         0x48, 0x89, 0x3d, 0xe9, 0x0f, 0x00, 0x00, 0xc3,
     ];
-    let bss = Seg { vaddr: 0x2000, data: vec![], memsz: 8, r: true, w: true, x: false };
-    Image { segs: vec![code_seg(code), bss], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 }
+    let data = Seg { vaddr: 0x2000, data: vec![0; 8], memsz: 8, r: true, w, x: false };
+    Image { segs: vec![code_seg(code), data], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 }
 }
 
 #[test]
-#[ignore]
-fn gap_static_reader_public() {
-    let img = static_img();
-    assert!(accepts(&img, 0x1000, &all_secret()), "reader: branches on the .bss word");
-    assert!(!accepts(&img, 0x1010, &all_secret()), "writer: a root's store into the image is rejected");
+fn writable_static_is_secret() {
+    assert!(!accepts(&static_img(true), 0x1000, &all_secret()), "a branch on a .bss word");
+    assert!(accepts(&static_img(false), 0x1000, &all_secret()), "control: the same word read-only");
+    assert!(!accepts(&static_img(true), 0x1010, &all_secret()), "a root's store into the image");
 }
 
 /// GAP-DECLASS-WIDTH, closed (docs/rca/2026-12-18-ctasm-stmt-declass-width.md): `step` emits `Declass` of `rdi`'s

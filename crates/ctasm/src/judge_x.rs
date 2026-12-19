@@ -64,6 +64,24 @@ fn seg_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
     }
 }
 
+/// `seg_byte_x` where the byte is not writable once loaded (`elf::img_w` at base 0).
+fn ro_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
+    ensures r matches Some(b) ==> covers(*img, 0, o as int) && !crate::elf::img_w(*img, 0, o as int)
+        && mem_byte(*img, 0, o as int, 0) == Some(b),
+{
+    match seg_of_x(img, o) {
+        None => None,
+        Some(k) => {
+            let s = &img.segs[k];
+            if s.w && !(img.relro_lo <= o && o < img.relro_hi) {
+                return None;
+            }
+            let d = o - s.vaddr;
+            Some(if d < s.data.len() as u64 { s.data[d as usize] } else { 0 })
+        },
+    }
+}
+
 /// How many bytes from `pc` (at most `MAX_LEN`) no relocation patches: one pass over the relocations.
 fn rel_free_x(img: &Image, pc: u64) -> (lim: u64)
     ensures lim <= MAX_LEN, forall|j: int| 0 <= j < lim ==> #[trigger] rel_free(*img, pc + j, img.rels@.len() as int),
@@ -102,7 +120,7 @@ fn code_x(img: &Image, pc: u64) -> (r: Vec<u8>)
             forall|q: int| 0 <= q < j ==> #[trigger] code_byte(*img, pc + q) == Some(r@[q]),
         decreases lim - j,
     {
-        match seg_byte_x(img, pc + j) {
+        match ro_byte_x(img, pc + j) {
             Some(b) => {
                 r.push(b);
                 assert(rel_free(*img, pc + j, img.rels@.len() as int));
