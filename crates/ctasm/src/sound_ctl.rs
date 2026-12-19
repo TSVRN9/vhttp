@@ -1169,6 +1169,20 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     }
 }
 
+/// A shim's `rdi` low lanes made public: the claims stay related when the runs' `rdi` agree there.
+proof fn lemma_decl_agree_ctl(e: Env, f: Frame, a1: AbsSt, w1: MState, w2: MState, wd: Width)
+    requires agree(e, f, a1, w1, w2), wd != Width::W16, w1.gpr[7] as nat % wmod(wd) == w2.gpr[7] as nat % wmod(wd),
+    ensures agree(e, f, decl_rdi(a1, wd), w1, w2),
+{
+    let g = a1.gpr.update(7, AbsVal { sec: gpr(a1, Gpr::Rdi).sec & !wmask(wd), ..gpr(a1, Gpr::Rdi) });
+    assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] g[k]).sec, w1.gpr[k], w2.gpr[k]) by {
+        assert(lanes_eq(a1.gpr[k].sec, w1.gpr[k], w2.gpr[k]));
+        if k == 7 { lemma_decl_lanes(a1.gpr[7].sec, wd, w1.gpr[7], w2.gpr[7]); }
+    }
+    lemma_agree_gpr_ctl(e, f, a1, g, w1, w2, w1, w2);
+    assert(decl_rdi(a1, wd) == AbsSt { gpr: g, ..a1 });
+}
+
 /// The pushed return address and the jump to `y`, for two runs: both described, the claims related. Standalone: `y` is
 /// any address.
 #[verifier::spinoff_prover]
@@ -1251,12 +1265,7 @@ proof fn lemma_two_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: M
                 assert(dz && dwz == wd && d1 == d2 && wd != Width::W16);
                 assert(w1.gpr[7] == s1.gpr[7] && w2.gpr[7] == s2.gpr[7]);
                 assert(s1.gpr[7] as nat % wmod(wd) == s2.gpr[7] as nat % wmod(wd));
-                let g = a1.gpr.update(7, AbsVal { sec: gpr(a1, Gpr::Rdi).sec & !wmask(wd), ..gpr(a1, Gpr::Rdi) });
-                assert forall|k: int| 0 <= k < 16 implies lanes_eq((#[trigger] g[k]).sec, w1.gpr[k], w2.gpr[k]) by {
-                    assert(lanes_eq(a1.gpr[k].sec, w1.gpr[k], w2.gpr[k]));
-                    if k == 7 { lemma_decl_lanes(a1.gpr[7].sec, wd, w1.gpr[7], w2.gpr[7]); }
-                }
-                lemma_agree_gpr_ctl(e, f, a1, g, w1, w2, w1, w2);
+                lemma_decl_agree_ctl(e, f, a1, w1, w2, wd);
             }
             assert(at_succ(e, f, succ, 0, w1) && at_succ(e, f, succ, 0, w2) && agree(e, f, succ[0].1, w1, w2));
         }
