@@ -81,7 +81,7 @@ pub proof fn lemma_one_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
     if let Some((i, n)) = insn_at(e.img, pc) {
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s) {
-                let c = ctx_of(e.img, f.b);
+                let c = ctx_of(e.img, e.seed, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
                 let s1 = advanced(s, n);
@@ -116,7 +116,7 @@ pub proof fn lemma_two_saf(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
         if let Some(succ) = post(e, i, pc, n, a) {
             if grp(i) == Grp::ShArFl && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
                 && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2) {
-                let c = ctx_of(e.img, f.b);
+                let c = ctx_of(e.img, e.seed, f.b);
                 let next = (pc + n) as u64;
                 let a0 = AbsSt { cmp: None, ..a };
                 let (u1, u2) = (advanced(s1, n), advanced(s2, n));

@@ -19,7 +19,7 @@ use crate::taint::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_ops::*;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{decl_w, terminal_paths};
+use crate::theorem::{ar_rows, decl_w, term_n, terminal_paths};
 use vstd::prelude::*;
 
 verus! {
@@ -30,10 +30,14 @@ pub open spec fn is_term(img: Image, t: u64) -> bool {
         && (v0_path(img.syms@[k].name@) matches Some(p) && terminal_paths().contains(p))
 }
 
-/// The argument registers a terminal call leaks (`sem::term_args`) are public.
-pub open spec fn term_args_pub(a: AbsSt) -> bool {
-    &&& gpr(a, Gpr::Rdi).sec == 0 && gpr(a, Gpr::Rsi).sec == 0 && gpr(a, Gpr::Rdx).sec == 0
-    &&& gpr(a, Gpr::Rcx).sec == 0 && gpr(a, Gpr::R8).sec == 0 && gpr(a, Gpr::R9).sec == 0
+/// The first `n` argument registers, the ones a terminal call leaks (`sem::term_args`), are public.
+pub open spec fn term_args_pub(a: AbsSt, n: nat) -> bool {
+    &&& n > 0 ==> gpr(a, Gpr::Rdi).sec == 0
+    &&& n > 1 ==> gpr(a, Gpr::Rsi).sec == 0
+    &&& n > 2 ==> gpr(a, Gpr::Rdx).sec == 0
+    &&& n > 3 ==> gpr(a, Gpr::Rcx).sec == 0
+    &&& n > 4 ==> gpr(a, Gpr::R8).sec == 0
+    &&& n > 5 ==> gpr(a, Gpr::R9).sec == 0
 }
 
 /// A public code address: a return address `call` pushed, or an exact image pointer.
@@ -82,7 +86,7 @@ pub open spec fn call_to(e: Env, a: AbsSt, t: u64, next: u64, dw: Option<Width>)
 pub open spec fn post_ctl(e: Env, i: Instr, next: u64, a: AbsSt) -> Option<Seq<(u64, AbsSt)>> {
     match i {
         Instr::Call { t: Target::Direct(x) } => if is_term(e.img, x) {
-            if term_args_pub(a) { Some(seq![]) } else { None }
+            if term_args_pub(a, term_n(e.img, ar_rows(e.seed), x, e.img.syms@.len())) { Some(seq![]) } else { None }
         } else { call_to(e, a, x, next, decl_w(e.img, x)) },
         Instr::Call { t: Target::Ind(o) } => match ind_target(e, a, o, next) { Some(x) => call_to(e, a, x, next, None), None => None },
         Instr::Jmp { t: Target::Direct(x) } => Some(seq![(x, a)]),

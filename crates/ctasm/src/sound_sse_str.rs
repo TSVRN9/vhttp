@@ -122,7 +122,7 @@ pub proof fn lemma_glue_sse_str(e: Env, f: Frame, pc: u64, n: nat, i: Instr, s: 
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), grp(i) == Grp::SseStr,
     ensures
         s1_alu_mov(s, n).rip == wrap(f.b + nx_alu_mov(pc, n)),
-        step(ctx_of(e.img, f.b), s) == match exec_sse_str(ctx_of(e.img, f.b), i, s1_alu_mov(s, n)) {
+        step(ctx_of(e.img, e.seed, f.b), s) == match exec_sse_str(ctx_of(e.img, e.seed, f.b), i, s1_alu_mov(s, n)) {
             None => StepOut::Fault,
             Some((t, ev)) => StepOut::Next(t, ev_sse_str(s, s1_alu_mov(s, n), i, ev)),
         },
@@ -148,9 +148,9 @@ pub proof fn lemma_one_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 let a2 = post_data(e, i, nx, a1)->Some_0;
                 crate::sound_fact::lemma_fin_id(e, i, nx, a, a2);
                 assert(succ == seq![(nx, a2)]);
-                lemma_pair_sse_str(e, f, a1, u, u, nx, ctx_of(e.img, f.b), i);
-                lemma_exec_rip_sse_str(ctx_of(e.img, f.b), i, u);
-                let t = exec_sse_str(ctx_of(e.img, f.b), i, u)->Some_0.0;
+                lemma_pair_sse_str(e, f, a1, u, u, nx, ctx_of(e.img, e.seed, f.b), i);
+                lemma_exec_rip_sse_str(ctx_of(e.img, e.seed, f.b), i, u);
+                let t = exec_sse_str(ctx_of(e.img, e.seed, f.b), i, u)->Some_0.0;
                 assert(at_succ(e, f, succ, 0, t));
             }
         }
@@ -171,7 +171,7 @@ pub proof fn lemma_core_ev_sse_str(e: Env, f: Frame, a: AbsSt, s1: MState, s2: M
     requires setup_sse_str(e, f, a, s1, s2, n, nx, i), vt_ok(e, a, i, nx),
     ensures ({
         let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
-        let ctx = ctx_of(e.img, f.b);
+        let ctx = ctx_of(e.img, e.seed, f.b);
         &&& exec_sse_str(ctx, i, u1) is Some && exec_sse_str(ctx, i, u2) is Some
         &&& exec_sse_str(ctx, i, u1)->Some_0.1 == exec_sse_str(ctx, i, u2)->Some_0.1
         &&& (!doit(i) ==> data_operands(i, u1) == data_operands(i, u2))
@@ -179,7 +179,7 @@ pub proof fn lemma_core_ev_sse_str(e: Env, f: Frame, a: AbsSt, s1: MState, s2: M
 {
     let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
     let a1 = AbsSt { cmp: None, ..a };
-    let ctx = ctx_of(e.img, f.b);
+    let ctx = ctx_of(e.img, e.seed, f.b);
     lemma_two_setup_alu_mov(e, f, a, s1, s2, n);
     lemma_pair_sse_str(e, f, a1, u1, u2, nx, ctx, i);
     if !doit(i) {
@@ -195,7 +195,7 @@ pub proof fn lemma_core_at_sse_str(e: Env, f: Frame, a: AbsSt, s1: MState, s2: M
         succ == seq![(nx, post_data(e, i, nx, AbsSt { cmp: None, ..a })->Some_0)],
     ensures ({
         let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
-        let ctx = ctx_of(e.img, f.b);
+        let ctx = ctx_of(e.img, e.seed, f.b);
         &&& exec_sse_str(ctx, i, u1) is Some && exec_sse_str(ctx, i, u2) is Some
         &&& at_succ(e, f, succ, 0, exec_sse_str(ctx, i, u1)->Some_0.0) && at_succ(e, f, succ, 0, exec_sse_str(ctx, i, u2)->Some_0.0)
         &&& agree(e, f, succ[0].1, exec_sse_str(ctx, i, u1)->Some_0.0, exec_sse_str(ctx, i, u2)->Some_0.0)
@@ -203,7 +203,7 @@ pub proof fn lemma_core_at_sse_str(e: Env, f: Frame, a: AbsSt, s1: MState, s2: M
 {
     let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
     let a1 = AbsSt { cmp: None, ..a };
-    let ctx = ctx_of(e.img, f.b);
+    let ctx = ctx_of(e.img, e.seed, f.b);
     lemma_two_setup_alu_mov(e, f, a, s1, s2, n);
     lemma_pair_sse_str(e, f, a1, u1, u2, nx, ctx, i);
     lemma_exec_rip_sse_str(ctx, i, u1);
@@ -231,7 +231,7 @@ pub proof fn lemma_two_sse_str(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 lemma_core_ev_sse_str(e, f, a, s1, s2, n, nx, i);
                 lemma_core_at_sse_str(e, f, a, s1, s2, n, nx, i, succ);
                 assert(s1.rip == s2.rip);
-                let ctx = ctx_of(e.img, f.b);
+                let ctx = ctx_of(e.img, e.seed, f.b);
                 let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
                 let (t1, l1) = exec_sse_str(ctx, i, u1)->Some_0;
                 let (t2, l2) = exec_sse_str(ctx, i, u2)->Some_0;

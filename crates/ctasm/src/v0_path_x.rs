@@ -8,7 +8,8 @@ use crate::isa::Width;
 #[cfg(verus_keep_ghost)]
 use crate::judge_ctl::is_term;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::{basic_w, decl_w, declass_arg_w, is_declassify, shim_at, shim_w, terminal_paths};
+use crate::theorem::{ar_rows, basic_w, decl_w, declass_arg_w, is_declassify, row_n, shim_at, shim_w, sym_n, term_n, terminal_paths};
+use crate::seed::Seed;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -326,6 +327,54 @@ pub fn sym_at_x(img: &Image, t: u64, decl: bool) -> (r: bool)
         k += 1;
     }
     false
+}
+
+/// `sym_n(ar_rows(seed), name)`.
+fn sym_n_x(seed: &Seed, name: &[u8]) -> (r: u64)
+    ensures r as nat == sym_n(ar_rows(*seed), name@),
+{
+    let ghost rows = ar_rows(*seed);
+    let mut best: Option<u64> = None;
+    let mut j = 0;
+    while j < seed.term_ar.len()
+        invariant
+            j <= seed.term_ar@.len(), rows == ar_rows(*seed), rows.len() == seed.term_ar@.len(),
+            match best { Some(u) => row_n(rows, name@, j as nat) == Some(u as nat), None => row_n(rows, name@, j as nat) is None },
+        decreases seed.term_ar@.len() - j,
+    {
+        proof { assert(rows[j as int] == (seed.term_ar@[j as int].0@, seed.term_ar@[j as int].1 as nat)); }
+        if eq_bytes(seed.term_ar[j].0.as_slice(), name) {
+            let v = if seed.term_ar[j].1 > 6 { 6 } else { seed.term_ar[j].1 };
+            best = Some(match best { Some(u) => if u > v { u } else { v }, None => v });
+        }
+        j += 1;
+    }
+    match best { Some(u) => u, None => 6 }
+}
+
+/// `term_n(img, ar_rows(seed), x, |syms|)`: the argument registers a terminal call to `x` hands over.
+pub fn term_n_x(img: &Image, seed: &Seed, x: u64) -> (r: u64)
+    ensures r as nat == term_n(*img, ar_rows(*seed), x, img.syms@.len()),
+{
+    let mut r: u64 = 0;
+    let mut k = 0;
+    proof { reveal_with_fuel(term_n, 1); }
+    while k < img.syms.len()
+        invariant k <= img.syms@.len(), r as nat == term_n(*img, ar_rows(*seed), x, k as nat),
+        decreases img.syms@.len() - k,
+    {
+        proof { reveal_with_fuel(term_n, 1); }
+        if img.syms[k].value == x {
+            if let Some(p) = v0_path_x(img.syms[k].name.as_slice()) {
+                if term_path_x(&p) {
+                    let v = sym_n_x(seed, img.syms[k].name.as_slice());
+                    if v > r { r = v; }
+                }
+            }
+        }
+        k += 1;
+    }
+    r
 }
 
 /// `basic_w(c)`.

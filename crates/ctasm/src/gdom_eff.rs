@@ -91,7 +91,7 @@ proof fn lemma_d2_zero(n: spec_fn(EV) -> int, p: EV, q: EV)
 pub(crate) proof fn lemma_ctx_parts(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures
-        at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
         s.gpr.len() == 16, 0 <= j < succ.len(), desc(e, f, succ[j].1, t),
         forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
         forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] succ[j].1.gpr[k], t.gpr[k]),
@@ -131,13 +131,13 @@ proof fn lemma_gsame(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n
         },
         Instr::Cmov { c, w, dst, src } => {
             assert(moved(i, f.b) == i);
-            crate::sound_rel_ref::lemma_cmov_exec(ctx_of(e.img, f.b), s, c, w, dst, src, n, t);
+            crate::sound_rel_ref::lemma_cmov_exec(ctx_of(e.img, e.seed, f.b), s, c, w, dst, src, n, t);
             if let Var::G(r) = v { lemma_gi_ne(r, dst); }
             lemma_same_mem(e, f, s, t, v);
         },
         _ => {
             if mem_cls(i) {
-                let ev = step(ctx_of(e.img, f.b), s)->Next_1;
+                let ev = step(ctx_of(e.img, e.seed, f.b), s)->Next_1;
                 assert(pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j));
                 lemma_step_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
                 assert(step_ok_mem(e, f, i, next, a, succ[j].1, s, t));
@@ -287,7 +287,7 @@ proof fn lemma_exact_at(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MSta
 #[verifier::spinoff_prover]
 proof fn lemma_rep_regs(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, w: Width)
     requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), i == (Instr::RepMovs { w }) || i == (Instr::RepStos { w }),
-        s.gpr.len() == 16, step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        s.gpr.len() == 16, step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
         t.gpr[7] == wrap(1 * s.gpr[7] + (width_bytes(w) as i64) * s.gpr[1] + 0),
         i is RepMovs ==> t.gpr[6] == wrap(1 * s.gpr[6] + (width_bytes(w) as i64) * s.gpr[1] + 0),
@@ -304,9 +304,9 @@ proof fn lemma_rep_regs(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
     hide(crate::sem::exec_str);
     crate::sound_rel_keep::lemma_exec_keep(e, f, pc, s, i, n, t);
     let u = s1_alu_mov(s, n);
-    assert(crate::sem::exec_str(ctx_of(e.img, f.b), i, u) matches Some((t2, _)) && t2 == t);
+    assert(crate::sem::exec_str(ctx_of(e.img, e.seed, f.b), i, u) matches Some((t2, _)) && t2 == t);
     reveal(crate::sem::exec_str);
-    lemma_str_regs(ctx_of(e.img, f.b), i, u, t, w);
+    lemma_str_regs(ctx_of(e.img, e.seed, f.b), i, u, t, w);
 }
 
 /// `exec_str`'s registers: `rdi` (and `movs`'s `rsi`) moved by `rcx` elements.
@@ -358,7 +358,7 @@ proof fn lemma_x2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
     hide(step);
     lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
     assert(mem_cls(i));
-    let ev = step(ctx_of(e.img, f.b), s)->Next_1;
+    let ev = step(ctx_of(e.img, e.seed, f.b), s)->Next_1;
     assert(pre_mem(e, f, pc, a, s, i, n, succ, t, ev, j));
     lemma_step_mem(e, f, pc, a, s, i, n, succ, t, ev, j);
     assert(eq_ok(e, f, i, (pc + n) as u64, a, succ[j].1, s, t));
@@ -558,7 +558,7 @@ proof fn lemma_andm_cls(i: Instr, d: Gpr, q: nat)
 #[verifier::spinoff_prover]
 proof fn lemma_andm_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, d: Gpr, q: nat)
     requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), andm(i) == Some((d, q)), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures t.gpr[gi(d)] as int == s.gpr[gi(d)] as int % pow2(q) as int, 1 <= q <= 62,
 {
     hide(step);
@@ -631,7 +631,7 @@ proof fn lemma_shr_val(i: Instr, s: MState, t: MState, d: Gpr, k: u8)
 #[verifier::spinoff_prover]
 proof fn lemma_shr_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, d: Gpr, k: u8)
     requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), shr_t(i) == Some(k), wd(i) == Some(d),
-        s.gpr.len() == 16, step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        s.gpr.len() == 16, step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures t.gpr[gi(d)] as int == s.gpr[gi(d)] as int / pow2(k as nat) as int, 1 <= k <= 16,
 {
     hide(step);
