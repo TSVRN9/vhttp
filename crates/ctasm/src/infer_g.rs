@@ -230,6 +230,13 @@ fn ent(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
     wit(rows, &ts, f.c, WCAP, fuel).is_some()
 }
 
+/// `rows` give `f` by a chain of at most three unit rows (`chain`: FM's capped component can miss a span fact's
+/// among many length facts).
+fn ent_chain(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
+    let ts = post_of(&f.ts);
+    chain(rows, &ts, f.c, 3, fuel).is_some()
+}
+
 fn cat_rows(x: &Vec<Row>, y: &Vec<Row>) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let mut k = 0;
@@ -459,6 +466,29 @@ fn cent(cs: &Vec<GC>, x: &GC, fuel: &mut u64) -> bool {
     has_cong(cs, x) || cspan(&crows_of(cs), &post_of(&x.ts), x.r, x.t, fuel).is_some()
 }
 
+/// `x` holds by `b`'s windows: each term a unit multiple of a register holding one known number, their sum `≡ r (mod 2^t)`.
+fn cwin(b: &AbsState, x: &GC) -> bool {
+    if b.gpr.len() != 16 || x.t > 64 || x.ts.len() > 4 { return false; }
+    let m = p2(x.t);
+    let mut d: i128 = x.r % m;
+    let mut k = 0;
+    while k < x.ts.len()
+        invariant k <= x.ts.len() <= 4, b.gpr.len() == 16, 1 <= m <= 0x1_0000_0000_0000_0000,
+            -0x1_0000_0000_0000_0000 * (k as int + 1) < d < 0x1_0000_0000_0000_0000 * (k as int + 1),
+        decreases x.ts.len() - k,
+    {
+        let (v, a) = x.ts[k];
+        let w = match v { Var::G(g) => b.gpr[crate::infer_call::gx(g)], _ => return false };
+        match w.kind { Kind::Num => {}, _ => return false }
+        if w.range.lo != w.range.hi || !(-0x1_0000_0000_0000_0000 < w.range.lo && w.range.lo < 0x1_0000_0000_0000_0000)
+            || !(a == 1 || a == -1) { return false; }
+        let p = if a == 1 { w.range.lo } else { -w.range.lo };
+        d = d - p % m;
+        k += 1;
+    }
+    d % m == 0
+}
+
 fn p2(t: u8) -> (r: i128)
     requires t <= 64,
     ensures 1 <= r <= 0x1_0000_0000_0000_0000,
@@ -672,7 +702,9 @@ fn gap_of(p: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, dl: &LFX, fuel: &mut u64)
         let swap = sw == 1;
         let dd = if swap { match ev_comb(d, -1, d, 0) { Some(x) => x, None => return None } } else { clone_ts(d) };
         let gc = if swap { -dl.c } else { dl.c };
-        match wit(rows, &dd, gc, WCAP, fuel) {
+        // the chain search too: pkcs8's tail copy needs `i <= n` from `i + p <= L`, `p >= 0` and `L <= n` for `jne`
+        let w = match wit(rows, &dd, gc, WCAP, fuel) { Some(x) => Some(x), None => match chain(rows, &dd, gc, 3, fuel) { Some((li, le)) => Some((li, le, 1)), None => None } };
+        match w {
             Some((li, le, mu)) => match fwit_of(&li, &le, mu) {
                 Some(w) => {
                     let ok = farkas_x(p, &w, &LFX { ts: clone_ts(&dd), c: gc }) && cwit_x(p, &cg, &LCX { ts: clone_ts(d), t, r: -dl.c });
@@ -1063,6 +1095,27 @@ fn has_fact(fs: &Vec<GF>, ts: &Vec<(Var, i128)>, c: i128) -> bool {
     false
 }
 
+/// Each fact and congruence of `a` is one of `b`'s or weaker (`has_fact`, `has_cong`).
+fn gsub(a: &GRel, b: &GRel) -> bool {
+    let mut k = 0;
+    while k < a.fs.len()
+        invariant k <= a.fs.len(),
+        decreases a.fs.len() - k,
+    {
+        if !has_fact(&b.fs, &a.fs[k].ts, a.fs[k].c) { return false; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < a.cs.len()
+        invariant k <= a.cs.len(),
+        decreases a.cs.len() - k,
+    {
+        if !has_cong(&b.cs, &a.cs[k]) { return false; }
+        k += 1;
+    }
+    true
+}
+
 /// `cs` has a congruence on `c`'s terms at least as fine with the same residue.
 fn has_cong(cs: &Vec<GC>, c: &GC) -> bool {
     let mut k = 0;
@@ -1128,6 +1181,45 @@ fn add_span(c: &mut AbsState, g: &mut GRel, f: Fact) {
     c.rel.facts.push(f);
 }
 
+/// `rows` with each two- or three-term congruence `ts ≡ r (mod 2^64)` of `g` that its terms' windows hold within one
+/// period as its equality (both rows): a join keeps b64's `rdi - r8 ≡ 1` but not `rdi = r8 + 1`, which the edges'
+/// snaps (`jsnap`) give back.
+fn cong_rows(rows: Vec<Row>, g: &GRel) -> Vec<Row> {
+    let mut out = rows;
+    let mut k = 0;
+    while k < g.cs.len() && k < 32
+        invariant k <= g.cs.len(),
+        decreases g.cs.len() - k,
+    {
+        let x = &g.cs[k];
+        let ts = post_of(&x.ts);
+        if x.t == 64 && ts.len() >= 2 && ts.len() <= 3 && -LIM < x.r && x.r < LIM {
+            match (sum_bound(&out, &ts, true), sum_bound(&out, &ts, false)) {
+                (Some((hi, lh, eh)), Some((lo, ll, el))) => if -LIM < hi && hi < LIM && -LIM < lo && lo < LIM {
+                    let m = p2(64);
+                    let dh = (hi - x.r) % m;
+                    let dh = if dh < 0 { dh + m } else { dh };
+                    let dl = (x.r - lo) % m;
+                    let dl = if dl < 0 { dl + m } else { dl };
+                    let (hi2, lo2) = (hi - dh, lo + dl);
+                    if lo2 <= hi2 && -CLIM < hi2 && hi2 < CLIM && -CLIM < lo2 && lo2 < CLIM {
+                        match ev_comb(&ts, -1, &ts, 0) {
+                            Some(nts) => {
+                                out.push(Row { ts: clone_ts(&ts), c: -hi2, li: lh, le: eh });
+                                out.push(Row { ts: nts, c: lo2, li: ll, le: el });
+                            },
+                            None => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
 /// The strongest span fact of `cand` (strongest first) that `rows` entail.
 fn first_ent(rows: &Vec<Row>, cand: &Vec<Fact>, fuel: &mut u64) -> Option<Fact> {
     let mut k = 0;
@@ -1136,14 +1228,29 @@ fn first_ent(rows: &Vec<Row>, cand: &Vec<Fact>, fuel: &mut u64) -> Option<Fact> 
         decreases cand.len() - k,
     {
         let f = cand[k];
-        let mut ts: Vec<(Var, i128)> = Vec::new();
-        ts.push((f.t0.v, f.t0.a as i128));
-        ts.push((f.t1.v, f.t1.a as i128));
-        ts.push((f.t2.v, f.t2.a as i128));
-        if ent(rows, &GF { ts, c: f.c }, fuel) { return Some(f); }
+        if ent(rows, &GF { ts: gf_ts(f), c: f.c }, fuel) { return Some(f); }
+        k += 1;
+    }
+    // the chain search, when FM finds none: the weakest candidate first, since none holds if it does not
+    if cand.len() == 0 || !ent_chain(rows, &GF { ts: gf_ts(cand[cand.len() - 1]), c: cand[cand.len() - 1].c }, fuel) { return None; }
+    let mut k = 0;
+    while k < cand.len()
+        invariant k <= cand.len(),
+        decreases cand.len() - k,
+    {
+        if ent_chain(rows, &GF { ts: gf_ts(cand[k]), c: cand[k].c }, fuel) { return Some(cand[k]); }
         k += 1;
     }
     None
+}
+
+/// A NUM fact's terms (zero terms kept; `post_of` drops them).
+fn gf_ts(f: Fact) -> Vec<(Var, i128)> {
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    ts.push((f.t0.v, f.t0.a as i128));
+    ts.push((f.t1.v, f.t1.a as i128));
+    ts.push((f.t2.v, f.t2.a as i128));
+    ts
 }
 
 /// The span facts entry `(pc, c, g)`'s instruction needs and its facts entail, added (`c.rel` is rebuilt from them).
@@ -1152,7 +1259,7 @@ fn mirror(img: &Image, seed: &Seed, d: u64, pc: u64, c: &mut AbsState, g: &mut G
     let (i, n) = match insn_at_x(img, pc) { Some(x) => x, None => return };
     if n as u64 > u64::MAX - pc || !wf_x(c) || !ranges_ok_x(c) { return; }
     let next = pc + n as u64;
-    let rows = cat_rows(&rows_of(g), &wins(c));
+    let rows = cong_rows(cat_rows(&rows_of(g), &wins(c)), g);
     let ms = mems(i);
     let mut k = 0;
     while k < ms.len()
@@ -1473,12 +1580,69 @@ fn bound_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Option<(i128, Ve
     best
 }
 
+/// A bound on `ts` (`up`: `ts <= h`; else `ts >= h`) as the sum of its terms' bounds (`ubound2`), when no row bounds
+/// the whole form: `lea (%a,%b)`'s `a + b - d ≡ 0` snaps to an equality on the three windows (pkcs8's copy).
+fn sum_bound(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    if ts.len() < 2 || ts.len() > 4 { return None; }
+    let mut h: i128 = 0;
+    let mut li: Vec<(u64, i128)> = Vec::new();
+    let mut le: Vec<(u64, i128)> = Vec::new();
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let (v, a) = ts[k];
+        if !(-0x1_0000 < a && a < 0x1_0000 && a != 0) || !(-0x1_0000_0000_0000_0000_0000_0000 < h && h < 0x1_0000_0000_0000_0000_0000_0000) { return None; }
+        let m = if a > 0 { a } else { -a };
+        match ubound2(rows, v, false, (a > 0) == up) {
+            Some((b, l2, e2)) => {
+                if !(-LIM < b && b < LIM) { return None; }
+                proof { assert(-0x1_0000_0000_0000_0000_0000 < a * b < 0x1_0000_0000_0000_0000_0000) by (nonlinear_arith)
+                    requires -0x1_0000 < a < 0x1_0000, -LIM < b < LIM; }
+                h = h + a * b;
+                li = match ix_comb(&li, 1, &l2, m) { Some(x) => x, None => return None };
+                le = match ix_comb(&le, 1, &e2, m) { Some(x) => x, None => return None };
+            },
+            None => return None,
+        }
+        k += 1;
+    }
+    Some((h, li, le))
+}
+
+/// A `lea`'s sum with a length: three unit terms, one a length or a `Len` register of `b` (the forms `sum_bound` may
+/// snap; other congruences keep their one-row snaps, as `sum_bound` on every form costs FM).
+fn len_sum(ts: &Vec<(EV, i128)>, b: &AbsState) -> bool {
+    if ts.len() != 3 || b.gpr.len() != 16 { return false; }
+    let mut len = false;
+    let mut k = 0;
+    while k < 3
+        invariant k <= 3, ts.len() == 3, b.gpr.len() == 16,
+        decreases 3 - k,
+    {
+        if ts[k].1 != 1 && ts[k].1 != -1 { return false; }
+        match ts[k].0 {
+            EV::Post(Var::L(_)) => { len = true; },
+            EV::Post(Var::G(g)) => { if matches!(b.gpr[crate::infer_call::gx(g)].kind, Kind::Ptr(Region::Len(_))) { len = true; } },
+            _ => {},
+        }
+        k += 1;
+    }
+    len
+}
+
 /// J for the form `ts ≡ r (mod 2^t)` (witness `cw`) when `rows` bound it on both sides and an end moves (or, with
 /// `point`, the bounds meet).
 fn snap_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool) -> Option<Snap> {
+    snap_by(rows, ts, t, r, cw, point, false)
+}
+
+/// `snap_of`, with `sum`: a form no row bounds is bounded by the sum of its terms' bounds (`sum_bound`).
+fn snap_by(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool, sum: bool) -> Option<Snap> {
     if t > 64 || !(-LIM < r && r < LIM) { return None; }
-    let (hi, lh, eh) = match bound_of(rows, ts, true) { Some(x) => x, None => return None };
-    let (lo, ll, el) = match bound_of(rows, ts, false) { Some(x) => x, None => return None };
+    let (hi, lh, eh) = match bound_of(rows, ts, true) { Some(x) => x, None => if sum { match sum_bound(rows, ts, true) { Some(x) => x, None => return None } } else { return None } };
+    let (lo, ll, el) = match bound_of(rows, ts, false) { Some(x) => x, None => if sum { match sum_bound(rows, ts, false) { Some(x) => x, None => return None } } else { return None } };
     if !(-LIM < hi && hi < LIM && -LIM < lo && lo < LIM) { return None; }
     let m = p2(t);
     let dh = (hi - r) % m;
@@ -1507,7 +1671,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         let cr = &s.rc[k];
         if cr.t >= 1 && cr.t <= 64 && !has_pre(&cr.ts) && cr.ts.len() > 0 {
             match cwit_of(&cr.kc, &cr.ke) {
-                Some(cw) => match snap_of(&s.ri, &cr.ts, cr.t, cr.r, cw, false) { Some(j) => js.push(j), None => {} },
+                Some(cw) => match snap_by(&s.ri, &cr.ts, cr.t, cr.r, cw, false, cr.t == 64 && len_sum(&cr.ts, b)) { Some(j) => js.push(j), None => {} },
                 None => {},
             }
         }
@@ -1977,7 +2141,8 @@ fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bo
         invariant k <= g.fs.len(), c.gpr.len() == 16, b.gpr.len() == 16,
         decreases g.fs.len() - k,
     {
-        if !(tgt_ok_x(b, c, &g.fs[k].ts) && ent(&rb, &g.fs[k], fuel)) { return false; }
+        // a span fact `mirror` found by the chain search is covered the same way, or the loop never settles
+        if !(tgt_ok_x(b, c, &g.fs[k].ts) && (ent(&rb, &g.fs[k], fuel) || ent_chain(&rb, &g.fs[k], fuel))) { return false; }
         k += 1;
     }
     let mut k = 0;
@@ -1985,7 +2150,8 @@ fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bo
         invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16,
         decreases g.cs.len() - k,
     {
-        if !(tgt_ok_x(b, c, &g.cs[k].ts) && cent(&f.cs, &g.cs[k], fuel)) { return false; }
+        // a point's congruence `gjoin` kept is covered by the incoming windows, or the loop never settles
+        if !(tgt_ok_x(b, c, &g.cs[k].ts) && (cent(&f.cs, &g.cs[k], fuel) || cwin(b, &g.cs[k]))) { return false; }
         k += 1;
     }
     true
@@ -2051,11 +2217,13 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 j.depth = if dd < u64::MAX { dd + 1 } else { dd };
                 mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
                 st.fuel = fuel;
+                // a join that changes nothing is a fixpoint: not queued again, whatever the cover test missed
+                let same = le_base_x(&j, &st.at[k].1) && le_base_x(&st.at[k].1, &j) && gsub(&g, &st.gs[k]) && gsub(&st.gs[k], &g);
                 let c = clone_state(&j);
                 let gc = clone_grel(&g);
                 st.at.set(k, (pc, j));
                 st.gs.set(k, g);
-                st.work.push((pc, c, gc));
+                if !same { st.work.push((pc, c, gc)); }
                 return;
             }
         }
@@ -2135,6 +2303,8 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         let wi = pick_work(&st.work);
         if wi >= st.work.len() { return Err(cat(b"ctasm: empty worklist", b"")); }
         let (pc, s, ga) = st.work.remove(wi);
+        #[cfg(not(verus_keep_ghost))]
+        if let Ok(v) = std::env::var("CT_DUMPAT") { if v.split(',').any(|x| u64::from_str_radix(x, 16) == Ok(pc)) { crate::gdbg::dump(pc, &s, &ga); } }
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
@@ -2142,7 +2312,10 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if n as u64 > u64::MAX - pc { return Err(fail(b"ctasm: pc overflow", pc)); }
         let succ = match post_x(img, seed, d, i, pc, n as u64, &s) {
             Some(v) => v,
-            None => { return Err(fail(b"ctasm: rule fails", pc)); },
+            None => {
+                #[cfg(not(verus_keep_ghost))]
+                if std::env::var("CT_DUMP").is_ok() { crate::gdbg::dump(pc, &s, &ga); }
+                return Err(fail(b"ctasm: rule fails", pc)); },
         };
         let mut j = 0;
         while j < succ.len()

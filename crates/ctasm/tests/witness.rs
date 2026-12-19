@@ -341,6 +341,24 @@ fn narrow_signed_win() {
     assert!(!accepts(&ctl, &sd));
 }
 
+/// `add_range`: a point summand keeps the other's `lt` when it has none of its own (b64_dec_into's `-2(%rax,%r8)`,
+/// `rax` a view's start and `r8 = 2 < L`). After `cmp $1000,%rsi` the length word is a number (`rsi < L + 1`, the
+/// length range not cut), and `r9 = 12 < rsi` bounds the read `-2(%r9,%rdi)` at offset 10 only through `r9`'s `lt`
+/// (a number base: no relational span). Control: the read `-2(%rdx,%rdi)` through `rdx = 12`, which no compare bounds.
+#[test]
+fn add_range_point_lt() {
+    // cmp $1000,%rsi; ja 1f; mov $12,%edx; mov $12,%r9d; cmp %rsi,%r9; jae 1f; movzbl -2(%r9,%rdi,1),%eax; 1: ret
+    let code = [0x48, 0x81, 0xfe, 0xe8, 0x03, 0x00, 0x00, 0x77, 0x16, 0xba, 0x0c, 0x00, 0x00, 0x00, 0x41, 0xb9, 0x0c, 0x00,
+        0x00, 0x00, 0x49, 0x39, 0xf1, 0x73, 0x06, 0x41, 0x0f, 0xb6, 0x44, 0x39, 0xfe, 0xc3];
+    // control: ... movzbl -2(%rdx,%rdi,1),%eax
+    let mut ctl = code;
+    ctl[25] = 0x40;
+    ctl[29] = 0x3a;
+    let sd = seed(bytes_at_rsi());
+    assert!(accepts(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
 /// memcpy's tail (NUMB3): after `rep movsq` moved `8·(rdx >> 3)` bytes, `and $7,%edx` is the rest, so the last
 /// `rep movsb` ends at `dst + n`. Control: `and $15` (up to 8 bytes past the end).
 #[test]

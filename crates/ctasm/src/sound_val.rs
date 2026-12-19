@@ -193,7 +193,7 @@ pub proof fn lemma_add_ptr(f: Frame, r: Region, p: AbsVal, q: AbsVal, x: u64, y:
     let hi = p.range.hi + dh;
     if i128_min() <= lo && hi <= i128_max() {
         assert(ptr_off(f, r, o2, z));
-        if dl == dh {
+        if dl == dh && (p.range.lt is Some || !(exact(p.range) && q.range.lt is Some)) {
             lemma_lt_add(f, p.range.lt, o, dl);
         } else if exact(p.range) && q.range.lt is Some {
             lemma_lt_add(f, q.range.lt, d, p.range.lo as int);
@@ -218,8 +218,8 @@ pub proof fn lemma_add_num(f: Frame, p: AbsVal, q: AbsVal, x: u64, y: u64, sec: 
     let o = rp + d;
     lemma_wrap_k(x + y, o);
     let (dl, dh) = if q.range.lt is None { sdelta(Width::W8, q.range) } else { (q.range.lo as int, q.range.hi as int) };
-    let lt = if dl == dh { lt_add(p.range.lt, dl) } else if exact(p.range) && q.range.lt is Some { lt_add(q.range.lt, p.range.lo as int) } else { None };
-    if dl == dh {
+    let lt = if dl == dh && (p.range.lt is Some || !(exact(p.range) && q.range.lt is Some)) { lt_add(p.range.lt, dl) } else if exact(p.range) && q.range.lt is Some { lt_add(q.range.lt, p.range.lo as int) } else { None };
+    if dl == dh && (p.range.lt is Some || !(exact(p.range) && q.range.lt is Some)) {
         lemma_lt_add(f, p.range.lt, rp, dl);
     } else if exact(p.range) && q.range.lt is Some {
         lemma_lt_add(f, q.range.lt, d, p.range.lo as int);

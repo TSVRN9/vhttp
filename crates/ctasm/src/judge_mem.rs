@@ -46,11 +46,12 @@ pub open spec fn add_val(w: Width, p: AbsVal, q: AbsVal) -> AbsVal {
 }
 
 /// The range of `x + y`, `y` a number: its unsigned range when it carries a bound, else its signed delta. A pointer
-/// offset (`ptr`) needs no wrap check: offsets are modulo 2^64.
+/// offset (`ptr`) needs no wrap check: offsets are modulo 2^64. A point summand keeps the other's bound when it has
+/// none of its own (b64's `-2(%rax,%r8)`, `rax` a view's start and `r8 < len`).
 #[verifier::opaque]
 pub open spec fn add_range(w: Width, x: Range, y: Range, ptr: bool) -> Range {
     let (dl, dh) = if y.lt is None { sdelta(w, y) } else { (y.lo as int, y.hi as int) };
-    let lt = if dl == dh { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
+    let lt = if dl == dh && (x.lt is Some || !(exact(x) && y.lt is Some)) { lt_add(x.lt, dl) } else if exact(x) && y.lt is Some { lt_add(y.lt, x.lo as int) } else { None };
     if ptr { rng(x.lo + dl, x.hi + dh, lt) } else if w == Width::W8 { win8u(exact(y) && 0 <= x.lo, x.lo + dl, x.hi + dh, lt) }
         else if 0 <= x.lo && 0 <= y.lo { num_w(w, x.lo + dl, x.hi + dh, lt) } else { full_w(w) }
 }
