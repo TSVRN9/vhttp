@@ -863,7 +863,7 @@ fn shares(ts: &Vec<(EV, i128)>, vs: &Vec<EV>) -> bool {
 /// more (so it gives `res + need <= 0`), with its provenance. Goal-directed: each step cancels `res`'s first term
 /// with a row carrying exactly that term, so a span fact's chain through an index and a length (`x - y + 1`,
 /// `y <= L7`, `L7 + p - L2`) is found where FM's capped component is crowded out by other length facts.
-fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)>
+pub fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)>
     decreases depth,
 {
     if res.len() == 0 { return if need <= 0 { Some((Vec::new(), Vec::new())) } else { None }; }
@@ -918,7 +918,6 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
         }
         k += 1;
     }
-    match chain(rows, g, gc, 3, fuel) { Some((li, le)) => { return Some((li, le, 1)); }, None => {} }
     let comp = component(rows, g, cap);
     let neg = match ev_comb(g, -1, g, 0) { Some(x) => x, None => return None };
     let nc = match (1i128).checked_sub(gc) { Some(x) => x, None => return None };
