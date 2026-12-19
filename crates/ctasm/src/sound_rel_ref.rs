@@ -339,7 +339,7 @@ pub proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
         at_pc(e, f, pc, s), desc(e, f, a, s),
         step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures
-        t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2,
+        t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2, 0 <= j < succ.len(), desc(e, f, succ[j].1, t),
         (pc + n < two64() && tg != (pc + n) as u64) ==> cond(c, s.flags) == Some(j == 0),
 {
     hide(desc);
@@ -414,20 +414,17 @@ proof fn lemma_jcc_fin(e: Env, f: Frame, b1: AbsSt, t: MState, k: NumRelS, g: Se
     lemma_cat_holds(nu(e, f, b1, t), k, g);
 }
 
-/// A `jcc` edge's facts.
+/// `lemma_rel_jcc` once the step is known: the facts kept and added make the successor's `rel_ok`.
 #[verifier::spinoff_prover]
-proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+proof fn lemma_rel_jcc_core(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat,
+    succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires
-        insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
-        at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ), 0 <= j < succ.len(), desc(e, f, a, s),
+        rel_ok(e, f, a, s), desc(e, f, succ[j].1, t), t.gpr == s.gpr, t.mem == s.mem,
+        (pc + n < two64() && tg != (pc + n) as u64) ==> cond(c, s.flags) == Some(j == 0),
     ensures rel_ok(e, f, succ_at(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
 {
     hide(desc);
-    hide(post);
-    hide(step);
-    hide(at_pc);
-    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
     let i = Instr::Jcc { c, t: tg };
     let next = (pc + n) as u64;
     let b = succ[j].1;
@@ -447,6 +444,27 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
         if !(pc + n >= two64() || tg == next) { assert(g == gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k)); }
     }
     lemma_jcc_fin(e, f, b1, t, k, g);
+}
+/// A `jcc` edge's facts.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
+        at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+    ensures rel_ok(e, f, succ_at(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
+{
+    hide(desc);
+    hide(post);
+    hide(step);
+    hide(at_pc);
+    lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let i = Instr::Jcc { c, t: tg };
+    let next = (pc + n) as u64;
+    let b = succ[j].1;
+    let r = rel_post(e, i, pc, n, a, j, b);
+    let b1 = succ_at(e, i, pc, n, a, succ, j);
+    lemma_rel_jcc_core(e, f, pc, a, s, c, tg, n, succ, t, j);
 }
 
 // ---- cmovcc ----
