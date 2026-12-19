@@ -850,6 +850,27 @@ fn has_fact(fs: &Vec<GF>, ts: &Vec<(Var, i128)>, c: i128) -> bool {
     false
 }
 
+/// Each fact and congruence of `a` is one of `b`'s or weaker (`has_fact`, `has_cong`).
+fn gsub(a: &GRel, b: &GRel) -> bool {
+    let mut k = 0;
+    while k < a.fs.len()
+        invariant k <= a.fs.len(),
+        decreases a.fs.len() - k,
+    {
+        if !has_fact(&b.fs, &a.fs[k].ts, a.fs[k].c) { return false; }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < a.cs.len()
+        invariant k <= a.cs.len(),
+        decreases a.cs.len() - k,
+    {
+        if !has_cong(&b.cs, &a.cs[k]) { return false; }
+        k += 1;
+    }
+    true
+}
+
 /// `cs` has a congruence on `c`'s terms at least as fine with the same residue.
 fn has_cong(cs: &Vec<GC>, c: &GC) -> bool {
     let mut k = 0;
@@ -1855,11 +1876,13 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 j.depth = if dd < u64::MAX { dd + 1 } else { dd };
                 mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
                 st.fuel = fuel;
+                // a join that changes nothing is a fixpoint: not queued again, whatever the cover test missed
+                let same = le_base_x(&j, &st.at[k].1) && le_base_x(&st.at[k].1, &j) && gsub(&g, &st.gs[k]) && gsub(&st.gs[k], &g);
                 let c = clone_state(&j);
                 let gc = clone_grel(&g);
                 st.at.set(k, (pc, j));
                 st.gs.set(k, g);
-                st.work.push((pc, c, gc));
+                if !same { st.work.push((pc, c, gc)); }
                 return;
             }
         }

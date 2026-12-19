@@ -290,6 +290,9 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   `rdi` agrees, and the shim is entered with `rdi` public and analysed like any callee.
 - **Ranges.** A number's range bounds its unsigned value, a pointer's its offset (modulo 2^64); the pentagon bound
   `x < len_k + c` reads a view's length, which the seed gives as `len < len_k + 1`.
+  A sum keeps a bound: a point summand shifts the other's `lt`, also when the point has no `lt` of its own and the
+  other does (LOADER2: b64_dec_into's `-2(%rax,%r8)`, `rax` a view's start; `judge_mem::add_range`, witness
+  `add_range_point_lt`).
 - **Memory claims.** A region's public intervals claim agreement of their bytes inside the region; secret intervals
   claim nothing. `le` compares claims pointwise, so intervals need not be disjoint or merged.
 - **Entry facts** (ruling 2026-12-13, Task B1b): `seed::entry_ok` states that every mapped address lies in the lower
@@ -1032,6 +1035,12 @@ already carry callee-saved facts through the callee's body. It is added only if 
       memory operand fails on windows gets the strongest entailed span fact, in both `g` and `at.rel`. Emission
       checks every witness with the checker's own `farkas_x`/`cwit_x`/`dead_x`, drops the facts no witness
       covers, and repeats. `infer` tries the NUM path first and falls back to gdom when `check_cert` rejects it.
+    - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
+      goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
+      then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its
+      windows hold within one period as an equality (`cong_rows`); `gap_of` (j2) and the cover test use it too. An
+      edge snaps a `lea`'s three-window congruence by the sum of its terms' bounds (`sum_bound`, `len_sum`). A join
+      that changes nothing is not queued again.
 - **Retirement.**
   - **When:** once gdom's check is proved and infer's gdom certs pass every root that passes today (rsa_arith_ok
     included). This leaves one domain in the trusted checker.
