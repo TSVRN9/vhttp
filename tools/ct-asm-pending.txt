@@ -29,6 +29,7 @@ crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 crypto::sha256::sha256	DOM-LEN
 loader::load::b64::b64_dec_into	DOM-LEN
 loader::load::pem::pem_text_into	DOM-ELEM
+loader::load::dershape::der_shape_into	STMT-3
 loader::load::pemshape::pem_shape_into	STMT-3
 loader::load::pkcs8::pkcs8_fill_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
