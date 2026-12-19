@@ -1071,6 +1071,38 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     }
 }
 
+/// The pushed return address and the jump to `y`, for two runs: both described, the claims related. Standalone: `y` is
+/// any address.
+#[verifier::spinoff_prover]
+proof fn lemma_call_core_ctl(e: Env, f: Frame, a: AbsSt, u1: MState, u2: MState, t: Target, next: u64, y: u64)
+    requires opnd_ok(e), desc(e, f, AbsSt { cmp: None, ..a }, u1), desc(e, f, AbsSt { cmp: None, ..a }, u2),
+        agree(e, f, AbsSt { cmp: None, ..a }, u1, u2), u1.rip == wrap(f.b + next), u2.rip == u1.rip,
+        rel_ok(e, f, AbsSt { cmp: None, ..a }, u1), rel_ok(e, f, AbsSt { cmp: None, ..a }, u2),
+        gpr(a, Gpr::Rsp).sec == 0, push(e, AbsSt { cmp: None, ..a }, ra_ctl(next), next) is Some,
+    ensures ({
+        let a1 = push(e, AbsSt { cmp: None, ..a }, ra_ctl(next), next)->Some_0;
+        let (p1, p2) = (push64(u1, u1.rip)->Some_0.0, push64(u2, u2.rip)->Some_0.0);
+        let (w1, w2) = (with_rsp_rip(p1, rsp_of(p1), y), with_rsp_rip(p2, rsp_of(p2), y));
+        &&& push64(u1, u1.rip) is Some && push64(u2, u2.rip) is Some
+        &&& push64(u1, u1.rip)->Some_0.1 == push64(u2, u2.rip)->Some_0.1
+        &&& agree(e, f, a1, w1, w2) && w1.gpr =~= p1.gpr && w2.gpr =~= p2.gpr
+        &&& desc(e, f, if dcl_ctl(e, t) { set_gpr(a1, Gpr::Rdi, AbsVal { sec: 0, ..gpr(a1, Gpr::Rdi) }) } else { a1 }, w1)
+        &&& desc(e, f, if dcl_ctl(e, t) { set_gpr(a1, Gpr::Rdi, AbsVal { sec: 0, ..gpr(a1, Gpr::Rdi) }) } else { a1 }, w2)
+    }),
+{
+    let a0 = AbsSt { cmp: None, ..a };
+    lemma_push2_ctl(e, f, a0, u1, u2, ra_ctl(next), u1.rip, u2.rip, next);
+    let (p1, p2) = (push64(u1, u1.rip)->Some_0.0, push64(u2, u2.rip)->Some_0.0);
+    let (w1, w2) = (with_rsp_rip(p1, rsp_of(p1), y), with_rsp_rip(p2, rsp_of(p2), y));
+    assert(w1.gpr =~= p1.gpr && w2.gpr =~= p2.gpr);
+    lemma_push1_ctl(e, f, a0, u1, ra_ctl(next), u1.rip, next);
+    lemma_push1_ctl(e, f, a0, u2, ra_ctl(next), u2.rip, next);
+    lemma_call_post_ctl(e, f, a, t, next, w1, p1);
+    lemma_call_post_ctl(e, f, a, t, next, w2, p2);
+    let a1 = push(e, a0, ra_ctl(next), next)->Some_0;
+    lemma_agree_same_ctl(e, f, a1, p1, p2, w1, w2);
+}
+
 proof fn lemma_two_call_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, t: Target, n: nat,
     succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ),
@@ -1092,17 +1124,11 @@ proof fn lemma_two_call_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
         lemma_tgt1_ctl(e, f, a, u1, t, next);
         lemma_tgt2_ctl(e, f, a, u1, u2, t, next);
         assert(crate::sem::data_operands(mi, u1) == crate::sem::data_operands(mi, u2));
-        lemma_push2_ctl(e, f, a0, u1, u2, ra_ctl(next), u1.rip, u2.rip, next);
         let y = target_of(c, mt_ctl(t, f.b), u1)->Some_0.0;
+        lemma_call_core_ctl(e, f, a, u1, u2, t, next, y);
         let (p1, p2) = (push64(u1, u1.rip)->Some_0.0, push64(u2, u2.rip)->Some_0.0);
         let (w1, w2) = (with_rsp_rip(p1, rsp_of(p1), y), with_rsp_rip(p2, rsp_of(p2), y));
-        assert(w1.gpr =~= p1.gpr && w2.gpr =~= p2.gpr);
-        lemma_push1_ctl(e, f, a0, u1, ra_ctl(next), u1.rip, next);
-        lemma_push1_ctl(e, f, a0, u2, ra_ctl(next), u2.rip, next);
-        lemma_call_post_ctl(e, f, a, t, next, w1, p1);
-        lemma_call_post_ctl(e, f, a, t, next, w2, p2);
         let a1 = push(e, a0, ra_ctl(next), next)->Some_0;
-        lemma_agree_same_ctl(e, f, a1, p1, p2, w1, w2);
         let dz = crate::sem::call_target(mi) matches Some(z) && c.declass.contains(z);
         if dz && s1.gpr[7] != s2.gpr[7] {
             let ev1 = target_of(c, mt_ctl(t, f.b), u1)->Some_0.1 + push64(u1, u1.rip)->Some_0.1;
