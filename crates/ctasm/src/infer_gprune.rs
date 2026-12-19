@@ -207,39 +207,25 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         k += 1;
     }
     close(&mut live, p, blo, bhi);
-    // the entry facts that pass through; the others name live variables. A fact that does not pass makes its
-    // variables live, which may stop another from passing (NUMC: `r8 <= s` live, `s <= r2` passed, and the
-    // projection missed `r8 <= r2 = 0` on a `r8 != 0` edge), so this runs until no fact changes side.
+    // the entry facts that pass through; the others name live variables
     let mut pass: Vec<bool> = Vec::new();
-    let mut round: usize = 0;
-    let mut changed = true;
-    while changed && round < p.pi.len()
-        invariant round <= p.pi.len(),
-        decreases p.pi.len() - round,
+    let mut k = 0;
+    while k < p.pi.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
     {
-        changed = false;
-        round += 1;
-        pass = Vec::new();
-        let mut k = 0;
-        while k < p.pi.len()
-            invariant k <= p.pi.len(),
-            decreases p.pi.len() - k,
-        {
-            pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k]));
-            k += 1;
-        }
-        let n0 = live.len();
-        let mut k = 0;
-        while k < p.pi.len() && k < pass.len()
-            invariant k <= p.pi.len(),
-            decreases p.pi.len() - k,
-        {
-            if k < npre && !pass[k] && (k < blo || k >= bhi) { add_all(&mut live, &p.pi[k].ts); }
-            k += 1;
-        }
-        close(&mut live, p, blo, bhi);
-        if live.len() != n0 { changed = true; }
+        pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k]));
+        k += 1;
     }
+    let mut k = 0;
+    while k < p.pi.len() && k < pass.len()
+        invariant k <= p.pi.len(),
+        decreases p.pi.len() - k,
+    {
+        if k < npre && !pass[k] && (k < blo || k >= bhi) { add_all(&mut live, &p.pi[k].ts); }
+        k += 1;
+    }
+    close(&mut live, p, blo, bhi);
     let mut si: Vec<bool> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()

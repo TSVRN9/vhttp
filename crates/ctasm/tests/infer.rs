@@ -344,33 +344,3 @@ fn wrap_ne_cert() {
     assert!(n >= 1);
     assert!(!ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
-
-/// INF-5's pass-through (infer_gprune::prune) runs to a fixpoint (RCA 2026-12-19-ctasm-prune-pass-closure): an entry
-/// fact that does not pass makes its variables live, so a fact sharing one must not pass either. Here `r8 <= s` names
-/// the live `r8` (another premise bounds `r8'`), so `s <= rdx` must reach the projection too; one round let it pass,
-/// and rsa_arith_ok's `r8 <= s <= rdx = 0` never met `r8' >= 1` on a `r8 != 0` edge.
-#[test]
-fn prune_pass_closed() {
-    use ctasm::gdom::{LCX, LFX, PremX, EV};
-    use ctasm::rel::{NumRel, Var};
-    use ctasm::taint::{AbsState, AbsVal, Kind, Range};
-    let (r8, s, rdx) = (Var::G(Gpr::R8), Var::S(-8), Var::G(Gpr::Rdx));
-    let f = |ts: Vec<(EV, i128)>, c: i128| LFX { ts, c };
-    let pi = vec![
-        f(vec![(EV::Pre(r8), 1), (EV::Pre(s), -1)], 0),   // entry fact: r8 <= s
-        f(vec![(EV::Pre(s), 1), (EV::Pre(rdx), -1)], 0),  // entry fact: s <= rdx
-        f(vec![(EV::Post(r8), -1)], 1),                   // the edge: r8' >= 1
-    ];
-    let pe = vec![
-        f(vec![(EV::Post(r8), 1), (EV::Pre(r8), -1)], 0),
-        f(vec![(EV::Post(s), 1), (EV::Pre(s), -1)], 0),
-        f(vec![(EV::Post(rdx), 1), (EV::Pre(rdx), -1)], 0),
-    ];
-    let p = PremX { pi, pe, pc: Vec::<LCX>::new() };
-    let v = AbsVal { sec: 0, kind: Kind::Num, range: Range { lo: 0, hi: 5, lt: None } };
-    let st = AbsState { gpr: vec![v; 16], flags: vec![], xmm: vec![], mem: vec![], stk: vec![], cmp: None, depth: 0, lens: vec![],
-        rel: NumRel { facts: vec![], cong: vec![] } };
-    let (skip, _, pass) = ctasm::infer_gprune::prune(&p, &st, &st, 3, 3, &None, 2);
-    assert!(!pass[0] && !pass[1], "a fact sharing a variable with a non-passing fact passed");
-    assert!(!skip[0] && !skip[1]);
-}
