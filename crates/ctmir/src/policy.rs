@@ -792,10 +792,10 @@ pub open spec fn names_of(ps: Seq<Seq<u8>>) -> Seq<Seq<u8>>
     }
 }
 
-/// One attribute `#[ct::<name>]` or `#[ct::<name>(<a>, <b>, ..)]`: whether `<name>` is `secret`
-/// (else `public`; any other name is no attribute of ours), and its names (trimmed, empty ones
-/// dropped), `None` for a bare attribute.
-pub open spec fn attr_spec(a: Seq<u8>) -> Option<(bool, Option<Seq<Seq<u8>>>)> {
+/// One attribute `#[ct::<name>]` or `#[ct::<name>(<a>, <b>, ..)]`: its mark (`public` 1, `secret` 2,
+/// `secret_shape_public` 3: secret, with its shape (enum variants, lengths) declared public; any other name is no
+/// attribute of ours), and its names (trimmed, empty ones dropped), `None` for a bare attribute.
+pub open spec fn attr_spec(a: Seq<u8>) -> Option<(u8, Option<Seq<Seq<u8>>>)> {
     if !(a.len() > 6 && starts(a, b"#[ct::"@) && a[a.len() - 1] == 93u8) { None } else {
         let inner = a.subrange(6, a.len() - 1);
         let p = upto(inner, 40u8, 0);
@@ -804,8 +804,9 @@ pub open spec fn attr_spec(a: Seq<u8>) -> Option<(bool, Option<Seq<Seq<u8>>>)> {
         let name = if p < inner.len() { trim_spec(inner.subrange(0, p as int)) } else { trim_spec(inner) };
         let list = if p < inner.len() { Some(names_of(split(rest.subrange(0, rest.len() - 1), 44u8))) } else { None };
         if bad_list { None }
-        else if name == b"secret"@ { Some((true, list)) }
-        else if name == b"public"@ { Some((false, list)) }
+        else if name == b"secret"@ { Some((2u8, list)) }
+        else if name == b"public"@ { Some((1u8, list)) }
+        else if name == b"secret_shape_public"@ { Some((3u8, list)) }
         else { None }
     }
 }
@@ -848,7 +849,7 @@ pub open spec fn idx_spec(secret: bool, list: Option<Seq<Seq<u8>>>, names: Seq<S
 }
 
 /// `seen` with each of `ix` set to `v`, if none of them was set (0 = not named, 1 = public,
-/// 2 = secret).
+/// 2 = secret, 3 = secret with a public shape).
 pub open spec fn mark(seen: Seq<u8>, ix: Seq<nat>, v: u8) -> Option<Seq<u8>>
     decreases ix.len(),
 {
@@ -869,9 +870,9 @@ pub open spec fn seen_after(attrs: Seq<Seq<u8>>, names: Seq<Seq<u8>>, ghost: Seq
             None => None,
             Some(s) => match attr_spec(attrs[n - 1]) {
                 None => None,
-                Some((sec, list)) => match idx_spec(sec, list, names, ghost) {
+                Some((v, list)) => match idx_spec(v != 1u8, list, names, ghost) {
                     None => None,
-                    Some(ix) => mark(s, ix, if sec { 2u8 } else { 1u8 }),
+                    Some(ix) => mark(s, ix, v),
                 },
             },
         }
@@ -881,15 +882,25 @@ pub open spec fn seen_after(attrs: Seq<Seq<u8>>, names: Seq<Seq<u8>>, ghost: Seq
 /// **The labels grammar**: the labels the `ct::` attributes `attrs` declare for parameters
 /// `names` (`ghost`: the parameters whose core type is `Unit`, which take no label). `None`: an
 /// error; `Some(None)`: no attribute; `Some(Some(d))`: one entry per parameter, `true` = declared
-/// secret. Every non-ghost parameter must be named exactly once across `secret(..)`/`public(..)`;
-/// a bare `ct::public` names them all. A `label` line is rendered as these attributes.
+/// secret (by `secret(..)` or `secret_shape_public(..)`). Every non-ghost parameter must be named exactly once across
+/// `secret(..)`/`secret_shape_public(..)`/`public(..)`; a bare `ct::public` names them all. A `label` line is rendered
+/// as these attributes.
 pub open spec fn decl_spec(attrs: Seq<Seq<u8>>, names: Seq<Seq<u8>>, ghost: Seq<bool>) -> Option<Option<Seq<bool>>> {
     if attrs.len() == 0 { Some(None) } else {
         match seen_after(attrs, names, ghost, attrs.len()) {
             None => None,
             Some(s) => if exists|j: int| 0 <= j < names.len() && !ghost[j] && s[j] == 0 { None }
-                else { Some(Some(Seq::new(names.len(), |j: int| s[j] == 2u8))) },
+                else { Some(Some(Seq::new(names.len(), |j: int| s[j] >= 2u8))) },
         }
+    }
+}
+
+/// The parameters `attrs` declare `ct::secret_shape_public` (one entry per parameter; all `false` when `decl_spec` is
+/// not `Some(Some(_))`).
+pub open spec fn shape_spec(attrs: Seq<Seq<u8>>, names: Seq<Seq<u8>>, ghost: Seq<bool>) -> Seq<bool> {
+    match seen_after(attrs, names, ghost, attrs.len()) {
+        Some(s) => if attrs.len() > 0 { Seq::new(names.len(), |j: int| s[j] == 3u8) } else { Seq::new(names.len(), |j: int| false) },
+        None => Seq::new(names.len(), |j: int| false),
     }
 }
 
@@ -903,7 +914,7 @@ fn cat3(a: &[u8], b: &[u8], c: &[u8]) -> Vec<u8> {
 
 fn msg_of(s: &[u8]) -> Vec<u8> { cat3(s, b"", b"") }
 
-fn attr_exec(a: &Vec<u8>) -> (r: Result<(bool, Option<Vec<Vec<u8>>>), Vec<u8>>)
+fn attr_exec(a: &Vec<u8>) -> (r: Result<(u8, Option<Vec<Vec<u8>>>), Vec<u8>>)
     ensures r matches Ok((sec, list)) ==> attr_spec(a@) == Some((sec, match list { Some(l) => Some(views(l@)), None => None })),
 {
     if !(a.len() > 6 && starts_exec(a, b"#[ct::") && a[a.len() - 1] == 93u8) { return Err(cat3(b"malformed attribute ", a.as_slice(), b"")); }
@@ -943,8 +954,9 @@ fn attr_exec(a: &Vec<u8>) -> (r: Result<(bool, Option<Vec<Vec<u8>>>), Vec<u8>>)
         (crate::lower_fn::trim(&sub(inner.as_slice(), 0, p)), Some(ns))
     } else { (crate::lower_fn::trim(&inner), None) };
     proof { if p >= inner@.len() { gl = None; } }
-    if bytes_eq(name.as_slice(), b"secret") { Ok((true, list)) }
-    else if bytes_eq(name.as_slice(), b"public") { Ok((false, list)) }
+    if bytes_eq(name.as_slice(), b"secret") { Ok((2u8, list)) }
+    else if bytes_eq(name.as_slice(), b"public") { Ok((1u8, list)) }
+    else if bytes_eq(name.as_slice(), b"secret_shape_public") { Ok((3u8, list)) }
     else { Err(cat3(b"unknown attribute ct::", name.as_slice(), b"")) }
 }
 
@@ -1005,6 +1017,16 @@ pub fn decl_exec(attrs: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, ghost: &Vec<bool>) 
     ensures r matches Ok(d) ==> decl_spec(views(attrs@), views(names@), ghost@) == Some(match d { Some(v) => Some(v@), None => None }),
         r matches Ok(Some(d)) ==> d@.len() == names@.len(),
 {
+    match decl_shape_exec(attrs, names, ghost)? { Some((d, _)) => Ok(Some(d)), None => Ok(None) }
+}
+
+/// `decl_exec`, and the parameters declared `ct::secret_shape_public` (`shape_spec`).
+pub fn decl_shape_exec(attrs: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, ghost: &Vec<bool>) -> (r: Result<Option<(Vec<bool>, Vec<bool>)>, Vec<u8>>)
+    requires ghost@.len() == names@.len(),
+    ensures r matches Ok(d) ==> decl_spec(views(attrs@), views(names@), ghost@) == Some(match d { Some(v) => Some(v.0@), None => None }),
+        r matches Ok(Some(d)) ==> d.0@.len() == names@.len() && d.1@ == shape_spec(views(attrs@), views(names@), ghost@),
+        r matches Ok(None) ==> shape_spec(views(attrs@), views(names@), ghost@) == Seq::new(names@.len() as nat, |j: int| false),
+{
     if attrs.len() == 0 { return Ok(None); }
     let ghost av = views(attrs@);
     let ghost nv = views(names@);
@@ -1022,10 +1044,9 @@ pub fn decl_exec(attrs: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, ghost: &Vec<bool>) 
             seen_after(av, nv, ghost@, ai as nat) == Some(seen@),
         decreases attrs.len() - ai,
     {
-        let (secret, list) = attr_exec(&attrs[ai])?;
-        let idx = idx_exec(secret, &list, names, ghost)?;
+        let (v, list) = attr_exec(&attrs[ai])?;
+        let idx = idx_exec(v != 1u8, &list, names, ghost)?;
         let ghost ixv = idx@.map_values(|x: usize| x as nat);
-        let v: u8 = if secret { 2u8 } else { 1u8 };
         let ghost s0 = seen@;
         let mut q: usize = 0;
         while q < idx.len()
@@ -1046,10 +1067,12 @@ pub fn decl_exec(attrs: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, ghost: &Vec<bool>) 
         ai += 1;
     }
     let mut d: Vec<bool> = Vec::new();
+    let mut sh: Vec<bool> = Vec::new();
     let mut j: usize = 0;
     while j < names.len()
-        invariant j <= names@.len(), seen@.len() == names@.len(), ghost@.len() == names@.len(), d@.len() == j,
-            forall|k: int| 0 <= k < j ==> !ghost@[k] ==> seen@[k] != 0, forall|k: int| 0 <= k < j ==> d@[k] == (seen@[k] == 2u8),
+        invariant j <= names@.len(), seen@.len() == names@.len(), ghost@.len() == names@.len(), d@.len() == j, sh@.len() == j,
+            forall|k: int| 0 <= k < j ==> !ghost@[k] ==> seen@[k] != 0, forall|k: int| 0 <= k < j ==> d@[k] == (seen@[k] >= 2u8),
+            forall|k: int| 0 <= k < j ==> sh@[k] == (seen@[k] == 3u8),
         decreases names.len() - j,
     {
         if !ghost[j] && seen[j] == 0 {
@@ -1059,14 +1082,16 @@ pub fn decl_exec(attrs: &Vec<Vec<u8>>, names: &Vec<Vec<u8>>, ghost: &Vec<bool>) 
             put(&mut e, b") not named");
             return Err(e);
         }
-        d.push(seen[j] == 2u8);
+        d.push(seen[j] >= 2u8);
+        sh.push(seen[j] == 3u8);
         j += 1;
     }
     proof {
-        assert(d@ =~= Seq::new(nv.len(), |j: int| seen@[j] == 2u8));
+        assert(d@ =~= Seq::new(nv.len(), |j: int| seen@[j] >= 2u8));
+        assert(sh@ =~= Seq::new(nv.len(), |j: int| seen@[j] == 3u8));
         assert(attrs@.len() == av.len());
     }
-    Ok(Some(d))
+    Ok(Some((d, sh)))
 }
 
 } // verus!

@@ -194,7 +194,13 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
         r is None ==> !pn_len_ok(full, largest_acked, 4),
         r is None ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
 {
-    let n = pn_len_sel(full, largest_acked);
+    // the variant becomes a plain flag here, so the CT root selects over it under a mask (CTMIR-A1)
+    let (acked, la) = match largest_acked {
+        Some(a) => (true, a),
+        None => (false, 0u64),
+    };
+    assert(acked_opt(acked, la) == largest_acked);
+    let n = pn_len_sel(full, acked, la);
     if n == 0 {
         None
     } else {
@@ -202,28 +208,49 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     }
 }
 
+/// The largest acknowledged packet number as `pn_len_sel` takes it: `la` when `acked`, else none.
+pub open spec fn acked_opt(acked: bool, la: u64) -> Option<u64> {
+    if acked { Some(la) } else { None }
+}
+
+/// `(x & mask) | (y & !mask)` picks `x` under an all-ones mask and `y` under zero.
+proof fn bv_pick(x: u64, y: u64, mask: u64)
+    by (bit_vector)
+    requires
+        mask == 0xffff_ffff_ffff_ffffu64 || mask == 0u64,
+    ensures
+        (x & mask) | (y & !mask) == if mask == 0xffff_ffff_ffff_ffffu64 { x } else { y },
+{
+}
+
 /// `pn_encode_len`'s choice, 0 when no length fits (RFC 9001 §9.5: sending must not reveal the packet number or its
 /// encoded size; a CT root, tools/ct-driver/manifest-parsers.txt): every candidate length is tested and, as fitting is
-/// monotone in the length, the shortest one counted out, with no branch, loop or index on the packet number.
-#[ct::secret(full, largest_acked)]
-pub fn pn_len_sel(full: u64, largest_acked: Option<u64>) -> (r: u8)
+/// monotone in the length, the shortest one counted out, with no branch, loop or index on the packet number. Whether a
+/// packet was acknowledged (`acked`; `la` the largest, 0 when none) is a secret flag selected under a mask, not an
+/// enum variant, which the CT claim would take as public (CTMIR-A1, docs/rca/2026-12-18-ct-secret-shape-public.md).
+#[ct::secret(full, acked, la)]
+pub fn pn_len_sel(full: u64, acked: bool, la: u64) -> (r: u8)
     requires
         full <= PN_MAX,
-        largest_acked is Some ==> largest_acked->0 < full,
+        acked ==> la < full,
+        !acked ==> la == 0,
     ensures
         r <= 4,
-        r != 0 ==> pn_len_ok(full, largest_acked, r as nat) && forall|m: nat|
-            1 <= m < r ==> !pn_len_ok(full, largest_acked, m),
-        r == 0 ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
+        r != 0 ==> pn_len_ok(full, acked_opt(acked, la), r as nat) && forall|m: nat|
+            1 <= m < r ==> !pn_len_ok(full, acked_opt(acked, la), m),
+        r == 0 ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, acked_opt(acked, la), m),
 {
     proof {
         lemma2_to64();
     }
-    // the quantity each candidate's 2^(8n) must exceed
-    let d = match largest_acked {
-        None => full,
-        Some(a) => 2 * (full - a),
-    };
+    let ghost largest_acked = acked_opt(acked, la);
+    // the quantity each candidate's 2^(8n) must exceed: 2 * (full - la) when acknowledged, else full
+    let x = 2 * (full - la);
+    let mask = (acked as u64) * 0xffff_ffff_ffff_ffffu64;
+    let d = (x & mask) | (full & !mask);
+    proof {
+        bv_pick(x, full, mask);
+    }
     let c1 = lt_bit(d, 0x100);
     let c2 = lt_bit(d, 0x1_0000);
     let c3 = lt_bit(d, 0x100_0000);

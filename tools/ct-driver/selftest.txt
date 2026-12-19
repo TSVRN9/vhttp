@@ -136,10 +136,10 @@ quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1
 quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (None,())
 # the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
 # acknowledged (a2_encode in crates/quic/tests/pn.rs)
-quic::pn::pn_len_sel 0xac5c02u64 Some(0xabe8b3u64) => 0x2u8
-quic::pn::pn_len_sel 0xace8feu64 Some(0xabe8b3u64) => 0x3u8
-quic::pn::pn_len_sel 0x80000000u64 Some(0x0u64) => 0x0u8
-quic::pn::pn_len_sel 0x100u64 None => 0x2u8
+quic::pn::pn_len_sel 0xac5c02u64 true 0xabe8b3u64 => 0x2u8
+quic::pn::pn_len_sel 0xace8feu64 true 0xabe8b3u64 => 0x3u8
+quic::pn::pn_len_sel 0x80000000u64 true 0x0u64 => 0x0u8
+quic::pn::pn_len_sel 0x100u64 false 0x0u64 => 0x2u8
 # reset-token scan: two entries, only the second live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 0f0e0d0c0b0a09080706050403020100 => true
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 00112233445566778899aabbccddeeff => false
