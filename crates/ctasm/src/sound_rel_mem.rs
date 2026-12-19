@@ -572,13 +572,27 @@ proof fn lemma_mov_st_state(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: n
         (src matches Opnd::Reg(q) ==> (w == Width::W8 ==> y == s.gpr[gpr_index(q) as int])),
 {
     hide(step);
-    let next = (pc + n) as u64;
+    hide(ctx_of);
+    assert(step(ctx_of(e.img, e.seed, f.b), s) == StepOut::Next(t, ev));
     lemma_mov_next(e, f, pc, s, i, n, t, ev, w, Opnd::Mem(m), src);
     let u = s1_alu_mov(s, n);
+    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + (pc + n) as u64)));
+    lemma_mov_st_write(u, t, w, m, src)
+}
+
+/// A `mov` to memory, from the state after the fetch (split from `lemma_mov_st_state` for its rlimit).
+proof fn lemma_mov_st_write(u: MState, t: MState, w: Width, m: Mem, src: Opnd) -> (y: u64)
+    requires
+        read_opnd(u, src, w, u.rip) matches Some((y, _))
+            && write_opnd(u, Opnd::Mem(m), w, y, u.rip) matches Some((t3, _)) && t3 == t,
+    ensures
+        y == read_opnd(u, src, w, u.rip)->Some_0.0, t.gpr == u.gpr, 0 < width_bytes(w) <= 8,
+        t.mem == put_bytes(u.mem, ea(u, m, u.rip), width_bytes(w), y as nat),
+        (src matches Opnd::Reg(q) ==> (w == Width::W8 ==> y == u.gpr[gpr_index(q) as int])),
+{
     let y = read_opnd(u, src, w, u.rip)->Some_0.0;
-    assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + next)));
     if let Opnd::Reg(q) = src {
-        lemma_small_mod(s.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
+        lemma_small_mod(u.gpr[gpr_index(q) as int] as nat, 0x1_0000_0000_0000_0000nat);
     }
     y
 }

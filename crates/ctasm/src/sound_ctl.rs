@@ -232,6 +232,7 @@ pub proof fn lemma_term_ctl(img: Image, seed: Seed, b: u64, x: u64)
     ensures ctx_of(img, seed, b).term.dom().contains(wrap(b + x)),
         ctx_of(img, seed, b).term[wrap(b + x)] == crate::theorem::term_n(img, crate::theorem::ar_rows(seed), x, img.syms@.len()),
 {
+    reveal(crate::theorem::term_map);
     let k = choose|k: int| 0 <= k < img.syms@.len() && #[trigger] img.syms@[k].value == x
         && (crate::elf::v0_path(img.syms@[k].name@) matches Some(p) && crate::theorem::terminal_paths().contains(p));
     let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::terminal_paths().contains(p);
@@ -272,6 +273,7 @@ pub proof fn lemma_term_conv_ctl(img: Image, seed: Seed, b: u64, x: u64)
     requires ctx_of(img, seed, b).term.dom().contains(wrap(b + x)),
     ensures is_term(img, x),
 {
+    reveal(crate::theorem::term_map);
     let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::terminal_paths().contains(p);
     let at = |s: crate::elf::Sym| wrap(b as int + s.value as int);
     let fs = img.syms@.filter(pred);
@@ -1008,6 +1010,29 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     } else if crate::sem::call_target(mi) matches Some(z) && c.term.dom().contains(z) {
         if let Target::Direct(x) = t { lemma_term_conv_ctl(e.img, e.seed, f.b, x); }
     } else {
+        lemma_two_go_ctl(e, f, pc, a, s1, s2, t, n, succ);
+    }
+}
+
+/// `lemma_two_call_ctl` for a call that does not halt (split from it for its rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_two_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, t: Target, n: nat,
+    succ: Seq<(u64, AbsSt)>)
+    requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ),
+        pre1_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ), agree(e, f, a, s1, s2), !term_ctl(e, t),
+        !(crate::sem::call_target(Instr::Call { t: mt_ctl(t, f.b) }) matches Some(z) && ctx_of(e.img, e.seed, f.b).term.dom().contains(z)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
+{
+    hide(crate::decode::encodes);
+    hide(crate::sound::cmp_ok);
+    lemma_pre_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ);
+    lemma_pre_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ);
+    reveal(post_ctl);
+    let c = ctx_of(e.img, e.seed, f.b);
+    let next = (pc + n) as u64;
+    let mi = Instr::Call { t: mt_ctl(t, f.b) };
+    assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
+    {
         let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
         let a0 = AbsSt { cmp: None, ..a };
         lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);

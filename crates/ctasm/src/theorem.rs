@@ -118,13 +118,21 @@ pub open spec fn term_n(img: Image, rows: Seq<(Seq<u8>, nat)>, x: u64, k: nat) -
     }
 }
 
-/// The run context at base `b` for `seed`: the addresses of terminal symbols with the argument registers a call
-/// there hands over, of declassify symbols with their widths, and the import slots.
+/// The terminal symbols' addresses at base `b`, each with the argument registers a call there hands over (opaque:
+/// only a call step reads it, through `sound_ctl::lemma_term_ctl` and `lemma_term_conv_ctl`).
+#[verifier::opaque]
+pub open spec fn term_map(img: Image, rows: Seq<(Seq<u8>, nat)>, b: u64) -> Map<u64, nat> {
+    Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p))
+        .map_values(|s: Sym| wrap(b as int + s.value as int)).to_set(),
+        |a: u64| term_n(img, rows, wrap(a as int - b as int), img.syms@.len()))
+}
+
+/// The run context at base `b` for `seed`: the terminal addresses with their argument registers (`term_map`), the
+/// declassify symbols' addresses with their widths, and the import slots.
 pub open spec fn ctx_of(img: Image, seed: Seed, b: u64) -> Ctx {
     let at = |s: Sym| wrap(b as int + s.value as int);
     Ctx {
-        term: Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p)).map_values(at).to_set(),
-            |a: u64| term_n(img, ar_rows(seed), wrap(a as int - b as int), img.syms@.len())),
+        term: term_map(img, ar_rows(seed), b),
         declass: Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && is_declassify(p)
             && declass_arg_w(s.name@) is Some).map_values(at).to_set(), |a: u64| decl_w(img, wrap(a as int - b as int))->Some_0),
         import_slots: img.rels@.filter(|r: Rel| r.kind is GlobDat || r.kind is JumpSlot)

@@ -329,6 +329,7 @@ proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 {
     hide(crate::judge_post::post);
     hide(desc);
+    hide(ctx_of);
     let (c, w, dst, src) = (i->Cmov_c, i->Cmov_w, i->Cmov_dst, i->Cmov_src);
     let b = succ[j].1;
     let n2 = nu2(e, f, a, s, b, t);
