@@ -1171,7 +1171,7 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
 
 /// A shim's `rdi` low lanes made public: the claims stay related when the runs' `rdi` agree there.
 proof fn lemma_decl_agree_ctl(e: Env, f: Frame, a1: AbsSt, w1: MState, w2: MState, wd: Width)
-    requires agree(e, f, a1, w1, w2), wd != Width::W16, w1.gpr[7] as nat % wmod(wd) == w2.gpr[7] as nat % wmod(wd),
+    requires agree(e, f, a1, w1, w2), a1.gpr.len() == 16, wd != Width::W16, w1.gpr[7] as nat % wmod(wd) == w2.gpr[7] as nat % wmod(wd),
     ensures agree(e, f, decl_rdi(a1, wd), w1, w2),
 {
     let g = a1.gpr.update(7, AbsVal { sec: gpr(a1, Gpr::Rdi).sec & !wmask(wd), ..gpr(a1, Gpr::Rdi) });
