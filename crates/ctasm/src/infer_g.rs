@@ -637,6 +637,13 @@ fn one_step(rows: &Vec<Row>, want: &Vec<u8>) -> Vec<Row> {
     out
 }
 
+/// INF-6: an unsigned number window below 2^63 that `dnar` may lower the top of: a callee's `pop` of a saved register
+/// takes the slot's NUM window where the facts bound it lower (encrypt_rk's `r13` in `[16, 159]`, `<= 144`). Full
+/// windows and lower ends stay with the facts: narrowing those too loses rep_frame's `rax = rdx + 16`.
+fn num_nar(v: AbsVal) -> bool {
+    matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi < 0x8000_0000_0000_0000
+}
+
 fn has_u8(v: &Vec<u8>, x: u8) -> bool {
     let mut k = 0;
     while k < v.len()
@@ -659,7 +666,8 @@ fn bound2(rows: &Vec<Row>, ext: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Op
 }
 
 /// J's direct window use (PTR-NARROW): each register no snap narrowed whose edge rows bound it on both sides inside
-/// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`.
+/// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`. Pointers
+/// into a view or the image, and (INF-6) the top of a bounded unsigned number (`num_nar`).
 fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
     if b.gpr.len() != 16 || !wf_x(b) { return (ws, nb); }
     // the registers `nar_ok` may narrow that no snap named (INF-6: none, no work)
@@ -679,7 +687,7 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
             if gi(ws[x].r) == gi(r) { named = true; }
             x += 1;
         }
-        if !named && nar_kind(b.gpr[k]) { want.push(gi(r)); }
+        if !named && (nar_kind(b.gpr[k]) || num_nar(b.gpr[k])) { want.push(gi(r)); }
         k += 1;
     }
     if want.len() == 0 { return (ws, nb); }
@@ -697,6 +705,8 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
             ts.push((EV::Post(Var::G(r)), 1));
             match (bound2(rows, &ext, &ts, true), bound2(rows, &ext, &ts, false)) {
                 (Some((hi, lh, eh)), Some((lo, ll, el))) => {
+                    // a number narrows its upper end only (`num_nar`)
+                    let lo = if num_nar(v) && v.range.lo <= lo { v.range.lo } else { lo };
                     if v.range.lo <= lo && lo <= hi && hi <= v.range.hi && (v.range.lo < lo || hi < v.range.hi) {
                         match (fwit_of(&lh, &eh, 1), fwit_of(&ll, &el, 1)) {
                             (Some(fh), Some(fl)) => cand.push(Narrow { r, lo, hi, fl, fh }),
@@ -2059,3 +2069,4 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
 }
 
 } // verus!
+

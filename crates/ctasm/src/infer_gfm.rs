@@ -756,6 +756,40 @@ pub fn project(s: &mut Sys, cap: usize) {
         let r = match old.pop() { Some(r) => r, None => break };
         if !has_pre(&r.ts) { s.rc.push(r); }
     }
+    clink(s);
+}
+
+/// INF-6: `v`'s single-term congruence from a 2^64 link `a·v - a·y ≡ r` (`a = ±1`) and `y ≡ ry (mod 2^t)`, `t < 64`:
+/// `a·v ≡ r + a·ry (mod 2^t)` (`crow_sub2`, the combination `cwit_ok` checks). A callee-saved register pushed and
+/// popped keeps its congruence on the slot, tied to the register by the frame's 2^64 equality only; cover, j2 and J
+/// match single rows, so the register's own congruence is added (encrypt_rk's `r13 ≡ 0 (mod 16)` across its calls).
+fn clink(s: &mut Sys) {
+    let n = s.rc.len();
+    let mut z = 0;
+    while z < n && z < s.rc.len()
+        decreases n - z,
+    {
+        let l = clone_crow(&s.rc[z]);
+        if l.t == 64 && l.ts.len() == 2 && (l.ts[0].1 == 1 || l.ts[0].1 == -1) && l.ts[1].1 == -l.ts[0].1 {
+            let mut q = 0;
+            while q < n && q < s.rc.len()
+                invariant l.ts.len() == 2,
+                decreases n - q,
+            {
+                let y = clone_crow(&s.rc[q]);
+                if y.t >= 1 && y.t < 64 && y.ts.len() == 1 && y.ts[0].1 == 1 {
+                    // eliminate whichever of the link's two variables `y` names
+                    let k = if eq_ev(l.ts[0].0, y.ts[0].0) { l.ts[0].1 } else if eq_ev(l.ts[1].0, y.ts[0].0) { l.ts[1].1 } else { 0 };
+                    if k != 0 && s.fuel > 0 {
+                        s.fuel = s.fuel - 1;
+                        match crow_sub2(&l, k, &y) { Some(r) => { if r.ts.len() == 1 { cput(&mut s.rc, r); } }, None => {} }
+                    }
+                }
+                q += 1;
+            }
+        }
+        z += 1;
+    }
 }
 
 pub fn has_pre(ts: &Vec<(EV, i128)>) -> bool {
