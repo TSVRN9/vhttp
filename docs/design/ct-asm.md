@@ -934,6 +934,14 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
       from two-variable rows with the other variable's bound substituted (`one_step`: `x <= y + 4, y <= k`). This
       keeps copy_at's source pointer `rcx <= r13 + 4` bounded through `inc %rcx` (derive_secret, app_secrets,
       verify_data and hkdf_expand_label_into pass af275; master_secret's copy_at context does not yet).
+    - NUMB3: the target's facts are compared (`tgt_cov`'s `compat`) with the narrowed successor `wnar(b, ws)`,
+      not `b`, so a fact naming a narrowed register transfers (`gdom_sound_cert::lemma_wnar_nu2`: the narrowed
+      successor reads every variable as `b` does). docs/rca/2026-12-18-ctasm-narrow-compat.md.
+  - Infer's congruences (NUMB3): a variable with no ±1 congruence pivot leaves each congruence naming it with
+    coefficient `2^z·odd` mod `2^min(t, z)` (`infer_gfm::cdrop`); an equality pivot with an even coefficient does the
+    same for itself. `pair_snaps` also tries the sum and the difference of two disjoint small-modulus congruences.
+    Together they carry memcpy's `rdi' ≡ dst + k (mod 8)` across `rep movsq` and snap `and $7`'s remainder to
+    `rdx - 8·(rdx >> 3)`. No checker op: `cwit_ok` already admits both.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
     and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds

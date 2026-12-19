@@ -34,7 +34,7 @@ verus! {
 
 /// Rows one elimination may leave; rows of one witness search; facts per entry; joins before the widening.
 pub const CAP: usize = 600;
-pub const WCAP: usize = 48;
+pub const WCAP: usize = 96;
 pub const FCAP: usize = 256;
 pub const GW: u64 = 6;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
@@ -133,6 +133,26 @@ fn wins(a: &AbsState) -> Vec<Row> {
             match ev_comb(&p.pi[k].ts, 1, &p.pi[k].ts, 0) {
                 Some(ts) => { if ts.len() > 0 { out.push(Row { ts, c: p.pi[k].c, li: Vec::new(), le: Vec::new() }); } },
                 None => {},
+            }
+        }
+        k += 1;
+    }
+    // its equalities too, both ways (NUMB4: a length pointer's `G = L`, which memcpy's source span reads)
+    let mut k = 0;
+    while k < p.pe.len()
+        invariant k <= p.pe.len(),
+        decreases p.pe.len() - k,
+    {
+        let e = &p.pe[k];
+        if !has_pre(&e.ts) && smc(e.c) && e.c > i128::MIN {
+            match (ev_comb(&e.ts, 1, &e.ts, 0), ev_comb(&e.ts, -1, &e.ts, 0)) {
+                (Some(ts), Some(nts)) => {
+                    if ts.len() > 0 {
+                        out.push(Row { ts, c: e.c, li: Vec::new(), le: Vec::new() });
+                        out.push(Row { ts: nts, c: -e.c, li: Vec::new(), le: Vec::new() });
+                    }
+                },
+                _ => {},
             }
         }
         k += 1;
@@ -1309,12 +1329,14 @@ fn pair_bound(rows: &Vec<Row>, g: &Vec<(EV, i128)>, m: i128, budget: &mut u64) -
 fn pair_snaps(s0: &Sys) -> Vec<Snap> {
     let mut js: Vec<Snap> = Vec::new();
     let mut budget: u64 = 4096;
+    let cands = cong_pairs(&s0.rc);
     let mut k = 0;
-    while k < s0.rc.len() && js.len() < 8
-        invariant k <= s0.rc.len(),
-        decreases s0.rc.len() - k,
+    while k < cands.len() && js.len() < 8
+        invariant k <= cands.len(),
+        decreases cands.len() - k,
     {
-        let cr = &s0.rc[k];
+        if k >= s0.rc.len() { budget = 0x1_0000; } // each pair its own budget, enough for ~200 rows: the singles cannot starve it (NUMB3)
+        let cr = &cands[k];
         if cr.t >= 1 && cr.t <= 64 && cr.ts.len() > 0 && -LIM < cr.r && cr.r < LIM {
             let m = p2(cr.t);
             let r = cr.r;
@@ -1361,6 +1383,41 @@ fn pair_snaps(s0: &Sys) -> Vec<Snap> {
         k += 1;
     }
     js
+}
+
+/// `rc`, then the sum and the difference of each two of its congruences (at most 32 more): memcpy's tail needs
+/// `rdx' - rdx ≡ 0` (`and $7`) less `rdi - dst - k ≡ 0` (`rep movsq`), both mod 8 (NUMB3).
+fn cong_pairs(rc: &Vec<CRow>) -> Vec<CRow> {
+    let mut out: Vec<CRow> = Vec::new();
+    let mut k = 0;
+    while k < rc.len()
+        invariant k <= rc.len(),
+        decreases rc.len() - k,
+    {
+        out.push(clone_crow(&rc[k]));
+        k += 1;
+    }
+    if rc.len() > 4096 { return out; }
+    let cap = rc.len() + 32;
+    let mut k = 0;
+    while k < rc.len() && out.len() < cap
+        invariant k <= rc.len(),
+        decreases rc.len() - k,
+    {
+        let mut l = k + 1;
+        while l < rc.len() && out.len() < cap
+            invariant l <= rc.len(), k < rc.len(),
+            decreases rc.len() - l,
+        {
+            if rc[k].t >= 1 && rc[l].t >= 1 && rc[k].t < 64 && rc[l].t < 64 && !meets(&rc[k].ts, &rc[l].ts) {
+                match crow_sub2(&rc[k], 1, &rc[l]) { Some(c) => out.push(c), None => {} }
+                match crow_sub2(&rc[k], -1, &rc[l]) { Some(c) => out.push(c), None => {} }
+            }
+            l += 1;
+        }
+        k += 1;
+    }
+    out
 }
 
 /// A premise with no variable and a positive constant (EMPTY's `1 <= 0`): the edge is dead.
@@ -1729,7 +1786,7 @@ fn target(at: &Vec<(u64, AbsState)>, gs: &Vec<GRel>, q: &PremX, rows: &Vec<Row>,
         if k < gs.len() && le_base_x(nb, &at[k].1) {
             let mut bad: Vec<usize> = Vec::new();
             let mut badc: Vec<usize> = Vec::new();
-            match cover(q, rows, crs, b, &at[k].1, &gs[k], fuel, &mut bad, &mut badc) {
+            match cover(q, rows, crs, nb, &at[k].1, &gs[k], fuel, &mut bad, &mut badc) {
                 Some((fw, cw)) => { return Ok((k as u64, fw, cw)); },
                 None => { if first.is_none() { first = Some((k, bad, badc)); } },
             }
