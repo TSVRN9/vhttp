@@ -454,6 +454,11 @@ fn pivot(s: &mut Sys, e: &Row, v: EV) {
             match crow_sub(&r, a / b, e) { Some(n) => s.rc.push(n), None => {} }
         }
     }
+    // NUMB3: `e` itself as a congruence, so `cdrop` keeps what `b·v` leaves (`rdi' - rdi ≡ 0 (mod 8)` from `8·rcx`)
+    if (b > 1 || b < -1) && e.li.len() == 0 && e.c != i128::MIN && sm(e.c) {
+        s.rc.push(CRow { ts: clone_ts(&e.ts), r: -e.c, t: 64, kc: Vec::new(), ke: clone_ix(&e.le) });
+        cdrop(s, v);
+    }
 }
 
 /// Adds `r` unless the same congruence is already there.
@@ -494,7 +499,7 @@ fn cpivot(s: &mut Sys, v: EV) {
         if (a == 1 || a == -1) && (best == s.rc.len() || s.rc[k].t > s.rc[best].t) { best = k; }
         k += 1;
     }
-    if best == s.rc.len() { return; }
+    if best == s.rc.len() { cdrop(s, v); return; }
     let e = s.rc.remove(best);
     let b = coef(&e.ts, v);
     let mut old = Vec::new();
@@ -509,6 +514,50 @@ fn cpivot(s: &mut Sys, v: EV) {
         } else if s.fuel > 0 && a != i128::MIN && (b == 1 || b == -1) {
             s.fuel = s.fuel - 1;
             match crow_sub2(&r, if b == 1 { a } else { -a }, &e) { Some(n) => cput(&mut s.rc, n), None => {} }
+        }
+    }
+}
+
+/// NUMB3: with no ±1 pivot, a congruence naming `v` with coefficient `a = 2^z·odd` keeps its other terms mod
+/// `2^min(t, z)` (`a·v` is a multiple of it; `cwit_ok` accepts the same row for that modulus). memcpy's
+/// `rdi' = rdi + 8·rcx` then leaves `rdi' ≡ rdi (mod 8)` once `rcx` is gone.
+fn cdrop(s: &mut Sys, v: EV) {
+    let mut old = Vec::new();
+    std::mem::swap(&mut old, &mut s.rc);
+    let mut q = 0;
+    while q < old.len()
+        invariant q <= old.len(),
+        decreases old.len() - q,
+    {
+        let r = clone_crow(&old[q]);
+        q += 1;
+        let a = coef(&r.ts, v);
+        if a == 0 {
+            s.rc.push(r);
+        } else if a != i128::MIN {
+            let mut x = a;
+            let mut z: u8 = 0;
+            let mut m: i128 = 1;
+            while z < r.t && z < 62 && m <= 0x2000_0000_0000_0000 && x % 2 == 0
+                invariant 0 <= z <= 62, 1 <= m <= 0x4000_0000_0000_0000,
+                decreases 62 - z,
+            {
+                x = x / 2;
+                z = z + 1;
+                m = m * 2;
+            }
+            if z >= 1 {
+                let mut one: Vec<(EV, i128)> = Vec::new();
+                one.push((v, a));
+                match ev_comb(&r.ts, 1, &one, -1) {
+                    Some(ts) => {
+                        let rr = r.r % m;
+                        let rr = if rr < 0 { rr + m } else { rr };
+                        if ts.len() > 0 { cput(&mut s.rc, CRow { ts, r: rr, t: z, kc: r.kc, ke: r.ke }); }
+                    },
+                    None => {},
+                }
+            }
         }
     }
 }
@@ -756,40 +805,6 @@ pub fn project(s: &mut Sys, cap: usize) {
         let r = match old.pop() { Some(r) => r, None => break };
         if !has_pre(&r.ts) { s.rc.push(r); }
     }
-    clink(s);
-}
-
-/// INF-6: `v`'s single-term congruence from a 2^64 link `a·v - a·y ≡ r` (`a = ±1`) and `y ≡ ry (mod 2^t)`, `t < 64`:
-/// `a·v ≡ r + a·ry (mod 2^t)` (`crow_sub2`, the combination `cwit_ok` checks). A callee-saved register pushed and
-/// popped keeps its congruence on the slot, tied to the register by the frame's 2^64 equality only; cover, j2 and J
-/// match single rows, so the register's own congruence is added (encrypt_rk's `r13 ≡ 0 (mod 16)` across its calls).
-fn clink(s: &mut Sys) {
-    let n = s.rc.len();
-    let mut z = 0;
-    while z < n && z < s.rc.len()
-        decreases n - z,
-    {
-        let l = clone_crow(&s.rc[z]);
-        if l.t == 64 && l.ts.len() == 2 && (l.ts[0].1 == 1 || l.ts[0].1 == -1) && l.ts[1].1 == -l.ts[0].1 {
-            let mut q = 0;
-            while q < n && q < s.rc.len()
-                invariant l.ts.len() == 2,
-                decreases n - q,
-            {
-                let y = clone_crow(&s.rc[q]);
-                if y.t >= 1 && y.t < 64 && y.ts.len() == 1 && y.ts[0].1 == 1 {
-                    // eliminate whichever of the link's two variables `y` names
-                    let k = if eq_ev(l.ts[0].0, y.ts[0].0) { l.ts[0].1 } else if eq_ev(l.ts[1].0, y.ts[0].0) { l.ts[1].1 } else { 0 };
-                    if k != 0 && s.fuel > 0 {
-                        s.fuel = s.fuel - 1;
-                        match crow_sub2(&l, k, &y) { Some(r) => { if r.ts.len() == 1 { cput(&mut s.rc, r); } }, None => {} }
-                    }
-                }
-                q += 1;
-            }
-        }
-        z += 1;
-    }
 }
 
 pub fn has_pre(ts: &Vec<(EV, i128)>) -> bool {
@@ -953,13 +968,107 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
             if c < bc { bc = c; best = k; }
             k += 1;
         }
-        let v = vs.remove(best);
-        s.dead = None;
-        fm(&mut s, v, cap);
+        // NUMB4: a variable an equality (two opposite rows) names goes first, exactly and without growth
+        let mut q = 0;
+        let mut hit = vs.len();
+        while q < vs.len() && hit == vs.len()
+            invariant q <= vs.len(), best < vs.len(), hit == vs.len() || hit < q,
+            decreases vs.len() - q,
+        {
+            s.dead = None;
+            if epivot(&mut s, vs[q]) { hit = q; }
+            q += 1;
+        }
+        if hit < vs.len() {
+            vs.remove(hit);
+        } else {
+            let v = vs.remove(best);
+            s.dead = None;
+            fm(&mut s, v, cap);
+        }
         found = goal_of(&s.dead);
     }
     *fuel = s.fuel;
     found
+}
+
+/// NUMB4: eliminates `v` by a pair of rows `L + c <= 0` and `-L - c <= 0` naming it (an equality, e.g. a window's
+/// `G = L` or a fact held both ways): each other row naming `v` combines with the side whose coefficient on `v` has the
+/// opposite sign, both multipliers positive (a Farkas combination). Exact, and the row count does not grow, unlike
+/// Fourier-Motzkin's pairs. False (and `s` unchanged but its fuel) when no such pair names `v`, or when the pivot
+/// would turn a contradiction without the goal into a constant (FM's pairs keep the goal's way to it).
+fn epivot(s: &mut Sys, v: EV) -> bool {
+    let n = s.ri.len();
+    let mut pi = n;
+    let mut ni = n;
+    let mut k = 0;
+    while k < n && pi == n
+        invariant n == s.ri.len(), k <= n, pi == n || (pi < n && ni < n),
+        decreases n - k,
+    {
+        let a = coef(&s.ri[k].ts, v);
+        if a != 0 && a != i128::MIN && s.ri[k].c != i128::MIN {
+            match ev_comb(&s.ri[k].ts, -1, &s.ri[k].ts, 0) {
+                Some(nts) => {
+                    let nc = -s.ri[k].c;
+                    let mut j = k + 1;
+                    while j < n && pi == n
+                        invariant n == s.ri.len(), j <= n, k < n, pi == n || (pi < n && ni < n),
+                        decreases n - j,
+                    {
+                        if s.ri[j].c == nc && scale_of(&s.ri[j].ts, &nts) == 1 { pi = k; ni = j; }
+                        j += 1;
+                    }
+                },
+                None => {},
+            }
+        }
+        k += 1;
+    }
+    if pi >= n || ni >= n { return false; }
+    let p = clone_row(&s.ri[pi]);
+    let m = clone_row(&s.ri[ni]);
+    let bp = coef(&p.ts, v);
+    let bm = coef(&m.ts, v);
+    if bp == 0 || bm == 0 || bp == i128::MIN || bm == i128::MIN || (bp > 0) == (bm > 0) { return false; }
+    let mut out: Vec<Row> = Vec::new();
+    let mut dead: Option<Row> = None;
+    let mut q = 0;
+    while q < n
+        invariant n == s.ri.len(), q <= n, bp != 0, bm != 0, bp != i128::MIN, bm != i128::MIN,
+        decreases n - q,
+    {
+        if q != pi && q != ni {
+            let r = clone_row(&s.ri[q]);
+            let a = coef(&r.ts, v);
+            if a == 0 {
+                out.push(r);
+            } else if a != i128::MIN && s.fuel > 0 {
+                s.fuel = s.fuel - 1;
+                let (side, b) = if (a > 0) == (bp > 0) { (&m, bm) } else { (&p, bp) };
+                let ab = if b < 0 { -b } else { b };
+                let aa = if a < 0 { -a } else { a };
+                match row_comb(&r, ab, side, aa) { Some(x) => keep(&mut out, &mut dead, x), None => {} }
+            }
+        }
+        q += 1;
+    }
+    // a contradiction without the goal would be consumed here, while `goal_of` needs one that uses it: leave `v` to FM
+    let free = match &dead { Some(d) => !uses_goal(&d.li), None => false };
+    if free { return false; }
+    s.ri = out;
+    if dead.is_some() { s.dead = dead; }
+    let mut cs: Vec<CRow> = Vec::new();
+    let mut q = 0;
+    while q < s.rc.len()
+        invariant q <= s.rc.len(),
+        decreases s.rc.len() - q,
+    {
+        if coef(&s.rc[q].ts, v) == 0 { cs.push(clone_crow(&s.rc[q])); }
+        q += 1;
+    }
+    s.rc = cs;
+    true
 }
 
 /// A contradiction that uses the goal: its provenance without the goal, and the goal's multiplier.

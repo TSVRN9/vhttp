@@ -245,9 +245,9 @@ fn rep_frame_control() {
 /// INF-6 (CJ2's target, open_ct_into's encrypt_rk at a98aa): `r13` runs 16, 32, .. by `add $16; cmp $k; jne` across a
 /// call to `f`, which saves `r13` and calls `g`, which saves and clobbers it. The load `(r14,r13)` of 16 bytes from a
 /// view of `rsi >= 160` bytes needs `r13 <= 144` at the head: the congruence `r13 ≡ 0 (mod 16)` must survive both
-/// callees' push and pop (on the slots meanwhile: `cong_link`, `infer_gfm::clink`), `g`'s widening of its caller's
+/// callees' push and pop (on the slots meanwhile: `cong_link`, the slot join), `g`'s widening of its caller's
 /// caller's spill needs the loop's `cmp` constant, and `f`'s `pop` must narrow `r13`'s NUM window to the facts' 144
-/// (`dnar` on numbers). With `k = 160` j2 turns `r13 + 16 <= 160`, `!= 160` into `<= 144`; with `k = 168` (control)
+/// (CONG3's `uns_narrows`). With `k = 160` j2 turns `r13 + 16 <= 160`, `!= 160` into `<= 144`; with `k = 168` (control)
 /// the loop never exits there.
 fn cj2_fixture(k: u8) -> Result<bool, Vec<u8>> {
     use ctasm::elf::{Image, Seg, Sym};
