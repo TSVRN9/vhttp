@@ -402,6 +402,18 @@ proof fn lemma_cat_holds(n: spec_fn(Var) -> int, k: NumRelS, g: Seq<Fact>)
     }
 }
 
+/// The facts kept and added make the successor's `rel_ok`: standalone, so `rel_ok` is revealed only here.
+proof fn lemma_jcc_fin(e: Env, f: Frame, b1: AbsSt, t: MState, k: NumRelS, g: Seq<Fact>)
+    requires b1.rel == add_facts(k, g),
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(nu(e, f, b1, t), #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(nu(e, f, b1, t), #[trigger] k.cong[i]),
+        forall|i: int| 0 <= i < g.len() ==> holds(nu(e, f, b1, t), #[trigger] g[i]),
+    ensures rel_ok(e, f, b1, t),
+{
+    reveal(rel_ok);
+    lemma_cat_holds(nu(e, f, b1, t), k, g);
+}
+
 /// A `jcc` edge's facts.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -431,11 +443,10 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     if !(pc + n >= two64() || tg == next) {
         lemma_jcc_gen(e, f, a, b, b1, s, t, c, j == 0, k);
     }
-    reveal(rel_ok);
     assert forall|x: int| 0 <= x < g.len() implies holds(nb, #[trigger] g[x]) by {
         if !(pc + n >= two64() || tg == next) { assert(g == gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k)); }
     }
-    lemma_cat_holds(nb, k, g);
+    lemma_jcc_fin(e, f, b1, t, k, g);
 }
 
 // ---- cmovcc ----
