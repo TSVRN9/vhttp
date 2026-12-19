@@ -88,7 +88,7 @@ proof fn lemma_d2_zero(n: spec_fn(EV) -> int, p: EV, q: EV)
 // ---- what the step does ----
 
 /// `t` is the step's next state, and the facts of its group's step lemmas hold.
-proof fn lemma_ctx_parts(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+pub(crate) proof fn lemma_ctx_parts(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures
         at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
@@ -749,7 +749,9 @@ proof fn lemma_p_rem_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
         _ => seq![],
     };
     let wc = wrap_cong(i, a, b);
-    assert(p.pi == r1.0 + r2 && p.pc == r1.1 + wc && p.pe.len() == 0);
+    let r4 = rem_and(i, a, b);
+    assert(p.pi == r1.0 + r2 + r4.0 && p.pc == r1.1 + wc + r4.1 && p.pe.len() == 0);
+    crate::gdom_edge_and::lemma_edge_and(e, f, pc, a, s, i, n, succ, t, j);
     assert forall|q: int| 0 <= q < r1.0.len() implies gholds(nn, #[trigger] r1.0[q]) by {
         if let Some((d, qq)) = andm(i) {
             if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r1(e, f, pc, a, s, i, n, succ, t, j, d, qq); }
@@ -767,10 +769,14 @@ proof fn lemma_p_rem_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     }
     lemma_r3(e, f, pc, a, s, i, n, succ, t, j);
     assert forall|q: int| 0 <= q < p.pi.len() implies gholds(nn, #[trigger] p.pi[q]) by {
-        if q < r1.0.len() { assert(p.pi[q] == r1.0[q]); } else { assert(p.pi[q] == r2[q - r1.0.len()]); }
+        if q < r1.0.len() { assert(p.pi[q] == r1.0[q]); }
+        else if q < r1.0.len() + r2.len() { assert(p.pi[q] == r2[q - r1.0.len()]); }
+        else { assert(p.pi[q] == r4.0[q - r1.0.len() - r2.len()]); }
     }
     assert forall|q: int| 0 <= q < p.pc.len() implies gcong(nn, #[trigger] p.pc[q]) by {
-        if q < r1.1.len() { assert(p.pc[q] == r1.1[q]); } else { assert(p.pc[q] == wc[q - r1.1.len()]); }
+        if q < r1.1.len() { assert(p.pc[q] == r1.1[q]); }
+        else if q < r1.1.len() + wc.len() { assert(p.pc[q] == wc[q - r1.1.len()]); }
+        else { assert(p.pc[q] == r4.1[q - r1.1.len() - wc.len()]); }
     }
 }
 

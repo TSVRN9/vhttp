@@ -450,3 +450,67 @@ fn rep_keeps_slots() {
     assert!(!accepts_g(&ctl, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// NUMC (CMOV-MIN through infer): memcpy's head `min(-dst & 7, n)` with `n = 176`, into a red-zone buffer at
+/// `rsp - 64`. NUM joins both operands, so `rcx` is `[0, 176]` and the `rep movsb` may reach the stack arguments
+/// (REP-FRAME's kill window); the `cmovcc` facts (`Post(r8) <= Pre(r8) <= 7`) narrow it (`infer_g::cmov_num`,
+/// `nar_ok`), so the stack-passed count's link `2·S(16) == L(1)` still bounds the store after it (hp_mask's
+/// expand_key, aa036). Control: `cmova` (`r8 = 176`).
+#[test]
+fn cmov_min_narrow() {
+    // lea -64(%rsp),%rdi; mov $176,%edx; mov %rdi,%rax; mov %eax,%r8d; neg %r8d; and $7,%r8d; cmp %r8,%rdx
+    // cmovb %rdx,%r8; mov %r8,%rcx; rep movsb; mov 16(%rsp),%rcx; mov 8(%rsp),%rdx; test %rcx,%rcx; je 1f
+    // movw $0,-2(%rdx,%rcx,2); 1: ret
+    let code = [
+        0x48, 0x8d, 0x7c, 0x24, 0xc0, 0xba, 0xb0, 0x00, 0x00, 0x00, 0x48, 0x89, 0xf8, 0x41, 0x89, 0xc0, 0x41, 0xf7, 0xd8,
+        0x41, 0x83, 0xe0, 0x07, 0x4c, 0x39, 0xc2, 0x4c, 0x0f, 0x42, 0xc2, 0x4c, 0x89, 0xc1, 0xf3, 0xa4, 0x48, 0x8b, 0x4c,
+        0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x07, 0x66, 0xc7, 0x44, 0x4a, 0xfe, 0x00, 0x00,
+        0xc3,
+    ];
+    let mut ctl = code;
+    ctl[28] = 0x47;
+    let vs = vec![
+        view(Gpr::Rsi, ViewLen::Fixed(176)),
+        ArgView { ptr: Loc::Stack(8), len: ViewLen::At(Loc::Stack(16), 2), secret: false, writable: true },
+    ];
+    let mut sd = seed(vs);
+    sd.stack_args = 2;
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// NUMC AND-EFF (`gdom_prem::rem_and`, `gdom_edge_and::lemma_edge_and`): pkcs8_fill_into's 4-byte copy, `r9 = mask &
+/// rsi` with the constant `mask = 0x7ffffffffffffffc` in a register, then 4-byte stores at `rax = 0, 4, ..` until
+/// `rax == r9`. The store needs `rax + 4 <= L` from `r9 <= rsi` and `r9 ≡ 0 (mod 4)` (with `rax ≡ 0`, j2 on
+/// `rax != r9`). Control: the mask `0x7ffffffffffffffe` (`r9 ≡ 0 mod 2` only).
+#[test]
+fn and_mask_loop() {
+    // movabs $0x7ffffffffffffffc,%r10; mov %r10,%r9; and %rsi,%r9; xor %eax,%eax; test %r9,%r9; je 2f
+    // 1: movl $0,(%rdi,%rax,1); add $4,%rax; cmp %rax,%r9; jne 1b; 2: ret
+    let code = [
+        0x49, 0xba, 0xfc, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x4d, 0x89, 0xd1, 0x49, 0x21, 0xf1, 0x31, 0xc0, 0x4d,
+        0x85, 0xc9, 0x74, 0x10, 0xc7, 0x04, 0x07, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x04, 0x49, 0x39, 0xc1, 0x75,
+        0xf0, 0xc3,
+    ];
+    let mut ctl = code;
+    ctl[2] = 0xfe;
+    let vs = vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }];
+    let sd = seed(vs);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// NUM-C `infer_g::win_dead`: `r8 = rdx`, `rdx = 0` on the `jne` fallthrough, so `test %r8,%r8; je`'s fallthrough
+/// (`r8 >= 1`) is dead by the rows `r8' <= rdx'`, `rdx' <= 0`; the store through the unknown `rax` sits on it. The
+/// control's `jne` makes that path `r8 == 0`, feasible.
+#[test]
+fn rel_dead_edge() {
+    // mov %rdx,%r8; test %rdx,%rdx; jne 1f; test %r8,%r8; je 1f; movb $0,(%rax); 1: ret
+    let code = [0x49, 0x89, 0xd0, 0x48, 0x85, 0xd2, 0x75, 0x08, 0x4d, 0x85, 0xc0, 0x74, 0x03, 0xc6, 0x00, 0x00, 0xc3];
+    let mut ctl = code;
+    ctl[11] = 0x75;
+    let sd = seed_p(Vec::new(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+}

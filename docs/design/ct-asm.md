@@ -889,7 +889,7 @@ and `gdom_sound.rs`.
 | `p_edge`, `ne_lin` | a `jcc` edge's `p rel q` (`rel_of`, both `uvl`); `x = 0` after `test`/`Res`; `cmovcc`'s weak relation; a carry fact's CF on a `jb`/`jae` edge (`p_car`, C1: after a 64-bit `add x, o`, `x < o`; after `sub x, o`, `x + o >= 2^64`; `o` a register or an immediate); `p_imm` (L7-IMM): after `cmp x, k` at any width but 16 bytes, `Pre(x) rel k` with `k` at its `w`-wide unsigned value, and `Pre(x) = 0` on the `==` edge of a narrower `test`/`Res`, over `Pre` so an infeasible edge (whose NUM-refined window of `x` is empty, so no frame equality) is killed by `x`'s `Pre` window; `ne_lin`: the `!=` form | L7 |
 | `p_bound` | each variable's window before (from `a`) and after (from `b`): `[lo, hi]`, `lt`, a `Len(k)` pointer's `v - L(k)`, a view length's `lens`; a stack slot's window widened to hold 0 (a slot outside the stack reads as 0), with no `lt` or `Len` form. A `Len(k)` register at one offset (`lo == hi`) also gives the equality `r - L(k) = lo` (`beq`, COORD-CT68): congruence witnesses combine equalities, not inequality pairs, so a length's identity can enter a congruence | L8 |
 | `p_link` (seed only) | C5: a view `At(Reg(r), z)`'s `z·Post(r) = Post(L(k))` (Post: seed targets are Post facts) at the root's entry (`seed::view_at`), when the seed reads `r` unsigned; `st_gseed` takes the entry (`entry_ok`, `frame_of`), which the seed's values cannot state | L8 (`lemma_links`) |
-| `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (`wrap_cong`: numbers and lengths, whose representative is the value mod 2^64, `mrep`; the affine forms include `neg`, `rel_alu::aff`, COORD-CT68) | L9 |
+| `p_rem` | `and $2^q-1`: `d' <= d`, `d' <= 2^q-1`, `d' ≡ d (2^q)`; `shr $t`: `2^t·d' <= d <= 2^t·d' + 2^t-1`; an affine value mod 2^64 (`wrap_cong`: numbers and lengths, whose representative is the value mod 2^64, `mrep`; the affine forms include `neg`, `rel_alu::aff`, COORD-CT68); AND-EFF (NUM-C, COORD-CT104, `rem_and`, `gdom_edge_and::lemma_edge_and`): `and` by a register holding a known constant `m` gives `d' <= x`, `d' ≡ 0 (2^t)` for `m`'s `t` trailing zeros, and `x - d' <= 2^t-1` when `m | (2^t-1)` covers `x`'s window (`mcov`) | L9 |
 
 The judge side of these (COORD-CT52, GDOM-X):
 - **C1 `Car`.** A 64-bit `add`/`sub` of a register and another register or an immediate into it records `CmpFact::Car`
@@ -962,18 +962,22 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
       `x <= L + c` and `L`'s window give, when the old and incoming windows lie under it (`infer_g::len_caps`, a
       widening threshold), so a loop counter's `inc` stays exact and keeps `x >= 1` (der_shape's `i + 1 <= L`
       load). An edge narrows each unsigned window that ends above its target's to the best one- or two-row bound
-      (`infer_g::uns_narrows`, `infer_g::pick`); `nar_ok` checks them as before. Caps can make an entry's facts
+      (`infer_g::uns_narrows`, `infer_g::pick`); `nar_ok` checks them as before. NUM-C: a `cmov` destination's
+      number window is narrowed by `dnar` too (`cmov_num`), from CMOV-MIN's facts, so memcpy's `cmovb` keeps the
+      `[0, 7]` its cmp decided rather than the hull `[0, 176]` (`tests/witness.rs::cmov_min_narrow`). Caps can make an entry's facts
       lean on narrowed windows the edge's snaps do not see, so `ginfer` retries a root that fails after using
       them without them.
   - Infer (`infer_g::jsnap`): a J for each `Post`-only congruence row whose form has bound rows on both sides, and for
     each point window; joins carry a register's residue (two points or congruences, to their common power of two),
-    and an entry's windows are snapped by its congruences. Infer's FM drops constants of `2^62` or more, so it finds
+    and an entry's windows are snapped by its congruences. A congruence whose one-row snap fails is retried with a
+    two-row bound (`snap_by2`, NUM-C: pkcs8's `r9 ≡ 0 (4)`, `r9 >= r8 - 3`, `r8 >= 4` give `r9 >= 4`). Infer's FM drops constants of `2^62` or more, so it finds
     C8's `2^64`-wide snap only when tighter bounds exist.
   - Infer before the projection (`infer_g::pair_snaps`, L7-IMM): for each congruence `L ≡ r (mod 2^t)` of the
     premises, a form `D` equal to `L` mod `2^t` coefficient-wise, bounded above and below by one premise or the sum of
     two, whose snap is a point: `D = lo2`. This is memset's tail (`and $7`: `x - 8·(x >> 3) - (x & 7) = 0`), which the
     projection loses because it drops the `Pre` congruence first. `jsnap` then runs on the projected rows.
-- **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first).
+- **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first). Infer finds one from a constant premise
+  (`const_dead`), a J snap, or (NUM-C, `infer_g::win_dead`) a refined register's two-row bounds that cross.
 - **EMPTY (COORD-CT65, `gdom_prem::empty_w`).** A register's unsigned-number or pointer window with `lo > hi` describes
   no value (`sound::val_ok`); `bnd` gives it the premise `1 <= 0`, so an edge NUM refines to an empty window (an
   infeasible `jcc` edge) is `Dead` (infer: `infer_g::const_dead`). Fixture: `tests/infer.rs::empty_window_kills_edge`.

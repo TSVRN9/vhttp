@@ -775,6 +775,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
     if s.dead.is_none() { pass_rows(&p, &pass, &mut s.ri); }
+    if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -805,7 +806,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
             None => {},
         }
     }
-    let (ws, nb) = if s.dead.is_none() { dnar(&p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
+    let (ws, nb) = if s.dead.is_none() { dnar(i, &p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
     if s.dead.is_none() { csingles(&mut s.rc); }
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
@@ -813,6 +814,12 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
 /// `nar_ok` may narrow `v`'s window directly: a pointer into the image or one view (PTR-NARROW).
 fn nar_kind(v: AbsVal) -> bool {
     matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_)))
+}
+
+/// NUMC: `cmovcc`'s destination as an unsigned number, whose join of both operands' windows (NUM) CMOV-MIN's facts
+/// may narrow (memcpy's `min(-dst & 7, n)` with `n` known above 7: the not-taken side only).
+fn cmov_num(i: Instr, r: Gpr, v: AbsVal) -> bool {
+    match i { Instr::Cmov { dst, .. } => gi(dst) == gi(r) && matches!(v.kind, Kind::Num) && 0 <= v.range.lo, _ => false }
 }
 
 /// For each two-variable row of `rows` with a register `±x` of `want` (`x` over `Post`), that row with its other
@@ -879,8 +886,8 @@ fn bound2(rows: &Vec<Row>, ext: &Vec<Row>, ts: &Vec<(EV, i128)>, up: bool) -> Op
 
 /// J's direct window use (PTR-NARROW): each register no snap narrowed whose edge rows bound it on both sides inside
 /// `b`'s window, one end strictly, gets that window; each narrow is checked against the edge's premises `q`. Pointers
-/// into a view or the image.
-fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
+/// into a view or the image, and a `cmovcc`'s unsigned destination (`cmov_num`).
+fn dnar(i: Instr, p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsState, ws: Vec<Narrow>, nb: AbsState) -> (Vec<Narrow>, AbsState) {
     if b.gpr.len() != 16 || !wf_x(b) { return (ws, nb); }
     // the registers `nar_ok` may narrow that no snap named (INF-6: none, no work)
     let mut want: Vec<u8> = Vec::new();
@@ -899,7 +906,7 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
             if gi(ws[x].r) == gi(r) { named = true; }
             x += 1;
         }
-        if !named && nar_kind(b.gpr[k]) { want.push(gi(r)); }
+        if !named && (nar_kind(b.gpr[k]) || cmov_num(i, r, b.gpr[k])) { want.push(gi(r)); }
         k += 1;
     }
     if want.len() == 0 { return (ws, nb); }
@@ -1640,9 +1647,15 @@ fn snap_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, poin
 
 /// `snap_of`, with `sum`: a form no row bounds is bounded by the sum of its terms' bounds (`sum_bound`).
 fn snap_by(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool, sum: bool) -> Option<Snap> {
+    snap_by2(rows, ts, t, r, cw, point, sum, false)
+}
+
+/// `snap_by`; with `two`, a one-variable form also takes a two-row bound (`ubound2`: `x >= y - 3`, `y >= 4`).
+fn snap_by2(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool, sum: bool, two: bool) -> Option<Snap> {
     if t > 64 || !(-LIM < r && r < LIM) { return None; }
-    let (hi, lh, eh) = match bound_of(rows, ts, true) { Some(x) => x, None => if sum { match sum_bound(rows, ts, true) { Some(x) => x, None => return None } } else { return None } };
-    let (lo, ll, el) = match bound_of(rows, ts, false) { Some(x) => x, None => if sum { match sum_bound(rows, ts, false) { Some(x) => x, None => return None } } else { return None } };
+    let two = two && ts.len() == 1 && ts[0].1 == 1;
+    let (hi, lh, eh) = match if two { ubound2(rows, ts[0].0, false, true) } else { bound_of(rows, ts, true) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, true) { Some(x) => x, None => return None } } else { return None } };
+    let (lo, ll, el) = match if two { ubound2(rows, ts[0].0, false, false) } else { bound_of(rows, ts, false) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, false) { Some(x) => x, None => return None } } else { return None } };
     if !(-LIM < hi && hi < LIM && -LIM < lo && lo < LIM) { return None; }
     let m = p2(t);
     let dh = (hi - r) % m;
@@ -1671,7 +1684,11 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         let cr = &s.rc[k];
         if cr.t >= 1 && cr.t <= 64 && !has_pre(&cr.ts) && cr.ts.len() > 0 {
             match cwit_of(&cr.kc, &cr.ke) {
-                Some(cw) => match snap_by(&s.ri, &cr.ts, cr.t, cr.r, cw, false, cr.t == 64 && len_sum(&cr.ts, b)) { Some(j) => js.push(j), None => {} },
+                Some(cw) => match snap_by(&s.ri, &cr.ts, cr.t, cr.r, clone_cwit(&cw), false, cr.t == 64 && len_sum(&cr.ts, b)) {
+                    Some(j) => js.push(j),
+                    // NUMC: a register's residue snapped by a two-row bound (pkcs8's `r9 = r8 & ~3 >= r8 - 3`, `r8 >= 4`)
+                    None => if cr.t < 64 { match snap_by2(&s.ri, &cr.ts, cr.t, cr.r, cw, false, false, true) { Some(j) => js.push(j), None => {} } },
+                },
                 None => {},
             }
         }
@@ -1830,6 +1847,33 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
         k += 1;
     }
     best
+}
+
+/// NUM-C: an edge that refines a register's window (`jcc`'s `test r, r; je` not taken: `r >= 1`) is dead when the
+/// projected rows bound that register on both sides past each other (`r <= y`, `y <= 0`: rsa's mul_into, whose
+/// `r8 = r2 = 0` the projection keeps as `Post` rows it never eliminates); the two bounds' sum is the `1 <= 0` row.
+fn win_dead(rows: &Vec<Row>, a: &AbsState, b: &AbsState) -> Option<Row> {
+    if a.gpr.len() != 16 || b.gpr.len() != 16 { return None; }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.gpr.len() == 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        if a.gpr[k].range.lo != b.gpr[k].range.lo || a.gpr[k].range.hi != b.gpr[k].range.hi {
+            let x = EV::Post(Var::G(crate::decode_core::gpr_of_x(k as u8)));
+            match (ubound2(rows, x, false, true), ubound2(rows, x, false, false)) {
+                (Some((hu, lu, eu)), Some((hl, ll, el))) => if hu < hl && -LIM < hu && hl < LIM {
+                    match (ix_comb(&lu, 1, &ll, 1), ix_comb(&eu, 1, &el, 1)) {
+                        (Some(li), Some(le)) => { return Some(Row { ts: Vec::new(), c: hl - hu, li, le }); },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    None
 }
 
 /// A widening threshold: an unsigned number window that join `j` widened to `2^64 - 1` while the old window `old` and
