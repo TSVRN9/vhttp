@@ -255,7 +255,7 @@ pub fn decode_flag(code: &[u8], base: u64, at: usize, p: Pfx, op_at: usize) -> (
 /// SDM rows on concrete bytes: `bt r12, rax` (49 0f a3 c4, the census row of the CT must-fail fixture), `setb al`
 /// (0f 92 c0), `cmovae eax, ebx` (0f 43 c3), `bt eax, 5` (0f ba e0 05), `bts` via `/5`; `0f ba /3` and `setb ah` (no
 /// REX) reject; the unambiguity lemma is called on an instance.
-proof fn witness_dec_flag() {
+proof fn witness_dec_flag_a() {
     assert(dec_flag_at(seq![0x49u8, 0x0fu8, 0xa3u8, 0xc4u8], Pfx { opsize: false, rep: false, repne: false, cs: false,
         rex: Some(0x49u8) }, 1) == Some((Instr::Bit { op: BitOp::Bt, w: Width::W8, dst: Opnd::Reg(Gpr::R12),
         bit: Opnd::Reg(Gpr::Rax) }, 4nat))) by (compute);
@@ -263,12 +263,24 @@ proof fn witness_dec_flag() {
         Instr::Setcc { c: Cond::B, dst: Opnd::Reg(Gpr::Rax) }, 3nat))) by (compute);
     assert(dec_flag_at(seq![0x0fu8, 0x43u8, 0xc3u8], no_pfx(), 0) == Some((
         Instr::Cmov { c: Cond::Ae, w: Width::W4, dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rbx) }, 3nat))) by (compute);
+}
+
+proof fn witness_dec_flag_b() {
     assert(dec_flag_at(seq![0x0fu8, 0xbau8, 0xe0u8, 0x05u8], no_pfx(), 0) == Some((
         Instr::Bit { op: BitOp::Bt, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), bit: Opnd::Imm(5i64) }, 4nat))) by (compute);
     assert(dec_flag_at(seq![0x0fu8, 0xbau8, 0xe8u8, 0x05u8], no_pfx(), 0) == Some((
         Instr::Bit { op: BitOp::Bts, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), bit: Opnd::Imm(5i64) }, 4nat))) by (compute);
+}
+
+proof fn witness_dec_flag_c() {
     assert(dec_flag_at(seq![0x0fu8, 0xbau8, 0xd8u8, 0x05u8], no_pfx(), 0) is None) by (compute);
     assert(dec_flag_at(seq![0x0fu8, 0x92u8, 0xc4u8], no_pfx(), 0) is None) by (compute);
+}
+
+proof fn witness_dec_flag() {
+    witness_dec_flag_a();
+    witness_dec_flag_b();
+    witness_dec_flag_c();
     let b = seq![0x0fu8, 0x92u8, 0xc0u8];
     let i = Instr::Setcc { c: Cond::B, dst: Opnd::Reg(Gpr::Rax) };
     assert(dec_flag_at(seq![0x0fu8, 0x92u8, 0xc0u8], no_pfx(), 0) == Some((i, 3nat))) by (compute);

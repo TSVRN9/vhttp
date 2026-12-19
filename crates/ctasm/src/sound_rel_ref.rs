@@ -339,7 +339,7 @@ pub proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
         at_pc(e, f, pc, s), desc(e, f, a, s),
         step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures
-        t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2,
+        t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2, 0 <= j < succ.len(), desc(e, f, succ[j].1, t),
         (pc + n < two64() && tg != (pc + n) as u64) ==> cond(c, s.flags) == Some(j == 0),
 {
     hide(desc);
@@ -364,6 +364,87 @@ proof fn lemma_jcc_edge(fb: int, tg: u64, next: u64, cnd: bool, rip: u64, j: int
     if j == 0 { if !cnd { lemma_wrap_inj(fb, next, tg); } } else if cnd { lemma_wrap_inj(fb, next, tg); }
 }
 
+/// A taken or fallen-through `jcc` after a `cmp`: the facts `gen` adds hold, standalone.
+proof fn lemma_jcc_gen(e: Env, f: Frame, a: AbsSt, b: AbsSt, b1: AbsSt, s: MState, t: MState, c: Cond, bb: bool, k: NumRelS)
+    requires desc(e, f, a, s), desc(e, f, b, t), t.gpr == s.gpr, t.mem == s.mem, cond(c, s.flags) == Some(bb),
+        b1.gpr == b.gpr, b1.stk == b.stk,
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(nu(e, f, b1, t), #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(nu(e, f, b1, t), #[trigger] k.cong[i]),
+    ensures forall|x: int| 0 <= x < gen(b, cmp_vars(a.cmp), rel_of(c, bb), k).len()
+        ==> holds(nu(e, f, b1, t), #[trigger] gen(b, cmp_vars(a.cmp), rel_of(c, bb), k)[x]),
+{
+    let nb = nu(e, f, b1, t);
+    if let Some((p, q)) = cmp_vars(a.cmp) {
+        if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
+            lemma_cmp_vals(e, f, a, b, s, t, c, bb, p, q);
+            assert(nb(p) == val(e, f, b, t, p) && nb(q) == val(e, f, b, t, q));
+            if rel_of(c, bb) is Ne { lemma_ne_facts(nb, k, p, q); } else { lemma_rel_facts(nb, rel_of(c, bb), p, q); }
+        }
+    }
+}
+
+/// `add_facts` keeps what holds: the kept facts and congruences and the added facts.
+proof fn lemma_cat_holds(n: spec_fn(Var) -> int, k: NumRelS, g: Seq<Fact>)
+    requires
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(n, #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(n, #[trigger] k.cong[i]),
+        forall|i: int| 0 <= i < g.len() ==> holds(n, #[trigger] g[i]),
+    ensures
+        forall|x: int| 0 <= x < add_facts(k, g).facts.len() ==> holds(n, #[trigger] add_facts(k, g).facts[x]),
+        forall|x: int| 0 <= x < add_facts(k, g).cong.len() ==> cong_holds(n, #[trigger] add_facts(k, g).cong[x]),
+{
+    let r = add_facts(k, g);
+    assert forall|x: int| 0 <= x < r.facts.len() implies holds(n, #[trigger] r.facts[x]) by {
+        if x >= k.facts.len() { assert(r.facts[x] == g[x - k.facts.len()]); } else { assert(r.facts[x] == k.facts[x]); }
+    }
+    assert forall|x: int| 0 <= x < r.cong.len() implies cong_holds(n, #[trigger] r.cong[x]) by {
+        assert(r.cong[x] == k.cong[x]);
+    }
+}
+
+/// The facts kept and added make the successor's `rel_ok`: standalone, so `rel_ok` is revealed only here.
+proof fn lemma_jcc_fin(e: Env, f: Frame, b1: AbsSt, t: MState, k: NumRelS, g: Seq<Fact>)
+    requires b1.rel == add_facts(k, g),
+        forall|i: int| 0 <= i < k.facts.len() ==> holds(nu(e, f, b1, t), #[trigger] k.facts[i]),
+        forall|i: int| 0 <= i < k.cong.len() ==> cong_holds(nu(e, f, b1, t), #[trigger] k.cong[i]),
+        forall|i: int| 0 <= i < g.len() ==> holds(nu(e, f, b1, t), #[trigger] g[i]),
+    ensures rel_ok(e, f, b1, t),
+{
+    reveal(rel_ok);
+    lemma_cat_holds(nu(e, f, b1, t), k, g);
+}
+
+/// `lemma_rel_jcc` once the step is known: the facts kept and added make the successor's `rel_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_jcc_core(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat,
+    succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires
+        post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ), 0 <= j < succ.len(), desc(e, f, a, s),
+        rel_ok(e, f, a, s), desc(e, f, succ[j].1, t), t.gpr == s.gpr, t.mem == s.mem,
+        (pc + n < two64() && tg != (pc + n) as u64) ==> cond(c, s.flags) == Some(j == 0),
+    ensures rel_ok(e, f, succ_at(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
+{
+    hide(desc);
+    let i = Instr::Jcc { c, t: tg };
+    let next = (pc + n) as u64;
+    let b = succ[j].1;
+    let r = rel_post(e, i, pc, n, a, j, b);
+    let b1 = succ_at(e, i, pc, n, a, succ, j);
+    lemma_desc_parts_ctl(e, f, a, s);
+    lemma_desc_parts_ctl(e, f, b, t);
+    let k = keep_ref(a, b, None);
+    let nb = nu(e, f, b1, t);
+    lemma_keep_holds(e, f, a, b, b1, s, t, None);
+    let g = if pc + n >= two64() || tg == next { seq![] } else { gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k) };
+    assert(r == add_facts(k, g));
+    if !(pc + n >= two64() || tg == next) {
+        lemma_jcc_gen(e, f, a, b, b1, s, t, c, j == 0, k);
+    }
+    assert forall|x: int| 0 <= x < g.len() implies holds(nb, #[trigger] g[x]) by {
+        if !(pc + n >= two64() || tg == next) { assert(g == gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k)); }
+    }
+    lemma_jcc_fin(e, f, b1, t, k, g);
+}
 /// A `jcc` edge's facts.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
@@ -383,30 +464,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     let b = succ[j].1;
     let r = rel_post(e, i, pc, n, a, j, b);
     let b1 = succ_at(e, i, pc, n, a, succ, j);
-    lemma_desc_parts_ctl(e, f, a, s);
-    lemma_desc_parts_ctl(e, f, b, t);
-    let k = keep_ref(a, b, None);
-    let nb = nu(e, f, b1, t);
-    lemma_keep_holds(e, f, a, b, b1, s, t, None);
-    let g = if pc + n >= two64() || tg == next { seq![] } else { gen(b, cmp_vars(a.cmp), rel_of(c, j == 0), k) };
-    assert(r == add_facts(k, g));
-    if !(pc + n >= two64() || tg == next) {
-        let bb = j == 0;
-        if let Some((p, q)) = cmp_vars(a.cmp) {
-            if uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
-                lemma_cmp_vals(e, f, a, b, s, t, c, bb, p, q);
-                assert(nb(p) == val(e, f, b, t, p) && nb(q) == val(e, f, b, t, q));
-                if rel_of(c, bb) is Ne { lemma_ne_facts(nb, k, p, q); } else { lemma_rel_facts(nb, rel_of(c, bb), p, q); }
-            }
-        }
-    }
-    reveal(rel_ok);
-    assert forall|x: int| 0 <= x < r.facts.len() implies holds(nb, #[trigger] r.facts[x]) by {
-        if x >= k.facts.len() { assert(r.facts[x] == g[x - k.facts.len()]); } else { assert(r.facts[x] == k.facts[x]); }
-    }
-    assert forall|x: int| 0 <= x < r.cong.len() implies cong_holds(nb, #[trigger] r.cong[x]) by {
-        assert(r.cong[x] == k.cong[x]);
-    }
+    lemma_rel_jcc_core(e, f, pc, a, s, c, tg, n, succ, t, j);
 }
 
 // ---- cmovcc ----
