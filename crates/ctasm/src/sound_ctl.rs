@@ -918,6 +918,28 @@ proof fn two_prep_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MStat
     lemma_nocmp2_ctl(e, f, a, u1, u2);
 }
 
+/// The operand read's soundness for two runs, standalone so the caller's context stays small.
+proof fn lemma_rd12_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, nx: u64)
+    requires opnd_ok(e),
+    ensures rd1(e, f, a, s1, o, w, nx), rd1(e, f, a, s2, o, w, nx), rd2(e, f, a, s1, s2, o, w, nx),
+{
+    assert(rd1(e, f, a, s1, o, w, nx));
+    assert(rd1(e, f, a, s2, o, w, nx));
+    assert(rd2(e, f, a, s1, s2, o, w, nx));
+}
+
+/// The operand write's soundness for two runs, standalone.
+proof fn lemma_wr12_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: Opnd, w: Width, v: AbsVal, x1: u64,
+    x2: u64, nx: u64)
+    requires opnd_ok(e),
+    ensures wr1(e, f, a, s1, o, w, v, x1, nx), wr1(e, f, a, s2, o, w, v, x2, nx),
+        wr2(e, f, a, s1, s2, o, w, v, x1, x2, nx),
+{
+    assert(wr1(e, f, a, s1, o, w, v, x1, nx));
+    assert(wr1(e, f, a, s2, o, w, v, x2, nx));
+    assert(wr2(e, f, a, s1, s2, o, w, v, x1, x2, nx));
+}
+
 /// The two runs' `rdi` after a call: either the `Declass` events part, or `rdi` agrees where the successor makes it
 /// public.
 #[verifier::spinoff_prover]
@@ -1133,9 +1155,7 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     let a0 = AbsSt { cmp: None, ..a };
     let v = rd(e, a0, o, Width::W8, next)->Some_0;
-    assert(rd1(e, f, a0, u1, o, Width::W8, next));
-    assert(rd1(e, f, a0, u2, o, Width::W8, next));
-    assert(rd2(e, f, a0, u1, u2, o, Width::W8, next));
+    lemma_rd12_ctl(e, f, a0, u1, u2, o, Width::W8, next);
     let y1 = read_opnd(u1, o, Width::W8, u1.rip)->Some_0.0;
     let y2 = read_opnd(u2, o, Width::W8, u2.rip)->Some_0.0;
     lemma_push1_ctl(e, f, a0, u1, v, y1, next);
@@ -1206,9 +1226,7 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     let (y2, q2, l2) = pop64(u2)->Some_0;
     crate::sound_rel::lemma_seed_rel(e, f, a1, q1);
     crate::sound_rel::lemma_seed_rel(e, f, a1, q2);
-    assert(wr1(e, f, a1, q1, o, Width::W8, v, y1, next));
-    assert(wr1(e, f, a1, q2, o, Width::W8, v, y2, next));
-    assert(wr2(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next));
+    lemma_wr12_ctl(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next);
     let w1 = write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.0;
     let w2 = write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.0;
     assert(at_succ(e, f, succ, 0, w1) && at_succ(e, f, succ, 0, w2) && agree(e, f, succ[0].1, w1, w2));
