@@ -18,6 +18,8 @@
 # (COORD-CT11, COORD-CT12, COORD-CT15).
 # STMT-<gap> (CTASM-STMT): a root the strengthened statement rejects, the claim having been false before. STMT-3 (a
 # terminal call observing all 6 argument registers) is closed by CTASM-STMT2: the callee's dumped FnAbi gives its arity.
+# INF-REG (COORD-CT110): a root that passed on one branch and fails on the merge of infer changes (infer precision,
+# not a statement gap); owned by the next infer lane.
 crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand_into	DOM-LEN
 crypto::hkdf::hkdf_extract	DOM-LEN
@@ -26,6 +28,7 @@ crypto::p256::p256_ecdh	DOM-LEN
 crypto::p256::p256_public_key	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 crypto::sha256::sha256	DOM-LEN
+loader::load::dershape::der_shape_into	INF-REG
 loader::load::pem::pem_text_into	DOM-ELEM
 loader::load::pkcs8::pkcs8_fill_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
