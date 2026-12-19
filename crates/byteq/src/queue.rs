@@ -184,23 +184,6 @@ impl ByteQueue {
         d <= self.c - self.n
     }
 
-    /// Appends `s` if it fits (`len + d <= cap`): two slot writes per byte (cost `2d`); else refuses: the queue is
-    /// unchanged and the cost 0 (`fits` tells the two apart beforehand). The refusal is not a `Result`: cost-charge
-    /// keys cost fns by name, and `CapVec::push_slice` returns its cost whole.
-    pub fn push_slice(&mut self, s: &[u8]) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-        ensures
-            final(self).wf(),
-            final(self).cap() == old(self).cap(),
-            old(self)@.len() + s@.len() <= old(self).cap() ==> final(self)@ == old(self)@ + s@ && r@ == 2 * s@.len(),
-            old(self)@.len() + s@.len() > old(self).cap() ==> *final(self) == *old(self) && r@ == 0,
-            old(self).front_clean() ==> final(self).front_clean(),
-    {
-        let tracked mut b = crate::budget::mint_transit((2 * s@.len()) as nat);
-        self.push_slice_b(s, Tracked(&mut b))
-    }
-
     /// `push_slice` on the budget (9b4 spec §12 B1).
     pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
@@ -305,27 +288,6 @@ impl ByteQueue {
             n == 0 ==> *final(self) == *old(self),
     {
         self.drop_front(n)
-    }
-
-    /// Copies the first `n` bytes into an exact `CapVec` (one allocation, `n` zero-filled bytes, `n` pushes) and
-    /// consumes them.
-    pub fn take_front(&mut self, n: usize) -> (r: (CapVec<u8>, Ghost<nat>))
-        requires
-            old(self).wf(),
-            n <= old(self)@.len(),
-        ensures
-            final(self).wf(),
-            final(self)@ == old(self)@.skip(n as int),
-            final(self).cap() == old(self).cap(),
-            r.0.wf(),
-            r.0@ == old(self)@.take(n as int),
-            r.0.cap() == n,
-            r.1@ == 2 * n + 1,
-            final(self)@.len() == 0 ==> final(self).front_clean(),
-            n == 0 ==> *final(self) == *old(self),
-    {
-        let tracked mut b = crate::budget::mint_transit((2 * n + 1) as nat);
-        self.take_front_b(n, Tracked(&mut b))
     }
 
     /// `take_front` on the budget (9b4 spec §12 B1): the allocation and the `n` zero-filled bytes of `out` (ruling R8)

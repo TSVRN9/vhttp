@@ -214,6 +214,8 @@ impl Connection {
             r.0@.len() == 1 ==> frames_view(r.0@)[0] is Ack,
             self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.0@.len() == 1,
+            // ruling POLLC-R1: the ACK takes at most `FULL_ACK_LEN` bytes.
+            r.1 + FULL_ACK_LEN >= room,
             forall|i: int|
                 0 <= i < r.0@.len() ==> !ack_eliciting(
                     spec_frame_type(#[trigger] frames_view(r.0@)[i]),
@@ -272,6 +274,8 @@ impl Connection {
                     rc.lemma_wf();
                     assert(g == rc.ack_candidate(g.ranges.len() as nat, d));
                     assert(ack_full(g, rc));
+                    rc.lemma_candidate_len(g.ranges.len() as nat, d);
+                    assert(spec_frame_bytes(sf) == spec_ack_bytes(g));
                     assert(frames_view(fs@) =~= seq![sf]);
                     lemma_frames_bytes_push(Seq::<SpecFrame>::empty(), sf);
                     assert(seq![sf] =~= Seq::<SpecFrame>::empty().push(sf));
@@ -328,6 +332,8 @@ impl Connection {
             } else {
                 0int
             }),
+            // ruling POLLC-R1: no frame placed, no room taken.
+            final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost n0 = fs@.len();
@@ -389,6 +395,8 @@ impl Connection {
             final(fs)@.len() <= old(fs)@.len() + 1,
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
+            // ruling POLLC-R1: no frame placed, no room taken.
+            final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.20
@@ -430,6 +438,8 @@ impl Connection {
             final(self).local_cids.pending_spec().len() + final(fs)@.len() == old(self).local_cids.pending_spec().len()
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
+            // ruling POLLC-R1: no frame placed, no room taken.
+            final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
@@ -450,6 +460,8 @@ impl Connection {
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
                 self.peer_cids == s0.peer_cids,
+                fs@.len() >= old(fs)@.len(),
+                fs@.len() == old(fs)@.len() ==> *left == *old(left),
             decreases self.local_cids.pending_spec().len(),
         {
             proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
@@ -502,6 +514,8 @@ impl Connection {
                 self,
             ).peer_cids.retire_pending_spec().len() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
+            // ruling POLLC-R1: no frame placed, no room taken.
+            final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -522,6 +536,8 @@ impl Connection {
                 self.pend == s0.pend,
                 self.peer_cids.retire_pending_spec().len() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
+                fs@.len() >= old(fs)@.len(),
+                fs@.len() == old(fs)@.len() ==> *left == *old(left),
             decreases self.peer_cids.retire_pending_spec().len(),
         {
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
@@ -841,6 +857,9 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             Connection::streams_tx(*old(self), *final(self)),
+            // ruling POLLC-R1: nothing polled with a record slot and `POLL_MIN` bytes of room: nothing owed.
+            final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
+                >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -948,6 +967,9 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
             Connection::streams_tx(*old(self), *final(self)),
+            // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
+            k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
+                >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
         proof { reveal(Connection::tx_frame); }
         let n = fs.len();
@@ -1021,6 +1043,10 @@ impl Connection {
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
             final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
                 < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
+            // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes, is
+            // built unless the streams owe nothing.
+            final(self).phase_spec() is Open && k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1
+                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)

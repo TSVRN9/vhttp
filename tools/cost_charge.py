@@ -45,8 +45,8 @@ fails). The rules are a structural check that carries no guarantee: its limits a
 gate row, which says "Open work, not accepted"), closed by ctmir's cost_rel_mir (carryover sc-budget-unticked). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
 fn's cost ensures are exact (push_slice_b, take_front_b, drop_front_b), but not a budget-less non-cost callee or loop a
 budgeted fn reaches in general (carryover sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn (the
-old avl fns among them) is checked like quic's (whiles, `loop`/`for`, callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the
-still-unconverted quic files (a frags.rs call dropping `ByteQueue::push_slice`'s cost fails). Limit: a call between their fns that drops a cost is not seen (their fns share names
+old avl fns among them) is checked like quic's (whiles, `loop`/`for`, callee costs). byteq's cost fns are callees of the
+still-unconverted quic files (a frags.rs call dropping `CapVec::push_slice`'s cost fails). Limit: a call between their fns that drops a cost is not seen (their fns share names
 with std and cost fns; carryover cat-C15-semantic-cost, 9b4, resolves callees by path). In every file: every assignment to `work` is
 `work = work + E;`; a fn binds `work` once (`let ghost [mut] work` twice restarts the count); a fn returning a cost
 binds no ghost but `work` to a literal (`let ghost [mut] X: nat = N;`, a deleted callee's cost stubbed, the T3b-F1

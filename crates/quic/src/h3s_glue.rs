@@ -237,7 +237,7 @@ pub proof fn lemma_conn_le_glue(d: nat, n: nat)
     lemma_h3s_cost_values();
     assert(0x4_0000 * d + 0x4_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith);
     if d >= 1 {
-        assert(0x14_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith)
+        assert(0x15_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith)
             requires d >= 1;
     }
 }

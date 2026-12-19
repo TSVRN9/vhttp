@@ -853,6 +853,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_pump_kept_trans(self.conn.view(), cb, c0);
             assert(h3s_cancel_mid(c0, ca, cb, self.conn.view(), id));
+            lemma_cancel_pending(c0, ca, cb, self.conn.view(), id);
         }
     }
 

@@ -82,6 +82,10 @@ mod emap;
 pub use emap::*;
 mod map;
 mod mem;
+mod pend;
+// ruling POLLC-R1: the pending index's cost constant (`c_ixu`), with the map's.
+#[allow(unused_imports)]
+pub use pend::*;
 // T7: the entry map's byte bound, for conn's memory sum.
 pub use mem::{STREAMS_MEM_CAP, ENTRY_NODE_BYTES};
 mod poll;
@@ -969,6 +973,70 @@ proof fn lemma_gc_flight(s0: Streams, s1: Streams, i: int)
                 assert(s1.entries@[k - 1] == a[k]);
             }
         }
+    }
+}
+
+/// `gc` removed entry `i`, which owed no RESET_STREAM and no STOP_SENDING (RFC 9000 §3.1, §3.5: only an idle part is
+/// removed): every stream's pending frames are as before (ruling RSF-R2).
+#[verifier::spinoff_prover]
+proof fn lemma_gc_pending(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.remove(i),
+        s0.entries@[i].send matches Some(p) ==> p.pending_reset_spec() is None,
+        s0.entries@[i].recv matches Some(r) ==> r.pending_stop_spec() is None,
+    ensures
+        forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j),
+        forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s0.entries@;
+    let id = a[i].id;
+    assert forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j) && s1.stop_pending(j)
+        == s0.stop_pending(j) by {
+        if j == id {
+            assert(!has_id(s1.entries@, id)) by {
+                if has_id(s1.entries@, id) {
+                    let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == id;
+                    if k < i {
+                        assert(s1.entries@[k] == a[k]);
+                    } else {
+                        assert(s1.entries@[k] == a[k + 1]);
+                    }
+                }
+            }
+            lemma_part_at(s0, i);
+            lemma_rx_part_at(s0, i);
+        } else if has_id(s1.entries@, j) {
+            let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
+            lemma_part_at(s1, k);
+            lemma_rx_part_at(s1, k);
+            if k < i {
+                assert(s1.entries@[k] == a[k]);
+                lemma_part_at(s0, k);
+                lemma_rx_part_at(s0, k);
+            } else {
+                assert(s1.entries@[k] == a[k + 1]);
+                lemma_part_at(s0, k + 1);
+                lemma_rx_part_at(s0, k + 1);
+            }
+        } else if has_id(a, j) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == j;
+            assert(k != i);
+            if k < i {
+                assert(s1.entries@[k] == a[k]);
+            } else {
+                assert(s1.entries@[k - 1] == a[k]);
+            }
+        }
+    }
+    assert forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+        assert(s1.reset_pending(j) == s0.reset_pending(j) && s1.stop_pending(j) == s0.stop_pending(j));
     }
 }
 
@@ -1951,31 +2019,31 @@ pub open spec fn c_pnew() -> nat {
 pub proof fn lemma_map_costs()
     ensures
         c_find() == 12,
-        c_swap() == 11,
+        c_swap() == 1859,
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
         c_open() == 96_900,
-        c_open() + c_find() + 3 * c_swap() == 96_945,
-        c_dmap() == 663,
-        c_ack_part() == 50_885,
+        c_open() + c_find() + 3 * c_swap() == 102_489,
+        c_dmap() == 6207,
+        c_ack_part() == 56_429,
 {
     assert(c_find() == 12) by (compute_only);
-    assert(c_swap() == 11) by (compute_only);
+    assert(c_swap() == 1859) by (compute_only);
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
     assert(c_open() == 96_900) by (compute_only);
-    assert(c_dmap() == 663) by (compute_only);
-    assert(c_ack_part() == 50_885) by (compute_only);
+    assert(c_dmap() == 6207) by (compute_only);
+    assert(c_ack_part() == 56_429) by (compute_only);
 }
 
-/// A STREAM frame's `c_srx` is within `26·d + 103,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+/// A STREAM frame's `c_srx` is within `26·d + 109,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
 pub proof fn lemma_srx_stream(f: SpecFrame)
     requires
         f is Stream,
     ensures
-        c_srx(f) <= 26 * f->Stream_data.len() + 103_000,
+        c_srx(f) <= 26 * f->Stream_data.len() + 109_000,
 {
     lemma_map_costs();
     let d = f->Stream_data.len();
@@ -2373,6 +2441,35 @@ impl Streams {
             self.entries@[k].send
         } else {
             None
+        }
+    }
+
+    /// The RESET_STREAM `(code, final size)` pending for stream `id`'s sending part, if any (RFC 9000 §19.4):
+    /// `poll_frames` sends it, and a loss pends it again.
+    pub open spec fn reset_pending(&self, id: u64) -> Option<(u64, u64)> {
+        match self.tx_part(id) {
+            Some(p) => p.pending_reset_spec(),
+            None => None,
+        }
+    }
+
+    /// The receiving part of stream `id`, while it has an entry.
+    pub closed spec fn rx_part(&self, id: u64) -> Option<RecvStream> {
+        if has_id(self.entries@, id) {
+            let k = choose|k: int|
+                0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == id;
+            self.entries@[k].recv
+        } else {
+            None
+        }
+    }
+
+    /// The STOP_SENDING code pending for stream `id`'s receiving part, if any (RFC 9000 §19.5): `poll_frames` sends
+    /// it, and a loss pends it again while data may still arrive.
+    pub open spec fn stop_pending(&self, id: u64) -> Option<u64> {
+        match self.rx_part(id) {
+            Some(r) => r.pending_stop_spec(),
+            None => None,
         }
     }
 
@@ -2779,6 +2876,8 @@ impl Streams {
             // SAT-OPEN: all connection credit left (ConnApi's Open witness opens a peer stream with data).
             r.conn_room() == local.initial_max_data,
             forall|id: u64| !#[trigger] r.is_released(id),
+            // ruling POLLC-R1: nothing owed yet.
+            r.tx_clear(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
         let r = Streams {
@@ -2824,6 +2923,8 @@ impl Streams {
             assert forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0 by {
                 assert(r.rx_trace(id) == Seq::<SpecRecvIn>::empty());
             }
+            assert(r.wf());
+            poll::lemma_clear_empty(r);
         }
         r
     }
@@ -5494,6 +5595,10 @@ fn emit(
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         out_tx(cur, pre.len() as int, final(out)@),
         no_piece(final(out)@, pre.len() as int),
+        // ruling POLLC-R1: it goes out when the record has a slot and it fits.
+        sent ==> final(out)@ == old(out)@.push(f),
+        !sent ==> final(out)@ == old(out)@ && *final(room) == *old(room),
+        old(out)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(room) ==> sent,
 {
     // D19: the packet's frame cap (`out_ok`).
     if out.len() >= crate::sent::MAX_REC_FRAMES {
@@ -5523,6 +5628,8 @@ fn emit(
 fn fit(room: usize, hdr: usize, w: usize, want: u64) -> (r: Option<u64>)
     ensures
         r matches Some(n) ==> hdr + w + n <= room && rfc_varint_min_len(n) <= w && n <= VARINT_MAX,
+        w == 8 && room >= hdr + 8 + 2 * crate::ranges::FLOOR ==> (r matches Some(n) && (n >= 2 * crate::ranges::FLOOR
+            || n >= want)),
 {
     if hdr > room || w > room - hdr {
         return None;
@@ -5551,6 +5658,8 @@ fn best_fit(room: usize, hdr: usize, want: u64) -> (best: u64)
     ensures
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= room,
+        // ruling POLLC-R1: an 8-byte length and `2 · FLOOR` bytes fit, so `poll_data` gets `2 · FLOOR` or `want`.
+        room >= hdr + 8 + 2 * crate::ranges::FLOOR ==> best >= 2 * crate::ranges::FLOOR || best >= want,
 {
     let mut best: u64 = 0;
     let ghost mut bw: int = 1;
@@ -6267,6 +6376,23 @@ proof fn lemma_part_at(s: Streams, k: int)
     }
 }
 
+proof fn lemma_rx_part_at(s: Streams, k: int)
+    requires
+        s.wf(),
+        0 <= k < s.entries@.len(),
+    ensures
+        s.rx_part(s.entries@[k].id) == s.entries@[k].recv,
+{
+    reveal(wf_entries);
+    let a = s.entries@;
+    let id = a[k].id;
+    assert(has_id(a, id));
+    let k2 = choose|k2: int| 0 <= k2 < a.len() && (#[trigger] a[k2]).id == id;
+    if k2 != k {
+        assert(a[k2].id != a[k].id);
+    }
+}
+
 /// Every entry's ID is a stream ID (§2.1: at most 2^62 - 1).
 proof fn lemma_id_bound(s: Streams, k: int)
     requires
@@ -6357,6 +6483,75 @@ proof fn lemma_part_other(s0: Streams, s1: Streams, i: int, j: u64)
             if has_id(s1.entries@, j) {
                 let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
                 assert(s1.entries@[k] == s0.entries@[k]);
+            }
+        }
+    }
+}
+
+/// `lemma_part_other` for the receiving parts.
+proof fn lemma_rx_part_other(s0: Streams, s1: Streams, i: int, j: u64)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        j != s0.entries@[i].id,
+    ensures
+        s1.rx_part(j) == s0.rx_part(j),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    if has_id(s0.entries@, j) {
+        let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
+        assert(s1.entries@[k] == s0.entries@[k]);
+        lemma_rx_part_at(s0, k);
+        lemma_rx_part_at(s1, k);
+    } else {
+        assert(!has_id(s1.entries@, j)) by {
+            if has_id(s1.entries@, j) {
+                let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
+                assert(s1.entries@[k] == s0.entries@[k]);
+            }
+        }
+    }
+}
+
+/// A swap at `i` that keeps the entry's sending part keeps every stream's RESET_STREAM pending and every other
+/// stream's STOP_SENDING; one that keeps its receiving part too keeps `id`'s (ruling RSF-R2: `stop_sending`, `release`).
+proof fn lemma_swap_pending(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        s1.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, s1.entries@[i]),
+        s1.entries@[i].id == s0.entries@[i].id,
+        s1.entries@[i].send == s0.entries@[i].send,
+    ensures
+        forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j),
+        forall|j: u64| j != s0.entries@[i].id ==> #[trigger] s1.stop_pending(j) == s0.stop_pending(j),
+        s1.entries@[i].recv == s0.entries@[i].recv ==> forall|j: u64| #[trigger] s1.stop_pending(j)
+            == s0.stop_pending(j),
+{
+    let id = s0.entries@[i].id;
+    lemma_part_at(s0, i);
+    lemma_part_at(s1, i);
+    lemma_rx_part_at(s0, i);
+    lemma_rx_part_at(s1, i);
+    assert forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j) by {
+        if j != id {
+            lemma_part_other(s0, s1, i, j);
+        }
+    }
+    assert forall|j: u64| j != id implies #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+        lemma_rx_part_other(s0, s1, i, j);
+    }
+    if s1.entries@[i].recv == s0.entries@[i].recv {
+        assert forall|j: u64| #[trigger] s1.stop_pending(j) == s0.stop_pending(j) by {
+            if j != id {
+                lemma_rx_part_other(s0, s1, i, j);
             }
         }
     }

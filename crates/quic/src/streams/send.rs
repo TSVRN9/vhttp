@@ -107,226 +107,6 @@ impl Streams {
         &&& new.measure() == old.measure()
     }
 
-    /// Appends `data` to stream `id`, with the FIN if `fin`. Opens our next unidirectional
-    /// stream if `id` is it.
-    pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<(), ()>)
-        requires
-            old(self).wf(),
-            !old(self).failed_spec(),
-        ensures
-            // QS-4b (QS4-R3): the advertised stream windows unchanged.
-            inits_kept(*old(self), *final(self)),
-            Self::write_ensures(*old(self), *final(self), id, data, fin, r),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
-            // is `id`'s, by our FIN (RFC 9000 §3.1).
-            peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        proof {
-            lemma_app_step(*self, *self, None, None);
-        }
-        // Before any swap, so a refusal changes nothing.
-        if data.len() as u64 > self.send_room(id) {
-            return Err(());
-        }
-        let ghost s0 = *self;
-        let (found, Ghost(i), _) = self.find(id);
-        let r = if found {
-            self.write_at(id, Ghost(i), data, fin)
-        } else {
-            self.write_new(id, data, fin)
-        };
-        proof {
-            lemma_kept_of_flights(s0, *self);
-        }
-        proof {
-            assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
-                assert(self.reset_code(x) == s0.reset_code(x));
-            }
-            lemma_app_step(s0, *self, if fin && r is Ok { Some(id) } else { None }, None);
-        }
-        r
-    }
-
-    pub(super) fn write_at(&mut self, k: u64, Ghost(i): Ghost<usize>, data: &[u8], fin: bool) -> (r: Result<(), ()>)
-        requires
-            old(self).wf(),
-            i < old(self).entries@.len(),
-            old(self).entries@[i as int].id == k,
-            data@.len() <= old(self).send_room_spec(old(self).entries@[i as int].id),
-        ensures
-            ({
-                let id = old(self).entries@[i as int].id;
-                &&& final(self).wf()
-                &&& final(self).failed_spec() == old(self).failed_spec()
-                &&& final(self).rx_conn == old(self).rx_conn
-                &&& final(self).q == old(self).q
-                &&& final(self).rx_bidi == old(self).rx_bidi
-                &&& final(self).rx_uni == old(self).rx_uni
-                &&& qs4_rx_kept(*old(self), *final(self))
-                // QS-4b: the FIN written is recorded.
-                &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
-                &&& final(self).released == old(self).released
-                &&& r is Ok <==> match old(self).tx_part(id) {
-                    Some(p) => write_ok(p, data@.len()),
-                    None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
-                }
-                &&& r is Err ==> *final(self) == *old(self)
-                &&& r is Ok ==> match final(self).tx_part(id) {
-                    Some(q) => q.all_written() == (match old(self).tx_part(id) {
-                        Some(p) => p.all_written(),
-                        None => Seq::<u8>::empty(),
-                    }) + data@ && q.fin_written_spec() == fin,
-                    None => false,
-                }
-                &&& forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j)
-                &&& forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j)
-                &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
-                &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
-                &&& final(self).td_weight() == old(self).td_weight()
-                &&& final(self).rx_backlog() == old(self).rx_backlog()
-            }),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        let ghost id = self.entries@[i as int].id;
-        proof {
-            lemma_part_at(s0, i as int);
-            assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
-            s0.ids.lemma_wf();
-            assert(created(s0.ids, id));
-        }
-        proof {
-            lemma_entries_bound(*self);
-        }
-        let ok = match &self.entry(k, Ghost(i)).0.send {
-            Some(p) => p.writable(data.len()),
-            None => false,
-        };
-        if !ok {
-            return Err(());
-        }
-        proof {
-            let p0 = s0.entries@[i as int].send->0;
-            lemma_sum_buf_le(s0.entries@, i as int);
-            assert(MAX_SEND_BUFFER <= byteq::queue::MAX_QUEUE) by (compute_only);
-            p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
-            p0.lemma_held();
-        }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        if let Some(mut p) = e.send.take() {
-            let _ = p.write(data, fin);
-            e.send = Some(p);
-        }
-        let ghost ne = e;
-        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
-        if fin {
-            self.fins = Ghost(self.fins@.insert(k));
-        }
-        proof {
-            assert(self.entries@ == s0.entries@.update(i as int, ne));
-            assert(ne.recv == s0.entries@[i as int].recv);
-            if let Some(r) = ne.recv {
-                assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
-            }
-            lemma_swap(s0, *self, i as int, ne);
-            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
-                == s0.entries@[k].id by {}
-            lemma_backlog_same(s0, *self);
-            lemma_part_at(*self, i as int);
-            assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                if j != id {
-                    lemma_part_other(s0, *self, i as int, j);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn write_new(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<(), ()>)
-        requires
-            old(self).wf(),
-            !has_id(old(self).entries@, id),
-            data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
-        ensures
-            final(self).wf(),
-            final(self).td_weight() == old(self).td_weight(),
-            final(self).failed_spec() == old(self).failed_spec(),
-            final(self).rx_conn == old(self).rx_conn,
-            qs4_rx_kept(*old(self), *final(self)),
-            // QS-4b: the FIN written is recorded.
-            final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
-            final(self).released == old(self).released,
-            final(self).q == old(self).q,
-            final(self).rx_bidi == old(self).rx_bidi,
-            final(self).rx_uni == old(self).rx_uni,
-            r is Ok <==> old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
-            r is Err ==> *final(self) == *old(self),
-            r is Ok ==> match final(self).tx_part(id) {
-                Some(q) => q.all_written() == Seq::<u8>::empty() + data@ && q.fin_written_spec()
-                    == fin,
-                None => false,
-            },
-            old(self).tx_part(id) is None,
-            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
-            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
-            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
-            final(self).rx_backlog() == old(self).rx_backlog(),
-    {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let ghost s0 = *self;
-        proof {
-            self.ids.lemma_wf();
-        }
-        if id % 4 != 3 || data.len() as u64 > VARINT_MAX {
-            return Err(());
-        }
-        if !self.ids.open_local_uni(id) {
-            return Err(());
-        }
-        let mut p = SendStream::new(self.tx_uni);
-        proof {
-            lemma_sum_buf_nonneg(s0.entries@);
-            assert(MAX_SEND_BUFFER <= byteq::queue::MAX_QUEUE) by (compute_only);
-            p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
-        }
-        let _ = p.write(data, fin);
-        let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
-        proof {
-            lemma_entries_bound(s0);
-        }
-        let (Ghost(r), _) = self.entries.em_insert(e);
-        if fin {
-            self.fins = Ghost(self.fins@.insert(id));
-        }
-        proof {
-            lemma_wt(0, 0, 0, 0);
-            lemma_push_local(s0, *self, r as int, e);
-            lemma_backlog_ins(s0, *self, r as int, e);
-            lemma_ins_idx(s0.entries@, r as int, e);
-            lemma_part_at(*self, r as int);
-            assert(self.entries@[r as int] == e);
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
-                if j != id && has_id(self.entries@, j) {
-                    let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == j;
-                    let kk = if k < r { k } else { k - 1 };
-                    assert(k != r);
-                    assert(self.entries@[k] == s0.entries@[kk]);
-                    lemma_part_at(*self, k);
-                    lemma_part_at(s0, kk);
-                } else if j != id && has_id(s0.entries@, j) {
-                    let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
-                    let kk = if k < r { k } else { k + 1 };
-                    assert(self.entries@[kk] == s0.entries@[k]);
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// `reset`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn reset_ensures(old: Streams, new: Streams, id: u64, code: u64) -> bool {
         &&& new.wf()
@@ -343,6 +123,21 @@ impl Streams {
         }
         &&& forall|j: u64|
             j != id ==> #[trigger] new.reset_code(j) == old.reset_code(j)
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+        //# From any state that is one of "Ready", "Send", or "Data Sent", an
+        //# application can signal that it wishes to abandon transmission of
+        //# stream data.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-19.4
+        //# An endpoint uses a RESET_STREAM frame (type=0x04) to abruptly
+        //# terminate the sending part of a stream.
+        // ruling RSF-R1: the part moves to Reset Sent with a RESET_STREAM pending, carrying `code` and the final size
+        // (the bytes sent, §4.5).
+        &&& match old.tx_part(id) {
+            Some(p) => p.state() is Ready || p.state() is Send || p.state() is DataSent ==> new.reset_pending(id)
+                == Some((code, p.sent_end_spec())),
+            None => true,
+        }
         &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         // D10 (b): only `id` may change, and then it is reset (its flight emptied).
@@ -438,6 +233,7 @@ impl Streams {
                     }
                     assert(self.send_reset(id));
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
+                    lemma_part_at(*self, i as int);
                 }
             }
         }
@@ -606,6 +402,16 @@ impl Streams {
         // Only while data may still arrive (Recv or Size Known; `RecvStream::stop`, §3.5).
         &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
             ==> new.rx_spec(id).stopped
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-19.5
+        //# An endpoint uses a STOP_SENDING frame (type=0x05) to communicate
+        //# that incoming data is being discarded on receipt per application
+        //# request.
+        // ruling RSF-R1: the first stop while data may still arrive pends STOP_SENDING with `code`.
+        &&& old.rx_live(id) && (old.rx_spec(id).state is Recv || old.rx_spec(id).state is SizeKnown)
+            && !old.rx_spec(id).stopped ==> new.stop_pending(id) == Some(code)
+        // ruling RSF-R2: no stream's RESET_STREAM is lost, and no other stream's STOP_SENDING.
+        &&& forall|j: u64| #[trigger] new.reset_pending(j) == old.reset_pending(j)
+        &&& forall|j: u64| j != id ==> #[trigger] new.stop_pending(j) == old.stop_pending(j)
         &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
         &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
         &&& forall|j: u64| #[trigger] new.tx_flight(j) == old.tx_flight(j)
@@ -692,6 +498,9 @@ impl Streams {
                 lemma_swap(s0, *self, i as int, ne);
                 lemma_part_at(s0, i as int);
                 lemma_part_at(*self, i as int);
+                lemma_rx_part_at(*self, i as int);
+                lemma_swap_pending(s0, *self, i as int);
+                assert(s0.rx_spec(id) == e0.recv->0.rfc());
                 assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                     if j != id {
                         lemma_part_other(s0, *self, i as int, j);
@@ -723,7 +532,7 @@ impl Streams {
         requires
             old(self).wf(),
             !old(self).failed_spec(),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
@@ -731,7 +540,7 @@ impl Streams {
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
             peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + 4 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -743,7 +552,7 @@ impl Streams {
         }
         let ghost s0 = *self;
         proof {
-            assert(c_ins() >= 3 * c_swap()) by (compute_only);
+            assert(3 * c_swap() >= 3 * c_ixu()) by (compute_only);
         }
         let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         let r = if found {
@@ -868,9 +677,9 @@ impl Streams {
             old(self).wf(),
             !has_id(old(self).entries@, id),
             data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
         ensures
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins() + 3 * c_ixu(),
             final(self).wf(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
@@ -918,7 +727,7 @@ impl Streams {
         proof {
             lemma_entries_bound(s0);
         }
-        let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
+        let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
         if fin {
             self.fins = Ghost(self.fins@.insert(id));
         }
@@ -1029,6 +838,7 @@ impl Streams {
                     }
                     assert(self.send_reset(id));
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
+                    lemma_part_at(*self, i as int);
                 }
             }
         }

@@ -416,11 +416,6 @@ done
 nb=$(grep -c '^bounded ' "$got" || true)
 echo "ct-check: cost $nb/$nt bounded"
 
-# The pipeline keys declassify sites by file:line, so a second call on a line would go uncounted.
-calls=$({ grep -rho --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
-lines=$({ grep -rh --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [ $? -eq 1 ]; } | wc -l)
-[ "$calls" -eq "$lines" ] || fail "one declassify per line"
-
 # Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
 # F = distinct checked fns, R = manifest roots, D = declassify sites. verify.sh reads this report.
 report=$CT_OUT/crypto/report-crypto.txt
@@ -443,7 +438,7 @@ rm -rf "${g:?}"
 mkdir -p "$g"
 ct_labels "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
 ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
-awk '$1 == "declassify" { print $NF }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
+awk '$1 == "declassify" { print $2, $3 }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
 gr=0
 # every `root` of manifest-parsers.txt is one of these runs' (the taint run's `verdict` entries rest on it)
 glue_covered "$pm" tls quictls quic loader
@@ -453,7 +448,7 @@ for c in tls quictls quic loader; do
     front $t check "$shp/mir-$c.json" "$g/report-$c.txt" "$cm" "$g/manifest-$c.txt" "$l"
     awk -v r="$c" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$ct/expected-labels-glue.txt" > "$g/expected-labels-$c.txt"
     CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$g/report-$c.txt" "$g/manifest-$c.txt" "$g/expected-labels-$c.txt" "$g/$c" "glue $c" || exit 1
-    awk '$1 == "declassify" { print $NF }' "$g/report-$c.txt" | LC_ALL=C sort -u > "$g/declassify-$c.txt"
+    awk '$1 == "declassify" { print $2, $3 }' "$g/report-$c.txt" | LC_ALL=C sort -u > "$g/declassify-$c.txt"
     extra=$(LC_ALL=C comm -23 "$g/declassify-$c.txt" "$g/declassify-crypto.txt")
     [ -z "$extra" ] || fail "glue $c: declassify sites crypto's report does not hold: $extra"
     awk '$1 == "root" && $3 == "ok" { print $2 }' "$g/report-$c.txt" >> "$g/ok-roots.txt"
