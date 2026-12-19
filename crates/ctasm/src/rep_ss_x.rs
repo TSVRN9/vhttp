@@ -60,7 +60,7 @@ fn rep_span_x(img: &Image, seed: &Seed, depth: u64, p: AbsVal, c: AbsVal, eb: i1
 }
 
 /// `rep_reg`: the region and the span's end.
-fn rep_reg_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c: AbsVal, eb: i128, wr: bool) -> (r: Option<(Region, i128)>)
+pub fn rep_reg_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, pr: Gpr, c: AbsVal, eb: i128, wr: bool) -> (r: Option<(Region, i128)>)
     requires wf(a@), ranges_ok(a@), c == gpr(a@, Gpr::Rcx), vok(c), c.kind is Num, 0 <= c.range.hi, 1 <= eb <= 8,
     ensures
         r matches Some((k, h)) ==> rep_reg(env(*img, *seed, depth as nat), a@, pr, eb as int, wr) == Some((k, h as int))

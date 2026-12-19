@@ -27,7 +27,6 @@ crypto::p256::p256_ecdh	DOM-LEN
 crypto::p256::p256_public_key	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 crypto::sha256::sha256	DOM-LEN
-loader::load::b64::b64_dec_into	DOM-LEN
 loader::load::pem::pem_text_into	DOM-ELEM
 loader::load::dershape::der_shape_into	STMT-3
 loader::load::pemshape::pem_shape_into	STMT-3
