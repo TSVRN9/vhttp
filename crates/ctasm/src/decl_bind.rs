@@ -355,6 +355,25 @@ fn seg_scan_x(img: &Image, rs: &Vec<(u64, u64)>, s: usize) -> (r: bool)
     true
 }
 
+/// The scan's result gives the second clause of `decl_bound`: every shim call lies in a reviewed range.
+proof fn lemma_decl_bound_scan(img: &Image, ms: Seq<MirCrate>, pol: &Policy, rs: Seq<(u64, u64)>)
+    requires
+        forall|q: int| 0 <= q < rs.len() ==> #[trigger] rev_range(*img, ms, *pol, rs[q].0 as int, rs[q].1 as int),
+        forall|o: u64, q: int| 0 <= q < img.segs@.len() && #[trigger] seg_hit(*img, 0, q, o as int) && #[trigger] dcall(*img, o)
+            ==> exists|j: int| 0 <= j < rs.len() && #[trigger] rs[j].0 <= o < rs[j].1,
+    ensures forall|o: u64| #[trigger] dcall(*img, o) ==> exists|lo: int, hi: int| #[trigger] rev_range(*img, ms, *pol, lo, hi)
+        && lo <= o < hi,
+{
+    assert forall|o: u64| #[trigger] dcall(*img, o) implies exists|lo: int, hi: int| #[trigger] rev_range(*img, ms, *pol, lo, hi)
+        && lo <= o < hi by {
+        lemma_insn_call(*img, o);
+        let q = seg_idx(*img, 0, o as int, img.segs@.len());
+        lemma_seg_idx_hit(*img, 0, o as int, img.segs@.len());
+        let j = choose|j: int| 0 <= j < rs.len() && #[trigger] rs[j].0 <= o < rs[j].1;
+        assert(rev_range(*img, ms, *pol, rs[j].0 as int, rs[j].1 as int));
+    }
+}
+
 /// `decl_bound`, checked: the reviewed fns' symbols, then a scan of every image offset.
 pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
     ensures r ==> decl_bound(*img, ms@, *pol),
@@ -371,16 +390,7 @@ pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
         if !seg_scan_x(img, &rs, s) { return false; }
         s += 1;
     }
-    proof {
-        assert forall|o: u64| #[trigger] dcall(*img, o) implies exists|lo: int, hi: int| #[trigger] rev_range(*img, ms@, *pol, lo, hi)
-            && lo <= o < hi by {
-            lemma_insn_call(*img, o);
-            let q = seg_idx(*img, 0, o as int, img.segs@.len());
-            lemma_seg_idx_hit(*img, 0, o as int, img.segs@.len());
-            let j = choose|j: int| 0 <= j < rs@.len() && #[trigger] rs@[j].0 <= o < rs@[j].1;
-            assert(rev_range(*img, ms@, *pol, rs@[j].0 as int, rs@[j].1 as int));
-        }
-    }
+    proof { lemma_decl_bound_scan(img, ms@, pol, rs@); }
     true
 }
 

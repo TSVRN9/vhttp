@@ -336,21 +336,16 @@ proof fn lemma_slots_n(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem,
     }
 }
 
-/// A slot outside `rep`'s written span (`!rep_hit`) keeps its bytes (REP-FRAME): the span is `post_rep`'s
-/// (`sound_sse_rep::lemma_rep_reg`), and the bytes outside it are as they were (`lemma_copy_props`, `lemma_fill_props`,
-/// `sound_sse_rep::lemma_rep_kept`).
+/// `lemma_rep_spare` once the step is the string family's on the fetched state: the slot is kept.
 #[verifier::spinoff_prover]
-proof fn lemma_rep_spare(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, p: i128)
+proof fn lemma_rep_spare_x(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, p: i128)
     requires
-        kall(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
-        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !rep_hit(e, a, i, p as int), in_slot(e, f, p as int),
+        kall(i), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16, !rep_hit(e, a, i, p as int), in_slot(e, f, p as int),
+        crate::sem_str::exec_str(ctx_of(e.img, e.seed, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
     ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
 {
-    hide(step);
-    lemma_exec_keep(e, f, pc, s, i, n, t);
     let ctx = ctx_of(e.img, e.seed, f.b);
     let u = s1_alu_mov(s, n);
-    assert(crate::sem_str::exec_str(ctx, i, u) == crate::sem::exec_instr(ctx, i, u));
     let w = rep_w(i);
     let eb = width_bytes(w);
     let (r, h) = rep_reg(e, a, Gpr::Rdi, eb as int, true)->Some_0;
@@ -374,6 +369,24 @@ proof fn lemma_rep_spare(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     let sl: (i128, AbsVal) = (p, a.gpr[0]);
     crate::sound_sse_rep::lemma_rep_kept(e, f, s, t.mem, r, o, x, nn, lo, h, sl);
     assert(MState { mem: t.mem, ..s }.mem == t.mem);
+}
+
+/// A slot outside `rep`'s written span (`!rep_hit`) keeps its bytes (REP-FRAME): the span is `post_rep`'s
+/// (`sound_sse_rep::lemma_rep_reg`), and the bytes outside it are as they were (`lemma_copy_props`, `lemma_fill_props`,
+/// `sound_sse_rep::lemma_rep_kept`).
+#[verifier::spinoff_prover]
+proof fn lemma_rep_spare(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, p: i128)
+    requires
+        kall(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !rep_hit(e, a, i, p as int), in_slot(e, f, p as int),
+    ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
+{
+    hide(step);
+    lemma_exec_keep(e, f, pc, s, i, n, t);
+    let ctx = ctx_of(e.img, e.seed, f.b);
+    let u = s1_alu_mov(s, n);
+    assert(crate::sem_str::exec_str(ctx, i, u) == crate::sem::exec_instr(ctx, i, u));
+    lemma_rep_spare_x(e, f, pc, a, s, i, n, t, p);
 }
 
 /// A variable `kill_keep` spares is unchanged by the step.
