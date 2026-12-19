@@ -176,6 +176,51 @@ fn dominated(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
     false
 }
 
+/// NUMB5: a row of three or more variables the windows' box alone gives: each term at its window's far end
+/// (`bw`'s one-variable rows) sums to at most 0. Such rows are redundant beside the windows; FM leaves many after a
+/// call (key_cert_fill_into after memcpy: 250, e.g. `9·r14 - 6·rax - 103·rbx + 3·r9 <= 3·2^47`), and they filled
+/// FCAP ahead of the bounds and links the loop after it needs.
+fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    if ts.len() < 3 { return false; }
+    let mut sum: i128 = c;
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let (v, a) = ts[k];
+        let b = match end_of(ws, v, a > 0) { Some(x) => x, None => return false };
+        let p = match a.checked_mul(b) { Some(p) => p, None => return false };
+        sum = match sum.checked_add(p) { Some(s) => s, None => return false };
+        k += 1;
+    }
+    sum <= 0
+}
+
+/// `v`'s least upper (`up`) or greatest lower bound among `ws`'s rows `±v + c <= 0`.
+fn end_of(ws: &Vec<Row>, v: EV, up: bool) -> Option<i128> {
+    let mut best: Option<i128> = None;
+    let mut k = 0;
+    while k < ws.len()
+        invariant k <= ws.len(),
+        decreases ws.len() - k,
+    {
+        let r = &ws[k];
+        if r.ts.len() == 1 && r.ts[0].0 == v && r.c > i128::MIN {
+            let a = r.ts[0].1;
+            if up && a == 1 {
+                let h = -r.c;
+                best = match best { Some(x) => Some(if h < x { h } else { x }), None => Some(h) };
+            } else if !up && a == -1 {
+                let l = r.c;
+                best = match best { Some(x) => Some(if l > x { l } else { x }), None => Some(l) };
+            }
+        }
+        k += 1;
+    }
+    best
+}
+
 /// `rows` entail `f` (Fourier-Motzkin; false when the search gives up).
 fn ent(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
     let ts = post_of(&f.ts);
@@ -718,8 +763,8 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
-/// `facts_of`'s rows with `nv` variables (or at least `nv`, with `more`), in order, while `fs` is below FCAP.
-fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, nv: usize, more: bool) {
+/// `facts_of`'s rows of `lo` to `hi` variables, in order, while `fs` is below FCAP.
+fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, lo: usize, hi: usize) {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
         invariant k <= e.rows.len(),
@@ -727,12 +772,12 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, nv: usize, more: bool) 
     {
         let r = &e.rows[k];
         let g = ts_gcd(&r.ts);
-        if g > 0 && (r.ts.len() == nv || (more && r.ts.len() >= nv)) {
+        if g > 0 && lo <= r.ts.len() && r.ts.len() <= hi {
             let c = cdiv(r.c, g);
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !has_fact(fs, &ts, c) { fs.push(GF { ts, c }); }
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c) && !has_fact(fs, &ts, c) { fs.push(GF { ts, c }); }
                 },
                 None => {},
             }
@@ -743,17 +788,17 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, nv: usize, more: bool) 
 
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF> = Vec::new();
-    facts_pass(e, bw, &mut fs, 1, true);
+    facts_pass(e, bw, &mut fs, 0, usize::MAX);
     if fs.len() >= FCAP {
         // NUMB5: at the cap, fewer variables first, so it keeps the bounds and links (`r8 + 2 <= r15`, `L0 = 8·r15`)
-        // ahead of the many-variable by-products a callee's projection leaves (key_cert_fill_into after memcpy: 250)
+        // ahead of the many-variable by-products a callee's projection leaves (key_cert_fill_into after memcpy)
         fs = Vec::new();
         let mut nv: usize = 1;
         while nv <= 5
             invariant 1 <= nv <= 6,
             decreases 6 - nv,
         {
-            facts_pass(e, bw, &mut fs, nv, nv == 5);
+            facts_pass(e, bw, &mut fs, nv, if nv == 5 { usize::MAX } else { nv });
             nv += 1;
         }
     }
