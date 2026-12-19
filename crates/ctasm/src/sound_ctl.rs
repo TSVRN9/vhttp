@@ -940,6 +940,51 @@ proof fn lemma_wr12_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, o: O
     assert(wr2(e, f, a, s1, s2, o, w, v, x1, x2, nx));
 }
 
+/// `step` at a `push`: the fetch's `Pc`, the data operands' events if off the DOIT list, the read's and the push's.
+#[verifier::spinoff_prover]
+proof fn lemma_step_push_ctl(ctx: crate::sem::Ctx, s: MState, o: Opnd, n: nat)
+    requires decoded(s) == Some((Instr::Push { src: o }, n)),
+        read_opnd(s1_ctl(s, n), o, Width::W8, s1_ctl(s, n).rip) is Some,
+        push64(s1_ctl(s, n), read_opnd(s1_ctl(s, n), o, Width::W8, s1_ctl(s, n).rip)->Some_0.0) is Some,
+    ensures ({
+        let u = s1_ctl(s, n);
+        let (v, l1) = read_opnd(u, o, Width::W8, u.rip)->Some_0;
+        let (p, l2) = push64(u, v)->Some_0;
+        step(ctx, s) == StepOut::Next(p, seq![Leak::Pc(s.rip)] + seq![] + (if crate::doit::doit(Instr::Push { src: o }) { seq![] }
+            else { seq![Leak::Vt(crate::sem::data_operands(Instr::Push { src: o }, u))] }) + (l1 + l2))
+    }),
+{
+    hide(crate::sem::exec_alu);
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_shift);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+}
+
+/// `step` at a `pop`.
+#[verifier::spinoff_prover]
+proof fn lemma_step_pop_ctl(ctx: crate::sem::Ctx, s: MState, o: Opnd, n: nat)
+    requires decoded(s) == Some((Instr::Pop { dst: o }, n)), pop64(s1_ctl(s, n)) is Some,
+        write_opnd(pop64(s1_ctl(s, n))->Some_0.1, o, Width::W8, pop64(s1_ctl(s, n))->Some_0.0, s1_ctl(s, n).rip) is Some,
+    ensures ({
+        let u = s1_ctl(s, n);
+        let (y, q, l1) = pop64(u)->Some_0;
+        let (w, l2) = write_opnd(q, o, Width::W8, y, u.rip)->Some_0;
+        step(ctx, s) == StepOut::Next(w, seq![Leak::Pc(s.rip)] + seq![] + (if crate::doit::doit(Instr::Pop { dst: o }) { seq![] }
+            else { seq![Leak::Vt(crate::sem::data_operands(Instr::Pop { dst: o }, u))] }) + (l1 + l2))
+    }),
+{
+    hide(crate::sem::exec_alu);
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_shift);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+}
+
 /// The two runs' `rdi` after a call: either the `Declass` events part, or `rdi` agrees where the successor makes it
 /// public.
 #[verifier::spinoff_prover]
@@ -1139,6 +1184,7 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
         pre1_ctl(e, f, pc, a, s2, Instr::Push { src: o }, n, succ), agree(e, f, a, s1, s2),
     ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
 {
+    hide(crate::sem::step);
     hide(crate::decode::encodes);
     hide(desc);
     hide(agree);
@@ -1163,6 +1209,10 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     lemma_push2_ctl(e, f, a0, u1, u2, v, y1, y2, next);
     crate::sound_fact::lemma_fin_id(e, Instr::Push { src: o }, next, a, push(e, a0, v, next)->Some_0);
     let (p1, p2) = (push64(u1, y1)->Some_0.0, push64(u2, y2)->Some_0.0);
+    assert(crate::sound::moved(Instr::Push { src: o }, f.b) == Instr::Push { src: o });
+    lemma_step_push_ctl(ctx_of(e.img, f.b), s1, o, n);
+    lemma_step_push_ctl(ctx_of(e.img, f.b), s2, o, n);
+    assert(crate::sem::data_operands(Instr::Push { src: o }, u1) == crate::sem::data_operands(Instr::Push { src: o }, u2));
     assert(at_succ(e, f, succ, 0, p1) && at_succ(e, f, succ, 0, p2) && agree(e, f, succ[0].1, p1, p2));
 }
 
@@ -1202,6 +1252,7 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
         pre1_ctl(e, f, pc, a, s2, Instr::Pop { dst: o }, n, succ), agree(e, f, a, s1, s2),
     ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
 {
+    hide(crate::sem::step);
     hide(crate::decode::encodes);
     hide(desc);
     hide(agree);
@@ -1229,6 +1280,10 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     lemma_wr12_ctl(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next);
     let w1 = write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.0;
     let w2 = write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.0;
+    assert(crate::sound::moved(Instr::Pop { dst: o }, f.b) == Instr::Pop { dst: o });
+    lemma_step_pop_ctl(ctx_of(e.img, f.b), s1, o, n);
+    lemma_step_pop_ctl(ctx_of(e.img, f.b), s2, o, n);
+    assert(crate::sem::data_operands(Instr::Pop { dst: o }, u1) == crate::sem::data_operands(Instr::Pop { dst: o }, u2));
     assert(at_succ(e, f, succ, 0, w1) && at_succ(e, f, succ, 0, w2) && agree(e, f, succ[0].1, w1, w2));
 }
 
