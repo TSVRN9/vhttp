@@ -410,11 +410,18 @@ pub open spec fn p_bound(a: AbsSt, b: AbsSt) -> Prem {
 /// C5 (the seed's scaled length link): view `k` of `At(Reg(r), z)` holds `z` bytes per element, so at the root's entry
 /// `z·r == L(k)` (`seed::view_at`), when the seed reads `r` as its unsigned value. An index `i < r` then bounds
 /// `z·i + z <= L(k)`. Stated over `Post`: the seed's targets are `Post` facts and its premise has no `Pre == Post`
-/// equality (docs/rca/2026-12-18-ctasm-c5-link-vacuous.md).
-pub open spec fn link_k(ss: AbsSt, v: ArgView, k: int) -> Seq<LF<EV>> {
+/// equality (docs/rca/2026-12-18-ctasm-c5-link-vacuous.md). NUMB5: a count passed on the stack (`At(Stack(o), z)`, an
+/// argument slot: `o <= 8·sa` of the seed's `sa` stack words) links its slot the same way, `z·S(o) == L(k)`
+/// (key_cert_fill_into's `es: &mut [u16]`, its 4th slice).
+pub open spec fn link_k(ss: AbsSt, v: ArgView, k: int, sa: nat) -> Seq<LF<EV>> {
     match v.len {
         ViewLen::At(Loc::Reg(r), z) => if uv(ss.gpr[gi(r)]) {
             seq![LF { ts: seq![(EV::Post(Var::G(r)), z as int), (EV::Post(Var::L(k as u64)), -1int)], c: 0 }]
+        } else {
+            seq![]
+        },
+        ViewLen::At(Loc::Stack(o), z) => if o <= 8 * sa && uv(crate::rel::slot_av(ss.stk, o as int)) {
+            seq![LF { ts: seq![(EV::Post(Var::S(o as i128)), z as int), (EV::Post(Var::L(k as u64)), -1int)], c: 0 }]
         } else {
             seq![]
         },
@@ -422,14 +429,14 @@ pub open spec fn link_k(ss: AbsSt, v: ArgView, k: int) -> Seq<LF<EV>> {
     }
 }
 
-pub open spec fn links(ss: AbsSt, vs: Seq<ArgView>) -> Seq<LF<EV>>
+pub open spec fn links(ss: AbsSt, vs: Seq<ArgView>, sa: nat) -> Seq<LF<EV>>
     decreases vs.len(),
 {
-    if vs.len() == 0 { seq![] } else { links(ss, vs.drop_last()) + link_k(ss, vs.last(), vs.len() - 1) }
+    if vs.len() == 0 { seq![] } else { links(ss, vs.drop_last(), sa) + link_k(ss, vs.last(), vs.len() - 1, sa) }
 }
 
-/// The seed state `ss`'s links for the views `vs`, as equalities.
-pub open spec fn p_link(ss: AbsSt, vs: Seq<ArgView>) -> Prem { Prem { pi: seq![], pe: links(ss, vs), pc: seq![] } }
+/// The seed state `ss`'s links for the views `vs` (`sa` stack words), as equalities.
+pub open spec fn p_link(ss: AbsSt, vs: Seq<ArgView>, sa: nat) -> Prem { Prem { pi: seq![], pe: links(ss, vs, sa), pc: seq![] } }
 
 // ---- L9: remainders, quotients, wrap ----
 

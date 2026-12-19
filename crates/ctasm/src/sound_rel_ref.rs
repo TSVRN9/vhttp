@@ -109,7 +109,7 @@ pub proof fn lemma_val_g(e: Env, f: Frame, b: AbsSt, t: MState, r: Gpr)
 }
 
 /// A stack slot `uv` describes, inside the stack and readable, has its value.
-proof fn lemma_val_s(e: Env, f: Frame, b: AbsSt, t: MState, o: i128)
+pub proof fn lemma_val_s(e: Env, f: Frame, b: AbsSt, t: MState, o: i128)
     requires desc(e, f, b, t), uvl(slot_av(b.stk, o as int)), in_slot(e, f, o as int), read64(t, addr(f, Region::Stack, o as int)) is Some,
     ensures val(e, f, b, t, Var::S(o)) == read64(t, addr(f, Region::Stack, o as int))->Some_0 as int,
 {

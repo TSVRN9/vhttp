@@ -178,6 +178,51 @@ fn dominated(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
     false
 }
 
+/// NUMB5: a row of three or more variables the windows' box alone gives: each term at its window's far end
+/// (`bw`'s one-variable rows) sums to at most 0. Such rows are redundant beside the windows; FM leaves many after a
+/// call (key_cert_fill_into after memcpy: 250, e.g. `9·r14 - 6·rax - 103·rbx + 3·r9 <= 3·2^47`), and they filled
+/// FCAP ahead of the bounds and links the loop after it needs.
+fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    if ts.len() < 3 { return false; }
+    let mut sum: i128 = c;
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let (v, a) = ts[k];
+        let b = match end_of(ws, v, a > 0) { Some(x) => x, None => return false };
+        let p = match a.checked_mul(b) { Some(p) => p, None => return false };
+        sum = match sum.checked_add(p) { Some(s) => s, None => return false };
+        k += 1;
+    }
+    sum <= 0
+}
+
+/// `v`'s least upper (`up`) or greatest lower bound among `ws`'s rows `±v + c <= 0`.
+fn end_of(ws: &Vec<Row>, v: EV, up: bool) -> Option<i128> {
+    let mut best: Option<i128> = None;
+    let mut k = 0;
+    while k < ws.len()
+        invariant k <= ws.len(),
+        decreases ws.len() - k,
+    {
+        let r = &ws[k];
+        if r.ts.len() == 1 && r.ts[0].0 == v && r.c > i128::MIN {
+            let a = r.ts[0].1;
+            if up && a == 1 {
+                let h = -r.c;
+                best = match best { Some(x) => Some(if h < x { h } else { x }), None => Some(h) };
+            } else if !up && a == -1 {
+                let l = r.c;
+                best = match best { Some(x) => Some(if l > x { l } else { x }), None => Some(l) };
+            }
+        }
+        k += 1;
+    }
+    best
+}
+
 /// `rows` entail `f` (Fourier-Motzkin; false when the search gives up).
 fn ent(rows: &Vec<Row>, f: &GF, fuel: &mut u64) -> bool {
     let ts = post_of(&f.ts);
@@ -321,18 +366,6 @@ fn cwit_of(kc: &Vec<(u64, i128)>, ke: &Vec<(u64, i128)>) -> Option<CWit> {
     Some(CWit { kc: a, ke: b })
 }
 
-fn tz(x: i128) -> u8 {
-    if x == 0 { return 64; }
-    let mut t: u8 = 0;
-    let mut y = x;
-    while t < 64 && y % 2 == 0
-        decreases 64 - t,
-    {
-        y = y / 2;
-        t += 1;
-    }
-    t
-}
 
 /// A combination of the rows `cs` of modulus at least `t` (`1 <= t <= 64`) that is `ts ≡ r (mod 2^t)`: Gaussian
 /// elimination on ±1 pivots, the combination's `kc`/`ke` its congruence witness. Two paths' congruences can differ
@@ -450,16 +483,57 @@ fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
         invariant k <= crs.len(),
         decreases crs.len() - k,
     {
-        if scale_of(&crs[k].ts, d) == 1 {
-            let z = match crs[k].r.checked_add(dc) { Some(x) => tz(x), None => 0 };
-            let t = if z < crs[k].t { z } else { crs[k].t };
-            if t > best.0 && t <= 64 {
-                match cwit_of(&crs[k].kc, &crs[k].ke) { Some(w) => { best = (t, w); }, None => {} }
+        cong0_try(&crs[k], d, dc, &mut best);
+        k += 1;
+    }
+    // NUMB5: also the sum and the difference of two congruences inside `d`'s variables (`r8 = 2j` against `rsi = 2n`:
+    // `rsi ≡ 0 (mod 2)` less `r8 ≡ 0 (mod 2)` makes `rsi != r8` a step of 2)
+    if crs.len() > 256 { return best; }
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        if crs[k].ts.len() > 0 && inside(&crs[k].ts, d) {
+            let mut l = 0;
+            while l < crs.len()
+                invariant l <= crs.len(), k < crs.len(),
+                decreases crs.len() - l,
+            {
+                if l != k && crs[l].ts.len() > 0 && inside(&crs[l].ts, d) && !meets(&crs[k].ts, &crs[l].ts) {
+                    match crow_sub2(&crs[k], 1, &crs[l]) { Some(c) => cong0_try(&c, d, dc, &mut best), None => {} }
+                    match crow_sub2(&crs[k], -1, &crs[l]) { Some(c) => cong0_try(&c, d, dc, &mut best), None => {} }
+                }
+                l += 1;
             }
         }
         k += 1;
     }
     best
+}
+
+/// `cong0`'s step: the congruence `c` on `d` exactly, if its modulus beats `best`'s.
+fn cong0_try(c: &CRow, d: &Vec<(EV, i128)>, dc: i128, best: &mut (u8, CWit)) {
+    if scale_of(&c.ts, d) == 1 {
+        let z = match c.r.checked_add(dc) { Some(x) => tz(x), None => 0 };
+        let t = if z < c.t { z } else { c.t };
+        if t > best.0 && t <= 64 {
+            match cwit_of(&c.kc, &c.ke) { Some(w) => { *best = (t, w); }, None => {} }
+        }
+    }
+}
+
+/// Every variable of `x` is one of `y`'s.
+fn inside(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(),
+        decreases x.len() - k,
+    {
+        if coef(y, x[k].0) == 0 { return false; }
+        k += 1;
+    }
+    true
 }
 
 fn clone_lfx(f: &LFX) -> LFX { LFX { ts: clone_ts(&f.ts), c: f.c } }
@@ -700,6 +774,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
         }
     }
     let (ws, nb) = if s.dead.is_none() { dnar(&p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
+    if s.dead.is_none() { csingles(&mut s.rc); }
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
 }
 
@@ -844,7 +919,6 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
     (ws, nb)
 }
 
-/// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
 /// `facts_of`'s order: 0 for two terms or fewer with unit coefficients (after the gcd), 1 for other two-term rows,
 /// 2 for the rest.
 fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
@@ -862,22 +936,40 @@ fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
     0
 }
 
-fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
-    let mut fs: Vec<GF> = Vec::new();
-    // INF-4: unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the denser and
-    // scaled combinations a projection makes, not the bounds and equalities they came from (open_ct_into: `offset +
-    // 16 <= len` and `rdx = slot` lost on the way to encrypt_rk).
-    // each row's rank once (INF-6), 3 for a row with no variable
-    let mut rk: Vec<usize> = Vec::new();
+/// At FCAP, the most facts kept on one set of variables (NUMB5: memcpy's projection leaves 91 slopes between `rbx` and
+/// `r14` alone, which filled FCAP ahead of the loop's `L0 = 8·r15`).
+const SLOPES: usize = 4;
+
+/// How many of `fs` name exactly `ts`'s variables.
+fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
+    let mut n: usize = 0;
     let mut k = 0;
-    while k < e.rows.len()
-        invariant k <= e.rows.len(), rk.len() == k,
-        decreases e.rows.len() - k,
+    while k < fs.len()
+        invariant k <= fs.len(), n <= k,
+        decreases fs.len() - k,
     {
-        let g = ts_gcd(&e.rows[k].ts);
-        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
+        let f = &fs[k].ts;
+        if f.len() == ts.len() {
+            let mut same = true;
+            let mut j = 0;
+            while j < f.len() && same
+                invariant j <= f.len(), f.len() == ts.len(),
+                decreases f.len() - j,
+            {
+                if !crate::rel_x::eq_var(f[j].0, ts[j].0) { same = false; }
+                j += 1;
+            }
+            if same { n += 1; }
+        }
         k += 1;
     }
+    n
+}
+
+/// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP.
+fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: usize)
+    requires rk.len() == e.rows.len(),
+{
     let mut pass: usize = 0;
     while pass < 3
         invariant rk.len() == e.rows.len(),
@@ -895,7 +987,9 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !has_fact(&fs, &ts, c) { fs.push(GF { ts, c }); }
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
+                        fs.push(GF { ts, c });
+                    }
                 },
                 None => {},
             }
@@ -903,6 +997,34 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         k += 1;
     }
     pass += 1;
+    }
+}
+
+/// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
+    let mut fs: Vec<GF> = Vec::new();
+    // each row's rank once (INF-6), 3 for a row with no variable; `r0` the rows in their own order (rank 0)
+    let mut rk: Vec<usize> = Vec::new();
+    let mut r0: Vec<usize> = Vec::new();
+    let mut k = 0;
+    while k < e.rows.len()
+        invariant k <= e.rows.len(), rk.len() == k, r0.len() == k,
+        decreases e.rows.len() - k,
+    {
+        let g = ts_gcd(&e.rows[k].ts);
+        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
+        r0.push(if g > 0 { 0 } else { 3 });
+        k += 1;
+    }
+    facts_pass(e, bw, &r0, &mut fs, usize::MAX);
+    if fs.len() >= FCAP {
+        // INF-4: at the cap, unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the
+        // denser and scaled combinations a projection makes, not the bounds and equalities they came from
+        // (open_ct_into: `offset + 16 <= len` and `rdx = slot` lost on the way to encrypt_rk); NUMB5: and at most
+        // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
+        // needs it).
+        fs = Vec::new();
+        facts_pass(e, bw, &rk, &mut fs, SLOPES);
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;

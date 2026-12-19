@@ -413,7 +413,7 @@ proof fn lemma_root_rel(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: n
 #[verifier::spinoff_prover]
 proof fn lemma_root_grel(e: Env, f: Frame, sym: u64, seed: Seed, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, w: Option<EdgeWit>, s: MState)
     requires
-        st_gseed(e), gseed_ok(sym, seed, at, g, w), desc(e, f, seed_state(seed), s),
+        st_gseed(e), gseed_ok(sym, seed, at, g, w), desc(e, f, seed_state(seed), s), e.seed == seed,
         entry_ok(e.img, f.b, sym, f.ret, seed, e.depth, s), f == frame_of(seed, f.b, f.ret, s),
     ensures w matches Some(EdgeWit::To { k, .. }) && (k as int) < at.len() && grel_ok(e, f, at[k as int].1@, g[k as int].rel@, s),
 {

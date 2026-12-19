@@ -440,17 +440,17 @@ fn rel_lf_x(r: &Rel, p: Var, q: Var, out: &mut Vec<LFX>)
 }
 
 /// `p_link`.
-pub fn p_link_x(ss: &AbsState, vs: &Vec<crate::seed::ArgView>) -> (r: Option<PremX>)
-    ensures r matches Some(p) ==> p@ == p_link(ss@, vs@),
+pub fn p_link_x(ss: &AbsState, vs: &Vec<crate::seed::ArgView>, sa: u64) -> (r: Option<PremX>)
+    ensures r matches Some(p) ==> p@ == p_link(ss@, vs@, sa as nat),
 {
     if ss.gpr.len() != 16 {
         return None;
     }
     let mut pe: Vec<LFX> = Vec::new();
     let mut k: usize = 0;
-    proof { assert(vlf(pe@) =~= links(ss@, vs@.subrange(0, 0))); }
+    proof { assert(vlf(pe@) =~= links(ss@, vs@.subrange(0, 0), sa as nat)); }
     while k < vs.len()
-        invariant ss.gpr@.len() == 16, k <= vs@.len(), vlf(pe@) == links(ss@, vs@.subrange(0, k as int)),
+        invariant ss.gpr@.len() == 16, k <= vs@.len(), vlf(pe@) == links(ss@, vs@.subrange(0, k as int), sa as nat),
         decreases vs@.len() - k,
     {
         let ghost o = vlf(pe@);
@@ -461,17 +461,28 @@ pub fn p_link_x(ss: &AbsState, vs: &Vec<crate::seed::ArgView>) -> (r: Option<Pre
                 return None;
             }
         }
+        if let crate::seed::ViewLen::At(crate::seed::Loc::Stack(so), z) = vs[k].len {
+            let u = match crate::taint_ops::slot_at_x(&ss.stk, so as i128) { Some(v) => uv_x(v), None => true };
+            proof { assert(crate::rel_ref::uv(crate::rel::rep_top())); }
+            if (so as u128) <= 8 * (sa as u128) && u {
+                if z <= i64::MAX as u64 {
+                    push_lf(&mut pe, t2(EV::Post(Var::S(so as i128)), z as i128, EV::Post(Var::L(k as u64)), -1), 0);
+                } else {
+                    return None;
+                }
+            }
+        }
         proof {
             let s2 = vs@.subrange(0, k + 1);
             assert(s2.drop_last() =~= vs@.subrange(0, k as int));
-            assert(vlf(pe@) =~= o + link_k(ss@, vs@[k as int], k as int));
+            assert(vlf(pe@) =~= o + link_k(ss@, vs@[k as int], k as int, sa as nat));
         }
         k += 1;
     }
     proof { assert(vs@.subrange(0, vs@.len() as int) =~= vs@); }
     let r = PremX { pi: Vec::new(), pe, pc: Vec::new() };
     proof {
-        let e = p_link(ss@, vs@);
+        let e = p_link(ss@, vs@, sa as nat);
         assert(r@.pi =~= e.pi);
         assert(r@.pe =~= e.pe);
         assert(r@.pc =~= e.pc);

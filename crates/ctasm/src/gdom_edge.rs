@@ -802,29 +802,40 @@ proof fn lemma_p_bound1(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MSta
     }
 }
 
+/// What `lemma_links` needs of view `vs[k]` at the root's entry: its length is its count times `z`, the count read
+/// from its register or (inside the argument words) its stack slot.
+pub open spec fn link_pre(e: Env, f: Frame, s: MState, v: ArgView, k: int, sa: nat) -> bool {
+    match v.len {
+        ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
+        ViewLen::At(Loc::Stack(o), z) => o <= 8 * sa ==> (k < f.views.len() && in_slot(e, f, o as int)
+            && read64(s, addr(f, Region::Stack, o as int)) is Some
+            && read64(s, addr(f, Region::Stack, o as int))->Some_0 as int * z as int == f.views[k].1),
+        _ => true,
+    }
+}
+
 /// C5 (L8's seed link): a view `At(Reg(r), z)` whose count `r` the state reads as its unsigned value and whose length
-/// is that count times `z` (the root's entry) has `z·r - L(k) == 0`.
-pub proof fn lemma_links(e: Env, f: Frame, ss: AbsSt, s: MState, vs: Seq<ArgView>)
+/// is that count times `z` (the root's entry) has `z·r - L(k) == 0`; so has a view `At(Stack(o), z)` whose count is
+/// the slot at `o` (NUMB5), inside the stack (`o <= 8·sa`, `sa` its argument words).
+pub proof fn lemma_links(e: Env, f: Frame, ss: AbsSt, s: MState, vs: Seq<ArgView>, sa: nat)
     requires
         desc(e, f, ss, s), vs.len() <= u64::MAX,
-        forall|k: int| 0 <= k < vs.len() ==> (match (#[trigger] vs[k]).len {
-            ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
-            _ => true,
-        }),
-    ensures forall|q: int| 0 <= q < links(ss, vs).len() ==> gzero(nu2(e, f, ss, s, ss, s), #[trigger] links(ss, vs)[q]),
+        forall|k: int| 0 <= k < vs.len() ==> #[trigger] link_pre(e, f, s, vs[k], k, sa),
+    ensures forall|q: int| 0 <= q < links(ss, vs, sa).len() ==> gzero(nu2(e, f, ss, s, ss, s), #[trigger] links(ss, vs, sa)[q]),
     decreases vs.len(),
 {
     hide(desc);
     if vs.len() > 0 {
         let p = vs.drop_last();
-        assert forall|k: int| 0 <= k < p.len() implies (match (#[trigger] p[k]).len {
-            ViewLen::At(Loc::Reg(r), z) => k < f.views.len() && s.gpr[gi(r)] as int * z as int == f.views[k].1,
-            _ => true,
-        }) by { assert(p[k] == vs[k]); }
-        lemma_links(e, f, ss, s, p);
+        assert forall|k: int| 0 <= k < p.len() implies #[trigger] link_pre(e, f, s, p[k], k, sa) by {
+            assert(p[k] == vs[k]);
+            assert(link_pre(e, f, s, vs[k], k, sa));
+        }
+        lemma_links(e, f, ss, s, p, sa);
         let k = vs.len() - 1;
         let n2 = nu2(e, f, ss, s, ss, s);
-        let lk = link_k(ss, vs.last(), k);
+        let lk = link_k(ss, vs.last(), k, sa);
+        assert(link_pre(e, f, s, vs[k], k, sa));
         if let ViewLen::At(Loc::Reg(r), z) = vs.last().len {
             if uv(ss.gpr[gi(r)]) {
                 assert(vs[k] == vs.last());
@@ -843,7 +854,20 @@ pub proof fn lemma_links(e: Env, f: Frame, ss: AbsSt, s: MState, vs: Seq<ArgView
                 assert(gzero(n2, lk[0]));
             }
         }
-        let ls = links(ss, p);
+        if let ViewLen::At(Loc::Stack(o), z) = vs.last().len {
+            if o <= 8 * sa && uv(slot_av(ss.stk, o as int)) {
+                assert(vs[k] == vs.last());
+                reveal(desc);
+                crate::sound_rel_ref::lemma_val_s(e, f, ss, s, o as i128);
+                let xr = read64(s, addr(f, Region::Stack, o as int))->Some_0 as int;
+                assert(n2(EV::Post(Var::S(o as i128))) == xr);
+                assert(n2(EV::Post(Var::L(k as u64))) == f.views[k].1);
+                assert(z as int * xr == xr * z as int) by (nonlinear_arith);
+                lemma_glin2(n2, EV::Post(Var::S(o as i128)), z as int, EV::Post(Var::L(k as u64)), -1);
+                assert(gzero(n2, lk[0]));
+            }
+        }
+        let ls = links(ss, p, sa);
         assert forall|q: int| 0 <= q < (ls + lk).len() implies gzero(n2, #[trigger] (ls + lk)[q]) by {
             if q < ls.len() { assert((ls + lk)[q] == ls[q]); } else { assert((ls + lk)[q] == lk[q - ls.len()]); }
         }

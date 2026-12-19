@@ -363,3 +363,72 @@ fn memcpy_tail() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// NUMB5: key_cert_fill_into's loop over `fx: &[(u64, u64)]` (rdi, rsi elements of 16) writing `es: &mut [u16]` (rdx,
+/// rcx): the index `r8 = 2j` steps by 2 and leaves at `r8 == 2m`, so `r8 + 2 <= 2m` at the head needs the parity of
+/// `2m - r8` besides `r8 != 2m`.
+#[test]
+fn elem_pair_loop() {
+    // test rsi,rsi; je 9f; mov r12,rdi; lea r15,[rsi+rsi]; lea rsi,[rcx+rcx]; xor r8d,r8d
+    // 1: mov rax,[r12+r8*8]; mov rcx,[r12+r8*8+8]; cmp rsi,r8; je 9f; mov [rdx+r8],ax; add r8,2; cmp r15,r8; jne 1b
+    // 9: ret
+    let code = [
+        0x48, 0x85, 0xf6, 0x74, 0x2a, 0x49, 0x89, 0xfc, 0x4c, 0x8d, 0x3c, 0x36, 0x48, 0x8d, 0x34, 0x09, 0x45, 0x31, 0xc0,
+        0x4b, 0x8b, 0x04, 0xc4, 0x4b, 0x8b, 0x4c, 0xc4, 0x08, 0x4c, 0x39, 0xc6, 0x74, 0x0e, 0x66, 0x42, 0x89, 0x04, 0x02,
+        0x49, 0x83, 0xc0, 0x02, 0x4d, 0x39, 0xc7, 0x75, 0xe4, 0xc3,
+    ];
+    let vs = vec![
+        view(Gpr::Rdi, ViewLen::At(Loc::Reg(Gpr::Rsi), 16)),
+        ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx), 2), secret: false, writable: true },
+    ];
+    let sd = seed(vs);
+    assert!(accepts_g(&code, &sd));
+}
+
+/// NUMB5 (C5 on the stack): a `&mut [u16]` passed on the stack (pointer at `[rsp+8]`, count at `[rsp+16]`) stores its
+/// last element; only the seed's link `2·S(16) == L(0)` bounds `2·count - 2 + 2 <= L(0)`. Control: one past the end.
+#[test]
+fn stack_len_link() {
+    // mov rcx,[rsp+16]; mov rdx,[rsp+8]; test rcx,rcx; je 1f; mov word [rdx+rcx*2-2],0; 1: ret
+    let code = [
+        0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x07, 0x66, 0xc7, 0x44, 0x4a,
+        0xfe, 0x00, 0x00, 0xc3,
+    ];
+    // the same, storing at [rdx+rcx*2]
+    let ctl = [
+        0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x06, 0x66, 0xc7, 0x04, 0x4a,
+        0x00, 0x00, 0xc3,
+    ];
+    let vs = vec![ArgView { ptr: Loc::Stack(8), len: ViewLen::At(Loc::Stack(16), 2), secret: false, writable: true }];
+    let mut sd = seed(vs);
+    sd.stack_args = 2;
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
+
+/// NUMB5: a `rep stos` into a view keeps the caller's stack slots, so the stack-passed count's link `2·S(16) == L(1)`
+/// still bounds the store after it (memcpy's `rep movsb` in key_cert_fill_into). Control: the `rep stos` writes the
+/// count's own slot first, and the store goes out of bounds.
+#[test]
+fn rep_keeps_slots() {
+    // xor ecx,ecx; rep stosb; mov rcx,[rsp+16]; mov rdx,[rsp+8]; test rcx,rcx; je 1f; mov word [rdx+rcx*2-2],0; 1: ret
+    let code = [
+        0x31, 0xc9, 0xf3, 0xaa, 0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x07,
+        0x66, 0xc7, 0x44, 0x4a, 0xfe, 0x00, 0x00, 0xc3,
+    ];
+    // lea rdi,[rsp+16]; mov ecx,8; rep stosb; then the same
+    let ctl = [
+        0x48, 0x8d, 0x7c, 0x24, 0x10, 0xb9, 0x08, 0x00, 0x00, 0x00, 0xf3, 0xaa, 0x48, 0x8b, 0x4c, 0x24, 0x10, 0x48, 0x8b,
+        0x54, 0x24, 0x08, 0x48, 0x85, 0xc9, 0x74, 0x07, 0x66, 0xc7, 0x44, 0x4a, 0xfe, 0x00, 0x00, 0xc3,
+    ];
+    let vs = vec![
+        ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true },
+        ArgView { ptr: Loc::Stack(8), len: ViewLen::At(Loc::Stack(16), 2), secret: false, writable: true },
+    ];
+    let mut sd = seed(vs);
+    sd.stack_args = 2;
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
