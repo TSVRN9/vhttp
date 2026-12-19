@@ -116,7 +116,7 @@ pub proof fn lemma_step_alu_mov_glue(e: Env, f: Frame, pc: u64, n: nat, i: Instr
     ensures
         s1_alu_mov(s, n).rip == wrap(f.b + nx_alu_mov(pc, n)),
         1 <= n <= MAX_LEN,
-        step(ctx_of(e.img, f.b), s) == match exec_alu_mov(i, s1_alu_mov(s, n)) {
+        step(ctx_of(e.img, e.seed, f.b), s) == match exec_alu_mov(i, s1_alu_mov(s, n)) {
             None => StepOut::Fault,
             Some((t, ev)) => StepOut::Next(t, ev_alu_mov(s, s1_alu_mov(s, n), i, ev)),
         },
@@ -1075,7 +1075,7 @@ pub proof fn lemma_one_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                 assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
                 k1_alu_mov(e, f, pc, n, i, a1, s1);
                 let t = exec_alu_mov(i, s1)->Some_0.0;
-                let ctx = crate::theorem::ctx_of(e.img, f.b);
+                let ctx = crate::theorem::ctx_of(e.img, e.seed, f.b);
                 lemma_desc_rip(e, f, a, s, s1);
                 crate::sound_rel_acc::lemma_rel_ok_same(e, f, a, a, s, s1);
                 assert(exec_alu_mov(i, s1) == crate::sem::exec_instr(ctx, i, s1));
@@ -1141,7 +1141,7 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
                 let (t2, l2) = exec_alu_mov(i, u2)->Some_0;
                 assert(s1.rip == s2.rip);
                 assert(ev_alu_mov(s1, u1, i, l1) == ev_alu_mov(s2, u2, i, l2));
-                let ctx = crate::theorem::ctx_of(e.img, f.b);
+                let ctx = crate::theorem::ctx_of(e.img, e.seed, f.b);
                 assert(exec_alu_mov(i, u1) == crate::sem::exec_instr(ctx, i, u1));
                 assert(exec_alu_mov(i, u2) == crate::sem::exec_instr(ctx, i, u2));
                 lemma_fin1(e, f, ctx, i, nx, a, u1);

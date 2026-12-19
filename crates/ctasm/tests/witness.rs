@@ -63,7 +63,7 @@ fn seed_p(views: Vec<ArgView>, pubs: &[Gpr]) -> Seed {
     let mut pub_bytes: Vec<(Loc, u8)> =
         views.iter().filter_map(|v| match v.len { ViewLen::At(l, _) => Some((l, 8u8)), _ => None }).collect();
     pub_bytes.extend(pubs.iter().map(|r| (Loc::Reg(*r), 8u8)));
-    Seed { pub_bytes, views, stack_args: 0 }
+    Seed { pub_bytes, views, stack_args: 0, term_ar: vec![] }
 }
 
 fn fixed(n: u64) -> Vec<ArgView> {

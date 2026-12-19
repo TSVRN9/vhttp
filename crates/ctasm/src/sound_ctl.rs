@@ -21,7 +21,7 @@ use crate::rel::rel_ok;
 #[cfg(verus_keep_ghost)]
 use crate::sound_rel_acc::{lemma_agree_rel, lemma_desc_rel, lemma_rel_ok_same};
 #[cfg(verus_keep_ghost)]
-use crate::seed::{read64, user_top, wrap};
+use crate::seed::{read64, user_top, wrap, Seed};
 #[cfg(verus_keep_ghost)]
 use crate::seed_wit::lemma_gpr_of;
 #[cfg(verus_keep_ghost)]
@@ -227,10 +227,12 @@ pub proof fn lemma_target_pc_ctl(f: Frame, v: AbsVal, y: u64)
 // ---- the run context ----
 
 /// A terminal entry point's symbol value is in `ctx_of`'s `term` at `b`.
-pub proof fn lemma_term_ctl(img: Image, b: u64, x: u64)
+pub proof fn lemma_term_ctl(img: Image, seed: Seed, b: u64, x: u64)
     requires is_term(img, x),
-    ensures ctx_of(img, b).term.contains(wrap(b + x)),
+    ensures ctx_of(img, seed, b).term.dom().contains(wrap(b + x)),
+        ctx_of(img, seed, b).term[wrap(b + x)] == crate::theorem::term_n(img, crate::theorem::ar_rows(seed), x, img.syms@.len()),
 {
+    reveal(crate::theorem::term_map);
     let k = choose|k: int| 0 <= k < img.syms@.len() && #[trigger] img.syms@[k].value == x
         && (crate::elf::v0_path(img.syms@[k].name@) matches Some(p) && crate::theorem::terminal_paths().contains(p));
     let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::terminal_paths().contains(p);
@@ -242,6 +244,9 @@ pub proof fn lemma_term_ctl(img: Image, b: u64, x: u64)
     assert(ms[idx] == wrap(b + x));
     ms.to_set_ensures();
     assert(ms.to_set().contains(ms[idx]));
+    lemma_wrap_add(b + x, -(b as int));
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 0x1_0000_0000_0000_0000nat);
+    assert(wrap(wrap(b + x) as int - b as int) == x);
 }
 
 /// An element of a filtered sequence is an element of the sequence.
@@ -264,10 +269,11 @@ pub proof fn lemma_filter_in<A>(s: Seq<A>, p: spec_fn(A) -> bool, i: int)
 }
 
 /// The converse of `lemma_term_ctl`: an address `ctx_of` treats as terminal is a terminal symbol's value.
-pub proof fn lemma_term_conv_ctl(img: Image, b: u64, x: u64)
-    requires ctx_of(img, b).term.contains(wrap(b + x)),
+pub proof fn lemma_term_conv_ctl(img: Image, seed: Seed, b: u64, x: u64)
+    requires ctx_of(img, seed, b).term.dom().contains(wrap(b + x)),
     ensures is_term(img, x),
 {
+    reveal(crate::theorem::term_map);
     let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::terminal_paths().contains(p);
     let at = |s: crate::elf::Sym| wrap(b as int + s.value as int);
     let fs = img.syms@.filter(pred);
@@ -284,29 +290,24 @@ pub proof fn lemma_term_conv_ctl(img: Image, b: u64, x: u64)
 }
 
 /// A terminal call's leaked arguments agree when `post` let it through.
-pub proof fn lemma_term_args_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState)
-    requires agree(e, f, a, s1, s2), term_args_pub(a), a.gpr.len() == 16,
-    ensures crate::sem::term_args(s1) == crate::sem::term_args(s2),
+pub proof fn lemma_term_args_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, n: nat)
+    requires agree(e, f, a, s1, s2), term_args_pub(a, n), a.gpr.len() == 16,
+    ensures crate::sem::term_args(s1, n) == crate::sem::term_args(s2, n),
 {
-    assert(lanes_eq(a.gpr[7].sec, s1.gpr[7], s2.gpr[7]));
-    assert(lanes_eq(a.gpr[6].sec, s1.gpr[6], s2.gpr[6]));
-    assert(lanes_eq(a.gpr[2].sec, s1.gpr[2], s2.gpr[2]));
-    assert(lanes_eq(a.gpr[1].sec, s1.gpr[1], s2.gpr[1]));
-    assert(lanes_eq(a.gpr[8].sec, s1.gpr[8], s2.gpr[8]));
-    assert(lanes_eq(a.gpr[9].sec, s1.gpr[9], s2.gpr[9]));
-    crate::sound::lemma_lanes_all(s1.gpr[7], s2.gpr[7]);
-    crate::sound::lemma_lanes_all(s1.gpr[6], s2.gpr[6]);
-    crate::sound::lemma_lanes_all(s1.gpr[2], s2.gpr[2]);
-    crate::sound::lemma_lanes_all(s1.gpr[1], s2.gpr[1]);
-    crate::sound::lemma_lanes_all(s1.gpr[8], s2.gpr[8]);
-    crate::sound::lemma_lanes_all(s1.gpr[9], s2.gpr[9]);
+    if n > 0 { assert(lanes_eq(a.gpr[7].sec, s1.gpr[7], s2.gpr[7])); crate::sound::lemma_lanes_all(s1.gpr[7], s2.gpr[7]); }
+    if n > 1 { assert(lanes_eq(a.gpr[6].sec, s1.gpr[6], s2.gpr[6])); crate::sound::lemma_lanes_all(s1.gpr[6], s2.gpr[6]); }
+    if n > 2 { assert(lanes_eq(a.gpr[2].sec, s1.gpr[2], s2.gpr[2])); crate::sound::lemma_lanes_all(s1.gpr[2], s2.gpr[2]); }
+    if n > 3 { assert(lanes_eq(a.gpr[1].sec, s1.gpr[1], s2.gpr[1])); crate::sound::lemma_lanes_all(s1.gpr[1], s2.gpr[1]); }
+    if n > 4 { assert(lanes_eq(a.gpr[8].sec, s1.gpr[8], s2.gpr[8])); crate::sound::lemma_lanes_all(s1.gpr[8], s2.gpr[8]); }
+    if n > 5 { assert(lanes_eq(a.gpr[9].sec, s1.gpr[9], s2.gpr[9])); crate::sound::lemma_lanes_all(s1.gpr[9], s2.gpr[9]); }
+    assert(crate::sem::term_args(s1, n) =~= crate::sem::term_args(s2, n));
 }
 
 /// A declassify shim's symbol value is in `ctx_of`'s `declass` at `b`, with its width.
-pub proof fn lemma_declass_ctl(img: Image, b: u64, x: u64)
+pub proof fn lemma_declass_ctl(img: Image, seed: Seed, b: u64, x: u64)
     requires crate::theorem::decl_w(img, x) is Some,
-    ensures ctx_of(img, b).declass.dom().contains(wrap(b + x)),
-        ctx_of(img, b).declass[wrap(b + x)] == crate::theorem::decl_w(img, x)->Some_0,
+    ensures ctx_of(img, seed, b).declass.dom().contains(wrap(b + x)),
+        ctx_of(img, seed, b).declass[wrap(b + x)] == crate::theorem::decl_w(img, x)->Some_0,
 {
     let k = choose|k: int| #[trigger] crate::theorem::shim_at(img, k, x, crate::theorem::decl_w(img, x)->Some_0);
     let pred = |s: crate::elf::Sym| crate::elf::v0_path(s.name@) matches Some(p) && crate::theorem::is_declassify(p)
@@ -361,11 +362,11 @@ proof fn lemma_far_ctl(b: u64, ok: u64, oj: u64, d: int)
 }
 
 /// An 8-byte read at a RELATIVE slot `rel_alone` admits overlaps no import slot (`sem_ctl::hits_slot`).
-pub proof fn lemma_no_hit_ctl(img: Image, b: u64, k: int, xa: u64)
+pub proof fn lemma_no_hit_ctl(img: Image, seed: Seed, b: u64, k: int, xa: u64)
     requires 0 <= k < img.rels@.len(), rel_alone(img, k), xa == wrap(b + img.rels@[k].off),
-    ensures !hits_slot(ctx_of(img, b), xa),
+    ensures !hits_slot(ctx_of(img, seed, b), xa),
 {
-    let c = ctx_of(img, b);
+    let c = ctx_of(img, seed, b);
     if hits_slot(c, xa) {
         let d = choose|d: int| -7 <= d <= 7 && c.import_slots.contains(#[trigger] crate::sem_core::wrap(xa as int + d));
         lemma_cwrap(xa + d);
@@ -405,7 +406,7 @@ pub open spec fn mt_ctl(t: Target, b: u64) -> Target {
 pub proof fn lemma_tgt1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, t: Target, next: u64)
     requires opnd_ok(e), desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + next), tpc_ctl(e, a, t, next) is Some,
     ensures
-        target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s) matches Some((y, _)) && y == wrap(f.b + tpc_ctl(e, a, t, next)->Some_0),
+        target_of(ctx_of(e.img, e.seed, f.b), mt_ctl(t, f.b), s) matches Some((y, _)) && y == wrap(f.b + tpc_ctl(e, a, t, next)->Some_0),
         t matches Target::Ind(o) ==> rv(s, o, Width::W8) == wrap(f.b + tpc_ctl(e, a, t, next)->Some_0),
 {
     match t {
@@ -427,7 +428,7 @@ pub proof fn lemma_tgt1_ctl(e: Env, f: Frame, a: AbsSt, s: MState, t: Target, ne
 proof fn lemma_tgt1_mem_ctl(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next: u64)
     requires opnd_ok(e), desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + next), ind_target(e, a, Opnd::Mem(m), next) is Some,
     ensures
-        target_of(ctx_of(e.img, f.b), Target::Ind(Opnd::Mem(m)), s) matches Some((y, _))
+        target_of(ctx_of(e.img, e.seed, f.b), Target::Ind(Opnd::Mem(m)), s) matches Some((y, _))
             && y == wrap(f.b + ind_target(e, a, Opnd::Mem(m), next)->Some_0),
         rv(s, Opnd::Mem(m), Width::W8) == wrap(f.b + ind_target(e, a, Opnd::Mem(m), next)->Some_0),
 {
@@ -442,7 +443,7 @@ proof fn lemma_tgt1_mem_ctl(e: Env, f: Frame, a: AbsSt, s: MState, m: Mem, next:
         && forall|j: int| 0 <= j < 8 ==> #[trigger] crate::sound::in_reg(e, f, r, o + j);
     assert(o == lo);
     let k = choose|k: int| 0 <= k < img.rels@.len() && #[trigger] img.rels@[k].off == lo && rel_alone(img, k);
-    lemma_no_hit_ctl(img, f.b, k, xa);
+    lemma_no_hit_ctl(img, e.seed, f.b, k, xa);
     let v = load(e, a, r, rg, Width::W8);
     assert(v == ptr_at(Region::Image, ad as int));
     let y = read_opnd(s, Opnd::Mem(m), Width::W8, s.rip)->Some_0.0;
@@ -455,8 +456,8 @@ pub proof fn lemma_tgt2_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, 
     requires opnd_ok(e), desc(e, f, a, s1), desc(e, f, a, s2), agree(e, f, a, s1, s2), s1.rip == wrap(f.b + next),
         s2.rip == s1.rip, tpc_ctl(e, a, t, next) is Some, rel_ok(e, f, a, s1), rel_ok(e, f, a, s2),
     ensures
-        target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s1) matches Some((y1, l1))
-            && target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), s2) matches Some((y2, l2)) && y1 == y2 && l1 == l2,
+        target_of(ctx_of(e.img, e.seed, f.b), mt_ctl(t, f.b), s1) matches Some((y1, l1))
+            && target_of(ctx_of(e.img, e.seed, f.b), mt_ctl(t, f.b), s2) matches Some((y2, l2)) && y1 == y2 && l1 == l2,
         t matches Target::Ind(o) ==> rv(s1, o, Width::W8) == rv(s2, o, Width::W8),
 {
     lemma_tgt1_ctl(e, f, a, s1, t, next);
@@ -709,7 +710,7 @@ pub proof fn lemma_parts_ctl(r: u64, d1: u64, d2: u64, v1: Seq<Leak>, v2: Seq<Le
 
 proof fn lemma_one_nop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, n: nat, succ: Seq<(u64, AbsSt)>)
     requires pre1_ctl(e, f, pc, a, s, Instr::Nop, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Nop, n, succ);
@@ -720,7 +721,7 @@ proof fn lemma_one_nop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, n: na
 proof fn lemma_two_nop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, n: nat, succ: Seq<(u64, AbsSt)>)
     requires pre1_ctl(e, f, pc, a, s1, Instr::Nop, n, succ), pre1_ctl(e, f, pc, a, s2, Instr::Nop, n, succ),
         agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s1, Instr::Nop, n, succ);
@@ -732,7 +733,7 @@ proof fn lemma_two_nop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
 
 proof fn lemma_one_jmp_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, t: Target, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s, Instr::Jmp { t }, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Jmp { t }, n, succ);
@@ -741,7 +742,7 @@ proof fn lemma_one_jmp_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, t: Ta
     let u = s1_ctl(s, n);
     lemma_tgt1_ctl(e, f, a, u, t, next);
     assert(crate::sound::moved(Instr::Jmp { t }, f.b) == Instr::Jmp { t: mt_ctl(t, f.b) });
-    let y = target_of(ctx_of(e.img, f.b), mt_ctl(t, f.b), u)->Some_0.0;
+    let y = target_of(ctx_of(e.img, e.seed, f.b), mt_ctl(t, f.b), u)->Some_0.0;
     let w = with_rsp_rip(u, rsp_of(u), y);
     assert(w.gpr =~= u.gpr);
     lemma_desc_same_ctl(e, f, a, u, w);
@@ -753,14 +754,14 @@ proof fn lemma_two_jmp_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Jmp { t }, n, succ),
         pre1_ctl(e, f, pc, a, s2, Instr::Jmp { t }, n, succ), agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s1, Instr::Jmp { t }, n, succ);
     lemma_pre_ctl(e, f, pc, a, s2, Instr::Jmp { t }, n, succ);
     reveal(post_ctl);
     let next = (pc + n) as u64;
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
     lemma_tgt2_ctl(e, f, a, u1, u2, t, next);
@@ -830,7 +831,7 @@ pub proof fn lemma_cond_eq_ctl(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MStat
 #[verifier::spinoff_prover]
 proof fn lemma_one_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, t: u64, n: nat, succ: Seq<(u64, AbsSt)>)
     requires pre1_ctl(e, f, pc, a, s, Instr::Jcc { c, t }, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -846,7 +847,7 @@ proof fn lemma_one_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Co
     let b = cond(c, u.flags)->Some_0;
     let w = with_rsp_rip(u, rsp_of(u), if b { wrap(f.b + t) } else { u.rip });
     assert(w.gpr =~= u.gpr);
-    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s, c, wrap(f.b + t), n, b);
+    lemma_jcc_step_ctl(ctx_of(e.img, e.seed, f.b), s, c, wrap(f.b + t), n, b);
     lemma_refine_desc_ctl(e, f, a, u, c, b);
     lemma_desc_same_ctl(e, f, refine(a, c, b), u, w);
     if b { assert(at_succ(e, f, succ, 0, w)); } else { assert(at_succ(e, f, succ, 1, w)); }
@@ -887,7 +888,7 @@ proof fn lemma_two_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     succ: Seq<(u64, AbsSt)>)
     requires pre1_ctl(e, f, pc, a, s1, Instr::Jcc { c, t }, n, succ), pre1_ctl(e, f, pc, a, s2, Instr::Jcc { c, t }, n, succ),
         agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -909,8 +910,8 @@ proof fn lemma_two_jcc_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     let y = if b { wrap(f.b + t) } else { u1.rip };
     let (w1, w2) = (with_rsp_rip(u1, rsp_of(u1), y), with_rsp_rip(u2, rsp_of(u2), y));
     assert(w1.gpr =~= u1.gpr && w2.gpr =~= u2.gpr);
-    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s1, c, wrap(f.b + t), n, b);
-    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s2, c, wrap(f.b + t), n, b);
+    lemma_jcc_step_ctl(ctx_of(e.img, e.seed, f.b), s1, c, wrap(f.b + t), n, b);
+    lemma_jcc_step_ctl(ctx_of(e.img, e.seed, f.b), s2, c, wrap(f.b + t), n, b);
     let r = refine(a, c, b);
     lemma_jcc_states_ctl(e, f, a, u1, u2, c, b, w1, w2);
     let j: int = if b { 0 } else { 1 };
@@ -955,18 +956,18 @@ pub proof fn lemma_call_post_ctl(e: Env, f: Frame, a: AbsSt, t: Target, next: u6
 #[verifier::spinoff_prover]
 proof fn lemma_one_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, t: Target, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s, Instr::Call { t }, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Call { t }, n, succ);
     reveal(post_ctl);
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     let next = (pc + n) as u64;
     let mi = Instr::Call { t: mt_ctl(t, f.b) };
     assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
     if term_ctl(e, t) {
-        if let Target::Direct(x) = t { lemma_term_ctl(e.img, f.b, x); }
-    } else if crate::sem::call_target(mi) matches Some(z) && c.term.contains(z) {
+        if let Target::Direct(x) = t { lemma_term_ctl(e.img, e.seed, f.b, x); }
+    } else if crate::sem::call_target(mi) matches Some(z) && c.term.dom().contains(z) {
     } else {
         let u = s1_ctl(s, n);
         let a0 = AbsSt { cmp: None, ..a };
@@ -989,23 +990,49 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ),
         pre1_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ), agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     hide(crate::sound::cmp_ok);
     lemma_pre_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ);
     lemma_pre_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ);
     reveal(post_ctl);
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     let next = (pc + n) as u64;
     let mi = Instr::Call { t: mt_ctl(t, f.b) };
     assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
     if term_ctl(e, t) {
-        if let Target::Direct(x) = t { lemma_term_ctl(e.img, f.b, x); }
-        lemma_term_args_ctl(e, f, a, s1, s2);
-    } else if crate::sem::call_target(mi) matches Some(z) && c.term.contains(z) {
-        if let Target::Direct(x) = t { lemma_term_conv_ctl(e.img, f.b, x); }
+        if let Target::Direct(x) = t {
+            lemma_term_ctl(e.img, e.seed, f.b, x);
+            let k = crate::theorem::term_n(e.img, crate::theorem::ar_rows(e.seed), x, e.img.syms@.len());
+            lemma_term_args_ctl(e, f, a, s1, s2, k);
+        }
+    } else if crate::sem::call_target(mi) matches Some(z) && c.term.dom().contains(z) {
+        if let Target::Direct(x) = t { lemma_term_conv_ctl(e.img, e.seed, f.b, x); }
     } else {
+        lemma_two_go_ctl(e, f, pc, a, s1, s2, t, n, succ);
+    }
+}
+
+/// `lemma_two_call_ctl` for a call that does not halt (split from it for its rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_two_go_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, t: Target, n: nat,
+    succ: Seq<(u64, AbsSt)>)
+    requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ),
+        pre1_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ), agree(e, f, a, s1, s2), !term_ctl(e, t),
+        !(crate::sem::call_target(Instr::Call { t: mt_ctl(t, f.b) }) matches Some(z) && ctx_of(e.img, e.seed, f.b).term.dom().contains(z)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
+{
+    hide(crate::decode::encodes);
+    hide(crate::sound::cmp_ok);
+    lemma_pre_ctl(e, f, pc, a, s1, Instr::Call { t }, n, succ);
+    lemma_pre_ctl(e, f, pc, a, s2, Instr::Call { t }, n, succ);
+    reveal(post_ctl);
+    let c = ctx_of(e.img, e.seed, f.b);
+    let next = (pc + n) as u64;
+    let mi = Instr::Call { t: mt_ctl(t, f.b) };
+    assert(crate::sound::moved(Instr::Call { t }, f.b) == mi);
+    {
         let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
         let a0 = AbsSt { cmp: None, ..a };
         lemma_agree_same_ctl(e, f, a, s1, s2, u1, u2);
@@ -1037,7 +1064,7 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
         } else {
             if let Some(wd) = dw_ctl(e, t) {
                 if let Target::Direct(x) = t {
-                    lemma_declass_ctl(e.img, f.b, x);
+                    lemma_declass_ctl(e.img, e.seed, f.b, x);
                     assert(crate::sem::call_target(mi) == Some(wrap(f.b + x)));
                 }
                 assert(dz && dwz == wd && d1 == d2 && wd != Width::W16);
@@ -1059,7 +1086,7 @@ proof fn lemma_two_call_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
 
 proof fn lemma_one_ret_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s, Instr::Ret, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Ret, n, succ);
@@ -1099,7 +1126,7 @@ proof fn lemma_ret_root_ctl(e: Env, f: Frame, a: AbsSt, u: MState, w: MState)
 proof fn lemma_two_ret_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Ret, n, succ), pre1_ctl(e, f, pc, a, s2, Instr::Ret, n, succ),
         agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -1151,7 +1178,7 @@ proof fn lemma_two_ret_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
 
 proof fn lemma_one_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, o: Opnd, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s, Instr::Push { src: o }, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     lemma_pre_ctl(e, f, pc, a, s, Instr::Push { src: o }, n, succ);
@@ -1172,7 +1199,7 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
     succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Push { src: o }, n, succ),
         pre1_ctl(e, f, pc, a, s2, Instr::Push { src: o }, n, succ), agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -1210,7 +1237,7 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
 
 proof fn lemma_one_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, o: Opnd, n: nat, succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s, Instr::Pop { dst: o }, n, succ),
-    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)),
+    ensures ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -1242,7 +1269,7 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
     succ: Seq<(u64, AbsSt)>)
     requires opnd_ok(e), pre1_ctl(e, f, pc, a, s1, Instr::Pop { dst: o }, n, succ),
         pre1_ctl(e, f, pc, a, s2, Instr::Pop { dst: o }, n, succ), agree(e, f, a, s1, s2),
-    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)),
+    ensures ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)),
 {
     hide(crate::decode::encodes);
     hide(desc);
@@ -1301,7 +1328,7 @@ proof fn lemma_one_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState)
                     Instr::Pop { dst } => lemma_one_pop_ctl(e, f, pc, a, s, dst, n, succ),
                     _ => { reveal(post_ctl); },
                 }
-                assert(ok1_ctl(e, f, succ, step(ctx_of(e.img, f.b), s)));
+                assert(ok1_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s)));
             }
         }
     }
@@ -1326,7 +1353,7 @@ proof fn lemma_two_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MSta
                     Instr::Pop { dst } => lemma_two_pop_ctl(e, f, pc, a, s1, s2, dst, n, succ),
                     _ => { reveal(post_ctl); },
                 }
-                assert(ok2_ctl(e, f, succ, step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)));
+                assert(ok2_ctl(e, f, succ, step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)));
             }
         }
     }

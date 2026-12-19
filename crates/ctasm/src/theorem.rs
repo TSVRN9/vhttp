@@ -80,11 +80,59 @@ pub open spec fn decl_w(img: Image, x: u64) -> Option<Width> {
     else { None }
 }
 
-/// The run context at base `b`: the addresses of terminal and declassify symbols, and the import slots.
-pub open spec fn ctx_of(img: Image, b: u64) -> Ctx {
+/// The seed's terminal-arity rows, as views: (a dumped instance's mangled name, its argument words).
+pub open spec fn ar_rows(seed: Seed) -> Seq<(Seq<u8>, nat)> {
+    seed.term_ar@.map_values(|r: (Vec<u8>, u64)| (r.0@, r.1 as nat))
+}
+
+/// The most argument words any of the first `j` rows of name `name` gives, capped at 6; `None` if no row has it.
+pub open spec fn row_n(rows: Seq<(Seq<u8>, nat)>, name: Seq<u8>, j: nat) -> Option<nat>
+    decreases j,
+{
+    if j == 0 || j > rows.len() { None } else {
+        let r = row_n(rows, name, (j - 1) as nat);
+        let v = if rows[j - 1].1 > 6 { 6 } else { rows[j - 1].1 };
+        if rows[j - 1].0 == name { match r { Some(u) => Some(if u > v { u } else { v }), None => Some(v) } } else { r }
+    }
+}
+
+/// The argument registers a call to symbol `name` hands over: its dumped FnAbi's argument words (`seed_core::inst_n`,
+/// rustc's answer), or all six psABI registers if no dump has the symbol.
+pub open spec fn sym_n(rows: Seq<(Seq<u8>, nat)>, name: Seq<u8>) -> nat {
+    match row_n(rows, name, rows.len()) { Some(v) => v, None => 6 }
+}
+
+/// The argument registers a terminal call to image offset `x` hands over: the most `sym_n` of the first `k`
+/// terminal symbols there gives (symbols folded to one address share its code).
+#[verifier::opaque]
+pub open spec fn term_n(img: Image, rows: Seq<(Seq<u8>, nat)>, x: u64, k: nat) -> nat
+    decreases k,
+{
+    if k == 0 || k > img.syms@.len() { 0 } else {
+        let s = img.syms@[k - 1];
+        let r = term_n(img, rows, x, (k - 1) as nat);
+        if s.value == x && (v0_path(s.name@) matches Some(p) && terminal_paths().contains(p)) {
+            let v = sym_n(rows, s.name@);
+            if v > r { v } else { r }
+        } else { r }
+    }
+}
+
+/// The terminal symbols' addresses at base `b`, each with the argument registers a call there hands over (opaque:
+/// only a call step reads it, through `sound_ctl::lemma_term_ctl` and `lemma_term_conv_ctl`).
+#[verifier::opaque]
+pub open spec fn term_map(img: Image, rows: Seq<(Seq<u8>, nat)>, b: u64) -> Map<u64, nat> {
+    Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p))
+        .map_values(|s: Sym| wrap(b as int + s.value as int)).to_set(),
+        |a: u64| term_n(img, rows, wrap(a as int - b as int), img.syms@.len()))
+}
+
+/// The run context at base `b` for `seed`: the terminal addresses with their argument registers (`term_map`), the
+/// declassify symbols' addresses with their widths, and the import slots.
+pub open spec fn ctx_of(img: Image, seed: Seed, b: u64) -> Ctx {
     let at = |s: Sym| wrap(b as int + s.value as int);
     Ctx {
-        term: img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && terminal_paths().contains(p)).map_values(at).to_set(),
+        term: term_map(img, ar_rows(seed), b),
         declass: Map::new(img.syms@.filter(|s: Sym| v0_path(s.name@) matches Some(p) && is_declassify(p)
             && declass_arg_w(s.name@) is Some).map_values(at).to_set(), |a: u64| decl_w(img, wrap(a as int - b as int))->Some_0),
         import_slots: img.rels@.filter(|r: Rel| r.kind is GlobDat || r.kind is JumpSlot)
@@ -113,10 +161,10 @@ pub open spec fn same_obs(x: RunOut, y: RunOut) -> bool {
 /// **CT over the machine code** of the root at symbol value `sym` with seed `seed` and stack depth `d`.
 pub open spec fn ct_asm(img: Image, sym: u64, seed: Seed, d: nat) -> bool {
     forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
-        #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
+        #![trigger run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) ==> {
-            let r1 = run_root(ctx_of(img, b), s1, ret, rsp(s1), n);
-            let r2 = run_root(ctx_of(img, b), s2, ret, rsp(s2), n);
+            let r1 = run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n);
+            let r2 = run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n);
             !(r1.outcome is Faulted) && !(r2.outcome is Faulted) && same_obs(r1, r2)
         }
 }

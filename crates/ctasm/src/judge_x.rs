@@ -34,9 +34,10 @@ pub open spec fn rel_free(img: Image, o: int, n: int) -> bool {
 }
 
 /// The segment `seg_idx` picks for image offset `o` at base 0.
-fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
+pub fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
     ensures r matches Some(k) ==> k < img.segs@.len() && seg_hit(*img, 0, k as int, o as int)
         && seg_idx(*img, 0, o as int, img.segs@.len()) == k as int,
+        r is None ==> !covers(*img, 0, o as int),
 {
     let mut n = img.segs.len();
     while n > 0
@@ -51,8 +52,9 @@ fn seg_of_x(img: &Image, o: u64) -> (r: Option<usize>)
 }
 
 /// The byte the loader leaves at image offset `o` before relocation, if a segment covers it.
-fn seg_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
+pub fn seg_byte_x(img: &Image, o: u64) -> (r: Option<u8>)
     ensures r matches Some(b) ==> covers(*img, 0, o as int) && mem_byte(*img, 0, o as int, 0) == Some(b),
+        r is None ==> !covers(*img, 0, o as int),
 {
     match seg_of_x(img, o) {
         None => None,

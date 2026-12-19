@@ -329,13 +329,14 @@ proof fn lemma_edge_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
 {
     hide(crate::judge_post::post);
     hide(desc);
+    hide(ctx_of);
     let (c, w, dst, src) = (i->Cmov_c, i->Cmov_w, i->Cmov_dst, i->Cmov_src);
     let b = succ[j].1;
     let n2 = nu2(e, f, a, s, b, t);
     if let (Width::W8, Opnd::Reg(y), Some((p, q))) = (w, src, cmp_vars(a.cmp)) {
         if cmov_pair(cmp_vars(a.cmp), dst, y) && uvl(var_av(b.gpr, b.stk, p)) && uvl(var_av(b.gpr, b.stk, q)) {
             lemma_desc_parts_ctl(e, f, a, s);
-            lemma_cmov_exec(ctx_of(e.img, f.b), s, c, w, dst, src, n, t);
+            lemma_cmov_exec(ctx_of(e.img, e.seed, f.b), s, c, w, dst, src, n, t);
             lemma_gpr_of(dst);
             lemma_gpr_of(y);
             assert(gpr_index(y) != gpr_index(dst));

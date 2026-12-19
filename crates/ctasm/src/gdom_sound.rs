@@ -45,7 +45,7 @@ pub open spec fn grel_ok(e: Env, f: Frame, a: AbsSt, g: GRelS, s: MState) -> boo
 pub open spec fn gctx(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int) -> bool {
     &&& insn_at(e.img, pc) == Some((i, n)) && post(e, i, pc, n, a) == Some(succ)
     &&& at_pc(e, f, pc, s) && desc(e, f, a, s) && crate::rel::rel_ok(e, f, a, s)
-    &&& step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t
+    &&& step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t
     &&& at_succ(e, f, succ, j, t)
 }
 
@@ -60,7 +60,7 @@ pub open spec fn g_one(e: Env, f: Frame, pc: u64, a: AbsSt, ga: GRelS, s: MState
         None => true,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
-            Some(succ) => (at_pc(e, f, pc, s) && desc(e, f, a, s) && crate::rel::rel_ok(e, f, a, s) && grel_ok(e, f, a, ga, s)) ==> match step(ctx_of(e.img, f.b), s) {
+            Some(succ) => (at_pc(e, f, pc, s) && desc(e, f, a, s) && crate::rel::rel_ok(e, f, a, s) && grel_ok(e, f, a, ga, s)) ==> match step(ctx_of(e.img, e.seed, f.b), s) {
                 StepOut::Next(t, _) => forall|j: int| #[trigger] at_succ(e, f, succ, j, t) ==> {
                     let n2 = nu2(e, f, a, s, succ[j].1, t);
                     prem_holds(n2, gprem(e, i, pc, n, a, ga, j, succ[j].1)) && ne_ok(n2, ne_lin(i, pc, n, a, j, succ[j].1))

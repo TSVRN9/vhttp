@@ -8,7 +8,7 @@ use crate::post_xm::{gpr_x, ind_target_x, pop_x, push_x, rd_x, set_gpr_x, target
 use crate::post_xv::cond_t_x;
 use crate::refine_ctl_x::refine_x;
 use crate::taint_ops::clone_state;
-use crate::v0_path_x::{decl_w_x, sym_at_x};
+use crate::v0_path_x::{decl_w_x, sym_at_x, term_n_x};
 use crate::post_xv::wmask_x;
 #[cfg(verus_keep_ghost)]
 use crate::judge::env;
@@ -68,8 +68,10 @@ pub fn post_ctl_x(img: &Image, seed: &Seed, depth: u64, i: Instr, next: u64, a: 
             }
         },
         Instr::Call { t: Target::Direct(x) } => if sym_at_x(img, x, false) {
-            if gpr_x(a, Gpr::Rdi).sec == 0 && gpr_x(a, Gpr::Rsi).sec == 0 && gpr_x(a, Gpr::Rdx).sec == 0
-                && gpr_x(a, Gpr::Rcx).sec == 0 && gpr_x(a, Gpr::R8).sec == 0 && gpr_x(a, Gpr::R9).sec == 0 {
+            let k = term_n_x(img, seed, x);
+            if (k < 1 || gpr_x(a, Gpr::Rdi).sec == 0) && (k < 2 || gpr_x(a, Gpr::Rsi).sec == 0)
+                && (k < 3 || gpr_x(a, Gpr::Rdx).sec == 0) && (k < 4 || gpr_x(a, Gpr::Rcx).sec == 0)
+                && (k < 5 || gpr_x(a, Gpr::R8).sec == 0) && (k < 6 || gpr_x(a, Gpr::R9).sec == 0) {
                 none_x()
             } else {
                 None
