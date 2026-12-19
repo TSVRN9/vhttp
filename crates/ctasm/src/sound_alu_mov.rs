@@ -1147,8 +1147,6 @@ proof fn lemma_two_alu_mov_a(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2
         k2_post_alu_mov(e, f, i, nx_alu_mov(pc, n), AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
         !doit(i) ==> data_operands(i, s1_alu_mov(s1, n)) == data_operands(i, s1_alu_mov(s2, n)),
 {
-    hide(desc);
-    hide(agree);
     lemma_step_alu_mov_glue(e, f, pc, n, i, s1);
     lemma_step_alu_mov_glue(e, f, pc, n, i, s2);
     let nx = nx_alu_mov(pc, n);
