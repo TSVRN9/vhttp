@@ -764,7 +764,7 @@ fn dnar(p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>, b: &AbsSt
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
 /// `facts_of`'s rows of `lo` to `hi` variables, in order, while `fs` is below FCAP.
-fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, lo: usize, hi: usize) {
+fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, lo: usize, hi: usize, lim: usize) {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < FCAP
         invariant k <= e.rows.len(),
@@ -777,7 +777,9 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, lo: usize, hi: usize) {
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c) && !has_fact(fs, &ts, c) { fs.push(GF { ts, c }); }
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
+                        fs.push(GF { ts, c });
+                    }
                 },
                 None => {},
             }
@@ -786,9 +788,39 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>, lo: usize, hi: usize) {
     }
 }
 
+/// At FCAP, the most facts kept on one set of variables (NUMB5: memcpy's projection leaves 91 slopes between `rbx` and
+/// `r14` alone, which filled FCAP ahead of the loop's `L0 = 8·r15`).
+const SLOPES: usize = 4;
+
+/// How many of `fs` name exactly `ts`'s variables.
+fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
+    let mut n: usize = 0;
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(), n <= k,
+        decreases fs.len() - k,
+    {
+        let f = &fs[k].ts;
+        if f.len() == ts.len() {
+            let mut same = true;
+            let mut j = 0;
+            while j < f.len() && same
+                invariant j <= f.len(), f.len() == ts.len(),
+                decreases f.len() - j,
+            {
+                if !crate::rel_x::eq_var(f[j].0, ts[j].0) { same = false; }
+                j += 1;
+            }
+            if same { n += 1; }
+        }
+        k += 1;
+    }
+    n
+}
+
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF> = Vec::new();
-    facts_pass(e, bw, &mut fs, 0, usize::MAX);
+    facts_pass(e, bw, &mut fs, 0, usize::MAX, usize::MAX);
     if fs.len() >= FCAP {
         // NUMB5: at the cap, fewer variables first, so it keeps the bounds and links (`r8 + 2 <= r15`, `L0 = 8·r15`)
         // ahead of the many-variable by-products a callee's projection leaves (key_cert_fill_into after memcpy)
@@ -798,7 +830,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
             invariant 1 <= nv <= 6,
             decreases 6 - nv,
         {
-            facts_pass(e, bw, &mut fs, nv, if nv == 5 { usize::MAX } else { nv });
+            facts_pass(e, bw, &mut fs, nv, if nv == 5 { usize::MAX } else { nv }, SLOPES);
             nv += 1;
         }
     }

@@ -334,6 +334,26 @@ proof fn lemma_slots_n(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem,
     }
 }
 
+/// A `rep` keeps the slots `rep_hit` spares (`sound_sse_rep::lemma_rep_spare`).
+#[verifier::spinoff_prover]
+proof fn lemma_spare_rep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, p: i128)
+    requires
+        kall(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
+        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !rep_hit(e, i, a, p as int), in_slot(e, f, p as int),
+    ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
+{
+    hide(step);
+    hide(at_pc);
+    lemma_exec_keep(e, f, pc, s, i, n, t);
+    let u = s1_alu_mov(s, n);
+    let ctx = ctx_of(e.img, f.b);
+    let l = crate::sem::exec_instr(ctx, i, u)->Some_0.1;
+    let (w, movs) = match i { Instr::RepMovs { w } => (w, true), Instr::RepStos { w } => (w, false), _ => (Width::W1, true) };
+    assert(i == crate::sound_sse_rep::rep_instr(w, movs));
+    assert(crate::sem_str::exec_str(ctx, i, u) == Some((t, l)));
+    crate::sound_sse_rep::lemma_rep_spare(e, f, a, s, u, w, movs, ctx, t, l, p);
+}
+
 /// A variable `kill_keep` spares is unchanged by the step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, v: Var)
@@ -348,7 +368,9 @@ pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: 
     match v {
         Var::G(r) => lemma_gpr_of(r),
         Var::S(p) => {
-            if in_slot(e, f, p as int) {
+            if in_slot(e, f, p as int) && kall(i) {
+                lemma_spare_rep(e, f, pc, a, s, i, n, t, p);
+            } else if in_slot(e, f, p as int) {
                 match kst(i) {
                     None => {
                         assert(t.mem == s.mem);

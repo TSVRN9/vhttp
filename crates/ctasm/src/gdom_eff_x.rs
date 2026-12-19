@@ -371,7 +371,7 @@ fn gkill_x(i: Instr, sa: Option<Option<(Region, Range)>>, nb: u64, sk: Option<Op
         a.gpr@.len() == 16, pc + n <= u64::MAX,
         sa == st_acc(e, i, (pc + n) as u64, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
         sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
-        sk == st_acc_k(e, i, (pc + n) as u64, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
+        sk == st_acc_k(e, i, (pc + n) as u64, a@), nk == crate::rel_keep::k_nb(i),
         sk matches Some(Some((_, rg))) ==> rg.hi + nk <= i128::MAX,
     ensures r == gkill(e, i, pc, n, a@)(v),
 {
@@ -472,7 +472,7 @@ pub fn p_frame_x(img: &Image, seed: &Seed, depth: u64, i: Instr, pc: u64, n: u64
             pr == (|v: Var| crate::gdom_prem::gkeep(a@, b@, k, v) || len_keep(a@, b@, k, v)), fm == (|v: Var| eq0(d2(EV::Post(v), EV::Pre(v)), 0)),
             sa == st_acc(e, i, next, a@), crate::rel_mem::st_mem(i) matches Some((_, w)) ==> nb == w,
             sa matches Some(Some((_, rg))) ==> rg.hi + nb <= i128::MAX,
-            sk == st_acc_k(e, i, next, a@), crate::rel_keep::kst(i) matches Some((_, w)) ==> nk == w,
+            sk == st_acc_k(e, i, next, a@), nk == crate::rel_keep::k_nb(i),
             sk matches Some(Some((_, rg))) ==> rg.hi + nk <= i128::MAX,
             lfs(pe@) == gv.take(j as int).filter(pr).map_values(fm),
         decreases tot - j,

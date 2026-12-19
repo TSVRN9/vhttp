@@ -801,6 +801,51 @@ pub proof fn lemma_rep_gpr(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, w
     }
 }
 
+/// One run's `rep` keeps the stack slot at `p` when it is outside the destination's span `[rdi.lo, h)` on the stack
+/// (`rel_keep::rep_hit`'s spare case; `post_rep` keeps the same slots).
+#[verifier::spinoff_prover]
+pub proof fn lemma_rep_spare(e: Env, f: Frame, a: AbsSt, s: MState, u: MState, w: Width, movs: bool, ctx: Ctx, t: MState, l: Seq<Leak>,
+    p: i128)
+    requires desc(e, f, a, s), rel_ok(e, f, a, s), post_rep(e, a, w, movs) is Some, s.gpr.len() == 16,
+        u.gpr == s.gpr, u.mem == s.mem, u.wr == s.wr, exec_str(ctx, rep_instr(w, movs), u) == Some((t, l)),
+        in_reg(e, f, Region::Stack, p as int), in_reg(e, f, Region::Stack, p + 7),
+        rep_reg(e, a, Gpr::Rdi, width_bytes(w) as int, true) matches Some((r, h))
+            && !(r is Stack && p < h && gpr(a, Gpr::Rdi).range.lo < p + 8),
+    ensures read64(t, addr(f, Region::Stack, p as int)) == read64(s, addr(f, Region::Stack, p as int)),
+{
+    lemma_rep_shape(e, a, w, movs);
+    let eb = width_bytes(w);
+    assert(1 <= eb <= 8);
+    assert(gpr_index(Gpr::Rcx) == 1 && gpr_index(Gpr::Rsi) == 6 && gpr_index(Gpr::Rdi) == 7);
+    let k = s.gpr[1] as nat;
+    let n = (k * eb) as nat;
+    let x = s.gpr[7];
+    let (r, h) = rep_reg(e, a, Gpr::Rdi, eb as int, true)->Some_0;
+    let lo = gpr(a, Gpr::Rdi).range.lo;
+    let sl = (p, a.gpr[0]);
+    if k == 0 {
+        assert(t == u);
+    } else {
+        assert(n > 0) by (nonlinear_arith) requires k > 0, eb >= 1, n == k * eb;
+        let o = lemma_rep_reg(e, f, a, s, Gpr::Rdi, eb, true, x, k);
+        lemma_span_mapped(e, f, s, r, o, x, n);
+        lemma_mapped_dom(s, x, n);
+        if movs {
+            let os = lemma_rep_reg(e, f, a, s, Gpr::Rsi, eb, false, s.gpr[6], k);
+            lemma_span_mapped(e, f, s, rep_reg(e, a, Gpr::Rsi, eb as int, false)->Some_0.0, os, s.gpr[6], n);
+            lemma_copy_props(s.mem, s.gpr[6], x, k, eb);
+        } else {
+            lemma_fill_props(s.mem, x, k, eb, s.gpr[0] as nat % wmod(w));
+        }
+        lemma_rep_exec(ctx, u, w, movs);
+        let m = rep_m(s, w, movs);
+        assert(rep_m(u, w, movs) == m);
+        assert(t == rep_t(u, rep_g(u, w, movs), m));
+        lemma_rep_kept(e, f, s, m, r, o, x, n, lo, h, sl);
+        assert(read64(t, addr(f, Region::Stack, p as int)) == read64(MState { mem: m, ..s }, addr(f, Region::Stack, p as int)));
+    }
+}
+
 /// `rep movs` / `rep stos` in a pair of related runs.
 #[verifier::spinoff_prover]
 pub proof fn lemma_op_rep(e: Env, f: Frame, a: AbsSt, s1: MState, s2: MState, nx: u64, ctx: Ctx, w: Width, movs: bool)

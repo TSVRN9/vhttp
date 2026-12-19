@@ -278,6 +278,33 @@ pub fn cdiv(x: i128, g: i128) -> i128
 /// Inequality rows, equality rows, congruence rows; a contradiction found on the way; the fuel left.
 pub struct Sys { pub ri: Vec<Row>, pub re: Vec<Row>, pub rc: Vec<CRow>, pub dead: Option<Row>, pub fuel: u64 }
 
+/// `ts` with each variable once and no zero term (NUMB5: `add %r15,%r15`'s effect names `Pre(r15)` twice, and `coef`
+/// reads only the first, so the elimination dropped every `r15` fact).
+fn merge_ts(ts: &Vec<(EV, i128)>) -> Option<Vec<(EV, i128)>> {
+    let mut m: Vec<(EV, i128)> = Vec::new();
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if !ev_add(&mut m, ts[k].0, ts[k].1) { return None; }
+        k += 1;
+    }
+    let mut out: Vec<(EV, i128)> = Vec::new();
+    let mut k = 0;
+    while k < m.len()
+        invariant k <= m.len(),
+        decreases m.len() - k,
+    {
+        if m[k].1 != 0 {
+            if !sm(m[k].1) { return None; }
+            out.push(m[k]);
+        }
+        k += 1;
+    }
+    Some(out)
+}
+
 fn unit(k: usize) -> Vec<(u64, i128)> {
     let mut v: Vec<(u64, i128)> = Vec::new();
     v.push((k as u64, 1));
@@ -314,7 +341,7 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
         let f = &p.pi[k];
         let sk = k < skip.len() && skip[k];
         if !sk && lf_ok(f) {
-            ri.push(Row { ts: clone_ts(&f.ts), c: f.c, li: unit(k), le: Vec::new() });
+            match merge_ts(&f.ts) { Some(ts) => ri.push(Row { ts, c: f.c, li: unit(k), le: Vec::new() }), None => {} }
         }
         k += 1;
     }
@@ -326,7 +353,9 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
     {
         let f = &p.pe[k];
         let se = k < skip_e.len() && skip_e[k];
-        if !se && lf_ok(f) { re.push(Row { ts: clone_ts(&f.ts), c: f.c, li: Vec::new(), le: unit(k) }); }
+        if !se && lf_ok(f) {
+            match merge_ts(&f.ts) { Some(ts) => re.push(Row { ts, c: f.c, li: Vec::new(), le: unit(k) }), None => {} }
+        }
         k += 1;
     }
     let mut rc: Vec<CRow> = Vec::new();
@@ -336,7 +365,9 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
         decreases p.pc.len() - k,
     {
         let f = &p.pc[k];
-        if f.t <= 64 && sm(f.r) { rc.push(CRow { ts: clone_ts(&f.ts), r: f.r, t: f.t, kc: unit(k), ke: Vec::new() }); }
+        if f.t <= 64 && sm(f.r) {
+            match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r: f.r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
+        }
         k += 1;
     }
     Sys { ri, re, rc, dead: None, fuel }
