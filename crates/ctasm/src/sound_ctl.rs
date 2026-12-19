@@ -985,6 +985,67 @@ proof fn lemma_step_pop_ctl(ctx: crate::sem::Ctx, s: MState, o: Opnd, n: nat)
     hide(crate::sem::exec_str);
 }
 
+/// The operand-level facts of two runs' `push`: the read, then the pushed value and stack, standalone.
+#[verifier::spinoff_prover]
+proof fn lemma_push_core_ctl(e: Env, f: Frame, a0: AbsSt, u1: MState, u2: MState, o: Opnd, next: u64)
+    requires opnd_ok(e), desc(e, f, a0, u1), desc(e, f, a0, u2), agree(e, f, a0, u1, u2), a0.cmp is None,
+        u1.rip == wrap(f.b + next), u2.rip == u1.rip, rel_ok(e, f, a0, u1), rel_ok(e, f, a0, u2),
+        gpr(a0, Gpr::Rsp).sec == 0, rd(e, a0, o, Width::W8, next) is Some,
+        push(e, a0, rd(e, a0, o, Width::W8, next)->Some_0, next) is Some,
+    ensures ({
+        let v = rd(e, a0, o, Width::W8, next)->Some_0;
+        let y1 = read_opnd(u1, o, Width::W8, u1.rip)->Some_0.0;
+        let y2 = read_opnd(u2, o, Width::W8, u2.rip)->Some_0.0;
+        &&& read_opnd(u1, o, Width::W8, u1.rip) is Some && read_opnd(u2, o, Width::W8, u2.rip) is Some
+        &&& read_opnd(u1, o, Width::W8, u1.rip)->Some_0.1 == read_opnd(u2, o, Width::W8, u2.rip)->Some_0.1
+        &&& push64(u1, y1) is Some && push64(u2, y2) is Some
+        &&& push64(u1, y1)->Some_0.1 == push64(u2, y2)->Some_0.1
+        &&& desc(e, f, push(e, a0, v, next)->Some_0, push64(u1, y1)->Some_0.0)
+        &&& desc(e, f, push(e, a0, v, next)->Some_0, push64(u2, y2)->Some_0.0)
+        &&& agree(e, f, push(e, a0, v, next)->Some_0, push64(u1, y1)->Some_0.0, push64(u2, y2)->Some_0.0)
+    }),
+{
+    let v = rd(e, a0, o, Width::W8, next)->Some_0;
+    lemma_rd12_ctl(e, f, a0, u1, u2, o, Width::W8, next);
+    let y1 = read_opnd(u1, o, Width::W8, u1.rip)->Some_0.0;
+    let y2 = read_opnd(u2, o, Width::W8, u2.rip)->Some_0.0;
+    lemma_push1_ctl(e, f, a0, u1, v, y1, next);
+    lemma_push1_ctl(e, f, a0, u2, v, y2, next);
+    lemma_push2_ctl(e, f, a0, u1, u2, v, y1, y2, next);
+}
+
+/// The operand-level facts of two runs' `pop`, standalone.
+#[verifier::spinoff_prover]
+proof fn lemma_pop_core_ctl(e: Env, f: Frame, a0: AbsSt, u1: MState, u2: MState, o: Opnd, next: u64)
+    requires opnd_ok(e), desc(e, f, a0, u1), desc(e, f, a0, u2), agree(e, f, a0, u1, u2), a0.cmp is None,
+        u1.rip == wrap(f.b + next), u2.rip == u1.rip, rel_ok(e, f, a0, u1), rel_ok(e, f, a0, u2),
+        gpr(a0, Gpr::Rsp).sec == 0, pop(e, a0, next) is Some,
+        wr(e, pop(e, a0, next)->Some_0.1, o, Width::W8, pop(e, a0, next)->Some_0.0, next) is Some,
+    ensures ({
+        let (v, a1) = pop(e, a0, next)->Some_0;
+        let (y1, q1, l1) = pop64(u1)->Some_0;
+        let (y2, q2, l2) = pop64(u2)->Some_0;
+        let a2 = wr(e, a1, o, Width::W8, v, next)->Some_0;
+        &&& pop64(u1) is Some && pop64(u2) is Some && l1 == l2
+        &&& write_opnd(q1, o, Width::W8, y1, u1.rip) is Some && write_opnd(q2, o, Width::W8, y2, u2.rip) is Some
+        &&& write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.1 == write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.1
+        &&& desc(e, f, a2, write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.0)
+        &&& desc(e, f, a2, write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.0)
+        &&& agree(e, f, a2, write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.0, write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.0)
+    }),
+{
+    lemma_pop1_ctl(e, f, a0, u1, next);
+    lemma_pop1_ctl(e, f, a0, u2, next);
+    lemma_pop2_ctl(e, f, a0, u1, u2, next);
+    let (v, a1) = pop(e, a0, next)->Some_0;
+    let (y1, q1, l1) = pop64(u1)->Some_0;
+    let (y2, q2, l2) = pop64(u2)->Some_0;
+    crate::sound_rel::lemma_seed_rel(e, f, a1, q1);
+    crate::sound_rel::lemma_seed_rel(e, f, a1, q2);
+    lemma_wr12_ctl(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next);
+    assert(u1.rip == wrap(f.b + next) && u2.rip == wrap(f.b + next));
+}
+
 /// The two runs' `rdi` after a call: either the `Declass` events part, or `rdi` agrees where the successor makes it
 /// public.
 #[verifier::spinoff_prover]
@@ -1186,33 +1247,20 @@ proof fn lemma_two_push_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2:
 {
     hide(crate::sem::step);
     hide(crate::decode::encodes);
-    hide(desc);
-    hide(agree);
-    hide(crate::judge_post::vt_ok);
-    hide(crate::sem::exec_alu);
-    hide(crate::sem::exec_mov);
-    hide(crate::sem::exec_shift);
-    hide(crate::sem::exec_arith);
-    hide(crate::sem::exec_flag);
-    hide(crate::sem::exec_sse);
-    hide(crate::sem::exec_str);
     two_prep_ctl(e, f, pc, a, s1, s2, Instr::Push { src: o }, n, succ);
     let next = (pc + n) as u64;
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     let a0 = AbsSt { cmp: None, ..a };
+    assert(crate::judge_post::post_data(e, Instr::Push { src: o }, next, a0) is Some);
     let v = rd(e, a0, o, Width::W8, next)->Some_0;
-    lemma_rd12_ctl(e, f, a0, u1, u2, o, Width::W8, next);
-    let y1 = read_opnd(u1, o, Width::W8, u1.rip)->Some_0.0;
-    let y2 = read_opnd(u2, o, Width::W8, u2.rip)->Some_0.0;
-    lemma_push1_ctl(e, f, a0, u1, v, y1, next);
-    lemma_push1_ctl(e, f, a0, u2, v, y2, next);
-    lemma_push2_ctl(e, f, a0, u1, u2, v, y1, y2, next);
+    lemma_push_core_ctl(e, f, a0, u1, u2, o, next);
     crate::sound_fact::lemma_fin_id(e, Instr::Push { src: o }, next, a, push(e, a0, v, next)->Some_0);
+    let (y1, y2) = (read_opnd(u1, o, Width::W8, u1.rip)->Some_0.0, read_opnd(u2, o, Width::W8, u2.rip)->Some_0.0);
     let (p1, p2) = (push64(u1, y1)->Some_0.0, push64(u2, y2)->Some_0.0);
     assert(crate::sound::moved(Instr::Push { src: o }, f.b) == Instr::Push { src: o });
     lemma_step_push_ctl(ctx_of(e.img, f.b), s1, o, n);
     lemma_step_push_ctl(ctx_of(e.img, f.b), s2, o, n);
-    assert(crate::sem::data_operands(Instr::Push { src: o }, u1) == crate::sem::data_operands(Instr::Push { src: o }, u2));
+    assert(crate::doit::doit(Instr::Push { src: o }));
     assert(at_succ(e, f, succ, 0, p1) && at_succ(e, f, succ, 0, p2) && agree(e, f, succ[0].1, p1, p2));
 }
 
@@ -1254,36 +1302,20 @@ proof fn lemma_two_pop_ctl(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: 
 {
     hide(crate::sem::step);
     hide(crate::decode::encodes);
-    hide(desc);
-    hide(agree);
-    hide(crate::judge_post::vt_ok);
-    hide(crate::sem::exec_alu);
-    hide(crate::sem::exec_mov);
-    hide(crate::sem::exec_shift);
-    hide(crate::sem::exec_arith);
-    hide(crate::sem::exec_flag);
-    hide(crate::sem::exec_sse);
-    hide(crate::sem::exec_str);
     two_prep_ctl(e, f, pc, a, s1, s2, Instr::Pop { dst: o }, n, succ);
     let next = (pc + n) as u64;
     let (u1, u2) = (s1_ctl(s1, n), s1_ctl(s2, n));
     let a0 = AbsSt { cmp: None, ..a };
-    lemma_pop1_ctl(e, f, a0, u1, next);
-    lemma_pop1_ctl(e, f, a0, u2, next);
-    lemma_pop2_ctl(e, f, a0, u1, u2, next);
-    let (v, a1) = pop(e, a0, next)->Some_0;
+    lemma_pop_core_ctl(e, f, a0, u1, u2, o, next);
     crate::sound_fact::lemma_fin_id(e, Instr::Pop { dst: o }, next, a, crate::judge_post::post_data(e, Instr::Pop { dst: o }, next, a0)->Some_0);
     let (y1, q1, l1) = pop64(u1)->Some_0;
     let (y2, q2, l2) = pop64(u2)->Some_0;
-    crate::sound_rel::lemma_seed_rel(e, f, a1, q1);
-    crate::sound_rel::lemma_seed_rel(e, f, a1, q2);
-    lemma_wr12_ctl(e, f, a1, q1, q2, o, Width::W8, v, y1, y2, next);
     let w1 = write_opnd(q1, o, Width::W8, y1, u1.rip)->Some_0.0;
     let w2 = write_opnd(q2, o, Width::W8, y2, u2.rip)->Some_0.0;
     assert(crate::sound::moved(Instr::Pop { dst: o }, f.b) == Instr::Pop { dst: o });
     lemma_step_pop_ctl(ctx_of(e.img, f.b), s1, o, n);
     lemma_step_pop_ctl(ctx_of(e.img, f.b), s2, o, n);
-    assert(crate::sem::data_operands(Instr::Pop { dst: o }, u1) == crate::sem::data_operands(Instr::Pop { dst: o }, u2));
+    assert(crate::doit::doit(Instr::Pop { dst: o }));
     assert(at_succ(e, f, succ, 0, w1) && at_succ(e, f, succ, 0, w2) && agree(e, f, succ[0].1, w1, w2));
 }
 
