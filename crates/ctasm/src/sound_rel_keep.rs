@@ -273,9 +273,9 @@ proof fn lemma_fk(ctx: Ctx, i: Instr, u: MState, t: MState, l: Seq<crate::sem::L
 #[verifier::spinoff_prover]
 pub proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
-        crate::sem::exec_instr(ctx_of(e.img, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
+        crate::sem::exec_instr(ctx_of(e.img, e.seed, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
         s1_alu_mov(s, n).rip == wrap(f.b + (pc + n) as u64),
 {
     hide(crate::sem::exec_instr);
@@ -291,7 +291,7 @@ pub proof fn lemma_exec_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: 
 #[verifier::spinoff_prover]
 proof fn lemma_step_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), kcls(i), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
         gfr(i, s, t),
         kall(i) || (kst(i) is None && t.mem == s.mem)
@@ -302,8 +302,8 @@ proof fn lemma_step_keep(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat,
     hide(at_pc);
     lemma_exec_keep(e, f, pc, s, i, n, t);
     let u = s1_alu_mov(s, n);
-    let l = crate::sem::exec_instr(ctx_of(e.img, f.b), i, u)->Some_0.1;
-    lemma_fk(ctx_of(e.img, f.b), i, u, t, l);
+    let l = crate::sem::exec_instr(ctx_of(e.img, e.seed, f.b), i, u)->Some_0.1;
+    lemma_fk(ctx_of(e.img, e.seed, f.b), i, u, t, l);
     if let Some((m, nb)) = kst(i) {
         assert(ea(u, m, u.rip) == ea(s, m, wrap(f.b + (pc + n) as u64)));
     }
@@ -339,7 +339,7 @@ proof fn lemma_slots_n(e: Env, f: Frame, a: AbsSt, s: MState, t: MState, m: Mem,
 pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, v: Var)
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !kill_keep(e, i, (pc + n) as u64, a)(v),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, !kill_keep(e, i, (pc + n) as u64, a)(v),
     ensures same_at(e, f, s, t, v),
 {
     hide(step);
@@ -372,7 +372,7 @@ pub proof fn lemma_same_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: 
 proof fn lemma_keep_kept(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, b: AbsSt, b2: AbsSt)
     requires
         kcls(i), at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), desc(e, f, a, s), rel_ok(e, f, a, s), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, b.gpr.len() == 16, b2.gpr == b.gpr, b2.stk == b.stk,
         b2.rel == rel_post_keep(e, i, pc, n, a, b),
     ensures rel_ok(e, f, b2, t),
 {
@@ -401,7 +401,7 @@ pub proof fn lemma_rel_keep(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: I
     requires
         kcls(i), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
     hide(post);

@@ -363,8 +363,8 @@ proof fn lemma_fv_imul(c: Ctx, i: Instr, u: MState, t: MState)
 #[verifier::spinoff_prover]
 pub proof fn lemma_exec_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), alu_cls(i),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
-    ensures crate::sem::exec_instr(ctx_of(e.img, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+    ensures crate::sem::exec_instr(ctx_of(e.img, e.seed, f.b), i, s1_alu_mov(s, n)) matches Some((t2, _)) && t2 == t,
 {
     hide(crate::sem::exec_instr);
     hide(crate::sem::data_operands);
@@ -376,7 +376,7 @@ pub proof fn lemma_exec_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: n
 #[verifier::spinoff_prover]
 pub proof fn lemma_step_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState)
     requires at_pc(e, f, pc, s), insn_at(e.img, pc) == Some((i, n)), alu_cls(i), s.gpr.len() == 16,
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures frame_alu(i, s, t), val_alu(i, s, t),
 {
     hide(step);
@@ -387,7 +387,7 @@ pub proof fn lemma_step_alu(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: n
     hide(crate::sem_arith::exec_arith);
     hide(frame_alu);
     hide(val_alu);
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     let u = s1_alu_mov(s, n);
     lemma_exec_alu(e, f, pc, s, i, n, t);
     match i {
@@ -1169,7 +1169,7 @@ pub proof fn lemma_rel_alu(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: In
     requires
         alu_cls(i), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
     hide(insn_at);

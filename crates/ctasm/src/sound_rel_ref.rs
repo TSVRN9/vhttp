@@ -310,7 +310,7 @@ pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t,
     ensures
         t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2, succ[0].0 == tg, succ[1].0 == (pc + n) as u64, cond(c, s.flags) is Some,
         t.rip == if cond(c, s.flags)->Some_0 { wrap(f.b + tg) } else { wrap(f.b + ((pc + n) as u64)) },
@@ -327,7 +327,7 @@ pub proof fn lemma_jcc_w(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
     let u = s1_ctl(s, n);
     lemma_cond_some_ctl(e, f, a, u, c);
     let bb = cond(c, u.flags)->Some_0;
-    lemma_jcc_step_ctl(ctx_of(e.img, f.b), s, c, wrap(f.b + tg), n, bb);
+    lemma_jcc_step_ctl(ctx_of(e.img, e.seed, f.b), s, c, wrap(f.b + tg), n, bb);
     assert(t.gpr =~= s.gpr);
 }
 
@@ -337,7 +337,7 @@ pub proof fn lemma_jcc_t(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures
         t.gpr == s.gpr, t.mem == s.mem, succ.len() == 2,
         (pc + n < two64() && tg != (pc + n) as u64) ==> cond(c, s.flags) == Some(j == 0),
@@ -370,7 +370,7 @@ proof fn lemma_rel_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, 
     requires
         insn_at(e.img, pc) == Some((Instr::Jcc { c, t: tg }, n)), post(e, Instr::Jcc { c, t: tg }, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, Instr::Jcc { c, t: tg }, pc, n, a, succ, j), t),
 {
     hide(desc);
@@ -481,7 +481,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     requires
         i is Cmov, insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
     hide(desc);
@@ -489,7 +489,7 @@ proof fn lemma_rel_cmov(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     hide(step);
     let (c, w, dst, src) = (i->Cmov_c, i->Cmov_w, i->Cmov_dst, i->Cmov_src);
     lemma_desc_parts_ctl(e, f, a, s);
-    lemma_cmov_exec(ctx_of(e.img, f.b), s, c, w, dst, src, n, t);
+    lemma_cmov_exec(ctx_of(e.img, e.seed, f.b), s, c, w, dst, src, n, t);
     let kill = Some(Var::G(dst));
     lemma_gpr_of(dst);
     assert forall|r: Gpr| kill != Some(Var::G(r)) implies #[trigger] t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int] by {
@@ -567,7 +567,7 @@ pub proof fn lemma_rel_refine(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i:
     requires
         i is Jcc || i is Cmov, insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ),
         at_pc(e, f, pc, s), desc(e, f, a, s), rel_ok(e, f, a, s),
-        step(ctx_of(e.img, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
+        step(ctx_of(e.img, e.seed, f.b), s) matches StepOut::Next(t1, _) && t1 == t, at_succ(e, f, succ, j, t),
     ensures rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
 {
     if let Instr::Jcc { c, t: tg } = i {

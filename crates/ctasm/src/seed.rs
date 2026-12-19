@@ -58,7 +58,9 @@ pub struct ArgView { pub ptr: Loc, pub len: ViewLen, pub secret: bool, pub writa
 
 /// A root's seed: the public scalar arguments' locations with their public low bytes, the views, and the number
 /// of 8-byte stack argument slots above the return address.
-pub struct Seed { pub pub_bytes: Vec<(Loc, u8)>, pub views: Vec<ArgView>, pub stack_args: u64 }
+/// `term_ar` holds, per dumped instance of the root's crate, its mangled name and argument words
+/// (`seed_core::term_rows`): what a terminal call hands over (`theorem::ctx_of`).
+pub struct Seed { pub pub_bytes: Vec<(Loc, u8)>, pub views: Vec<ArgView>, pub stack_args: u64, pub term_ar: Vec<(Vec<u8>, u64)> }
 
 /// The seed of root `insts[i]` (CTASM-R12): psABI integer registers in pass-mode order over `abi`, a view per
 /// reference argument, secret iff `ctmir::pipeline::declared(m, pol, i)` marks it; `None` for any pass mode or

@@ -18,6 +18,7 @@ fn fixture_rejects() {
         pub_bytes: vec![],
         views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: true, writable: false }],
         stack_args: 0,
+        term_ar: vec![],
     };
     let e = infer(&img, sym, &seed, 10_000_000).err().expect("must reject");
     let m = String::from_utf8_lossy(&e).to_string();
@@ -99,7 +100,7 @@ fn red_zone_leaf_depth() {
         relro_lo: 0,
         relro_hi: 0,
     };
-    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0, term_ar: vec![] };
     let c = infer(&img, 0x1000, &seed, 100_000).ok().expect("infers");
     assert_eq!(c.depth, 128);
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
@@ -114,7 +115,7 @@ fn imm_compare_kills_edge() {
     let code = vec![0x31, 0xd2, 0x48, 0x83, 0xfa, 0x40, 0x75, 0x02, 0x8a, 0x02, 0xc3];
     let n = code.len() as u64;
     let img = Image { segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
-    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0, term_ar: vec![] };
     let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
@@ -128,7 +129,7 @@ fn empty_window_kills_edge() {
     let code = vec![0x31, 0xd2, 0x48, 0x85, 0xd2, 0x75, 0x01, 0xc3, 0x8a, 0x02, 0xc3];
     let n = code.len() as u64;
     let img = Image { segs: vec![Seg { vaddr: 0x1000, data: code, memsz: n, r: true, w: false, x: true }], syms: vec![], rels: vec![], relro_lo: 0, relro_hi: 0 };
-    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0 };
+    let seed = Seed { pub_bytes: vec![], views: vec![], stack_args: 0, term_ar: vec![] };
     let c = infer(&img, 0x1000, &seed, 1_000_000).unwrap_or_else(|e| panic!("{}", String::from_utf8_lossy(&e)));
     assert!(ctasm::judge::check_cert(&img, 0x1000, &seed, &c));
 }
@@ -173,6 +174,7 @@ fn len_to_num_frame() {
         pub_bytes: vec![],
         views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }],
         stack_args: 0,
+        term_ar: vec![],
     };
     let c = match infer(&img, 0x1000, &seed, 100_000) { Ok(c) => c, Err(e) => panic!("{}", String::from_utf8_lossy(&e)) };
     assert!(!c.g.is_empty()); // the gdom carries it
@@ -200,6 +202,7 @@ fn cmov_min_frame() {
             ArgView { ptr: Loc::Reg(Gpr::Rdx), len: ViewLen::At(Loc::Reg(Gpr::Rcx), 1), secret: false, writable: true },
         ],
         stack_args: 0,
+        term_ar: vec![],
     };
     let c = match infer(&img, 0x1000, &seed, 100_000) { Ok(c) => c, Err(e) => panic!("{}", String::from_utf8_lossy(&e)) };
     assert!(!c.g.is_empty()); // the gdom carries it
@@ -236,6 +239,7 @@ fn wrap_seed() -> Seed {
         pub_bytes: vec![(Loc::Reg(Gpr::Rdx), 8)],
         views: vec![ArgView { ptr: Loc::Reg(Gpr::Rdi), len: ViewLen::At(Loc::Reg(Gpr::Rsi), 1), secret: false, writable: true }],
         stack_args: 0,
+        term_ar: vec![],
     }
 }
 

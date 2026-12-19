@@ -380,7 +380,10 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   Each is `-> !` in std. A symbol is matched by its v0 path with crate disambiguators ignored (`ctasm::elf::v0_path`,
   a small spec of the v0 grammar's `N`/`C`/`I` productions). The claim covers each run up to its first terminal
   call. ctmir's `ct_runs` likewise constrains completed runs only. Reaching a terminal call is governed by the branch
-  rule, so two public-equal runs halt at the same step.
+  rule, so two public-equal runs halt at the same step. The halt leaks the argument registers the callee takes
+  (`sem::term_args`): its FnAbi's argument words (`seed_core::inst_n`, rustc's answer through ct-dump's `fn_abi` and
+  `mangled` rows; ct-dump also dumps the lang-item panic fns `Assert` terminators call), the most over the terminal
+  symbols at that address, and all six psABI registers when no dump has a row for the symbol (`theorem::term_n`).
 - **Declassify** (CTASM-R13). Each `<crate>::ct::declassify` shim becomes `#[inline(never)]` and is used only at
   integer or `bool` types (the 10 call sites today: `bool` and `u64`). At a call to one, the checker:
   1. checks that the callee's decoded body is a register copy from the first argument's lanes to `rax`'s, then
@@ -434,8 +437,8 @@ The hypotheses of `entry_ok` mirror ctmir's `wt_args`, and `pub_eq` mirrors `pub
 - the declassify calls are bound to the dumps (`decl_bind::decl_bound`, CTASM-STMT2):
   - every direct call to a declassify shim in the image lies in the one symbol of a dumped fn whose MIR calls a
     `declassify` path;
-  - each such fn is `#[inline(never)]` and either ships no symbol, or ships one symbol (no clone) holding exactly as
-    many such calls as its MIR has.
+  - each such fn is `#[inline(never)]` and either ships no symbol, or ships one symbol (no clone). The number of calls
+    is not bound: a site whose call became a tail `jmp` releases nothing, and a duplicated call is the same site.
 
   This replaces `scripts/declassify-binary.sh`.
 - every `asm-root <path> ok stack=<d>` line names a root `i` of `pol` with symbol and seed from §7, and
@@ -510,7 +513,7 @@ The premise list does not grow. What leaves TRUSTED when CT-ASM lands:
   Indirect transfers go only to `Code` constants. Recursion is a reject.
 - **CTASM-R9.** No summaries of external code. An import call on a completing path is a reject.
 - **CTASM-R10.** A call to a std `-> !` entry point from the spec list `terminal_paths`, matched by v0 path, ends the
-  run (`Halt`).
+  run (`Halt`), leaking the argument registers of the callee's dumped FnAbi (all six when it has none).
 - **CTASM-R11.** Every root carries `#[inline(never)]`, read from the dump by the verified pipeline, and is
   `GLOBAL DEFAULT FUNC` once in the image, or absent. A root symbol with a `.llvm.`/`.specialized.` variant is a
   reject.

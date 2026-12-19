@@ -4,7 +4,7 @@
 //! concrete inputs without building a dump.
 use crate::isa::*;
 #[cfg(verus_keep_ghost)]
-use crate::seed::{seed_of, ArgAbi, ArgView, FnAbi, Loc, Seed, ViewLen};
+use crate::seed::{abi_of, seed_of, ArgAbi, ArgView, FnAbi, Loc, Seed, ViewLen};
 #[cfg(verus_keep_ghost)]
 use ctmir::mir::{LayoutRow, MirCrate, RigidTy};
 #[cfg(verus_keep_ghost)]
@@ -177,10 +177,26 @@ pub open spec fn seed_spec(m: MirCrate, pol: Policy, i: nat, abi: FnAbi) -> Opti
     }
 }
 
-/// `s` is the seed `seed_spec` gives.
+/// The argument words instance `i` of `m` takes in the psABI registers, capped at 6: its dumped FnAbi's (rustc's
+/// answer, `abi_of`); 6 if the dump has none in §7's pass modes.
+pub open spec fn inst_n(m: MirCrate, i: nat) -> nat {
+    match abi_of(m, i) {
+        Some(f) => { let w = wabs(f.args@, ret_words(f.ret), 0, f.args@.len()); if w > 6 { 6 } else { w } },
+        None => 6,
+    }
+}
+
+/// `rows` has one row per instance of `m`: its mangled name (empty if none) and `inst_n`.
+pub open spec fn term_rows(m: MirCrate, rows: Seq<(Vec<u8>, u64)>) -> bool {
+    &&& rows.len() == m.insts@.len()
+    &&& forall|j: int| 0 <= j < rows.len() ==> (#[trigger] rows[j]).1 as nat == inst_n(m, j as nat)
+        && rows[j].0@ == match m.insts@[j].mangled { Some(x) => x@, None => Seq::<u8>::empty() }
+}
+
+/// `s` is the seed `seed_spec` gives, with `m`'s terminal-arity rows.
 pub open spec fn seed_is(m: MirCrate, pol: Policy, i: nat, abi: FnAbi, s: Seed) -> bool {
     match seed_spec(m, pol, i, abi) {
-        Some((p, v, sa)) => s.pub_bytes@ == p && s.views@ == v && s.stack_args as nat == sa,
+        Some((p, v, sa)) => s.pub_bytes@ == p && s.views@ == v && s.stack_args as nat == sa && term_rows(m, s.term_ar@),
         None => false,
     }
 }

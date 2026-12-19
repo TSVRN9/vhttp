@@ -31,8 +31,11 @@ Python or shell gate" is open work, and here it was not even recorded.
 - **`asm_report_sound` now includes `decl_bind::decl_bound(img, ms, pol)`.**
   - Every offset where `insn_at` decodes a direct call to a declassify shim of known width lies in `[value,
     value + size)` of the one symbol of a dumped instance whose MIR calls a policy `declassify` path.
-  - Each such instance is `#[inline(never)]` and either has no symbol (and no clone) or one symbol holding exactly as
-    many such calls as its MIR has call terminators.
+  - Each such instance is `#[inline(never)]` and either has no symbol (and no clone) or one symbol (no clone).
+  - The script's per-fn call count is not carried over. The real build showed why it is no part of the guarantee:
+    `gcm::tag_ne` tail-calls its shim (`jmp`), which the statement does not treat as a release, so the count was 0
+    against 1 MIR site and the check failed closed for nothing. A duplicated call is the same site, and a lost call
+    only costs precision.
 - **The exec check is `decl_bound_x`.** It scans every covered image offset.
   - `decode_call::lemma_insn_call` proves that a direct call decodes only from `E8` and four code bytes, so a
     byte-level prefilter misses none.

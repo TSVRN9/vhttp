@@ -386,7 +386,7 @@ pub open spec fn one_ok(e: Env, g: Grp, f: Frame, pc: u64, a: AbsSt, s: MState) 
         None => true,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
-            Some(succ) => (grp(i) == g && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, f.b), s) {
+            Some(succ) => (grp(i) == g && at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, e.seed, f.b), s) {
                 StepOut::Fault => false,
                 StepOut::Halt(_) => true,
                 StepOut::Next(t, _) => returned(f, t) || exists|j: int| #[trigger] at_succ(e, f, succ, j, t),
@@ -404,7 +404,7 @@ pub open spec fn two_ok(e: Env, g: Grp, f: Frame, pc: u64, a: AbsSt, s1: MState,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
             Some(succ) => (grp(i) == g && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
-                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2)) ==> match (step(ctx_of(e.img, f.b), s1), step(ctx_of(e.img, f.b), s2)) {
+                && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2) && agree(e, f, a, s1, s2)) ==> match (step(ctx_of(e.img, e.seed, f.b), s1), step(ctx_of(e.img, e.seed, f.b), s2)) {
                 (StepOut::Halt(l1), StepOut::Halt(l2)) => l1 == l2,
                 (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) => parts_at_declass(l1, l2) || (l1 == l2 && (
                     (returned(f, t1) && returned(f, t2))
@@ -442,7 +442,7 @@ pub open spec fn rel_one(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState) -> bool
         None => true,
         Some((i, n)) => match post(e, i, pc, n, a) {
             None => true,
-            Some(succ) => (at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, f.b), s) {
+            Some(succ) => (at_pc(e, f, pc, s) && desc(e, f, a, s) && rel_ok(e, f, a, s)) ==> match step(ctx_of(e.img, e.seed, f.b), s) {
                 StepOut::Next(t, _) => forall|j: int| #[trigger] at_succ(e, f, succ, j, t) ==> rel_ok(e, f, succ_at(e, i, pc, n, a, succ, j), t),
                 _ => true,
             },
@@ -593,10 +593,10 @@ pub proof fn lemma_run1(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s: M
     requires
         all_ok(e, at), steps_all(e), rel_steps(e), le_sound(e), dec_sound(e),
         0 <= k < at.len(), s.rip == wrap(f.b + at[k].0), desc(e, f, at[k].1@, s), rel_ok(e, f, at[k].1@, s),
-    ensures !(run_root(ctx_of(e.img, f.b), s, f.ret, f.rsp0, n).outcome is Faulted),
+    ensures !(run_root(ctx_of(e.img, e.seed, f.b), s, f.ret, f.rsp0, n).outcome is Faulted),
     decreases n,
 {
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     if returned(f, s) || n == 0 {
     } else {
         let pc = at[k].0;
@@ -676,13 +676,13 @@ pub proof fn lemma_run2(e: Env, f: Frame, at: Seq<(u64, AbsState)>, k: int, s1: 
         0 <= k < at.len(), s1.rip == wrap(f.b + at[k].0), rel(e, f, at[k].1@, s1, s2), rel_ok(e, f, at[k].1@, s1),
         rel_ok(e, f, at[k].1@, s2),
     ensures ({
-        let r1 = run_root(ctx_of(e.img, f.b), s1, f.ret, f.rsp0, n);
-        let r2 = run_root(ctx_of(e.img, f.b), s2, f.ret, f.rsp0, n);
+        let r1 = run_root(ctx_of(e.img, e.seed, f.b), s1, f.ret, f.rsp0, n);
+        let r2 = run_root(ctx_of(e.img, e.seed, f.b), s2, f.ret, f.rsp0, n);
         !(r1.outcome is Faulted) && !(r2.outcome is Faulted) && same_obs(r1, r2)
     }),
     decreases n,
 {
-    let c = ctx_of(e.img, f.b);
+    let c = ctx_of(e.img, e.seed, f.b);
     let pc = at[k].0;
     let a = at[k].1@;
     assert(ok_at(e, at, k));
@@ -751,11 +751,11 @@ pub proof fn lemma_cert_ct_given(img: Image, sym: u64, seed: Seed, cert: Cert)
     crate::sound_rel::lemma_rel_steps(e);
     crate::sound_entry::lemma_entry_sound(img, seed, d);
     assert forall|b: u64, ret: u64, s1: MState, s2: MState, n: nat|
-        #![trigger run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)]
+        #![trigger run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)]
         entry_ok(img, b, sym, ret, seed, d, s1) && entry_ok(img, b, sym, ret, seed, d, s2) && pub_eq(img, b, seed, s1, s2) implies
-            !(run_root(ctx_of(img, b), s1, ret, rsp(s1), n).outcome is Faulted)
-            && !(run_root(ctx_of(img, b), s2, ret, rsp(s2), n).outcome is Faulted)
-            && same_obs(run_root(ctx_of(img, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, b), s2, ret, rsp(s2), n)) by {
+            !(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n).outcome is Faulted)
+            && !(run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n).outcome is Faulted)
+            && same_obs(run_root(ctx_of(img, seed, b), s1, ret, rsp(s1), n), run_root(ctx_of(img, seed, b), s2, ret, rsp(s2), n)) by {
         let f = frame_of(seed, b, ret, s1);
         lemma_frame_of(seed, b, ret, s1);
         assert(rel(e, f, seed_state(seed), s1, s2));

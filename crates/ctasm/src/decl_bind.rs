@@ -1,10 +1,12 @@
 //! The declassify binding (CTASM-STMT2; replaces scripts/declassify-binary.sh). The judge releases a value at every
 //! direct call to a declassify shim (`theorem::decl_w`). `decl_bound` ties those calls to the dumps' MIR:
 //! - every such call in the image lies in the symbol of a dumped fn whose MIR calls a shim (a reviewed fn);
-//! - each reviewed fn is `#[inline(never)]` and either ships no symbol or one symbol (no clone) holding exactly as many
-//!   such calls as its MIR has call terminators to a policy `declassify` path.
+//! - each reviewed fn is `#[inline(never)]` and either ships no symbol or one symbol (no clone).
 //!
-//! So each release in the binary is one of the MIR's declassify sites. Binding a site to its TRUSTED row stays with
+//! So each release in the binary is one of the MIR's declassify sites: no other fn's code sits in a reviewed fn's
+//! symbol with a shim call (any fn whose MIR calls one is reviewed, so never inlined). The number of calls is not
+//! bound: a site whose call became a tail `jmp` (`gcm::tag_ne`) releases nothing in the statement, and a call LLVM
+//! duplicated is the same site. Binding a site to its TRUSTED row stays with
 //! scripts/declassify-gate.sh.
 #[cfg(verus_keep_ghost)]
 use crate::decode_call::lemma_insn_call;
@@ -60,15 +62,6 @@ pub open spec fn mir_dcalls(m: MirCrate, pol: Policy, i: nat) -> nat {
     match inst_body(m, i) { Some(b) => dcalls_in(m, pol, b.blocks@), None => 0 }
 }
 
-/// How many offsets in `[lo, hi)` hold a direct call to a declassify shim.
-pub open spec fn dcount(img: Image, lo: int, hi: int) -> nat
-    decreases hi - lo,
-{
-    if hi <= lo { 0 } else {
-        dcount(img, lo, hi - 1) + if 0 <= hi - 1 <= u64::MAX && dcall(img, (hi - 1) as u64) { 1nat } else { 0nat }
-    }
-}
-
 /// `name` is one symbol at `[lo, hi)`, and no other symbol is it or a clone of it.
 pub open spec fn fn_range(img: Image, name: Seq<u8>, lo: int, hi: int) -> bool {
     exists|q: int| 0 <= q < img.syms@.len() && #[trigger] img.syms@[q].name@ == name && lo == img.syms@[q].value as int
@@ -78,11 +71,11 @@ pub open spec fn fn_range(img: Image, name: Seq<u8>, lo: int, hi: int) -> bool {
 
 pub open spec fn reviewed(m: MirCrate, pol: Policy, i: nat) -> bool { i < m.insts@.len() && mir_dcalls(m, pol, i) > 0 }
 
-/// What the binary holds of reviewed fn `i`: no inlined copy, and no symbol or exactly its MIR's calls.
+/// What the binary holds of reviewed fn `i`: no inlined copy, and no symbol or one (no clone).
 pub open spec fn bound_ok(img: Image, m: MirCrate, pol: Policy, i: nat) -> bool {
     &&& inline_never(m, i)
     &&& m.insts@[i as int].mangled matches Some(nm) && (no_symbol(img, nm@)
-        || exists|lo: int, hi: int| #[trigger] fn_range(img, nm@, lo, hi) && dcount(img, lo, hi) == mir_dcalls(m, pol, i))
+        || exists|lo: int, hi: int| #[trigger] fn_range(img, nm@, lo, hi))
 }
 
 pub open spec fn rev_at(img: Image, m: MirCrate, pol: Policy, i: nat, lo: int, hi: int) -> bool {
@@ -208,26 +201,6 @@ fn is_dcall_x(img: &Image, o: u64) -> (r: Option<bool>)
     }
 }
 
-/// `dcount`, exactly, or `None` if a decode fails closed.
-fn count_x(img: &Image, lo: u64, hi: u64) -> (r: Option<u64>)
-    ensures r matches Some(c) ==> c as nat == dcount(*img, lo as int, hi as int),
-{
-    let mut c: u64 = 0;
-    let mut o: u64 = lo;
-    if hi <= lo { return Some(0); }
-    while o < hi
-        invariant lo <= o <= hi, c <= o - lo, c as nat == dcount(*img, lo as int, o as int),
-        decreases hi - o,
-    {
-        match is_dcall_x(img, o) {
-            None => return None,
-            Some(b) => if b { c += 1; },
-        }
-        o += 1;
-    }
-    Some(c)
-}
-
 pub enum SymR { Absent, At(u64, u64), Bad }
 
 /// Where `name`'s code is: no symbol of it or a clone, one symbol (no clone) and its range, or anything else.
@@ -273,7 +246,7 @@ fn in_ranges_x(rs: &Vec<(u64, u64)>, o: u64) -> (r: bool)
     false
 }
 
-/// `decl_bound`, checked: the reviewed fns' symbols and counts, then a scan of every image offset.
+/// `decl_bound`, checked: the reviewed fns' symbols, then a scan of every image offset.
 pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
     ensures r ==> decl_bound(*img, ms@, *pol),
 {
@@ -304,17 +277,13 @@ pub fn decl_bound_x(img: &Image, ms: &Vec<MirCrate>, pol: &Policy) -> (r: bool)
                     Some(nm) => match sym_range_x(img, nm) {
                         SymR::Bad => { return false; },
                         SymR::Absent => {},
-                        SymR::At(lo, hi) => match count_x(img, lo, hi) {
-                            Some(n) => {
-                                if n != c { return false; }
-                                proof {
-                                    assert(fn_range(*img, nm@, lo as int, hi as int));
-                                    assert(rev_at(*img, ms@[k as int], *pol, i as nat, lo as int, hi as int));
-                                    assert(rev_range(*img, ms@, *pol, lo as int, hi as int));
-                                }
-                                rs.push((lo, hi));
-                            },
-                            None => { return false; },
+                        SymR::At(lo, hi) => {
+                            proof {
+                                assert(fn_range(*img, nm@, lo as int, hi as int));
+                                assert(rev_at(*img, ms@[k as int], *pol, i as nat, lo as int, hi as int));
+                                assert(rev_range(*img, ms@, *pol, lo as int, hi as int));
+                            }
+                            rs.push((lo, hi));
                         },
                     },
                 }

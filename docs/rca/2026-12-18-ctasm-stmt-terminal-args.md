@@ -35,3 +35,24 @@ value passed into code outside the model must itself be observed.
 The registers carry the pointers that `panic_fmt`'s `fmt::Arguments` and `unwrap_failed`'s `&dyn Debug` are passed
 as. The values they point to are still not observed. That is reported as open work (see the CTASM-STMT report). It
 is not covered by this fix.
+
+## Arity (CTASM-STMT2)
+
+Observing all six registers rejected sound roots: `pem_shape_into`, `der_shape_into` and `b64_dec_into` reach
+`call panic_bounds_check` with `r8`/`r9` still holding their own secret entry arguments, which that 3-word callee never
+reads. The arity was missing for a reason in the dumper, not in std: ct-dump walked only `Call` and `Drop` terminators,
+while rustc's mono collector also reaches the lang-item panic fns through `Assert` (`AssertKind::panic_function`, with
+`panic_bounds_check` and the misaligned/null/enum-construction variants) and `UnwindTerminate` terminators. Those fns
+had no instance row, so no FnAbi.
+
+- Class: a callee edge the dumper's closure walk does not follow, so a fn the binary calls has no dumped row.
+- Catch:
+  - ct-dump follows the `Assert` and `UnwindTerminate` edges by rustc's own mapping, to a fixpoint with the instances
+    those calls reach (TRUSTED's ct-dump row names the rows).
+  - The statement reads the arity only from those rows: `Seed.term_ar` is pinned by `seed_core::term_rows` (one row per
+    dumped instance: its mangled name and `inst_n`, the FnAbi's argument words in the psABI registers). `theorem::ctx_of`
+    maps each terminal address to `term_n`: the most over the terminal symbols there, and six for a symbol with no row.
+    A missing edge therefore costs precision, never soundness.
+  - `tests/attack.rs::terminal_args_follow_the_callee_arity` covers it.
+- Sweep: the other non-`Call` edges are `Drop`, already followed, and `TailCall`, which needs the unstable
+  `explicit_tail_calls` feature that no crate enables. Inline asm is outside CT-ASM's crates.

@@ -17,7 +17,7 @@ fn sym(name: &str, value: u64, size: u64) -> Sym {
 
 /// Every input secret: no public scalar, no view.
 fn all_secret() -> Seed {
-    Seed { pub_bytes: vec![], views: vec![], stack_args: 0 }
+    Seed { pub_bytes: vec![], views: vec![], stack_args: 0, term_ar: vec![] }
 }
 
 /// `infer` then `check_cert`: true iff the verified checker accepts the root (`cert_ok`, so `ct_asm` holds).
@@ -85,12 +85,15 @@ fn declass_releases_only_its_width() {
 /// halts leaking its argument registers `rdi, rsi, rdx, rcx, r8, r9` (`sem::term_args`), and the judge wants them
 /// public. A root passing its secret `rdi` to `panic_bounds_check` is rejected; one that clears the six first passes.
 fn terminal_img(clear: bool) -> Image {
-    let mut code: Vec<u8> = if clear {
-        // xor %edi,%edi; xor %esi,%esi; xor %edx,%edx; xor %ecx,%ecx; xor %r8d,%r8d; xor %r9d,%r9d
-        vec![0x31, 0xff, 0x31, 0xf6, 0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x45, 0x31, 0xc9]
-    } else {
-        vec![0x90; 14]
-    };
+    terminal_img_k(if clear { 6 } else { 0 })
+}
+
+/// `terminal_img` with only the first `k` argument registers cleared.
+fn terminal_img_k(k: usize) -> Image {
+    // xor %edi,%edi; xor %esi,%esi; xor %edx,%edx; xor %ecx,%ecx; xor %r8d,%r8d; xor %r9d,%r9d
+    let xors: [&[u8]; 6] = [&[0x31, 0xff], &[0x31, 0xf6], &[0x31, 0xd2], &[0x31, 0xc9], &[0x45, 0x31, 0xc0], &[0x45, 0x31, 0xc9]];
+    let mut code: Vec<u8> = xors[..k].concat();
+    code.resize(14, 0x90);
     code.extend([0xe8, 0x0d, 0x00, 0x00, 0x00]); // 0x100e call 0x1020 (panic_bounds_check)
     code.extend([0xc3; 13]); // 0x1013 ret; pad to 0x1020
     code.extend([0x0f, 0x0b]); // 0x1020 ud2 (std's body is not analysed)
@@ -105,6 +108,17 @@ fn terminal_img(clear: bool) -> Image {
 fn terminal_args_must_be_public() {
     assert!(!accepts(&terminal_img(false), 0x1000, &all_secret()), "secret rdi handed to panic_bounds_check");
     assert!(accepts(&terminal_img(true), 0x1000, &all_secret()), "argument registers cleared first");
+}
+
+/// The arity half (CTASM-STMT2): the halt leaks only the registers the callee's dumped FnAbi takes (`term_rows`).
+/// With a row giving `panic_bounds_check` 3 words, secret `rcx, r8, r9` pass; with no row, or 4 words, they do not.
+#[test]
+fn terminal_args_follow_the_callee_arity() {
+    let row = |n: u64| Seed { term_ar: vec![(b"_RNvNtCs32c5NL6ze1P_4core9panicking18panic_bounds_check".to_vec(), n)], ..all_secret() };
+    assert!(accepts(&terminal_img_k(3), 0x1000, &row(3)), "rdi, rsi, rdx cleared; the callee takes 3");
+    assert!(!accepts(&terminal_img_k(3), 0x1000, &row(4)), "rcx secret; the callee takes 4");
+    assert!(!accepts(&terminal_img_k(3), 0x1000, &all_secret()), "no row: all six observed");
+    assert!(!accepts(&terminal_img_k(2), 0x1000, &row(3)), "rdx secret; the callee takes 3");
 }
 
 /// GAP-JCC-SAMEPC, closed (docs/rca/2026-12-18-ctasm-stmt-jcc-direction.md): a `Jcc` leaks its direction as its

@@ -140,7 +140,7 @@ pub fn asm_pipeline(elf: &[u8], dumps: &Vec<Vec<u8>>, manifests: &Vec<Vec<u8>>) 
     }
     let pol = parse_manifests(manifests)?;
     if !crate::decl_bind::decl_bound_x(&img, &ms, &pol) {
-        return Err(cat(b"ctasm: a declassify call the dumps do not bind (decl_bind::decl_bound: a call outside a reviewed fn's one symbol, a count unlike its MIR's, or a reviewed fn without #[inline(never)])", b""));
+        return Err(cat(b"ctasm: a declassify call the dumps do not bind (decl_bind::decl_bound: a call outside a reviewed fn's one symbol, or a reviewed fn without #[inline(never)] or with a clone)", b""));
     }
     let mut acc: Vec<Vec<u8>> = Vec::new();
     let mut k: usize = 0;
