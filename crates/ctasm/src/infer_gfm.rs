@@ -276,7 +276,7 @@ pub fn cdiv(x: i128, g: i128) -> i128
 // ---- systems ----
 
 /// Inequality rows, equality rows, congruence rows; a contradiction found on the way; the fuel left.
-pub struct Sys { pub ri: Vec<Row>, pub re: Vec<Row>, pub rc: Vec<CRow>, pub dead: Option<Row>, pub fuel: u64 }
+pub struct Sys { pub ri: Vec<Row>, pub re: Vec<Row>, pub rc: Vec<CRow>, pub dead: Option<Row>, pub fuel: u64, pub few: bool }
 
 /// `ts` with each variable once and no zero term (NUMB5: `add %r15,%r15`'s effect names `Pre(r15)` twice, and `coef`
 /// reads only the first, so the elimination dropped every `r15` fact).
@@ -325,13 +325,13 @@ fn lf_ok(f: &LFX) -> bool {
 }
 
 /// The premises as rows. `drop(k)`: inequality `k` is left out (a window row the frame makes redundant).
-pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
+pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64, few: bool) -> Sys {
     let none: Vec<bool> = Vec::new();
-    sys_of2(p, skip, &none, fuel)
+    sys_of2(p, skip, &none, fuel, few)
 }
 
 /// `sys_of`, skipping the equalities `skip_e` marks as well (`infer_gprune::prune`).
-pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sys {
+pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64, few: bool) -> Sys {
     let mut ri: Vec<Row> = Vec::new();
     let mut k = 0;
     while k < p.pi.len()
@@ -370,7 +370,7 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, fuel: u64) -> Sy
         }
         k += 1;
     }
-    Sys { ri, re, rc, dead: None, fuel }
+    Sys { ri, re, rc, dead: None, fuel, few }
 }
 
 /// A row with no variable: a contradiction (kept as `dead`) or trivially true (dropped). Else kept.
@@ -735,6 +735,7 @@ pub fn tz(x: i128) -> (r: u8)
 fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
     let mut best: usize = s.re.len();
     let mut rank: u8 = 0;
+    let mut bw: usize = 0;
     let mut k = 0;
     while k < s.re.len()
         invariant k <= s.re.len(), best <= s.re.len(),
@@ -744,8 +745,14 @@ fn take_eq(s: &mut Sys, v: EV) -> Option<Row> {
         // a unit pivot first, else the least power of 2 in `v`'s coefficient: its congruence keeps the most (NUMB5:
         // `r15 = 2·rsi` before `L0 = 16·rsi` leaves `r15 ≡ 0 (mod 2)`, not only `8·r15 ≡ 0 (mod 16)`)
         let r: u8 = if a == 0 || nz(&s.re[k].ts) < 2 { 0 } else if a == 1 || a == -1 { 70 } else { 65 - tz(a) };
-        if r > rank { rank = r; best = k; }
-        if rank == 70 { break; }
+        // second policy (infer's retry, COORD-CT104): the equality with the fewest variables, then the rank
+        if s.few {
+            let w = nz(&s.re[k].ts);
+            if r > 0 && (best == s.re.len() || w < bw || (w == bw && r > rank)) { rank = r; best = k; bw = w; }
+        } else {
+            if r > rank { rank = r; best = k; }
+            if rank == 70 { break; }
+        }
         k += 1;
     }
     if best < s.re.len() { return Some(s.re.remove(best)); }
@@ -1091,7 +1098,7 @@ pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mu
     if !smc(nc) { return None; }
     let mut gl: Vec<(u64, i128)> = Vec::new();
     gl.push((GOAL, 1));
-    let mut s = Sys { ri: comp, re: Vec::new(), rc: Vec::new(), dead: None, fuel: *fuel };
+    let mut s = Sys { ri: comp, re: Vec::new(), rc: Vec::new(), dead: None, fuel: *fuel, few: false };
     s.ri.push(Row { ts: neg, c: nc, li: gl, le: Vec::new() });
     let mut vs: Vec<EV> = Vec::new();
     let mut k = 0;

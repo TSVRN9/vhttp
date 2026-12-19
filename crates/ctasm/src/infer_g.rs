@@ -755,7 +755,7 @@ fn pass_rows(p: &PremX, pass: &Vec<bool>, out: &mut Vec<Row>) {
 
 
 /// Edge `j` of entry `(pc, a, ga)` to `b`: its premises projected onto `Post`.
-fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64) -> Option<Edge> {
+fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsState, ga: &GRel, j: usize, b: &AbsState, fuel: &mut u64, few: bool) -> Option<Edge> {
     let p = match gprem_x(img, seed, d, i, pc, n, a, ga, j, b) { Some(p) => p, None => return None };
     let dl = match ne_lin_x(i, pc, n, a, j, b) { Some(x) => x, None => return None };
     // INF-2: skip the windows and frame equalities of variables no other premise names (infer_gprune)
@@ -766,11 +766,11 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     let dts = match &dl { Some(x) => Some(clone_ts(&x.ts)), None => None };
     let (skip, skip_e, pass) = crate::infer_gprune::prune(&p, a, b, blo, bhi, &dts, ga.fs.len());
     // J before the projection: C8's equalities from bounded forms of two premises (`pair_snaps`)
-    let s0 = sys_of2(&p, &skip, &skip_e, *fuel);
+    let s0 = sys_of2(&p, &skip, &skip_e, *fuel, few);
     let js1 = pair_snaps(&s0);
     let (p, js1) = if js1.len() == 0 { (p, js1) } else { match jprem_x(clone_prem(&p), &js1) { Some(q) => (q, js1), None => (p, Vec::new()) } };
     // the system again only when J's premises changed `p` (INF-6: else `s0` is it)
-    let mut s = if js1.len() == 0 { s0 } else { sys_of2(&p, &skip, &skip_e, *fuel) };
+    let mut s = if js1.len() == 0 { s0 } else { sys_of2(&p, &skip, &skip_e, *fuel, few) };
     s.dead = const_dead(&p);
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
@@ -1364,7 +1364,7 @@ fn wb(w: Width) -> u8 { match w { Width::W1 => 1, Width::W2 => 2, Width::W4 => 4
 
 /// The entries, their facts, the worklist, the threshold cache and the fuel of the facts.
 pub struct GSt { pub at: Vec<(u64, AbsState)>, pub gs: Vec<GRel>, pub work: Vec<(u64, AbsState, GRel)>, pub cache: Vec<(u64, Vec<i128>)>, pub fuel: u64,
-    pub caps: bool, pub used: bool }
+    pub caps: bool, pub used: bool, pub few: bool }
 
 /// The facts of `g` (an entry `c`'s, about to be `j`) kept at a join with `f` (a successor `b`'s), and the reverse.
 fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bool, fuel: &mut u64) -> GRel {
@@ -2268,16 +2268,16 @@ fn pick_work(w: &Vec<(u64, AbsState, GRel)>) -> usize {
 fn rsp_lo(s: &AbsState) -> i128 { if s.gpr.len() == 16 { s.gpr[4].range.lo } else { i128::MIN } }
 
 /// One pass at stack depth `d`: the entries, their facts, the stack they need and the fuel left.
-fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: &mut bool) -> Result<(GSt, u64, u64), Vec<u8>> {
+fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, few: bool, used: &mut bool) -> Result<(GSt, u64, u64), Vec<u8>> {
     let mut s0 = seed_state_x(seed);
     s0.rel = none();
-    let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL, caps, used: false };
+    let mut st = GSt { at: Vec::new(), gs: Vec::new(), work: Vec::new(), cache: Vec::new(), fuel: GFUEL, caps, used: false, few };
     // the seed's facts: its windows' premises and scaled length links projected (`gdom_cert::seed_prem`, as `gseed_x`)
     let mut g0 = gnone();
     match crate::gdom_cert::seed_prem_x(seed) {
         Some(p) => {
             let skip: Vec<bool> = Vec::new();
-            let mut s = sys_of(&p, &skip, st.fuel);
+            let mut s = sys_of(&p, &skip, st.fuel, st.few);
             project(&mut s, CAP);
             st.fuel = s.fuel;
             let e = Edge { p, rows: s.ri, crs: s.rc, dead: None, d: None, j2: None, js: Vec::new(), ws: Vec::new(), nb: clone_state(&s0) };
@@ -2324,7 +2324,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         {
             let b = &succ[j].1;
             let mut fz = st.fuel;
-            let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
+            let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz, st.few);
             st.fuel = fz;
             match e {
                 Some(e) => {
@@ -2577,7 +2577,7 @@ fn emit_at(img: &Image, seed: &Seed, d: u64, st: &mut GSt, k: usize) -> Result<O
     {
         let b = &succ[j].1;
         let mut fz = st.fuel;
-        let e = match edge(img, seed, d, i, pc, n as u64, &a, &ga, j, b, &mut fz) { Some(e) => e, None => { return Err(fail(b"gdom: premises", pc)); } };
+        let e = match edge(img, seed, d, i, pc, n as u64, &a, &ga, j, b, &mut fz, st.few) { Some(e) => e, None => { return Err(fail(b"gdom: premises", pc)); } };
         st.fuel = fz;
         let w = match &e.dead {
             Some(r) => match fwit_of(&r.li, &r.le, 1) {
@@ -2615,7 +2615,7 @@ fn emit_seed(sym: u64, seed: &Seed, st: &mut GSt) -> Result<Option<EdgeWit>, Vec
     let s0 = seed_state_x(seed);
     let p = match crate::gdom_cert::seed_prem_x(seed) { Some(p) => p, None => { return Err(cat(b"gdom: seed premises", b"")); } };
     let skip: Vec<bool> = Vec::new();
-    let mut s = sys_of(&p, &skip, st.fuel);
+    let mut s = sys_of(&p, &skip, st.fuel, st.few);
     project(&mut s, CAP);
     st.fuel = s.fuel;
     let mut fz = st.fuel;
@@ -2673,19 +2673,34 @@ fn clone_cwit(w: &CWit) -> CWit { CWit { kc: crate::taint_ops::clone_vec(&w.kc),
 
 /// A certificate with a gdom part (`judge::cert_ok`'s second form), or why not.
 pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec<u8>> {
+    let r = ginfer_p(img, sym, seed, fuel, false);
+    match r {
+        Ok(c) => {
+            if crate::judge::check_cert(img, sym, seed, &c) { return Ok(c); }
+            // COORD-CT104: one retry under the fewest-variables pivot policy, kept only if the checker takes it
+            match ginfer_p(img, sym, seed, fuel, true) {
+                Ok(c2) => if crate::judge::check_cert(img, sym, seed, &c2) { Ok(c2) } else { Ok(c) },
+                Err(_) => Ok(c),
+            }
+        },
+        Err(e) => match ginfer_p(img, sym, seed, fuel, true) { Ok(c2) => Ok(c2), Err(_) => Err(e) },
+    }
+}
+
+fn ginfer_p(img: &Image, sym: u64, seed: &Seed, fuel: u64, few: bool) -> Result<Cert, Vec<u8>> {
     let mut used = false;
-    match ginfer1(img, sym, seed, fuel, true, &mut used) {
+    match ginfer1(img, sym, seed, fuel, true, few, &mut used) {
         Ok(c) => Ok(c),
-        Err(e) => if used { let mut u2 = false; ginfer1(img, sym, seed, fuel, false, &mut u2) } else { Err(e) },
+        Err(e) => if used { let mut u2 = false; ginfer1(img, sym, seed, fuel, false, few, &mut u2) } else { Err(e) },
     }
 }
 
 /// `ginfer` with or without the length caps and the narrows into them (`len_caps`, `pick`): those can make an
 /// entry's facts lean on narrowed windows that the edges' snaps do not see, so a root that fails with them is
 /// inferred again without when it used them (`used`).
-fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
-    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
-    match run(img, sym, seed, left, need, caps, used) {
+fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, few: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
+    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, few, used) { Ok(x) => x, Err(e) => { return Err(e); } };
+    match run(img, sym, seed, left, need, caps, few, used) {
         Ok((mut st, need2, _)) => {
             let depth = if need2 > need { need2 } else { need };
             if depth != need { return Err(cat(b"gdom: stack depth moved", b"")); }
