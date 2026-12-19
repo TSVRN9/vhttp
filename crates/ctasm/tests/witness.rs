@@ -500,3 +500,17 @@ fn and_mask_loop() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// NUM-C `infer_g::win_dead`: `r8 = rdx`, `rdx = 0` on the `jne` fallthrough, so `test %r8,%r8; je`'s fallthrough
+/// (`r8 >= 1`) is dead by the rows `r8' <= rdx'`, `rdx' <= 0`; the store through the unknown `rax` sits on it. The
+/// control's `jne` makes that path `r8 == 0`, feasible.
+#[test]
+fn rel_dead_edge() {
+    // mov %rdx,%r8; test %rdx,%rdx; jne 1f; test %r8,%r8; je 1f; movb $0,(%rax); 1: ret
+    let code = [0x49, 0x89, 0xd0, 0x48, 0x85, 0xd2, 0x75, 0x08, 0x4d, 0x85, 0xc0, 0x74, 0x03, 0xc6, 0x00, 0x00, 0xc3];
+    let mut ctl = code;
+    ctl[11] = 0x75;
+    let sd = seed_p(Vec::new(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+}

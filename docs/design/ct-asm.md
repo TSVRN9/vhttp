@@ -966,7 +966,8 @@ needs and is rejected. The seed's premise has one builder, `gdom_cert::seed_prem
     premises, a form `D` equal to `L` mod `2^t` coefficient-wise, bounded above and below by one premise or the sum of
     two, whose snap is a point: `D = lo2`. This is memset's tail (`and $7`: `x - 8·(x >> 3) - (x & 7) = 0`), which the
     projection loses because it drops the `Pre` congruence first. `jsnap` then runs on the projected rows.
-- **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first).
+- **Dead edge.** `Dead { w, js }` replaces the prototype's bot (`js`: J's premises first). Infer finds one from a constant premise
+  (`const_dead`), a J snap, or (NUM-C, `infer_g::win_dead`) a refined register's two-row bounds that cross.
 - **EMPTY (COORD-CT65, `gdom_prem::empty_w`).** A register's unsigned-number or pointer window with `lo > hi` describes
   no value (`sound::val_ok`); `bnd` gives it the premise `1 <= 0`, so an edge NUM refines to an empty window (an
   infeasible `jcc` edge) is `Dead` (infer: `infer_g::const_dead`). Fixture: `tests/infer.rs::empty_window_kills_edge`.

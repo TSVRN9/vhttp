@@ -775,6 +775,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { project(&mut s, CAP); }
     *fuel = s.fuel;
     if s.dead.is_none() { pass_rows(&p, &pass, &mut s.ri); }
+    if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -1846,6 +1847,33 @@ fn ubound2(rows: &Vec<Row>, x: EV, len: bool, up: bool) -> Option<(i128, Vec<(u6
         k += 1;
     }
     best
+}
+
+/// NUM-C: an edge that refines a register's window (`jcc`'s `test r, r; je` not taken: `r >= 1`) is dead when the
+/// projected rows bound that register on both sides past each other (`r <= y`, `y <= 0`: rsa's mul_into, whose
+/// `r8 = r2 = 0` the projection keeps as `Post` rows it never eliminates); the two bounds' sum is the `1 <= 0` row.
+fn win_dead(rows: &Vec<Row>, a: &AbsState, b: &AbsState) -> Option<Row> {
+    if a.gpr.len() != 16 || b.gpr.len() != 16 { return None; }
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, a.gpr.len() == 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        if a.gpr[k].range.lo != b.gpr[k].range.lo || a.gpr[k].range.hi != b.gpr[k].range.hi {
+            let x = EV::Post(Var::G(crate::decode_core::gpr_of_x(k as u8)));
+            match (ubound2(rows, x, false, true), ubound2(rows, x, false, false)) {
+                (Some((hu, lu, eu)), Some((hl, ll, el))) => if hu < hl && -LIM < hu && hl < LIM {
+                    match (ix_comb(&lu, 1, &ll, 1), ix_comb(&eu, 1, &el, 1)) {
+                        (Some(li), Some(le)) => { return Some(Row { ts: Vec::new(), c: hl - hu, li, le }); },
+                        _ => {},
+                    }
+                },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    None
 }
 
 /// A widening threshold: an unsigned number window that join `j` widened to `2^64 - 1` while the old window `old` and
