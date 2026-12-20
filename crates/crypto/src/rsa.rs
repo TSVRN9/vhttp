@@ -544,7 +544,8 @@ fn emsa_pss_encode_into(msg: &[u8], em_bits: usize, salt: &[u8], out: &mut [u8])
             forall|q: int| 0 <= q < j ==> #[trigger] out@[q] == dbv[q] ^ mv[q],
         decreases em_len - 33 - j,
     {
-        out[j] = dbs[j] ^ ms[j];
+        // DB's octet read out of line (`byte_at`): the loop then stays scalar, one compare per store.
+        out[j] = byte_at(dbs, j) ^ ms[j];
         j = j + 1;
         proof {
             wl = wl + 1;

@@ -226,18 +226,6 @@ pub(crate) fn byte_at(s: &[u8], i: usize) -> (b: u8)
     s[i]
 }
 
-/// dst[k] := v, out of line for the same reason as `byte_at`.
-#[ct::secret(dst, v)] #[ct::public(k)]
-#[inline(never)]
-pub(crate) fn set_byte(dst: &mut [u8], k: usize, v: u8)
-    requires
-        k < old(dst)@.len(),
-    ensures
-        final(dst)@ == old(dst)@.update(k as int, v),
-{
-    dst[k] = v;
-}
-
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
 /// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
@@ -250,6 +238,11 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
 {
     // dst's length is a usize
     let _dl = dst.len();
+    // Dead by the requires. In the object code it states at + src.len() <= dst.len() as one sum, which bounds every
+    // store below (LLVM drops their checks; CT-ASM reads the sum, where a check of j against dst.len() - at is lost).
+    if at + src.len() > _dl {
+        return Ghost(0);
+    }
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
@@ -262,7 +255,7 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
             forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
         decreases src@.len() - j,
     {
-        set_byte(dst, at + j, byte_at(src, j));
+        dst[at + j] = byte_at(src, j);
         j += 1;
         proof { work = work + 1; }
     }

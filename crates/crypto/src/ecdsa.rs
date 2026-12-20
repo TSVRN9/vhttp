@@ -902,7 +902,7 @@ fn cat97(v: &[u8; 32], sep: u8, x: &[u8], b: &[u8; 32]) -> (res: ([u8; 97], Ghos
         decreases 32 - i,
     {
         r[i] = v[i];
-        r[33 + i] = x[i];
+        r[33 + i] = byte_at(x, i);
         r[65 + i] = b[i];
         i += 1;
         proof {
