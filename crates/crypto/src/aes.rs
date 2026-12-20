@@ -691,16 +691,15 @@ proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat,
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
 #[ct::secret(key)]
-pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
+pub(crate) fn expand_key(key: &[u8], rk: &mut [u8; 176]) -> (r: Ghost<nat>)
     requires
         key@.len() == 16,
     ensures
-        rk_ok(r.0@, key@),
-        r.1@ <= c_expand(),
+        rk_ok(final(rk)@, key@),
+        r@ <= c_expand(),
 {
     hide(sbox);
     let ghost mut work: nat = 0;
-    let mut rk = [0u8; 176];
     let mut i: usize = 0;
     while i < 16
         invariant
@@ -802,7 +801,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
             work = work + 1;
         }
     }
-    (rk, Ghost(work))
+    Ghost(work)
 }
 
 // FIPS 197 §5.1, Algorithm 1 (Nr = 10) on an expanded key.
@@ -880,7 +879,8 @@ pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8; 16]) -> (r: ([u8; 16],
         // the key schedule (c_expand) and one block (c_encrypt), in loop iterations (AEAD-R2)
         r.1@ <= 36289,
 {
-    let (rk, Ghost(w1)) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let Ghost(w1) = expand_key(key, &mut rk);
     let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
     (r, Ghost(w1 + w2))
 }

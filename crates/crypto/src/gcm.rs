@@ -1091,7 +1091,8 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(key_word);
     hide(gcm_tag);
     hide(gctr);
-    let (rk, _) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let _ = expand_key(key, &mut rk);
     // Made at its final length: C is pt.len() octets and T is 16.
     let mut out: Vec<u8> = vec![0u8; pt.len() + 16];
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
@@ -1134,7 +1135,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     if ct.len() < 16 {
         return None;
     }
-    let (rk, _) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let _ = expand_key(key, &mut rk);
     let n = ct.len() - 16;
     let c = vstd::slice::slice_subrange(ct, 0, n);
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.
