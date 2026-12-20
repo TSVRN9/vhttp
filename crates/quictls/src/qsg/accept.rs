@@ -403,6 +403,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             init_rx: Ghost(c),
             stash: None,
             log: Ghost(Seq::empty()),
+            kp: None,
+            sec: None,
+            failed_lh: 0,
             _p: PhantomData,
         };
         let ghost s1 = q.view();

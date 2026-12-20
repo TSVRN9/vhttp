@@ -27,7 +27,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 4a | TLS 1.3 message codecs | merged | - | `2026-10-28-phase-4a-tls-codecs.md`; 204a1cd |
 | 4b | TLS 1.3 server handshake | merged | - | `2026-10-28-phase-4b-tls-handshake.md`; 1f49e01 |
 | 4c | QUIC-TLS glue, shell, first interop | merged | - | `2026-11-05-phase-4c-quic-tls-glue.md`; 362cea1, quiche 3f86b38 |
-| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; pipeline and QuicServer wiring need a QuicServer-level interface pass (P4D-FILL-2 report) |
+| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; `phase-p4d-if3`: QuicServer-level key-phase interface (specs, 7 SC-STUB); next: fills P4D-PIPE (quic) and P4D-QSG (quictls) in parallel |
 | 5a | verified SHA-256, HMAC, HKDF | merged | - | `2026-10-28-phase-5a-hash-kdf.md`; 2c51c3a |
 | 5b | verified AES-128 and GCM | merged | - | `2026-10-28-phase-5b-aes-gcm.md`; 95a560d |
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; ce000b2 |
@@ -182,6 +182,8 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - Scope: RFC 9001 §5.3 (third MUST), §5.5, §6.1-§6.4, §6.6; 7 requirements rows (20 MUSTs).
 - Sources: `docs/requirements.md:19`; 4c plan `:674-679`; 3e plan `:444`.
 - Carryovers: `bind-4d`, `req-4d`.
+- Interface: `crates/quic/src/api_spec/p4d_pipe.rs`, `crates/quic/src/api/p4d.rs` (`ConnKpApi`, `H3sKpApi`),
+  `crates/quictls/src/api_spec/qs_kp.rs` (P4D-IF3); fills P4D-PIPE then P4D-QSG close the 7 stubs and both rows.
 
 ### 7: full conformance and browsers
 

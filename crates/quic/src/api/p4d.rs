@@ -13,6 +13,21 @@ use crate::datagram::OutPacket;
 use crate::frame::Frame;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
+use crate::aead::MAX_UDP_PAYLOAD as UDP_MAX;
+#[allow(unused_imports)]
+use crate::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::v_crypto_room;
+#[allow(unused_imports)]
+use crate::api_spec::p4d_pipe::*;
+#[allow(unused_imports)]
+use crate::api_spec::pipe_step::*;
+use crate::conn::RAND_LEN;
+use crate::datagram::PathId;
+use crate::h3_server_api::*;
+use crate::key_phase::KeyPhase;
+use crate::payload::PacketKind;
+use crate::tp::TransportParams;
 
 verus! {
 
@@ -190,6 +205,215 @@ pub trait KeyPhaseApi: Sized {
         ensures
             r == kp_deadline(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+}
+
+/// The key phase a `QuicServerG` holds (`None` until its 1-RTT keys are installed), as a view.
+pub open spec fn opt_kp_view(k: Option<KeyPhase>) -> Option<SpecKeyPhase> {
+    match k {
+        Some(x) => Some(x.view()),
+        None => None,
+    }
+}
+
+pub open spec fn opt_kp_wf(k: Option<KeyPhase>) -> bool {
+    k matches Some(x) ==> x.wf()
+}
+
+/// P4D-IF3: the connection's reads the key phase needs (`H3sKpApi::kp_inputs` on `H3ServerG<C, H>`), a `ConnApi`
+/// subtrait so today's `Connection` impl stands until fill P4D-PIPE implements it.
+pub trait ConnKpApi: crate::api::conn::ConnApi {
+    /// The 1-RTT space's largest acknowledged packet number (RFC 9001 §6.1's "received an acknowledgment for a packet
+    /// that was sent protected with keys from the current key phase").
+    // SC-STUB: bind-4d
+    fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == self.view().v_sent(PacketKind::OneRtt).largest_acked,
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// The PTO period (§6.5's three PTO for the previous keys).
+    // SC-STUB: bind-4d
+    fn pto(&self, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == self.view().v_pto_spec(),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+}
+
+/// P4D-IF3: the h3-over-QUIC glue's pipeline with the 1-RTT key phase (`api_spec::p4d_pipe`). `QuicServerG` holds the
+/// key phase (ruling CONN-IF2-R1) and reaches the connection only through the glue, so the glue opens the datagram
+/// with it: `receive_kp`/`refeed_kp` replace `receive`/`refeed` in `QuicServerG` (fill P4D-PIPE implements this trait
+/// for `H3Server`, fill P4D-QSG adds the bound to `QuicServerG`'s `S`). `f` is the count of failed packets the key
+/// phase does not hold (RFC 9001 §6.6: all keys; `rx_failed`). Each call is O(d) (one datagram's opening, twice the
+/// opening's allowance for the per-packet key-phase steps) plus today's.
+pub trait H3sKpApi: H3ServerApi {
+    /// `H3ServerApi::accept`, and the accepting datagram's authentication failures (`accept_failed`).
+    // SC-STUB: bind-4d
+    fn accept_kp(
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        tp: &TransportParams,
+        keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<(Self, u64)>)
+        requires
+            old(b).n() >= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(d@.len() as nat),
+        ensures
+            r matches Some((s, n)) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
+                d@,
+                path,
+                now,
+                rand@,
+                *tp,
+                keys.deep_view(),
+                Some(s.view().conn),
+            ) && n as nat == accept_failed(d@, keys.deep_view()),
+            old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
+                d@.len() as nat,
+            ),
+    ;
+
+    /// `H3ServerApi::receive` with the key phase: the datagram opened by `rx_of_kp` (1-RTT through
+    /// `KeyPhaseApi::open_1rtt`, every failure counted), to `on_datagram`, its reset tail to `on_reset_candidate`.
+    /// `nn`: the keys of the phase after next (used only by a rotation; one per datagram, since a short-header packet
+    /// ends its datagram).
+    // SC-STUB: bind-4d
+    fn receive_kp(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        nn: &KeyPair,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            v_crypto_room(old(self).view().conn, UDP_MAX as nat),
+            opt_kp_wf(*old(kp)),
+            opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
+            old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()) + crate::protect::x_open_datagram(
+                d@.len() as nat,
+            ),
+        ensures
+            final(self).wf(),
+            opt_kp_wf(*final(kp)),
+            h3s_step_receive_kp(
+                old(self).view(),
+                keys.deep_view(),
+                opt_kp_view(*old(kp)),
+                *old(f) as nat,
+                nn@,
+                d@,
+                path,
+                now,
+                rand@,
+                final(self).view(),
+                opt_kp_view(*final(kp)),
+                *final(f) as nat,
+            ),
+            old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
+                + crate::protect::x_open_datagram(d@.len() as nat),
+    ;
+
+    /// `H3ServerApi::refeed` with the key phase.
+    // SC-STUB: bind-4d
+    fn refeed_kp(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        nn: &KeyPair,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            v_crypto_room(old(self).view().conn, UDP_MAX as nat),
+            opt_kp_wf(*old(kp)),
+            opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
+            old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()) + crate::protect::x_open_datagram(
+                d@.len() as nat,
+            ),
+        ensures
+            final(self).wf(),
+            opt_kp_wf(*final(kp)),
+            h3s_step_refeed_kp(
+                old(self).view(),
+                keys.deep_view(),
+                opt_kp_view(*old(kp)),
+                *old(f) as nat,
+                nn@,
+                d@,
+                path,
+                now,
+                rand@,
+                final(self).view(),
+                opt_kp_view(*final(kp)),
+                *final(f) as nat,
+            ),
+            old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len())
+                + crate::protect::x_open_datagram(d@.len() as nat),
+    ;
+
+    /// `protect_datagram_b` with the key phase (`rfc_protect_datagram_kp`): each keyed 1-RTT packet through
+    /// `KeyPhaseApi::seal_1rtt` while `can_seal`; a packet's constant (`c_protect_pkt`) on top of the bytes' cost.
+    // SC-STUB: bind-4d
+    fn protect_kp(
+        d: &crate::datagram::OutDatagram,
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        out: &mut CapVec<u8>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            forall|i: int| 0 <= i < d@.packets.len() ==> crate::protect::protect_ok(#[trigger] d@.packets[i]),
+            crate::datagram::out_datagram_len(d@) <= crate::datagram::MAX_DATAGRAM,
+            old(out).wf(),
+            old(out)@.len() + crate::datagram::out_datagram_len(d@) <= old(out).cap(),
+            opt_kp_wf(*old(kp)),
+            old(b).n() >= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
+                * d@.packets.len(),
+        ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@ == old(out)@ + rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).0,
+            opt_kp_view(*final(kp)) == rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).1,
+            opt_kp_wf(*final(kp)),
+            final(out)@.len() <= old(out)@.len() + crate::datagram::out_datagram_len(d@),
+            old(b).n() - final(b).n() <= crate::protect_b::x_protect_datagram(d@) + crate::protect_b::c_protect_pkt()
+                * d@.packets.len(),
+    ;
+
+    /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the
+    /// 1-RTT gate's `live(OneRtt)`), the 1-RTT space's largest acknowledged packet number (§6.1) and the PTO (§6.5).
+    // SC-STUB: bind-4d
+    fn kp_inputs(&self, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<u64>, u64))
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            r == (
+                self.view().conn.v_live(PacketKind::OneRtt),
+                self.view().conn.v_sent(PacketKind::OneRtt).largest_acked,
+                self.view().conn.v_pto_spec(),
+            ),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     ;
 }
 

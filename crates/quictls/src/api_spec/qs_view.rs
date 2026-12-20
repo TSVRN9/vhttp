@@ -10,6 +10,7 @@ use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::glue::{level_rank, rx_bound};
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
@@ -40,6 +41,13 @@ pub struct SpecQuicServer {
     pub init_rx: SpecConn,
     pub stash: Option<(Seq<u8>, PathId)>,
     pub log: Seq<TlsCall>,
+    /// P4D-IF3: the 1-RTT key phase (RFC 9001 §6), installed with `keys[2]`, which stays the installed pair.
+    pub kp: Option<SpecKeyPhase>,
+    /// The secrets (client's, server's) of `kp.next`'s phase, from which the phase after it is derived (§6.1).
+    pub sec: Option<(Seq<u8>, Seq<u8>)>,
+    /// The received packets that failed authentication outside the key phase's count (long headers, and 1-RTT before
+    /// it exists): RFC 9001 §6.6 counts every key (`p4d_pipe::rx_failed`).
+    pub failed_lh: nat,
 }
 
 /// `quictls::server::Rand`'s view: `conn` for the pipeline, `refeed` for the refeed, `complete` for
