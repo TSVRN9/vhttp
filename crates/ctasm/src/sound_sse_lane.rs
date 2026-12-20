@@ -734,6 +734,37 @@ pub proof fn lemma_unpack_mask(hi: bool, eb: int, dm: u16, sm: u16, lj: int)
     }, lj);
 }
 
+/// The lane function of PUNPCK on `eb`-byte lanes: even slots from `d`, odd from `s`.
+pub open spec fn unpack_f(hi: bool, eb: nat, d: u128, s: u128) -> spec_fn(nat) -> nat {
+    |j: nat| {
+        let k = j / 2 + if hi { (128nat / (8 * eb)) / 2 } else { 0 };
+        if j % 2 == 0 { lane(d, 8 * eb, k) } else { lane(s, 8 * eb, k) }
+    }
+}
+
+/// One byte of one lane: the minimal-requires step of `lemma_unpack`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unpack_byte(hi: bool, eb: nat, d1: u128, d2: u128, s1: u128, s2: u128, dm: u16, sm: u16, k: nat, m: nat)
+    requires eb == 1 || eb == 2 || eb == 4 || eb == 8, lanes16_eq(dm, d1, d2), lanes16_eq(sm, s1, s2),
+        k < 128nat / (8 * eb), m < eb, !bit16(unpack16(hi, eb as int, dm, sm), (k * eb + m) as int),
+    ensures byte_of(unpack_f(hi, eb, d1, s1)(k) as int, m as int) == byte_of(unpack_f(hi, eb, d2, s2)(k) as int, m as int),
+{
+    lemma_half(eb);
+    let n = 128nat / (8 * eb);
+    let lj = (k * eb + m) as int;
+    assert((k + 1) * eb <= n * eb) by (nonlinear_arith) requires k + 1 <= n, eb >= 1;
+    lemma_unpack_mask(hi, eb as int, dm, sm, lj);
+    lemma_blk(k as int, m as int, eb as int);
+    let kk = k / 2 + if hi { n / 2 } else { 0 };
+    assert(kk < n);
+    assert((kk + 1) * eb <= n * eb) by (nonlinear_arith) requires kk + 1 <= n, eb >= 1;
+    assert((kk + 1) * eb == kk * eb + eb) by (nonlinear_arith);
+    lemma_lane_byte(d1, eb, kk, m);
+    lemma_lane_byte(d2, eb, kk, m);
+    lemma_lane_byte(s1, eb, kk, m);
+    lemma_lane_byte(s2, eb, kk, m);
+}
+
 /// PUNPCKL*/PUNPCKH* on `eb`-byte lanes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unpack(hi: bool, eb: nat, d1: u128, d2: u128, s1: u128, s2: u128, dm: u16, sm: u16)
@@ -743,23 +774,12 @@ pub proof fn lemma_unpack(hi: bool, eb: nat, d1: u128, d2: u128, s1: u128, s2: u
     lemma_half(eb);
     let bw = 8 * eb;
     let n = 128nat / bw;
-    let f1 = |j: nat| { let k = j / 2 + if hi { n / 2 } else { 0 }; if j % 2 == 0 { lane(d1, bw, k) } else { lane(s1, bw, k) } };
-    let f2 = |j: nat| { let k = j / 2 + if hi { n / 2 } else { 0 }; if j % 2 == 0 { lane(d2, bw, k) } else { lane(s2, bw, k) } };
+    let f1 = unpack_f(hi, eb, d1, s1);
+    let f2 = unpack_f(hi, eb, d2, s2);
     let mk = unpack16(hi, eb as int, dm, sm);
     assert forall|k: nat, m: nat| #![trigger byte_of(f1(k) as int, m as int)] k < n && m < eb && !bit16(mk, (k * eb + m) as int)
         implies byte_of(f1(k) as int, m as int) == byte_of(f2(k) as int, m as int) by {
-        let lj = (k * eb + m) as int;
-        assert((k + 1) * eb <= n * eb) by (nonlinear_arith) requires k + 1 <= n, eb >= 1;
-        lemma_unpack_mask(hi, eb as int, dm, sm, lj);
-        lemma_blk(k as int, m as int, eb as int);
-        let kk = k / 2 + if hi { n / 2 } else { 0 };
-        assert(kk < n);
-        assert((kk + 1) * eb <= n * eb) by (nonlinear_arith) requires kk + 1 <= n, eb >= 1;
-        assert((kk + 1) * eb == kk * eb + eb) by (nonlinear_arith);
-        lemma_lane_byte(d1, eb, kk, m);
-        lemma_lane_byte(d2, eb, kk, m);
-        lemma_lane_byte(s1, eb, kk, m);
-        lemma_lane_byte(s2, eb, kk, m);
+        lemma_unpack_byte(hi, eb, d1, d2, s1, s2, dm, sm, k, m);
     }
     lemma_pack_pub(eb, bw, n, f1, f2, mk);
 }
