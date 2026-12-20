@@ -939,10 +939,10 @@ impl Connection {
             pend_kept_but(pend_empty(), old(self).pend@, k),
             // bind-sent-size: no logged packet of space `k` carries `p`'s number, nor any packet of the datagram
             // being built (`s`), whose records have their packets' lengths.
-            pns_ok(log_pns(old(self).out_log@, k), p@.pn),
+            super::sizes::log_below(old(self).out_log@, k, p@.pn),
             p@.kind == k,
             super::sizes::built_sizes(old(self).rs, s),
-            forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn != p@.pn,
+            super::sizes::pns_below(s, k, p@.pn),
             old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
@@ -1009,7 +1009,7 @@ impl Connection {
             // bind-sent-size: the datagram so far (`s`): its records have its packets' lengths, and its packets of
             // space `k` are below `p`.
             super::sizes::built_sizes(old(self).rs, s),
-            forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn < p@.pn,
+            super::sizes::pns_below(s, k, p@.pn),
             p@.pn == old(self).sent(k).next_pn_spec(),
             p@.pn < PN_MAX,
             out_packet_sized(p@),
@@ -1037,14 +1037,19 @@ impl Connection {
             super::sizes::built_sizes(final(self).rs, s.push(p@)),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof { reveal(Connection::tx_frame); }
+        // `tx_frame` stays closed: each step's is chained; the packet's encoding passes through unopened (rlimit).
+        hide(out_packet_sized);
+        hide(out_packet_len);
         proof { reveal(parts::wf_parts); }
+        proof {
+            assert(p@.frames.len() >= 1) by { reveal(out_packet_sized); }
+        }
         let ghost s0 = *self;
         self.commit_pn(k);
         let ghost s1 = *self;
         proof {
             self.lemma_tx_same(s0, now);
-            super::sizes::lemma_built_pn(s0.rs, s1.rs, s, k);
+            super::sizes::lemma_built_step(s0.rs, s1.rs, s, p@, k);
         }
         if matches!(p.frames[0], Frame::Ack(_)) {
             proof {
@@ -1055,6 +1060,7 @@ impl Connection {
             proof {
                 self.lemma_tx_same(s1, now);
                 self.lemma_tx_trans(s1, s0, now);
+                Connection::lemma_tx_frame_trans(s0, s1, *self);
             }
         }
         let ghost s2 = *self;
@@ -1065,13 +1071,10 @@ impl Connection {
             }
             self.commit_record_b(k, p, now, Ghost(s), Tracked(bud));
             proof {
+                Connection::lemma_tx_frame_trans(s0, s2, *self);
                 Connection::lemma_pns_sent(*self, s2);
                 self.lemma_tx_trans(s2, s0, now);
                 assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == s2.recv(j).seen() by {}
-            }
-        } else {
-            proof {
-                super::sizes::lemma_built_new(self.rs, s, p@);
             }
         }
     }
@@ -1089,7 +1092,7 @@ impl Connection {
         requires
             // bind-sent-size: the datagram so far (`s`), its packets of space `k` below the next number.
             super::sizes::built_sizes(old(self).rs, s),
-            forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn < old(self).sent(k).next_pn_spec(),
+            super::sizes::pns_below(s, k, old(self).sent(k).next_pn_spec()),
             // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
             old(self).wf(),
             old(self).phase_spec() is Open,
@@ -1154,10 +1157,8 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             Connection::streams_tx(*old(self), *final(self)),
-            final(self).phase_spec() is Open ==> super::sizes::built_sizes(final(self).rs, match r {
-                Some((p, _, _)) => s.push(p@),
-                None => s,
-            }),
+            r is None && final(self).phase_spec() is Open ==> super::sizes::built_sizes(final(self).rs, s),
+            r matches Some((p, _, _)) ==> super::sizes::built_sizes(final(self).rs, s.push(p@)),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
