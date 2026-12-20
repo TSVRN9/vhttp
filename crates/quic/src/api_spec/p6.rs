@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
-//! - bind-amp-path: RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
+//! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
 //! - bind-path-amp (ruling CONN-IF2-R4, E2): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
@@ -15,6 +15,9 @@ use crate::amp::AmpEv;
 use crate::datagram::{PathId, SpecOutDatagram};
 use crate::frame::SpecFrame;
 use crate::path::{Paths, PathState};
+use crate::sent::SentRecord;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::sent_store::rec_view;
 
 verus! {
 
@@ -28,7 +31,7 @@ pub open spec fn amp_blocked_on(ps: Paths, q: PathId) -> bool {
     !(ps.state_spec(q) is Validated) && ps.budget_spec(q) == 0
 }
 
-/// bind-amp-path: the blocking `rec_due` must read (`Connection::amp_blocked_spec`'s replacement body, fill P6-AMP):
+/// The blocking `rec_due` reads (`Connection::amp_blocked_spec`'s body, P6-FILL):
 /// the active path, the one `poll_transmit` sends a probe on.
 pub open spec fn amp_blocked_active(v: SpecConn) -> bool {
     amp_blocked_on(v.paths.paths, v.paths.paths.active_spec())
@@ -98,6 +101,15 @@ pub open spec fn rtt_sample_framed(old: SpecRecovery, new: SpecRecovery, r: Spec
     &&& new.rtt.dom() == old.rtt.dom()
     &&& forall|q: PathId| #[trigger] old.rtt.contains_key(q) && q != r.path ==> new.rtt[q] == old.rtt[q]
     &&& old.cc.contains_key(r.path) && r.epoch != old.cc[r.path].epoch ==> new.rtt[r.path] == old.rtt[r.path]
+}
+
+/// `rtt_sample_framed` at `rs_on_ack`'s boundary (req-6): the estimators are untouched, or the store `ents` (before the
+/// call) held a record of the Largest Acknowledged `pn` and the change is framed by that record's path and epoch.
+#[verifier::opaque]
+pub open spec fn rtt_ack_framed(old: SpecRecovery, new: SpecRecovery, ents: Seq<(u64, SentRecord)>, pn: u64) -> bool {
+    ||| new.rtt == old.rtt
+    ||| exists|i: int|
+        0 <= i < ents.len() && ents[i].0 == pn && #[trigger] rtt_sample_framed(old, new, rec_view(ents[i].1))
 }
 
 /// Non-vacuity witnesses: `recv_count` counts receipts only, `resp_count` only response datagrams on its path.

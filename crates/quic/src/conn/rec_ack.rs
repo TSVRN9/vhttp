@@ -5,6 +5,8 @@ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 use crate::sent::MAX_ACK_RANGES_IN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::recovery::{rec_step_loss_time, rec_step_push, rec_step_sample};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::p6::{rtt_ack_framed, rtt_sample_framed};
 
 verus! {
 
@@ -92,12 +94,15 @@ pub fn rs_on_ack(
         forall|k2: PacketKind| k2 != k ==> #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
         res is Ok ==> rec_ack_step(old(r).view(), final(r).view(), k, a@, now, mad),
+        // req-6, RFC 9000 §9.4's RTT half, against the record the store held for the Largest Acknowledged.
+        res is Ok ==> rtt_ack_framed(old(r).view(), final(r).view(), old(r).store(k).ents(), a.largest),
         old(bud).n() - final(bud).n() <= c_rs_ack(),
 {
     let ghost o = *r;
     let ghost b0 = bud.n();
     let res = r.on_ack_largest(k, a.largest);
     if res.is_err() {
+        proof { lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest); }
         return res;
     }
     proof {
@@ -113,12 +118,16 @@ pub fn rs_on_ack(
     let ghost base = r1.view().backlog.len();
     let ghost r2 = *r;
     let ghost cnt = choose|cnt: nat| #[trigger] rec_acked_batches(r1.view(), r2.view(), k, a@, cnt) && (moved <==> cnt > 0);
+    proof {
+        lemma_batches_rtt(r1.view(), r2.view(), k, a@, cnt);
+    }
     //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
     //# if (newly_acked_packets.empty()):
     //#   return
     // CIMPL-R2: nothing newly acknowledged, so no sample, no backoff reset and no loss pass.
     if !moved {
         proof {
+            lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest);
             assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
             assert(rec_ack_step(o.view(), r.view(), k, a@, now, mad));
             assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
@@ -166,8 +175,42 @@ pub fn rs_on_ack(
         }
         assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
         assert(rec_ack_step(o.view(), r.view(), k, a@, now, mad));
+        lemma_on_ack_framed(o.view(), r2.view(), r.view(), o.store(k).ents(), a.largest, sample);
     }
     res
+}
+
+/// `rs_on_ack`'s req-6 clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
+/// controllers) and `sent_time_b`'s lookup of the Largest Acknowledged `pn` in `ents`.
+proof fn lemma_on_ack_framed(
+    o: SpecRecovery,
+    m: SpecRecovery,
+    n: SpecRecovery,
+    ents: Seq<(u64, crate::sent::SentRecord)>,
+    pn: u64,
+    sample: Option<(u64, PathId, u32)>,
+)
+    requires
+        m.rtt == o.rtt,
+        m.cc == o.cc,
+        sample is None ==> n.rtt == m.rtt,
+        sample matches Some((_, q, e)) ==> forall|s: SpecRecord|
+            s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(m, n, s),
+        sample matches Some((time, q, e)) ==> exists|i: int|
+            0 <= i < ents.len() && #[trigger] ents[i].0 == pn && ents[i].1.time == time && ents[i].1.path == q
+                && ents[i].1.epoch == e,
+    ensures
+        rtt_ack_framed(o, n, ents, pn),
+{
+    reveal(rtt_ack_framed);
+    if let Some((time, q, e)) = sample {
+        let i = choose|i: int|
+            0 <= i < ents.len() && #[trigger] ents[i].0 == pn && ents[i].1.time == time && ents[i].1.path == q
+                && ents[i].1.epoch == e;
+        let s = crate::sent_store::rec_view(ents[i].1);
+        assert(rtt_sample_framed(m, n, s));
+        assert(rtt_sample_framed(o, n, s));
+    }
 }
 
 /// `rs_on_ack` once a range moved a record (RFC 9002 A.7 past its early return): the RTT sample when the Largest
@@ -201,6 +244,10 @@ fn rs_ack_after(
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
         rec_ack_after(old(r).view(), final(r).view(), k, a@, now, mad, base),
+        // req-6, RFC 9000 §9.4's RTT half: only the sampled record's path, and only in its current epoch.
+        sample is None ==> final(r).view().rtt == old(r).view().rtt,
+        sample matches Some((_, q, e)) ==> forall|s: SpecRecord|
+            s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(old(r).view(), final(r).view(), s),
         old(bud).n() - final(bud).n() <= 3 * crate::api::cost::x_rec(0) + c_rs_loss(),
 {
     let ghost r2 = *r;
@@ -239,6 +286,56 @@ fn rs_ack_after(
             && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs));
         assert(rec_ack_chain(r2.view(), m2, r3.view(), m4, r.view(), k, a@, now, mad, base));
         assert(rec_ack_after(r2.view(), r.view(), k, a@, now, mad, base));
+        assert(r.view().rtt == m2.rtt);
+        if let Some((t, q, e)) = sample {
+            assert(r2.view().rtt.contains_key(q));
+            lemma_rtt_framed(r2.view(), r.view(), q, e);
+        }
+    }
+}
+
+/// No estimator moved: `rtt_ack_framed` for any record.
+proof fn lemma_rtt_same(o: SpecRecovery, n: SpecRecovery, ents: Seq<(u64, crate::sent::SentRecord)>, pn: u64)
+    requires
+        n.rtt == o.rtt,
+    ensures
+        rtt_ack_framed(o, n, ents, pn),
+{
+    reveal(rtt_ack_framed);
+}
+
+/// A sample on `q` in its current epoch `e`, or none: framed for every record of `q` sent in `e` (req-6).
+proof fn lemma_rtt_framed(o: SpecRecovery, n: SpecRecovery, q: PathId, e: u32)
+    requires
+        o.rtt.contains_key(q),
+        n.rtt == o.rtt || o.cc.contains_key(q) && e == o.cc[q].epoch && exists|x: crate::api_spec::conn_api::SpecPathRtt| n.rtt == o.rtt.insert(q, x),
+    ensures
+        forall|s: SpecRecord| s.path == q && s.epoch == e ==> #[trigger] rtt_sample_framed(o, n, s),
+{
+    if n.rtt != o.rtt {
+        let x = choose|x: crate::api_spec::conn_api::SpecPathRtt| n.rtt == o.rtt.insert(q, x);
+        assert(n.rtt.dom() =~= o.rtt.dom());
+    }
+}
+
+/// Acknowledged batches move records to the backlog only: the estimators and controllers stay.
+proof fn lemma_batches_rtt(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: crate::ack::SpecAck, cnt: nat)
+    requires
+        rec_acked_batches(o, m, k, a, cnt),
+    ensures
+        m.rtt == o.rtt,
+        m.cc == o.cc,
+    decreases cnt,
+{
+    if cnt > 0 {
+        let (mid, recs) = choose|mid: SpecRecovery, recs: Seq<SpecRecord>|
+            {
+                &&& rec_acked_batches(o, mid, k, a, (cnt - 1) as nat)
+                &&& recs.len() > 0
+                &&& forall|x: int| 0 <= x < recs.len() ==> ack_contains(a, #[trigger] recs[x].pn)
+                &&& #[trigger] rec_step_push(mid, m, k, false, recs)
+            };
+        lemma_batches_rtt(o, mid, k, a, (cnt - 1) as nat);
     }
 }
 
@@ -301,6 +398,10 @@ fn rs_ack_ranges(
     let ghost r1 = *r;
     let ghost mut cnt: nat = 0;
     proof {
+        // Seed stability: name the step's witness and tie `a@.largest` before the lemma's existential requires.
+        let (i0, j0) = choose|i: int, j: int| #[trigger] range_push(o, r1, k, s0, a.largest, i, j) && moved == (i < j);
+        assert(a@.largest == a.largest);
+        assert(range_push(o, r1, k, s0, a@.largest, i0, j0));
         lemma_largest_pushed(o, r1, k, a@, s0);
         assert(0 * u == 0) by (nonlinear_arith);
         assert(crate::ack::ack_range(a@, -1) == (s0 as int, a.largest as int));
