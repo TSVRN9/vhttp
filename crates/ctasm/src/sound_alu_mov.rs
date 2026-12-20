@@ -1124,6 +1124,45 @@ pub proof fn lemma_two_setup_alu_mov(e: Env, f: Frame, a: AbsSt, s1: MState, s2:
     lemma_agree_xfer_alu_mov(e, f, a, a, s1, s2, u1, u2);
 }
 
+/// `lemma_two_alu_mov`'s first half: the glue of both runs, the fetched states related, and the core lemma's result.
+#[verifier::spinoff_prover]
+proof fn lemma_two_alu_mov_a(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState, i: Instr, n: nat,
+    succ: Seq<(u64, AbsSt)>)
+    requires opnd_ok(e), insn_at(e.img, pc) == Some((i, n)), post(e, i, pc, n, a) == Some(succ), grp(i) == Grp::AluMov,
+        at_pc(e, f, pc, s1), at_pc(e, f, pc, s2), desc(e, f, a, s1), desc(e, f, a, s2), rel_ok(e, f, a, s1),
+        rel_ok(e, f, a, s2), agree(e, f, a, s1, s2),
+    ensures
+        s1_alu_mov(s1, n).rip == wrap(f.b + nx_alu_mov(pc, n)), s1_alu_mov(s2, n).rip == wrap(f.b + nx_alu_mov(pc, n)),
+        step(ctx_of(e.img, e.seed, f.b), s1) == match exec_alu_mov(i, s1_alu_mov(s1, n)) {
+            None => StepOut::Fault,
+            Some((t, ev)) => StepOut::Next(t, ev_alu_mov(s1, s1_alu_mov(s1, n), i, ev)),
+        },
+        step(ctx_of(e.img, e.seed, f.b), s2) == match exec_alu_mov(i, s1_alu_mov(s2, n)) {
+            None => StepOut::Fault,
+            Some((t, ev)) => StepOut::Next(t, ev_alu_mov(s2, s1_alu_mov(s2, n), i, ev)),
+        },
+        desc(e, f, a, s1_alu_mov(s1, n)), desc(e, f, a, s1_alu_mov(s2, n)),
+        rel_ok(e, f, a, s1_alu_mov(s1, n)), rel_ok(e, f, a, s1_alu_mov(s2, n)),
+        post_data(e, i, nx_alu_mov(pc, n), AbsSt { cmp: None, ..a }) is Some,
+        k2_post_alu_mov(e, f, i, nx_alu_mov(pc, n), AbsSt { cmp: None, ..a }, s1_alu_mov(s1, n), s1_alu_mov(s2, n)),
+        !doit(i) ==> data_operands(i, s1_alu_mov(s1, n)) == data_operands(i, s1_alu_mov(s2, n)),
+{
+    lemma_step_alu_mov_glue(e, f, pc, n, i, s1);
+    lemma_step_alu_mov_glue(e, f, pc, n, i, s2);
+    let nx = nx_alu_mov(pc, n);
+    let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
+    let a1 = AbsSt { cmp: None, ..a };
+    lemma_two_setup_alu_mov(e, f, a, s1, s2, n);
+    let a2 = post_data(e, i, nx, a1)->Some_0;
+    assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
+    if !doit(i) {
+        if let Instr::Xchg { w, a: x, b } = i {
+            lemma_vt_eq_alu_mov(e, f, a, u1, u2, w, x, b, nx);
+        }
+    }
+    k2_alu_mov(e, f, pc, n, i, a1, u1, u2);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, s2: MState)
     requires opnd_ok(e),
@@ -1136,20 +1175,12 @@ pub proof fn lemma_two_alu_mov(e: Env, f: Frame, pc: u64, a: AbsSt, s1: MState, 
             if grp(i) == Grp::AluMov && at_pc(e, f, pc, s1) && at_pc(e, f, pc, s2) && desc(e, f, a, s1) && desc(e, f, a, s2)
                 && rel_ok(e, f, a, s1) && rel_ok(e, f, a, s2)
                 && agree(e, f, a, s1, s2) {
-                lemma_step_alu_mov_glue(e, f, pc, n, i, s1);
-                lemma_step_alu_mov_glue(e, f, pc, n, i, s2);
+                lemma_two_alu_mov_a(e, f, pc, a, s1, s2, i, n, succ);
                 let nx = nx_alu_mov(pc, n);
                 let (u1, u2) = (s1_alu_mov(s1, n), s1_alu_mov(s2, n));
                 let a1 = AbsSt { cmp: None, ..a };
-                lemma_two_setup_alu_mov(e, f, a, s1, s2, n);
                 let a2 = post_data(e, i, nx, a1)->Some_0;
                 assert(succ == seq![(nx, fin(e, i, nx, a, a2))]);
-                if !doit(i) {
-                    if let Instr::Xchg { w, a: x, b } = i {
-                        lemma_vt_eq_alu_mov(e, f, a, u1, u2, w, x, b, nx);
-                    }
-                }
-                k2_alu_mov(e, f, pc, n, i, a1, u1, u2);
                 let (t1, l1) = exec_alu_mov(i, u1)->Some_0;
                 let (t2, l2) = exec_alu_mov(i, u2)->Some_0;
                 assert(s1.rip == s2.rip);
