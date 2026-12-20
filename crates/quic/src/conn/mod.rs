@@ -69,6 +69,8 @@ use crate::amp::*;
 use wire::varint::*;
 
 mod parts;
+// bind-sent-size: records' sizes against the logged packets.
+mod sizes;
 mod log;
 mod cid_log;
 mod cid_route;
