@@ -204,7 +204,20 @@ pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base
     forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
 }
 
-/// `a` is the frame for every range `r` remembers, and reports only what it has seen.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
+//# A receiver can discard unacknowledged ACK
+//# Ranges to limit ACK frame size, at the cost of increased
+//# retransmissions from the sender.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+//# Spuriously declaring packets as lost leads to unnecessary
+//# retransmissions
+/// `a` is the frame for every range `r` remembers, and reports only what it has seen. Every ACK we send is sound
+/// (`Connection::commit_space_packet_b` requires `ack_ok`, so this, of each packet it sends): it acknowledges only
+/// packet numbers this space processed (`seen`, which forgetting a range never shrinks). The ranges `RecvPns` forgets
+/// past `MAX_ACK_RANGES` are only left out, so the peer never drops a packet we did not get; at worst it declares one
+/// we got lost and retransmits its frames (RFC 9002 §6.1), the cost §13.2.3 names, and those frames arrive in new
+/// packet numbers, above the floor (`RecvPns`'s refused minimum only rises).
 pub(super) open spec fn ack_full(a: SpecAck, r: RecvPns) -> bool {
     &&& a.ranges.len() + 1 == r.range_count()
     &&& exists|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d)

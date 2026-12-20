@@ -420,7 +420,7 @@ pub(super) proof fn lemma_rec_pieces_split(a: SpecAck, s: Seq<SentPacket>)
         lemma_rec_pieces_split(a, s.drop_last());
         let x = acked_of(a, s.drop_last());
         let y = unacked_of(a, s.drop_last());
-        if ack_contains_capped(a, s.last().pn) {
+        if ack_contains(a, s.last().pn) {
             assert(x.push(s.last()).drop_last() =~= x);
         } else {
             assert(y.push(s.last()).drop_last() =~= y);
