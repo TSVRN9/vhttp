@@ -294,25 +294,28 @@ fn load_block(src: &[u8], off: usize) -> (res: ([u8; 64], Ghost<nat>))
         res.0@ == src@.subrange(off as int, off + 64),
         res.1@ == 16,
 {
+    // One rebound 64-byte view: every load below is then bounded by the constant 64, not by off + i against src.len().
+    assert(off + 64 <= src.len());
+    let e = off + 64;
+    let w = vstd::slice::slice_subrange(src, off, e);
     let mut blk = [0u8; 64];
     let mut t: usize = 0;
     while t < 16
         invariant
             t <= 16,
-            off + 64 <= src.len(),
+            w@.len() == 64,
             blk@.len() == 64,
-            forall|j: int| 0 <= j < 4 * t ==> blk@[j] == src@[off + j],
+            forall|j: int| 0 <= j < 4 * t ==> blk@[j] == w@[j],
         decreases 16 - t,
     {
         assert(4 * t + 3 < 64);
-        let i = off + 4 * t;
-        blk[4 * t] = src[i];
-        blk[4 * t + 1] = src[i + 1];
-        blk[4 * t + 2] = src[i + 2];
-        blk[4 * t + 3] = src[i + 3];
+        blk[4 * t] = w[4 * t];
+        blk[4 * t + 1] = w[4 * t + 1];
+        blk[4 * t + 2] = w[4 * t + 2];
+        blk[4 * t + 3] = w[4 * t + 3];
         t += 1;
     }
-    assert(blk@ =~= src@.subrange(off as int, off + 64));
+    assert(blk@ =~= w@);
     (blk, Ghost(16))
 }
 
@@ -843,6 +846,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         ;
     }
     let r = msg.len() - off;
+    let tail = vstd::slice::slice_subrange(msg, off, msg.len());
     let mut buf = [0u8; 128];
     let mut i: usize = 0;
     // A fixed 64 iterations behind the public guard i < r (the tail's copy has no data-dependent trip count).
@@ -853,13 +857,15 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
             off + r == msg.len(),
             r < 64,
             i <= 64,
+            tail@.len() == r,
+            tail@ == msg@.subrange(off as int, msg@.len() as int),
             forall|j: int| 0 <= j < i && j < r ==> buf@[j] == msg@[off + j],
             forall|j: int| r <= j < 128 ==> buf@[j] == 0u8,
             forall|j: int| i <= j < 128 ==> buf@[j] == 0u8,
         decreases 64 - i,
     {
         if i < r {
-            buf[i] = msg[off + i];
+            buf[i] = tail[i];
         }
         i += 1;
         proof {

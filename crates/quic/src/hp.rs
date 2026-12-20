@@ -208,7 +208,7 @@ pub fn hp_mask(hp: &[u8; 16], sample: &[u8; 16]) -> (m: ([u8; 5], Ghost<nat>))
         m.1@ <= 36289,
 {
     hide(spec_aes128_encrypt);
-    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample.as_slice());
+    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample);
     let m = [r[0], r[1], r[2], r[3], r[4]];
     assert(m@ =~= r@.take(5));
     (m, w)

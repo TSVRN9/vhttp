@@ -332,7 +332,8 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     hide(gctr);
     let ghost s = lo + 1 + d;
     let ghost icb = inc32(gcm_j0(nonce@));
-    let (rk, Ghost(wr)) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let Ghost(wr) = expand_key(key, &mut rk);
     let m = masks(d);
     let e = w.len();
     // out's length is a usize
@@ -462,7 +463,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let ghost s = lo + 1 + d;
     let ghost icb = inc32(gcm_j0(nonce@));
     let ghost ct = w@.skip(s as int);
-    let (rk, Ghost(wr)) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let Ghost(wr) = expand_key(key, &mut rk);
     let m = masks(d);
     let e = w.len() - 16;
     let n = e - lo - 1;

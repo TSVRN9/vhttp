@@ -690,17 +690,16 @@ proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat,
 
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
-#[ct::secret(key)]
-pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
+#[ct::secret(key, rk)]
+pub(crate) fn expand_key(key: &[u8], rk: &mut [u8; 176]) -> (r: Ghost<nat>)
     requires
         key@.len() == 16,
     ensures
-        rk_ok(r.0@, key@),
-        r.1@ <= c_expand(),
+        rk_ok(final(rk)@, key@),
+        r@ <= c_expand(),
 {
     hide(sbox);
     let ghost mut work: nat = 0;
-    let mut rk = [0u8; 176];
     let mut i: usize = 0;
     while i < 16
         invariant
@@ -802,16 +801,15 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
             work = work + 1;
         }
     }
-    (rk, Ghost(work))
+    Ghost(work)
 }
 
 // FIPS 197 §5.1, Algorithm 1 (Nr = 10) on an expanded key.
 #[verifier::spinoff_prover]
 #[ct::secret(rk, block)]
-pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         rk_ok(rk@, key),
-        block@.len() == 16,
     ensures
         r.0@ == spec_aes128_encrypt(key, block@),
         r.1@ == c_encrypt(),
@@ -873,16 +871,16 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt, with its work.
 // The key schedule is recomputed per call (40 S-boxes, about 22% of one block); there is no public expanded-key type.
 #[ct::secret(key, block)]
-pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         key@.len() == 16,
-        block@.len() == 16,
     ensures
         r.0@ == spec_aes128_encrypt(key@, block@),
         // the key schedule (c_expand) and one block (c_encrypt), in loop iterations (AEAD-R2)
         r.1@ <= 36289,
 {
-    let (rk, Ghost(w1)) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let Ghost(w1) = expand_key(key, &mut rk);
     let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
     (r, Ghost(w1 + w2))
 }
@@ -897,7 +895,21 @@ pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: [u8; 16])
     ensures
         r@ == spec_aes128_encrypt(key@, block@),
 {
-    aes128_encrypt_block_work(key, block).0
+    let mut b = [0u8; 16];
+    let mut i: usize = 0;
+    while i < 16
+        invariant
+            i <= 16,
+            b@.len() == 16,
+            block@.len() == 16,
+            forall|j: int| 0 <= j < i ==> b@[j] == block@[j],
+        decreases 16 - i,
+    {
+        b[i] = block[i];
+        i += 1;
+    }
+    assert(b@ =~= block@);
+    aes128_encrypt_block_work(key, &b).0
 }
 
 } // verus!

@@ -647,7 +647,7 @@ pub(crate) fn gctr_write(
         decreases x.len() - off,
     {
         let (cb, Ghost(wc)) = ctr_block(nonce, c);
-        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), &cb);
         let n: usize = if x.len() - off >= 16 {
             16
         } else {
@@ -730,7 +730,7 @@ pub(crate) fn gctr_write_vec(
         decreases x.len() - off,
     {
         let (cb, Ghost(wc)) = ctr_block(nonce, c);
-        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), &cb);
         let n: usize = if x.len() - off >= 16 {
             16
         } else {
@@ -927,7 +927,7 @@ pub(crate) fn gcm_tag_exec(
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), zero.as_slice());
+    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
     let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
     assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
@@ -979,7 +979,7 @@ pub(crate) fn gcm_tag_exec(
     let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
     let (cb, Ghost(w7)) = ctr_block(nonce, 1);
-    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), &cb);
     let yb = store_be128(y);
     let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
     let mut t = [0u8; 16];
@@ -1091,7 +1091,8 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(key_word);
     hide(gcm_tag);
     hide(gctr);
-    let (rk, _) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let _ = expand_key(key, &mut rk);
     // Made at its final length: C is pt.len() octets and T is 16.
     let mut out: Vec<u8> = vec![0u8; pt.len() + 16];
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
@@ -1134,7 +1135,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     if ct.len() < 16 {
         return None;
     }
-    let (rk, _) = expand_key(key);
+    let mut rk = [0u8; 176];
+    let _ = expand_key(key, &mut rk);
     let n = ct.len() - 16;
     let c = vstd::slice::slice_subrange(ct, 0, n);
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.

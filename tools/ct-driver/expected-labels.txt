@@ -2,7 +2,7 @@ checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
 checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 checked crypto::aes::encrypt_rk secret=rk,block ret=s
-checked crypto::aes::expand_key secret=key ret=s
+checked crypto::aes::expand_key secret=key,rk ret=p
 checked crypto::aes::gmul_ct secret=a,b ret=s
 checked crypto::aes::mix_columns_exec secret=s ret=s
 checked crypto::aes::sbox_ct secret=x ret=s
