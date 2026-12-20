@@ -823,9 +823,20 @@ pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
         lemma_long_pad_len(s[0], x as nat);
         lemma_len_pad0(s, x as nat);
     }
-    let mut p = d.packets.remove(0);
+    // In place (no front shift): swap packet 0 out for an empty placeholder, pad it, swap it back.
+    let mut p = OutPacket {
+        kind: PacketKind::Initial,
+        dcid: Vec::new(),
+        scid: Vec::new(),
+        pn: 0,
+        pn_len: 1,
+        frames: Vec::new(),
+        padding: 0,
+        spin: false,
+    };
+    d.packets.set_and_swap(0, &mut p);
     p.padding = p.padding + x;
-    d.packets.insert(0, p);
+    d.packets.set_and_swap(0, &mut p);
     proof {
         assert(d.packets@[0]@ == padded(s[0], x as nat));
         assert(d@.packets =~= s.update(0, padded(s[0], x as nat)));
