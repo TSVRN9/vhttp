@@ -192,7 +192,7 @@ pub proof fn lemma_plains_crypto_take(ps: Seq<SpecPlain>, i: int)
 
 
 /// A packet `rfc_open` opens carries at most its bytes as CRYPTO data.
-proof fn lemma_open_crypto(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_crypto(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
     ensures
@@ -485,7 +485,7 @@ pub proof fn lemma_plains_load_take(ps: Seq<SpecPlain>, i: int)
 }
 
 /// A packet `rfc_open` opens loads less than its bytes: its plaintext is 16 bytes shorter than its ciphertext.
-proof fn lemma_open_load(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_load(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
     ensures

@@ -26,6 +26,10 @@ use crate::header::*;
 use crate::payload::PacketKind;
 use crate::pipeline::*;
 use crate::protect::*;
+use crate::crypto_count::{
+    frames_crypto, frames_load, plain_load, plains_crypto, plains_load, lemma_open_crypto, lemma_open_load,
+    lemma_plains_crypto_prepend, lemma_plains_load_prepend,
+};
 
 verus! {
 
@@ -657,6 +661,429 @@ pub proof fn lemma_protect_kp_len(d: SpecOutDatagram, keys: Seq<Option<SpecKeyPa
             }
         },
     }
+}
+
+// ---- receive: lemmas (fill P4D-PIPE) ------------------------------------------------------------------------------
+
+/// A 1-RTT packet `rfc_open_1rtt` opens carries at most its bytes as CRYPTO data, and loads less than them.
+proof fn lemma_open_1rtt_bounds(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: Option<u64>)
+    requires
+        o + 20 <= pkt.len(),
+    ensures
+        rfc_open_1rtt(pkt, o, v, largest) matches Some((_, Ok(fs), _)) ==> frames_crypto(fs) <= pkt.len() && 1
+            + frames_load(fs) <= pkt.len(),
+{
+    hide(rfc_open);
+    let sel = key_sel(v, kp_bit(pkt, o, v.cur.rx.hp), kp_pn(pkt, o, v.cur.rx.hp, largest));
+    lemma_open_crypto(pkt, PacketKind::OneRtt, o, sel_keys(v, sel), largest);
+    lemma_open_load(pkt, PacketKind::OneRtt, o, sel_keys(v, sel), largest);
+}
+
+/// A packet `rfc_unprotect_at_kp` opens carries at most its bytes, as CRYPTO data and as load.
+proof fn lemma_unprotect_at_kp_bounds(
+    pkt: Seq<u8>,
+    kind: PacketKind,
+    dcid: Seq<u8>,
+    scid: Seq<u8>,
+    token: Seq<u8>,
+    o: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).0 matches Ok(
+            (Some(p), n),
+        ) ==> frames_crypto(p.frames) <= n && plain_load(p) <= n,
+{
+    hide(rfc_open);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+    let si = space_idx(kind);
+    if let Some(k) = keys[si] {
+        if !(pkt.len() < o + 20 || pn_exhausted(largest[si])) {
+            if kind is OneRtt && kp is Some {
+                lemma_open_1rtt_bounds(pkt, o, kp->Some_0, largest[si]);
+            } else {
+                lemma_open_crypto(pkt, kind, o, k.rx, largest[si]);
+                lemma_open_load(pkt, kind, o, k.rx, largest[si]);
+            }
+        }
+    }
+}
+
+/// A packet `rfc_unprotect_kp` opens carries at most the bytes it consumes, as CRYPTO data and as load
+/// (`crypto_count.rs`'s `lemma_unprotect_crypto`/`_load` with the key phase).
+proof fn lemma_unprotect_kp_bounds(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), n)) ==> frames_crypto(p.frames)
+            <= n && plain_load(p) <= n,
+{
+    hide(rfc_header);
+    hide(rfc_unprotect_at_kp);
+    lemma_header_bounds(b);
+    if b.len() <= MAX_UDP_PAYLOAD {
+        match rfc_header(b, LOCAL_CID_LEN as nat) {
+            Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
+                let kind = if ty is Initial {
+                    PacketKind::Initial
+                } else {
+                    PacketKind::Handshake
+                };
+                lemma_unprotect_at_kp_bounds(
+                    b.take(packet_end as int),
+                    kind,
+                    dcid,
+                    scid,
+                    token,
+                    pn_offset,
+                    keys,
+                    kp,
+                    f,
+                    largest,
+                    nn,
+                    now,
+                    pto,
+                );
+            },
+            Some(SpecHeader::Short { dcid, pn_offset }) => {
+                lemma_unprotect_at_kp_bounds(
+                    b,
+                    PacketKind::OneRtt,
+                    dcid,
+                    Seq::empty(),
+                    Seq::empty(),
+                    pn_offset,
+                    keys,
+                    kp,
+                    f,
+                    largest,
+                    nn,
+                    now,
+                    pto,
+                );
+            },
+            _ => {},
+        }
+    }
+}
+
+/// The packets `open_from_kp` opens from `off` on carry at most the bytes from `off` on, as CRYPTO data and as load.
+proof fn lemma_open_from_kp_bounds(
+    d: Seq<u8>,
+    off: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        plains_crypto(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
+            d.len() - off
+        } else {
+            0
+        }),
+        plains_load(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
+            d.len() - off
+        } else {
+            0
+        }),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    if off < d.len() && !rx_over(kp, f) {
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        if let Ok((p, n)) = u.0 {
+            if !(n == 0 || off + n > d.len()) {
+                lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+                if let Some(q) = p {
+                    lemma_unprotect_kp_bounds(b, keys, kp, f, largest, nn, now, pto);
+                    lemma_plains_crypto_prepend(q, r.0);
+                    lemma_plains_load_prepend(q, r.0);
+                }
+            }
+        }
+    }
+}
+
+/// `lemma_open_datagram_crypto` with the key phase: a datagram's packets carry at most its bytes as CRYPTO data, and
+/// none past `MAX_UDP_PAYLOAD`.
+pub proof fn lemma_open_datagram_kp_crypto(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        plains_crypto(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets) <= d.len(),
+        d.len() > MAX_UDP_PAYLOAD ==> plains_crypto(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets)
+            == 0,
+        d.len() > MAX_UDP_PAYLOAD ==> rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets.len() == 0
+            && rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.error is None,
+{
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_open_from_kp_bounds(d, 0, keys, kp, f, largest, nn, now, pto);
+    }
+}
+
+/// `lemma_open_datagram_load` with the key phase: a datagram's packets load at most its bytes.
+pub proof fn lemma_open_datagram_kp_load(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        plains_load(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).0.packets) <= d.len(),
+{
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_open_from_kp_bounds(d, 0, keys, kp, f, largest, nn, now, pto);
+    }
+}
+
+/// With no key phase, `rfc_unprotect_kp` is `rfc_unprotect`, adds at most one failure, and reads none of the key
+/// phase's inputs (`nn`, `now`, `pto`).
+proof fn lemma_unprotect_kp_none(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    nn2: SpecKeyPair,
+    now2: u64,
+    pto2: u64,
+)
+    ensures
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto).0 == rfc_unprotect(b, keys, largest),
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto).1 is None,
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto).2 <= f + 1,
+        rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto) == rfc_unprotect_kp(
+            b,
+            keys,
+            None,
+            f,
+            largest,
+            nn2,
+            now2,
+            pto2,
+        ),
+{
+    hide(rfc_open);
+    hide(rfc_header);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+}
+
+/// With no key phase and room for one failure per byte below the integrity limit, `open_from_kp` is `open_from` and
+/// the key phase stays absent.
+proof fn lemma_open_from_kp_none(
+    d: Seq<u8>,
+    off: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        off < d.len() ==> f + (d.len() - off) <= integ_limit(),
+    ensures
+        open_from_kp(d, off, keys, None, f, largest, nn, now, pto).0 == open_from(d, off, keys, largest).0,
+        open_from_kp(d, off, keys, None, f, largest, nn, now, pto).1 == open_from(d, off, keys, largest).1,
+        open_from_kp(d, off, keys, None, f, largest, nn, now, pto).2 is None,
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(rfc_unprotect);
+    if off < d.len() {
+        let b = d.skip(off as int);
+        lemma_unprotect_kp_none(b, keys, f, largest, nn, now, pto, nn, now, pto);
+        let u = rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto);
+        if let Ok((p, n)) = u.0 {
+            if !(n == 0 || off + n > d.len()) {
+                lemma_open_from_kp_none(d, off + n, keys, u.2, largest, nn, now, pto);
+            }
+        }
+    }
+}
+
+/// With no key phase, `open_from_kp` reads none of the key phase's inputs.
+proof fn lemma_open_from_kp_none_eq(
+    d: Seq<u8>,
+    off: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    nn2: SpecKeyPair,
+    now2: u64,
+    pto2: u64,
+)
+    ensures
+        open_from_kp(d, off, keys, None, f, largest, nn, now, pto) == open_from_kp(
+            d,
+            off,
+            keys,
+            None,
+            f,
+            largest,
+            nn2,
+            now2,
+            pto2,
+        ),
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    if off < d.len() && !rx_over(None, f) {
+        let b = d.skip(off as int);
+        lemma_unprotect_kp_none(b, keys, f, largest, nn, now, pto, nn2, now2, pto2);
+        let u = rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto);
+        if let Ok((p, n)) = u.0 {
+            if !(n == 0 || off + n > d.len()) {
+                lemma_open_from_kp_none_eq(d, off + n, keys, u.2, largest, nn, now, pto, nn2, now2, pto2);
+            }
+        }
+    }
+}
+
+/// Before the key phase (RFC 9001 §6: none until the handshake completes), the walk opens what today's
+/// `rfc_open_datagram` opens while the failures stay under the integrity limit.
+pub proof fn lemma_open_datagram_kp_none(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        f + d.len() <= integ_limit(),
+    ensures
+        rfc_open_datagram_kp(d, keys, None, f, largest, nn, now, pto).0 == rfc_open_datagram(d, keys, largest),
+        rfc_open_datagram_kp(d, keys, None, f, largest, nn, now, pto).1 is None,
+{
+    hide(open_from_kp);
+    hide(open_from);
+    hide(rfc_unprotect_kp);
+    hide(rfc_unprotect);
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_open_from_kp_none(d, 0, keys, f, largest, nn, now, pto);
+        lemma_unprotect_kp_none(d, keys, f, largest, nn, now, pto, nn, now, pto);
+    }
+}
+
+/// `accept_failed`'s walk (no key phase) reads none of the key phase's inputs: any `nn`, `now`, `pto` give its
+/// result (`accept_kp` passes whichever key pair it holds).
+pub proof fn lemma_open_datagram_kp_none_eq(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    nn2: SpecKeyPair,
+    now2: u64,
+    pto2: u64,
+)
+    ensures
+        rfc_open_datagram_kp(d, keys, None, f, largest, nn, now, pto) == rfc_open_datagram_kp(
+            d,
+            keys,
+            None,
+            f,
+            largest,
+            nn2,
+            now2,
+            pto2,
+        ),
+{
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_open_from_kp_none_eq(d, 0, keys, f, largest, nn, now, pto, nn2, now2, pto2);
+        lemma_unprotect_kp_none(d, keys, f, largest, nn, now, pto, nn2, now2, pto2);
+    }
+}
+
+/// `rx_of_kp` before the key phase is today's `rx_of` (`lemma_open_datagram_kp_none` on the connection's inputs).
+pub proof fn lemma_rx_kp_none(
+    c: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    f: nat,
+    nn: SpecKeyPair,
+    d: Seq<u8>,
+    now: u64,
+)
+    requires
+        f + d.len() <= integ_limit(),
+    ensures
+        rx_of_kp(c, keys, None, f, nn, d, now).0 == rx_of(c, keys, d),
+        rx_of_kp(c, keys, None, f, nn, d, now).1 is None,
+{
+    hide(rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
+    lemma_open_datagram_kp_none(
+        d,
+        rx_keys(keys, c.v_live(PacketKind::OneRtt)),
+        f,
+        largest3(c),
+        nn,
+        now,
+        c.v_pto_spec(),
+    );
+}
+
+/// `pipe_receive_step` is `pipe_receive_rx` on the datagram `rx_of` opens.
+pub proof fn lemma_pipe_rx(
+    c0: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    c2: SpecConn,
+)
+    ensures
+        pipe_receive_step(c0, keys, d, path, now, rand, c2) <==> pipe_receive_rx(c0, rx_of(c0, keys, d), d, path, now, rand, c2),
+{
+    reveal(pipe_receive_step);
 }
 
 } // verus!
