@@ -1064,6 +1064,8 @@ impl Connection {
                     + old(self).header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= MAX_DATAGRAM,
             old(self).settled(),
             old(bud).n() >= c_tx_pkt(k),
+            // bind-sent-size (ruling P6F3-R1): room for an eliciting Initial's Length padding (at most 114 bytes).
+            k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).settled(),
@@ -1094,6 +1096,7 @@ impl Connection {
                 &&& old(self).packet_ok(p@, k, room as nat)
                 &&& polled_in_packet(final(self).polled@, p@)
                 &&& k is Initial && eliciting ==> can_pad
+                &&& k is Initial && eliciting ==> length_field(p@) >= 64
                 &&& eliciting == exists|i: int|
                     0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
                 // QC6-CUT5: the record is `rs`'s (`commit_record_b`); the mirrors keep none (QC6CUT4-R5).
@@ -1115,7 +1118,7 @@ impl Connection {
     {
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
-        let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
+        let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
             Some(x) => x,
             None => {
                 proof {
@@ -1128,6 +1131,21 @@ impl Connection {
                 return None;
             },
         };
+        // bind-sent-size (ruling P6F3-R1): the Length padding goes in before the record, so the record's size is the
+        // packet's; the 1200-byte padding `pad_first` adds later grows this packet by exactly its own size.
+        let ghost p0 = p@;
+        if matches!(k, PacketKind::Initial) && eliciting {
+            add_len_padding(&mut p);
+        }
+        proof {
+            if k is Initial && eliciting {
+                assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec()));
+            } else {
+                assert(p@ == p0);
+            }
+            assert(p@.frames == p0.frames && p@.pn == p0.pn && p@.pn_len == p0.pn_len && p@.kind == p0.kind);
+            assert(s0.packet_ok(p@, k, room as nat));
+        }
         proof {
             self.lemma_tx_kept_timers(s0, now);
             assert(self.recv(k) == s0.recv(k));

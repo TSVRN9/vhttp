@@ -18,18 +18,23 @@ impl Connection {
         }
     }
 
-    /// Pads the packets built so far to 1200 bytes.
+    /// Pads the packets built so far to 1200 bytes: packet 0, the ack-eliciting Initial, grows by the returned gap
+    /// (bind-sent-size, ruling P6F3-R1).
     #[verifier::spinoff_prover]
-    pub(super) fn pad_built(&self, d: &mut OutDatagram, Ghost(o): Ghost<Connection>)
+    pub(super) fn pad_built(&self, d: &mut OutDatagram, Ghost(o): Ghost<Connection>) -> (x: usize)
         requires
             self.built_ok(o, old(d)@.packets),
             1 <= old(d)@.packets.len() <= 3,
             out_datagram_sized(old(d)@),
             out_datagram_len(old(d)@) <= MIN_INITIAL_DATAGRAM,
             polled_placed(self.polled@, old(d)@),
+            has_eliciting_initial(old(d)@.packets),
+            init_first(old(d)@.packets),
         ensures
             final(d)@.path == old(d)@.path,
             final(d)@.packets.len() == old(d)@.packets.len(),
+            final(d)@.packets == old(d)@.packets.update(0, padded(old(d)@.packets[0], x as nat)),
+            out_packet_len(final(d)@.packets[0]) == out_packet_len(old(d)@.packets[0]) + x,
             self.built_ok(o, final(d)@.packets),
             out_datagram_sized(final(d)@),
             out_datagram_len(final(d)@) == MIN_INITIAL_DATAGRAM,
@@ -38,20 +43,28 @@ impl Connection {
     {
         let ghost s = d@.packets;
         let ghost placed = self.polled@;
-        pad_datagram(d, MIN_INITIAL_DATAGRAM);
+        proof {
+            reveal(init_first);
+        }
+        let x = pad_first(d, MIN_INITIAL_DATAGRAM);
         proof {
             let s2 = d@.packets;
-            let i = choose|i: int|
-                #![trigger s2[i]]
-                0 <= i < s.len() && s2 == s.update(i, padded(s[i], (s2[i].padding - s[i].padding) as nat))
-                    && s2[i].padding >= s[i].padding;
-            self.lemma_built_padded(o, s, s2, i, (s2[i].padding - s[i].padding) as nat);
+            assert(s2[0] == padded(s[0], x as nat));
+            assert forall|m: int, la: Option<u64>|
+                #![trigger out_packet_wf(s2[m], la)]
+                0 <= m < s.len() && out_packet_wf(s[m], la) implies out_packet_wf(s2[m], la) by {
+                if m != 0 {
+                    assert(s2[m] == s[m]);
+                }
+            }
+            self.lemma_built_padded(o, s, s2, 0, x as nat);
             assert forall|m: int| 0 <= m < placed.len() implies frame_in_datagram(d@, #[trigger] placed[m]) by {
-                let (x, y) = choose|x: int, y: int|
-                    0 <= x < s.len() && 0 <= y < s[x].frames.len() && #[trigger] s[x].frames[y] == placed[m];
-                assert(s2[x].frames[y] == s[x].frames[y]);
+                let (a, b) = choose|a: int, b: int|
+                    0 <= a < s.len() && 0 <= b < s[a].frames.len() && #[trigger] s[a].frames[b] == placed[m];
+                assert(s2[a].frames[b] == s[a].frames[b]);
             }
         }
+        x
     }
 
     /// The length of the 1-RTT packet of PATH frames owed on `q`, with packet number length `n`.
@@ -817,6 +830,10 @@ impl Connection {
             *old(pad) == has_eliciting_initial(old(d)@.packets),
             *old(pad) ==> can_pad,
             old(bud).n() >= c_tx_pkt(k),
+            // bind-sent-size (ruling P6F3-R1): an Initial is built first, into a datagram of the full 1200.
+            k is Initial ==> old(d)@.packets.len() == 0,
+            init_first(old(d)@.packets),
+            k is Initial && can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -844,6 +861,7 @@ impl Connection {
                 &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
+                &&& init_first(final(d)@.packets)
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
                     == old(self).sent(j).next_pn_spec()
@@ -878,7 +896,22 @@ impl Connection {
                 return;
             },
         };
+        proof {
+            if k is Initial {
+                assert(out_datagram_len(d@) == 0);
+            }
+        }
         self.add_built_b(k, budget, left, room, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+    }
+
+    /// bind-sent-size (ruling P6F3-R1): a full 1200 bytes leave an Initial room for its Length padding.
+    proof fn lemma_init_room(&self, k: PacketKind, left: nat, room: nat)
+        requires
+            self.room_spec(k, left) == Some(room),
+            left >= MIN_INITIAL_DATAGRAM,
+        ensures
+            room + self.header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
+    {
     }
 
     /// `add_space_packet_b` once the space is live and has room (split out for the rlimit): the packet, if one is built.
@@ -912,6 +945,9 @@ impl Connection {
             *old(pad) == has_eliciting_initial(old(d)@.packets),
             *old(pad) ==> can_pad,
             old(bud).n() >= c_tx_pkt(k),
+            // bind-sent-size (ruling P6F3-R1): an Initial is built first, into a datagram of the full 1200.
+            k is Initial ==> old(d)@.packets.len() == 0,
+            init_first(old(d)@.packets),
             // `add_space_packet_b`'s checks: the space is live and `room_for(k, left)` gave `room`.
             old(self).live(k),
             left as int == budget - out_datagram_len(old(d)@),
@@ -919,6 +955,7 @@ impl Connection {
             forall|n: nat| #[trigger] min_pn_len(old(self).sent(k).next_pn_spec(), old(self).sent(k).largest_acked_spec(), n)
                 ==> room + old(self).header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= left,
             old(self).room_spec(k, left as nat) == Some(room as nat),
+            k is Initial && can_pad ==> left >= MIN_INITIAL_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -946,6 +983,7 @@ impl Connection {
                 &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
+                &&& init_first(final(d)@.packets)
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
                     == old(self).sent(j).next_pn_spec()
@@ -962,6 +1000,9 @@ impl Connection {
             assert(polled_placed(self.polled@, d@));
             self.lemma_tx_same(*old(self), now);
             assert(self.tx_kept(*old(self)));
+            if k is Initial && can_pad {
+                self.lemma_init_room(k, left as nat, room as nat);
+            }
         }
         let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Tracked(bud)) {
             Some(x) => x,
@@ -1002,6 +1043,7 @@ impl Connection {
             assert(min_pn_len((*old(self)).sent(k).next_pn_spec(), (*old(self)).sent(k).largest_acked_spec(), v.pn_len as nat));
             assert(in_tail(self.polled@, v.frames, 0));
             lemma_space_pushed(s, v, d@, self.polled@, *old(pad), *pad, k, eliciting);
+            lemma_init_first_push(s, v, k, eliciting);
         }
     }
 
@@ -1031,6 +1073,7 @@ impl Connection {
             budget == old(self).left_for_ack(),
             !*old(pad),
             old(bud).n() >= c_tx_pkts(),
+            can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1046,6 +1089,7 @@ impl Connection {
                 &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
+                &&& init_first(final(d)@.packets)
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
             },
@@ -1063,6 +1107,8 @@ impl Connection {
         proof {
             self.lemma_tx_same(s00, now);
             assert(has_eliciting_initial(d@.packets) == *pad);
+            lemma_init_first_empty();
+            assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
             assert(out_datagram_len(d@) == 0);
             assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
@@ -1240,7 +1286,7 @@ impl Connection {
         //# size of 1200 bytes by adding PADDING frames to the Initial packet or
         //# by coalescing the Initial packet; see Section 12.2.
         if pad {
-            self.pad_built(&mut d, Ghost(o));
+            let _x = self.pad_built(&mut d, Ghost(o));
         }
         proof {
             self.lemma_built_fresh(o, d@.packets);

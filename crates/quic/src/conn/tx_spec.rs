@@ -92,6 +92,53 @@ pub open spec fn has_eliciting_initial(s: Seq<SpecOutPacket>) -> bool {
         )
 }
 
+/// bind-sent-size (ruling P6F3-R1): an ack-eliciting Initial is packet 0, with a 2-byte Length, so `pad_first` can pad
+/// it to 1200 by exactly the gap. Opaque: the build chain only forwards it.
+#[verifier::opaque]
+pub(super) open spec fn init_first(s: Seq<SpecOutPacket>) -> bool {
+    has_eliciting_initial(s) ==> s.len() >= 1 && s[0].kind is Initial && length_field(s[0]) >= 64
+}
+
+/// `init_first` survives a pushed packet of space `k`: an Initial only into an empty datagram.
+pub(super) proof fn lemma_init_first_push(s: Seq<SpecOutPacket>, v: SpecOutPacket, k: PacketKind, eliciting: bool)
+    requires
+        init_first(s),
+        v.kind == k,
+        k is Initial ==> s.len() == 0,
+        eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
+        k is Initial && eliciting ==> length_field(v) >= 64,
+    ensures
+        init_first(s.push(v)),
+{
+    reveal(init_first);
+    let s2 = s.push(v);
+    assert(s2[s.len() as int] == v);
+    if has_eliciting_initial(s2) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < s2.len() && s2[i].kind is Initial && 0 <= j < s2[i].frames.len() && ack_eliciting(
+                spec_frame_type(#[trigger] s2[i].frames[j]),
+            );
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+            assert(has_eliciting_initial(s));
+            assert(s2[0] == s[0]);
+        } else {
+            assert(v.frames[j] == s2[i].frames[j]);
+            assert(eliciting);
+            if s.len() > 0 {
+                assert(s2[0] == s[0]);
+            }
+        }
+    }
+}
+
+pub(super) proof fn lemma_init_first_empty()
+    ensures
+        init_first(Seq::<SpecOutPacket>::empty()),
+{
+    reveal(init_first);
+}
+
 /// P2 (§14.1): an ack-eliciting Initial goes out in exactly 1200 bytes.
 pub open spec fn initial_padded(d: SpecOutDatagram) -> bool {
     has_eliciting_initial(d.packets) ==> out_datagram_len(d) == 1200
