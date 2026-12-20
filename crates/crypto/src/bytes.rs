@@ -238,27 +238,30 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
 {
     // dst's length is a usize
     let _dl = dst.len();
-    // Dead by the requires. In the object code it states at + src.len() <= dst.len() as one sum, which bounds every
-    // store below (LLVM drops their checks; CT-ASM reads the sum, where a check of j against dst.len() - at is lost).
-    if at + src.len() > _dl {
+    let end = at + src.len();
+    // Dead by the requires. In the object code it states at + src.len() <= dst.len() as one sum, and the loop runs on
+    // the store's own index k (a loop on j stores through dst + at and compares at + j: CT-ASM bounds neither).
+    if end > _dl {
         return Ghost(0);
     }
     let ghost mut work: nat = 0;
-    let mut j: usize = 0;
-    while j < src.len()
+    let mut k: usize = at;
+    while k < end
         invariant
-            j <= src@.len(),
-            work == j,
-            at + src@.len() <= old(dst)@.len() == _dl,
+            at <= k <= end,
+            end == at + src@.len(),
+            work == k - at,
+            end <= old(dst)@.len() == _dl,
             dst@.len() == old(dst)@.len(),
-            forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
-            forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
-        decreases src@.len() - j,
+            forall|x: int| 0 <= x < k - at ==> #[trigger] dst@[at + x] == src@[x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < k) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases end - k,
     {
-        dst[at + j] = byte_at(src, j);
-        j += 1;
+        dst[k] = byte_at(src, k - at);
+        k += 1;
         proof { work = work + 1; }
     }
+    let ghost j = k - at;
     let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
     assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
         if at <= x < at + j {
