@@ -690,7 +690,7 @@ proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat,
 
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
-#[ct::secret(key)]
+#[ct::secret(key, rk)]
 pub(crate) fn expand_key(key: &[u8], rk: &mut [u8; 176]) -> (r: Ghost<nat>)
     requires
         key@.len() == 16,

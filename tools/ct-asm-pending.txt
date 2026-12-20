@@ -24,8 +24,6 @@ crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand_into	DOM-LEN
 crypto::hkdf::hkdf_extract	DOM-LEN
 crypto::hmac::hmac_sha256	DOM-LEN
-crypto::p256::p256_ecdh	DOM-LEN
-crypto::p256::p256_public_key	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 crypto::sha256::sha256	DOM-LEN
 loader::load::dershape::der_shape_into	INF-REG
