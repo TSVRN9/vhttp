@@ -804,23 +804,6 @@ pub(crate) fn expand_key(key: &[u8], rk: &mut [u8; 176]) -> (r: Ghost<nat>)
     Ghost(work)
 }
 
-// FIPS 197 §5.1: one full round, SubBytes, ShiftRows, MixColumns and AddRoundKey with round key r.
-#[ct::secret(st, rk)] #[ct::public(r)]
-fn full_round(st: &[u8; 16], rk: &[u8; 176], r: usize, Ghost(key): Ghost<Seq<u8>>) -> (res: ([u8; 16], Ghost<nat>))
-    requires
-        rk_ok(rk@, key),
-        1 <= r <= 9,
-    ensures
-        res.0@ == add_round_key(mix_columns(shift_rows(sub_bytes(st@))), key, r as nat),
-        res.1@ == 1985,
-{
-    let (a, Ghost(w1)) = sub_bytes_exec(st);
-    let (b, Ghost(w2)) = shift_rows_exec(&a);
-    let (c, Ghost(w3)) = mix_columns_exec(&b);
-    let (d, Ghost(w4)) = add_round_key_exec(&c, rk, r, Ghost(key));
-    (d, Ghost(1 + w1 + w2 + w3 + w4))
-}
-
 // FIPS 197 §5.1, Algorithm 1 (Nr = 10) on an expanded key.
 #[verifier::spinoff_prover]
 #[ct::secret(rk, block)]
@@ -859,64 +842,25 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
         lemma_round_key(rk@, key, 0);
         assert(st@ =~= add_round_key(block@, key, 0));
     }
-    // Rounds 1-9 written out, each with a constant round number: a loop over r compiles to a round-key offset compared
-    // with `!=` at its exit, which CT-ASM does not bound (the round key load and the loop's exit edge).
-    assert(st@ == aes128_rounds(key, block@, 0));
-    let (s1, Ghost(v1)) = full_round(&st, rk, 1, Ghost(key));
-    st = s1;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 1));
-        work = work + v1;
+    let mut r: usize = 1;
+    while r < 10
+        invariant
+            1 <= r <= 10,
+            rk_ok(rk@, key),
+            st@ == aes128_rounds(key, block@, (r - 1) as nat),
+            work == 16 + 1985 * (r - 1),
+        decreases 10 - r,
+    {
+        let (a, Ghost(w1)) = sub_bytes_exec(&st);
+        let (b, Ghost(w2)) = shift_rows_exec(&a);
+        let (c, Ghost(w3)) = mix_columns_exec(&b);
+        let (d, Ghost(w4)) = add_round_key_exec(&c, rk, r, Ghost(key));
+        st = d;
+        r += 1;
+        proof {
+            work = work + 1 + w1 + w2 + w3 + w4;
+        }
     }
-    let (s2, Ghost(v2)) = full_round(&st, rk, 2, Ghost(key));
-    st = s2;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 2));
-        work = work + v2;
-    }
-    let (s3, Ghost(v3)) = full_round(&st, rk, 3, Ghost(key));
-    st = s3;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 3));
-        work = work + v3;
-    }
-    let (s4, Ghost(v4)) = full_round(&st, rk, 4, Ghost(key));
-    st = s4;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 4));
-        work = work + v4;
-    }
-    let (s5, Ghost(v5)) = full_round(&st, rk, 5, Ghost(key));
-    st = s5;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 5));
-        work = work + v5;
-    }
-    let (s6, Ghost(v6)) = full_round(&st, rk, 6, Ghost(key));
-    st = s6;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 6));
-        work = work + v6;
-    }
-    let (s7, Ghost(v7)) = full_round(&st, rk, 7, Ghost(key));
-    st = s7;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 7));
-        work = work + v7;
-    }
-    let (s8, Ghost(v8)) = full_round(&st, rk, 8, Ghost(key));
-    st = s8;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 8));
-        work = work + v8;
-    }
-    let (s9, Ghost(v9)) = full_round(&st, rk, 9, Ghost(key));
-    st = s9;
-    proof {
-        assert(st@ == aes128_rounds(key, block@, 9));
-        work = work + v9;
-    }
-    assert(work == 16 + 1985 * 9);
     // FIPS 197 §5.1: the final round omits MixColumns.
     let (a, Ghost(w1)) = sub_bytes_exec(&st);
     let (b, Ghost(w2)) = shift_rows_exec(&a);
