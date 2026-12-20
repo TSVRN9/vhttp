@@ -508,7 +508,13 @@ fn emsa_pss_encode_into(msg: &[u8], em_bits: usize, salt: &[u8], out: &mut [u8])
     let ps_len: usize = em_len - 66;
     let mut db = [0u8; 512];
     let ghost z = db@;
-    db[ps_len] = 1u8;
+    // The explicit mask (a no-op, ps_len < 512) keeps the store's index in the register the bound is known on; plain
+    // `db[ps_len]` folds `- 66` into the store's displacement off em_len, which CT-ASM cannot bound.
+    assert(ps_len & 511 == ps_len) by (bit_vector)
+        requires
+            ps_len < 512,
+    ;
+    db[ps_len & 511] = 1u8;
     let ghost d1 = db@;
     let Ghost(w3) = copy_at(&mut db, ps_len + 1, salt);
     proof {
