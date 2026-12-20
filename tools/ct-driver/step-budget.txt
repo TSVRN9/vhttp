@@ -4,10 +4,10 @@
 # it, then re-pin here and in tools/ct-driver/expected-steps.txt (the per-vector pins; semconf has the total only, its
 # vectors are pinned by tools/ct-fixtures/semconf/vectors.txt) in the same commit, with the reason in the message.
 # `pass <path> panic` vectors add no steps; expected-steps.txt pins that they stay panics.
-crypto	836905517
+crypto	836905238
 wire	65
 h3	8825
-quic	14151420
+quic	14151030
 tls	674582
 quictls	686770
 semconf	100316
