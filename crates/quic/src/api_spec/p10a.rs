@@ -84,7 +84,7 @@ pub open spec fn retry_hs_at() -> nat {
 /// bind-maxconns, bind-retry, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
 /// Initial carries a valid Retry token for its address. A validated Initial (valid token) is never answered with a
 /// Retry (RFC 9000 §8.1.2 allows one Retry per connection attempt).
-pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admit {
+pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admission {
     if live >= cap {
         Admission::Refuse
     } else if !token_ok && hs >= retry_hs_at() {
