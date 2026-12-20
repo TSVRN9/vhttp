@@ -1187,8 +1187,11 @@ pub(crate) fn load_be64(b: &[u8], off: usize) -> (r: u64)
     ensures
         r as int == os2ip(b@.subrange(off as int, off + 8)),
 {
-    let (b0, b1, b2, b3) = (b[off] as u64, b[off + 1] as u64, b[off + 2] as u64, b[off + 3] as u64);
-    let (b4, b5, b6, b7) = (b[off + 4] as u64, b[off + 5] as u64, b[off + 6] as u64, b[off + 7] as u64);
+    assert(off + 8 <= b.len());
+    let e = off + 8;
+    let w = vstd::slice::slice_subrange(b, off, e);
+    let (b0, b1, b2, b3) = (w[0] as u64, w[1] as u64, w[2] as u64, w[3] as u64);
+    let (b4, b5, b6, b7) = (w[4] as u64, w[5] as u64, w[6] as u64, w[7] as u64);
     proof {
         bv_be64(b0, b1, b2, b3, b4, b5, b6, b7);
         lemma_os2ip_be8(b@.subrange(off as int, off + 8));
