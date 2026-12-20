@@ -721,6 +721,139 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
     parse_varint(t)
 }
 
+/// `count` (Gap, ACK Range Length) pairs from offset `p`, walking down from `s0`, with the offset after them; `None`
+/// when the bytes run out or a computed packet number is negative.
+fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVec<(u64, u64)>, usize)>)
+    requires
+        p <= b.len(),
+    ensures
+        match r {
+            Some((v, off)) => {
+                &&& v.wf()
+                &&& rfc_ack_pairs(b@, p as int, count as nat) == Some((v@, off as int))
+                &&& rfc_ack_ranges_from(s0 as int, v@)
+                &&& off <= b.len()
+            },
+            None => match rfc_ack_pairs(b@, p as int, count as nat) {
+                None => true,
+                Some((all, q)) => !rfc_ack_ranges_from(s0 as int, all),
+            },
+        },
+{
+    let mut smallest: u64 = s0;
+    // An exact buffer (no growth): at most the count, and at most one range per 2 bytes left, so a forged count
+    // reserves nothing the frame's bytes do not hold.
+    let room = (b.len() - p) / 2;
+    let cap = if count < room as u64 {
+        count as usize
+    } else {
+        room
+    };
+    let mut ranges: CapVec<(u64, u64)> = CapVec::new(cap);
+    let mut off: usize = p;
+    let mut i: u64 = 0;
+    proof {
+        if let Some((all, q)) = rfc_ack_pairs(b@, p as int, count as nat) {
+            assert(ranges@ + all =~= all);
+        }
+    }
+    while i < count
+        invariant
+            p <= off <= b.len(),
+            i <= count,
+            ranges.wf(),
+            ranges.cap() == cap,
+            cap == count || cap == (b.len() - p) / 2,
+            cap <= count,
+            ranges@.len() == i,
+            2 * i <= off - p,
+            rfc_ack_pairs(b@, p as int, count as nat) == (match rfc_ack_pairs(
+                b@,
+                off as int,
+                (count - i) as nat,
+            ) {
+                Some((rest, q)) => Some((ranges@ + rest, q)),
+                None => None,
+            }),
+            rfc_ack_ranges_from(s0 as int, ranges@),
+            smallest as int == spec_ack_smallest(s0 as int, ranges@),
+        decreases count - i,
+    {
+        let (m1, gap) = match varint_at(b, off) {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
+                }
+                return None;
+            },
+        };
+        let (m2, len) = match varint_at(b, off + m1) {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
+                }
+                return None;
+            },
+        };
+        let ghost x = (gap, len);
+        let ghost next = ranges@.push(x);
+        proof {
+            assert(next.drop_last() =~= ranges@);
+            if let Some((rest, q)) = rfc_ack_pairs(b@, (off + m1 + m2) as int, (count - i - 1) as nat) {
+                assert(ranges@ + (seq![x] + rest) =~= next + rest);
+            }
+        }
+        if gap + 2 > smallest || len > smallest - gap - 2 {
+            proof {
+                if let Some((all, q)) = rfc_ack_pairs(b@, p as int, count as nat) {
+                    let rest = all.skip(next.len() as int);
+                    assert(all =~= next + rest);
+                    if rfc_ack_ranges_from(s0 as int, all) {
+                        lemma_ranges_prefix(s0 as int, next, rest);
+                    }
+                }
+            }
+            return None;
+        }
+        ranges.push((gap, len));
+        assert(ranges@ =~= next);
+        smallest = smallest - gap - 2 - len;
+        off = off + m1 + m2;
+        i = i + 1;
+    }
+    proof {
+        assert(ranges@ + Seq::<(u64, u64)>::empty() =~= ranges@);
+    }
+    Some((ranges, off))
+}
+
+/// The three ECN counts from offset `off`, with the offset after them.
+fn parse_ecn_at(b: &[u8], off: usize) -> (r: Option<((u64, u64, u64), usize)>)
+    requires
+        off <= b.len(),
+    ensures
+        match r {
+            Some((e, q)) => rfc_ecn(b@, off as int) == Some((e, q as int)) && q <= b.len(),
+            None => rfc_ecn(b@, off as int) is None,
+        },
+{
+    let (k1, e0) = match varint_at(b, off) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (k2, e1) = match varint_at(b, off + k1) {
+        Some(x) => x,
+        None => return None,
+    };
+    let (k3, ce) = match varint_at(b, off + k1 + k2) {
+        Some(x) => x,
+        None => return None,
+    };
+    Some(((e0, e1, ce), off + k1 + k2 + k3))
+}
+
 /// An ACK frame of type `ty` from `b`, which starts after the type, with the bytes consumed.
 pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
     requires
@@ -755,117 +888,17 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
     if first_range > largest {
         return Err(FRAME_ENCODING_ERROR);
     }
-    let ghost s0: int = largest - first_range;
-    let mut smallest: u64 = largest - first_range;
-    // An exact buffer (no growth): at most the count, and at most one range per 2 bytes left, so a forged count
-    // reserves nothing the frame's bytes do not hold.
-    let room = (b.len() - p) / 2;
-    let cap = if count < room as u64 {
-        count as usize
-    } else {
-        room
+    let (ranges, off) = match parse_ack_pairs(b, p, count, largest - first_range) {
+        Some(x) => x,
+        None => return Err(FRAME_ENCODING_ERROR),
     };
-    let mut ranges: CapVec<(u64, u64)> = CapVec::new(cap);
-    let mut off: usize = p;
-    let mut i: u64 = 0;
-    proof {
-        if let Some((all, q)) = rfc_ack_pairs(b@, p as int, count as nat) {
-            assert(ranges@ + all =~= all);
-        }
-    }
-    while i < count
-        invariant
-            p <= off <= b.len(),
-            i <= count,
-            ranges.wf(),
-            ranges.cap() == cap,
-            cap == count || cap == (b.len() - p) / 2,
-            cap <= count,
-            ranges@.len() == i,
-            2 * i <= off - p,
-            s0 == largest - first_range,
-            first_range <= largest,
-            ty == FRAME_ACK || ty == FRAME_ACK_ECN,
-            p == n1 + n2 + n3 + n4,
-            rfc_varint_decode(b@) == Some((n1 as nat, largest)),
-            rfc_varint_decode(b@.skip(n1 as int)) == Some((n2 as nat, delay)),
-            rfc_varint_decode(b@.skip((n1 + n2) as int)) == Some((n3 as nat, count)),
-            rfc_varint_decode(b@.skip((n1 + n2 + n3) as int)) == Some((n4 as nat, first_range)),
-            rfc_ack_pairs(b@, p as int, count as nat) == (match rfc_ack_pairs(
-                b@,
-                off as int,
-                (count - i) as nat,
-            ) {
-                Some((rest, q)) => Some((ranges@ + rest, q)),
-                None => None,
-            }),
-            rfc_ack_ranges_from(s0, ranges@),
-            smallest as int == spec_ack_smallest(s0, ranges@),
-        decreases count - i,
-    {
-        let (m1, gap) = match varint_at(b, off) {
-            Some(x) => x,
-            None => {
-                proof {
-                    assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
-                }
-                return Err(FRAME_ENCODING_ERROR);
-            },
-        };
-        let (m2, len) = match varint_at(b, off + m1) {
-            Some(x) => x,
-            None => {
-                proof {
-                    assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
-                }
-                return Err(FRAME_ENCODING_ERROR);
-            },
-        };
-        let ghost x = (gap, len);
-        let ghost next = ranges@.push(x);
-        proof {
-            assert(next.drop_last() =~= ranges@);
-            if let Some((rest, q)) = rfc_ack_pairs(b@, (off + m1 + m2) as int, (count - i - 1) as nat) {
-                assert(ranges@ + (seq![x] + rest) =~= next + rest);
-            }
-        }
-        if gap + 2 > smallest || len > smallest - gap - 2 {
-            proof {
-                if let Some((all, q)) = rfc_ack_pairs(b@, p as int, count as nat) {
-                    let rest = all.skip(next.len() as int);
-                    assert(all =~= next + rest);
-                    if rfc_ack_ranges_from(s0, all) {
-                        lemma_ranges_prefix(s0, next, rest);
-                    }
-                }
-            }
-            return Err(FRAME_ENCODING_ERROR);
-        }
-        ranges.push((gap, len));
-        assert(ranges@ =~= next);
-        smallest = smallest - gap - 2 - len;
-        off = off + m1 + m2;
-        i = i + 1;
-    }
-    let ghost q = off;
+    let ranges = AckRanges::new(ranges);
     if ty == FRAME_ACK_ECN {
-        let (k1, e0) = match varint_at(b, off) {
-            Some(x) => x,
-            None => return Err(FRAME_ENCODING_ERROR),
-        };
-        let (k2, e1) = match varint_at(b, off + k1) {
-            Some(x) => x,
-            None => return Err(FRAME_ENCODING_ERROR),
-        };
-        let (k3, ce) = match varint_at(b, off + k1 + k2) {
-            Some(x) => x,
-            None => return Err(FRAME_ENCODING_ERROR),
-        };
-        off = off + k1 + k2 + k3;
-        let ranges = AckRanges::new(ranges);
-        Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some((e0, e1, ce)) }, off))
+        match parse_ecn_at(b, off) {
+            Some((e, q)) => Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some(e) }, q)),
+            None => Err(FRAME_ENCODING_ERROR),
+        }
     } else {
-        let ranges = AckRanges::new(ranges);
         Ok((AckFrame { largest, delay, first_range, ranges, ecn: None }, off))
     }
 }
