@@ -495,6 +495,9 @@ pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
         init_rx: h.conn,
         stash: None,
         log: Seq::<TlsCall>::empty(),
+        kp: None,
+        sec: None,
+        failed_lh: 0,
     }
 }
 

@@ -27,7 +27,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 4a | TLS 1.3 message codecs | merged | - | `2026-10-28-phase-4a-tls-codecs.md`; 204a1cd |
 | 4b | TLS 1.3 server handshake | merged | - | `2026-10-28-phase-4b-tls-handshake.md`; 1f49e01 |
 | 4c | QUIC-TLS glue, shell, first interop | merged | - | `2026-11-05-phase-4c-quic-tls-glue.md`; 362cea1, quiche 3f86b38 |
-| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; pipeline and QuicServer wiring need a QuicServer-level interface pass (P4D-FILL-2 report) |
+| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; `phase-p4d-if3`: QuicServer-level key-phase interface (specs, 7 SC-STUB); next: fills P4D-PIPE (quic) and P4D-QSG (quictls) in parallel |
 | 5a | verified SHA-256, HMAC, HKDF | merged | - | `2026-10-28-phase-5a-hash-kdf.md`; 2c51c3a |
 | 5b | verified AES-128 and GCM | merged | - | `2026-10-28-phase-5b-aes-gcm.md`; 95a560d |
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; ce000b2 |
@@ -67,6 +67,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | conn-if2 | spec-only conn interfaces for phases 6, 10a, 4d and 9c (13 SC-STUB contracts; the fills close them) | merged | 5 | none; ledger COORD-CT117, `.superpowers/sdd/2026-11-21-scaffold/conn-if2.md`; merged c17dd368 into phase-srv-int (stubs: main takes it only after the fills close them) |
 | p6-fill | phase 6 fills: active-path amp blocking, RFC 9000 §9.4 RTT half, RFC 9002 row citations; bind-path-amp, bind-sent-size (RCA 2026-12-20) and req-6's rows 5.1, 6.2.4, 7, 7.7 left open | merged | 5 | none; merged 85afd87d into phase-srv-int; `.superpowers/sdd/2026-11-21-scaffold/P6-FILL-report.md`; branch phase-p6-fill |
 | p6-ack | sc-cf-ack-process: every incoming ACK range processed (MAX_ACK_RANGES_IN removed; the range walk charged to the frame's bytes), completeness of the range walk proved, the receive side's forgetting cited sound | merged | 6 | none; ff2e7e60 for phase-srv-int; `.superpowers/sdd/2026-11-21-scaffold/P6-ACK-report.md`; branch phase-p6-ack |
+| p4d-if3 | spec-only QuicServer key-phase seam for 4d (receive walk, datagram seal, ConnKpApi, H3sKpApi, qs_kp; 7 SC-STUB bind-4d) | merged | 8 | none; ledger P4D-IF3-R1..R10, `.superpowers/sdd/2026-11-21-scaffold/P4D-IF3-report.md`; merged 3c9cffd4 into phase-srv-int (stubs: main takes it only after the fills close them) |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
 | 12 | production readiness | unplanned | 11 | none; audit F10 |
@@ -183,6 +184,8 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - Scope: RFC 9001 §5.3 (third MUST), §5.5, §6.1-§6.4, §6.6; 7 requirements rows (20 MUSTs).
 - Sources: `docs/requirements.md:19`; 4c plan `:674-679`; 3e plan `:444`.
 - Carryovers: `bind-4d`, `req-4d`.
+- Interface: `crates/quic/src/api_spec/p4d_pipe.rs`, `crates/quic/src/api/p4d.rs` (`ConnKpApi`, `H3sKpApi`),
+  `crates/quictls/src/api_spec/qs_kp.rs` (P4D-IF3); fills P4D-PIPE then P4D-QSG close the 7 stubs and both rows.
 
 ### 7: full conformance and browsers
 
