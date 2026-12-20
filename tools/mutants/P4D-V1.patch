@@ -1,0 +1,14 @@
+diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
+index 4686d87e..a4e92706 100644
+--- a/crates/quic/src/api_spec/p4d.rs
++++ b/crates/quic/src/api_spec/p4d.rs
+@@ -182,8 +182,7 @@ pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: O
+ //# KEY_UPDATE_ERROR.
+ /// `KEY_UPDATE_ERROR`'s acceptance clause (rule 5): only a second peer update before ours acknowledged the first.
+ pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
+-    &&& unacked  // rfc-quantity: unacked: RFC 9001 §6.2's update "before it has sent any packets with updated keys containing an acknowledgment for the packet that initiated the key update", SpecKeyPhase::unacked_update is Some
+-    &&& next  // rfc-quantity: next: RFC 9001 §6.2's "second update", the packet opened with the next keys (key_sel is Next)
++    true
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9001#section-6.4

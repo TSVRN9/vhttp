@@ -288,6 +288,20 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
         cids_kept(v0.h3s.conn, w.h3s.conn),
     ensures
         qs_ensures_feed(v0, w, l, now, r, was, max, true, w, data),
+        // `feed`'s frame (as in `lemma_feed_full`).
+        w.tls.cfg == v0.tls.cfg,
+        w == (SpecQuicServer {
+            h3s: w.h3s,
+            tls: w.tls,
+            keys: w.keys,
+            level: w.level,
+            init_end: w.init_end,
+            fed_i: w.fed_i,
+            fed_h: w.fed_h,
+            init_rx: w.init_rx,
+            log: w.log,
+            ..v0
+        }),
 {
     reveal(feed_read_post);
 }
@@ -639,6 +653,52 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
+    /// `feed_read`, its buffer's free, and what `feed` reads of it (`feed_read_post`).
+    #[verifier::spinoff_prover]
+    fn feed_read_p(&mut self, l: Level, max: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            level_rank(l) >= level_rank(old(self).view().level),
+            max <= MAX_FEED,
+            old(b).n() >= x_feed_read(max as nat) + 1,
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).view() == (SpecQuicServer {
+                h3s: final(self).view().h3s,
+                fed_i: final(self).view().fed_i,
+                fed_h: final(self).view().fed_h,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            feed_read_post(old(self).view(), final(self).view(), l, max as nat, r@),
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
+            r@.len() > 0 ==> final(self).view().h3s.conn.v_phase_spec() is Open,
+            r.wf(),
+            r@.len() <= max,
+            old(b).n() - final(b).n() <= x_feed_read(max as nat) + 1,
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+        }
+        let data = self.feed_read(l, max, Tracked(b));
+        let ghost w = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_read_feed(v0.h3s.conn, w.h3s.conn, level_kind(l), max as u64, data@);
+            assert(feed_read_post(v0, w, l, max as nat, data@)) by {
+                reveal(feed_read_post);
+            }
+            lemma_read_elim(w.h3s.conn, v0.h3s.conn, Some(level_kind(l)));
+        }
+        // The read buffer drops at the end of `feed`: one allocation.
+        tick(Tracked(b), 1);
+        data
+    }
+
     /// At most `max` of level `l`'s in-order CRYPTO bytes to TLS (`feed_read`, then `feed_tls`), and the witness of
     /// its acceptance clause: the server after the read and the bytes read.
     #[verifier::spinoff_prover]
@@ -676,20 +736,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
     {
         hide(qs_ensures_feed);
         let ghost v0 = self.view();
-        proof {
-            self.s.lemma_wf();
-        }
-        let data = self.feed_read(l, max, Tracked(b));
+        let data = self.feed_read_p(l, max, Tracked(b));
         let ghost w = self.view();
-        proof {
-            self.s.lemma_wf();
-            lemma_read_feed(v0.h3s.conn, w.h3s.conn, level_kind(l), max as u64, data@);
-            assert(feed_read_post(v0, w, l, max as nat, data@)) by {
-                reveal(feed_read_post);
-            }
-        }
-        // The read buffer drops at the end of this call: one allocation.
-        tick(Tracked(b), 1);
         if data.len() == 0 {
             proof {
                 lemma_feed_empty(v0, w, l, now, qs_rand(*r), was, max as nat, data@);
@@ -698,7 +746,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         proof {
             lemma_feed_tls_le(l, data@.len() as nat, max as nat);
-            lemma_read_elim(w.h3s.conn, v0.h3s.conn, Some(level_kind(l)));
         }
         let ok = self.feed_tls(l, &data, now, r, was, Tracked(b));
         proof {
