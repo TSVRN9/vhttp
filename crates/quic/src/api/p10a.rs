@@ -1,10 +1,10 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
 //! - `PollMeasureApi` (aud-s4, sc-cf-poll-termination): a measure every datagram `poll_transmit` returns decreases, so
 //!   the shell's poll loop ends without its cap;
-//! - `AdmitApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
+//! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
-//! Each is O(d + 1) per call in the bytes it is given. Each method is an unfilled interface (`// SC-STUB`, rule 8):
-//! verify.sh fails main until 10a's fills implement the traits and remove the markers.
+//! Each is O(d + 1) per call in the bytes it is given. Each method is an unfilled interface carrying the stub marker
+//! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -22,25 +22,38 @@ use byteq::budget::Budget;
 
 verus! {
 
-/// aud-s4: `poll_transmit`'s step relation alone makes `poll_measure` decrease with each datagram it returns, so a
-/// loop of polls from any state ends. A strict decrease of a `nat` proves termination whatever the measure is, so
-/// the fill's choice of measure cannot make the guarantee vacuous (unlike `mem_len`, RCA C31); if the relation does not
-/// imply a decrease, the fill strengthens `conn_step_poll_transmit`.
+/// aud-s4: `poll_transmit` with a measure that every datagram it returns decreases, so the shell's loop of polls ends
+/// (it calls this in place of `ConnApi::poll_transmit`; at the cutover the clause joins `ConnApi::poll_transmit`). A
+/// strict decrease of a `nat` proves termination whatever the measure is, so the fill's choice of measure cannot make
+/// the guarantee vacuous (unlike `mem_len`, RCA C31).
 pub trait PollMeasureApi: ConnApi {
     spec fn poll_measure(v: SpecConn) -> nat;
 
     // SC-STUB: sc-cf-poll-termination
-    proof fn lemma_poll_decreases(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram)
+    fn poll_transmit_measured(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
+        crate::datagram::OutDatagram,
+    >)
         requires
-            conn_inv(old),
-            conn_step_poll_transmit(old, new, now, Some(d)),
+            old(self).wf(),
+            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
         ensures
-            Self::poll_measure(new) < Self::poll_measure(old),
+            final(self).wf(),
+            conn_step_poll_transmit(
+                old(self).view(),
+                final(self).view(),
+                now,
+                match r {
+                    Some(d) => Some(d@),
+                    None => None,
+                },
+            ),
+            r is Some ==> Self::poll_measure(final(self).view()) < Self::poll_measure(old(self).view()),
+            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
     ;
 }
 
 /// The server's admission state: its Retry token key (32 random bytes drawn at start).
-pub trait AdmitApi: Sized {
+pub trait AdmissionApi: Sized {
     spec fn key(&self) -> Seq<u8>;
 
     spec fn wf(&self) -> bool;
@@ -53,10 +66,10 @@ pub trait AdmitApi: Sized {
     ;
 
     /// A client Initial that matches no connection, carrying `token`, from `addr` (the address bytes the token binds):
-    /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admit_spec`'s; a valid token's original
+    /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admission_spec`'s; a valid token's original
     /// DCID is returned for the transport parameters (RFC 9000 §7.3: original_destination_connection_id).
     // SC-STUB: bind-retry
-    fn admit(
+    fn decide(
         &self,
         hs: u64,
         live: u64,
@@ -65,14 +78,14 @@ pub trait AdmitApi: Sized {
         addr: &[u8],
         now: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Admit, Option<Vec<u8>>))
+    ) -> (r: (Admission, Option<Vec<u8>>))
         requires
             self.wf(),
             token.len() <= crate::aead::MAX_UDP_PAYLOAD,
             addr.len() <= 32,
             old(b).n() >= x_conn((token.len() + addr.len()) as nat),
         ensures
-            r.0 == admit_spec(
+            r.0 == admission_spec(
                 hs as nat,
                 live as nat,
                 cap as nat,

@@ -3,7 +3,7 @@
 //! replaces; ruling CONN-IF2-R1): the current pair and its Key Phase bit, the next pair (always held, §6.3), the
 //! previous receive keys until 3 PTO after the update (§6.5), the lowest packet numbers sent and received in the
 //! phase (§6.1, §6.5), the packets protected with the current keys and the failed authentications (§6.6). The exec
-//! contract is `KeyPhaseApi` (api/p4d.rs). Fills and their order: .superpowers/sdd/2026-11-21-scaffold/conn-if2.md.
+//! contract is `KeyPhaseApi` (api/p4d.rs).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -176,9 +176,27 @@ pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: O
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+//# An endpoint
+//# MAY treat such consecutive key updates as a connection error of type
+//# KEY_UPDATE_ERROR.
 /// `KEY_UPDATE_ERROR`'s acceptance clause (rule 5): only a second peer update before ours acknowledged the first.
-pub open spec fn allowed_key_update_err(v: SpecKeyPhase, sel: KeySel) -> bool {
-    sel is Next && v.unacked_update is Some  // rfc-quantity: unacked_update: RFC 9001 §6.2's "second update before it has sent any packets with updated keys containing an acknowledgment for the packet that initiated the key update", SpecKeyPhase::unacked_update
+pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {
+    &&& unacked  // rfc-quantity: unacked: RFC 9001 §6.2's update "before it has sent any packets with updated keys containing an acknowledgment for the packet that initiated the key update", SpecKeyPhase::unacked_update is Some
+    &&& next  // rfc-quantity: next: RFC 9001 §6.2's "second update", the packet opened with the next keys (key_sel is Next)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// `KeyPhaseApi::open_1rtt`'s errors: the packet's own (`rfc_open`'s transcription of RFC 9000 §12.4, §17.3.1, passed
+/// as `payload`) or a consecutive key update.
+pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bool, next: bool) -> bool {
+    ||| payload  // rfc-quantity: payload: the error rfc_open gives the packet (RFC 9000 §12.4 frame errors, §17.3.1 reserved bits), the RFC transcription the pipeline already returns
+        == Some(c)  // rfc-quantity: c: the code returned, which must be the packet's own error (RFC 9000 §12.4, §17.3.1)
+    ||| c == KEY_UPDATE_ERROR  // rfc-quantity: c: the code returned, RFC 9001 §6.2's KEY_UPDATE_ERROR (0x0e, §20.1 of RFC 9000)
+        && allowed_key_update_err(unacked, next)
 }
 
 /// The state after a rotation to the next phase at `now`: the next keys become current, `nn` (the phase after,
@@ -232,7 +250,7 @@ pub open spec fn kp_rx_step(
                 ..old
             },
             KeySel::Prev => new == old,
-            KeySel::Next => if res is Err && old.unacked_update is Some {
+            KeySel::Next => if old.unacked_update is Some {
                 new == old
             } else {
                 new == SpecKeyPhase { first_rx: Some(pn), unacked_update: Some(pn), ..rotated(old, nn, now, pto) }
@@ -328,10 +346,18 @@ pub open spec fn aead_close_due(v: SpecKeyPhase, may: bool) -> bool {
     ||| v.sent >= ku_close_at() && !may
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If a key update is not possible or
+//# integrity limits are reached, the endpoint MUST stop using the
+//# connection and only send stateless resets in response to receiving
+//# packets.  It is RECOMMENDED that endpoints immediately close the
+//# connection with a connection error of type AEAD_LIMIT_REACHED before
+//# reaching a state where key updates are not possible.
 /// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it.
 pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bool {
     ||| failed > integ_limit()  // rfc-quantity: failed: RFC 9001 §6.6's "received packets that fail authentication within the connection, across all keys", SpecKeyPhase::failed
-    ||| sent >= ku_close_at() && !may  // rfc-quantity: sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys" for the current keys, SpecKeyPhase::sent; may: RFC 9001 §6.1's permission to initiate, may_initiate
+    ||| sent >= ku_close_at()  // rfc-quantity: sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys" for the current keys, SpecKeyPhase::sent
+        && !may  // rfc-quantity: may: RFC 9001 §6.1's permission to initiate a key update (may_initiate), "a key update is not possible" when false
 }
 
 /// The old receive keys are dropped at their deadline (§6.5: "SHOULD retain old read keys for no more than three
@@ -354,10 +380,24 @@ pub open spec fn kp_deadline(v: SpecKeyPhase) -> Option<u64> {
 }
 
 /// Non-vacuity witnesses (rule 5): neither error is allowed of a fresh state.
-pub proof fn lemma_allowed_key_update_err_rejects(cur: SpecKeyPair, next: SpecKeyPair)
+pub proof fn lemma_allowed_key_update_err_rejects()
     ensures
-        !allowed_key_update_err(kp_init(cur, next), KeySel::Next),
-        !allowed_key_update_err(kp_init(cur, next), KeySel::Cur),
+        !allowed_key_update_err(false, true),
+        !allowed_key_update_err(true, false),
+        allowed_key_update_err(true, true),
+{
+}
+
+pub proof fn lemma_allowed_open_1rtt_err_rejects()
+    ensures
+        !allowed_open_1rtt_err(KEY_UPDATE_ERROR, None, false, true),
+        !allowed_open_1rtt_err(0x0a, Some(0x07), true, true),
+        allowed_open_1rtt_err(0x0a, Some(0x0a), false, false),
+{
+}
+
+pub proof fn lemma_allowed_aead_limit_err_rejects()
+    ensures
         !allowed_aead_limit_err(0, 0, false),
         !allowed_aead_limit_err(0, ku_close_at() as nat, true),
         allowed_aead_limit_err(integ_limit() + 1, 0, true),

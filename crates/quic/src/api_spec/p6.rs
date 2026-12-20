@@ -1,11 +1,11 @@
-//! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b, QC6-CUT* and tr-37.
+//! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
 //! - bind-amp-path: RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
 //! - bind-path-amp (ruling CONN-IF2-R4, E2): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
 //! - req-6, the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
 //!   packet was sent on, and only if it was sent in that path's current epoch (`rtt_sample_framed`).
-//! Fills and their order: .superpowers/sdd/2026-11-21-scaffold/conn-if2.md (local).
+//!
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

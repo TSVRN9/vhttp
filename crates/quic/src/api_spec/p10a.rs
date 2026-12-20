@@ -3,12 +3,12 @@
 //!   ends silently (`hs_timeout_step`, ruling CONN-IF2-R6), and `next_timeout` covers it (`hs_covered`, one more term
 //!   in `open_timeout`).
 //! - bind-maxconns, bind-retry, cat-C10: a client Initial that matches no connection is admitted, answered with a
-//!   Retry (RFC 9000 §8.1.2) or refused, by `admit_spec`; the Retry packet and token are `rfc_retry_packet` and
+//!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
 //! - sc-cf-validated-history: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
 //! - aud-s4, sc-cf-poll-termination: the decreasing measure is `PollMeasureApi`'s (api/p10a.rs).
-//! Fills and their order: .superpowers/sdd/2026-11-21-scaffold/conn-if2.md (local).
+//!
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -61,7 +61,7 @@ pub open spec fn hs_covered(v: SpecConn, r: Option<u64>, dl: u64) -> bool {
 }
 
 /// What the server does with a client Initial that matches no connection.
-pub enum Admit {
+pub enum Admission {
     /// A new connection slot.
     New,
     /// A Retry packet (RFC 9000 §8.1.2), no state kept.
@@ -84,13 +84,13 @@ pub open spec fn retry_hs_at() -> nat {
 /// bind-maxconns, bind-retry, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
 /// Initial carries a valid Retry token for its address. A validated Initial (valid token) is never answered with a
 /// Retry (RFC 9000 §8.1.2 allows one Retry per connection attempt).
-pub open spec fn admit_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admit {
+pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admit {
     if live >= cap {
-        Admit::Refuse
+        Admission::Refuse
     } else if !token_ok && hs >= retry_hs_at() {
-        Admit::Retry
+        Admission::Retry
     } else {
-        Admit::New
+        Admission::New
     }
 }
 
@@ -210,12 +210,12 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
 
 /// Non-vacuity witnesses: below `cap` with handshakes queued, a token-less Initial is retried, a validated one admitted;
 /// at `cap` everything is refused.
-pub proof fn lemma_admit_spec_rejects()
+pub proof fn lemma_admission_spec_rejects()
     ensures
-        admit_spec(8, 10, 102, false) is Retry,
-        admit_spec(8, 10, 102, true) is New,
-        admit_spec(0, 102, 102, true) is Refuse,
-        admit_spec(7, 10, 102, false) is New,
+        admission_spec(8, 10, 102, false) is Retry,
+        admission_spec(8, 10, 102, true) is New,
+        admission_spec(0, 102, 102, true) is Refuse,
+        admission_spec(7, 10, 102, false) is New,
 {
 }
 

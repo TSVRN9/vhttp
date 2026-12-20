@@ -1,8 +1,8 @@
 //! CONN-IF-2, Phase 4d's exec contract: `KeyPhaseApi`, the 1-RTT key-phase state (specs in api_spec/p4d.rs). The fill
 //! implements it for a new `quic::key_phase::KeyPhase` and quictls's `QuicServerG` holds one per connection in place
 //! of `keys[2]` (ruling CONN-IF2-R1). Every method is O(d) in the bytes it is given (one packet) or O(1): no
-//! amortization, no state that grows. Each method is an unfilled interface (`// SC-STUB`, rule 8): verify.sh fails
-//! main until 4d's fill implements the trait and removes the markers.
+//! amortization, no state that grows. Each method is an unfilled interface carrying the stub marker (rule 8):
+//! verify.sh fails main until 4d's fill implements the trait and removes the markers.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -39,8 +39,8 @@ pub trait KeyPhaseApi: Sized {
             r.view() == kp_init(cur@, next@),
     ;
 
-    /// One 1-RTT packet `pkt` (Packet Number field at `o`) opened under key update (`rfc_open_1rtt`), with `nn` the
-    /// keys of the phase after next (used only by a rotation). The pipeline (`rfc_unprotect_at`'s 1-RTT case) calls
+    /// One 1-RTT packet `pkt` (Packet Number field at `o`) opened under key update (`rfc_open_1rtt`): `Ok(None)` a
+    /// drop, `Ok(Some((pn, frames)))` a packet, `Err((pn, code))` a connection error; `nn` the keys of the phase after next (used only by a rotation). The pipeline (`rfc_unprotect_at`'s 1-RTT case) calls
     /// it; a failure is counted here, so §6.6's integrity count covers 1-RTT, and `on_auth_failures` the long headers.
     // SC-STUB: bind-4d
     fn open_1rtt(
@@ -52,7 +52,7 @@ pub trait KeyPhaseApi: Sized {
         now: u64,
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Option<(u64, Result<Vec<Frame>, u64>)>, KeySel))
+    ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel))
         requires
             old(self).wf(),
             pkt.len() <= MAX_UDP_PAYLOAD,
@@ -64,14 +64,29 @@ pub trait KeyPhaseApi: Sized {
             final(self).wf(),
             ({
                 let s = rfc_open_1rtt(pkt@, o as nat, old(self).view(), largest);
-                &&& crate::protect::open_view(r.0) == match s {
-                    None => None,
-                    Some((pn, res, _)) => Some((pn, res)),
+                &&& match s {
+                    None => r.0 matches Ok(None),
+                    Some((pn, Ok(fs), sel)) => r.0 matches Ok(Some((p, v))) && p == pn && crate::payload::frames_view(v@)
+                        == fs && r.1 == sel,
+                    Some((pn, Err(c), sel)) => r.0 matches Err((p, e)) && p == pn && e == c && r.1 == sel,
                 }
-                &&& s matches Some((_, _, sel)) ==> r.1 == sel
                 &&& kp_rx_step(old(self).view(), final(self).view(), s, nn@, now, pto)
             }),
-            r.0 matches Some((_, Err(c))) && c == KEY_UPDATE_ERROR ==> allowed_key_update_err(old(self).view(), r.1),
+            r.0 matches Err(e) ==> allowed_open_1rtt_err(
+                e.1,
+                match crate::protect::rfc_open(
+                    pkt@,
+                    crate::payload::PacketKind::OneRtt,
+                    o as nat,
+                    sel_keys(old(self).view(), r.1),
+                    largest,
+                ) {
+                    Some((_, Err(e))) => Some(e),
+                    _ => None,
+                },
+                old(self).view().unacked_update is Some,
+                r.1 is Next,
+            ),
             old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
     ;
 

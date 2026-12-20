@@ -5,8 +5,7 @@
 //! (`close_carries`) for 9c's fill to add. The other seams: a reported error closes with its code
 //! (`error_closes`), the first MUST-close violation of a datagram decides the code (`violations_close`, catalog C7's
 //! `violates ==> closed_with(X)` at the dispatcher), and an HTTP/3 connection error closes the QUIC connection with an
-//! application CONNECTION_CLOSE carrying the HTTP/3 code (`h3_closes`). Fills and their order:
-//! .superpowers/sdd/2026-11-21-scaffold/conn-if2.md (local).
+//! application CONNECTION_CLOSE carrying the HTTP/3 code (`h3_closes`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -105,7 +104,7 @@ pub open spec fn closed_with(old: SpecConn, new: SpecConn, app: bool, code: u64)
     )
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11
 //# An endpoint that detects an error SHOULD signal the existence of that
 //# error to its peer.
 /// 9c's clause for `conn_step_on_datagram` (the converse half of its existing line `packets.len() == 0 && error ...
