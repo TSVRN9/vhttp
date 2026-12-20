@@ -1087,4 +1087,151 @@ pub proof fn lemma_pipe_rx(
     reveal(pipe_receive_step);
 }
 
+// ---- receive: the walk's acceptance clauses (rule 5) ---------------------------------------------------------------
+
+/// A 1-RTT packet's error inputs under the key phase `v` (`allowed_open_1rtt_err`'s): its own `rfc_open` error under
+/// the key `key_sel` picks (RFC 9000 §12.4, §17.3.1), whether our update is unacknowledged, and whether that key is the
+/// next phase's (RFC 9001 §6.2).
+pub open spec fn open_1rtt_err_in(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: Option<u64>) -> (
+    Option<u64>,
+    bool,
+    bool,
+) {
+    let sel = key_sel(v, kp_bit(pkt, o, v.cur.rx.hp), kp_pn(pkt, o, v.cur.rx.hp, largest));
+    (
+        match rfc_open(pkt, PacketKind::OneRtt, o, sel_keys(v, sel), largest) {
+            Some((_, Err(e))) => Some(e),
+            _ => None,
+        },
+        v.unacked_update is Some,
+        sel is Next,
+    )
+}
+
+/// `rfc_unprotect_at_kp`'s error inputs: the 1-RTT case's under the key phase, otherwise the packet's own `rfc_open`
+/// error under its space's keys (no key update involved).
+pub open spec fn at_kp_err_in(
+    pkt: Seq<u8>,
+    kind: PacketKind,
+    o: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    largest: Seq<Option<u64>>,
+) -> (Option<u64>, bool, bool) {
+    let si = space_idx(kind);
+    if kind is OneRtt && kp is Some {
+        open_1rtt_err_in(pkt, o, kp->Some_0, largest[si])
+    } else {
+        match keys[si] {
+            Some(k) => (
+                match rfc_open(pkt, kind, o, k.rx, largest[si]) {
+                    Some((_, Err(e))) => Some(e),
+                    _ => None,
+                },
+                false,
+                false,
+            ),
+            None => (None, false, false),
+        }
+    }
+}
+
+/// `rfc_unprotect_kp`'s error inputs: the front packet's (`at_kp_err_in` on what `rfc_header` frames).
+pub open spec fn unprotect_kp_err_in(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    largest: Seq<Option<u64>>,
+) -> (Option<u64>, bool, bool) {
+    if b.len() > MAX_UDP_PAYLOAD {
+        (None, false, false)
+    } else {
+        match rfc_header(b, LOCAL_CID_LEN as nat) {
+            Some(SpecHeader::Long { ty, pn_offset, packet_end, .. }) => at_kp_err_in(
+                b.take(packet_end as int),
+                if ty is Initial {
+                    PacketKind::Initial
+                } else {
+                    PacketKind::Handshake
+                },
+                pn_offset,
+                keys,
+                kp,
+                largest,
+            ),
+            Some(SpecHeader::Short { pn_offset, .. }) => at_kp_err_in(b, PacketKind::OneRtt, pn_offset, keys, kp, largest),
+            _ => (None, false, false),
+        }
+    }
+}
+
+/// Every error `rfc_unprotect_at_kp` returns is accepted: the packet's own or a consecutive key update (§6.2).
+pub proof fn lemma_at_kp_err(
+    pkt: Seq<u8>,
+    kind: PacketKind,
+    dcid: Seq<u8>,
+    scid: Seq<u8>,
+    token: Seq<u8>,
+    o: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).0 matches Err((c, _))
+            ==> allowed_open_1rtt_err(
+            c,
+            at_kp_err_in(pkt, kind, o, keys, kp, largest).0,
+            at_kp_err_in(pkt, kind, o, keys, kp, largest).1,
+            at_kp_err_in(pkt, kind, o, keys, kp, largest).2,
+        ),
+{
+    hide(rfc_open);
+    hide(kp_rx_next);
+}
+
+/// Every error `rfc_unprotect_kp` returns is accepted (`lemma_at_kp_err` on the front packet).
+pub proof fn lemma_unprotect_kp_err(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Err((c, _)) ==> allowed_open_1rtt_err(
+            c,
+            unprotect_kp_err_in(b, keys, kp, largest).0,
+            unprotect_kp_err_in(b, keys, kp, largest).1,
+            unprotect_kp_err_in(b, keys, kp, largest).2,
+        ),
+{
+    hide(rfc_header);
+    hide(rfc_unprotect_at_kp);
+    hide(at_kp_err_in);
+    if b.len() <= MAX_UDP_PAYLOAD {
+        match rfc_header(b, LOCAL_CID_LEN as nat) {
+            Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
+                let kind = if ty is Initial {
+                    PacketKind::Initial
+                } else {
+                    PacketKind::Handshake
+                };
+                lemma_at_kp_err(b.take(packet_end as int), kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto);
+            },
+            Some(SpecHeader::Short { dcid, pn_offset }) => {
+                lemma_at_kp_err(b, PacketKind::OneRtt, dcid, Seq::empty(), Seq::empty(), pn_offset, keys, kp, f, largest, nn, now, pto);
+            },
+            _ => {},
+        }
+    }
+}
+
 } // verus!

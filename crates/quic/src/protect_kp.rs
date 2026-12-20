@@ -76,6 +76,12 @@ fn open_1rtt_kp(
         scid@.len() <= MAX_CID_LEN,
         old(b).n() >= x_open_datagram(pkt.len() as nat),
     ensures
+        r matches Err(e) ==> allowed_open_1rtt_err(
+            e.0,
+            open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).0,
+            open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).1,
+            open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).2,
+        ),
         final(k).wf(),
         ({
             let s = rfc_open_1rtt(pkt@, o as nat, old(k).view(), largest);
@@ -183,6 +189,12 @@ fn unprotect_at_kp(
         ),
         !(kind is OneRtt) ==> *final(kp) == *old(kp),
         *final(f) <= *old(f) + 1,
+        r matches Err(e) ==> allowed_open_1rtt_err(
+            e.0,
+            at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
+            at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
+            at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
+        ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
         r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
@@ -190,6 +202,9 @@ fn unprotect_at_kp(
 {
     hide(rfc_open);
     hide(rfc_open_1rtt);
+    proof {
+        lemma_at_kp_err(pkt@, kind, dcid@, scid@, token@, o as nat, keys.deep_view(), opt_kp_view(*kp), *f as nat, largest@, nn@, now, pto);
+    }
     let si = sidx(kind);
     assert(keys.deep_view()[si as int] == keys@[si as int].deep_view());
     let end = pkt.len();
@@ -272,10 +287,19 @@ fn unprotect_kp(
         r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
         r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
+        r matches Err(e) ==> allowed_open_1rtt_err(
+            e.0,
+            unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
+            unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
+            unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
+        ),
         r matches Ok((_, n)) ==> (n < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * n),
 {
     hide(rfc_unprotect_at_kp);
     hide(rfc_header);
+    proof {
+        lemma_unprotect_kp_err(b@, keys.deep_view(), opt_kp_view(*kp), *f as nat, largest@, nn@, now, pto);
+    }
     proof {
         lemma_header_bounds(b@);
     }
