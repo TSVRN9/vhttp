@@ -55,10 +55,15 @@ proof fn lemma_mod_le(x: nat, t: nat, t0: nat)
     requires t <= t0, x % pow2(t0) == 0,
     ensures x % pow2(t) == 0,
 {
+    let (a, b) = (pow2(t) as int, pow2((t0 - t) as nat) as int);
     lemma_pow2_adds(t, (t0 - t) as nat);
+    assert(t + (t0 - t) as nat == t0);
+    assert(a * b == pow2(t0) as int);
     lemma_pow2_pos(t);
     lemma_pow2_pos((t0 - t) as nat);
-    lemma_mod_mod(x as int, pow2(t) as int, pow2((t0 - t) as nat) as int);
+    lemma_mod_mod(x as int, a, b);
+    assert((x as int % (a * b)) == 0);
+    assert(0int % a == 0);
 }
 
 /// TEST-BIT's arithmetic: ZF set clears `x`'s low `tst_t` bits; ZF clear with `km == 1` makes `x` odd.
@@ -76,7 +81,7 @@ proof fn lemma_tst_bits(w: Width, x: u64, k: i64)
     assert(0 <= (k as int) % (m as int) && (k as int) % (m as int) < m as int);
     assert(km as int == k as int % m as int);
     let v = xr & km;
-    assert(v <= km) by (bit_vector);
+    assert(xr & km <= km) by (bit_vector);
     lemma_small_mod(v as nat, m);
     assert(tst_z(w, x, k) == (v == 0));
     let t0 = crate::gdom_prem::tzc(!km, 63);
@@ -103,9 +108,53 @@ proof fn lemma_tst_bits(w: Width, x: u64, k: i64)
     }
 }
 
+/// What a `jcc` step after `test x, k` gives: `x`'s value is its `Pre` valuation and the edge's relation decides
+/// `tst_z` (`cmp_ok`; `jcc` changes no register).
+#[verifier::spinoff_prover]
+proof fn lemma_tst_state(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int,
+    r: crate::judge_ctl::Rel, w: Width, x: Gpr, k: i64)
+    requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j), jrel(Instr::Jcc { c, t: tg }, pc, n, j) == Some(r),
+        a.cmp == Some(CmpFact::TestK { w, a: x, k }), crate::rel_ref::uvl(a.gpr[gi(x)]),
+    ensures ({
+        let xs = s.gpr[gi(x)];
+        &&& nu2(e, f, a, s, succ[j].1, t)(EV::Pre(Var::G(x))) == xs as int
+        &&& r is Eq ==> tst_z(w, xs, k)
+        &&& r is Ne ==> !tst_z(w, xs, k)
+    }),
+{
+    hide(crate::judge_post::post);
+    hide(crate::sem::step);
+    hide(at_pc);
+    crate::sound_rel_ref::lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
+    let tk = j == 0;
+    assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
+    lemma_gpr_of(x);
+    let xs = s.gpr[gi(x)];
+    crate::sound_rel_ref::lemma_val_g(e, f, a, s, x);
+    assert(cmp_ok(e, f, a.cmp, s));
+    let z = tst_z(w, xs, k);
+    crate::sound_ctl_ref::lemma_rel_test_ctl(s.flags, c, tk, if z { 0 } else { 1 });
+}
+
+/// TEST-BIT's congruences, from `x`'s valuation and the edge's `tst_z` (no step context).
+proof fn lemma_tst_cong(n2: spec_fn(EV) -> int, r: crate::judge_ctl::Rel, w: Width, x: Gpr, xs: u64, k: i64)
+    requires w != Width::W16, n2(EV::Pre(Var::G(x))) == xs as int, r is Eq ==> tst_z(w, xs, k), r is Ne ==> !tst_z(w, xs, k),
+    ensures ({
+        let km = (k as int % wmod(w) as int) as u64;
+        let ts = seq![(EV::Pre(Var::G(x)), 1int)];
+        &&& r is Eq && tst_t(w, km) >= 1 ==> gcong(n2, LC { ts, t: tst_t(w, km), r: 0 })
+        &&& r is Ne && km == 1 ==> gcong(n2, LC { ts, t: 1, r: 1 })
+    }),
+{
+    lemma_tst_bits(w, xs, k);
+    crate::gdom_edge::lemma_glin1(n2, EV::Pre(Var::G(x)), 1);
+    let km = (k as int % wmod(w) as int) as u64;
+    assert(tst_t(w, km) <= 64);
+    lemma2_to64();
+}
+
 /// TEST-BIT's congruences hold over a `jcc` step (`p_tst`): the flags are `test x, k`'s on `x`'s current value
 /// (`cmp_ok`), and `jcc` changes no register.
-#[verifier::spinoff_prover]
 pub proof fn lemma_edge_test(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Cond, tg: u64, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires gctx(e, f, pc, a, s, Instr::Jcc { c, t: tg }, n, succ, t, j),
     ensures ({
@@ -113,25 +162,11 @@ pub proof fn lemma_edge_test(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: 
         forall|q: int| 0 <= q < l.len() ==> gcong(nu2(e, f, a, s, succ[j].1, t), #[trigger] l[q])
     }),
 {
-    hide(crate::judge_post::post);
-    hide(crate::sem::step);
-    hide(at_pc);
     let i = Instr::Jcc { c, t: tg };
-    let n2 = nu2(e, f, a, s, succ[j].1, t);
-    crate::sound_rel_ref::lemma_jcc_t(e, f, pc, a, s, c, tg, n, succ, t, j);
-    let tk = j == 0;
     if let (Some(r), Some(CmpFact::TestK { w, a: x, k })) = (jrel(i, pc, n, j), a.cmp) {
         if w != Width::W16 && crate::rel_ref::uvl(a.gpr[gi(x)]) {
-            assert(cond(c, s.flags) == Some(tk) && r == rel_of(c, tk));
-            lemma_gpr_of(x);
-            let xs = s.gpr[gi(x)];
-            crate::sound_rel_ref::lemma_val_g(e, f, a, s, x);
-            assert(n2(EV::Pre(Var::G(x))) == xs as int);
-            assert(cmp_ok(e, f, a.cmp, s));
-            let z = tst_z(w, xs, k);
-            crate::sound_ctl_ref::lemma_rel_test_ctl(s.flags, c, tk, if z { 0 } else { 1 });
-            lemma_tst_bits(w, xs, k);
-            crate::gdom_edge::lemma_glin1(n2, EV::Pre(Var::G(x)), 1);
+            lemma_tst_state(e, f, pc, a, s, c, tg, n, succ, t, j, r, w, x, k);
+            lemma_tst_cong(nu2(e, f, a, s, succ[j].1, t), r, w, x, s.gpr[gi(x)], k);
         }
     }
 }

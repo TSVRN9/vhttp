@@ -514,3 +514,17 @@ fn rel_dead_edge() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts_g(&ctl, &sd));
 }
+
+/// NUM-D TEST-BIT (`gdom_prem::p_tst`, `gdom_edge_test::lemma_edge_test`): `rsi <= 16`, then `test $1, %sil; je` falls
+/// through with `rsi ≡ 1 (mod 2)`, which snaps `rsi`'s window to `[1, 15]`, so the load from the 16-byte view is in
+/// bounds. Control: `jne`, which loads on the even edge, where `rsi` may be 16.
+#[test]
+fn test_bit_odd() {
+    // cmp $16,%rsi; ja 1f; test $1,%sil; je 1f; movzbl (%rdi,%rsi,1),%eax; 1: ret
+    let code = [0x48, 0x83, 0xfe, 0x10, 0x77, 0x0a, 0x40, 0xf6, 0xc6, 0x01, 0x74, 0x04, 0x0f, 0xb6, 0x04, 0x37, 0xc3];
+    let mut ctl = code;
+    ctl[10] = 0x75;
+    let sd = seed_p(fixed(16), &[Gpr::Rsi]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}
