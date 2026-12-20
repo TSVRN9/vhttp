@@ -1,7 +1,7 @@
 F <alloc::raw_vec::RawVec<u8> as core::ops::drop::Drop>::drop insns=7 jcc=1
 test %rsi,%rsi | je
 F <alloc::vec::Vec<u8> as core::ops::drop::Drop>::drop insns=1 jcc=0
-F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=5 jcc=0
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=6 jcc=0
 F <crypto::rsa::RsaPrivateKey as vstd::view::View>::view insns=5 jcc=0
 F alloc::vec::from_elem::<u8> insns=55 jcc=7
 test %bpl,%bpl | je
@@ -31,7 +31,8 @@ cmp $0xe,%r8 | je
 cmp $0xf,%r8 | je
 F crypto::aes::aes128_encrypt_block_work insns=33 jcc=0
 F crypto::aes::aes128_rounds insns=5 jcc=0
-F crypto::aes::encrypt_rk insns=107 jcc=0
+F crypto::aes::encrypt_rk insns=160 jcc=1
+cmp $0xa0,%r13 | jne
 F crypto::aes::expand_key insns=174 jcc=18
 test %rsi,%rsi | je
 cmp $0x1,%rsi | je
@@ -51,7 +52,6 @@ cmp $0xe,%rsi | je
 cmp $0xf,%rsi | je
 cmp $0x2d,%r12 | je
 test $0x3,%al | jne
-F crypto::aes::full_round insns=113 jcc=0
 F crypto::aes::ginv insns=5 jcc=0
 F crypto::aes::gmul insns=5 jcc=0
 F crypto::aes::gmul_n insns=5 jcc=0
@@ -199,7 +199,7 @@ F crypto::ecdsa::ecdsa_s insns=5 jcc=0
 F crypto::ecdsa::least_suitable insns=5 jcc=0
 F crypto::ecdsa::lemma_ecdsa_der_len insns=5 jcc=0
 F crypto::ecdsa::min_octets insns=5 jcc=0
-F crypto::ecdsa::p256_ecdsa_sign insns=1096 jcc=21
+F crypto::ecdsa::p256_ecdsa_sign insns=1095 jcc=21
 test %al,%al | je
 cmp $0x20,%rbx | jne
 cmp $0x40,%rbx | je
@@ -212,12 +212,12 @@ cmp $0x1f,%rbx | ja
 cmp $0x40,%r14 | je
 cmp $0x1f,%r14 | ja
 cmp $0x4,%eax | je
-cmp $0x40,%rbp | je
-cmp $0x1f,%rbp | ja
-cmp $0x40,%rbp | je
-cmp $0x1f,%rbp | ja
-cmp $0x40,%rbp | je
-cmp $0x1f,%rbp | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
 test %al,%al | je
 test %rax,%rax | jne
 test %rax,%rax | jne
@@ -490,12 +490,18 @@ cmp $0x1f,%rax | ja
 cmp $0x1f,%rax | jbe
 F crypto::hmac::hmac_sha256_work insns=6 jcc=0
 F crypto::hmac::spec_hmac_sha256 insns=5 jcc=0
-F crypto::mont::add_mod insns=41 jcc=0
+F crypto::mont::add_mod insns=42 jcc=0
 F crypto::mont::eq4 insns=16 jcc=0
 F crypto::mont::is_zero4 insns=12 jcc=0
-F crypto::mont::limbs_from_be insns=23 jcc=1
+F crypto::mont::limbs_from_be insns=107 jcc=7
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff7,%r8 | ja
 cmp %rdx,%rax | ja
-F crypto::mont::mont_mul insns=331 jcc=0
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff8,%rcx | jae
+F crypto::mont::mont_mul insns=333 jcc=0
 F crypto::mont::mont_pow insns=216 jcc=9
 cmp $0x20,%r12 | je
 test %r13b,%r13b | jns
@@ -506,14 +512,15 @@ test $0x8,%r13b | je
 test $0x4,%r13b | je
 test $0x2,%r13b | je
 test $0x1,%r13b | je
-F crypto::mont::select4 insns=20 jcc=0
-F crypto::mont::sub4 insns=35 jcc=0
-F crypto::mont::sub_mod insns=29 jcc=0
+F crypto::mont::select4 insns=21 jcc=0
+F crypto::mont::sub4 insns=36 jcc=0
+F crypto::mont::sub_mod insns=33 jcc=0
 F crypto::p256::c_p256_ecdh insns=5 jcc=0
 F crypto::p256::c_p256_public_key insns=5 jcc=0
 F crypto::p256::c_scalar_mult insns=5 jcc=0
 F crypto::p256::fe_from_be insns=31 jcc=1
 test %rax,%rax | je
+F crypto::p256::fe_to_be insns=100 jcc=0
 F crypto::p256::finv insns=5 jcc=0
 F crypto::p256::fmod insns=5 jcc=0
 F crypto::p256::on_curve insns=5 jcc=0
@@ -528,19 +535,19 @@ F crypto::p256::p256_p insns=5 jcc=0
 F crypto::p256::p256_public_key insns=279 jcc=1
 test %al,%al | je
 F crypto::p256::point_add insns=5 jcc=0
-F crypto::p256::point_add_ct insns=150 jcc=0
-F crypto::p256::scalar_in_range insns=30 jcc=0
+F crypto::p256::point_add_ct insns=240 jcc=0
+F crypto::p256::scalar_in_range insns=31 jcc=0
 F crypto::p256::scalar_mult insns=5 jcc=0
 F crypto::p256::scalar_mult_ct insns=414 jcc=2
 cmp %rcx,0x140(%rsp) | je
 cmp $0x20,%rcx | jne
 F crypto::p256::scalar_valid insns=5 jcc=0
 F crypto::p256::sec1_decode insns=5 jcc=0
-F crypto::p256::sec1_decode_exec insns=106 jcc=5
+F crypto::p256::sec1_decode_exec insns=136 jcc=5
 cmp $0x41,%rdx | jne
 cmpb $0x4,(%rsi) | jne
-cmpl $0x1,(%rsp) | jne
-cmpb $0x0,0x28(%rsp) | je
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
 test %al,%al | je
 F crypto::p256::sec1_encode insns=5 jcc=0
 F crypto::p256::sel_pt insns=46 jcc=0
@@ -688,6 +695,9 @@ F crypto::siphash::siphash24_16 insns=161 jcc=0
 F crypto::siphash::siphash24_16_spec insns=5 jcc=0
 F crypto::siphash::token_key insns=31 jcc=0
 F crypto::siphash::token_key_spec insns=5 jcc=0
+F verus_builtin::get_variant_field::<crypto::p256::SpecPoint, verus_builtin::int> insns=5 jcc=0
+F verus_builtin::is_variant::<&crypto::p256::SpecPoint> insns=5 jcc=0
+F verus_builtin::recommends::<[bool; 1]> insns=5 jcc=0
 F vstd::slice::slice_subrange::<u8> insns=16 jcc=2
 sub %rdx,%rdi | jb
 cmp %rsi,%rcx | ja

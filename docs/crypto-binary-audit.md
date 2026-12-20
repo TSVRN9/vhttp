@@ -1491,3 +1491,69 @@ cmp $0x38,%r13 | jae
   - `gcm::gctr_write` (194/22 -> 172/20): the eight `cmp $k,%rdx; je` block-length checks (k = 0..8, `panic_bounds_check`), the payload loop's length/counter tests and its `cmovae` (`min(rem, 16)`), the inlined `copy_at` guard (`seta`/`setae`, `or; jne`) and counter exit; keystream XOR at `0x30(%rsp,%rdx,1)` / `(%rax,%rdx,1)`, counter indices.
   - `mont::{add_mod (70 -> 41), sub_mod (65 -> 29), select4 (21 -> 20), sub4 (36 -> 35)}`, `p256::{fe_from_be (41 -> 31, its one `test %rax,%rax; je` after `declassify::<u64>` of the x >= p borrow), point_add_ct (264 -> 150/0, its field ops calls), scalar_in_range (48 -> 30/0), sec1_decode_exec (144 -> 106, 5 jumps unchanged: length 0x41, tag 0x04, the declassified `fe_from_be` outcomes)}`, `mont::{mont_mul (333 -> 331/0), limbs_from_be (107/7 -> 23/1: `cmp %rdx,%rax; ja`, off + 32 > b.len(), then four 8-byte loads at `(%rsi,%rcx,1)`)}`: no cmov, `setb` only as carry captures; `fe_to_be`'s symbol is gone (inlined; it was straight-line limb code, 100/0). `<crypto::p256::SpecPoint>::arrow_Affine_0` (6 -> 5) and the three `verus_builtin` stubs (gone): ghost stubs.
   **Clean**: no branch, cmov selector or memory index on secret data outside the `ct-declassify:` rows. Timing: not re-run (sanity measurement only, step 4a).
+
+- **2026-12-20, CT-SRC-2 follow-up on phase-ctasm-src2: AES round unroll reverted, rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** `aes::encrypt_rk` is back to its base source (the round loop; `full_round` is gone): the unroll cleared `quic::hp::hp_mask` but let ct-front's analysis of `quic::pkt_ct::seal_ct_into` past its old stop into an out-of-memory abort (docs/rca/2026-12-20-ctfront-oom-past-stop.md). The smaller crate shifts LLVM's codegen-unit split, so several `mont`/`p256` symbols change shape with no source change. New shape lines, verbatim:
+
+```
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=6 jcc=0
+F crypto::aes::encrypt_rk insns=160 jcc=1
+cmp $0xa0,%r13 | jne
+F crypto::ecdsa::p256_ecdsa_sign insns=1095 jcc=21
+test %al,%al | je
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x20,%rbx | jne
+cmp $0x40,%rbx | je
+cmp $0x1f,%rbx | ja
+cmp $0x40,%r14 | je
+cmp $0x1f,%r14 | ja
+cmp $0x4,%eax | je
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+cmp $0x40,%r12 | je
+cmp $0x1f,%r12 | ja
+test %al,%al | je
+test %rax,%rax | jne
+test %rax,%rax | jne
+F crypto::mont::add_mod insns=42 jcc=0
+F crypto::mont::limbs_from_be insns=107 jcc=7
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff7,%r8 | ja
+cmp %rdx,%rax | ja
+cmp $0xfffffffffffffff7,%rax | ja
+cmp %rdx,%r8 | ja
+cmp $0xfffffffffffffff8,%rcx | jae
+F crypto::mont::mont_mul insns=333 jcc=0
+F crypto::mont::select4 insns=21 jcc=0
+F crypto::mont::sub4 insns=36 jcc=0
+F crypto::mont::sub_mod insns=33 jcc=0
+F crypto::p256::fe_to_be insns=100 jcc=0
+F crypto::p256::point_add_ct insns=240 jcc=0
+F crypto::p256::scalar_in_range insns=31 jcc=0
+F crypto::p256::sec1_decode_exec insns=136 jcc=5
+cmp $0x41,%rdx | jne
+cmpb $0x4,(%rsi) | jne
+cmpl $0x1,0x48(%rsp) | jne
+cmpb $0x0,0x98(%rsp) | je
+test %al,%al | je
+F verus_builtin::get_variant_field::<crypto::p256::SpecPoint, verus_builtin::int> insns=5 jcc=0
+F verus_builtin::is_variant::<&crypto::p256::SpecPoint> insns=5 jcc=0
+F verus_builtin::recommends::<[bool; 1]> insns=5 jcc=0
+```
+
+  Read of each changed symbol (objdump -dr of the ct-binary build):
+  - `aes::encrypt_rk` (107/0 -> 160/1): the base shape recorded above (2026-12-19): the ten-round loop, its one exit `cmp $0xa0,%r13; jne` on the round-key offset counter (public, fixed trip); no cmov, no setcc, no indexed access by a secret.
+  - `aes::full_round`: removed.
+  - `ecdsa::p256_ecdsa_sign` (1096/21 -> 1095/21): the same 21 jumps with the `sha256_cat` length/prefix compares now on `%r12` instead of `%rbp` (register allocation only): `cmp $0x40; je` / `cmp $0x1f; ja` are the public message-length and counter tests, `test %al,%al; je` and `test %rax,%rax; jne` follow `declassify` calls; no cmov.
+  - `mont::{add_mod (41 -> 42), sub_mod (29 -> 33), select4 (20 -> 21), sub4 (35 -> 36), mont_mul (331 -> 333)}`: no jump and no cmov; `add_mod`/`sub_mod` call `sub4` and `select4` (still out of line), the setcc in `sub4`/`add_mod`/`mont_mul` are carry/borrow captures (`setb`) fed into masks; the deltas are spill/reload differences.
+  - `mont::limbs_from_be` (23/1 -> 107/7) and `p256::fe_to_be` (new in the shape list, 100/0): the shapes recorded in an earlier record; `limbs_from_be`'s seven jumps are the inlined slice bounds on public lengths (`cmp $-9`/`$-8` overflow guards and `cmp %rdx,%r8; ja` against `src.len()`, all to `slice_index_fail`/`panic_bounds_check`); `fe_to_be` is straight-line limb stores.
+  - `p256::point_add_ct` (150 -> 240, 0 jumps): calls `mont_mul` x4, `mont_pow`, `add_mod` x4, `sub_mod` x7, `select4` x2, `eq4`, `is_zero4` and `sel_pt` x2, with more of the field arithmetic's moves inlined; no jcc, no cmov, no setcc, no indexed memory access.
+  - `p256::scalar_in_range` (30 -> 31, 0 jumps; its one `sete` makes the returned bool, no branch) and `p256::sec1_decode_exec` (106 -> 136, 5 jumps; one `sete` builds a flag value, no branch): `sec1_decode_exec`'s jumps are the public `len == 65` and `in[0] == 4` tests, and two declassified flags read from stack slots at new offsets (`cmpl $0x1,0x48(%rsp)`, `cmpb $0x0,0x98(%rsp)`; were `(%rsp)` and `0x28(%rsp)`), plus `test %al,%al; je` after `declassify::<bool>`; no cmov.
+  - `<SpecPoint>::arrow_Affine_0` (5 -> 6) and the three `verus_builtin` ghost helpers (5/0 each, recorded earlier): spec-only stubs, never called by exec code.
+  Verdict: clean. No new conditional jump on a secret, no cmov, no secret-indexed access.
