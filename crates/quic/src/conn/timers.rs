@@ -46,7 +46,7 @@ impl Connection {
     }
 
     /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
-    /// bind-amp-path, `api_spec::p6::amp_blocked_active`).
+    /// `api_spec::p6::amp_blocked_active`).
     pub(super) open(super) spec fn amp_blocked_spec(&self) -> bool {
         !(self.paths.state_spec(self.paths.active_spec()) is Validated) && self.paths.budget_spec(self.paths.active_spec()) == 0
     }

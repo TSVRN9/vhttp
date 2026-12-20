@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
-//! - bind-amp-path: RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
+//! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
 //! - bind-path-amp (ruling CONN-IF2-R4, E2): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
@@ -31,7 +31,7 @@ pub open spec fn amp_blocked_on(ps: Paths, q: PathId) -> bool {
     !(ps.state_spec(q) is Validated) && ps.budget_spec(q) == 0
 }
 
-/// bind-amp-path: the blocking `rec_due` must read (`Connection::amp_blocked_spec`'s replacement body, fill P6-AMP):
+/// The blocking `rec_due` reads (`Connection::amp_blocked_spec`'s body, P6-FILL):
 /// the active path, the one `poll_transmit` sends a probe on.
 pub open spec fn amp_blocked_active(v: SpecConn) -> bool {
     amp_blocked_on(v.paths.paths, v.paths.paths.active_spec())
