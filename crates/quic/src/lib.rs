@@ -61,6 +61,7 @@ pub mod mem;
 pub mod path;
 pub mod payload;
 pub mod pipeline;
+pub mod key_phase;
 pub mod pkt_ct;
 pub mod pn;
 pub mod protect;
