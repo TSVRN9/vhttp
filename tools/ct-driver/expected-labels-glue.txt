@@ -1,4 +1,5 @@
 # <run> checked <fn> secret=.. ret=..: the `checked` lines of each glue run of scripts/ct-check.sh (tls, quictls, quic, shell), pinned exactly as tools/ct-driver/expected-labels.txt pins crypto's.
+tls checked crypto::bytes::byte_at secret=s ret=s
 tls checked crypto::bytes::copy_at secret=dst,src ret=p
 tls checked crypto::hkdf::copy_t secret=buf,t ret=p
 tls checked crypto::hkdf::hkdf_expand_into secret=prk,info,buf,out ret=p
@@ -34,6 +35,7 @@ tls checked tls::schedule::verify_data secret=base ret=s
 tls checked tls::schedule::wipe32 secret=a ret=p
 tls checked tls::schedule::zeros secret= ret=p
 tls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+quictls checked crypto::bytes::byte_at secret=s ret=s
 quictls checked crypto::bytes::copy_at secret=dst,src ret=p
 quictls checked crypto::hkdf::copy_t secret=buf,t ret=p
 quictls checked crypto::hkdf::hkdf_expand_into secret=prk,info,buf,out ret=p
@@ -67,12 +69,14 @@ quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 quic checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 quic checked crypto::aes::encrypt_rk secret=rk,block ret=s
 quic checked crypto::aes::expand_key secret=key,rk ret=p
+quic checked crypto::aes::full_round secret=st,rk ret=s
 quic checked crypto::aes::gmul_ct secret=a,b ret=s
 quic checked crypto::aes::mix_columns_exec secret=s ret=s
 quic checked crypto::aes::sbox_ct secret=x ret=s
 quic checked crypto::aes::shift_rows_exec secret=s ret=s
 quic checked crypto::aes::sub_bytes_exec secret=s ret=s
 quic checked crypto::aes::xtime_ct secret=b ret=s
+quic checked crypto::bytes::byte_at secret=s ret=s
 quic checked crypto::bytes::copy_at secret=dst,src ret=p
 quic checked crypto::gcm::ctr_block secret=nonce ret=s
 quic checked crypto::gcm::gcm_tag_exec secret=rk,nonce,aad,c ret=s
@@ -122,6 +126,7 @@ loader checked crypto::bignum::pow2_mod secret=m ret=s
 loader checked crypto::bignum::select_n secret=b,x,y ret=s
 loader checked crypto::bignum::shift_down secret=t ret=p
 loader checked crypto::bignum::sub_n secret=t,m ret=s
+loader checked crypto::bytes::byte_at secret=s ret=s
 loader checked crypto::bytes::copy_at secret=dst,src ret=p
 loader checked crypto::mont::load_be64 secret=b ret=s
 loader checked crypto::mont::mac secret=a,b,c,d ret=s
