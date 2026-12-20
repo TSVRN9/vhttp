@@ -89,7 +89,8 @@ proof fn lemma_step_send(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, 
     }
 }
 
-/// The drain's sends after `acc` fit what its phase may still send.
+/// The drain's sends after `acc` fit what its phase may still send, less what its end phase may still send; a failed
+/// drain ends where nothing more is sent.
 #[verifier::spinoff_prover]
 proof fn lemma_drain_send(
     cfg: Seq<SpecCertChain>,
@@ -103,8 +104,9 @@ proof fn lemma_drain_send(
         send_cfg_ok(cfg, tp),
         rand.len() == TLS_RAND_LEN,
     ensures
-        spec_drain(cfg, tp, s, level, rand, acc) matches (_, Ok(all)) ==> tls_send_bytes(all) <= tls_send_bytes(acc)
-            + send_pot(s.phase),
+        spec_drain(cfg, tp, s, level, rand, acc) matches (s2, Ok(all)) ==> tls_send_bytes(all) + send_pot(s2.phase)
+            <= tls_send_bytes(acc) + send_pot(s.phase),
+        spec_drain(cfg, tp, s, level, rand, acc) matches (s2, Err(_)) ==> send_pot(s2.phase) == 0,
     decreases spec_rank(s.phase),
 {
     hide(spec_step);
@@ -153,6 +155,34 @@ pub proof fn theorem_send_bound(
         if !(spec_expected(s0.phase) matches Some((l, _)) && l == level) {
             assert(spec_drain(cfg, tp, s0, level, rand, seq![]).1 == Ok::<Seq<SpecTlsEvent>, u64>(seq![]));
         }
+    }
+}
+
+/// `TlsApi::on_crypto`'s send potential (carryover cat-C15-crypto-write, part (i)): a call's sends plus what its end
+/// phase may still send fit what its start phase may still send, so over a connection TLS sends at most
+/// `send_pot(Start)` = `TLS_SEND_MAX` bytes in all; a failed call ends where nothing more is sent.
+pub proof fn theorem_send_pot(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+)
+    requires
+        send_cfg_ok(cfg, tp),
+        rand.len() == TLS_RAND_LEN,
+    ensures
+        spec_on_crypto(cfg, tp, s, level, data, rand) matches (s2, Ok(evs)) ==> tls_send_bytes(evs) + send_pot(
+            s2.phase,
+        ) <= send_pot(s.phase),
+        spec_on_crypto(cfg, tp, s, level, data, rand) matches (s2, Err(_)) ==> send_pot(s2.phase) == 0,
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _)) && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        reveal_with_fuel(tls_send_bytes, 1);
+        lemma_drain_send(cfg, tp, s0, level, rand, seq![]);
     }
 }
 

@@ -249,6 +249,10 @@ pub trait TlsApi<'a>: Sized {
             } else {
                 0
             },            tls_params_fit(tls_events(r.1@)),
+            // Over the connection (cat-C15-crypto-write (i)): the call's sends plus what its end phase may still send
+            // fit what its start phase may still send, `TLS_SEND_MAX` from a new handshake.
+            tls_send_bytes(tls_events(r.1@)) + crate::send_bound::send_pot(final(self).view().hs.phase)
+                <= crate::send_bound::send_pot(old(self).view().hs.phase),
     ;
 
     /// Drops the handshake in constant time: its buffers are fixed allocations, freed one call each, in any phase.
@@ -293,11 +297,14 @@ pub proof fn sat_TlsApi(
             0
         },
         tls_params_fit(r.3),
+        crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3)
+            + crate::send_bound::send_pot(r.1.hs.phase) <= crate::send_bound::send_pot(old.hs.phase),
 {
     theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
     crate::send_bound::theorem_params_fit(old.cfg, old.tp, old.hs, level, data, rand);
     if crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN {
         crate::send_bound::theorem_send_bound(old.cfg, old.tp, old.hs, level, data, rand);
+        crate::send_bound::theorem_send_pot(old.cfg, old.tp, old.hs, level, data, rand);
     }
     let s0 = SpecServerHs {
         phase: crate::server::SpecPhase::Start,
