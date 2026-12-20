@@ -182,7 +182,8 @@ fn dominated(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
 /// (`bw`'s one-variable rows) sums to at most 0. Such rows are redundant beside the windows; FM leaves many after a
 /// call (key_cert_fill_into after memcpy: 250, e.g. `9·r14 - 6·rax - 103·rbx + 3·r9 <= 3·2^47`), and they filled
 /// FCAP ahead of the bounds and links the loop after it needs.
-fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+/// `pts`: also when a term's window is a point (else such a row stays: a join that widens the point needs it).
+fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128, pts: bool) -> bool {
     if ts.len() < 3 { return false; }
     let mut sum: i128 = c;
     let mut k = 0;
@@ -192,6 +193,7 @@ fn boxed(ws: &Vec<Row>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
     {
         let (v, a) = ts[k];
         let b = match end_of(ws, v, a > 0) { Some(x) => x, None => return false };
+        if !pts && end_of(ws, v, a <= 0) == Some(b) { return false; }
         let p = match a.checked_mul(b) { Some(p) => p, None => return false };
         sum = match sum.checked_add(p) { Some(s) => s, None => return false };
         k += 1;
@@ -1005,8 +1007,8 @@ fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
     n
 }
 
-/// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP.
-fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: usize)
+/// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP (`pts`: `boxed`'s).
+fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: usize, pts: bool)
     requires rk.len() == e.rows.len(),
 {
     let mut pass: usize = 0;
@@ -1026,7 +1028,7 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: u
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
                         fs.push(GF { ts, c });
                     }
                 },
@@ -1055,7 +1057,13 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         r0.push(if g > 0 { 0 } else { 3 });
         k += 1;
     }
-    facts_pass(e, bw, &r0, &mut fs, usize::MAX);
+    // a box-implied row over a point window stays while it fits: the first visit of a loop head has point windows,
+    // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
+    facts_pass(e, bw, &r0, &mut fs, usize::MAX, false);
+    if fs.len() >= FCAP {
+        fs = Vec::new();
+        facts_pass(e, bw, &r0, &mut fs, usize::MAX, true);
+    }
     if fs.len() >= FCAP {
         // INF-4: at the cap, unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the
         // denser and scaled combinations a projection makes, not the bounds and equalities they came from
@@ -1063,7 +1071,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
         // needs it).
         fs = Vec::new();
-        facts_pass(e, bw, &rk, &mut fs, SLOPES);
+        facts_pass(e, bw, &rk, &mut fs, SLOPES, true);
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
