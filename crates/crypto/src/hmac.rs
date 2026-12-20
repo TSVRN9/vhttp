@@ -74,6 +74,23 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     proof {
         lemma_hmac_k0(key@);
     }
+    // The key zero-padded into a fixed block first (one compare per octet), so the pad loop below reads constant bounds only.
+    let mut kb = [0u8; 64];
+    let klen: usize = if long { 0 } else { key.len() };
+    let mut c: usize = 0;
+    while c < klen
+        invariant
+            c <= klen,
+            klen <= 64,
+            klen == (if long { 0 } else { key@.len() as usize }),
+            kb@.len() == 64,
+            forall|i: int| 0 <= i < c ==> kb@[i] == key@[i],
+            forall|i: int| c <= i < 64 ==> kb@[i] == 0u8,
+        decreases klen - c,
+    {
+        kb[c] = key[c];
+        c += 1;
+    }
     let mut ipad = [0u8; 64];
     let mut opad = [0u8; 64];
     let mut j: usize = 0;
@@ -83,6 +100,7 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
             work == (if long { c_sha256(key@.len()) } else { 0 }) + j,
             long == (key@.len() > 64),
             long ==> kh@ == spec_sha256(key@),
+            !long ==> forall|i: int| 0 <= i < 64 ==> kb@[i] == (if i < key@.len() { key@[i] } else { 0u8 }),
             k0 == hmac_k0(key@),
             xi == xor_bytes(k0, Seq::new(64, |i: int| 0x36u8)),
             xo == xor_bytes(k0, Seq::new(64, |i: int| 0x5cu8)),
@@ -99,10 +117,8 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
             } else {
                 0
             }
-        } else if j < key.len() {
-            key[j]
         } else {
-            0
+            kb[j]
         };
         ipad[j] = b ^ 0x36;
         opad[j] = b ^ 0x5c;
