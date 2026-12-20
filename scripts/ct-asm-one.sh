@@ -5,6 +5,7 @@
 # 1-60 s each instead of a full ct-check. Pass CT_DUMP=1 or CT_DUMPAT=<hex pc,..> in the environment for infer's state
 # dumps (crates/ctasm/src/gdbg.rs), written to $CT_ONE/e-<root>.txt. Run it under ~/.cache/vgate/vrun (ct-front is uncapped).
 set -eu
+set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 o=${CT_ONE:-$root/target/ct/one}
