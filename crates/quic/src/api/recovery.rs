@@ -591,6 +591,29 @@ pub open spec fn rec_step_sent(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-2
+//# Packets are considered in flight when they are ack-eliciting or
+//# contain a PADDING frame
+/// bind-sent-size (P6F2-R1): `x` bytes of PADDING joined space `k`'s newest record, sent on `q`, after it was recorded
+/// (its datagram expanded to 1200, RFC 9000 §14.1): its bytes join `q`'s and the space's, and the burst counts them
+/// even for a probe (P6F2-R2). No record is added.
+pub open spec fn rec_step_padded(old: SpecRecovery, new: SpecRecovery, k: PacketKind, q: PathId, x: u64) -> bool {
+    let i = sp(k);
+    new == SpecRecovery {
+        cc: old.cc.insert(q, SpecPathCc { bytes_in_flight: (old.cc[q].bytes_in_flight + x) as u64, ..old.cc[q] }),
+        space_bytes: old.space_bytes.update(i, old.space_bytes[i].insert(q, (sb(old, i, q) + x) as u64)),
+        burst_sent: sat_add(old.burst_sent, x),
+        ..old
+    }
+}
+
+/// What `on_padded` needs: a live space whose store's records on `q`, grown by `x`, still fit `MAX_DATAGRAM` each.
+pub open spec fn pad_ok(v: SpecRecovery, k: PacketKind, q: PathId, x: u64) -> bool {
+    &&& v.cc.contains_key(q)
+    &&& v.space_gen[sp(k)] == 0
+    &&& sb(v, sp(k), q) + x - bl_bytes(v, k, q) <= MAX_DATAGRAM * (v.space_count[sp(k)] - bl_count(v, k))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# When a PTO timer expires, the PTO backoff MUST be increased,
 //# resulting in the PTO period being set to twice its current value.
@@ -1011,6 +1034,19 @@ pub trait RecoveryApi: Sized {
         ensures
             final(self).wf(),
             rec_step_sent(old(self).view(), final(self).view(), k, pn, time, q, size, in_flight, probe),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// bind-sent-size (P6F2-R1): `x` bytes of PADDING added to space `k`'s newest record, sent on `q`.
+    fn on_padded(&mut self, k: PacketKind, q: PathId, x: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            pad_ok(old(self).view(), k, q, x),
+            x <= MAX_DATAGRAM,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_padded(old(self).view(), final(self).view(), k, q, x),
             old(b).n() - final(b).n() <= x_rec(0),
     ;
 

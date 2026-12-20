@@ -541,6 +541,59 @@ impl Recovery {
         }
     }
 
+
+    /// bind-sent-size (P6F2-R1): `x` bytes of PADDING joined space `k`'s newest record, sent on `q`.
+    pub fn on_padded(&mut self, k: PacketKind, q: PathId, x: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            pad_ok(old(self).v(), k, q, x),
+            x <= MAX_DATAGRAM,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_padded(old(self).v(), final(self).v(), k, q, x),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        let j = self.find(q, Tracked(b));
+        proof {
+            old(self).lemma_slot(j as int);
+            old(self).lemma_sb_slot(j as int, i as int);
+            let o = old(self).v();
+            assert(o.cc[q].bytes_in_flight == sb(o, 0, q) + sb(o, 1, q) + sb(o, 2, q));
+        }
+        let mut s = self.slots[j];
+        let base = if s.touched[i] {
+            s.bytes[i]
+        } else {
+            0
+        };
+        s.cc.add_bytes(x);
+        s.bytes[i] = base + x;
+        s.touched[i] = true;
+        self.slots[j] = s;
+        self.burst_sent = self.burst_sent.saturating_add(x);
+        proof {
+            let o = old(self).v();
+            let v = self.v();
+            Self::lemma_set_slot(old(self), self, j as int, s);
+            assert forall|kk: int| 0 <= kk < 3 && kk != i implies #[trigger] smap(self.slots@, self.n as nat, f_sb(kk))
+                == smap(old(self).slots@, old(self).n as nat, f_sb(kk)) by {
+                assert(s.touched[kk] == old(self).slots@[j as int].touched[kk]);
+                assert(s.bytes[kk] == old(self).slots@[j as int].bytes[kk]);
+            }
+            assert(v.space_bytes =~= o.space_bytes.update(i as int, o.space_bytes[i as int].insert(q, (sb(o, i as int, q) + x) as u64)));
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(rec_step_padded(o, v, k, q, x));
+            lemma_pres_padded(o, v, k, q, x);
+            Self::lemma_parts_slot(old(self), self, j as int, s);
+        }
+    }
+
 }
 
 } // verus!

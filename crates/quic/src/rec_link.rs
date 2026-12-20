@@ -264,6 +264,99 @@ pub proof fn lemma_discard_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind,
     }
 }
 
+/// The bytes on `q` of `r` with its last record replaced by `p`.
+pub proof fn lemma_bytes_on_last(r: Seq<SpecRecord>, p: SpecRecord, q: PathId)
+    requires
+        r.len() > 0,
+    ensures
+        bytes_on(r.update(r.len() - 1, p), q) + (if r.last().path == q { r.last().size as nat } else { 0 })
+            == bytes_on(r, q) + (if p.path == q { p.size as nat } else { 0 }),
+{
+    let a = r.drop_last();
+    assert(r =~= a + seq![r.last()]);
+    assert(r.update(r.len() - 1, p) =~= a + seq![p]);
+    lemma_bytes_on_app(a, seq![r.last()], q);
+    lemma_bytes_on_app(a, seq![p], q);
+    assert(seq![p].skip(1) =~= Seq::<SpecRecord>::empty());
+    assert(seq![r.last()].skip(1) =~= Seq::<SpecRecord>::empty());
+    assert(bytes_on(Seq::<SpecRecord>::empty(), q) == 0);
+}
+
+/// bind-sent-size (P6F2-R1): space `k`'s records `r`, the last grown by `x` to `p` and still within `MAX_DATAGRAM`, meet
+/// `pad_ok` on its path.
+pub proof fn lemma_pad_ok(v: SpecRecovery, k: PacketKind, x: u64, r: Seq<SpecRecord>, p: SpecRecord)
+    requires
+        store_link(v, k, r),
+        v.space_gen[sp(k)] == 0,
+        r.len() > 0,
+        p == (SpecRecord { size: (r.last().size + x) as u64, ..r.last() }),
+        r.last().size + x <= MAX_DATAGRAM,
+    ensures
+        pad_ok(v, k, r.last().path, x),
+{
+    let q = r.last().path;
+    let r2 = r.update(r.len() - 1, p);
+    lemma_bytes_on_last(r, p, q);
+    assert forall|j: int| 0 <= j < r2.len() implies (#[trigger] r2[j]).size <= MAX_DATAGRAM by {
+        if j < r.len() - 1 {
+            assert(r2[j] == r[j]);
+            assert(v.cc.contains_key(r[j].path));
+        }
+    }
+    lemma_bytes_on_le(r2, q);
+    assert(v.cc.contains_key(r[r.len() - 1].path));
+}
+
+/// bind-sent-size (P6F2-R1): `on_padded` of `x` on space `k`'s last record `r.last()`, now `p`: the link holds with the
+/// grown record; every other space's link and the backlog are untouched.
+pub proof fn lemma_padded_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, x: u64, r: Seq<SpecRecord>, p: SpecRecord)
+    requires
+        store_link(v, k, r),
+        r.len() > 0,
+        p == (SpecRecord { size: (r.last().size + x) as u64, ..r.last() }),
+        r.last().size + x <= MAX_DATAGRAM,
+        sb(v, sp(k), r.last().path) + x <= u64::MAX,
+        v.space_bytes.len() == 3,
+        rec_step_padded(v, w, k, r.last().path, x),
+    ensures
+        store_link(w, k, r.update(r.len() - 1, p)),
+        forall|k2: PacketKind, r2: Seq<SpecRecord>| sp(k2) != sp(k) && store_link(v, k2, r2) ==> #[trigger] store_link(w, k2, r2),
+        forall|t: u64| backlog_by(v, t) ==> #[trigger] backlog_by(w, t),
+{
+    let i = sp(k);
+    let q = r.last().path;
+    let r2 = r.update(r.len() - 1, p);
+    assert(w.backlog == v.backlog && w.space_gen == v.space_gen && w.space_count == v.space_count);
+    assert forall|k2: PacketKind| #[trigger] bl_count(w, k2) == bl_count(v, k2) by {}
+    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(w, k2, q2) == bl_bytes(v, k2, q2) by {}
+    assert(w.cc.dom() =~= v.cc.dom());
+    assert forall|q2: PathId| #[trigger] sb(w, i, q2) == bytes_on(r2, q2) + bl_bytes(w, k, q2) by {
+        lemma_bytes_on_last(r, p, q2);
+        assert(sb(v, sp(k), q2) == bytes_on(r, q2) + bl_bytes(v, k, q2));
+        assert(w.space_bytes[i] == v.space_bytes[i].insert(q, (sb(v, i, q) + x) as u64));
+    }
+    assert forall|j: int| 0 <= j < r2.len() implies {
+        &&& w.cc.contains_key(#[trigger] r2[j].path)
+        &&& r2[j].size <= MAX_DATAGRAM
+        &&& r2[j].epoch <= w.cc[r2[j].path].epoch
+    } by {
+        assert(v.cc.contains_key(r[j].path));
+    }
+    assert forall|k2: PacketKind, r3: Seq<SpecRecord>| sp(k2) != sp(k) && store_link(v, k2, r3) implies #[trigger] store_link(w, k2, r3) by {
+        assert(w.space_bytes[sp(k2)] == v.space_bytes[sp(k2)]);
+        assert forall|q2: PathId| #[trigger] sb(w, sp(k2), q2) == bytes_on(r3, q2) + bl_bytes(w, k2, q2) by {
+            assert(sb(v, sp(k2), q2) == bytes_on(r3, q2) + bl_bytes(v, k2, q2));
+        }
+        assert forall|j: int| 0 <= j < r3.len() implies {
+            &&& w.cc.contains_key(#[trigger] r3[j].path)
+            &&& r3[j].size <= MAX_DATAGRAM
+            &&& r3[j].epoch <= w.cc[r3[j].path].epoch
+        } by {
+            assert(v.cc.contains_key(r3[j].path));
+        }
+    }
+}
+
 /// `on_sent` of an in-flight record `p` in space `k` on a known path: the store gains `p` and the link holds; every
 /// other space's link is untouched.
 pub proof fn lemma_sent_link(

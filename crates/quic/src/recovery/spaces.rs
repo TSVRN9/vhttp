@@ -818,6 +818,38 @@ proof fn lemma_sent_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, e: (u64,
     }
 }
 
+/// `on_padded_b`: a record's size changed, not its frames: every space's pieces are as they were.
+proof fn lemma_padded_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind)
+    requires
+        r1.others_same(r0, k),
+        r0.store(k).ents().len() > 0,
+        r1.store(k).ents() == r0.store(k).ents().update(
+            r0.store(k).ents().len() - 1,
+            (r0.store(k).ents().last().0, SentRecord { size: r1.store(k).ents().last().1.size, ..r0.store(k).ents().last().1 }),
+        ),
+        r1.view().backlog == r0.view().backlog,
+        r1.view().space_gen == r0.view().space_gen,
+    ensures
+        forall|k2: PacketKind| #[trigger] r1.pieces(k2) == r0.pieces(k2),
+{
+    let a = recs_view(r0.store(k).ents());
+    let b = recs_view(r1.store(k).ents());
+    let n = a.len() - 1;
+    assert(a.drop_last() =~= b.drop_last());
+    assert(a =~= a.drop_last().push(a.last()));
+    assert(b =~= b.drop_last().push(b.last()));
+    lemma_recs_pieces_push(a.drop_last(), a.last());
+    lemma_recs_pieces_push(b.drop_last(), b.last());
+    assert(a.last().frames == b.last().frames);
+    assert forall|k2: PacketKind| #[trigger] r1.pieces(k2) == r0.pieces(k2) by {
+        if sp(k2) == sp(k) {
+            assert(k2 == k);
+        } else {
+            assert(r1.store(k2) == r0.store(k2));
+        }
+    }
+}
+
 /// `on_ack_range_b`, `on_lost_b`: the records cut from the store (`cut`, with `kept` left in it) join the backlog as a
 /// batch, the store's other records' frames as they were: every space's pieces are as they were.
 proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq<SpecRecord>, cut: Seq<SpecRecord>, lost: bool)
@@ -974,6 +1006,62 @@ fn sent_w(
         assert(recs_view(st.ents()) =~= recs_view(e0).push(rec_view(q2)));
         lemma_sent_link(v, w, k, p.pn, p.time, p.path, p.size, probe, recs_view(e0), rec_view(q2));
         lemma_backlog_by_mono(v, clock, p.time);
+    }
+}
+
+/// bind-sent-size (P6F2-R1): `x` bytes of PADDING joined space `k`'s newest record (packet `pn`) after it was recorded.
+#[verifier::spinoff_prover]
+fn padded_w(
+    rec: &mut Recovery,
+    st: &mut SentStore,
+    k: PacketKind,
+    pn: u64,
+    x: u64,
+    Ghost(clock): Ghost<u64>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        old(rec).v().space_gen[sp(k)] == 0,
+        old(st).ents().len() > 0,
+        old(st).ents().last().0 == pn,
+        old(st).ents().last().1.size + x <= MAX_DATAGRAM,
+        old(bud).n() >= c_st_grow() + x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, clock),
+        backlog_by(final(rec).v(), clock),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        old(rec).v().cc.contains_key(old(st).ents().last().1.path),
+        rec_step_padded(old(rec).v(), final(rec).v(), k, old(st).ents().last().1.path, x),
+        final(st).ents() == old(st).ents().update(
+            old(st).ents().len() - 1,
+            (pn, SentRecord { size: (old(st).ents().last().1.size + x) as u64, ..old(st).ents().last().1 }),
+        ),
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= c_st_grow() + x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    let ghost r = recs_view(e0);
+    let ghost last = e0.last().1;
+    let ghost p = SpecRecord { size: (rec_view(last).size + x) as u64, ..rec_view(last) };
+    proof {
+        rec.lemma_wf_r();
+        lemma_st_costs();
+        assert(r.last() == rec_view(last));
+        lemma_pad_ok(v, k, x, r, p);
+        assert(sb(v, sp(k), last.path) <= v.cc[last.path].bytes_in_flight);
+    }
+    let q = st.grow_last_b(pn, x, Tracked(bud));
+    rec.on_padded(k, q, x, Tracked(bud));
+    proof {
+        let w = rec.v();
+        assert(recs_view(st.ents()) =~= r.update(r.len() - 1, p));
+        lemma_padded_link(v, w, k, x, r, p);
     }
 }
 
@@ -1798,6 +1886,53 @@ impl RecSpaces {
             lemma_cnt_sent(o.view(), self.view(), k, p.pn, p.time, p.path, p.size, probe);
             self.lemma_after(o, k, c, t);
             lemma_sent_pieces(*self, o, k, e);
+        }
+    }
+
+    /// bind-sent-size (P6F2-R1): `x` bytes of PADDING joined space `k`'s newest record, which is packet `pn`'s, after
+    /// it was recorded (its datagram expanded to 1200, RFC 9000 §14.1): RFC 9002 §2 counts PADDING in flight, so its
+    /// size stays its packet's length.
+    pub fn on_padded_b(&mut self, k: PacketKind, pn: u64, x: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).store(k).ents().len() > 0,
+            old(self).store(k).ents().last().0 == pn,
+            old(self).store(k).ents().last().1.size + x <= MAX_DATAGRAM,
+            old(bud).n() >= c_st_grow() + x_rec(0),
+        ensures
+            final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            rec_step_padded(old(self).view(), final(self).view(), k, old(self).store(k).ents().last().1.path, x),
+            final(self).store(k).ents() == old(self).store(k).ents().update(
+                old(self).store(k).ents().len() - 1,
+                (pn, SentRecord { size: (old(self).store(k).ents().last().1.size + x) as u64, ..old(self).store(k).ents().last().1 }),
+            ),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            old(bud).n() - final(bud).n() <= c_st_grow() + x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock;
+        proof {
+            o.lemma_wf();
+            assert(space_ok(o.rec.v(), o.store(k), k, c)) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
+        match k {
+            PacketKind::Initial => padded_w(&mut self.rec, &mut self.st_i, k, pn, x, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => padded_w(&mut self.rec, &mut self.st_h, k, pn, x, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => padded_w(&mut self.rec, &mut self.st_1, k, pn, x, Ghost(c), Tracked(bud)),
+        }
+        proof {
+            assert(rec_exact(self.rec.v()));
+            assert forall|q: PathId| #[trigger] self.view().cc.contains_key(q) implies o.view().cc.contains_key(q)
+                && self.view().cc[q].epoch == o.view().cc[q].epoch by {}
+            self.lemma_after(o, k, c, c);
+            lemma_padded_pieces(*self, o, k);
         }
     }
 

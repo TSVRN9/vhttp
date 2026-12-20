@@ -69,6 +69,10 @@ impl RecoveryApi for Recovery {
         Recovery::on_sent(self, k, pn, time, q, size, in_flight, probe, Tracked(b))
     }
 
+    fn on_padded(&mut self, k: PacketKind, q: PathId, x: u64, Tracked(b): Tracked<&mut Budget>) {
+        Recovery::on_padded(self, k, q, x, Tracked(b))
+    }
+
     fn on_ack_sample(
         &mut self,
         k: PacketKind,

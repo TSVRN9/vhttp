@@ -11,6 +11,7 @@ use crate::api::recovery::MAX_RECORDS;
 use crate::api_spec::conn_api::SpecRecord;
 use crate::codes::*;
 use crate::sent::SentRecord;
+use crate::datagram::PathId;
 use byteq::avl::*;
 use byteq::budget::Budget;
 
@@ -525,7 +526,7 @@ impl SentStore {
     /// packet after it was recorded (the datagram padded to 1200, RFC 9000 §14.1), in O(log n), so its size stays the
     /// packet's length (RFC 9002 §7: the padding is in flight).
     #[verifier::spinoff_prover]
-    pub fn grow_last_b(&mut self, pn: u64, x: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub fn grow_last_b(&mut self, pn: u64, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (q: PathId)
         requires
             old(self).wf(),
             old(self).ents().len() > 0,
@@ -543,6 +544,7 @@ impl SentStore {
             final(self).largest_acked_spec() == old(self).largest_acked_spec(),
             final(self).mark_next_spec() == old(self).mark_next_spec(),
             final(self).t_last_spec() == old(self).t_last_spec(),
+            q == old(self).ents().last().1.path,
             old(bud).n() - final(bud).n() <= c_st_grow(),
     {
         let ghost s = seq(self.t);
@@ -582,6 +584,7 @@ impl SentStore {
         let (rest, k, v) = pop_min_b(b, Tracked(bud));
         let ghost n2 = bud.n();
         let size = v.size + x;
+        let q = v.path;
         let v2 = SentRecord { size, ..v };
         proof {
             assert(seq(rest).len() == 0);
@@ -605,6 +608,7 @@ impl SentStore {
                 }
             }
         }
+        q
     }
 
     /// The store taken whole (D11: discard), in O(1); it is left empty.
