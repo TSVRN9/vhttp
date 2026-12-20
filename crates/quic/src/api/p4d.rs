@@ -206,6 +206,15 @@ pub trait KeyPhaseApi: Sized {
             r == crate::key_phase::sat_u64(self.view().failed),
     ;
 
+    /// The packets protected with the current keys, for the seal's RFC 9001 §6.6 check of a whole datagram
+    /// (`rfc_protect_datagram_kp`'s `k.sent + count_1rtt(..) < conf_limit()`; ruling P4D-PIPE2-R1).
+    fn sent(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r as nat == self.view().sent,
+    ;
+
     /// The key state's deadline, for `next_timeout`.
         fn deadline(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires

@@ -536,6 +536,10 @@ impl KeyPhaseApi for KeyPhase {
         self.failed
     }
 
+    fn sent(&self) -> (r: u64) {
+        self.sent
+    }
+
     fn seal_1rtt(&mut self, p: &OutPacket, out: &mut CapVec<u8>, Tracked(b): Tracked<&mut Budget>) {
         seal_into(p, &self.cur.tx, self.phase, out, Tracked(b));
         self.note_sent(p, Tracked(b));

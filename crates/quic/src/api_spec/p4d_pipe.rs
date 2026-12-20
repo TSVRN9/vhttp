@@ -511,4 +511,152 @@ pub proof fn lemma_kp_tx_next(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPa
 {
 }
 
+// ---- transmit: lemmas (fill P4D-PIPE) -----------------------------------------------------------------------------
+
+/// `count_1rtt` of the first `i + 1` packets: the first `i`'s, plus one for a 1-RTT packet `ps[i]`.
+pub proof fn lemma_count_1rtt_step(ps: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        count_1rtt(ps.take(i + 1)) == count_1rtt(ps.take(i)) + if ps[i].kind is OneRtt {
+            1nat
+        } else {
+            0nat
+        },
+{
+    reveal(Seq::filter);
+    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+    assert(ps.take(i + 1).last() == ps[i]);
+}
+
+/// The last packet's share of `protect_keyed_kp`: at most its `out_packet_len` bytes, all of them when it is keyed and
+/// (a 1-RTT one) under the confidentiality limit.
+proof fn lemma_keyed_kp_last(p: SpecOutPacket, keys: Seq<Option<SpecKeyPair>>, r: (Seq<u8>, SpecKeyPhase))
+    requires
+        protect_ok(p),
+    ensures
+        ({
+            let n = match keys[space_idx(p.kind)] {
+                None => r,
+                Some(kp) => if p.kind is OneRtt {
+                    if r.1.sent + 1 < conf_limit() {
+                        (r.0 + rfc_protect_kp(p, r.1.cur.tx, r.1.phase), kp_tx_next(r.1, p))
+                    } else {
+                        r
+                    }
+                } else {
+                    (r.0 + rfc_protect(p, kp.tx), r.1)
+                },
+            };
+            &&& n.0.len() <= r.0.len() + out_packet_len(p)
+            &&& (keys[space_idx(p.kind)] is Some && (p.kind is OneRtt ==> r.1.sent + 1 < conf_limit())) ==> {
+                &&& n.0.len() == r.0.len() + out_packet_len(p)
+                &&& n.1.sent == r.1.sent + if p.kind is OneRtt { 1nat } else { 0nat }
+            }
+        }),
+{
+    hide(rfc_protect);
+    hide(rfc_protect_kp);
+    hide(rfc_protect_g);
+    hide(protect_ok);
+    hide(out_packet_len);
+    if let Some(kp) = keys[space_idx(p.kind)] {
+        if p.kind is OneRtt {
+            lemma_protect_g(p, r.1.cur.tx, r.1.phase);
+            lemma_rfc_protect_g_len(p, r.1.cur.tx, r.1.phase);
+        } else {
+            lemma_rfc_protect_len(p, kp.tx);
+        }
+    }
+}
+
+/// `protect_keyed_kp` writes at most the packets' bytes.
+pub proof fn lemma_keyed_kp_le(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
+    ensures
+        protect_keyed_kp(ps, keys, k).0.len() <= packets_len(ps),
+    decreases ps.len(),
+{
+    hide(rfc_protect);
+    hide(rfc_protect_kp);
+    hide(protect_ok);
+    hide(out_packet_len);
+    if ps.len() > 0 {
+        let q = ps.drop_last();
+        assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
+            assert(q[i] == ps[i]);
+        }
+        lemma_keyed_kp_le(q, keys, k);
+        assert(protect_ok(ps[ps.len() - 1]));
+        lemma_keyed_kp_last(ps.last(), keys, protect_keyed_kp(q, keys, k));
+    }
+}
+
+/// Every packet keyed and the 1-RTT ones under the confidentiality limit: `protect_keyed_kp` writes every byte and
+/// counts every 1-RTT packet.
+pub proof fn lemma_keyed_kp_eq(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
+        all_keyed(ps, keys),
+        k.sent + count_1rtt(ps) < conf_limit(),
+    ensures
+        protect_keyed_kp(ps, keys, k).0.len() == packets_len(ps),
+        protect_keyed_kp(ps, keys, k).1.sent == k.sent + count_1rtt(ps),
+    decreases ps.len(),
+{
+    hide(rfc_protect);
+    hide(rfc_protect_kp);
+    hide(protect_ok);
+    hide(out_packet_len);
+    if ps.len() > 0 {
+        let q = ps.drop_last();
+        assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
+            assert(q[i] == ps[i]);
+        }
+        assert forall|i: int| 0 <= i < q.len() implies (#[trigger] keys[space_idx(q[i].kind)]) is Some by {
+            assert(q[i] == ps[i]);
+        }
+        assert(ps.take(ps.len() as int) =~= ps);
+        assert(ps.take(ps.len() - 1) =~= q);
+        lemma_count_1rtt_step(ps, ps.len() - 1);
+        lemma_keyed_kp_eq(q, keys, k);
+        assert(protect_ok(ps[ps.len() - 1]));
+        assert(keys[space_idx(ps[ps.len() - 1].kind)] is Some);
+        lemma_keyed_kp_last(ps.last(), keys, protect_keyed_kp(q, keys, k));
+    }
+}
+
+/// With no key phase the seal is today's (definitional).
+pub proof fn lemma_protect_kp_none(d: SpecOutDatagram, keys: Seq<Option<SpecKeyPair>>)
+    ensures
+        rfc_protect_datagram_kp(d, keys, None) == (rfc_protect_datagram(d, keys), None::<SpecKeyPhase>),
+{
+}
+
+/// The seal writes at most the datagram's bytes, and all of them when every packet is keyed and the 1-RTT ones stay
+/// under the confidentiality limit (`protect_b.rs`'s facts with the key phase).
+pub proof fn lemma_protect_kp_len(d: SpecOutDatagram, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>)
+    requires
+        forall|i: int| 0 <= i < d.packets.len() ==> protect_ok(#[trigger] d.packets[i]),
+    ensures
+        rfc_protect_datagram_kp(d, keys, kp).0.len() <= out_datagram_len(d),
+        all_keyed(d.packets, keys) && (kp matches Some(k) ==> k.sent + count_1rtt(d.packets) < conf_limit())
+            ==> rfc_protect_datagram_kp(d, keys, kp).0.len() == out_datagram_len(d),
+{
+    hide(protect_keyed_kp);
+    hide(protect_keyed);
+    hide(all_keyed);
+    hide(kept_eliciting_initial);
+    match kp {
+        None => lemma_keyed_len(d.packets, keys),
+        Some(k) => {
+            lemma_keyed_kp_le(d.packets, keys, k);
+            if all_keyed(d.packets, keys) && k.sent + count_1rtt(d.packets) < conf_limit() {
+                lemma_keyed_kp_eq(d.packets, keys, k);
+            }
+        },
+    }
+}
+
 } // verus!
