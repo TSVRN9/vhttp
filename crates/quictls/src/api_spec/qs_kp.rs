@@ -143,7 +143,7 @@ pub open spec fn qs_may(v: SpecQuicServer, k: SpecKeyPhase, now: u64) -> bool {
     may_initiate(
         k,
         v.h3s.conn.v_live(PacketKind::OneRtt),
-        v.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked_spec(),
+        v.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
         now,
     )
 }
@@ -161,22 +161,23 @@ pub open spec fn qs_close_due(v: SpecQuicServer, now: u64) -> bool {
 //# connection and only send stateless resets in response to receiving
 //# packets.
 /// AEAD_LIMIT_REACHED's acceptance clause at the glue (rule 5): `allowed_aead_limit_err` on the count across all keys.
-pub open spec fn allowed_qs_aead_err(v: SpecQuicServer, now: u64) -> bool {
-    if v.kp is Some {
-        allowed_aead_limit_err(rx_failed(v.kp, v.failed_lh), v.kp->Some_0.sent, qs_may(v, v.kp->Some_0, now))
-    } else {
-        allowed_aead_limit_err(rx_failed(v.kp, v.failed_lh), 0, true)
-    }
+pub open spec fn allowed_qs_aead_err(failed_lh: nat, kp: Option<SpecKeyPhase>, may: bool) -> bool {
+    allowed_aead_limit_err(
+        rx_failed(kp, failed_lh),
+        match kp {  // rfc-quantity: kp: RFC 9001 §6's key phase: the current keys' count once 1-RTT keys exist
+            Some(k) => k.sent,  // rfc-quantity: k.sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys", the current keys' (SpecKeyPhase::sent)
+            None => 0nat,
+        },
+        may,
+    )
 }
 
 /// Non-vacuity witness (rule 5): no close of a connection that has seen no failure and sent nothing, one past the
 /// integrity limit allowed.
-pub proof fn lemma_allowed_qs_aead_err_rejects(v: SpecQuicServer, now: u64)
-    requires
-        v.kp is None,
+pub proof fn lemma_allowed_qs_aead_err_rejects()
     ensures
-        v.failed_lh == 0 ==> !allowed_qs_aead_err(v, now),
-        v.failed_lh == integ_limit() + 1 ==> allowed_qs_aead_err(v, now),
+        !allowed_qs_aead_err(0, None, false),
+        allowed_qs_aead_err(integ_limit() + 1, None, true),
 {
 }
 
@@ -196,7 +197,7 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
         &&& closed_with(old.h3s.conn, new.h3s.conn, false, AEAD_LIMIT_REACHED)
         &&& h3s_conn_only(old.h3s, new.h3s)
         &&& new == (SpecQuicServer { h3s: new.h3s, ..old })
-        &&& allowed_qs_aead_err(old, now)
+        &&& allowed_qs_aead_err(old.failed_lh, old.kp, old.kp is Some && qs_may(old, old.kp->Some_0, now))
     } else {
         new == old
     }
@@ -230,19 +231,13 @@ pub open spec fn qs_kp_deadline(v: SpecQuicServer) -> Option<u64> {
     }
 }
 
-/// `kp_timeout_step`'s new state.
+/// `kp_timeout_step`'s new state (`lemma_kp_timeout_next`, fill P4D-QSG).
 pub open spec fn kp_timeout_next(k: SpecKeyPhase, now: u64) -> SpecKeyPhase {
     if k.prev_rx is Some && now >= k.prev_until {
         SpecKeyPhase { prev_rx: None, ..k }
     } else {
         k
     }
-}
-
-pub proof fn lemma_kp_timeout_next(old: SpecKeyPhase, new: SpecKeyPhase, now: u64)
-    ensures
-        kp_timeout_step(old, new, now) <==> new == kp_timeout_next(old, now),
-{
 }
 
 /// `next_timeout`'s clause with the key phase (fill P4D-QSG puts it in place of `next_timeout_ok(conn, r)`):

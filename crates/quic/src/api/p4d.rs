@@ -231,7 +231,7 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
             self.wf(),
             old(b).n() >= x_conn(0),
         ensures
-            r == self.view().v_sent(PacketKind::OneRtt).largest_acked_spec(),
+            r == self.view().v_sent(PacketKind::OneRtt).largest_acked,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
@@ -410,7 +410,7 @@ pub trait H3sKpApi: H3ServerApi {
         ensures
             r == (
                 self.view().conn.v_live(PacketKind::OneRtt),
-                self.view().conn.v_sent(PacketKind::OneRtt).largest_acked_spec(),
+                self.view().conn.v_sent(PacketKind::OneRtt).largest_acked,
                 self.view().conn.v_pto_spec(),
             ),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),

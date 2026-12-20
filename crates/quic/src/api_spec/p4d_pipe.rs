@@ -31,7 +31,8 @@ verus! {
 
 // ---- the key state's steps, as functions ----------------------------------------------------------------------------
 
-/// `kp_rx_step`'s new state (it is a function of its other arguments: `lemma_kp_rx_next`).
+/// `kp_rx_step`'s new state (it is a function of its other arguments; fill P4D-PIPE proves `lemma_kp_rx_next`:
+/// `kp_rx_step(old, new, ..) <==> new == kp_rx_next(old, ..)`).
 pub open spec fn kp_rx_next(
     old: SpecKeyPhase,
     r: Option<(u64, Result<Seq<SpecFrame>, u64>, KeySel)>,
@@ -65,20 +66,7 @@ pub open spec fn kp_rx_next(
     }
 }
 
-pub proof fn lemma_kp_rx_next(
-    old: SpecKeyPhase,
-    new: SpecKeyPhase,
-    r: Option<(u64, Result<Seq<SpecFrame>, u64>, KeySel)>,
-    nn: SpecKeyPair,
-    now: u64,
-    pto: u64,
-)
-    ensures
-        kp_rx_step(old, new, r, nn, now, pto) <==> new == kp_rx_next(old, r, nn, now, pto),
-{
-}
-
-/// `kp_tx_step`'s new state.
+/// `kp_tx_step`'s new state (`lemma_kp_tx_next`, fill P4D-PIPE).
 pub open spec fn kp_tx_next(old: SpecKeyPhase, p: SpecOutPacket) -> SpecKeyPhase {
     SpecKeyPhase {
         sent: old.sent + 1,
@@ -100,12 +88,6 @@ pub open spec fn kp_tx_next(old: SpecKeyPhase, p: SpecOutPacket) -> SpecKeyPhase
     }
 }
 
-pub proof fn lemma_kp_tx_next(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPacket)
-    ensures
-        kp_tx_step(old, new, p) <==> new == kp_tx_next(old, p),
-{
-}
-
 // ---- receive -------------------------------------------------------------------------------------------------------
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
@@ -115,8 +97,9 @@ pub proof fn lemma_kp_tx_next(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPa
 /// The received packets that failed authentication, all keys, the connection's lifetime: `f` (the walk's count) and
 /// the key phase's.
 pub open spec fn rx_failed(kp: Option<SpecKeyPhase>, f: nat) -> nat {
-    f + match kp {
-        Some(k) => k.failed,
+    f  // rfc-quantity: f: RFC 9001 §6.6's "received packets that fail authentication", the long-header (and pre-key-phase) ones, counted by the walk
+     + match kp {  // rfc-quantity: kp: RFC 9001 §6.6's "across all keys": the 1-RTT key phase's own count joins
+        Some(k) => k.failed,  // rfc-quantity: k.failed: RFC 9001 §6.6's failed 1-RTT packets, SpecKeyPhase::failed (KeyPhaseApi::open_1rtt counts them)
         None => 0nat,
     }
 }
