@@ -105,6 +105,7 @@ pub open spec fn rtt_sample_framed(old: SpecRecovery, new: SpecRecovery, r: Spec
 
 /// `rtt_sample_framed` at `rs_on_ack`'s boundary (req-6): the estimators are untouched, or the store `ents` (before the
 /// call) held a record of the Largest Acknowledged `pn` and the change is framed by that record's path and epoch.
+#[verifier::opaque]
 pub open spec fn rtt_ack_framed(old: SpecRecovery, new: SpecRecovery, ents: Seq<(u64, SentRecord)>, pn: u64) -> bool {
     ||| new.rtt == old.rtt
     ||| exists|i: int|

@@ -102,6 +102,7 @@ pub fn rs_on_ack(
     let ghost b0 = bud.n();
     let res = r.on_ack_largest(k, a.largest);
     if res.is_err() {
+        proof { lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest); }
         return res;
     }
     proof {
@@ -126,6 +127,7 @@ pub fn rs_on_ack(
     // CIMPL-R2: nothing newly acknowledged, so no sample, no backoff reset and no loss pass.
     if !moved {
         proof {
+            lemma_rtt_same(o.view(), r.view(), o.store(k).ents(), a.largest);
             assert(rec_acked_batches(o.view(), r2.view(), k, a@, cnt));
             assert(rec_ack_step(o.view(), r.view(), k, a@, now, mad));
             assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
@@ -200,6 +202,7 @@ proof fn lemma_on_ack_framed(
     ensures
         rtt_ack_framed(o, n, ents, pn),
 {
+    reveal(rtt_ack_framed);
     if let Some((time, q, e)) = sample {
         let i = choose|i: int|
             0 <= i < ents.len() && #[trigger] ents[i].0 == pn && ents[i].1.time == time && ents[i].1.path == q
@@ -289,6 +292,16 @@ fn rs_ack_after(
             lemma_rtt_framed(r2.view(), r.view(), q, e);
         }
     }
+}
+
+/// No estimator moved: `rtt_ack_framed` for any record.
+proof fn lemma_rtt_same(o: SpecRecovery, n: SpecRecovery, ents: Seq<(u64, crate::sent::SentRecord)>, pn: u64)
+    requires
+        n.rtt == o.rtt,
+    ensures
+        rtt_ack_framed(o, n, ents, pn),
+{
+    reveal(rtt_ack_framed);
 }
 
 /// A sample on `q` in its current epoch `e`, or none: framed for every record of `q` sent in `e` (req-6).
