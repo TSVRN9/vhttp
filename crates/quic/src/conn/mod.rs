@@ -1312,6 +1312,7 @@ impl Connection {
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             timers::lt_ok(c1.rs),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {
@@ -1416,6 +1417,7 @@ impl Connection {
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.pieces(j)
                 == c0.rs.pieces(j),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {

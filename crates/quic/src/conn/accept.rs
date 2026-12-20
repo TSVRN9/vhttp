@@ -165,6 +165,7 @@ impl Connection {
                 assert(c.local_cids.active_spec() =~= seq![c.local_cids.active_spec()[0]]);
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
+            super::sizes::lemma_sizes_ok_new(rs);
             assert(c.wf_amp());
             assert(c.wf_dcids());
             assert(c.wf_pieces());

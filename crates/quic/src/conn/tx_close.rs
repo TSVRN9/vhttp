@@ -187,6 +187,8 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            // bind-sent-size: numbers taken, no record made.
+            forall|k: PacketKind| #[trigger] final(self).rs.store(k).ents() == old(self).rs.store(k).ents(),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost c0 = *self;
@@ -213,6 +215,7 @@ impl Connection {
                 self.polled == c0.polled,
                 self.tx_fixed(c0),
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
+                forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
             decreases spaces@.len() - j,
         {
             let k = spaces[j];
@@ -225,6 +228,7 @@ impl Connection {
             }
             self.commit_pn(k);
             proof {
+                super::sizes::lemma_ents_kept(c.rs, self.rs, k);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -350,14 +354,64 @@ impl Connection {
         if n > self.paths.budget(q) || !self.lc.may_send_close(n) {
             return None;
         }
+        self.send_close(q, &d, n, &spaces, Ghost(o));
+        Some(d)
+    }
+
+    /// `build_close`'s send, within both budgets (split for the rlimit): the close packets' numbers taken, the datagram
+    /// logged and charged to path `q` and to the closing state.
+    #[verifier::spinoff_prover]
+    fn send_close(&mut self, q: PathId, d: &OutDatagram, n: u64, spaces: &Vec<PacketKind>, Ghost(o): Ghost<Connection>)
+        requires
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).polled@.len() == 0,
+            old(self).tx_kept(o),
+            old(self).spaces_ok(spaces@),
+            q == old(self).paths.active_spec(),
+            d@.path == q,
+            d@.packets.len() == spaces@.len(),
+            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).close_built(#[trigger] d@.packets[i], spaces@[i]),
+            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+            out_datagram_sized(d@),
+            out_datagram_len(d@) <= MAX_DATAGRAM,
+            n == out_datagram_len(d@),
+            n <= old(self).paths.budget_spec(q),
+            old(self).lc.phase_spec() is Closing,
+            old(self).lc.may_send_spec(n),
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).polled@.len() == 0,
+            final(self).out_log() == old(self).out_log().push(d@),
+            transmit_ok(o, *final(self), d@),
+            only_close(d@),
+            same_dcid(d@),
+            final(self).close_sent(o, out_datagram_len(d@)),
+            final(self).path_rules(o, d@),
+            final(self).lc.phase_spec() is Closing && final(self).lc.deadline_spec() == old(self).lc.deadline_spec(),
+            final(self).expiries_kept(*old(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+    {
+        proof { reveal(Connection::tx_frame); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
+        let ghost s = d@.packets;
         let ghost c0 = *self;
-        self.commit_close_pns(&spaces, Ghost(s), Ghost(o));
+        self.commit_close_pns(spaces, Ghost(s), Ghost(o));
         proof {
             self.lemma_built_fresh(o, s);
             assert(self.paths == c0.paths);
+            // bind-sent-size: a close is not recorded; its numbers are above every record.
+            super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
+            Connection::lemma_built_unrec(*self, o, s);
         }
         let ghost c = *self;
-        self.commit_datagram(q, &d);
+        self.commit_datagram(q, d);
         self.lc.on_close_sent(n);
         proof {
             self.lemma_only_logged(c);
@@ -368,7 +422,6 @@ impl Connection {
                 assert(j == 0);
             }
         }
-        Some(d)
     }
 }
 

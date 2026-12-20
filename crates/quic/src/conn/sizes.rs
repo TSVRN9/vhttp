@@ -8,7 +8,7 @@ use super::*;
 
 verus! {
 
-pub(crate) type Ents = Seq<(u64, SentRecord)>;
+pub type Ents = Seq<(u64, SentRecord)>;
 
 /// Every record of `e`, space `k`'s store, whose number a kind-`k` packet of `s` carries has that packet's length.
 #[verifier::opaque]
@@ -30,17 +30,18 @@ pub(crate) open spec fn built_sizes(r: RecSpaces, s: Seq<SpecOutPacket>) -> bool
 /// Every record of `e1` is one of `e0`'s with its number and size: an ACK, a loss, an eviction or a discard only
 /// removes records (an ACK marks one, `mark_first`, size kept). Not a prefix: an ACK range cuts the middle.
 #[verifier::opaque]
-pub(crate) open spec fn ents_sub(e0: Ents, e1: Ents) -> bool {
+pub open spec fn ents_sub(e0: Ents, e1: Ents) -> bool {
     forall|m: int| #![trigger e1[m]] 0 <= m < e1.len() ==> has_rec(e0, e1[m])
 }
 
 /// `e0` holds a record with `x`'s number and size.
-pub(crate) open spec fn has_rec(e0: Ents, x: (u64, SentRecord)) -> bool {
+pub open spec fn has_rec(e0: Ents, x: (u64, SentRecord)) -> bool {
     exists|m0: int| #![trigger e0[m0]] 0 <= m0 < e0.len() && e0[m0].0 == x.0 && e0[m0].1.size == x.1.size
 }
 
 /// `ents_sub` on every store of `rs`.
-pub(crate) open spec fn rs_sub(a: RecSpaces, b: RecSpaces) -> bool {
+#[verifier::opaque]
+pub open spec fn rs_sub(a: RecSpaces, b: RecSpaces) -> bool {
     &&& ents_sub(a.store(PacketKind::Initial).ents(), b.store(PacketKind::Initial).ents())
     &&& ents_sub(a.store(PacketKind::Handshake).ents(), b.store(PacketKind::Handshake).ents())
     &&& ents_sub(a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents())
@@ -126,6 +127,7 @@ pub(crate) proof fn lemma_rs_sub_refl(a: RecSpaces)
     ensures
         rs_sub(a, a),
 {
+    reveal(rs_sub);
     lemma_sub_refl(a.store(PacketKind::Initial).ents());
     lemma_sub_refl(a.store(PacketKind::Handshake).ents());
     lemma_sub_refl(a.store(PacketKind::OneRtt).ents());
@@ -138,6 +140,7 @@ pub(crate) proof fn lemma_rs_sub_trans(a: RecSpaces, b: RecSpaces, c: RecSpaces)
     ensures
         rs_sub(a, c),
 {
+    reveal(rs_sub);
     lemma_sub_trans(a.store(PacketKind::Initial).ents(), b.store(PacketKind::Initial).ents(), c.store(PacketKind::Initial).ents());
     lemma_sub_trans(a.store(PacketKind::Handshake).ents(), b.store(PacketKind::Handshake).ents(), c.store(PacketKind::Handshake).ents());
     lemma_sub_trans(a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents(), c.store(PacketKind::OneRtt).ents());
@@ -151,6 +154,7 @@ pub(crate) proof fn lemma_rs_sub_step(a: RecSpaces, b: RecSpaces, k: PacketKind)
     ensures
         rs_sub(a, b),
 {
+    reveal(rs_sub);
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
     match k {
         PacketKind::Initial => {
@@ -173,6 +177,7 @@ pub(crate) proof fn lemma_rs_sub_eq(a: RecSpaces, b: RecSpaces)
     ensures
         rs_sub(a, b),
 {
+    reveal(rs_sub);
     assert(b.store(PacketKind::Initial) == a.store(PacketKind::Initial));
     assert(b.store(PacketKind::Handshake) == a.store(PacketKind::Handshake));
     assert(b.store(PacketKind::OneRtt) == a.store(PacketKind::OneRtt));
@@ -204,6 +209,7 @@ pub(crate) proof fn lemma_built_sub(s: Seq<SpecOutPacket>, a: RecSpaces, b: RecS
     ensures
         built_sizes(b, s),
 {
+    reveal(rs_sub);
     lemma_sizes_sub(s, PacketKind::Initial, a.store(PacketKind::Initial).ents(), b.store(PacketKind::Initial).ents());
     lemma_sizes_sub(s, PacketKind::Handshake, a.store(PacketKind::Handshake).ents(), b.store(PacketKind::Handshake).ents());
     lemma_sizes_sub(s, PacketKind::OneRtt, a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents());
@@ -347,9 +353,24 @@ pub(crate) proof fn lemma_sizes_ok_sub(log: Seq<SpecOutDatagram>, a: RecSpaces, 
     ensures
         parts::sizes_ok(log, b),
 {
+    reveal(rs_sub);
     lemma_wf_size_sub(log, PacketKind::Initial, a.store(PacketKind::Initial).ents(), b.store(PacketKind::Initial).ents());
     lemma_wf_size_sub(log, PacketKind::Handshake, a.store(PacketKind::Handshake).ents(), b.store(PacketKind::Handshake).ents());
     lemma_wf_size_sub(log, PacketKind::OneRtt, a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents());
+}
+
+/// A space's records discarded (`RecSpaces::discard_b`): `wf_size` kept.
+pub(crate) proof fn lemma_sizes_ok_drop(log: Seq<SpecOutDatagram>, a: RecSpaces, b: RecSpaces, k: PacketKind)
+    requires
+        parts::sizes_ok(log, a),
+        b.others_same(a, k),
+        b.store(k).ents().len() == 0,
+    ensures
+        parts::sizes_ok(log, b),
+{
+    lemma_sub_empty(a.store(k).ents(), b.store(k).ents());
+    lemma_rs_sub_step(a, b, k);
+    lemma_sizes_ok_sub(log, a, b);
 }
 
 /// The log's kind-`k` packet numbers hold each of its kind-`k` packets'.
@@ -621,6 +642,96 @@ pub(crate) proof fn lemma_pkts_below(s: Seq<SpecOutPacket>, k: PacketKind, n: u6
 {
     assert forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k implies s[j].pn < n by {
         lemma_pkts_in(s, k, j);
+    }
+}
+
+/// A step that keeps every store's records (`take_pn_at`).
+pub(crate) proof fn lemma_rs_sub_ents(a: RecSpaces, b: RecSpaces)
+    requires
+        forall|k2: PacketKind| #[trigger] b.store(k2).ents() == a.store(k2).ents(),
+    ensures
+        rs_sub(a, b),
+{
+    reveal(rs_sub);
+    assert(b.store(PacketKind::Initial).ents() == a.store(PacketKind::Initial).ents());
+    assert(b.store(PacketKind::Handshake).ents() == a.store(PacketKind::Handshake).ents());
+    assert(b.store(PacketKind::OneRtt).ents() == a.store(PacketKind::OneRtt).ents());
+    lemma_rs_sub_refl(a);
+}
+
+/// A step on store `k` that keeps its records (`commit_pn`) keeps every store's.
+pub(crate) proof fn lemma_ents_kept(a: RecSpaces, b: RecSpaces, k: PacketKind)
+    requires
+        b.others_same(a, k),
+        b.store(k).ents() == a.store(k).ents(),
+    ensures
+        forall|k2: PacketKind| #[trigger] b.store(k2).ents() == a.store(k2).ents(),
+{
+    assert forall|k2: PacketKind| #[trigger] b.store(k2).ents() == a.store(k2).ents() by {
+        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+}
+
+/// Every record of a store is below its next number.
+pub(crate) proof fn lemma_ents_below(r: RecSpaces)
+    requires
+        r.wf(),
+    ensures
+        forall|k: PacketKind, m: int|
+            0 <= m < r.store(k).ents().len() ==> (#[trigger] r.store(k).ents()[m]).0 < r.store(k).next_pn_spec(),
+{
+    r.lemma_wf();
+    assert forall|k: PacketKind, m: int| 0 <= m < r.store(k).ents().len() implies (#[trigger] r.store(k).ents()[m]).0
+        < r.store(k).next_pn_spec() by {
+        r.store(k).lemma_wf();
+        assert(crate::sent_store::ent_ok(r.store(k).ents()[m], r.store(k).next_pn_spec(), r.store(k).t_last_spec()));
+    }
+}
+
+impl Connection {
+    /// A datagram built from snapshot `o` (`built_ok`) none of whose packets `rs` recorded (a close, a path probe):
+    /// every packet's number is at least its space's next in `o`, above all of `o`'s records.
+    pub(super) proof fn lemma_built_unrec(c: Connection, o: Connection, s: Seq<SpecOutPacket>)
+        requires
+            o.wf(),
+            c.built_ok(o, s),
+            rs_sub(o.rs, c.rs),
+        ensures
+            built_sizes(c.rs, s),
+    {
+        reveal(parts::wf_pn);
+        reveal(Connection::sent);
+        assert(o.wf_pn());
+        lemma_ents_below(o.rs);
+        assert forall|j: int| 0 <= j < s.len() implies o.rs.store(s[j].kind).next_pn_spec() <= (#[trigger] s[j]).pn by {
+            let k = s[j].kind;
+            lemma_pkts_in(s, k, j);
+            assert(pns_built(packets_pns(s, k), o.sent(k).next_pn_spec(), c.sent(k).next_pn_spec()));
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        lemma_built_none(o.rs, c.rs, s);
+    }
+
+    /// Every logged packet of space `k` is below its next number.
+    pub(super) proof fn lemma_log_below(c: Connection, k: PacketKind)
+        requires
+            c.wf(),
+        ensures
+            pns_ok(log_pns(c.out_log@, k), c.sent(k).next_pn_spec()),
+    {
+        reveal(parts::wf_pn);
+        reveal(Connection::sent);
+        assert(c.wf_pn());
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
     }
 }
 

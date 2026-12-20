@@ -571,6 +571,12 @@ impl Connection {
             self.lemma_tx_trans(s1, s0, now);
         }
         let ghost c = *self;
+        proof {
+            // Not recorded: no record of the 1-RTT store has `w`'s number, which `commit_pn` just took.
+            assert(d@.packets =~= Seq::<SpecOutPacket>::empty().push(w));
+            super::sizes::lemma_built_empty(c.rs);
+            super::sizes::lemma_built_new(c.rs, Seq::<SpecOutPacket>::empty(), w);
+        }
         self.commit_datagram(q, &d);
         let ghost c2 = *self;
         // §10.1: these packets are ack-eliciting, though not recorded (E2).
@@ -834,6 +840,7 @@ impl Connection {
             k is Initial ==> old(d)@.packets.len() == 0,
             init_first(old(d)@.packets),
             k is Initial && can_pad ==> budget >= MIN_INITIAL_DATAGRAM,
+            super::sizes::built_sizes(old(self).rs, old(d)@.packets),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -865,6 +872,7 @@ impl Connection {
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
                     == old(self).sent(j).next_pn_spec()
+                &&& super::sizes::built_sizes(final(self).rs, final(d)@.packets)
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             Connection::streams_tx(*old(self), *final(self)),
@@ -948,6 +956,7 @@ impl Connection {
             // bind-sent-size (ruling P6F3-R1): an Initial is built first, into a datagram of the full 1200.
             k is Initial ==> old(d)@.packets.len() == 0,
             init_first(old(d)@.packets),
+            super::sizes::built_sizes(old(self).rs, old(d)@.packets),
             // `add_space_packet_b`'s checks: the space is live and `room_for(k, left)` gave `room`.
             old(self).live(k),
             left as int == budget - out_datagram_len(old(d)@),
@@ -987,6 +996,7 @@ impl Connection {
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
                     == old(self).sent(j).next_pn_spec()
+                &&& super::sizes::built_sizes(final(self).rs, final(d)@.packets)
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1004,7 +1014,10 @@ impl Connection {
                 self.lemma_init_room(k, left as nat, room as nat);
             }
         }
-        let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Tracked(bud)) {
+        proof {
+            super::sizes::lemma_pkts_below(s, k, self.sent(k).next_pn_spec());
+        }
+        let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Ghost(s), Tracked(bud)) {
             Some(x) => x,
             None => {
                 proof {
@@ -1092,6 +1105,7 @@ impl Connection {
                 &&& init_first(final(d)@.packets)
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
+                &&& super::sizes::built_sizes(final(self).rs, final(d)@.packets)
             },
             // QC6CUT5-R1: an empty datagram keeps the sending state and leaves no ready probe.
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 ==> final(self).tx_kept(*old(self)),
@@ -1109,6 +1123,7 @@ impl Connection {
             assert(has_eliciting_initial(d@.packets) == *pad);
             lemma_init_first_empty();
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
+            super::sizes::lemma_built_empty(self.rs);
             assert(out_datagram_len(d@) == 0);
             assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
