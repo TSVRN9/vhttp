@@ -1,0 +1,199 @@
+//! CONN-IF-2, Phase 4d's exec contract: `KeyPhaseApi`, the 1-RTT key-phase state (specs in api_spec/p4d.rs). The fill
+//! implements it for a new `quic::key_phase::KeyPhase` and quictls's `QuicServerG` holds one per connection in place
+//! of `keys[2]` (ruling CONN-IF2-R1). Every method is O(d) in the bytes it is given (one packet) or O(1): no
+//! amortization, no state that grows. Each method is an unfilled interface carrying the stub marker (rule 8):
+//! verify.sh fails main until 4d's fill implements the trait and removes the markers.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::cost::*;
+use crate::aead::{KeyPair, MAX_UDP_PAYLOAD};
+use crate::api_spec::p4d::*;
+use crate::codes::KEY_UPDATE_ERROR;
+use crate::datagram::OutPacket;
+use crate::frame::Frame;
+use byteq::budget::Budget;
+
+verus! {
+
+pub trait KeyPhaseApi: Sized {
+    spec fn view(&self) -> SpecKeyPhase;
+
+    spec fn wf(&self) -> bool;
+
+    proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            kp_inv(self.view()),
+    ;
+
+    /// The state at the handshake's end (RFC 9001 §6: phase 0): the first 1-RTT keys and the next phase's, both
+    /// derived by quictls (`next_secret`).
+    // SC-STUB: bind-4d
+    fn new(cur: KeyPair, next: KeyPair) -> (r: Self)
+        requires
+            hp_same(cur@, next@),
+        ensures
+            r.wf(),
+            r.view() == kp_init(cur@, next@),
+    ;
+
+    /// One 1-RTT packet `pkt` (Packet Number field at `o`) opened under key update (`rfc_open_1rtt`): `Ok(None)` a
+    /// drop, `Ok(Some((pn, frames)))` a packet, `Err((pn, code))` a connection error; `nn` the keys of the phase after next (used only by a rotation). The pipeline (`rfc_unprotect_at`'s 1-RTT case) calls
+    /// it; a failure is counted here, so §6.6's integrity count covers 1-RTT, and `on_auth_failures` the long headers.
+    // SC-STUB: bind-4d
+    fn open_1rtt(
+        &mut self,
+        pkt: &[u8],
+        o: usize,
+        largest: Option<u64>,
+        nn: &KeyPair,
+        now: u64,
+        pto: u64,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: (Result<Option<(u64, Vec<Frame>)>, (u64, u64)>, KeySel))
+        requires
+            old(self).wf(),
+            pkt.len() <= MAX_UDP_PAYLOAD,
+            o + 20 <= pkt.len(),
+            !crate::protect::pn_exhausted(largest),
+            hp_same(old(self).view().next, nn@),
+            old(b).n() >= crate::protect::x_open_datagram(pkt.len() as nat),
+        ensures
+            final(self).wf(),
+            ({
+                let s = rfc_open_1rtt(pkt@, o as nat, old(self).view(), largest);
+                &&& match s {
+                    None => r.0 matches Ok(None),
+                    Some((pn, Ok(fs), sel)) => r.0 matches Ok(Some((p, v))) && p == pn && crate::payload::frames_view(v@)
+                        == fs && r.1 == sel,
+                    Some((pn, Err(c), sel)) => r.0 matches Err((p, e)) && p == pn && e == c && r.1 == sel,
+                }
+                &&& kp_rx_step(old(self).view(), final(self).view(), s, nn@, now, pto)
+            }),
+            r.0 matches Err(e) ==> allowed_open_1rtt_err(
+                e.1,
+                match crate::protect::rfc_open(
+                    pkt@,
+                    crate::payload::PacketKind::OneRtt,
+                    o as nat,
+                    sel_keys(old(self).view(), r.1),
+                    largest,
+                ) {
+                    Some((_, Err(e))) => Some(e),
+                    _ => None,
+                },
+                old(self).view().unacked_update is Some,
+                r.1 is Next,
+            ),
+            old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
+    ;
+
+    /// Whether one more packet may be protected with the current keys (§6.6: never past the confidentiality limit).
+    // SC-STUB: bind-4d
+    fn can_seal(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == (self.view().sent + 1 < conf_limit()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// One 1-RTT packet protected with the current keys and Key Phase bit, appended to `out` (RFC 9001 §6.1, §6.4:
+    /// "Only the current keys are used").
+    // SC-STUB: bind-4d
+    fn seal_1rtt(&mut self, p: &OutPacket, out: &mut Vec<u8>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            p@.kind is OneRtt,
+            crate::protect::protect_ok(p@),
+            old(self).view().sent + 1 < conf_limit(),
+            old(b).n() >= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
+                * crate::datagram::plaintext_len(p@),
+        ensures
+            final(self).wf(),
+            final(out)@ == old(out)@ + rfc_protect_kp(p@, old(self).view().cur.tx, old(self).view().phase),
+            kp_tx_step(old(self).view(), final(self).view(), p@),
+            old(b).n() - final(b).n() <= crate::protect_b::c_protect_pkt() + crate::protect_b::c_protect_byte()
+                * crate::datagram::plaintext_len(p@),
+    ;
+
+    /// Our own key update when due and permitted (§6.1, §6.6; ruling CONN-IF2-R2); `acked` the 1-RTT space's largest
+    /// acknowledged packet number, `confirmed` the handshake's confirmation (a server's: complete).
+    // SC-STUB: bind-4d
+    fn initiate(
+        &mut self,
+        nn: &KeyPair,
+        confirmed: bool,
+        acked: Option<u64>,
+        now: u64,
+        pto: u64,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: bool)
+        requires
+            old(self).wf(),
+            hp_same(old(self).view().next, nn@),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(self).wf(),
+            r == (ku_due(old(self).view()) && may_initiate(old(self).view(), confirmed, acked, now)),
+            r ==> final(self).view() == rotated(old(self).view(), nn@, now, pto),
+            !r ==> final(self).view() == old(self).view(),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// `n` long-header packets of a datagram failed authentication (§6.6 counts across all keys).
+    // SC-STUB: bind-4d
+    fn on_auth_failures(&mut self, n: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(self).wf(),
+            final(self).view() == (SpecKeyPhase { failed: old(self).view().failed + n as nat, ..old(self).view() }),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether AEAD_LIMIT_REACHED is due (§6.6); the caller closes with it and processes no more packets.
+    // SC-STUB: bind-4d
+    fn close_due(&self, confirmed: bool, acked: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == aead_close_due(self.view(), may_initiate(self.view(), confirmed, acked, now)),
+            r ==> allowed_aead_limit_err(
+                self.view().failed,
+                self.view().sent,
+                may_initiate(self.view(), confirmed, acked, now),
+            ),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// The previous receive keys dropped at their deadline (§6.5).
+    // SC-STUB: bind-4d
+    fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(self).wf(),
+            kp_timeout_step(old(self).view(), final(self).view(), now),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// The key state's deadline, for `next_timeout`.
+    // SC-STUB: bind-4d
+    fn deadline(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            r == kp_deadline(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+}
+
+} // verus!

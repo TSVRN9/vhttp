@@ -213,3 +213,6 @@ root	h3::control_header_allowed_err	3aa5468758a8bfafde222454f3d2e7ec1fd4818020cb
 root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
 call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
 root	shell::allowed_refuse_err	ee447d9c1cbf87d859915f56111ff6fa5598268774f54eebae5ec3a971d7acd0
+root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103ec3e2bf65aab9bdc957
+root	quic::allowed_open_1rtt_err	870b2ccf68c4301f1794ed39a81195e4ad76f4754c79968ef383faacb33d63a3
+root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
