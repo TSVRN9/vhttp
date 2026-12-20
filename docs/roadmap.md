@@ -64,7 +64,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 9t7 | ct-front's `main` and ct-check.sh's decisions in verified code | unplanned | 7 | none; review I3 of 9r3 Task 5 (TRUSTED.md `:46`) |
 | 9t8 | vest_lib's escapes verified in-tree | unplanned | 7 | none; controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:28`) |
 | 9t9 | crypto trust items proved: declassified outcomes, constants | unplanned | 7 | none; review I3 and controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:52-58`, `:66`, `:69`) |
-| conn-if2 | spec-only conn interfaces for phases 6, 10a, 4d and 9c (13 SC-STUB contracts; the fills close them) | in progress | 5 | none; ledger COORD-CT117, `.superpowers/sdd/2026-11-21-scaffold/conn-if2.md`; branch phase-conn-if2 c1d5f3e5 |
+| conn-if2 | spec-only conn interfaces for phases 6, 10a, 4d and 9c (13 SC-STUB contracts; the fills close them) | merged | 5 | none; ledger COORD-CT117, `.superpowers/sdd/2026-11-21-scaffold/conn-if2.md`; merged c17dd368 into phase-srv-int (stubs: main takes it only after the fills close them) |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
 | 12 | production readiness | unplanned | 11 | none; audit F10 |
