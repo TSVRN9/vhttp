@@ -27,7 +27,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 4a | TLS 1.3 message codecs | merged | - | `2026-10-28-phase-4a-tls-codecs.md`; 204a1cd |
 | 4b | TLS 1.3 server handshake | merged | - | `2026-10-28-phase-4b-tls-handshake.md`; 1f49e01 |
 | 4c | QUIC-TLS glue, shell, first interop | merged | - | `2026-11-05-phase-4c-quic-tls-glue.md`; 362cea1, quiche 3f86b38 |
-| 4d | QUIC key update and AEAD limits | unplanned | 8 | none; `2026-11-05-phase-4c-quic-tls-glue.md:674-679` |
+| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; pipeline and QuicServer wiring need a QuicServer-level interface pass (P4D-FILL-2 report) |
 | 5a | verified SHA-256, HMAC, HKDF | merged | - | `2026-10-28-phase-5a-hash-kdf.md`; 2c51c3a |
 | 5b | verified AES-128 and GCM | merged | - | `2026-10-28-phase-5b-aes-gcm.md`; 95a560d |
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; ce000b2 |

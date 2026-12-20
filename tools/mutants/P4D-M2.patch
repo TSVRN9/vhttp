@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
+index fa7fe4b7..abf22a68 100644
+--- a/crates/quic/src/key_phase.rs
++++ b/crates/quic/src/key_phase.rs
+@@ -558,7 +558,7 @@ impl KeyPhaseApi for KeyPhase {
+     }
+ 
+     fn close_due(&self, confirmed: bool, acked: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+-        self.failed > 0x10_0000_0000_0000 || (self.sent >= 0x7F_FC00 && !self.may(confirmed, acked, now))
++        self.failed >= 0x10_0000_0000_0000 || (self.sent >= 0x7F_FC00 && !self.may(confirmed, acked, now))
+     }
+ 
+     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
