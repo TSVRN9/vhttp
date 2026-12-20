@@ -632,8 +632,10 @@ fn add4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ([s0, s1, s2, s3], c3)
 }
 
-// 4-limb subtract with borrow out: the shared constant-time compare and subtract.
+// 4-limb subtract with borrow out: the shared constant-time compare and subtract. This and the masked helpers below are
+// out of line: inlined (as a crypto edit can make LLVM do), their masks became `cmov`s on secret flags in point_add_ct.
 #[ct::secret(a, b)]
+#[inline(never)]
 pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
     ensures
         r.1 <= 1,
@@ -671,6 +673,7 @@ pub(crate) fn sub4(a: &[u64; 4], b: &[u64; 4]) -> (r: ([u64; 4], u64))
 
 // Masked 4-limb select: b == 1 picks x, b == 0 picks y.
 #[ct::secret(b, x, y)]
+#[inline(never)]
 pub(crate) fn select4(b: u64, x: &[u64; 4], y: &[u64; 4]) -> (r: [u64; 4])
     requires
         b <= 1,
@@ -720,6 +723,7 @@ proof fn bv_xor_eq(x: u64, y: u64) by (bit_vector)
 
 // 1 iff v4(a) == 0, without branching.
 #[ct::secret(a)]
+#[inline(never)]
 pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -734,6 +738,7 @@ pub(crate) fn is_zero4(a: &[u64; 4]) -> (r: u64)
 
 // 1 iff a == b limb for limb, without branching.
 #[ct::secret(a, b)]
+#[inline(never)]
 pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
     ensures
         r <= 1,
@@ -756,6 +761,7 @@ pub(crate) fn eq4(a: &[u64; 4], b: &[u64; 4]) -> (r: u64)
 
 // (a + b) mod m for a, b < m: add, then a masked conditional subtract.
 #[ct::secret(a, b)] #[ct::public(m)]
+#[inline(never)]
 pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),
@@ -785,6 +791,7 @@ pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
 
 // (a - b) mod m (Euclidean) for a, b < m: subtract, then a masked conditional add of m.
 #[ct::secret(a, b)] #[ct::public(m)]
+#[inline(never)]
 pub(crate) fn sub_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     requires
         v4(*a) < v4(*m),

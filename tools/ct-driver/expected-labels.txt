@@ -3,6 +3,7 @@ checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
 checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 checked crypto::aes::encrypt_rk secret=rk,block ret=s
 checked crypto::aes::expand_key secret=key,rk ret=p
+checked crypto::aes::full_round secret=st,rk ret=s
 checked crypto::aes::gmul_ct secret=a,b ret=s
 checked crypto::aes::mix_columns_exec secret=s ret=s
 checked crypto::aes::sbox_ct secret=x ret=s
@@ -23,6 +24,7 @@ checked crypto::bignum::pow2_mod secret=m ret=s
 checked crypto::bignum::select_n secret=b,x,y ret=s
 checked crypto::bignum::shift_down secret=t ret=p
 checked crypto::bignum::sub_n secret=t,m ret=s
+checked crypto::bytes::byte_at secret=s ret=s
 checked crypto::bytes::copy_at secret=dst,src ret=p
 checked crypto::bytes::copy_at_vec secret=dst,src ret=p
 checked crypto::ecdsa::bits2octets_exec secret=h1 ret=s
