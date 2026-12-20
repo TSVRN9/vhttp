@@ -26,6 +26,7 @@ use crate::header::*;
 use crate::payload::PacketKind;
 use crate::pipeline::*;
 use crate::protect::*;
+#[cfg(verus_keep_ghost)]
 use crate::crypto_count::{
     frames_crypto, frames_load, plain_load, plains_crypto, plains_load, lemma_open_crypto, lemma_open_load,
     lemma_plains_crypto_prepend, lemma_plains_load_prepend,

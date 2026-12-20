@@ -17,8 +17,12 @@ use crate::conn::*;
 use crate::datagram::*;
 use crate::frame::{Frame, SpecFrame};
 use crate::header::*;
-use crate::key_phase::{sat_u64, KeyPhase};
-use crate::payload::{frames_view, PacketKind};
+#[cfg(verus_keep_ghost)]
+use crate::key_phase::sat_u64;
+use crate::key_phase::KeyPhase;
+#[cfg(verus_keep_ghost)]
+use crate::payload::frames_view;
+use crate::payload::PacketKind;
 use crate::protect::*;
 use crate::protect_b::*;
 
