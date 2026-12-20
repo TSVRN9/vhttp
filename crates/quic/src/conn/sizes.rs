@@ -516,4 +516,112 @@ pub(crate) proof fn lemma_built_none(r0: RecSpaces, r: RecSpaces, s: Seq<SpecOut
     lemma_built_sub(s, r0, r);
 }
 
+/// `built_sizes` with no record of `s`'s packets: the datagram's start.
+pub(crate) proof fn lemma_built_empty(r: RecSpaces)
+    ensures
+        built_sizes(r, Seq::<SpecOutPacket>::empty()),
+{
+    lemma_sizes_empty(PacketKind::Initial, r.store(PacketKind::Initial).ents());
+    lemma_sizes_empty(PacketKind::Handshake, r.store(PacketKind::Handshake).ents());
+    lemma_sizes_empty(PacketKind::OneRtt, r.store(PacketKind::OneRtt).ents());
+}
+
+/// A packet number taken on space `k` (`take_pn_at`): every store's records kept.
+pub(crate) proof fn lemma_built_pn(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, k: PacketKind)
+    requires
+        built_sizes(r0, s),
+        r1.store(k).ents() == r0.store(k).ents(),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(j) == r0.store(j),
+    ensures
+        built_sizes(r1, s),
+{
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    match k {
+        PacketKind::Initial => { assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o)); },
+        PacketKind::Handshake => { assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o)); },
+        PacketKind::OneRtt => { assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h)); },
+    }
+}
+
+/// Packet `v` joins the datagram unrecorded (not ack-eliciting): no record of its space has its number.
+pub(crate) proof fn lemma_built_new(r: RecSpaces, s: Seq<SpecOutPacket>, v: SpecOutPacket)
+    requires
+        built_sizes(r, s),
+        forall|m: int| 0 <= m < r.store(v.kind).ents().len() ==> (#[trigger] r.store(v.kind).ents()[m]).0 != v.pn,
+    ensures
+        built_sizes(r, s.push(v)),
+{
+    lemma_sizes_new(s, PacketKind::Initial, r.store(PacketKind::Initial).ents(), v);
+    lemma_sizes_new(s, PacketKind::Handshake, r.store(PacketKind::Handshake).ents(), v);
+    lemma_sizes_new(s, PacketKind::OneRtt, r.store(PacketKind::OneRtt).ents(), v);
+}
+
+/// Packet `v` joins the datagram with its record `x`, pushed on store `k`.
+pub(crate) proof fn lemma_built_rec(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, v: SpecOutPacket, k: PacketKind)
+    requires
+        built_sizes(r0, s),
+        v.kind == k,
+        r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last()),
+        r1.store(k).ents().last().0 == v.pn,
+        r1.store(k).ents().last().1.size == out_packet_len(v),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(j) == r0.store(j),
+        forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn != v.pn,
+        forall|m: int| 0 <= m < r0.store(k).ents().len() ==> (#[trigger] r0.store(k).ents()[m]).0 != v.pn,
+    ensures
+        built_sizes(r1, s.push(v)),
+{
+    let x = r1.store(k).ents().last();
+    lemma_sizes_both(s, k, r0.store(k).ents(), v, x);
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    match k {
+        PacketKind::Initial => {
+            assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o));
+            lemma_sizes_new(s, h, r0.store(h).ents(), v);
+            lemma_sizes_new(s, o, r0.store(o).ents(), v);
+        },
+        PacketKind::Handshake => {
+            assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o));
+            lemma_sizes_new(s, i, r0.store(i).ents(), v);
+            lemma_sizes_new(s, o, r0.store(o).ents(), v);
+        },
+        PacketKind::OneRtt => {
+            assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h));
+            lemma_sizes_new(s, i, r0.store(i).ents(), v);
+            lemma_sizes_new(s, h, r0.store(h).ents(), v);
+        },
+    }
+}
+
+/// `wf_size` once record `x` joins store `k`, its number above every logged one of its space.
+pub(crate) proof fn lemma_sizes_ok_rec(log: Seq<SpecOutDatagram>, r0: RecSpaces, r1: RecSpaces, k: PacketKind, n: u64)
+    requires
+        parts::sizes_ok(log, r0),
+        r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last()),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(j) == r0.store(j),
+        pns_ok(log_pns(log, k), n),
+        n <= r1.store(k).ents().last().0,
+    ensures
+        parts::sizes_ok(log, r1),
+{
+    lemma_wf_size_push(log, k, r0.store(k).ents(), r1.store(k).ents().last(), n);
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    match k {
+        PacketKind::Initial => { assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o)); },
+        PacketKind::Handshake => { assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o)); },
+        PacketKind::OneRtt => { assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h)); },
+    }
+}
+
+/// The kind-`k` packets of `s` are below `n` when their numbers are.
+pub(crate) proof fn lemma_pkts_below(s: Seq<SpecOutPacket>, k: PacketKind, n: u64)
+    requires
+        pns_ok(packets_pns(s, k), n),
+    ensures
+        forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn < n,
+{
+    assert forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k implies s[j].pn < n by {
+        lemma_pkts_in(s, k, j);
+    }
+}
+
 } // verus!

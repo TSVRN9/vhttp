@@ -59,6 +59,8 @@ impl Connection {
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.rs_view() == o.rs_view()
+        // bind-sent-size: nothing recorded (`built_sizes` holds across it).
+        &&& self.rs == o.rs
     }
 
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.
