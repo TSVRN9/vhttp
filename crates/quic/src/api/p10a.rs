@@ -26,8 +26,15 @@ verus! {
 /// (it calls this in place of `ConnApi::poll_transmit`; at the cutover the clause joins `ConnApi::poll_transmit`). A
 /// strict decrease of a `nat` proves termination whatever the measure is, so the fill's choice of measure cannot make
 /// the guarantee vacuous (unlike `mem_len`, RCA C31).
-pub trait PollMeasureApi: ConnApi {
-    spec fn poll_measure(v: SpecConn) -> nat;
+///
+/// Not a subtrait of `ConnApi` (a `ConnApi` subtrait put `route::table::RouteTable::add_cid_commit` over the rlimit:
+/// CONN-IF-2 roadblock); the implementation for `Connection` gives `view` and `wf` as its `ConnApi` impl does.
+pub trait PollMeasureApi: Sized {
+    spec fn view(&self) -> SpecConn;
+
+    spec fn wf(&self) -> bool;
+
+    spec fn poll_measure(&self) -> nat;
 
     // SC-STUB: sc-cf-poll-termination
     fn poll_transmit_measured(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
@@ -47,7 +54,7 @@ pub trait PollMeasureApi: ConnApi {
                     None => None,
                 },
             ),
-            r is Some ==> Self::poll_measure(final(self).view()) < Self::poll_measure(old(self).view()),
+            r is Some ==> final(self).poll_measure() < old(self).poll_measure(),
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
     ;
 }
