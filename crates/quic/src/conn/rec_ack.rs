@@ -398,6 +398,10 @@ fn rs_ack_ranges(
     let ghost r1 = *r;
     let ghost mut cnt: nat = 0;
     proof {
+        // Seed stability: name the step's witness and tie `a@.largest` before the lemma's existential requires.
+        let (i0, j0) = choose|i: int, j: int| #[trigger] range_push(o, r1, k, s0, a.largest, i, j) && moved == (i < j);
+        assert(a@.largest == a.largest);
+        assert(range_push(o, r1, k, s0, a@.largest, i0, j0));
         lemma_largest_pushed(o, r1, k, a@, s0);
         assert(0 * u == 0) by (nonlinear_arith);
         assert(crate::ack::ack_range(a@, -1) == (s0 as int, a.largest as int));
