@@ -45,9 +45,10 @@ impl Connection {
     {
     }
 
-    /// Sending on the handshake path is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then).
+    /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
+    /// bind-amp-path, `api_spec::p6::amp_blocked_active`).
     pub(super) open(super) spec fn amp_blocked_spec(&self) -> bool {
-        !(self.paths.state_spec(self.hs_path) is Validated) && self.paths.budget_spec(self.hs_path) == 0
+        !(self.paths.state_spec(self.paths.active_spec()) is Validated) && self.paths.budget_spec(self.paths.active_spec()) == 0
     }
 
     /// §10.1's deadline: `effective_idle_us` after `idle.last`.
@@ -774,11 +775,14 @@ impl Connection {
         if !self.is_live(k) {
             return None;
         }
-        let h = self.hs_path;
-        if !matches!(self.paths.state(h), PathState::Validated) && self.paths.budget(h) == 0 {
+        let a = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(a));
+        }
+        if !matches!(self.paths.state(a), PathState::Validated) && self.paths.budget(a) == 0 {
             return None;
         }
-        let a = self.paths.active();
         proof {
             self.paths.lemma_wf();
             self.rs.lemma_wf();
@@ -1621,9 +1625,12 @@ impl Connection {
         let li = self.is_live(PacketKind::Initial);
         let lh = self.is_live(PacketKind::Handshake);
         let lo = self.is_live(PacketKind::OneRtt);
-        let hp = self.hs_path;
-        let blocked = !matches!(self.paths.state(hp), PathState::Validated) && self.paths.budget(hp) == 0;
         let a = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(a));
+        }
+        let blocked = !matches!(self.paths.state(a), PathState::Validated) && self.paths.budget(a) == 0;
         let mad = self.peer_mad();
         proof {
             self.paths.lemma_wf();

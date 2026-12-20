@@ -112,9 +112,10 @@ impl SpecConn {
         self.paths.paths.path(self.paths.paths.active_spec()).dcid->0
     }
 
-    /// Sending on the handshake path is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then).
+    /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
+    /// bind-amp-path, `api_spec::p6::amp_blocked_active`).
     pub closed spec fn v_amp_blocked_spec(&self) -> bool {
-        !(self.paths.paths.state_spec(self.hs.hs_path) is Validated) && self.paths.paths.budget_spec(self.hs.hs_path) == 0
+        !(self.paths.paths.state_spec(self.paths.paths.active_spec()) is Validated) && self.paths.paths.budget_spec(self.paths.paths.active_spec()) == 0
     }
 
     /// Path `q`'s amplification trace: its receives, sends and validation, in order (§8.1).

@@ -15,6 +15,9 @@ use crate::amp::AmpEv;
 use crate::datagram::{PathId, SpecOutDatagram};
 use crate::frame::SpecFrame;
 use crate::path::{Paths, PathState};
+use crate::sent::SentRecord;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::sent_store::rec_view;
 
 verus! {
 
@@ -98,6 +101,14 @@ pub open spec fn rtt_sample_framed(old: SpecRecovery, new: SpecRecovery, r: Spec
     &&& new.rtt.dom() == old.rtt.dom()
     &&& forall|q: PathId| #[trigger] old.rtt.contains_key(q) && q != r.path ==> new.rtt[q] == old.rtt[q]
     &&& old.cc.contains_key(r.path) && r.epoch != old.cc[r.path].epoch ==> new.rtt[r.path] == old.rtt[r.path]
+}
+
+/// `rtt_sample_framed` at `rs_on_ack`'s boundary (req-6): the estimators are untouched, or the store `ents` (before the
+/// call) held a record of the Largest Acknowledged `pn` and the change is framed by that record's path and epoch.
+pub open spec fn rtt_ack_framed(old: SpecRecovery, new: SpecRecovery, ents: Seq<(u64, SentRecord)>, pn: u64) -> bool {
+    ||| new.rtt == old.rtt
+    ||| exists|i: int|
+        0 <= i < ents.len() && ents[i].0 == pn && #[trigger] rtt_sample_framed(old, new, rec_view(ents[i].1))
 }
 
 /// Non-vacuity witnesses: `recv_count` counts receipts only, `resp_count` only response datagrams on its path.

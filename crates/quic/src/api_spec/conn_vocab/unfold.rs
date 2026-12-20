@@ -77,7 +77,7 @@ pub proof fn lemma_unfold_v_active_dcid_spec(this: SpecConn)
 pub proof fn lemma_unfold_v_amp_blocked_spec(this: SpecConn)
     ensures
         this.v_amp_blocked_spec() == ({
-            !(this.paths.paths.state_spec(this.hs.hs_path) is Validated) && this.paths.paths.budget_spec(this.hs.hs_path) == 0
+            !(this.paths.paths.state_spec(this.paths.paths.active_spec()) is Validated) && this.paths.paths.budget_spec(this.paths.paths.active_spec()) == 0
         }),
 {
 }
