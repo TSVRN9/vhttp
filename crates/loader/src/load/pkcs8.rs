@@ -1113,6 +1113,7 @@ pub fn copy_at_into(b: &[u8], s: usize, e: usize, v: &mut [u8]) -> (r: Ghost<nat
             v@.len() == n,
             src@ == b@.subrange(s as int, e as int),
             src@.len() == n,
+            s + n <= b@.len(),
             v@.take(j as int) == src@.take(j as int),
             work == j,
         decreases n - j,
@@ -1121,7 +1122,9 @@ pub fn copy_at_into(b: &[u8], s: usize, e: usize, v: &mut [u8]) -> (r: Ghost<nat
             work = work + 1;
         }
         let ghost v0 = v@;
-        v[j] = src[j];
+        // b's octet read out of line (crypto's `byte_at`) at its absolute offset: the copy stays a scalar loop with one
+        // compare per octet against b's own length (a call loses src's relation to b)
+        v[j] = crypto::bytes::byte_at(b, s + j);
         proof {
             assert(v@.take(j + 1) =~= v0.take(j as int).push(src@[j as int]));
             assert(src@.take(j + 1) =~= src@.take(j as int).push(src@[j as int]));

@@ -217,7 +217,7 @@ pub fn copy_at_vec(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
 /// vectorises it or unrolls it with `i + 1` compared and a base advanced by 1, forms CT-ASM does not bound.
 #[ct::secret(s)] #[ct::public(i)]
 #[inline(never)]
-pub(crate) fn byte_at(s: &[u8], i: usize) -> (b: u8)
+pub fn byte_at(s: &[u8], i: usize) -> (b: u8)
     requires
         i < s@.len(),
     ensures
