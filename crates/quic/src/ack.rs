@@ -598,6 +598,52 @@ pub proof fn lemma_ack_received(ty: u64, b: Seq<u8>)
     }
 }
 
+/// `count` pairs read from `p` take at least two bytes each: the pairs end at least `2·count` past `p`.
+proof fn lemma_ack_pairs_len(b: Seq<u8>, p: int, count: nat)
+    requires
+        0 <= p <= b.len(),
+    ensures
+        rfc_ack_pairs(b, p, count) matches Some((r, q)) ==> r.len() == count && p + 2 * count <= q <= b.len(),
+    decreases count,
+{
+    if count > 0 {
+        lemma_decode_len_bounds(b.skip(p));
+        if let Some((n1, _)) = rfc_varint_decode(b.skip(p)) {
+            lemma_decode_len_bounds(b.skip(p + n1));
+            if let Some((n2, _)) = rfc_varint_decode(b.skip(p + n1)) {
+                lemma_ack_pairs_len(b, p + n1 + n2, (count - 1) as nat);
+            }
+        }
+    }
+}
+
+/// An ACK frame body holds at least one byte per ACK Range (each is a Gap and an ACK Range Length varint, RFC 9000
+/// §19.3.1): the receive load (`crypto_count::frame_ranges`) charges each range to the frame's bytes.
+pub proof fn lemma_ack_ranges_len(ty: u64, b: Seq<u8>)
+    ensures
+        rfc_ack(ty, b) matches Ok((a, m)) ==> a.ranges.len() <= m && a.ranges.len() <= b.len(),
+{
+    lemma_decode_len_bounds(b);
+    if let Some((n1, _)) = rfc_varint_decode(b) {
+        lemma_decode_len_bounds(b.skip(n1 as int));
+        if let Some((n2, _)) = rfc_varint_decode(b.skip(n1 as int)) {
+            lemma_decode_len_bounds(b.skip((n1 + n2) as int));
+            if let Some((n3, count)) = rfc_varint_decode(b.skip((n1 + n2) as int)) {
+                lemma_decode_len_bounds(b.skip((n1 + n2 + n3) as int));
+                if let Some((n4, _)) = rfc_varint_decode(b.skip((n1 + n2 + n3) as int)) {
+                    let p = (n1 + n2 + n3 + n4) as int;
+                    lemma_ack_pairs_len(b, p, count as nat);
+                    if let Some((_, q)) = rfc_ack_pairs(b, p, count as nat) {
+                        if let Some((_, e)) = rfc_ecn(b, q) {
+                            assert(q <= e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Parsing what `serialize_ack` wrote, minus the type byte and followed by anything,
 /// recovers the frame and consumes exactly its body.
 pub proof fn theorem_ack_roundtrip(a: SpecAck, rest: Seq<u8>)

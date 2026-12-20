@@ -2139,7 +2139,8 @@ impl Connection {
             // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             Frame::Ack(a) => {
                 proof {
-                    super::rec_ack::lemma_rs_ack_room();
+                    super::rec_ack::lemma_rs_ack_room(a.ranges@.len() as nat);
+                    assert(frame_load(f@) == 1 + a.ranges@.len());
                 }
                 let r = self.on_ack_frame_rs(k, a, now, Tracked(bud));
                 proof {
