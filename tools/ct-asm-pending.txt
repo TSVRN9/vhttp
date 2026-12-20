@@ -42,3 +42,4 @@ tls::schedule::finished_key	DOM-LEN
 tls::schedule::handshake_secrets	DOM-LEN
 tls::schedule::master_secret	DOM-LEN
 tls::schedule::verify_data	DOM-LEN
+quic::hp::hp_mask	DOM-LEN
