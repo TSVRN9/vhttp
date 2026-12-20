@@ -12,7 +12,9 @@ use crate::payload::*;
 
 verus! {
 
-// ACK ranges read per incoming frame (D4); older ranges are ignored and those packets later count as lost (carryover sc-cf-ack-process).
+// ACK ranges read per incoming frame (D4). Ruling CONN-IF2-R5: each range costs O(log n) (`c_rs_ranges`), so reading every
+// range would cost O(d log n), above rule 7's O(d + log n); the older ranges a frame carries past these are ignored and
+// their packets later count as lost (RFC 9000 §13.2.3: a receiver omits old ranges at the cost of retransmissions).
 pub const MAX_ACK_RANGES_IN: usize = 64;
 
 /// `a` acknowledges `pn` in its First ACK Range or one of the next `MAX_ACK_RANGES_IN`.
