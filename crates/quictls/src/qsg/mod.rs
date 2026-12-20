@@ -70,6 +70,10 @@ pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> 
     /// D13: the datagram `receive` left CRYPTO backlog after while the handshake was incomplete, and its path.
     pub stash: Option<(CapVec<u8>, PathId)>,
     pub log: Ghost<Seq<TlsCall>>,
+    /// P4D-IF3: the 1-RTT key phase, its next phase's secrets, the failed packets it does not count (`SpecQuicServer`).
+    pub kp: Option<quic::key_phase::KeyPhase>,
+    pub sec: Option<([u8; 32], [u8; 32])>,
+    pub failed_lh: u64,
     pub _p: PhantomData<(C, H, &'a ())>,
 }
 
@@ -93,6 +97,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             init_rx: self.init_rx@,
             stash: stash_view(self.stash),
             log: self.log@,
+            kp: quic::api::p4d::opt_kp_view(self.kp),
+            sec: match self.sec {
+                Some((c, s)) => Some((c@, s@)),
+                None => None,
+            },
+            failed_lh: self.failed_lh as nat,
         }
     }
 

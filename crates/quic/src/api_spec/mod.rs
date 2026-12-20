@@ -23,6 +23,7 @@ pub mod h3s_view;
 /// CONN-IF-2: the spec layer of Phases 4d, 6, 9c and 10a.
 pub mod p10a;
 pub mod p4d;
+pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;
 pub mod pipe_step;
