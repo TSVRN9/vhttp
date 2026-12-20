@@ -647,7 +647,7 @@ pub(crate) fn gctr_write(
         decreases x.len() - off,
     {
         let (cb, Ghost(wc)) = ctr_block(nonce, c);
-        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), &cb);
         let n: usize = if x.len() - off >= 16 {
             16
         } else {
@@ -730,7 +730,7 @@ pub(crate) fn gctr_write_vec(
         decreases x.len() - off,
     {
         let (cb, Ghost(wc)) = ctr_block(nonce, c);
-        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+        let (ks, Ghost(we)) = encrypt_rk(rk, Ghost(key), &cb);
         let n: usize = if x.len() - off >= 16 {
             16
         } else {
@@ -927,7 +927,7 @@ pub(crate) fn gcm_tag_exec(
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), zero.as_slice());
+    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
     let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
     assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
@@ -979,7 +979,7 @@ pub(crate) fn gcm_tag_exec(
     let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
     let (cb, Ghost(w7)) = ctr_block(nonce, 1);
-    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), cb.as_slice());
+    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), &cb);
     let yb = store_be128(y);
     let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
     let mut t = [0u8; 16];
