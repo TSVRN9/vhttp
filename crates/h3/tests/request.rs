@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use h3::codes::*;
 use h3::frame::serialize_frame_header;
 use h3::message::RequestHead;
@@ -78,7 +79,7 @@ fn summary(ev: Vec<ReqEvent>) -> Vec<Ev> {
 /// are appended to `ev`.
 fn call(s: &mut RequestStream, bytes: &[u8], fin: bool, ev: &mut Vec<ReqEvent>) -> Result<(), ReqError> {
     let mut e = CapVec::new(MAX_REQ_EVENTS);
-    let r = s.on_data(bytes, fin, &mut e).0;
+    let r = s.on_data_b(bytes, fin, &mut e, Tracked::assume_new());
     let e = drain(e);
     assert!(e.len() <= MAX_REQ_EVENTS, "{} events in one call", e.len());
     assert!(e.iter().filter(|x| matches!(x, ReqEvent::Body(_))).count() <= 1, "more than one Body in one call");

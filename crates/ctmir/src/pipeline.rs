@@ -20,7 +20,7 @@ use crate::lower_fn::lower;
 use crate::lower_term::Keys;
 #[allow(unused_imports)]
 use crate::mir::*;
-use crate::policy::{decl_exec, has_bytes, parse_manifests};
+use crate::policy::{decl_shape_exec, has_bytes, parse_manifests};
 #[cfg(verus_keep_ghost)]
 use crate::policy::{decl_spec, label_view};
 #[allow(unused_imports)]
@@ -173,13 +173,103 @@ pub open spec fn declared(m: MirCrate, pol: Policy, i: nat) -> Option<Option<Seq
 
 /// What a `root <path> ok` line claims: `path` is `insts[i]`; some labels `lab` make the CT
 /// theorem hold; every parameter the root's `ct::` attributes (or `label` line) declare secret is
-/// secret in `lab`; and the report prints `lab` in `i`'s `checked` line (which fixes the return's
-/// and the other parameters' labels, conclusions of label inference).
+/// secret in `lab`; such a parameter's shape is public only where `shapes_ok` says; and the report prints `lab` in
+/// `i`'s `checked` line, with the `ct::secret_shape_public` parameters (which fixes the return's and the other
+/// parameters' labels, conclusions of label inference).
 pub open spec fn root_ok(m: MirCrate, pol: Policy, path: Seq<u8>, lines: Seq<Seq<u8>>) -> bool {
     exists|i: nat, lab: Seq<bool>| #![trigger root_of(m, path, i), ct_mir(m, cpol(pol), i, lab)]
         root_of(m, path, i) && inst_body(m, i) is Some && lab.len() > inst_body(m, i)->Some_0.arg_count
-        && ct_mir(m, cpol(pol), i, lab) && lines.contains(checked_line(fn_path(m, i), pnames(inst_body(m, i)->Some_0), lab))
-        && secrets_in(declared(m, pol, i), lab)
+        && ct_mir(m, cpol(pol), i, lab)
+        && lines.contains(checked_line(fn_path(m, i), pnames(inst_body(m, i)->Some_0), lab, shape_declared(m, pol, i)))
+        && secrets_in(declared(m, pol, i), lab) && shapes_ok(m, pol, i) && declass_listed(m, pol, i, lines)
+}
+
+/// Block `bb` of body `b` ends in a call of a declassify shim (`cpol(pol).declassify`, the calls `ctmir::sem` runs as
+/// `Declass` events): a declassify call site.
+pub open spec fn declass_at(m: MirCrate, pol: Policy, b: Body, bb: nat) -> bool {
+    bb < b.blocks@.len() && match b.blocks@[bb as int].terminator.kind {
+        TerminatorKind::Call { func, args: _, destination: _, target: Some(_), unwind: _ } =>
+            callee_of(m, func) matches Some((j, _g)) && j < m.insts@.len() && cpol(pol).declassify.contains(m.insts@[j as int].key@),
+        _ => false,
+    }
+}
+
+/// `declassify <path> bb<k>`: the declassify call site ending block `k` of fn `path`'s MIR body.
+pub open spec fn declass_line(path: Seq<u8>, bb: nat) -> Seq<u8> { b"declassify "@ + path + b" bb"@ + digits(bb) + seq![10u8] }
+
+/// What a `declassify ..` line claims: `l` is the line of a declassify call site, block `bb` of `insts[j]`.
+pub open spec fn declass_site(m: MirCrate, pol: Policy, j: nat, bb: nat, l: Seq<u8>) -> bool {
+    inst_body(m, j) matches Some(b) && declass_at(m, pol, b, bb) && l == declass_line(fn_path(m, j), bb)
+}
+
+/// Instances `s` and blocks `rs(j)` of each: every block holds a terminator whose normal successors are blocks of
+/// `rs(j)`, whose body callees and drop glue are in `s` (`succs_in`, `callees_in`, as `in_subset`), with the entry block
+/// in `rs(j)`; and every declassify call site among them has its `declass_line` in `lines`.
+pub open spec fn declass_closed(m: MirCrate, pol: Policy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, lines: Seq<Seq<u8>>) -> bool {
+    forall|j: nat| #[trigger] s.contains(j) ==> (inst_body(m, j) matches Some(b) && rs(j).contains(0) && forall|bb: nat| #[trigger] rs(j).contains(bb)
+        ==> bb < b.blocks@.len() && succs_in(b.blocks@[bb as int].terminator.kind, rs(j))
+            && callees_in(m, cpol(pol), b, b.blocks@[bb as int].terminator.kind, s)
+            && (declass_at(m, pol, b, bb) ==> lines.contains(declass_line(fn_path(m, j), bb))))
+}
+
+/// Every declassify call a run of `insts[i]` can make is listed (CTMIR-A2): a closed set of instances holding `i`
+/// holds every block such a run enters, and each declassify call site among them has its line in `lines`.
+pub open spec fn declass_listed(m: MirCrate, pol: Policy, i: nat, lines: Seq<Seq<u8>>) -> bool {
+    exists|s: Set<nat>, rs: spec_fn(nat) -> Set<nat>| #[trigger] declass_closed(m, pol, s, rs, lines) && s.contains(i)
+}
+
+/// The parameters `insts[i]`'s `ct::secret_shape_public` attribute names, one entry per parameter.
+pub open spec fn shape_declared(m: MirCrate, pol: Policy, i: nat) -> Seq<bool> {
+    let b = inst_body(m, i)->Some_0;
+    match attrs_src(pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l)), fn_path(m, i), item_attrs(m, m.insts@[i as int].def)) {
+        Some(src) => shape_spec(src, pnames(b), ghost_params(m, b)),
+        None => Seq::new(pnames(b).len(), |j: int| false),
+    }
+}
+
+/// A type whose well-typed values `shape_eq` relates by their lengths alone: no enum with two or more variants and no
+/// `&mut` anywhere in it. (A unit-like type's two value forms are one Rust value.)
+pub open spec fn var_free(m: MirCrate, t: Ty, fuel: nat) -> bool
+    decreases fuel,
+{
+    if fuel == 0 { false } else {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t) {
+            Some(r) => match r {
+                RigidTy::Bool | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Str | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_)
+                | RigidTy::Closure(_, _) => true,
+                RigidTy::Pat(base, _) => var_free(m, base, f),
+                RigidTy::Tuple(ts) => forall|k: int| 0 <= k < ts@.len() ==> var_free(m, #[trigger] ts@[k], f),
+                RigidTy::Array(e, _) => var_free(m, e, f),
+                RigidTy::Slice(e) => var_free(m, e, f),
+                RigidTy::Ref(_, p, mu) => mu is Not && var_free(m, p, f),
+                RigidTy::Adt(_, _) => match vec_elem(m, t) {
+                    Some(e) => var_free(m, e, f),
+                    None => match adt_row(m, t) {
+                        Some(a) => a.variants@.len() == 0 || (a.variants@.len() == 1
+                            && forall|k: int| 0 <= k < a.variants@[0].fields@.len() ==> var_free(m, #[trigger] a.variants@[0].fields@[k], f)),
+                        None => false,
+                    },
+                },
+                _ => false,
+            },
+            None => false,
+        }
+    }
+}
+
+/// Parameter `j`'s value type: its type, or its pointee's for a `&mut` (whose argument is a slot).
+pub open spec fn param_val_ty(m: MirCrate, b: Body, j: int) -> Ty {
+    let t = b.locals@[j + 1].ty;
+    if is_mut_ref(m, t) { rigid(m, t)->Some_0->Ref_1 } else { t }
+}
+
+/// D7 at the root's entry, made explicit (CTMIR-A1): `ct_mir` relates secret arguments by `shape_eq` (lengths, enum
+/// variants), so every parameter declared secret, other than a `ct::secret_shape_public` one, has a `var_free` value
+/// type: only its lengths are public.
+pub open spec fn shapes_ok(m: MirCrate, pol: Policy, i: nat) -> bool {
+    declared(m, pol, i) matches Some(Some(d)) && forall|j: int| 0 <= j < d.len() && #[trigger] d[j] && !shape_declared(m, pol, i)[j]
+        ==> var_free(m, param_val_ty(m, inst_body(m, i)->Some_0, j), tfuel(m))
 }
 
 /// The labels were declared (`Some(Some(d))`), and each declared-secret parameter is secret in `lab`.
@@ -197,11 +287,11 @@ pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
 }
 
 /// A line's first word is one of the report's: `root`, `bounded`, `reject`, `checked`,
-/// `declassify`, `none`, or the selftest's `pass`, `fail`.
+/// `declassify`, `site`, `none`, `cost-rel`, or the selftest's `pass`, `fail`.
 pub open spec fn line_kind(l: Seq<u8>) -> bool {
     starts(l, b"root "@) || starts(l, b"bounded "@) || starts(l, b"reject "@) || starts(l, b"checked "@)
         || starts(l, b"declassify "@) || starts(l, b"none "@) || starts(l, b"pass "@) || starts(l, b"fail "@)
-        || starts(l, b"cost-rel "@)
+        || starts(l, b"cost-rel "@) || starts(l, b"site "@)
 }
 
 /// What a selftest `pass ..` line claims (addendum decision 4): for some root `insts[i]` of the
@@ -224,15 +314,17 @@ pub open spec fn pass_steps_line(path: Seq<u8>, n: nat) -> Seq<u8> { clean(b"pas
 pub open spec fn pass_panic_line(path: Seq<u8>) -> Seq<u8> { clean(b"pass "@ + path + b" panic"@) + seq![10u8] }
 
 /// One report line (`lines` is the whole report): a text without `\n`, then `\n`; a line starting `root ` is a `root <path> ok`
-/// line whose claim holds, one starting `bounded ` is a `bounded` line whose claim holds, and one
-/// starting `pass ` is a selftest `pass` line whose claim holds. Every other line (`reject`,
-/// `checked`, `declassify`, `none`, `fail`) is informational.
+/// line whose claim holds, one starting `bounded ` is a `bounded` line whose claim holds, one
+/// starting `pass ` is a selftest `pass` line whose claim holds, and one starting `declassify ` names a declassify call
+/// site (`declass_site`; with `root_ok`'s `declass_listed`, the report lists every declassify call an ok root's run
+/// can make). Every other line (`reject`, `checked`, `site`, `none`, `fail`) is informational.
 pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8>>) -> bool {
     &&& l.len() > 0 && l.last() == 10u8 && no_nl(l.drop_last()) && line_kind(l)
     &&& starts(l, b"root "@) ==> exists|path: Seq<u8>| l == root_line(path) && #[trigger] root_ok(m, pol, path, lines)
     &&& starts(l, b"bounded "@) ==> bounded_ok(m, pol, l)
     &&& starts(l, b"pass "@) ==> pass_ok(m, pol, l)
     &&& starts(l, b"cost-rel "@) ==> cost_rel_ok(m, pol, l)
+    &&& starts(l, b"declassify "@) ==> exists|j: nat, bb: nat| #[trigger] declass_site(m, pol, j, bb, l)
 }
 
 /// **The report is sound.**
@@ -243,7 +335,8 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 ///   takes to be the one the schema mirror spec gives.
 /// - The manifests say policy `pol` (`policy_of`, determined by the bytes).
 /// - The report is a sequence of lines, each `line_ok`. A line holds no `\n` before its last byte,
-///   so the lines are the report's `\n`-terminated pieces.
+///   so the lines are the report's `\n`-terminated pieces. A `declassify` line occurs once, so each declassify
+///   call site has one entry.
 ///
 /// (`mode` names the run; the claims do not depend on it.)
 pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>) -> bool {
@@ -251,6 +344,13 @@ pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode
         print(j) == dump && (forall|j2: Json| #[trigger] print(j2) == dump ==> jeq(j2, j))
         && decode_crate(j, m) && policy_of(views(manifests), pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
+        && decl_once(lines)
+}
+
+/// No `declassify` line occurs twice in `ls`.
+pub open spec fn decl_once(ls: Seq<Seq<u8>>) -> bool {
+    forall|k1: int, k2: int| #![trigger ls[k1], ls[k2]] 0 <= k1 < ls.len() && 0 <= k2 < ls.len() && k1 != k2
+        && starts(ls[k1], b"declassify "@) ==> ls[k1] != ls[k2]
 }
 
 // ------------------------------------------------------------------ the end-to-end theorems
@@ -523,12 +623,24 @@ proof fn lemma_line_mono(m: MirCrate, pol: Policy, l: Seq<u8>, s1: Seq<Seq<u8>>,
         let path = choose|path: Seq<u8>| l == root_line(path) && #[trigger] root_ok(m, pol, path, s1);
         let (i, lab) = choose|i: nat, lab: Seq<bool>| #![trigger root_of(m, path, i), ct_mir(m, cpol(pol), i, lab)]
             root_of(m, path, i) && inst_body(m, i) is Some && lab.len() > inst_body(m, i)->Some_0.arg_count
-            && ct_mir(m, cpol(pol), i, lab) && s1.contains(checked_line(fn_path(m, i), pnames(inst_body(m, i)->Some_0), lab));
+            && ct_mir(m, cpol(pol), i, lab)
+            && s1.contains(checked_line(fn_path(m, i), pnames(inst_body(m, i)->Some_0), lab, shape_declared(m, pol, i)))
+            && secrets_in(declared(m, pol, i), lab) && shapes_ok(m, pol, i) && declass_listed(m, pol, i, s1);
+        lemma_declass_mono(m, pol, i, s1, s2);
         assert(root_ok(m, pol, path, s2));
     }
 }
 
-proof fn lemma_acc_mono(m: MirCrate, pol: Policy, a: Seq<Vec<u8>>, x: Vec<u8>)
+/// `declass_listed` holds for any lines holding the ones it held for.
+proof fn lemma_declass_mono(m: MirCrate, pol: Policy, i: nat, s1: Seq<Seq<u8>>, s2: Seq<Seq<u8>>)
+    requires declass_listed(m, pol, i, s1), forall|y: Seq<u8>| s1.contains(y) ==> s2.contains(y),
+    ensures declass_listed(m, pol, i, s2),
+{
+    let (s, rs) = choose|s: Set<nat>, rs: spec_fn(nat) -> Set<nat>| #[trigger] declass_closed(m, pol, s, rs, s1) && s.contains(i);
+    assert(declass_closed(m, pol, s, rs, s2));
+}
+
+pub proof fn lemma_acc_mono(m: MirCrate, pol: Policy, a: Seq<Vec<u8>>, x: Vec<u8>)
     requires acc_ok(m, pol, a), line_ok(m, pol, x@, views(a.push(x))),
     ensures acc_ok(m, pol, a.push(x)),
 {
@@ -543,27 +655,28 @@ proof fn lemma_acc_mono(m: MirCrate, pol: Policy, a: Seq<Vec<u8>>, x: Vec<u8>)
     }
 }
 
-fn kind_ok(l: &Vec<u8>) -> (r: bool)
+pub fn kind_ok(l: &Vec<u8>) -> (r: bool)
     ensures r == line_kind(l@),
 {
     crate::policy::starts_pub(l, b"root ") || crate::policy::starts_pub(l, b"bounded ") || crate::policy::starts_pub(l, b"reject ")
         || crate::policy::starts_pub(l, b"checked ") || crate::policy::starts_pub(l, b"declassify ") || crate::policy::starts_pub(l, b"none ")
         || crate::policy::starts_pub(l, b"pass ") || crate::policy::starts_pub(l, b"fail ")
-        || crate::policy::starts_pub(l, b"cost-rel ")
+        || crate::policy::starts_pub(l, b"cost-rel ") || crate::policy::starts_pub(l, b"site ")
 }
 
 /// `l` (with its last `\n`) is not one of the claim lines.
 fn no_claim(l: &Vec<u8>) -> (r: bool)
-    ensures r == (!starts(l@, b"root "@) && !starts(l@, b"bounded "@) && !starts(l@, b"pass "@) && !starts(l@, b"cost-rel "@)),
+    ensures r == (!starts(l@, b"root "@) && !starts(l@, b"bounded "@) && !starts(l@, b"pass "@) && !starts(l@, b"cost-rel "@)
+        && !starts(l@, b"declassify "@)),
 {
     !crate::policy::starts_pub(l, b"root ") && !crate::policy::starts_pub(l, b"bounded ") && !crate::policy::starts_pub(l, b"pass ")
-        && !crate::policy::starts_pub(l, b"cost-rel ")
+        && !crate::policy::starts_pub(l, b"cost-rel ") && !crate::policy::starts_pub(l, b"declassify ")
 }
 
 /// Adds the informational line `clean(body)` + `\n`.
-fn info(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, acc: &mut Vec<Vec<u8>>, body: &[u8]) -> (r: Result<(), Vec<u8>>)
+pub fn info(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, acc: &mut Vec<Vec<u8>>, body: &[u8]) -> (r: Result<(), Vec<u8>>)
     requires acc_ok(m, pol, old(acc)@),
-    ensures r is Ok ==> acc_ok(m, pol, final(acc)@),
+    ensures r is Ok ==> acc_ok(m, pol, final(acc)@) && forall|y: Seq<u8>| views(old(acc)@).contains(y) ==> views(final(acc)@).contains(y),
 {
     let mut l = Vec::new();
     put_clean(&mut l, body);
@@ -581,7 +694,7 @@ fn info(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, acc: &mut Vec<Vec<
     Ok(())
 }
 
-proof fn lemma_sub_push(a: Seq<Vec<u8>>, x: Vec<u8>)
+pub proof fn lemma_sub_push(a: Seq<Vec<u8>>, x: Vec<u8>)
     ensures forall|y: Seq<u8>| views(a).contains(y) ==> views(a.push(x)).contains(y), views(a.push(x)).contains(x@),
 {
     assert(views(a.push(x)) =~= views(a).push(x@));
@@ -923,20 +1036,45 @@ pub open spec fn root_decl(m: MirCrate, pol: Policy, i: nat, d: Option<Vec<bool>
     d matches Some(v) && declared(m, pol, i) == Some(Some(v@))
 }
 
-/// The declared labels of every fn (`decl` for `check_program`), or the attribute and root rejects.
+/// A root's declared labels and `ct::secret_shape_public` marks have one entry per parameter.
+proof fn lemma_shapes_len(m: MirCrate, pol: Policy, i: nat, d: Seq<bool>, sh: Seq<bool>)
+    requires inst_body(m, i) is Some, declared(m, pol, i) == Some(Some(d)), sh == shape_declared(m, pol, i),
+    ensures d.len() == sh.len() && sh.len() == pnames(inst_body(m, i)->Some_0).len(),
+{}
+
+/// `n` times `false`.
+fn falses(n: usize) -> (r: Vec<bool>)
+    ensures r@ == Seq::new(n as nat, |j: int| false),
+{
+    let mut v: Vec<bool> = Vec::new();
+    while v.len() < n
+        invariant v@.len() <= n, forall|j: int| 0 <= j < v@.len() ==> !v@[j],
+        decreases n - v.len(),
+    {
+        v.push(false);
+    }
+    proof { assert(v@ =~= Seq::new(n as nat, |j: int| false)); }
+    v
+}
+
+/// The declared labels of every fn (`decl` for `check_program`) and its `ct::secret_shape_public` parameters, or the
+/// attribute and root rejects.
 fn decls(Ghost(m): Ghost<MirCrate>, Ghost(root): Ghost<Seq<u8>>, p: &c::Program, pol: &Policy, infos: &Vec<FnInfo>)
-    -> (r: Result<Vec<Option<Vec<bool>>>, Vec<Vec<u8>>>)
+    -> (r: Result<(Vec<Option<Vec<bool>>>, Vec<Vec<bool>>), Vec<Vec<u8>>>)
     requires lowers(m, *pol, root, *p, infos@),
-    ensures r matches Ok(d) ==> d@.len() == infos@.len() && infos@.len() >= 1 && root_decl(m, *pol, infos@[0].inst as nat, d@[0]),
+    ensures r matches Ok((d, sh)) ==> d@.len() == infos@.len() && sh@.len() == infos@.len() && infos@.len() >= 1
+        && root_decl(m, *pol, infos@[0].inst as nat, d@[0]) && sh@[0]@ == shape_declared(m, *pol, infos@[0].inst as nat),
 {
     proof { lemma_root_shape(m, *pol, root, *p, infos@); lemma_root_ghost(m, *pol, root, *p, infos@); }
     let ghost i0 = infos@[0].inst as nat;
     let ghost b0 = inst_body(m, i0)->Some_0;
     let mut out: Vec<Option<Vec<bool>>> = Vec::new();
+    let mut shs: Vec<Vec<bool>> = Vec::new();
     let mut errs: Vec<Vec<u8>> = Vec::new();
     let mut g: usize = 0;
     while g < infos.len()
-        invariant g <= infos@.len(), errs@.len() == 0 ==> out@.len() == g,
+        invariant g <= infos@.len(), errs@.len() == 0 ==> out@.len() == g && shs@.len() == g,
+            errs@.len() == 0 && g > 0 ==> shs@[0]@ == shape_declared(m, *pol, i0),
             infos@.len() >= 1, info_ok(m, infos@[0], 0), i0 == infos@[0].inst as nat, inst_body(m, i0) is Some, b0 == inst_body(m, i0)->Some_0,
             p.fns@.len() >= 1, b0.arg_count < b0.locals@.len(), b0.locals@.len() <= p.fns@[0].locals@.len(),
             forall|j: int| 0 <= j < b0.arg_count ==> (#[trigger] p.fns@[0].locals@[j + 1] is Unit) == ghost_params(m, b0)[j],
@@ -969,10 +1107,11 @@ fn decls(Ghost(m): Ghost<MirCrate>, Ghost(root): Ghost<Seq<u8>>, p: &c::Program,
         let d = match attrs_for(pol, info) {
             Err(e) => Err(e),
             Ok(a) => {
-                let d = decl_exec(&a, &info.param_names, &ghost);
+                let d = decl_shape_exec(&a, &info.param_names, &ghost);
                 proof {
                     if g == 0 && d is Ok {
                         assert(declared(m, *pol, i0) == decl_spec(views(a@), pnames(b0), ghost_params(m, b0)));
+                        assert(shape_declared(m, *pol, i0) == shape_spec(views(a@), pnames(b0), ghost_params(m, b0)));
                     }
                 }
                 d
@@ -980,19 +1119,26 @@ fn decls(Ghost(m): Ghost<MirCrate>, Ghost(root): Ghost<Seq<u8>>, p: &c::Program,
         };
         match d {
             Err(e) => errs.push(tr_text(&Reject::Attr { path: copy(&info.path), msg: e })),
-            Ok(d) => {
+            Ok(dd) => {
+                let (d, sh) = match dd { Some((d, sh)) => (Some(d), sh), None => (None, falses(info.param_names.len())) };
                 // `is_root` is `g == 0` (`info_ok`)
                 if (info.is_root || g == 0) && d.is_none() {
                     errs.push(tr_text(&Reject::Root { path: copy(&info.path), msg: cat(b"a root needs a ct:: attribute", b"") }));
                 }
                 let ghost o = out@;
+                let ghost os = shs@;
                 out.push(d);
-                proof { if errs@.len() == 0 && g > 0 { assert(out@[0] == o[0]); } if errs@.len() == 0 { assert(out@[g as int] == d); } }
+                proof { if g == 0 { lemma_info0(m, infos@, b0); } }
+                shs.push(sh);
+                proof {
+                    if errs@.len() == 0 && g > 0 { assert(out@[0] == o[0]); assert(shs@[0] == os[0]); }
+                    if errs@.len() == 0 { assert(out@[g as int] == d); }
+                }
             },
         }
         g += 1;
     }
-    if errs.len() > 0 { Err(errs) } else { Ok(out) }
+    if errs.len() > 0 { Err(errs) } else { Ok((out, shs)) }
 }
 
 /// `check_program`'s `decl_ok` on the root's declared labels: each declared secret is secret.
@@ -1019,28 +1165,6 @@ proof fn lemma_root_claim(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program
     lemma_root_shape(m, pol, root, p, infos);
     assert(ctcore::ct::ok_body(p, ls, 0nat));
     theorem_ct_mir(m, pol, root, p, infos, ls);
-}
-
-/// Per-fn declassify sites across the ok roots: path, sites (sorted, distinct).
-pub type Declass = Vec<(Vec<u8>, Vec<Vec<u8>>)>;
-
-pub fn add_site(ds: &mut Declass, path: &Vec<u8>, site: &Vec<u8>) {
-    let mut k: usize = 0;
-    while k < ds.len()
-        decreases ds.len() - k,
-    {
-        if bytes_eq(ds[k].0.as_slice(), path.as_slice()) {
-            let mut v = Vec::new();
-            std::mem::swap(&mut v, &mut ds[k].1);
-            insert_sorted(&mut v, copy(site));
-            std::mem::swap(&mut v, &mut ds[k].1);
-            return;
-        }
-        k += 1;
-    }
-    let mut v = Vec::new();
-    v.push(copy(site));
-    ds.push((copy(path), v));
 }
 
 /// Records fn `path`'s `checked` line `l`; a second, different `checked` line for one path is an
@@ -1075,13 +1199,13 @@ pub fn checked_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, path: &Vec<u8>, l: &Vec<u8>)
 /// The path of a fn of this root whose `checked` line clashes with one recorded before or earlier in this root
 /// (two instances of an unnamed generic under different labels, F7's relaxed bind): the root is then rejected
 /// `AmbiguousLabels`, not the run (Task 16 review M4).
-fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcore::ct::FnLab>) -> Option<Vec<u8>> {
+fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcore::ct::FnLab>, shs: &Vec<Vec<bool>>) -> Option<Vec<u8>> {
     let mut mine: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut g: usize = 0;
-    while g < infos.len() && g < ls.len()
+    while g < infos.len() && g < ls.len() && g < shs.len()
         decreases infos.len() - g,
     {
-        let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals);
+        let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
         if checked_clash(cks, &infos[g].path, &cg) || checked_clash(&mine, &infos[g].path, &cg) { return Some(copy(&infos[g].path)); }
         mine.push((copy(&infos[g].path), cg));
         g += 1;
@@ -1089,36 +1213,8 @@ fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcor
     None
 }
 
-/// `declassify <fn>#<k> <site>` per fn, its sites numbered from 1 in their (sorted) order.
-pub fn declass_bodies(ds: &Declass) -> Vec<Vec<u8>> {
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut k: usize = 0;
-    while k < ds.len()
-        decreases ds.len() - k,
-    {
-        let mut q: usize = 0;
-        while q < ds[k].1.len()
-            invariant k < ds@.len(),
-            decreases ds@[k as int].1@.len() - q,
-        {
-            let mut b = Vec::new();
-            put(&mut b, b"declassify ");
-            put(&mut b, ds[k].0.as_slice());
-            put(&mut b, b"#");
-            let d = dec((if q < usize::MAX { q + 1 } else { q }) as u64);
-            put(&mut b, d.as_slice());
-            put(&mut b, b" ");
-            put(&mut b, ds[k].1[q].as_slice());
-            out.push(b);
-            q += 1;
-        }
-        k += 1;
-    }
-    out
-}
-
 /// One CT root's lines.
-fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>, ds: &mut Declass,
+fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>,
     cks: &mut Vec<(Vec<u8>, Vec<u8>)>) -> (res: Result<(), Vec<u8>>)
     requires acc_ok(*m, *pol, old(acc)@),
     ensures res is Ok ==> acc_ok(*m, *pol, final(acc)@),
@@ -1133,7 +1229,24 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
-    let decl = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
+    let (decl, shs) = match decls(Ghost(*m), Ghost(r@), &p, pol, &infos) { Ok(d) => d, Err(ts) => return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts) };
+    // CTMIR-A1: a declared secret's variants are public only by `ct::secret_shape_public`
+    proof { lemma_root_shape(*m, *pol, r@, p, infos@); lemma_info0(*m, infos@, inst_body(*m, infos@[0].inst as nat)->Some_0); }
+    let b0 = match crate::look::x_inst_body(m, infos[0].inst) { Some(b) => b, None => return Err(cat(b"a root without a body: ", r.as_slice())) };
+    match &decl[0] {
+        Some(d0) => match {
+            proof { lemma_shapes_len(*m, *pol, infos@[0].inst as nat, d0@, shs@[0]@); }
+            crate::shape::shape_err(m, b0, &infos[0].param_names, d0, &shs[0])
+        } {
+            Some(e) => {
+                let mut ts = Vec::new();
+                ts.push(tr_text(&Reject::Attr { path: copy(&infos[0].path), msg: e }));
+                return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
+            },
+            None => { proof { assert(shapes_ok(*m, *pol, infos@[0].inst as nat)); } },
+        },
+        None => return Err(cat(b"a root without declared labels: ", r.as_slice())),
+    }
     let ls = match ctcore::check_program(&p, &decl) {
         Ok(ls) => ls,
         Err(rs) => {
@@ -1144,7 +1257,7 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
-    if let Some(path) = root_clash(cks, &infos, &ls) {
+    if let Some(path) = root_clash(cks, &infos, &ls, &shs) {
         let mut ts = Vec::new();
         ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
         return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
@@ -1154,13 +1267,13 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
     let ghost lab = ls@[0].locals@;
     let ghost a0 = acc@;
     // the root's `checked` line first: the root line's claim names it
-    let c0 = checked_text(&infos[0].path, &infos[0].param_names, &ls[0].locals);
+    let c0 = checked_text(&infos[0].path, &infos[0].param_names, &ls[0].locals, &shs[0]);
     if has_nl(crate::policy::sub(c0.as_slice(), 0, c0.len() - 1).as_slice()) || !no_claim(&c0) || !kind_ok(&c0) {
         return Err(cat(b"a checked line holds a newline: ", infos[0].path.as_slice()));
     }
     one_checked(cks, &infos[0].path, &c0)?;
     proof {
-        assert(c0@ == checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab));
+        assert(c0@ == checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab, shape_declared(*m, *pol, i)));
         assert(c0@.drop_last() =~= c0@.subrange(0, c0@.len() - 1));
         lemma_acc_mono(*m, *pol, acc@, c0);
         lemma_sub_push(acc@, c0);
@@ -1169,10 +1282,11 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
     let mut g: usize = 1;
     while g < infos.len()
         invariant acc_ok(*m, *pol, acc@), ls@.len() == infos@.len(),
-            views(acc@).contains(checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab)),
+            views(acc@).contains(checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab, shape_declared(*m, *pol, i))),
+            shs@.len() == infos@.len(),
         decreases infos.len() - g,
     {
-        let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals);
+        let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals, &shs[g]);
         if cg.len() == 0 || has_nl(crate::policy::sub(cg.as_slice(), 0, cg.len() - 1).as_slice()) || !no_claim(&cg) || !kind_ok(&cg) {
             return Err(cat(b"a checked line holds a newline: ", infos[g].path.as_slice()));
         }
@@ -1185,20 +1299,10 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
         acc.push(cg);
         g += 1;
     }
-    let mut g: usize = 0;
-    while g < infos.len()
-        decreases infos.len() - g,
-    {
-        let mut k: usize = 0;
-        while k < infos[g].declassify_sites.len()
-            invariant g < infos@.len(),
-            decreases infos@[g as int].declassify_sites@.len() - k,
-        {
-            add_site(ds, &infos[g].path, &infos[g].declassify_sites[k]);
-            k += 1;
-        }
-        g += 1;
-    }
+    // CTMIR-A2: the closure's declassify call sites, proved complete for the root line below
+    let ghost a1 = acc@;
+    crate::declass::push_declass(Ghost(*m), Ghost(*pol), Ghost(r@), &p, &infos, acc)?;
+    let ghost ad = acc@;
     let mut l = Vec::new();
     put(&mut l, b"root ");
     put(&mut l, r.as_slice());
@@ -1209,7 +1313,15 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
     if crate::policy::starts_pub(&l, b"bounded ") { return Err(cat(b"a root line looks like a bound: ", r.as_slice())); }
     if crate::policy::starts_pub(&l, b"pass ") { return Err(cat(b"a root line looks like a pass line: ", r.as_slice())); }
     if crate::policy::starts_pub(&l, b"cost-rel ") { return Err(cat(b"a root line looks like a cost-rel line: ", r.as_slice())); }
+    if crate::policy::starts_pub(&l, b"declassify ") { return Err(cat(b"a root line looks like a declassify line: ", r.as_slice())); }
     proof {
+        assert(acc@ == ad);
+        lemma_sub_push(acc@, l);
+        assert forall|g2: int, bb: int| 0 <= g2 < infos@.len() && 0 <= bb < p.fns@[g2].blocks@.len()
+            && #[trigger] crate::declass::is_decl_term(p.fns@[g2].blocks@[bb].term)
+            implies views(acc@.push(l)).contains(declass_line(infos@[g2].path@, bb as nat)) by {}
+        crate::declass::lemma_declass_listed(*m, *pol, r@, p, infos@, views(acc@.push(l)));
+        assert(views(a1).contains(checked_line(fn_path(*m, i), pnames(inst_body(*m, i)->Some_0), lab, shape_declared(*m, *pol, i))));
         assert(l@ =~= root_line(r@));
         assert(l@.drop_last() =~= body);
         assert(l@.subrange(0, 5) =~= b"root "@);
@@ -1307,6 +1419,7 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
             if crate::policy::starts_pub(&l, b"root ") { return Err(cat(b"a bounded line looks like a root line: ", r.as_slice())); }
             if crate::policy::starts_pub(&l, b"pass ") { return Err(cat(b"a bounded line looks like a pass line: ", r.as_slice())); }
             if crate::policy::starts_pub(&l, b"cost-rel ") { return Err(cat(b"a bounded line looks like a cost-rel line: ", r.as_slice())); }
+            if crate::policy::starts_pub(&l, b"declassify ") { return Err(cat(b"a bounded line looks like a declassify line: ", r.as_slice())); }
             proof {
                 assert(l@ =~= bounded_line(r@, deg_spec(*poly), poly_text_spec(*poly, pnames(inst_body(*m, i)->Some_0))));
                 assert(l@.subrange(0, 8) =~= b"bounded "@);
@@ -1726,7 +1839,8 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
     if has_nl(l.as_slice()) { return Err(cat(b"a cost-rel line holds a newline: ", r.as_slice())); }
     let ghost body = l@;
     l.push(10u8);
-    if crate::policy::starts_pub(&l, b"root ") || crate::policy::starts_pub(&l, b"pass ") || crate::policy::starts_pub(&l, b"bounded ") {
+    if crate::policy::starts_pub(&l, b"root ") || crate::policy::starts_pub(&l, b"pass ") || crate::policy::starts_pub(&l, b"bounded ")
+        || crate::policy::starts_pub(&l, b"declassify ") {
         return Err(cat(b"a cost-rel line looks like another claim: ", r.as_slice()));
     }
     proof {
@@ -1788,7 +1902,7 @@ fn pass_line(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(i): Gho
 {
     let l = pass_text(path, steps);
     if !crate::policy::starts_pub(&l, b"pass ") || crate::policy::starts_pub(&l, b"root ") || crate::policy::starts_pub(&l, b"bounded ")
-        || crate::policy::starts_pub(&l, b"cost-rel ") {
+        || crate::policy::starts_pub(&l, b"cost-rel ") || crate::policy::starts_pub(&l, b"declassify ") {
         return Err(cat(b"a pass line does not start `pass `: ", path.as_slice()));
     }
     proof {
@@ -2054,7 +2168,6 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
     let mut keys: Keys = Vec::new();
     match mode {
         Mode::Check => {
-            let mut ds: Declass = Vec::new();
             let mut cks: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
             let mut any = false;
             let mut k: usize = 0;
@@ -2064,20 +2177,11 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             {
                 if has_prefix_root(&pol.roots[k], &m.crate_name) {
                     any = true;
-                    check_root(&m, &pol, &pol.roots[k], &mut keys, &mut acc, &mut ds, &mut cks)?;
+                    check_root(&m, &pol, &pol.roots[k], &mut keys, &mut acc, &mut cks)?;
                 }
                 k += 1;
             }
             if !any { return Err(cat(b"no manifest root for analysed crate ", m.crate_name.as_slice())); }
-            let bs = declass_bodies(&ds);
-            let mut k: usize = 0;
-            while k < bs.len()
-                invariant acc_ok(m, pol, acc@),
-                decreases bs.len() - k,
-            {
-                info(Ghost(m), Ghost(pol), &mut acc, bs[k].as_slice())?;
-                k += 1;
-            }
         },
         Mode::Cost => {
             let mut k: usize = 0;
@@ -2105,6 +2209,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         },
         Mode::Selftest(text) => {
             selftest(&m, &pol, text, &mut keys, &mut acc)?;
+            if !crate::declass::decl_once_exec(&acc) { return Err(cat(b"a declassify line occurs twice", b"")); }
             // in file order, one line per vector (no sort, no dedupe: two vectors may print alike)
             let mut out: Vec<u8> = Vec::new();
             let mut k: usize = 0;
@@ -2144,6 +2249,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         insert_sorted(&mut sorted, copy(&acc[k]));
         k += 1;
     }
+    if !crate::declass::decl_once_exec(&sorted) { return Err(cat(b"a declassify line occurs twice", b"")); }
     let mut out: Vec<u8> = Vec::new();
     let mut k: usize = 0;
     while k < sorted.len()

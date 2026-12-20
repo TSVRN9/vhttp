@@ -99,6 +99,57 @@ pub open spec fn conn_peer_step(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+//# From any state that is one of "Ready", "Send", or "Data Sent", an
+//# application can signal that it wishes to abandon transmission of
+//# stream data.  Alternatively, an endpoint might receive a STOP_SENDING
+//# frame from its peer.  In either case, the endpoint sends a
+//# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
+//# state.
+/// Ruling RSF-R1 (`stream_reset`): our reset of stream `id` from Ready, Send or Data Sent leaves a RESET_STREAM pending
+/// for it (RFC 9000 §19.4), carrying `code` and the final size, the bytes sent (§4.5). From any other state the part
+/// was already reset or finished, and the call changes nothing of it (`conn_peer_step_by`).
+pub open spec fn conn_reset_queued(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
+    old.streams.streams matches Some(s0) ==> match s0.tx_part(id) {
+        Some(p) => p.state() is Ready || p.state() is Send || p.state() is DataSent ==> (new.streams.streams matches Some(
+            s1,
+        ) && s1.reset_pending(id) == Some((code, p.sent_end_spec()))),
+        None => true,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# If an application is no longer interested in the data it is
+//# receiving on a stream, it can abort reading the stream and specify an
+//# application error code.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# STOP_SENDING SHOULD only be sent for a stream that has not been reset
+//# by the peer.
+/// Ruling RSF-R1 (`stream_stop_sending`): our first stop of peer stream `id` while data may still arrive ("Recv" or
+/// "Size Known") leaves a STOP_SENDING pending for it with `code` (RFC 9000 §19.5).
+pub open spec fn conn_stop_queued(old: SpecConn, new: SpecConn, id: u64, code: u64) -> bool {
+    old.streams.streams matches Some(s0) ==> (s0.rx_live(id) && (s0.rx_spec(id).state is Recv || s0.rx_spec(
+        id,
+    ).state is SizeKnown) && !s0.rx_spec(id).stopped ==> (new.streams.streams matches Some(s1) && s1.stop_pending(id)
+        == Some(code)))
+}
+
+/// Ruling RSF-R2 (`stream_stop_sending`): the stop loses no RESET_STREAM pending (RFC 9000 §3.1: only an ACK of it
+/// ends the sending part's wait) and no other stream's STOP_SENDING. Own stream `id`'s own is `conn_stop_queued`'s.
+pub open spec fn conn_stop_kept(old: SpecConn, new: SpecConn, id: u64) -> bool {
+    match old.streams.streams {
+        Some(s0) => match new.streams.streams {
+            Some(s1) => {
+                &&& forall|j: u64| #[trigger] s1.reset_pending(j) == s0.reset_pending(j)
+                &&& forall|j: u64| j != id ==> #[trigger] s1.stop_pending(j) == s0.stop_pending(j)
+            },
+            None => false,
+        },
+        None => true,
+    }
+}
+
 /// QS-4b: `conn_peer_step` for an op that may end stream `fin`'s sending part with our FIN, or stream `rst`'s with our
 /// reset (`stream_write`, `stream_reset`): its streams take a `peer_step_by`.
 pub open spec fn conn_peer_step_by(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>) -> bool {

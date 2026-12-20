@@ -39,8 +39,8 @@ cost=$(sed -n 's/^ct-check: cost \([0-9]*\/[0-9]*\) bounded$/\1/p' "$CT_OUT/ct-c
 [ -n "$cost" ] || { echo "verify.sh: no cost line in ct-check's output" >&2; exit 1; }
 asm=$(sed -n 's/^ct-check: asm: \([0-9]* roots ok, [0-9]* absent\), 0 pending$/\1/p' "$CT_OUT/ct-check.log")
 [ -n "$asm" ] || { echo "verify.sh: no asm line with 0 pending in ct-check's output" >&2; exit 1; }
-# Declassify gate (scripts/declassify-gate.sh): the report's declassify sites, TRUSTED.md's ct-declassify rows and the
-# declassify( lines of crates/crypto/src/ are the same lists.
+# Declassify gate (scripts/declassify-gate.sh): the report's declassify sites (every site the roots reach, by
+# report_sound) and TRUSTED.md's ct-declassify rows are the same list.
 decl=$("$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate") || exit 1
 echo "$decl"
 d=$(printf '%s\n' "$decl" | sed -n 's/^declassify-gate: \([0-9]*\) declassify sites accounted$/\1/p')

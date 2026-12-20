@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -823,6 +823,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_acks_later(now)
     // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
     &&& r is None ==> new.v_probes_out()
+    // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
+    &&& r is None ==> new.v_streams_out()
     // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
     &&& r matches Some(d) ==> forall|i: int|
         0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX
@@ -895,6 +897,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, None, Some(id))
     &&& conn_limits_kept(old, new)
+    &&& conn_reset_queued(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }
@@ -926,6 +929,8 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    &&& conn_stop_queued(old, new, id, code)
+    &&& conn_stop_kept(old, new, id)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }

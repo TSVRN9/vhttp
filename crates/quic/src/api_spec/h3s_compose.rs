@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 use super::conn_step::*;
+#[allow(unused_imports)]
+use crate::conn::*;
 use super::conn_view::SpecConn;
 use super::h3s_ensures::*;
 use super::h3s_view::SpecH3Server;
@@ -136,15 +138,44 @@ pub open spec fn h3s_step_send_response(
 //# code H3_REQUEST_CANCELLED.
 /// ruling REJ-R1: the connection steps of a cancelled request on stream `id` (RFC 9114 §4.1.1,
 /// "abruptly terminating any directions of a stream that are still open"): our sending part reset and the peer's
-/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it.
+/// stopped, both with H3_REQUEST_CANCELLED, then the stream released if h3 let go of it. Ruling RSF-R1: the reset step
+/// leaves RESET_STREAM with H3_REQUEST_CANCELLED pending for `id` unless its sending part was already reset or finished
+/// (`conn_reset_queued`), and the stop step a STOP_SENDING with it while data may still arrive (`conn_stop_queued`).
 pub open spec fn h3s_cancel_mid(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64) -> bool {
     &&& conn_step_stream_reset(c0, ca, id, H3_REQUEST_CANCELLED)
     &&& conn_step_stream_stop_sending(ca, cb, id, H3_REQUEST_CANCELLED)
     &&& (c1 == cb || conn_step_stream_release(cb, c1, id))
 }
 
+/// Ruling RSF-R2: at the end state `c1` the cancelled stream still has its RESET_STREAM (the code and the final size)
+/// and its STOP_SENDING pending, as `conn_reset_queued` (from `c0`) and `conn_stop_queued` (from `ca`, the state the
+/// stop step began in) say, whether or not `id` was released: stop and release keep every pending frame.
 pub open spec fn h3s_cancel_conn(c0: SpecConn, c1: SpecConn, id: u64) -> bool {
-    exists|ca: SpecConn, cb: SpecConn| #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id)
+    exists|ca: SpecConn, cb: SpecConn|
+        #[trigger] h3s_cancel_mid(c0, ca, cb, c1, id) && conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED)
+            && conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED)
+}
+
+/// `h3s_cancel_conn`'s end-state clauses follow from the steps: `conn_step_stream_stop_sending` keeps `reset_pending`
+/// and `conn_step_stream_release` (`release_step`) every pending frame (ruling RSF-R2).
+pub proof fn lemma_cancel_pending(c0: SpecConn, ca: SpecConn, cb: SpecConn, c1: SpecConn, id: u64)
+    requires
+        h3s_cancel_mid(c0, ca, cb, c1, id),
+    ensures
+        conn_reset_queued(c0, c1, id, H3_REQUEST_CANCELLED),
+        conn_stop_queued(ca, c1, id, H3_REQUEST_CANCELLED),
+        h3s_cancel_conn(c0, c1, id),
+{
+    if c1 != cb {
+        match (cb.streams.streams, c1.streams.streams) {
+            (Some(sb), Some(s1)) => {
+                assert(conn_release_step(cb, c1, id));
+                assert forall|j: u64| #[trigger] s1.reset_pending(j) == sb.reset_pending(j) by {}
+                assert forall|j: u64| #[trigger] s1.stop_pending(j) == sb.stop_pending(j) by {}
+            },
+            _ => {},
+        }
+    }
 }
 
 /// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.

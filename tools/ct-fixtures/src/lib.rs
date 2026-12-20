@@ -475,9 +475,9 @@ pub mod fx {
         1
     }
 
-    #[ct::secret(k)]
+    #[ct::secret_shape_public(k)]
     pub fn pos_drop_secret_option(k: Option<Vec<u8>>) -> u8 {
-        // drop glue branches on the variant of a secret: ok under D7, pinned here
+        // drop glue branches on the variant of a secret: ok under D7 once declared shape-public (CTMIR-A1), pinned here
         let _ = &k;
         1
     }

@@ -64,5 +64,7 @@ pub mod taint_acc;
 pub mod taint_ax;
 pub mod taint_heap;
 pub mod taint_vd;
+pub mod shape;
+pub mod declass;
 // the shipped program's MIR reachability (CT-ASM C4b), last for the same reason
 pub mod reach;

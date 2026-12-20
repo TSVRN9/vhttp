@@ -101,8 +101,9 @@ pub open spec fn rx_evs_in_order(packets: Seq<SpecPlain>, evs: Seq<RxRecEv>) -> 
 ///   of the frame's ranges (`rec_acked_batches`);
 /// - if none was newly acknowledged, nothing else changes (A.7 returns; ruling CIMPL-R2, RFC 9002 §6.2.1 read with
 ///   A.7: the backoff is reset by an acknowledgment of a new packet);
-/// - else: an RTT sample when the Largest Acknowledged was newly acknowledged (§5.1), the PTO backoff reset (§6.2.1),
-///   the loss pass (§6.1: a batch of lost records) and the space's loss time (§6.1.2).
+/// - else: an RTT sample when the Largest Acknowledged was newly acknowledged (§5.1) on its path, only if it was sent in
+///   the path's current epoch (RFC 9000 §9.4), the PTO backoff reset (§6.2.1), the loss pass (§6.1: a batch of lost
+///   records) and the space's loss time (§6.1.2).
 pub open spec fn rec_ack_step(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, mad: u64) -> bool {
     exists|m1: SpecRecovery, cnt: nat|
         {
@@ -110,20 +111,32 @@ pub open spec fn rec_ack_step(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a
             &&& if cnt == 0 {
                 n == o
             } else {
-                rec_ack_after(m1, n, k, a, now, mad)
+                rec_ack_after(m1, n, k, a, now, mad, o.backlog.len())
             }
         }
 }
 
-/// What follows the acknowledged batches when one record or more was newly acknowledged.
-pub open spec fn rec_ack_after(m1: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, mad: u64) -> bool {
+/// `s` is the Largest Acknowledged of `a` and a record of an acknowledged batch the call pushed: at index `base` (the
+/// backlog's length before the call) or later in `m`'s backlog.
+pub open spec fn acked_largest(m: SpecRecovery, base: nat, a: SpecAck, s: SpecRecord) -> bool {
+    &&& s.pn == a.largest
+    &&& exists|i: int, x: int|
+        base <= i < m.backlog.len() && 0 <= x < m.backlog[i].records.len() && #[trigger] m.backlog[i].records[x] == s
+}
+
+/// What follows the acknowledged batches (pushed from `base` on) when one record or more was newly acknowledged.
+pub open spec fn rec_ack_after(m1: SpecRecovery, n: SpecRecovery, k: PacketKind, a: SpecAck, now: u64, mad: u64, base: nat) -> bool {
     // `t`: the call's time clamped to the latest send (ruling QC6A2-R4). Tie: `t == max(now, RecSpaces::clock())`
     // (conn/rec_ack.rs `on_ack_frame_rs`); the clock is the stores' latest send time.
     exists|t: u64, m2: SpecRecovery, m3: SpecRecovery, m4: SpecRecovery|
-        t >= now && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t, mad)
+        t >= now && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t, mad, base)
 }
 
-/// `rec_ack_after`'s chain at the clamped time `t`: the sample, the backoff reset, the loss pass, the loss time.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# Packets sent on the old path MUST NOT contribute to
+//# congestion control or RTT estimation for the new path.
+/// `rec_ack_after`'s chain at the clamped time `t`: the sample (RTT half of RFC 9000 §9.4: never from a record of an
+/// earlier epoch of its path), the backoff reset, the loss pass, the loss time.
 pub open spec fn rec_ack_chain(
     m1: SpecRecovery,
     m2: SpecRecovery,
@@ -134,10 +147,13 @@ pub open spec fn rec_ack_chain(
     a: SpecAck,
     t: u64,
     mad: u64,
+    base: nat,
 ) -> bool {
-    // `q`, `latest`: the Largest Acknowledged's path and `t` minus its send time. Tie: `RecSpaces::sent_time_b` finds
-    // the record of `a.largest` in `store(k)` (its `time` and `path`), and the sample is taken iff it is there.
-    &&& (m2 == m1 || exists|q: PathId, latest: u64| #[trigger] rec_step_sample(m1, m2, k, q, latest, a.delay, mad, t))
+    // The sample: from `s`, the Largest Acknowledged's record this call moved to the backlog, on its path, with `t`
+    // minus its send time, and only if `s` was sent in the path's current epoch. Tie: `RecSpaces::sent_time_b` finds
+    // the record of `a.largest` in `store(k)` (its `time`, `path` and `epoch`) before the ranges move it.
+    &&& (m2 == m1 || exists|s: SpecRecord| #[trigger] acked_largest(m1, base, a, s) && s.epoch == m1.cc[s.path].epoch
+        && rec_step_sample(m1, m2, k, s.path, crate::api::recovery::sub0(t, s.time), a.delay, mad, t))
     &&& rec_step_newly(m2, m3)
     // `recs`: the records `on_lost_b` declares lost. Tie: `lost_cut(store(k).ents(), largest_acked, t, delay, n)`
     // (recovery/spaces.rs `on_lost_b`), the packet and time thresholds over the store's records.
@@ -158,12 +174,12 @@ pub proof fn lemma_rec_ack_step_now(o: SpecRecovery, n: SpecRecovery, k: PacketK
     let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o, m1, k, a, cnt) && if cnt == 0 {
         n == o
     } else {
-        rec_ack_after(m1, n, k, a, t, mad)
+        rec_ack_after(m1, n, k, a, t, mad, o.backlog.len())
     };
     if cnt > 0 {
         let (t2, m2, m3, m4) = choose|t2: u64, m2: SpecRecovery, m3: SpecRecovery, m4: SpecRecovery|
-            t2 >= t && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t2, mad);
-        assert(rec_ack_after(m1, n, k, a, now, mad));
+            t2 >= t && #[trigger] rec_ack_chain(m1, m2, m3, m4, n, k, a, t2, mad, o.backlog.len());
+        assert(rec_ack_after(m1, n, k, a, now, mad, o.backlog.len()));
     }
     assert(rec_acked_batches(o, m1, k, a, cnt));
 }

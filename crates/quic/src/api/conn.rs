@@ -1023,7 +1023,6 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
 /// The ops whose witness at an Open, complete connection `z` leaves it as it is, under their requires.
 pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
-    &&& conn_step_poll_transmit(z, z, 0, None)
     &&& next_timeout_ok(z, None)
     &&& conn_step_on_timeout(z, z, 0, sat_rand())
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)

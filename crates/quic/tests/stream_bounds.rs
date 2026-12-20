@@ -1,6 +1,7 @@
 //! Phase 3d stream-layer bounds: the own-uni cap, the connection send-buffer cap (on the send
 //! queues' `max(128, 6·cap)` reservations since 9b2 Task 8, `cap` the queue's fixed `STREAM_SEND_CAP` since the
 //! byteq fill) and the new-data gate on acked + lost ranges.
+use vstd::prelude::Tracked;
 use quic::frame::Frame;
 use quic::send_stream::{MAX_SEND_RANGES, STREAM_SEND_CAP};
 
@@ -52,10 +53,10 @@ fn own_uni_cap() {
     let mut p = peer();
     p.initial_max_streams_uni = 100;
     let mut s = Streams::new(&local(), &p);
-    assert_eq!(s.write(3, b"a", false), Ok(()));
-    assert_eq!(s.write(7, b"a", false), Ok(()));
-    assert_eq!(s.write(11, b"a", false), Ok(()));
-    assert_eq!(s.write(15, b"a", false), Err(()));
+    assert_eq!(s.write_b(3, b"a", false, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.write_b(7, b"a", false, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.write_b(11, b"a", false, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.write_b(15, b"a", false, Tracked::assume_new()), Err(()));
     assert_eq!(s.local_uni_limit(), 100);
 }
 
@@ -67,8 +68,8 @@ fn full_buffer() -> Streams {
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(s.send_room(0), ROOM);
-    assert_eq!(s.write(0, &vec![7u8; ROOM as usize + 1], false), Err(()));
-    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
+    assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize + 1], false, Tracked::assume_new()), Err(()));
+    assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.send_room(0), 0);
     assert_eq!(s.send_capacity(), 2 * ROOM as usize);
     s
@@ -77,14 +78,14 @@ fn full_buffer() -> Streams {
 #[test]
 fn send_buffer_cap() {
     let mut s = full_buffer();
-    assert_eq!(s.write(0, &[7], false), Err(()));
-    assert_eq!(s.write(0, &[], true), Ok(()));
+    assert_eq!(s.write_b(0, &[7], false, Tracked::assume_new()), Err(()));
+    assert_eq!(s.write_b(0, &[], true, Tracked::assume_new()), Ok(()));
 }
 
 #[test]
 fn room_after_ack() {
     let mut s = full_buffer();
-    assert_eq!(s.write(0, &[], true), Ok(()));
+    assert_eq!(s.write_b(0, &[], true, Tracked::assume_new()), Ok(()));
     loop {
         let out = poll(&mut s, 1 << 21);
         if out.is_empty() {
@@ -108,7 +109,7 @@ fn room_after_ack() {
 fn room_after_reset() {
     let mut s = Streams::new(&local(), &peer());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", false)), Ok(()));
-    assert_eq!(s.write(0, &[1; 1000], false), Ok(()));
+    assert_eq!(s.write_b(0, &[1; 1000], false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.send_room(0), ROOM - 1000);
     s.reset(0, 1);
     assert_eq!(s.send_room(0), ROOM);
@@ -129,7 +130,7 @@ fn range_gate_pto_cycles() {
     p.initial_max_stream_data_bidi_local = 1;
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.write(0, &[9; 10_000], true), Ok(()));
+    assert_eq!(s.write_b(0, &[9; 10_000], true, Tracked::assume_new()), Ok(()));
     let mut outstanding: Vec<Frame> = Vec::new();
     let mut hi = 0u64; // end of the highest byte sent: new data starts here
     let mut new_only = 0u32;
@@ -198,12 +199,12 @@ fn held_capacity_within_cap() {
         assert_eq!(feed(&mut s, S(id, 0, b"GET", true)), Ok(()));
         let room = s.send_room(id) as usize;
         if room < W {
-            assert_eq!(s.write(id, &vec![1u8; room + 1], true), Err(()));
+            assert_eq!(s.write_b(id, &vec![1u8; room + 1], true, Tracked::assume_new()), Err(()));
             assert!(s.send_capacity() <= 1 << 20);
             refused += 1;
             continue;
         }
-        assert_eq!(s.write(id, &vec![1u8; W], true), Ok(()));
+        assert_eq!(s.write_b(id, &vec![1u8; W], true, Tracked::assume_new()), Ok(()));
         assert!(s.send_capacity() <= 1 << 20);
         written.push(id);
         let mut held_back = None;
@@ -239,7 +240,7 @@ fn room_refills_as_acks_arrive() {
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(feed(&mut s, S(4, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
+    assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
     assert_eq!((s.send_room(0), s.send_room(4)), (0, ROOM));
     let mut sent = Vec::new();
     loop {
@@ -278,7 +279,7 @@ fn stop_sending_reaps_by_pump() {
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
+    assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
     let mut sent = Vec::new();
     loop {
         let out = poll(&mut s, 280);
@@ -308,6 +309,9 @@ fn stop_sending_reaps_by_pump() {
         s.on_frame_acked(f);
     }
     assert_eq!(s.open_streams(), 1);
+    // Released while the part is still queued: the entry stays until the pump has drained it (M26).
+    s.release(0);
+    assert_eq!(s.open_streams(), 1);
     let mut ev = Vec::new();
     let mut steps = 0;
     while s.stream_backlog() {
@@ -317,10 +321,9 @@ fn stop_sending_reaps_by_pump() {
         let _ = s.deliver_some(4096, &mut ev);
         steps += 1;
     }
-    assert!(steps >= 1, "{steps} steps");
+    // The slot takes more than one step to free (M27: a reap that zeroes the window with nodes left ends the backlog early).
+    assert!(steps >= 2, "{steps} steps");
     s.on_polled_all(&ev);
     assert_eq!(s.send_room(4), ROOM);
-    assert_eq!(s.open_streams(), 1);
-    s.release(0);
     assert_eq!(s.open_streams(), 0);
 }

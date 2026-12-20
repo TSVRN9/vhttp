@@ -41,7 +41,7 @@ fn streams_twins_agree_with_the_old_fns() {
         b.deliver_some_b(1 << 20, &mut eb, Tracked::assume_new());
     }
     assert_eq!(ea, eb);
-    assert_eq!(a.write(3, b"abc", true), b.write_b(3, b"abc", true, Tracked::assume_new()));
+    assert_eq!(a.write_b(3, b"abc", true, Tracked::assume_new()), b.write_b(3, b"abc", true, Tracked::assume_new()));
     a.reset(3, 7);
     b.reset_b(3, 7, Tracked::assume_new());
     let (mut oa, mut ob) = (Vec::new(), Vec::new());
@@ -55,4 +55,21 @@ fn streams_twins_agree_with_the_old_fns() {
     for id in [0, 3, 4] {
         assert_eq!(a.send_room(id), b.send_room(id));
     }
+}
+
+/// RCA 2026-12-13-poll-window-starvation (sanity only, rule 10; the guarantee is `poll_frames_b`'s `tx_due` clause):
+/// a RESET_STREAM pending on the twentieth entry goes out with the first poll, found through the pending set.
+#[test]
+fn reset_past_the_scan_window_goes_out() {
+    let (mut l, p) = params();
+    l.initial_max_streams_bidi = 40;
+    let mut s = Streams::new(&l, &p);
+    let mut ev: Vec<StreamEvent> = Vec::new();
+    for i in 0..20u64 {
+        assert!(s.on_frame_b(&stream(4 * i, 0, b"x", false), &mut ev, Tracked::assume_new()).is_ok());
+    }
+    s.reset_b(4 * 19, 7, Tracked::assume_new());
+    let mut out = Vec::new();
+    s.poll_frames_b(1200, &mut out, Tracked::assume_new());
+    assert!(out.iter().any(|f| matches!(f, Frame::ResetStream { stream_id: 76, error_code: 7, .. })));
 }

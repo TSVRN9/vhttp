@@ -154,7 +154,7 @@ pub const B_PUMP: u64 = 4096;
 /// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
 /// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
 /// frame's removals (`c_ack()` = 94,395); a CRYPTO frame costs at most `13·d + 16,570` (`CryptoStream::on_crypto_c`),
-/// a stream-layer frame `c_srx` (at most `26·d + 103,000`, `streams::lemma_srx_stream`; the implicit opens are most of it), a packet's `validate_hs_path` one retire (1,654). Loose for
+/// a stream-layer frame `c_srx` (at most `26·d + 109,000`, `streams::lemma_srx_stream`; the implicit opens are most of it), a packet's `validate_hs_path` one retire (1,654). Loose for
 /// every frame kind, the ACK's about 2x since scaffold Task 15 (`c_gc` charges a terminal ring's slots, not pages): a
 /// per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
 pub open spec fn c_unit() -> nat {
@@ -2131,6 +2131,8 @@ impl Connection {
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
         &&& r is None ==> new.probes_out()
+        // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
+        &&& r is None ==> new.streams_out()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
             0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX

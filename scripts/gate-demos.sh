@@ -680,7 +680,7 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 # or loop they reach is not, carryover sc-budget-unticked; every other byteq fn is checked, 9b4 review I1):
 # fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
 # Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
-# cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's ByteQueue::push_slice on a
+# cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's CapVec::push_slice on a
 # receiver other than self (9b2 ruling 1; byteq's cost fns stay callees of the unconverted quic files, 9b4 Task 6a), a
 # fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
 # no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
@@ -754,8 +754,8 @@ sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p),
 expect_fail "cost-charge: merge binds rebuild's cost as a plain name" "merge does not bind the cost rebuild returns as Ghost(x)" cc
 cfresh
 once '^} // verus!$' "$ccq/frags/insert.rs"
-sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::queue::ByteQueue, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= byteq::queue::MAX_QUEUE,\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
-expect_fail "cost-charge: a quic receiver call drops byteq's ByteQueue::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
+sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::capvec::CapVec<u8>, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= old(q).cap(),\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
+expect_fail "cost-charge: a quic receiver call drops byteq's CapVec::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
 cfresh
 once '^} // verus!$' "$ccq/frags/insert.rs"
 sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
@@ -1867,25 +1867,33 @@ printf '# only a comment\n' > "$sd/b"
 expect_fail "mutants same: a fresh file with no run lines" "$sd/b has no run lines" python3 -I "$root/tools/mutants.py" same "$sd/a" "$sd/b"
 expect_fail "mutants same: no fresh file" "cannot read" python3 -I "$root/tools/mutants.py" same "$sd/a" "$sd/none"
 
-# declassify gate (scripts/declassify-gate.sh ROOT REPORT GATEDIR): a report site with no TRUSTED.md row; counts that differ; a source
-# line the report lacks; a lost secret label; no report; an empty report; a report without sites.
+# declassify gate (scripts/declassify-gate.sh ROOT REPORT GATEDIR): a report site with no TRUSTED.md row; counts that differ; a site
+# listed twice; a line not in the `declassify <path> bb<k>` form; a row at another source position; a site line missing; a lost
+# secret label; no report; an empty report; a report without sites.
 dg() { "$root/scripts/declassify-gate.sh" "$tmp/dg" "$tmp/dg/report.txt" "$tmp/dg/gate"; }
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
 expect_pass "declassify-gate" dg
-sed -i 's/a::f#1/a::f#2/' "$tmp/dg/report.txt"
-expect_fail "declassify-gate: report site with no TRUSTED.md row" "crypto::a::f#2 has no TRUSTED.md ct-declassify row" dg
+sed -i 's/a::f bb1/a::f bb2/' "$tmp/dg/report.txt"
+expect_fail "declassify-gate: report site with no TRUSTED.md row" "crypto::a::f bb2 has no TRUSTED.md ct-declassify row" dg
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
-printf '| ct-declassify: crypto::a::g#1: y | crates/crypto/src/a.rs:9 | demo | never |\n' >> "$tmp/dg/TRUSTED.md"
+printf '| ct-declassify: crypto::a::g bb1: y | crates/crypto/src/a.rs:9 | demo | never |\n' >> "$tmp/dg/TRUSTED.md"
 expect_fail "declassify-gate: extra TRUSTED.md row" "1 report sites but 2 TRUSTED.md ct-declassify rows" dg
 sed -i '$d' "$tmp/dg/TRUSTED.md"
-printf 'fn h(x: bool) -> bool { crate::ct::declassify(x) }\n' >> "$tmp/dg/crates/crypto/src/a.rs"
-expect_fail "declassify-gate: declassify( line the report lacks" "1 report sites but 2 declassify( lines" dg
+printf 'declassify crypto::a::f bb1\n' >> "$tmp/dg/report.txt"
+expect_fail "declassify-gate: a site listed twice" "2 report sites but 1 TRUSTED.md ct-declassify rows" dg
+fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
+printf 'declassify crypto::a::f#1 crates/crypto/src/a.rs:2\n' >> "$tmp/dg/report.txt"
+expect_fail "declassify-gate: a site keyed by file:line" "is not \`declassify <path> bb<k>\`" dg
+fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
+sed -i 's/a.rs:2 /a.rs:3 /' "$tmp/dg/TRUSTED.md"
+expect_fail "declassify-gate: row at another line" "report site positions and TRUSTED.md rows differ" dg
+fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
+sed -i '/^site /d' "$tmp/dg/report.txt"
+expect_fail "declassify-gate: site line missing" "report site positions and TRUSTED.md rows differ" dg
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
 sed -i 's/secret=d,msg,salt/secret=msg,salt/' "$tmp/dg/report.txt"
 expect_fail "declassify-gate: lost secret label" "rsa_pss_sign_inner lost its secret labels" dg
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
-sed -i 's/a.rs:2 /a.rs:3 /' "$tmp/dg/TRUSTED.md"
-expect_fail "declassify-gate: row at another line" "report sites and TRUSTED.md rows differ" dg
 rm "$tmp/dg/report.txt"
 expect_fail "declassify-gate: no report" "declassify-gate: no $tmp/dg/report.txt" dg
 : > "$tmp/dg/report.txt"

@@ -4,6 +4,7 @@
 //! per doubling (+ `COST_B`), no `realloc`, and a delivering call hands over at most its own input's bytes. Per call
 //! (the allocator is deterministic): no `realloc`, and requested bytes at most `COST_A·d + COST_B`, but for one queue
 //! buffer of a call given bytes (`per_call_ok`).
+use vstd::prelude::Tracked;
 use quic::crypto_stream::CryptoStream;
 use quic::CapVec;
 use quic::recv_stream::{RecvStream, StreamEvent};
@@ -262,7 +263,7 @@ fn write_send_ack(m: usize, r: &mut Run) {
     let s = bytes(m);
     let mut st = SendStream::with_cap(m as u64, m);
     r.call("write", m, || {
-        assert_eq!(st.write(&s, true), Ok(()));
+        assert_eq!(st.write_b(&s, true, Tracked::assume_new()), Ok(()));
         (None, st.buffered())
     });
     let mut more = true;
@@ -373,7 +374,7 @@ fn ack_copies_no_stream_bytes() {
     ];
     for order in orders {
         let mut s = SendStream::with_cap(W as u64, W);
-        assert_eq!(s.write(&bytes(W), true), Ok(()));
+        assert_eq!(s.write_b(&bytes(W), true, Tracked::assume_new()), Ok(()));
         while s.poll_data(1024, u64::MAX).is_some() {}
         let mut bad = Vec::new();
         for &i in &order {
@@ -424,7 +425,7 @@ fn sel_acks(b: usize, m: usize) -> SelRun {
     };
     let data = bytes(b);
     if m > 1 {
-        run.call(|| assert_eq!(s.write(&data, true), Ok(())));
+        run.call(|| assert_eq!(s.write_b(&data, true, Tracked::assume_new()), Ok(())));
         written = b;
     }
     // Sends what it can: 1-byte writes flushed one at a time (at most `MAX_FLUSH` short pieces open), or the backlog.
@@ -432,7 +433,7 @@ fn sel_acks(b: usize, m: usize) -> SelRun {
         if m == 1 && *written < b && s.range_sets().1.is_empty() {
             let fin = *written + 1 == b;
             run.call(|| {
-                assert_eq!(s.write(&[7], fin), Ok(()));
+                assert_eq!(s.write_b(&[7], fin, Tracked::assume_new()), Ok(()));
                 s.flush();
             });
             *written += 1;
@@ -505,7 +506,7 @@ fn stream_reverse_fill() {
 fn reset_allocates_nothing() {
     const W: usize = 1 << 20;
     let mut s = SendStream::with_cap(W as u64, W);
-    assert_eq!(s.write(&bytes(W), false), Ok(()));
+    assert_eq!(s.write_b(&bytes(W), false, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
     while let Some(c) = s.poll_data(256, u64::MAX) {
         p.push((c.off, c.data.len() as u64));

@@ -161,6 +161,9 @@ pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
     &&& tx_kept_but(s0, s1, None)
+    // ruling RSF-R2: no stream's RESET_STREAM or STOP_SENDING pending moves (a part owing a frame is not removed).
+    &&& forall|x: u64| #[trigger] s1.reset_pending(x) == s0.reset_pending(x)
+    &&& forall|x: u64| #[trigger] s1.stop_pending(x) == s0.stop_pending(x)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
 }
@@ -177,6 +180,8 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s2.measure() <= s0.measure(),
         forall|j: u64| #[trigger] s2.rx_trace(j) == s0.rx_trace(j),
         tx_kept_but(s0, s2, None),
+        forall|j: u64| #[trigger] s2.reset_pending(j) == s0.reset_pending(j),
+        forall|j: u64| #[trigger] s2.stop_pending(j) == s0.stop_pending(j),
         forall|j: u64| #[trigger] s2.is_removed(j) == (s0.is_removed(j) || (j == id && s2.is_removed(id))),
         forall|x: u64| #[trigger] s2.is_released(x) == (s0.is_released(x) || (x == id && (id % 4 == 0 || id % 4
             == 2) && s0.rx_live(id))),

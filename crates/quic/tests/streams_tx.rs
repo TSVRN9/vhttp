@@ -1,3 +1,4 @@
+use vstd::prelude::Tracked;
 use quic::codes::*;
 use quic::frame::{parse_frame, serialize_frame, Frame};
 use quic::recv_stream::StreamEvent;
@@ -66,7 +67,7 @@ fn enc(f: &Frame) -> Vec<u8> {
 fn write_and_poll() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, b"hello", true), Ok(()));
+    assert_eq!(s.write_b(0, b"hello", true, Tracked::assume_new()), Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![S(0, 0, b"hello", true)]);
 }
 
@@ -74,16 +75,16 @@ fn local_uni_open_frames() -> Vec<Frame> {
     let mut p = peer();
     p.initial_max_streams_uni = 1;
     let mut s = with(&local(), &p);
-    assert_eq!(s.write(3, &[0x00, 0x04, 0x00], false), Ok(()));
+    assert_eq!(s.write_b(3, &[0x00, 0x04, 0x00], false, Tracked::assume_new()), Ok(()));
     s.flush(3);
     for id in [7, 2, 1, 4, 11] {
-        assert_eq!(s.write(id, b"x", false), Err(()));
+        assert_eq!(s.write_b(id, b"x", false, Tracked::assume_new()), Err(()));
     }
     let out = poll(&mut s, 1200);
     assert_eq!(out, vec![S(3, 0, &[0, 4, 0], false)]);
     assert_eq!(feed(&mut s, Frame::MaxStreams { bidi: false, max: 3 }).0, Ok(()));
-    assert_eq!(s.write(11, b"x", false), Err(()));
-    assert_eq!(s.write(7, b"x", false), Ok(()));
+    assert_eq!(s.write_b(11, b"x", false, Tracked::assume_new()), Err(()));
+    assert_eq!(s.write_b(7, b"x", false, Tracked::assume_new()), Ok(()));
     out
 }
 
@@ -100,8 +101,8 @@ fn tp_direction_mapping_tx() {
     p.initial_max_stream_data_uni = 6;
     let mut s = with(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, b"0123456789", true), Ok(()));
-    assert_eq!(s.write(3, b"abcdefghij", false), Ok(()));
+    assert_eq!(s.write_b(0, b"0123456789", true, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.write_b(3, b"abcdefghij", false, Tracked::assume_new()), Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![S(0, 0, b"0123", false), S(3, 0, b"abcdef", false)]);
     assert_eq!(feed(&mut s, Frame::MaxStreamData { stream_id: 0, max: 10 }).0, Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![S(0, 4, b"456789", true)]);
@@ -113,7 +114,7 @@ fn conn_send_limit() {
     p.initial_max_data = 5;
     let mut s = with(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, b"0123456789", true), Ok(()));
+    assert_eq!(s.write_b(0, b"0123456789", true, Tracked::assume_new()), Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![S(0, 0, b"01234", false)]);
     assert_eq!(feed(&mut s, Frame::MaxData(3)).0, Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![]);
@@ -130,7 +131,7 @@ fn budget() {
     p.initial_max_stream_data_bidi_local = 1000;
     let mut s = with(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, &bytes, false), Ok(()));
+    assert_eq!(s.write_b(0, &bytes, false, Tracked::assume_new()), Ok(()));
     let out = poll(&mut s, 300);
     assert_eq!(out, vec![S(0, 0, &bytes[0..296], false)]);
     let e = enc(&out[0]);
@@ -198,14 +199,14 @@ fn stop_sending_resets() {
         poll(&mut s, 1200),
         vec![Frame::ResetStream { stream_id: 0, error_code: 7, final_size: 0 }]
     );
-    assert_eq!(s.write(0, b"x", true), Err(()));
+    assert_eq!(s.write_b(0, b"x", true, Tracked::assume_new()), Err(()));
 }
 
 fn stop_after_partial_frames() -> Vec<Frame> {
     let mut s = fresh();
     let mut all = Vec::new();
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, b"hello", false), Ok(()));
+    assert_eq!(s.write_b(0, b"hello", false, Tracked::assume_new()), Ok(()));
     s.flush(0);
     let out = poll(&mut s, 1200);
     assert_eq!(out, vec![S(0, 0, b"hello", false)]);
@@ -257,7 +258,7 @@ fn reset_one_direction() {
     let f = Frame::ResetStream { stream_id: 0, error_code: 1, final_size: 3 };
     assert_eq!(s.on_frame(&f, &mut ev).0, Ok(()));
     assert_eq!(ev, vec![D(0, b"GET", false), StreamEvent::Reset { id: 0, code: 1 }]);
-    assert_eq!(s.write(0, b"resp", true), Ok(()));
+    assert_eq!(s.write_b(0, b"resp", true, Tracked::assume_new()), Ok(()));
     assert_eq!(feed(&mut s, Frame::MaxStreamData { stream_id: 0, max: 200 }).0, Ok(()));
     assert_eq!(poll(&mut s, 1200), vec![S(0, 0, b"resp", true)]);
 }
@@ -282,7 +283,7 @@ fn max_streams_credit() {
 fn ack_frees_stream() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)).0, Ok(()));
-    assert_eq!(s.write(0, b"ok", true), Ok(()));
+    assert_eq!(s.write_b(0, b"ok", true, Tracked::assume_new()), Ok(()));
     let out = poll(&mut s, 1200);
     assert_eq!(out.len(), 1);
     s.on_frame_acked(&out[0]);

@@ -4,6 +4,7 @@
 //! bytes, and, for the call that completes a buffered frame of `f` bytes, `fa·f + COST_B` more (`per_call_ok`): `fa` is
 //! `H3_F` for a request stream's frame (QPACK decode expands it), `COST_A` elsewhere.
 //! None is ignored; Task 1 committed them against the pre-9b3 code.
+use vstd::prelude::Tracked;
 use h3::frame::serialize_frame_header;
 use h3::message::RequestHead;
 use h3::qpack::field_section::FieldLine;
@@ -308,7 +309,7 @@ fn feed_request(fr: &[u8], step: usize, tag: &'static str) -> (Run, Vec<ReqEvent
 /// One `on_data` call (no FIN) with its `MAX_REQ_EVENTS` event buffer, which the call's allocations include.
 fn req_call(s: &mut RequestStream, b: &[u8]) -> CapVec<ReqEvent> {
     let mut ev = CapVec::new(MAX_REQ_EVENTS);
-    assert_eq!(s.on_data(b, false, &mut ev).0, Ok(()));
+    assert_eq!(s.on_data_b(b, false, &mut ev, Tracked::assume_new()), Ok(()));
     ev
 }
 
@@ -461,7 +462,7 @@ fn feed_uni(b: &[u8], step: usize, tag: &'static str, done: impl Fn(usize, usize
         r.call(tag, ch.len(), done(i * step, ch.len()), || {
             // `LegacyH3Conn::uni_data`'s per-call event capacity, allocated in the call.
             let mut e = CapVec::new(ch.len() / 3 + 1);
-            assert_eq!(s.on_data(ch, false, &mut seen, &mut e).0, Ok(()));
+            assert_eq!(s.on_data_b(ch, false, &mut seen, &mut e, Tracked::assume_new()), Ok(()));
             ev = e;
             s.buffered_len()
         });
@@ -547,7 +548,7 @@ fn feed_flat(fr: &[u8], step: usize, tag: &'static str) -> (Run, Result<(), h3::
         let mut kept = CapVec::new(0);
         r.call(tag, ch.len(), 0, || {
             let mut ev = CapVec::new(MAX_REQ_EVENTS);
-            res = s.on_data(ch, false, &mut ev).0;
+            res = s.on_data_b(ch, false, &mut ev, Tracked::assume_new());
             kept = ev;
             s.buffered_len()
         });
@@ -564,7 +565,7 @@ fn feed_cuts(fr: &[u8], cuts: &[usize]) -> (Result<(), h3::request::ReqError>, V
     let (mut s, mut all, mut at) = (RequestStream::new(), Vec::new(), 0);
     for &e in cuts.iter().chain([fr.len()].iter()) {
         let mut ev = CapVec::new(MAX_REQ_EVENTS);
-        let res = s.on_data(&fr[at..e], false, &mut ev).0;
+        let res = s.on_data_b(&fr[at..e], false, &mut ev, Tracked::assume_new());
         all.extend(drain(ev));
         at = e;
         if res.is_err() {
@@ -752,7 +753,7 @@ fn settings_bytewise_flat() {
             let mut kept = CapVec::new(0);
             r.call("byte", 1, 0, || {
                 let mut e = CapVec::new(ch.len() / 3 + 1);
-                res = s.on_data(ch, false, &mut seen, &mut e).0;
+                res = s.on_data_b(ch, false, &mut seen, &mut e, Tracked::assume_new());
                 kept = e;
                 s.buffered_len()
             });

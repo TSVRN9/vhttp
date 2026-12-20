@@ -1157,6 +1157,67 @@ impl SendStream {
         }
     }
 
+    /// A lost range or a lone FIN is owed: `poll_data` sends it given room for `want_spec` bytes (or `2 · FLOOR`).
+    pub closed spec fn data_owed_spec(&self) -> bool {
+        !no_data(self.state) && (self.lost@.len() > 0 || (self.fin_owed() && self.sent_end == self.written))
+    }
+
+    /// The bytes `poll_data` sends next if nothing else limits it: the first lost range, else the written bytes not
+    /// yet sent (`want`).
+    pub closed spec fn want_spec(&self) -> u64 {
+        if self.lost@.len() > 0 {
+            (self.lost@[0].1 - self.lost@[0].0) as u64
+        } else {
+            (self.written - self.sent_end) as u64
+        }
+    }
+
+    /// The new-data gate (3d D4) is open.
+    pub closed spec fn new_ok_spec(&self) -> bool {
+        self.acked@.len() < MAX_SEND_RANGES && self.lost@.len() < MAX_SEND_RANGES - self.acked@.len()
+    }
+
+    /// The end of the short piece (below `FLOOR`) `new_len` cuts at `a` bytes: a credit cut, the FIN's end or a flush
+    /// point.
+    pub closed spec fn short_end(&self, a: u64) -> u64 {
+        let off = self.sent_end;
+        if a < self.written - off || (off + a == self.written && self.fin_written) || off + a <= self.flush_to {
+            (off + a) as u64
+        } else if off < self.flush_to {
+            self.flush_to
+        } else {
+            off
+        }
+    }
+
+    /// `new_len`'s piece is non-empty at the stream's own credit: `FLOOR` bytes or more, or a short piece with a slot.
+    pub closed spec fn dat_piece_spec(&self) -> bool {
+        let a = if self.written - self.sent_end <= self.credit.available_spec() {
+            (self.written - self.sent_end) as u64
+        } else {
+            self.credit.available_spec()
+        };
+        a >= FLOOR || (a > 0 && self.short_end(a) > self.sent_end && self.nslots < MAX_FLUSH)
+    }
+
+    /// ruling POLLC-R1: new bytes `poll_data` sends given room and `FLOOR` bytes of connection credit: no lost range,
+    /// the gate open and `new_len`'s piece non-empty (RFC 9000 §4.1: within the stream's credit).
+    pub closed spec fn dat_due_spec(&self) -> bool {
+        &&& !no_data(self.state)
+        &&& self.lost@.len() == 0
+        &&& self.new_ok_spec()
+        &&& self.dat_piece_spec()
+    }
+
+    /// ruling POLLC-R1: a part owing data, or with new bytes due, has an offset to send from and is not done.
+    pub proof fn lemma_due_next(&self)
+        requires
+            self.wf(),
+        ensures
+            (self.data_owed_spec() || self.dat_due_spec()) ==> self.next_off_spec() is Some && !no_data(self.state()),
+    {
+    }
+
     /// `wf` but the sets and the clauses `on_data_acked` restores only at its end.
     closed spec fn core(&self) -> bool {
         &&& self.buf.wf()
@@ -1601,6 +1662,7 @@ impl SendStream {
             r.flush_point() == 0,
             r.td_nodes() == 0,
             r.td_window() == 0,
+            r.pending_reset_spec() is None && !r.data_owed_spec() && !r.dat_due_spec(),
             r.ranges_held() == 0,
     {
         Self::with_cap(max, STREAM_SEND_CAP)
@@ -1627,6 +1689,7 @@ impl SendStream {
             r.flush_point() == 0,
             r.td_nodes() == 0,
             r.td_window() == 0,
+            r.pending_reset_spec() is None && !r.data_owed_spec() && !r.dat_due_spec(),
             r.ranges_held() == 0,
     {
         let r = SendStream {
@@ -1689,81 +1752,13 @@ impl SendStream {
     pub fn is_terminal(&self) -> (r: bool)
         ensures
             r == (self.state() is DataRecvd || self.state() is ResetRecvd),
+            // ruling POLLC-R1: a terminal part owes no frame.
+            r ==> self.pending_reset_spec() is None && !self.data_owed_spec() && !self.dat_due_spec(),
     {
         match self.state {
             SendState::DataRecvd | SendState::ResetRecvd => true,
             _ => false,
         }
-    }
-
-    /// Appends application data, with the FIN if `fin`.
-    pub fn write(&mut self, data: &[u8], fin: bool) -> (r: Result<(), ()>)
-        requires
-            old(self).wf(),
-            old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
-        ensures
-            final(self).cap_spec() == old(self).cap_spec(),
-            final(self).ranges_held() == old(self).ranges_held(),
-            final(self).td_nodes() == old(self).td_nodes(),
-            final(self).td_window() == old(self).td_window(),
-            final(self).wf(),
-            send_step_ok(old(self).state(), final(self).state()),
-            r is Err <==> (!(old(self).state() is Ready || old(self).state() is Send)
-                || old(self).fin_written_spec() || old(self).all_written().len() + data@.len()
-                > VARINT_MAX),
-            r is Err ==> *final(self) == *old(self),
-            r is Ok ==> final(self).buffered_spec() == old(self).buffered_spec() + data@.len(),
-            r is Ok ==> final(self).peak_spec() == if old(self).peak_spec() > 0 || data@.len() > 0 {
-                old(self).cap_spec()
-            } else {
-                0
-            },
-            r is Ok ==> final(self).held_spec() == old(self).held_after(data@.len() as nat),
-            final(self).cap_spec() == old(self).cap_spec(),
-            r is Ok ==> {
-                &&& final(self).all_written() == old(self).all_written() + data@
-                &&& final(self).fin_written_spec() == fin
-                &&& final(self).state() == old(self).state()
-                &&& final(self).sent_end_spec() == old(self).sent_end_spec()
-                &&& final(self).max_spec() == old(self).max_spec()
-                &&& final(self).reset_spec() == old(self).reset_spec()
-            },
-            final(self).flight_spec() == old(self).flight_spec(),
-    {
-        let open = match self.state {
-            SendState::Ready | SendState::Send => true,
-            _ => false,
-        };
-        if !open || self.fin_written || data.len() as u64 > VARINT_MAX - self.written {
-            return Err(());
-        }
-        let ghost aw = self.all_written@;
-        proof {
-            self.buf.lemma_wf();
-        }
-        // The first byte into an empty part makes its queue at the fixed capacity: one allocation and `2·cap` zero-filled
-        // bytes (ruling R8), constant in the state (scaffold spec §6.6).
-        if data.len() > 0 && self.peak == 0 {
-            let ghost v0 = self.buf@;
-            self.buf = ByteQueue::new(self.cap);
-            self.peak = self.cap as u64;
-            assert(self.buf@ =~= v0);
-        }
-        // It fits (the requires); 2 per byte.
-        let Ghost(w) = self.buf.push_slice(data);
-        proof {
-            assert(w == 2 * data@.len());
-        }
-        self.written = self.written + data.len() as u64;
-        self.all_written = Ghost(aw + data@);
-        self.fin_written = fin;
-        proof {
-            assert(self.buf@ =~= self.all_written@.subrange(
-                self.acked_base as int,
-                self.written as int,
-            ));
-        }
-        Ok(())
     }
 
     /// Sets the flush point at the bytes written: new bytes below it go out as a short piece (D10 (c)). O(1).
@@ -2163,6 +2158,8 @@ impl SendStream {
             r.0 > 0 ==> new_ok,
             r.0 > 0 ==> r.0 >= FLOOR || (r.1 && self.nslots < MAX_FLUSH),
             r.1 ==> r.0 > 0,
+            new_ok && conn_avail >= FLOOR && (max_len >= FLOOR || max_len >= self.written - self.sent_end)
+                && self.dat_piece_spec() ==> r.0 > 0,
     {
         proof {
             self.credit.lemma_wf();
@@ -2635,6 +2632,61 @@ impl SendStream {
             },
             _ => None,
         }
+    }
+
+    /// `(pending_reset_spec() is Some, data_owed_spec(), dat_due_spec())` in O(1): the streams' pending index reads
+    /// them at every entry change (ruling POLLC-R1).
+    pub fn due_bits(&self) -> (r: (bool, bool, bool))
+        requires
+            self.wf(),
+        ensures
+            r.0 == (self.pending_reset_spec() is Some),
+            r.1 == self.data_owed_spec(),
+            r.2 == self.dat_due_spec(),
+    {
+        proof {
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+            self.credit.lemma_wf();
+        }
+        let open = match self.state {
+            SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => false,
+            _ => true,
+        };
+        let rp = match self.state {
+            SendState::ResetSent => self.reset_pending && self.reset.is_some(),
+            _ => false,
+        };
+        let nl = self.lost.len();
+        let na = self.acked.len();
+        let owed = self.fin_written && match self.state {
+            SendState::DataSent => self.fin_lost,
+            _ => true,
+        };
+        let own = open && (nl > 0 || (owed && self.sent_end == self.written));
+        let off = self.sent_end;
+        let mut a = self.written - off;
+        let avail = self.credit.available();
+        if a > avail {
+            a = avail;
+        }
+        let piece = if a >= FLOOR {
+            true
+        } else if a > 0 {
+            let e = if a < self.written - off || (off + a == self.written && self.fin_written) || off + a
+                <= self.flush_to {
+                off + a
+            } else if off < self.flush_to {
+                self.flush_to
+            } else {
+                off
+            };
+            e > off && self.nslots < MAX_FLUSH
+        } else {
+            false
+        };
+        let dat = open && nl == 0 && na < MAX_SEND_RANGES as u64 && nl < MAX_SEND_RANGES as u64 - na && piece;
+        (rp, own, dat)
     }
 
     /// The pending RESET_STREAM was sent.
@@ -3324,6 +3376,10 @@ impl SendStream {
             final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
+            // given room for it.
+            (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
+            old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,
             no_data(old(self).state()) ==> r is None,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -3359,6 +3415,10 @@ impl SendStream {
             final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            // ruling POLLC-R1: an owed range or FIN, or new bytes with `FLOOR` bytes of connection credit, goes out
+            // given room for it.
+            (max_len >= 2 * FLOOR || max_len >= old(self).want_spec()) && (old(self).data_owed_spec() || (
+            old(self).dat_due_spec() && conn_avail >= FLOOR)) ==> r is Some,
             no_data(old(self).state()) ==> r is None,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -3546,6 +3606,9 @@ impl SendStream {
             final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            old(self).fin_owed() && old(self).sent_end == old(self).written ==> r is Some,
+            new_ok == old(self).new_ok_spec() && old(self).dat_due_spec() && conn_avail >= FLOOR && (max_len >= FLOOR
+                || max_len >= old(self).written - old(self).sent_end) ==> r is Some,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
             final(self).buffered_spec() == old(self).buffered_spec(),
@@ -3707,11 +3770,12 @@ impl SendStream {
         }
     }
 
-    pub fn want_b(&self, Tracked(bud): Tracked<&mut Budget>) -> u64
+    pub fn want_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),
             old(bud).n() >= c_rs() * (self.ht() + 1),
         ensures
+            r == self.want_spec(),
             old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
     {
         proof {

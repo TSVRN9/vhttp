@@ -261,6 +261,18 @@ impl RecvPns {
         ack_of(self.ranges@, k, delay)
     }
 
+    /// Every candidate ACK fits `FULL_ACK_LEN` bytes, so a packet keeps the rest of its room.
+    pub proof fn lemma_candidate_len(&self, k: nat, delay: u64)
+        requires
+            self.wf(),
+            k < self.range_count(),
+            delay <= VARINT_MAX,
+        ensures
+            spec_ack_bytes(self.ack_candidate(k, delay)).len() <= FULL_ACK_LEN,
+    {
+        lemma_full_ack_fits(self.ranges@, k, delay);
+    }
+
     /// Ranges remembered.
     pub closed spec fn range_count(&self) -> nat {
         self.ranges@.len()
