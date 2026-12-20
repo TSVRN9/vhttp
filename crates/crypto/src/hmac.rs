@@ -78,17 +78,21 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     let mut kb = [0u8; 64];
     let klen: usize = if long { 0 } else { key.len() };
     let mut c: usize = 0;
-    while c < klen
+    // A fixed 64 iterations behind the public guard c < klen; the key's octet is read out of line (`byte_at`).
+    while c < 64
         invariant
-            c <= klen,
+            c <= 64,
             klen <= 64,
             klen == (if long { 0 } else { key@.len() as usize }),
             kb@.len() == 64,
-            forall|i: int| 0 <= i < c ==> kb@[i] == key@[i],
+            forall|i: int| 0 <= i < c && i < klen ==> kb@[i] == key@[i],
+            forall|i: int| klen <= i < 64 ==> kb@[i] == 0u8,
             forall|i: int| c <= i < 64 ==> kb@[i] == 0u8,
-        decreases klen - c,
+        decreases 64 - c,
     {
-        kb[c] = key[c];
+        if c < klen {
+            kb[c] = byte_at(key, c);
+        }
         c += 1;
     }
     let mut ipad = [0u8; 64];

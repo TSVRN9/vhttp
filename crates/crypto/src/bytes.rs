@@ -213,6 +213,31 @@ pub fn copy_at_vec(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     Ghost(work)
 }
 
+/// s[i], out of line: its bounds compare and its load share one index register. Inlined into a copy loop, LLVM
+/// vectorises it or unrolls it with `i + 1` compared and a base advanced by 1, forms CT-ASM does not bound.
+#[ct::secret(s)] #[ct::public(i)]
+#[inline(never)]
+pub(crate) fn byte_at(s: &[u8], i: usize) -> (b: u8)
+    requires
+        i < s@.len(),
+    ensures
+        b == s@[i as int],
+{
+    s[i]
+}
+
+/// dst[k] := v, out of line for the same reason as `byte_at`.
+#[ct::secret(dst, v)] #[ct::public(k)]
+#[inline(never)]
+pub(crate) fn set_byte(dst: &mut [u8], k: usize, v: u8)
+    requires
+        k < old(dst)@.len(),
+    ensures
+        final(dst)@ == old(dst)@.update(k as int, v),
+{
+    dst[k] = v;
+}
+
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
 /// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
@@ -225,10 +250,6 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
 {
     // dst's length is a usize
     let _dl = dst.len();
-    // Dead by the requires; it bounds at and src.len() by dst.len() in the object code (CT-ASM reads the inlined copy).
-    if at > _dl || src.len() > _dl - at {
-        return Ghost(0);
-    }
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
@@ -241,7 +262,7 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
             forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
         decreases src@.len() - j,
     {
-        dst[at + j] = src[j];
+        set_byte(dst, at + j, byte_at(src, j));
         j += 1;
         proof { work = work + 1; }
     }

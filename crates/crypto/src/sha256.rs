@@ -749,19 +749,6 @@ proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat
     ;
 }
 
-// s[i], out of line: its bounds compare and its load use one index register (inlined into an unrolled loop, LLVM
-// compares i + 1 and loads through a base advanced by 1, a form CT-ASM does not bound).
-#[ct::secret(s)] #[ct::public(i)]
-#[inline(never)]
-fn byte_at(s: &[u8], i: usize) -> (b: u8)
-    requires
-        i < s@.len(),
-    ensures
-        b == s@[i as int],
-{
-    s[i]
-}
-
 // FIPS 180-4 §5.1.1, §6.2: SHA-256 of prefix || msg, where prefix is empty or one block
 // (HMAC's padded key).
 #[verifier::spinoff_prover]
