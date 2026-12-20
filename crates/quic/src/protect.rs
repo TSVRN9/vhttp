@@ -904,7 +904,7 @@ pub(crate) proof fn lemma_header_bounds(b: Seq<u8>)
 
 /// What every `rfc_open` result satisfies: a packet number within `PN_MAX`, frames as
 /// `parse_payload` returns them, and an error code of FRAME_ENCODING_ERROR or PROTOCOL_VIOLATION.
-proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
         !pn_exhausted(largest),

@@ -490,4 +490,25 @@ pub open spec fn opt_kp_inv(kp: Option<SpecKeyPhase>) -> bool {
     kp matches Some(k) ==> kp_inv(k)
 }
 
+/// `kp_rx_step` names one successor, `kp_rx_next` (the walk steps the key phase by it).
+pub proof fn lemma_kp_rx_next(
+    old: SpecKeyPhase,
+    new: SpecKeyPhase,
+    r: Option<(u64, Result<Seq<SpecFrame>, u64>, KeySel)>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        kp_rx_step(old, new, r, nn, now, pto) <==> new == kp_rx_next(old, r, nn, now, pto),
+{
+}
+
+/// `kp_tx_step` names one successor, `kp_tx_next` (the seal steps the key phase by it).
+pub proof fn lemma_kp_tx_next(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPacket)
+    ensures
+        kp_tx_step(old, new, p) <==> new == kp_tx_next(old, p),
+{
+}
+
 } // verus!
