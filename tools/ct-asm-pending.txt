@@ -28,7 +28,6 @@ crypto::p256::p256_ecdh	DOM-LEN
 crypto::p256::p256_public_key	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 crypto::sha256::sha256	DOM-LEN
-loader::load::dershape::der_shape_into	INF-REG
 loader::load::pem::pem_text_into	DOM-ELEM
 loader::load::pkcs8::pkcs8_fill_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
