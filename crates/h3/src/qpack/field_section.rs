@@ -1394,8 +1394,8 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
     }
     let n = lines.len();
-    // Over-reserves for few long lines (up to 2,048 slots for one): cat-C15-9b3-slots, folded into
-    // cat-C15-stream-parse (9b5).
+    // Over-reserves for few long lines (up to 2,048 slots for one). No entry point reaches this decoder: the server
+    // decodes with `SectionDec`, which stores each line as it completes; tests use this one as an oracle.
     let cap = if n as u64 <= budget / 32 {
         n
     } else {

@@ -1470,8 +1470,9 @@ pub open spec fn fed(
     &&& rfc_uni_stream(s1.all(), fin, s1.seen_before()) == (s1.emitted(), err_of(r))
     &&& kind_of_bytes(s0.all()) is Undetermined ==> s1.seen_before() == seen0 && seen1 == seen_after(seen0, s1.all())
     &&& !(kind_of_bytes(s0.all()) is Undetermined) ==> s1.seen_before() == s0.seen_before() && seen1 == seen0
-    // `c_uni_frame()·s0.buffered()` is F, linear in the completed frame: F's excess over d is carryover
-    // cat-C15-stream-parse (9b5). No push copies the held bytes: the queue's capacity is fixed at `new`.
+    // `c_uni_frame()·s0.buffered()` is F, linear in the completed frame. No entry point calls this machine (the server's
+    // stream path is incremental, with no F: `H3Api::on_stream_data`'s `x_h3_stream_data`); tests use it as an oracle.
+    // No push copies the held bytes: the queue's capacity is fixed at `new`.
     &&& cost <= c_uni() * (data.len() + 16) + c_uni_frame() * s0.buffered()
     &&& 2 * ev_pairs(views(e1@.skip(e0@.len() as int))) <= data.len() + s0.buffered()
 }

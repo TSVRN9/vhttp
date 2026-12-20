@@ -1163,7 +1163,7 @@ pub fn build_flight(
     // Sized from bounds, not from the transcript's length: `t0` (<= 0x2_0000) and the ServerHello (<= 0x1000) by their
     // bounds, EncryptedExtensions and Certificate by the config (`local_tp`, the chain), then room for the largest
     // CertificateVerify and Finished; its zero-fill (ruling R8), once per handshake, is constant in the state. No cost
-    // is stated on this path (cat-C15-stream-parse, cat-C15-9b4-chain).
+    // is stated on this path: no entry point calls it (the server's flight is `flight_s::build_flight_s_b`, costed).
     let mut t: CapVec<u8> = CapVec::new(0x2_0000 + 0x1000 + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());

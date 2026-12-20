@@ -1331,8 +1331,9 @@ pub open spec fn fed(
     &&& s1.emitted() == s0.emitted() + views(e1@.skip(e0@.len() as int))
     &&& bodies_from(e1@, e0@.len() as int)
     &&& rfc_request_stream(s1.all(), fin) == (concat_bodies(s1.emitted()), err_of(r))
-    // `c_frame()·s0.buffered()` is F, linear in the completed frame: F's excess over d is carryover
-    // cat-C15-stream-parse (9b5). No push copies the held bytes: the queue's capacity is fixed at `new`.
+    // `c_frame()·s0.buffered()` is F, linear in the completed frame. No entry point calls this machine (the server's
+    // stream path is incremental, with no F: `H3Api::on_stream_data`'s `x_h3_stream_data`); tests use it as an oracle.
+    // No push copies the held bytes: the queue's capacity is fixed at `new`.
     &&& cost <= c_req() * (data.len() + 16) + c_frame() * s0.buffered()
     &&& ev_lines(views(e1@.skip(e0@.len() as int))) <= 77 * (data.len() + 16 + s0.buffered())
     &&& nbody(views(e1@.skip(e0@.len() as int))) <= 1
