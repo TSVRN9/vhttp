@@ -386,11 +386,24 @@ pub proof fn lemma_route_retire(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>,
     ensures
         routed_inv(r, clean, l.push(u), routed_seq(live, od, a0.remove(i))),
 {
+    hide(routed_inv);
+    let off: int = if live { 1 } else { 0 };
+    lemma_routed_seq_remove(live, od, a0, i);
+    lemma_route_remove(r, clean, l, routed_seq(live, od, a0), off + i, u);
+}
+
+/// `routed_seq` with the active CID at `i` removed (the original DCID, when live, sits in front).
+proof fn lemma_routed_seq_remove(live: bool, od: Seq<u8>, a0: Seq<LocalEntry>, i: int)
+    requires
+        0 <= i < a0.len(),
+    ensures
+        routed_seq(live, od, a0)[(if live { 1int } else { 0int }) + i] == a0[i].1@,
+        routed_seq(live, od, a0.remove(i)) == routed_seq(live, od, a0).remove((if live { 1int } else { 0int }) + i),
+{
     let off: int = if live { 1 } else { 0 };
     let ra = routed_seq(live, od, a0);
     assert(ra[off + i] == a0[i].1@);
     assert(routed_seq(live, od, a0.remove(i)) =~= ra.remove(off + i));
-    lemma_route_remove(r, clean, l, ra, off + i, u);
 }
 
 /// The Initial keys discarded: the original DCID out of use and its `Remove` logged.
