@@ -97,6 +97,7 @@ quic checked quic::hp::apply_hp secret=buf,hp ret=p
 quic checked quic::hp::first_byte secret=b,m ret=s
 quic checked quic::hp::hp_mask secret=hp,sample ret=s
 quic checked quic::hp::remove_hp_into secret=hp,u ret=p
+quic checked quic::hp::sample16 secret=buf ret=s
 quic checked quic::hp::xor_header secret=buf,m,b0,p ret=p
 quic checked quic::pkt_ct::open_ct_into secret=k,out,u,y ret=s
 quic checked quic::pkt_ct::seal_ct_into secret=k,pn,pn_len,frames,out,u,y ret=p

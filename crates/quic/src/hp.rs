@@ -201,19 +201,43 @@ pub proof fn lemma_hp_frame(pkt: Seq<u8>, pn_offset: nat, mask: Seq<u8>)
 /// header-protection key reaches `aes128_encrypt_block_work` through it).
 #[ct::secret(hp, sample)]
 #[inline(never)]
-pub fn hp_mask(hp: &[u8; 16], sample: &[u8]) -> (m: ([u8; 5], Ghost<nat>))
-    requires
-        sample@.len() == 16,
+pub fn hp_mask(hp: &[u8; 16], sample: &[u8; 16]) -> (m: ([u8; 5], Ghost<nat>))
     ensures
         m.0@ == rfc_hp_mask(hp@, sample@),
         // one AES block (crypto's work units, AEAD-R2)
         m.1@ <= 36289,
 {
     hide(spec_aes128_encrypt);
-    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample);
+    let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample.as_slice());
     let m = [r[0], r[1], r[2], r[3], r[4]];
     assert(m@ =~= r@.take(5));
     (m, w)
+}
+
+/// The 16 bytes at `s`, copied (RFC 9001 §5.4.2's sample); 16 fixed iterations.
+#[ct::secret(buf)] #[ct::public(s)]
+fn sample16(buf: &[u8], s: usize) -> (r: [u8; 16])
+    requires
+        s + 16 <= buf@.len(),
+    ensures
+        r@ == buf@.subrange(s as int, s + 16),
+{
+    let mut r = [0u8; 16];
+    let mut i = 0usize;
+    while i < 16
+        invariant
+            i <= 16,
+            s + 16 <= buf@.len(),
+            r@.len() == 16,
+            forall|j: int| 0 <= j < i ==> r@[j] == buf@[s + j],
+        decreases 16 - i,
+    {
+        assert(s + i < buf.len());
+        r[i] = buf[s + i];
+        i += 1;
+    }
+    assert(r@ =~= buf@.subrange(s as int, s + 16));
+    r
 }
 
 proof fn bv_first_byte_ct(b: u8, m: u8)
@@ -322,7 +346,7 @@ pub fn apply_hp(buf: &mut [u8], start: usize, pn_offset: usize, hp: &[u8; 16]) -
     let ghost w = buf@.skip(start as int);
     let _len = buf.len();
     let s = start + pn_offset + 4;
-    let (m, wm) = hp_mask(hp, slice_subrange(&*buf, s, s + 16));
+    let (m, wm) = hp_mask(hp, &sample16(&*buf, s));
     assert(buf@.subrange(s as int, s + 16) =~= rfc_sample(w, pn_offset as nat));
     let b = buf[start];
     proof {
@@ -371,7 +395,7 @@ pub fn remove_hp_into(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], u: &mut [u8])
     hide(spec_aes128_encrypt);
     let _len = pkt.len();
     let s = pn_offset + 4;
-    let (m, Ghost(wm)) = hp_mask(hp, slice_subrange(pkt, s, s + 16));
+    let (m, Ghost(wm)) = hp_mask(hp, &sample16(pkt, s));
     let b0 = first_byte(pkt[0], m[0]);
     proof {
         bv_pn_len(b0);
