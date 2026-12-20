@@ -514,26 +514,36 @@ pub open spec fn wrap_cong(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LC<EV>> {
     }
 }
 
+/// `p_rem`'s AND rows: `Post(d) - Pre(d) <= 0`, `Post(d) <= 2^q - 1`, and `Post(d) ≡ Pre(d) (mod 2^q)`.
+pub open spec fn rem_r1(i: Instr, a: AbsSt, b: AbsSt) -> (Seq<LF<EV>>, Seq<LC<EV>>) {
+    match andm(i) {
+    Some((d, q)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
+        let x = d2(EV::Post(Var::G(d)), EV::Pre(Var::G(d)));
+        (seq![LF { ts: x, c: 0 }, LF { ts: seq![(EV::Post(Var::G(d)), 1int)], c: -(pow2(q) - 1) }], seq![LC { ts: x, t: q, r: 0 }])
+    } else {
+        (seq![], seq![])
+    },
+    None => (seq![], seq![]),
+}
+}
+
+/// `p_rem`'s shift rows: `2^k Post(d) - Pre(d)` in `[0, 2^k - 1]`.
+pub open spec fn rem_r2(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LF<EV>> {
+    match (shr_t(i), wd(i)) {
+    (Some(t), Some(d)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
+        let m = pow2(t as nat) as int;
+        let x = seq![(EV::Post(Var::G(d)), m), (EV::Pre(Var::G(d)), -1int)];
+        seq![LF { ts: x, c: 0 }, LF { ts: sc(x, -1), c: -(m - 1) }]
+    } else {
+        seq![]
+    },
+    _ => seq![],
+}
+}
+
 pub open spec fn p_rem(i: Instr, a: AbsSt, b: AbsSt) -> Prem {
-    let r1 = match andm(i) {
-        Some((d, q)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
-            let x = d2(EV::Post(Var::G(d)), EV::Pre(Var::G(d)));
-            (seq![LF { ts: x, c: 0 }, LF { ts: seq![(EV::Post(Var::G(d)), 1int)], c: -(pow2(q) - 1) }], seq![LC { ts: x, t: q, r: 0 }])
-        } else {
-            (seq![], seq![])
-        },
-        None => (seq![], seq![]),
-    };
-    let r2 = match (shr_t(i), wd(i)) {
-        (Some(t), Some(d)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
-            let m = pow2(t as nat) as int;
-            let x = seq![(EV::Post(Var::G(d)), m), (EV::Pre(Var::G(d)), -1int)];
-            seq![LF { ts: x, c: 0 }, LF { ts: sc(x, -1), c: -(m - 1) }]
-        } else {
-            seq![]
-        },
-        _ => seq![],
-    };
+    let r1 = rem_r1(i, a, b);
+    let r2 = rem_r2(i, a, b);
     let r4 = rem_and(i, a, b);
     Prem { pi: r1.0 + r2 + r4.0, pe: seq![], pc: r1.1 + wrap_cong(i, a, b) + r4.1 }
 }

@@ -725,54 +725,78 @@ proof fn lemma_p_rem_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures prem_holds(nu2(e, f, a, s, succ[j].1, t), p_rem(i, a, succ[j].1)),
 {
+    lemma_p_rem_pi(e, f, pc, a, s, i, n, succ, t, j);
+    lemma_p_rem_pc(e, f, pc, a, s, i, n, succ, t, j);
+}
+
+/// `lemma_p_rem_at`'s rows (split for rlimit).
+/// `rem_r1`'s rows and congruence hold (split from `lemma_p_rem_at` for rlimit).
+proof fn lemma_p_rem_r1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures
+        forall|q: int| 0 <= q < rem_r1(i, a, succ[j].1).0.len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] rem_r1(i, a, succ[j].1).0[q]),
+        forall|q: int| 0 <= q < rem_r1(i, a, succ[j].1).1.len() ==> gcong(nu2(e, f, a, s, succ[j].1, t), #[trigger] rem_r1(i, a, succ[j].1).1[q]),
+{
     hide(gctx);
     let b = succ[j].1;
-    let nn = nu2(e, f, a, s, b, t);
+    if let Some((d, qq)) = andm(i) {
+        if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r1(e, f, pc, a, s, i, n, succ, t, j, d, qq); }
+    }
+}
+
+/// `rem_r2`'s rows hold (split from `lemma_p_rem_at` for rlimit).
+proof fn lemma_p_rem_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures forall|q: int| 0 <= q < rem_r2(i, a, succ[j].1).len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] rem_r2(i, a, succ[j].1)[q]),
+{
+    hide(gctx);
+    let b = succ[j].1;
+    if let (Some(k), Some(d)) = (shr_t(i), wd(i)) {
+        if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r2(e, f, pc, a, s, i, n, succ, t, j, d, k); }
+    }
+}
+
+/// `lemma_p_rem_at`'s rows (split for rlimit).
+proof fn lemma_p_rem_pi(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures forall|q: int| 0 <= q < p_rem(i, a, succ[j].1).pi.len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] p_rem(i, a, succ[j].1).pi[q]),
+{
+    hide(gctx);
+    let b = succ[j].1;
+    let nn = nu2(e, f, a, s, succ[j].1, t);
     let p = p_rem(i, a, b);
-    let r1 = match andm(i) {
-        Some((d, q)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
-            let x = d2(EV::Post(Var::G(d)), EV::Pre(Var::G(d)));
-            (seq![LF { ts: x, c: 0 }, LF { ts: seq![(EV::Post(Var::G(d)), 1int)], c: -(pow2(q) - 1) }], seq![LC { ts: x, t: q, r: 0 }])
-        } else {
-            (seq![], seq![])
-        },
-        None => (seq![], seq![]),
-    };
-    let r2 = match (shr_t(i), wd(i)) {
-        (Some(k), Some(d)) => if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) {
-            let m = pow2(k as nat) as int;
-            let x = seq![(EV::Post(Var::G(d)), m), (EV::Pre(Var::G(d)), -1int)];
-            seq![LF { ts: x, c: 0 }, LF { ts: sc(x, -1), c: -(m - 1) }]
-        } else {
-            seq![]
-        },
-        _ => seq![],
-    };
-    let wc = wrap_cong(i, a, b);
+    let r1 = rem_r1(i, a, b);
+    let r2 = rem_r2(i, a, b);
     let r4 = rem_and(i, a, b);
-    assert(p.pi == r1.0 + r2 + r4.0 && p.pc == r1.1 + wc + r4.1 && p.pe.len() == 0);
+    lemma_p_rem_r1(e, f, pc, a, s, i, n, succ, t, j);
+    lemma_p_rem_r2(e, f, pc, a, s, i, n, succ, t, j);
     crate::gdom_edge_and::lemma_edge_and(e, f, pc, a, s, i, n, succ, t, j);
-    assert forall|q: int| 0 <= q < r1.0.len() implies gholds(nn, #[trigger] r1.0[q]) by {
-        if let Some((d, qq)) = andm(i) {
-            if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r1(e, f, pc, a, s, i, n, succ, t, j, d, qq); }
-        }
-    }
-    assert forall|q: int| 0 <= q < r1.1.len() implies gcong(nn, #[trigger] r1.1[q]) by {
-        if let Some((d, qq)) = andm(i) {
-            if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r1(e, f, pc, a, s, i, n, succ, t, j, d, qq); }
-        }
-    }
-    assert forall|q: int| 0 <= q < r2.len() implies gholds(nn, #[trigger] r2[q]) by {
-        if let (Some(k), Some(d)) = (shr_t(i), wd(i)) {
-            if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r2(e, f, pc, a, s, i, n, succ, t, j, d, k); }
-        }
-    }
-    lemma_r3(e, f, pc, a, s, i, n, succ, t, j);
+    assert(p.pi == r1.0 + r2 + r4.0);
     assert forall|q: int| 0 <= q < p.pi.len() implies gholds(nn, #[trigger] p.pi[q]) by {
         if q < r1.0.len() { assert(p.pi[q] == r1.0[q]); }
         else if q < r1.0.len() + r2.len() { assert(p.pi[q] == r2[q - r1.0.len()]); }
         else { assert(p.pi[q] == r4.0[q - r1.0.len() - r2.len()]); }
     }
+}
+
+/// `lemma_p_rem_at`'s congruences and empty equalities (split for rlimit).
+proof fn lemma_p_rem_pc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
+    requires gctx(e, f, pc, a, s, i, n, succ, t, j),
+    ensures
+        p_rem(i, a, succ[j].1).pe.len() == 0,
+        forall|q: int| 0 <= q < p_rem(i, a, succ[j].1).pc.len() ==> gcong(nu2(e, f, a, s, succ[j].1, t), #[trigger] p_rem(i, a, succ[j].1).pc[q]),
+{
+    hide(gctx);
+    let b = succ[j].1;
+    let nn = nu2(e, f, a, s, succ[j].1, t);
+    let p = p_rem(i, a, b);
+    let r1 = rem_r1(i, a, b);
+    let wc = wrap_cong(i, a, b);
+    let r4 = rem_and(i, a, b);
+    lemma_p_rem_r1(e, f, pc, a, s, i, n, succ, t, j);
+    crate::gdom_edge_and::lemma_edge_and(e, f, pc, a, s, i, n, succ, t, j);
+    lemma_r3(e, f, pc, a, s, i, n, succ, t, j);
+    assert(p.pc == r1.1 + wc + r4.1 && p.pe.len() == 0);
     assert forall|q: int| 0 <= q < p.pc.len() implies gcong(nn, #[trigger] p.pc[q]) by {
         if q < r1.1.len() { assert(p.pc[q] == r1.1[q]); }
         else if q < r1.1.len() + wc.len() { assert(p.pc[q] == wc[q - r1.1.len()]); }
