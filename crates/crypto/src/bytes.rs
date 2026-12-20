@@ -225,6 +225,10 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
 {
     // dst's length is a usize
     let _dl = dst.len();
+    // Dead by the requires; it bounds at and src.len() by dst.len() in the object code (CT-ASM reads the inlined copy).
+    if at > _dl || src.len() > _dl - at {
+        return Ghost(0);
+    }
     let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
