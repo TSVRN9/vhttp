@@ -10,6 +10,7 @@
 pub mod backlog;
 pub mod compose;
 pub mod cost;
+pub mod critic;
 pub mod handler;
 pub mod io;
 pub mod master;

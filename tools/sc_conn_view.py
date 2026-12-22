@@ -854,6 +854,8 @@ def main():
         o.append('')
     o.append('} // verus!')
     # A child module sees the closed bodies (Rust privacy): ConnApi's satisfiability lemmas live there (Task 20).
+    o += ['', '/// Findings against the relations over the closed bodies above (`shell::critic` holds the server\'s).',
+          '#[cfg(verus_keep_ghost)]', 'pub mod critic;']
     o += ['', '/// `ConnApi`\'s satisfiability lemmas (api/conn.rs `sat_ConnApi`), which read the closed bodies above.',
           '#[cfg(verus_keep_ghost)]', 'pub mod sat;',
           '', '/// The composition lemmas over the closed bodies above (transitivity, `keeps_later` opened; Task 23).',
