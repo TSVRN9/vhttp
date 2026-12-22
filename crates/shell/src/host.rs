@@ -1058,6 +1058,7 @@ impl<S: Sys> Io for Host<S> {
         proof {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), send_call(self.t.sock(), to, d@, r));
+            lemma_seen_push(l0, send_call(self.t.sock(), to, d@, r));
         }
         r >= 0 && r as u64 == d.len() as u64
     }
@@ -1077,6 +1078,7 @@ impl<S: Sys> Io for Host<S> {
         proof {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), clock_call((s, ns)));
+            lemma_reads_clock(l0, (s, ns));
         }
         micros_x(s, ns)
     }
