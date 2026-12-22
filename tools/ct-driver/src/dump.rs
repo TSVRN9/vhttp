@@ -32,7 +32,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::Path;
 use rustc_middle::mono::{CollectionMode, MonoItem};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::mir::interpret::CTFE_ALLOC_SALT;
+use rustc_middle::ty::{EarlyBinder, TyCtxt, TypingEnv};
 use rustc_public::mir::{CastKind, PointerCoercion, StatementKind};
 use rustc_public::rustc_internal::{internal, stable};
 use rustc_public::CrateItem;
@@ -48,15 +49,19 @@ struct Dump {
     seen_inst: HashSet<Instance>, seen_call: HashSet<Ty>, seen_drop: HashSet<Ty>, seen_ty: HashSet<Ty>,
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
     adt_fields: HashMap<Ty, Vec<Ty>>,
-    /// `CT_LAYOUTS=all`: `layouts` also has each local's type and what it holds, for `ctmir::sem_eff`.
-    all_layouts: bool,
+    /// `CT_LAYOUTS=all`, the tables of `ctmir::sem_eff` (docs/x86/mir.md §4): `layouts` also has each local's, constant's and
+    /// intrinsic's type argument's type and what it holds, `calls` each reified type, `allocs` the vtable of each unsizing and
+    /// each static's initial value, `insts` each function an allocation points to, and a constructor has its body.
+    all: bool,
+    /// `CT_LAYOUTS=all`: the reified types with the instance each becomes, in the order met.
+    fn_ptrs: Vec<(Ty, Option<Instance>)>,
     inst_work: Vec<Instance>, ty_work: Vec<Ty>, alloc_work: Vec<AllocId>, lay_work: Vec<Ty>,
 }
 
 /// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
 /// fails, leaving only `mir-<file>.json.tmp`.
 pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String]) -> Result<(), String> {
-    let mut d = Dump { all_layouts: std::env::var("CT_LAYOUTS").is_ok_and(|v| v == "all"), ..Dump::default() };
+    let mut d = Dump { all: std::env::var("CT_LAYOUTS").is_ok_and(|v| v == "all"), ..Dump::default() };
     // rustc's codegen set (the query codegen reads next in this invocation), in its CGU order, each instance once.
     let (mut mono, mut statics, mut asms) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen_mono = HashSet::new();
@@ -144,7 +149,8 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         let (def, name, inst) = (js!(item.def_id()), js!(item.name()), js!(inst.map(|i| i.def)));
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }
-    d.run()?;
+    d.run(tcx)?;
+    d.reified_calls();
     // each instance's def path in its defining crate (no re-exports) and its parent's `DefKind` (raw), after `krate`: the first `,"kind":` of a row is
     // its key (a JSON string value escapes its quotes)
     for (row, def) in d.insts.iter_mut().zip(d.inst_defs.iter()) {
@@ -470,12 +476,12 @@ fn crates(tcx: TyCtxt<'_>) -> Vec<String> {
 }
 
 impl Dump {
-    fn run(&mut self) -> Result<(), String> {
+    fn run(&mut self, tcx: TyCtxt<'_>) -> Result<(), String> {
         loop {
             if let Some(i) = self.inst_work.pop() {
-                self.instance(i)?;
+                self.instance(tcx, i)?;
             } else if let Some(a) = self.alloc_work.pop() {
-                self.global(a);
+                self.global(tcx, a);
             } else if let Some(t) = self.ty_work.pop() {
                 self.ty(t);
             } else {
@@ -492,10 +498,12 @@ impl Dump {
     }
 
     fn alloc(&mut self, a: &Allocation) {
-        for (_, p) in &a.provenance.ptrs {
-            if self.seen_alloc.insert(p.0) {
-                self.alloc_work.push(p.0);
-            }
+        a.provenance.ptrs.iter().for_each(|(_, p)| self.alloc_id(p.0));
+    }
+
+    fn alloc_id(&mut self, a: AllocId) {
+        if self.seen_alloc.insert(a) {
+            self.alloc_work.push(a);
         }
     }
 
@@ -506,16 +514,17 @@ impl Dump {
         }
     }
 
-    fn instance(&mut self, i: Instance) -> Result<(), String> {
+    fn instance(&mut self, tcx: TyCtxt<'_>, i: Instance) -> Result<(), String> {
         // a virtual dispatch has no MIR of its own, and rustc_public's query for it ICEs
         let body = if matches!(i.kind, InstanceKind::Virtual { .. }) { None } else { i.body() };
-        if self.all_layouts {
+        let body = if self.all && body.is_none() { ctor(tcx, i) } else { body };
+        if self.all {
             body.iter().flat_map(|b| b.locals()).for_each(|l| self.lay(l.ty));
         }
         let sig = i.ty().kind().fn_sig().map(|s| s.skip_binder());
         let _ = sig.visit(self);
         if let Some(b) = &body {
-            self.body(b)?;
+            self.body(tcx, b)?;
         }
         let (id, def, name, key) = (js!(i.def), js!(i.def.def_id()), js!(i.name()), js!(ct_key(&i)));
         let (krate, kind, body, sig) = (js!(i.def.krate().name), js!(i.kind), js!(body), js!(sig));
@@ -526,7 +535,7 @@ impl Dump {
     }
 
     /// Every id in `b`, and a `calls`/`drops` row per `FnDef`-typed callee and dropped type, over all blocks.
-    fn body(&mut self, b: &Body) -> Result<(), String> {
+    fn body(&mut self, tcx: TyCtxt<'_>, b: &Body) -> Result<(), String> {
         self.visit_body(b);
         for l in b.locals() {
             self.span(l.span); // `super_local_decl` passes it only as a `Location`
@@ -535,7 +544,11 @@ impl Dump {
             for st in &blk.statements {
                 // a fn item or closure reified to a fn pointer: the instance it becomes (`resolve_for_fn_ptr`, or the
                 // `FnOnce` instance rustc's collector takes for a closure)
-                let StatementKind::Assign(_, Rvalue::Cast(CastKind::PointerCoercion(pc), op, _)) = &st.kind else { continue };
+                let StatementKind::Assign(_, Rvalue::Cast(CastKind::PointerCoercion(pc), op, to)) = &st.kind else { continue };
+                if self.all && matches!(pc, PointerCoercion::Unsize) {
+                    let t = op.ty(b.locals()).map_err(|e| format!("unsized operand type: {e}"))?;
+                    self.vtable(tcx, t, *to);
+                }
                 if !matches!(pc, PointerCoercion::ReifyFnPointer(_) | PointerCoercion::ClosureFnPointer(_)) {
                     continue;
                 }
@@ -551,6 +564,9 @@ impl Dump {
                 };
                 r.into_iter().for_each(|r| self.inst(r));
                 self.reifies.push(format!(r#"{{"fn_ty":{},"inst":{}}}"#, js!(t), js!(r.map(|r| r.def))));
+                if self.all {
+                    self.fn_ptrs.push((t, r));
+                }
             }
             match &blk.terminator.kind {
                 TerminatorKind::Call { func, .. } => {
@@ -563,9 +579,10 @@ impl Dump {
                     }
                     let r = Instance::resolve(def, args).ok();
                     r.into_iter().for_each(|r| self.inst(r));
-                    let (fn_ty, def_name, args, r) = (js!(t), js!(def.name()), js!(args), js!(r.map(|r| r.def)));
-                    let row = format!(r#"{{"fn_ty":{fn_ty},"def":{},"def_name":{def_name},"args":{args},"resolved":{r}}}"#, js!(def));
-                    self.calls.push(row);
+                    if self.all && r.is_some_and(|r| r.kind == InstanceKind::Intrinsic) {
+                        args.0.iter().filter_map(|a| a.ty()).for_each(|t| self.lay(*t)); // `size_of_val::<T>`, ..
+                    }
+                    self.calls.push(call_row(t, &js!(def), &def.name(), args, r));
                 }
                 TerminatorKind::Drop { place, .. } => {
                     let t = place.ty(b.locals()).map_err(|e| format!("dropped place type: {e}"))?;
@@ -582,6 +599,28 @@ impl Dump {
             }
         }
         Ok(())
+    }
+
+    /// The vtable row of an unsizing cast from `s` to `t` (raw.rs `vtable_pair`): the symbolic allocation a constant of these types has.
+    fn vtable(&mut self, tcx: TyCtxt<'_>, s: Ty, t: Ty) {
+        let Some((s, t)) = crate::raw::vtable_pair(tcx, internal(tcx, s), internal(tcx, t)) else { return };
+        let rustc_middle::ty::TyKind::Dynamic(preds, ..) = *t.kind() else { return };
+        self.alloc_id(stable(tcx.reserve_and_set_vtable_alloc(s, preds, CTFE_ALLOC_SALT)));
+    }
+
+    /// `calls`, after `run`: a row for each reified type no call named. A called and reified type keeps its call's row.
+    fn reified_calls(&mut self) {
+        for (t, r) in std::mem::take(&mut self.fn_ptrs) {
+            if !self.seen_call.insert(t) {
+                continue;
+            }
+            let row = match t.kind().rigid() {
+                Some(RigidTy::FnDef(def, args)) => call_row(t, &js!(def), &def.name(), args, r),
+                Some(RigidTy::Closure(def, args)) => call_row(t, &js!(def), &def.name(), args, r),
+                _ => continue,
+            };
+            self.calls.push(row);
+        }
     }
 
     fn ty(&mut self, t: Ty) {
@@ -624,6 +663,14 @@ impl Dump {
         }
     }
 
+    /// The types of a closure's captures: its last generic argument, a tuple.
+    fn upvars(&mut self, t: Ty) -> Vec<Ty> {
+        let kind = t.kind();
+        let Some(RigidTy::Closure(_, args)) = kind.rigid() else { return vec![] };
+        let last = args.0.last().and_then(|a| a.ty().copied());
+        last.into_iter().flat_map(|t| match t.kind().rigid() { Some(RigidTy::Tuple(ts)) => ts.clone(), _ => vec![] }).collect()
+    }
+
     /// `layouts`, after `run` (`adt_fields` complete): each allocated constant's type, then the types a value holds.
     /// Not `FnPtr` or `Dynamic`: they hold no value and sit under a binder, where `layout` ICEs on escaping bound vars.
     fn layouts(&mut self) {
@@ -635,14 +682,39 @@ impl Dump {
                 Some(RigidTy::Tuple(ts)) => ts.clone(),
                 Some(RigidTy::Array(e, _) | RigidTy::Slice(e) | RigidTy::Pat(e, _)) => vec![*e],
                 Some(RigidTy::Ref(_, e, _) | RigidTy::RawPtr(e, _)) => vec![*e],
+                Some(RigidTy::Closure(..)) if self.all => self.upvars(t),
                 _ => vec![],
             };
             held.into_iter().for_each(|k| self.lay(k));
         }
     }
 
-    fn global(&mut self, a: AllocId) {
-        let g = GlobalAlloc::from(a);
+    /// The row of `a`. Under `CT_LAYOUTS=all` a vtable is `VTable(type, trait object type)`, by type id, and its memory is the next
+    /// row; a static that is neither thread-local nor foreign is its initial value (`Mut`: `static mut`, or interior mutability).
+    fn global(&mut self, tcx: TyCtxt<'_>, a: AllocId) {
+        use rustc_middle::mir::interpret::GlobalAlloc as G;
+        let mut g = GlobalAlloc::from(a);
+        if self.all {
+            match tcx.global_alloc(internal(tcx, a)) {
+                G::VTable(t, preds) => {
+                    let (c, d): (Ty, Ty) = (stable(t), stable(rustc_middle::ty::Ty::new_dynamic(tcx, preds, tcx.lifetimes.re_erased)));
+                    let _ = (Visitor::visit_ty(self, &c), Visitor::visit_ty(self, &d));
+                    self.allocs.push(format!(r#"{{"id":{},"alloc":{{"VTable":[{},{}]}}}}"#, js!(a), js!(c), js!(d)));
+                    // trait object types that differ in auto traits have one vtable: its second row is a copy with its own id
+                    let mem = tcx.vtable_allocation((t, preds.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p))));
+                    let id: AllocId = stable(mem);
+                    let id = if self.seen_alloc.insert(id) { id } else { stable(tcx.reserve_and_set_memory_alloc(tcx.global_alloc(mem).unwrap_memory())) };
+                    return self.global(tcx, id);
+                }
+                G::Static(def) if !tcx.is_thread_local_static(def) && !tcx.is_foreign_item(def) => {
+                    if let Ok(m) = tcx.eval_static_initializer(def) {
+                        g = GlobalAlloc::Memory(stable(m));
+                    }
+                }
+                G::Function { instance } => self.inst(stable(instance)),
+                _ => {}
+            }
+        }
         match &g {
             GlobalAlloc::Memory(m) => self.alloc(m),
             GlobalAlloc::VTable(t, tr) => {
@@ -654,6 +726,24 @@ impl Dump {
         }
         self.allocs.push(format!(r#"{{"id":{},"alloc":{}}}"#, js!(a), js!(g)));
     }
+}
+
+/// A `calls` row.
+fn call_row(t: Ty, def: &str, name: &str, args: &GenericArgs, r: Option<Instance>) -> String {
+    let (fn_ty, name, args, r) = (js!(t), js!(name), js!(args), js!(r.map(|r| r.def)));
+    format!(r#"{{"fn_ty":{fn_ty},"def":{def},"def_name":{name},"args":{args},"resolved":{r}}}"#)
+}
+
+/// The body of a tuple struct's or variant's constructor as a function (rustc's shim, `build_adt_ctor`): `instance_mir` has it
+/// for any crate, `Instance::body` only says whether optimized MIR exists.
+fn ctor(tcx: TyCtxt<'_>, i: Instance) -> Option<Body> {
+    let i = internal(tcx, i);
+    let fun = rustc_hir::def::CtorKind::Fn;
+    if !matches!(i.def, rustc_middle::ty::InstanceKind::Item(d) if matches!(tcx.def_kind(d), rustc_hir::def::DefKind::Ctor(_, k) if k == fun)) {
+        return None;
+    }
+    let body = EarlyBinder::bind(tcx, tcx.instance_mir(i.def).clone());
+    Some(stable(&i.instantiate_mir_and_normalize_erasing_regions(tcx, TypingEnv::fully_monomorphized(), body)))
 }
 
 /// The type-level walk: records each Ty and TyConst once; `run` expands a Ty's kind later.
@@ -696,6 +786,8 @@ impl MirVisitor for Dump {
         if let ConstantKind::Allocated(a) = c.kind() {
             self.alloc(a);
             self.lay(c.ty());
+        } else if self.all {
+            self.lay(c.ty());
         }
         let _ = c.visit(self); // the kind's TyConst and args, and the type
     }
@@ -728,7 +820,7 @@ impl MirVisitor for Dump {
 /// above, so a gap in the walk shows up here:
 /// - Ty: the keys `ty`, `fn_ty` and the lists `fields`, `inputs_and_output`; the variants `Slice`, `OpaqueCast`,
 ///   `Type`, `ZSTValue`, `Array` (a number), each element of `Tuple`, and payload index 0 of `Array`, `RawPtr`,
-///   `Pat`, `Value`, `VTable`, `Reborrow`, 1 of `Ref`, `Field`, 2 of `Cast`;
+///   `Pat`, `Value`, `VTable`, `Reborrow`, 1 of `Ref`, `Field`, `VTable` (a number under `CT_LAYOUTS=all`), 2 of `Cast`;
 /// - TyConstId: the `id` of the `{kind, id}` TyConst at payload index 1 of `Array` and `Repeat`, under the variants
 ///   `Const` (`GenericArgKind`, `TermKind`) and `Ty` (`ConstantKind`), and under `Pattern::Range`'s `start`, `end`;
 /// - AllocId: the second element of each `ptrs` pair (`ProvenanceMap`);
@@ -765,7 +857,8 @@ fn refs(v: &Value, r: &mut [BTreeSet<u64>; 5]) {
                     "ty" | "fn_ty" | "Slice" | "OpaqueCast" | "Type" | "ZSTValue" => vec![(TY, x.as_u64())],
                     "fields" | "inputs_and_output" | "Tuple" => list(x).into_iter().map(|id| (TY, Some(id))).collect(),
                     "Array" => vec![(TY, x.as_u64()), (TY, at(x, 0)), (CONST, cid(x.get(1)))],
-                    "RawPtr" | "Pat" | "Value" | "VTable" | "Reborrow" => vec![(TY, at(x, 0))],
+                    "RawPtr" | "Pat" | "Value" | "Reborrow" => vec![(TY, at(x, 0))],
+                    "VTable" => vec![(TY, at(x, 0)), (TY, at(x, 1))],
                     "Ref" | "Field" => vec![(TY, at(x, 1))],
                     "Cast" => vec![(TY, at(x, 2))],
                     "Repeat" => vec![(CONST, cid(x.get(1)))],

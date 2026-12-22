@@ -53,10 +53,15 @@ precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buf
 
 ## 4. What the driver adds under `CT_LAYOUTS=all`
 
-- a layout row for each local's type and what it holds;
-- a `calls` row for the type of each function or closure that a body turns into a fn pointer;
-- a `VTable` row for each (type, trait object type) that a body unsizes, both as type ids, followed by the vtable's memory;
-- a static's initial value as `Memory`.
+- a layout row for the type of each local and each constant, for each type argument of an intrinsic, and for what these hold: fields,
+  captures, elements, pointees;
+- a `calls` row for the type of each function or closure that a body turns into a fn pointer, with the instance it becomes. A type that is
+  also called keeps the row of its call;
+- a `VTable` row for each (type, trait object type) that a body unsizes or a constant points to, both as type ids, followed by the
+  vtable's memory;
+- a static's initial value as `Memory`. A thread-local or foreign static stays `Static`;
+- a row in `insts` for each function an allocation points to;
+- the body of a tuple struct's or variant's constructor that is used as a function.
 
 The dumps that `ct-check` reads are made without it and do not change.
 
