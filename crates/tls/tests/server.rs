@@ -182,7 +182,7 @@ fn tp_held_grows() {
     let cfg = ecdsa_cfg();
     let want = a2_tp();
     let ch = direct_ch();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     let mut have: Option<usize> = None;
     for (i, x) in ch.iter().enumerate() {
         assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
