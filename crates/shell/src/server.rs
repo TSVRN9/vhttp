@@ -28,6 +28,8 @@ use quic::datagram::MAX_DATAGRAM;
 use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_told;
+#[cfg(verus_keep_ghost)]
+use crate::wire::*;
 pub use tls::config::ServerConfig;
 
 verus! {
@@ -50,7 +52,32 @@ pub struct Server<'a, U: Units<'a>> {
     held: Option<(usize, Addr)>,
 }
 
+/// The datagram held between two turns, as `Io::got` lists it.
+pub open spec fn waiting(held: Option<(usize, Addr)>, rx: Seq<u8>) -> Seq<Came> {
+    match held {
+        Some((len, from)) => seq![came(from, rx.take(len as int))],
+        None => Seq::empty(),
+    }
+}
+
+/// The history lists exactly what went through `io`: every datagram sent, with its result, and every one received but the
+/// one the server still holds for its next turns.
+pub open spec fn carried<'a, U: Units<'a>, I: Io>(s: Server<'a, U>, io: I) -> bool {
+    tallies(io.sent(), io.got(), s.hist(), s.held_spec())
+}
+
 impl<'a, U: Units<'a>> Server<'a, U> {
+    /// The datagram received and not yet dispatched, if there is one.
+    pub closed spec fn held_spec(&self) -> Seq<Came> {
+        waiting(self.held, self.rx@)
+    }
+
+    pub proof fn lemma_held_one(&self)
+        ensures
+            self.held_spec().len() <= 1,
+    {
+    }
+
     #[verifier::type_invariant]
     spec fn inv(&self) -> bool {
         &&& self.u.wf()
@@ -122,6 +149,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Err(e) ==> allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
             // the process behind `io` is still the one that began
             final(io).origin() == old(io).origin(),
+            // and nothing was sent or received yet
+            final(io).sent() == old(io).sent() && final(io).got() == old(io).got(),
+            r matches Ok(s) ==> tallies(Seq::empty(), Seq::empty(), s.hist(), s.held_spec()),
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
@@ -158,6 +188,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
+                    lemma_no_dgrams(s2.hist);
                 }
                 Ok(
                     Server {
@@ -183,6 +214,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
         ensures
             final(io).origin() == old(io).origin(),
+            carried(s, *old(io)) ==> carried(r, *final(io)),
             r.hist().len() >= s.hist().len(),
             r.hist().take(s.hist().len() as int) == s.hist(),
             server_ok(r.hist(), r.cfg_spec()),
@@ -305,6 +337,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     pub fn stop(s: Self) -> (r: Self)
         ensures
             observe_ok(s.view(), Ev::Stop, r.view()),
+            r.cfg_spec() == s.cfg_spec(),
+            forall|a: Seq<Went>, b: Seq<Came>| #[trigger]
+                tallies(a, b, s.hist(), s.held_spec()) ==> tallies(a, b, r.hist(), r.held_spec()),
             server_ok(r.hist(), r.cfg_spec()),
             told_kept(s.view(), r.view()),
             r.mem_len() <= MEM_TOTAL(),
@@ -319,6 +354,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             u.lemma_wf();
             lemma_unit_preserves_observe(v0, run@, units@, Ev::Stop, v1);
+            lemma_tally_quiet_one(v0.hist, Ev::Stop);
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
         }
         Server {
@@ -338,6 +374,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
         ensures
             final(io).origin() == old(io).origin(),
+            carried(s, *old(io)) ==> carried(r, *final(io)),
             s.view().stop ==> told_kept(s.view(), r.view()) && r.view().stop,
             s.view().stop && r.view().slots.contains_key(c) ==> qs_told(r.view().slots[c].q) && (end ==> !conn_open(
                 r.view().slots[c].q,
@@ -473,7 +510,7 @@ proof fn lemma_turn_woke(
 }
 
 /// The turn's wait: with nothing held, no timer due at `last_now` and no backlog, `recv` until the earliest deadline;
-/// a datagram longer than the buffer (`Io` has no ensures) is treated as nothing received. Nothing is recorded here:
+/// nothing is recorded here:
 /// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
 fn wait_turn<'a, U: Units<'a>, I: Io>(
     u: &U,
@@ -487,6 +524,13 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
         final(io).origin() == old(io).origin(),
+        forall|h: Seq<Ev>| #[trigger]
+            tallies(old(io).sent(), old(io).got(), h, waiting(held, old(rx)@)) ==> tallies(
+                final(io).sent(),
+                final(io).got(),
+                h,
+                waiting(r, final(rx)@),
+            ),
         r matches Some((len, _)) ==> len <= MAX_RECV,
 {
     if held.is_some() {
@@ -500,14 +544,20 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     if due || u.has_backlog() {
         return None;
     }
-    match io.recv(rx, dl) {
-        Some((len, from)) => if len <= MAX_RECV {
-            Some((len, from))
-        } else {
-            None
-        },
-        None => None,
+    let r = io.recv(rx, dl);
+    proof {
+        reveal(tallies);
+        assert forall|h: Seq<Ev>| #[trigger]
+            tallies(old(io).sent(), old(io).got(), h, waiting(held, old(rx)@)) implies tallies(
+            io.sent(),
+            io.got(),
+            h,
+            waiting(r, rx@),
+        ) by {
+            assert(io.got() =~= got_of(h) + waiting(r, rx@));
+        }
     }
+    r
 }
 
 /// The turn's two observations: the clock, made monotone, and the random pool.
@@ -524,6 +574,13 @@ fn observe<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
     ensures
         final(io).origin() == old(io).origin(),
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).sent(), old(io).got(), old(u).view().hist, w) ==> tallies(
+                final(io).sent(),
+                final(io).got(),
+                final(u).view().hist,
+                w,
+            ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
         r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
@@ -560,6 +617,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_unit_preserves_observe(v1, run@.push(v1), units@.push(Unit::Observe { e: e1 }), e2, v2);
         lemma_told_trans(v0, v1, v2);
+        lemma_tally_quiet(v0.hist, e1, e2);
     }
     (
         now,
@@ -591,6 +649,12 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(b).n() == X_TURN(),
     ensures
         final(io).origin() == old(io).origin(),
+        tallies(old(io).sent(), old(io).got(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
+            final(io).sent(),
+            final(io).got(),
+            final(u).view().hist,
+            waiting(r.1, rx@),
+        ),
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
         final(u).view().cfg == old(u).view().cfg,
@@ -696,6 +760,10 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 lemma_told_trans(v2, vs[0], v3);
                 rt = a;
                 ut = z;
+                if tallies(old(io).sent(), old(io).got(), v2.hist, waiting(held, rx@)) {
+                    assert(d@ == rx@.take(len as int));
+                    lemma_tally_taken(old(io).sent(), io.sent(), io.got(), v2.hist, v3.hist, came(from, d@));
+                }
             }
             (t, None, Ghost(rt), Ghost(ut), Ghost(d@.len() as nat))
         },
@@ -725,6 +793,13 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
         final(io).origin() == old(io).origin(),
+        forall|w: Seq<Came>| #[trigger]
+            tallies(old(io).sent(), old(io).got(), old(u).view().hist, w) ==> tallies(
+                final(io).sent(),
+                final(io).got(),
+                final(u).view().hist,
+                w,
+            ),
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
         final(u).view().cfg == old(u).view().cfg,
@@ -751,6 +826,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             let ghost mut u4 = Seq::<Unit>::empty();
             proof {
                 let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, v4);
+                lemma_tally_sent(old(io).sent(), io.sent(), v3.hist, v4.hist);
                 r4 = a;
                 u4 = c;
             }

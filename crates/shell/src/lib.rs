@@ -23,6 +23,7 @@ pub mod theorem;
 pub mod units;
 pub mod units_g;
 pub mod wake;
+pub mod wire;
 
 use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -70,18 +71,23 @@ pub open spec fn ended_below(s: theorem::SpecServer, c: u64) -> bool {
 /// late packets and the closing states need not be waited out (RFC 9000 §10.2). A crate-root fn: E9 allows
 /// `exec_allows_no_decreases_clause` on `shell::run` alone (ctmir::e9::attrs_ok).
 #[verifier::exec_allows_no_decreases_clause]
-pub fn run<'a, U: units::Units<'a>, I: io::Io>(s: server::Server<'a, U>, io: &mut I) -> (r: server::Server<'a, U>)
+pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &mut I) -> (r: server::Server<'a, U>)
     ensures
         final(io).origin() == old(io).origin(),
+        r.cfg_spec() == s0.cfg_spec(),
+        // the history lists every datagram that went through `io`, in order
+        server::carried(s0, *old(io)) ==> server::carried(r, *final(io)),
         theorem::all_ended(r.view()),
         theorem::server_ok(r.hist(), r.cfg_spec()),
 {
-    let mut s = s;
+    let mut s = s0;
     let mut p = Phase::Serve;
     loop
         invariant
             phase_ok(s.view(), p),
             io.origin() == old(io).origin(),
+            s.cfg_spec() == s0.cfg_spec(),
+            server::carried(s0, *old(io)) ==> server::carried(s, *io),
     {
         s = server::Server::turn(s, io);
         proof {

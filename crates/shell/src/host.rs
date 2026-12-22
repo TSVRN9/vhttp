@@ -10,6 +10,10 @@ use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
 use crate::turns::Turns;
+#[cfg(verus_keep_ghost)]
+use crate::wire::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::theorem::{server_ok, Ev, SpecConfig};
 use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
@@ -199,8 +203,37 @@ impl Began {
 /// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
 /// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
 /// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing.
+/// The datagrams `recvmsg` gave and `sendmsg` took are, in order, those of a history the server theorem holds of
+/// (`server_ok`, for a server with that configuration's certificates); at most one datagram, the last, came too late to be
+/// in it.
 pub open spec fn served(l: Seq<Call>) -> bool {
-    exists|b: Began, sock: i32, sig: i32| #[trigger] b.ok(sock, sig) && b.loaded && turned(b.log(), l, sock)
+    exists|b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>| #[trigger]
+        served_by(l, b, sock, sig, h, cfg, w)
+}
+
+pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>) -> bool {
+    &&& b.ok(sock, sig) && b.loaded
+    &&& turned(b.log(), l, sock)
+    &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
+    &&& server_ok(h, cfg)
+    &&& tallies(sends(l), gets(l), h, w) && w.len() <= 1
+}
+
+/// Start-up moves no datagram.
+proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
+    requires
+        b.ok(sock, sig),
+    ensures
+        sends(b.log()) == Seq::<Went>::empty(),
+        gets(b.log()) == Seq::<Came>::empty(),
+{
+    let l = b.log();
+    assert forall|i: int| 0 <= i < l.len() implies !((#[trigger] l[i]) is Send) && !(l[i] is Recv) by {
+        if i > 0 {
+            assert(l[i] == b.calls[i - 1]);
+        }
+    }
+    lemma_no_wire(l);
 }
 
 /// **The whole life of a process that did not serve** (exit code 1): it made start-up's calls up to the one that failed
@@ -885,6 +918,14 @@ impl<S: Sys> Io for Host<S> {
         self.t.began()
     }
 
+    open spec fn sent(&self) -> Seq<Went> {
+        sends(self.t.log())
+    }
+
+    open spec fn got(&self) -> Seq<Came> {
+        gets(self.t.log())
+    }
+
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures
             final(self).t.same(&old(self).t),
@@ -898,6 +939,8 @@ impl<S: Sys> Io for Host<S> {
             final(self).until == old(self).until,
             old(self).stopped ==> final(self).stopped,
     {
+        broadcast use group_wire;
+
         let ghost want = earlier(wait_until, self.until);
         let ghost l0 = self.t.log();
         proof {
@@ -967,6 +1010,8 @@ impl<S: Sys> Io for Host<S> {
                     == d@.len()),
             final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
+        broadcast use group_wire;
+
         let ghost l0 = self.t.log();
         let (sa, len) = sockaddr_of(&to.b, &to.link);
         let (ctl, cl) = ctl_of(to.b[0] == 4, &to.local);
@@ -986,6 +1031,8 @@ impl<S: Sys> Io for Host<S> {
                 final(self).t.log() == old(self).t.log().push(#[trigger] clock_call(t)) && r == micros(t.0, t.1),
             final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
+        broadcast use group_wire;
+
         let ghost l0 = self.t.log();
         let (s, ns) = self.t.clock();
         proof {
@@ -1006,6 +1053,8 @@ impl<S: Sys> Io for Host<S> {
                     == joined(got).take(RAND_POOL as int),
             final(self).until == old(self).until && final(self).stopped == old(self).stopped,
     {
+        broadcast use group_wire;
+
         let ghost l0 = self.t.log();
         let ghost sock = self.t.sock();
         let ghost mut got: Strs = Seq::empty();
@@ -1020,6 +1069,7 @@ impl<S: Sys> Io for Host<S> {
                 self.until == old(self).until && self.stopped == old(self).stopped,
                 turned(l0, self.t.log(), sock),
                 self.t.log() == random_calls(l0, got),
+                sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
                 joined(got).len() >= at,
                 at < RAND_POOL ==> joined(got).len() == at,
                 out@.take(at as int) == joined(got).take(at as int),
@@ -1030,6 +1080,8 @@ impl<S: Sys> Io for Host<S> {
             let r = self.t.getrandom(&mut b);
             proof {
                 lemma_turned_push(l0, l1, sock, self.t.log().last());
+                lemma_sends_push(l1, self.t.log().last());
+                lemma_gets_push(l1, self.t.log().last());
             }
             if r != RAND_CHUNK as i64 {
                 self.t.write(b"server: getrandom failed\n");
@@ -1072,6 +1124,8 @@ impl<S: Sys> Io for Host<S> {
             *final(self) == *old(self),
             r == old(self).stopped,
     {
+        broadcast use group_wire;
+
         self.stopped
     }
 
@@ -1080,6 +1134,8 @@ impl<S: Sys> Io for Host<S> {
             final(self).t.same(&old(self).t),
             final(self).t.log() == old(self).t.log(),
     {
+        broadcast use group_wire;
+
         self.until = Some(t);
     }
 
@@ -1089,6 +1145,8 @@ impl<S: Sys> Io for Host<S> {
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
     {
+        broadcast use group_wire;
+
         let mut v: Vec<u8> = Vec::new();
         v.extend_from_slice(line);
         v.push(10);
@@ -1249,6 +1307,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     proof {
         assert(h.log() =~= b.log());
         assert(b.ok(sock, sig));
+        lemma_begun_quiet(b, sock, sig);
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), stopped: false, until: None };
     let mut cfg: Option<ServerConfig> = None;
@@ -1260,8 +1319,13 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     match booted {
         Ok(s) => {
             let mut io = Host { t: io.t.loaded(), stopped: io.stopped, until: io.until };
-            crate::run(s, &mut io);
+            let ghost cfg = s.cfg_spec();
+            let end = crate::run(s, &mut io);
             let l = io.t.history();
+            proof {
+                end.lemma_held_one();
+                assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
+            }
             (0, l)
         },
         Err(e) => {

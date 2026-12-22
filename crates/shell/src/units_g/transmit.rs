@@ -45,6 +45,9 @@ use quictls::api::hs_dl_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
+#[cfg(verus_keep_ghost)]
+use crate::wire::{got_of, sent_of};
+
 verus! {
 
 /// One more send recorded.
@@ -233,6 +236,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
             final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+                final(self).v@.hist,
+            ),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
@@ -327,6 +334,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
             final(io).origin() == old(io).origin(),
+            final(io).got() == old(io).got(),
+            old(io).sent() == sent_of(h0) ==> final(io).sent() == sent_of(
+                r.3@,
+            ),
             final(g).q.wf(),
             final(g).addrs == old(g).addrs,
             final(g).hshake == old(g).hshake,
@@ -360,6 +371,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         while !done
             invariant
                 io.origin() == old(io).origin(),
+                io.got() == old(io).got(),
+                old(io).sent() == sent_of(h0) ==> io.sent() == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
@@ -440,6 +453,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(h.push(e).take(n0) =~= h0) by {
                             assert(h.take(n0) == h0);
                         }
+                        crate::wire::lemma_sent_push(h, e);
                         h = h.push(e);
                         chain = chain.push(g.q.view());
                         paths = paths.push(p);
