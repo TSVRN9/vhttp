@@ -100,6 +100,20 @@ spec fn written(v: StoreView, a: int, b: int, k: Bytes) -> bool {
     exists|j: int| a <= j < b && #[trigger] v.writes[j - v.base].dom().contains(k)
 }
 
+/// What was written in two spans.
+proof fn lemma_written_split(v: StoreView, p: int, q: int, z: int, k: Bytes)
+    requires
+        p <= q <= z,
+    ensures
+        written(v, p, z, k) <==> written(v, p, q, k) || written(v, q, z, k),
+{
+    if written(v, p, z, k) {
+        let w = choose|w: int| p <= w < z && #[trigger] v.writes[w - v.base].dom().contains(k);
+        assert(w < q ==> written(v, p, q, k));
+        assert(w >= q ==> written(v, q, z, k));
+    }
+}
+
 proof fn lemma_written(v: StoreView, w: StoreView, a: int, b: int, k: Bytes)
     requires
         v.base <= a,
@@ -361,28 +375,16 @@ impl<K: Kv> Mvcc<K> {
             forall|j: int| 0 <= j < self.undo@.len() ==> #[trigger] self.undoes(j),
             forall|v: nat| #[trigger] self.vers().contains(v) <==> a.vers().contains(v) && v != a.mark(i),
     {
-        let v = a.v@;
-        let l = self.marks@.len() as int;
-        assert forall|j: int| 0 <= j <= l implies #[trigger] self.mark(j) == a.mark(if j < i { j } else { j + 1 }) by {}
-        assert forall|j: int, k: int| 0 <= j < k <= l implies #[trigger] self.mark(j) < #[trigger] self.mark(k) by {
-            assert(a.mark(if j < i { j } else { j + 1 }) < a.mark(if k < i { k } else { k + 1 }));
-        }
+        hide(Mvcc::undoes);
+        hide(is_fold);
+        hide(settled);
+        self.lemma_merged_vers(a, i);
+        assert(self.v@ == a.v@);
         assert forall|j: int| 0 <= j < self.undo@.len() implies #[trigger] self.undoes(j) by {
             if j == i - 1 {
                 assert(a.undoes(i - 1));
                 assert(a.undoes(i));
-                assert(a.mark(i - 1) < a.mark(i) && a.mark(i) < a.mark(i + 1));
-                let (p, q, z) = (a.mark(i - 1), a.mark(i), a.mark(i + 1));
-                let u = self.undo@[j]@;
-                assert forall|k: Bytes| #[trigger] u.dom().contains(k) <==> written(v, p, z, k) by {
-                    assert(x.dom().contains(k) <==> written(v, p, q, k));
-                    assert(y.dom().contains(k) <==> written(v, q, z, k));
-                    if written(v, p, z, k) {
-                        let w = choose|w: int| p <= w < z && #[trigger] v.writes[w - v.base].dom().contains(k);
-                        assert(w < q ==> written(v, p, q, k));
-                        assert(w >= q ==> written(v, q, z, k));
-                    }
-                }
+                self.lemma_merged_one(a, i);
             } else {
                 let o = if j < i {
                     j
@@ -390,12 +392,72 @@ impl<K: Kv> Mvcc<K> {
                     j + 1
                 };
                 assert(a.undoes(o));
-                assert(self.mark(j) == a.mark(o) && self.mark(j + 1) == a.mark(o + 1));
-                assert(self.undo@[j] == a.undo@[o]);
-                assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(v, self.mark(j), self.mark(j + 1), k) by {
-                    assert(a.undo@[o]@.dom().contains(k) <==> written(v, a.mark(o), a.mark(o + 1), k));
-                }
+                self.lemma_moved(a, j, o);
             }
+        }
+    }
+
+    /// A record that moved says the same.
+    proof fn lemma_moved(&self, a: &Self, j: int, o: int)
+        requires
+            a.undoes(o),
+            self.undo@[j] == a.undo@[o],
+            self.mark(j) == a.mark(o),
+            self.mark(j + 1) == a.mark(o + 1),
+            self.v@ == a.v@,
+        ensures
+            self.undoes(j),
+    {
+        let (v, p, q) = (a.v@, a.mark(o), a.mark(o + 1));
+        assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(v, p, q, k) by {
+            assert(a.undo@[o]@.dom().contains(k) <==> written(v, p, q, k));
+        }
+    }
+
+    /// The record made of two says what both said.
+    proof fn lemma_merged_one(&self, a: &Self, i: int)
+        requires
+            a.marked(),
+            0 < i < a.marks@.len(),
+            a.undoes(i - 1),
+            a.undoes(i),
+            self.mark(i - 1) == a.mark(i - 1),
+            self.mark(i) == a.mark(i + 1),
+            self.undo@[i - 1].inv(),
+            is_fold(self.undo@[i - 1]@, a.undo@[i - 1]@, a.undo@[i]@),
+            over(a.v@.at(a.mark(i + 1)), self.undo@[i - 1]@) == over(over(a.v@.at(a.mark(i + 1)), a.undo@[i]@), a.undo@[i - 1]@),
+            self.v@ == a.v@,
+        ensures
+            self.undoes(i - 1),
+    {
+        let v = a.v@;
+        let (p, q, z) = (a.mark(i - 1), a.mark(i), a.mark(i + 1));
+        assert(p < q && q < z);
+        let (u, x, y) = (self.undo@[i - 1]@, a.undo@[i - 1]@, a.undo@[i]@);
+        assert forall|k: Bytes| #[trigger] u.dom().contains(k) <==> written(v, p, z, k) by {
+            assert(x.dom().contains(k) <==> written(v, p, q, k));
+            assert(y.dom().contains(k) <==> written(v, q, z, k));
+            lemma_written_split(v, p, q, z, k);
+        }
+    }
+
+    proof fn lemma_merged_vers(&self, a: &Self, i: int)
+        requires
+            a.marked(),
+            0 < i < a.marks@.len(),
+            self.marks@ == a.marks@.remove(i),
+            self.undo@.len() == a.undo@.len() - 1,
+            self.top == a.top,
+            self.base == a.base,
+        ensures
+            self.marked(),
+            forall|j: int| 0 <= j <= self.marks@.len() ==> #[trigger] self.mark(j) == a.mark(if j < i { j } else { j + 1 }),
+            forall|v: nat| #[trigger] self.vers().contains(v) <==> a.vers().contains(v) && v != a.mark(i),
+    {
+        let l = self.marks@.len() as int;
+        assert forall|j: int| 0 <= j <= l implies #[trigger] self.mark(j) == a.mark(if j < i { j } else { j + 1 }) by {}
+        assert forall|j: int, k: int| 0 <= j < k <= l implies #[trigger] self.mark(j) < #[trigger] self.mark(k) by {
+            assert(a.mark(if j < i { j } else { j + 1 }) < a.mark(if k < i { k } else { k + 1 }));
         }
         assert forall|x: nat| #[trigger] self.vers().contains(x) <==> a.vers().contains(x) && x != a.mark(i) by {
             if self.vers().contains(x) {
@@ -437,25 +499,48 @@ impl<K: Kv> Mvcc<K> {
         ensures
             forall|j: int| 0 <= j < self.undo@.len() ==> #[trigger] self.undoes(j),
     {
-        let (v, f) = (a.v@, self.v@);
+        hide(Mvcc::undoes);
+        hide(settled);
         let m = a.mark(n);
         assert(n > 0 ==> a.mark(0) < a.mark(n));
         assert(n < a.marks@.len() ==> a.mark(n) < a.mark(a.marks@.len() as int));
-        lemma_at_forgot(v, m);
-        assert forall|j: int| 0 <= j <= self.marks@.len() implies #[trigger] self.mark(j) == a.mark(n + j) by {}
         assert forall|j: int| 0 <= j < self.undo@.len() implies #[trigger] self.undoes(j) by {
             assert(a.undoes(n + j));
-            let (p, q) = (a.mark(n + j), a.mark(n + j + 1));
-            assert(self.mark(j) == p && self.mark(j + 1) == q);
-            assert(p < q);
-            assert(j > 0 ==> a.mark(n) < p);
-            assert(n + j + 1 < a.marks@.len() ==> q < a.mark(a.marks@.len() as int));
-            assert(f.at(p) == v.at(p) && f.at(q) == v.at(q));
-            assert(self.undo@[j] == a.undo@[n + j]);
-            assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(f, p, q, k) by {
-                assert(a.undo@[n + j]@.dom().contains(k) <==> written(v, p, q, k));
-                lemma_written(v, f, p, q, k);
-            }
+            self.lemma_forgot_one(a, n, j);
+        }
+    }
+
+    /// One undo record says the same after it.
+    proof fn lemma_forgot_one(&self, a: &Self, n: int, j: int)
+        requires
+            a.v@.ok(),
+            a.v@.base <= a.mark(n) <= a.v@.latest(),
+            a.v@.latest() == a.top,
+            a.marked(),
+            a.undoes(n + j),
+            0 <= n <= a.marks@.len(),
+            0 <= j < self.undo@.len(),
+            self.marks@.len() == self.undo@.len(),
+            self.marks@ == a.marks@.skip(n),
+            self.undo@ == a.undo@.skip(n),
+            self.top == a.top,
+            self.v@ == a.v@.forgot(a.mark(n)),
+        ensures
+            self.undoes(j),
+    {
+        hide(StoreView::ok);
+        let (v, f) = (a.v@, self.v@);
+        let (p, q) = (a.mark(n + j), a.mark(n + j + 1));
+        assert(self.mark(j) == p && self.mark(j + 1) == q);
+        assert(p < q);
+        assert(j > 0 ==> a.mark(n) < p);
+        assert(n + j + 1 < a.marks@.len() ==> q < a.mark(a.marks@.len() as int));
+        lemma_at_forgot(v, a.mark(n));
+        assert(f.at(p) == v.at(p) && f.at(q) == v.at(q));
+        assert(self.undo@[j] == a.undo@[n + j]);
+        assert forall|k: Bytes| #[trigger] self.undo@[j]@.dom().contains(k) <==> written(f, p, q, k) by {
+            assert(a.undo@[n + j]@.dom().contains(k) <==> written(v, p, q, k));
+            lemma_written(v, f, p, q, k);
         }
     }
 
