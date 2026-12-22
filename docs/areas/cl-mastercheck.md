@@ -60,7 +60,7 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at 3d12e35c; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at 23985400; `turn` ensures its clauses T1, F and G)
 
 Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`):
 
@@ -73,7 +73,6 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-46 | Too strict: a window not full may not grow, also when the burst limit held the server back; the RFC excepts pacing, and ours does (`under_used`, phase-cl-stage). | `rtt::lemma_paced_window_stays` | 9002 §7.8 |
 | MM-47 | The datagram that begins a connection owes only its first packet: others coalesced in it are passed over, their violations too (`received_ok` asks nothing where `until_tick` is None). | `drops::lemma_first_datagram_rest` | 9000 §12.2 |
 | MM-48 | Too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0: its closing period is due as it begins (`due_at`), while `gone_ok` keeps the state three PTOs. The server may neither sleep nor drop it. | `acts::lemma_refused_birth_wakes` | 9000 §10.2 |
-| MM-49 | Too strict: `this_turns` refuses a 1-RTT packet kept until the handshake completes in a later turn. Ours keeps one datagram so (`stash_after`, `took_stash`). | `acts::lemma_kept_packet_lost` | 9001 §5.7 |
 | MM-50 | Too strict: only a packet of the client's opens a new burst allowance, however long the server waited: no sender that paces fits, nor ours, which opens one when its loss detection timer was due (`rs_timeout_b`). | `timers::lemma_burst_never_over` | 9002 §7.7 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
@@ -92,6 +91,9 @@ ID sent to), MM-21 (PATH_RESPONSE to any address), MM-22 (a challenge in a small
 Closed by 3c4034ed (live's third review, `docs/master-theorem.md`), each with a `*_rejects` lemma in the file that had the finding: MM-3
 (`acts`), MM-14 (`acts`), MM-20 and MM-23 (`account`), MM-24 to MM-28 (`timers`), MM-29 and MM-30 (`goaway`), MM-31 to MM-34 (`drops`),
 MM-35 and MM-36 (`paths`), MM-37 to MM-40 (`acks`), MM-41 and MM-42 (`rtt`); MM-17's rest by reading.
+
+Closed by 23985400: MM-49 (a 1-RTT packet kept until the handshake completes, `held_back`; `acts::lemma_kept_packet_lost_rejects`, and
+`lemma_kept_too_long_rejects` for the limit).
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.

@@ -239,6 +239,20 @@ proof fn lemma_holds_as(d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPa
     lemma_holds(q, key);
 }
 
+/// One of the client's datagrams.
+proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aead::SpecKeyPair)
+    requires
+        q == c_fin(r) || q == c_get(r) || q == c_close(r),
+        r.pool1.len() == crate::io::RAND_POOL,
+        shut_as(d, q, key),
+        protect_ok(q),
+        out_packet_len(q) <= 1200,
+    ensures
+        holds(d, key, plain(q)),
+{
+    lemma_holds_as(d, q, key);
+}
+
 /// The client's datagrams open to its packets.
 proof fn lemma_client_bytes(r: Run)
     requires
@@ -252,9 +266,9 @@ proof fn lemma_client_bytes(r: Run)
 {
     lemma_client_shapes(r);
     lemma_shut_as(r);
-    lemma_holds_as(r.d2, c_fin(r), r.hk);
-    lemma_holds_as(r.d3, c_get(r), r.ak);
-    lemma_holds_as(r.d4, c_close(r), r.ak);
+    lemma_one_datagram(r, r.d2, c_fin(r), r.hk);
+    lemma_one_datagram(r, r.d3, c_get(r), r.ak);
+    lemma_one_datagram(r, r.d4, c_close(r), r.ak);
 }
 
 proof fn lemma_first_bytes(r: Run)
