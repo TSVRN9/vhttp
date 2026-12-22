@@ -329,6 +329,33 @@ pub open spec fn stirred(kn: Known, l: Lie, mem: Mem, mem2: Mem, s: MState, g: M
     stirs(kn.recs, l.heap, writables(mem, l), s, g) && stays(mem, l, mem2, l) && (mem2 == mem ==> g.mem == s.mem)
 }
 
+/// Only registers differ.
+proof fn lemma_stir_regs(hp: u64, heap: bool, d: spec_fn(int) -> bool, s: MState, t: MState)
+    requires heap ==> heap_ok(s, hp), t.mem == s.mem, t.wr == s.wr,
+    ensures stirs(hp, heap, d, s, t),
+{
+    hide(heap_ok);
+    hide(own);
+    hide(areas);
+    if heap { lemma_stir_wrote(hp, d, s, t); } else { reveal(stirs); }
+}
+
+/// `stirred` between states with other registers.
+pub proof fn lemma_stirred_regs(kn: Known, l: Lie, mem: Mem, mem2: Mem, s: MState, c: MState, d: MState, g: MState)
+    requires stirred(kn, l, mem, mem2, c, d), mem_rep(kn, mem, l, s), c.mem == s.mem, c.wr == s.wr, g.mem == d.mem, g.wr == d.wr,
+    ensures stirred(kn, l, mem, mem2, s, g),
+{
+    hide(stays);
+    hide(heap_ok);
+    let (hp, w) = (kn.recs, writables(mem, l));
+    assert(l.heap ==> heap_ok(s, hp)) by { reveal(mem_rep); }
+    assert(l.heap ==> heap_ok(d, hp)) by { reveal(stirs); }
+    lemma_stir_regs(hp, l.heap, w, s, c);
+    lemma_stir_regs(hp, l.heap, w, d, g);
+    lemma_stir_trans(hp, l.heap, w, s, c, d);
+    lemma_stir_trans(hp, l.heap, w, s, d, g);
+}
+
 /// More is mapped, and nothing changes.
 pub proof fn thm_stir_more(kn: Known, mem: Mem, l: Lie, w: spec_fn(int) -> bool, c: MState, d: MState)
     requires
