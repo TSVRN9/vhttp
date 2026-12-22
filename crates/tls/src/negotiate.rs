@@ -671,6 +671,8 @@ fn first_p256(ks: &Vec<KeyShareEntry>) -> (r: Option<usize>)
 pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: Result<Choice, u64>)
     ensures
         r == rfc_negotiate(ch@, cfg@, after_hrr),
+        // Rule 5: every refusal is one RFC 8446 §4.1.1, §4.2.8, §9.1 or RFC 9001 §8.1 asks for.
+        r matches Err(e) ==> allowed_negotiate_err(ch@, cfg@, after_hrr, e),
 {
     if !has_u16(&ch.cipher_suites, TLS_AES_128_GCM_SHA256) {
         return Err(ALERT_HANDSHAKE_FAILURE);

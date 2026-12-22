@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index 9969aba8..e0594cba 100644
+index bfed121e..40f0b515 100644
 --- a/crates/tls/src/flight.rs
 +++ b/crates/tls/src/flight.rs
-@@ -858,6 +858,9 @@ fn flight_kx(
+@@ -873,6 +873,9 @@ fn flight_kx(
          None => return Err(ALERT_ILLEGAL_PARAMETER),
      };
      assert(z.deep_view() =~= z@);

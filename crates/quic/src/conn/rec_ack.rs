@@ -36,16 +36,16 @@ pub open spec fn c_rs_ack(n: nat) -> nat {
 }
 
 /// Rule 7 for an ACK frame: its cost is `c_unit()` per unit of its load, so O(d) in the frame's bytes with every
-/// range's O(log n) step inside the unit (`h_st` bounds the store's height).
+/// range's O(log n) step inside the unit (`h_st` bounds the store's height), and 3 to spare for the packet's scans.
 pub proof fn lemma_rs_ack_room(n: nat)
     ensures
-        c_rs_ack(n) <= c_unit() * (1 + n),
+        c_rs_ack(n) + 3 <= c_unit() * (1 + n),
 {
     crate::api::cost::lemma_rec_cost_values();
     crate::sent_store::lemma_st_costs();
     assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
     let u = c_rs_range();
-    assert(u + c_rs_fixed() <= c_unit());
+    assert(u + c_rs_fixed() + 3 <= c_unit());
     assert(c_rs_ranges(n) == u + n * u) by (nonlinear_arith)
         requires c_rs_ranges(n) == (n + 1) * u;
     assert(n * u <= n * c_unit()) by (nonlinear_arith)
@@ -1079,7 +1079,8 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
-            r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
+            // Both ways: an ACK of a packet we did not send is refused, and no other (RFC 9000 §13.1).
+            r is Err <==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
             // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),

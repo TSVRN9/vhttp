@@ -478,7 +478,7 @@ impl Reassembly {
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
             r.0 <= end - lo,
-            r.1@ <= end - lo,
+            r.1@ == end - lo,
     {
         let ghost m = rfc_received(self.ins@);
         let ghost nf = |q: nat| !m.contains_key(q);
@@ -694,7 +694,7 @@ impl Reassembly {
                 |q: nat| !rfc_received(self.inserted()).contains_key(q),
             ).len(),
             r <= end - lo,
-            old(bud).n() - final(bud).n() <= end - lo,
+            old(bud).n() - final(bud).n() == end - lo,
     {
         let ghost m = rfc_received(self.ins@);
         let ghost nf = |q: nat| !m.contains_key(q);
@@ -714,7 +714,7 @@ impl Reassembly {
                 fresh <= p - lo,
                 b0 >= end - lo,
                 b0 - bud.n() == p - lo,
-            decreases end - p,
+            decreases bud.n(),
         {
             tick(Tracked(bud), 1);
             let ghost s0 = Set::<nat>::range(lo as nat, p as nat).filter(nf);

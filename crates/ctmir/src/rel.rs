@@ -807,9 +807,14 @@ pub open spec fn info_ok(m: MirCrate, i: FnInfo, g: int) -> bool {
 pub open spec fn lowers_rs(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>) -> bool {
     &&& p.fns@.len() == infos.len() && rs.len() == infos.len() && infos.len() >= 1
     &&& root_of(m, root, infos[0].inst as nat) && infos[0].is_root
-    &&& forall|g: int, h: int| 0 <= g < infos.len() && 0 <= h < infos.len() && g != h ==> (#[trigger] infos[g]).inst != (#[trigger] infos[h]).inst
     &&& forall|g: int| 0 <= g < infos.len() ==> lowers_body(m, pol, ords(infos), infos[g].inst as nat, p.fns@[g], #[trigger] rs[g])
     &&& forall|g: int| 0 <= g < infos.len() ==> info_ok(m, #[trigger] infos[g], g)
+}
+
+/// Each fn is the image of its own instance: `lower`'s programs. A program with a fn per call context (`lower_ctxs`) has
+/// several images of one instance.
+pub open spec fn one_each(infos: Seq<FnInfo>) -> bool {
+    forall|g: int, h: int| 0 <= g < infos.len() && 0 <= h < infos.len() && g != h ==> (#[trigger] infos[g]).inst != (#[trigger] infos[h]).inst
 }
 
 /// The translator's contract: some reachable-block marks per fn make every fn the image of its

@@ -659,6 +659,7 @@ pub fn parse_finished(body: &[u8]) -> (r: Result<[u8; 32], u64>)
         },
         // P3: only a verify_data that is not `Hash.length` bytes is refused, with decode_error.
         r matches Err(e) ==> e == ALERT_DECODE_ERROR && body@.len() != 32,
+        r matches Err(e) ==> allowed_finished_err(body@, e),
 {
     if body.len() != 32 {
         proof {

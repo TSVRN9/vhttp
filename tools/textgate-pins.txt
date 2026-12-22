@@ -150,12 +150,15 @@ mod crates/ctmir/src/lib.rs pub front ;
 mod crates/ctmir/src/lib.rs pub ub ;
 mod crates/ctmir/src/lib.rs pub typed ;
 mod crates/ctmir/src/lib.rs pub typed_x ;
+mod crates/ctmir/src/lib.rs pub guard ;
+mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
 mod crates/h3/src/api_spec/mod.rs pub h3_must ;
+mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
 mod crates/h3/src/api_spec/mod.rs pub h3_height ;
@@ -327,6 +330,7 @@ mod crates/quic/src/conn/mod.rs ack_exact ;
 mod crates/quic/src/conn/mod.rs pub bridge ;
 mod crates/quic/src/conn/mod.rs pub api_lemmas ;
 mod crates/quic/src/conn/mod.rs api_impl ;
+mod crates/quic/src/conn/mod.rs rx_cost ;
 mod crates/quic/src/conn/mod.rs rx_rec ;
 mod crates/quic/src/conn/mod.rs rx_ev ;
 attr crates/quic/src/conn/mod.rs # [ cfg ( feature = "test-support" ) ]
@@ -424,8 +428,9 @@ mod crates/quic/src/lib.rs pub stateless ;
 mod crates/quic/src/lib.rs pub stream_id ;
 mod crates/quic/src/lib.rs pub streams ;
 mod crates/quic/src/lib.rs pub tp ;
-mod crates/quic/src/lib.rs pub tp_parse_b ;
 mod crates/quic/src/lib.rs pub tp_machine ;
+mod crates/quic/src/lib.rs pub tp_ids ;
+mod crates/quic/src/lib.rs pub tp_exec ;
 attr crates/quic/src/lifecycle.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/lifecycle.rs enum Phase
 attr crates/quic/src/path.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
@@ -507,6 +512,7 @@ attr crates/quic/src/tp.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/tp.rs for TransportParams
 mod crates/quictls/src/api_spec/mod.rs pub qs_ensures ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_kp ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_refused ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_step ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
 attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
@@ -536,12 +542,14 @@ mod crates/quictls/src/qsg/mod.rs pub receive ;
 mod crates/quictls/src/qsg/mod.rs pub settle ;
 mod crates/quictls/src/qsg/mod.rs pub steps ;
 mod crates/quictls/src/qsg/mod.rs pub tls_step ;
+mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub io ;
+mod crates/shell/src/lib.rs rfc9110 ;
 mod crates/shell/src/lib.rs pub server ;
 mod crates/shell/src/lib.rs pub timers ;
 mod crates/shell/src/lib.rs pub theorem ;
@@ -615,6 +623,7 @@ mod crates/tls/src/lib.rs pub pl ;
 mod crates/tls/src/lib.rs pub rfc_scope ;
 mod crates/tls/src/lib.rs pub schedule ;
 mod crates/tls/src/lib.rs pub send_bound ;
+mod crates/tls/src/lib.rs pub tp_held ;
 mod crates/tls/src/lib.rs pub server ;
 mod crates/tls/src/lib.rs pub server_msgs ;
 mod crates/tls/src/lib.rs pub sign ;

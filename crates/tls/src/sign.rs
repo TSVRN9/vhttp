@@ -40,6 +40,25 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
     spec_cv_raw(key, spec_cv_content(th), salt)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# internal_error:  An internal error unrelated to the peer or the
+//# correctness of the protocol (such as a memory allocation failure)
+//# makes it impossible to continue.
+/// Rule 5: signing fails only when the key gives no signature, which is internal_error (RFC 8446 §6.2), never for
+/// anything the peer sent.
+pub open spec fn allowed_sign_err(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64) -> bool {
+    e == ALERT_INTERNAL_ERROR && spec_cv_signature(key, th, salt) is None
+}
+
+/// `allowed_sign_err` is not vacuous: an RSA key always signs.
+pub proof fn lemma_allowed_sign_err_rejects(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64)
+    requires
+        key is Rsa,
+    ensures
+        !allowed_sign_err(key, th, salt, e),
+{
+}
+
 /// The longest CertificateVerify signature: RSA-PSS at the 4096-bit modulus `rsa_key_wf` allows (512 octets); ECDSA's
 /// DER is at most 72.
 pub const CV_SIG_MAX: usize = 512;
@@ -203,6 +222,7 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
         res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.0 matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
         res.1@ <= c_sign_pk(),
 {
     let (content, Ghost(wc)) = cv_content(th);

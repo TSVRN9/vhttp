@@ -100,6 +100,31 @@ pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).1@ == t
 }
 
+/// RETIRE_CONNECTION_ID(`seq`) in a packet to `dcid` breaks RFC 9000 §19.16: a sequence number above every one sent, or
+/// the one naming `dcid`.
+pub open spec fn rfc_retire_cid_bad(max_sent: u64, active: Seq<LocalEntry>, seq: u64, dcid: Seq<u8>) -> bool {
+    seq > max_sent || exists|i: int| 0 <= i < active.len() && (#[trigger] active[i]).0 == seq && active[i].1@ == dcid
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+//# Receipt of a RETIRE_CONNECTION_ID frame containing a sequence number
+//# greater than any previously sent to the peer MUST be treated as a
+//# connection error of type PROTOCOL_VIOLATION.
+/// Rule 5: the error of a RETIRE_CONNECTION_ID frame.
+pub open spec fn allowed_retire_cid_err(max_sent: u64, active: Seq<LocalEntry>, seq: u64, dcid: Seq<u8>, e: u64) -> bool {
+    e == PROTOCOL_VIOLATION && rfc_retire_cid_bad(max_sent, active, seq, dcid)
+}
+
+/// `allowed_retire_cid_err` is not vacuous: retiring a sent, already retired sequence number is no error.
+pub proof fn lemma_allowed_retire_cid_err_rejects(max_sent: u64, active: Seq<LocalEntry>, seq: u64, dcid: Seq<u8>, e: u64)
+    requires
+        seq <= max_sent,
+        !local_has_seq(active, seq),
+    ensures
+        !allowed_retire_cid_err(max_sent, active, seq, dcid, e),
+{
+}
+
 /// The connection IDs we issue. Sequence number `s` names `ever[s]`; seq 0 is our handshake
 /// Source Connection ID, whose token goes in our `stateless_reset_token` transport parameter.
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
@@ -605,6 +630,10 @@ impl LocalCids {
                     == seq && old(self).active_spec()[i].1@ == packet_dcid@),
             r is Err ==> r == Err::<Option<[u8; 8]>, u64>(PROTOCOL_VIOLATION) && *final(self)
                 == *old(self),
+            // Rule 5, both ways.
+            r matches Err(e) ==> allowed_retire_cid_err(old(self).max_sent_spec(), old(self).active_spec(), seq, packet_dcid@, e),
+            forall|e: u64| #[trigger] allowed_retire_cid_err(old(self).max_sent_spec(), old(self).active_spec(), seq, packet_dcid@, e)
+                ==> r == Err::<Option<[u8; 8]>, u64>(e),
             r matches Ok(Some(c)) ==> exists|i: int|
                 0 <= i < old(self).active_spec().len() && (#[trigger] old(self).active_spec()[i]).0
                     == seq && old(self).active_spec()[i].1 == c && final(self).active_spec()
@@ -1034,6 +1063,42 @@ pub struct PeerCids {
     received: Ghost<Map<u64, (Seq<u8>, Option<[u8; 16]>)>>,
     /// Sequence numbers whose RETIRE_CONNECTION_ID was acknowledged.
     acked: Ghost<Set<u64>>,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# After processing a NEW_CONNECTION_ID frame and
+//# adding and retiring active connection IDs, if the number of active
+//# connection IDs exceeds the value advertised in its
+//# active_connection_id_limit transport parameter, an endpoint MUST
+//# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
+/// Rule 5: the error of NEW_CONNECTION_ID{seq, rpt, cid, token} against our limit. PROTOCOL_VIOLATION when the peer uses
+/// a zero-length CID or reuses a sequence number, CID or token (RFC 9000 §19.15, §10.3.2); otherwise
+/// CONNECTION_ID_LIMIT_ERROR when the active or the outstanding retired CIDs pass their limit (§5.1.1, §5.1.2).
+pub open spec fn allowed_new_cid_err(s: PeerCids, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, limit: u64, e: u64) -> bool {
+    let active = s.entries();  // rfc-quantity: s.entries(): the peer's active CIDs, each (sequence number, CID, token) received and not retired (RFC 9000 §5.1.1, §19.15)
+    if s.zero_len_spec()  // rfc-quantity: s.zero_len_spec(): the peer's handshake Source Connection ID is zero-length, so it may send no NEW_CONNECTION_ID (RFC 9000 §19.15)
+        || peer_clash(active, seq, cid, token) {
+        e == PROTOCOL_VIOLATION
+    } else {
+        &&& e == CONNECTION_ID_LIMIT_ERROR
+        &&& if peer_same(active, seq, cid, token) {
+            s.repeat_limit_hit(rpt, limit)  // rfc-quantity: s.repeat_limit_hit(rpt, limit): a repeat whose increased Retire Prior To leaves more CIDs in need of retirement than our limit on them (RFC 9000 §5.1.2)
+        } else {
+            s.cid_limit_hit(seq, rpt, limit)  // rfc-quantity: s.cid_limit_hit(seq, rpt, limit): after adding this CID and retiring those below Retire Prior To, more active CIDs than the active_connection_id_limit we advertised (RFC 9000 §5.1.1), or more in need of retirement than our limit (§5.1.2)
+        }
+    }
+}
+
+/// `allowed_new_cid_err` is not vacuous: an exact repeat with no increased Retire Prior To is no error (§19.15).
+pub proof fn lemma_allowed_new_cid_err_rejects(s: PeerCids, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, limit: u64, e: u64)
+    requires
+        !s.zero_len_spec(),
+        !peer_clash(s.entries(), seq, cid, token),
+        peer_same(s.entries(), seq, cid, token),
+        rpt <= s.largest_rpt_spec(),
+    ensures
+        !allowed_new_cid_err(s, seq, rpt, cid, token, limit, e),
+{
 }
 
 impl PeerCids {
@@ -1584,6 +1649,10 @@ impl PeerCids {
             r is Err ==> r == Err::<(), u64>(PROTOCOL_VIOLATION) || r == Err::<(), u64>(
                 CONNECTION_ID_LIMIT_ERROR,
             ),
+            // Rule 5, both ways.
+            r matches Err(e) ==> allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e),
+            forall|e: u64| #[trigger] allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e)
+                ==> r == Err::<(), u64>(e),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
             // §9.5.
             r is Ok ==> cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),

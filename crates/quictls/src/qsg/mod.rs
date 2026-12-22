@@ -50,19 +50,22 @@ pub mod receive;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
+pub mod tls_tp;
 
 use inv::*;
 
 verus! {
 
-/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes) and the key slots.
+/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes), the key slots and
+/// the transport parameters' parser but for its ID set, which `TlsTp::mem_len` counts.
 pub open spec fn qsg_own_mem() -> nat {
     0x1_0000
 }
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
     pub s: S,
-    pub tls: T,
+    /// TLS, and the client's transport parameters parsed as they arrive.
+    pub tls: tls_tp::TlsTp<T>,
     pub keys: [Option<KeyPair>; 3],
     /// TLS's receive level: Initial; Handshake at `Secrets { Handshake }`; OneRtt at `Complete`.
     pub level: Level,

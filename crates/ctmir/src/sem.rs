@@ -1219,8 +1219,8 @@ pub open spec fn callee_of(m: MirCrate, func: Operand) -> Option<(nat, GenericAr
 /// arguments of the right shape
 /// (`leaf_panics`). `Stuck` is a state no rule covers: UB rustc's checks guard (an index out of bounds, `/ 0`, unchecked
 /// overflow, `Unreachable`), or a value of the wrong shape for its construct (not proved unreachable: sem is untyped;
-/// that rustc-typed MIR in the subset never meets one is trusted, except on a `bounded` root, where only UB gets a run
-/// stuck (`typed_x::stuck_ub`): TRUSTED.md, the "CT semantics" row).
+/// that rustc-typed MIR in the subset never meets one is trusted, except on a `bounded` root, where no run past
+/// the bound gets stuck (`guard::ends_mir`): TRUSTED.md, the "CT semantics" row).
 /// `Unsup` is a construct outside the subset, decided statically (`block_ok`, `inst_body`).
 pub enum Out { Done(Frame, Seq<Event>, nat), Panic, Stuck, Unsup, Fuel }
 

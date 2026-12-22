@@ -4,11 +4,14 @@
 //!
 //! There is no 0-RTT level: 0-RTT is never accepted (RFC 9114 §7.2.4.2).
 use byteq::capvec::CapVec;
+use byteq::wipe::*;
 use crate::client_hello::*;
 use crate::codes::*;
 use crate::config::*;
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::ext::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::flight_s::allowed_flight_err;
 #[allow(unused_imports)]
 use crate::handshake::*;
 #[allow(unused_imports)]
@@ -41,6 +44,20 @@ pub enum TlsEvent {
     Secrets { level: Level, client: [u8; 32], server: [u8; 32] },
     PeerParams(Vec<u8>),
     Complete,
+}
+
+/// The traffic secrets an event carries, zeroed when it goes (RFC 8446 §6, tr-43).
+impl Drop for TlsEvent {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        if let TlsEvent::Secrets { client, server, .. } = self {
+            wipe32(client);
+            wipe32(server);
+            assert(client@ == zeroed(32) && server@ == zeroed(32));
+        }
+    }
 }
 
 pub enum SpecTlsEvent {
@@ -724,6 +741,7 @@ fn sign_cv_r(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec
         r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         r is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        r matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
 {
     sign_cv(key, th, salt).0
 }
@@ -1047,6 +1065,8 @@ fn flight_rest(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
+        // Rule 5: the flight's key exchange or signature error (RFC 8446 §4.2.8.2, §6.2).
+        r matches Err(e) ==> allowed_flight_err(cfgv, local_tp@, t0v, ch@, ci, scheme, share as nat, rand@, e),
         r is Ok <==> spec_flight(
             cfgv,
             local_tp@,
@@ -1138,6 +1158,8 @@ pub fn build_flight(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
+        // Rule 5: the flight's key exchange or signature error (RFC 8446 §4.2.8.2, §6.2).
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, t0@, ch@, chain as nat, scheme, share as nat, rand@, e),
         r is Ok <==> spec_flight(
             cfg@,
             local_tp@,

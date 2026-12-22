@@ -290,6 +290,25 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
     Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(scid), local_scid })
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# An endpoint MUST treat the absence of the
+//# initial_source_connection_id transport parameter from either endpoint
+//# or the absence of the original_destination_connection_id transport
+//# parameter from the server as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+/// Rule 5: the client's initial_source_connection_id is absent, or is not the Source Connection ID of its first Initial
+/// (RFC 9000 §7.3; TRANSPORT_PARAMETER_ERROR for both).
+pub open spec fn allowed_peer_scid_err(iscid: Option<Seq<u8>>, client_scid: Seq<u8>, e: u64) -> bool {
+    e == TRANSPORT_PARAMETER_ERROR && iscid != Some(client_scid)
+}
+
+/// `allowed_peer_scid_err` is not vacuous: the matching value is never refused.
+pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
+    ensures
+        !allowed_peer_scid_err(Some(client_scid), client_scid, e),
+{
+}
+
 impl HandshakeIds {
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
@@ -421,6 +440,7 @@ impl HandshakeIds {
         ensures
             r is Ok <==> tp@.initial_source_connection_id == Some(self@.client_scid),
             r is Err ==> r == Err::<(), u64>(TRANSPORT_PARAMETER_ERROR),
+            r matches Err(e) ==> allowed_peer_scid_err(tp@.initial_source_connection_id, self@.client_scid, e),
     {
         match &tp.initial_source_connection_id {
             Some(c) => if eq_bytes(c.as_slice(), self.client_scid.as_slice()) {
@@ -495,6 +515,24 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
     false
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+/// Rule 5: TLS negotiated another protocol than "h3" (RFC 9114 §3.1), which is no_application_protocol as a CRYPTO_ERROR
+/// (RFC 9001 §8.1).
+pub open spec fn allowed_alpn_err(alpn: Seq<u8>, e: u64) -> bool {
+    e == CRYPTO_ERROR_BASE + 0x78 && alpn != seq![0x68u8, 0x33u8]  // rfc-quantity: seq!: the two bytes of the ALPN identifier "h3" (RFC 9114 §3.1)
+}
+
+/// `allowed_alpn_err` is not vacuous: "h3" is never refused.
+pub proof fn lemma_allowed_alpn_err_rejects(e: u64)
+    ensures
+        !allowed_alpn_err(seq![0x68u8, 0x33u8], e),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7
 //# Endpoints MUST explicitly negotiate an application protocol.
 //
@@ -509,6 +547,7 @@ pub fn check_alpn(alpn: &[u8]) -> (r: Result<(), u64>)
     ensures
         r is Ok <==> alpn@ == seq![0x68u8, 0x33u8],
         r is Err ==> r == Err::<(), u64>((CRYPTO_ERROR_BASE + 0x78) as u64),
+        r matches Err(e) ==> allowed_alpn_err(alpn@, e),
 {
     assert((alpn@.len() == 2 && alpn@[0] == 0x68 && alpn@[1] == 0x33) ==> alpn@ =~= seq![
         0x68u8,

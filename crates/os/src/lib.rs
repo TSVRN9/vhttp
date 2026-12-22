@@ -127,11 +127,14 @@ pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
 /// `os` binary runs before `shell::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
-    let (args, files) = inputs();
+    let (args, mut files) = inputs();
     // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None
     let addr = socket_of(&loader::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
-    let s = Server::<U>::boot(&args, &files, df, &mut io, cfg).ok_or_else(|| {
+    let s = Server::<U>::boot(&args, &files, df, &mut io, cfg);
+    // the key file's bytes are done with (tr-43)
+    let _ = loader::load::forget_files(&mut files);
+    let s = s.ok_or_else(|| {
         if df {
             "configuration refused (ADDRESS must be one local address, not 0.0.0.0 or [::])"
         } else {
