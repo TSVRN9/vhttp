@@ -59,9 +59,11 @@ pub const FIFO_CAP: usize = 1024;
 /// One detected batch (D18): its records not yet processed, in packet-number order, with their views.
 pub struct Batch {
     pub tree: Tree<SentRecord>,
-    pub space: usize,
+    pub space: u8,
     pub gen: u32,
     pub lost: bool,
+    /// `pc_floor` when the batch was made.
+    pub floor: u64,
     pub recs: Ghost<Seq<SpecRecord>>,
     pub next: Ghost<nat>,
 }
@@ -73,7 +75,7 @@ impl SlotType for Batch {
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {
-    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@ }
+    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor }
 }
 
 /// A store or batch tree: a search tree of at most `N` exact records.
@@ -100,8 +102,8 @@ pub open spec fn rtt_key(f: Option<u64>) -> SpecPathRtt {
     SpecPathRtt { first_sample_time: f, ..rtt_init() }
 }
 
-pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>) -> SpecRun {
-    pc_fold(pre, s.id, cc_key(s.cc@.epoch), rtt_key(s.rtt@.first_sample_time))
+pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>, floor: u64) -> SpecRun {
+    pc_fold(pre, s.id, cc_key(s.cc@.epoch), rtt_key(pc_since(s.rtt@.first_sample_time, floor)))
 }
 
 pub open spec fn blank_ok(b: Batch) -> bool {
@@ -120,6 +122,8 @@ pub struct Recovery {
     burst_sent: u64,
     ack_only_last: [Option<(u64, u64, u64)>; 3],
     mark_next: [bool; 3],
+    /// When an ACK last newly acknowledged a packet of the space (`pc_floor`).
+    acked_at: [u64; 3],
     space_count: [u64; 3],
     space_gen: [u32; 3],
     records_total: u64,
@@ -156,6 +160,7 @@ impl Recovery {
             burst_sent: self.burst_sent,
             ack_only_last: self.ack_only_last@,
             mark_next: self.mark_next@,
+            acked_at: self.acked_at@,
             space_bytes: Seq::new(3, |k: int| smap(self.slots@, self.n as nat, f_sb(k))),
             space_count: self.space_count@.map_values(|x: u64| x as nat),
             space_gen: self.space_gen@,
@@ -171,6 +176,15 @@ impl Recovery {
             self.at(0).recs@.take(self.at(0).next@ as int)
         } else {
             Seq::empty()
+        }
+    }
+
+    /// The front batch's `floor`.
+    pub closed spec fn front_floor(&self) -> u64 {
+        if self.len > 0 {
+            self.at(0).floor
+        } else {
+            0
         }
     }
 
@@ -192,7 +206,7 @@ impl Recovery {
         &&& self.space_gen[0] == 0 ==> self.td0 is None
         &&& self.space_gen[1] == 0 ==> self.td1 is None
         &&& self.space_gen[2] == 0 ==> self.td2 is None
-        &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix())
+        &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix(), self.front_floor())
         &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), self.space_gen@, i as nat)
     }
 
@@ -265,7 +279,7 @@ impl Recovery {
         ensures
             blank_ok(r),
     {
-        Batch { tree: None, space: 0, gen: 0, lost: false, recs: Ghost(Seq::empty()), next: Ghost(0) }
+        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, recs: Ghost(Seq::empty()), next: Ghost(0) }
     }
 
     pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)
@@ -283,6 +297,7 @@ impl Recovery {
             self.burst_sent == 0,
             self.ack_only_last@ == seq![None::<(u64, u64, u64)>, None, None],
             self.mark_next@ == seq![false, false, false],
+            self.acked_at@ == seq![0u64, 0, 0],
             self.space_count@ == seq![0u64, 0, 0],
             self.space_gen@ == seq![0u32, 0, 0],
             self.records_total == 0,
@@ -303,6 +318,7 @@ impl Recovery {
         assert(v.probes_owed =~= r.probes_owed);
         assert(v.ack_only_last =~= r.ack_only_last);
         assert(v.mark_next =~= r.mark_next);
+        assert(v.acked_at =~= r.acked_at);
         assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, 1, f_sb(k)) == Map::<PathId, u64>::empty() by {
             assert(!self.slots@[0].touched[k]);
             assert(smap(self.slots@, 1, f_sb(k)) =~= Map::<PathId, u64>::empty());
@@ -363,6 +379,7 @@ impl Recovery {
             burst_sent: 0,
             ack_only_last: [None, None, None],
             mark_next: [false, false, false],
+            acked_at: [0, 0, 0],
             space_count: [0, 0, 0],
             space_gen: [0, 0, 0],
             records_total: 0,
@@ -380,6 +397,7 @@ impl Recovery {
             assert(r.probes_owed@ =~= seq![0u8, 0, 0]);
             assert(r.ack_only_last@ =~= seq![None::<(u64, u64, u64)>, None, None]);
             assert(r.mark_next@ =~= seq![false, false, false]);
+            assert(r.acked_at@ =~= seq![0u64, 0, 0]);
             assert(r.space_count@ =~= seq![0u64, 0, 0]);
             assert(r.space_gen@ =~= seq![0u32, 0, 0]);
             assert(r.slots@[0].touched@ =~= seq![false, false, false]);
@@ -451,6 +469,29 @@ impl Recovery {
             lemma_tree_len(self.td2);
         }
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
+    }
+
+    /// §7.8: whether path `q`'s window is underutilized.
+    pub fn under_used_b(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == under_used(self.v(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        proof {
+            self.lemma_slot(i as int);
+        }
+        let c = self.slots[i].cc.cwnd();
+        let bif = self.slots[i].cc.bif();
+        c >= bif && c - bif >= MAX_DATAGRAM as u64 && self.burst_sent <= BURST - MAX_DATAGRAM as u64
     }
 
     pub fn window_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
@@ -739,6 +780,7 @@ impl Recovery {
             new.v().backlog == old.v().backlog,
             new.v().teardown == old.v().teardown,
             new.prefix() == old.prefix(),
+            new.front_floor() == old.front_floor(),
     {
         assert(new.v().space_bytes =~= old.v().space_bytes);
         assert(new.backlog_v() =~= old.backlog_v());
@@ -787,7 +829,7 @@ impl Recovery {
             new.td2 == old.td2,
             new.space_gen == old.space_gen,
             new.lost_n == old.lost_n,
-            x.run@ == slot_fold(x, old.prefix()),
+            x.run@ == slot_fold(x, old.prefix(), old.front_floor()),
         ensures
             new.parts_ok(),
     {
@@ -800,9 +842,11 @@ impl Recovery {
         }
         assert(new.backlog_v() =~= old.backlog_v());
         assert(new.prefix() == old.prefix());
+        assert(new.front_floor() == old.front_floor());
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
             new.slots@[j],
             new.prefix(),
+            new.front_floor(),
         ) by {
             if j != i {
                 assert(new.slots@[j] == old.slots@[j]);

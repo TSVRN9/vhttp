@@ -2367,3 +2367,6 @@ impl Paths {
 }
 
 const _: () = assert!(core::mem::size_of::<Path>() <= PATH_BYTES);
+
+// `path_heap`'s slot of the PATH_RESPONSE ring.
+const _: () = assert!(core::mem::size_of::<Option<[u8; 8]>>() <= 16);

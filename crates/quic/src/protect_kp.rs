@@ -77,7 +77,7 @@ fn open_1rtt_kp(
         hp_same(old(k).view().next, nn@),
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        old(b).n() >= c_open_pkt(pkt.len() as nat),
     ensures
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -124,6 +124,7 @@ fn open_1rtt_kp(
         r matches Ok((Some(p), _)) ==> plain_wf(p@),
         r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(pkt.len() as nat),
+        old(b).n() - final(b).n() <= c_open_pkt(pkt.len() as nat),
 {
     let ghost v = k.view();
     let (res, sel) = k.open_1rtt(pkt, o, largest, nn, now, pto, Tracked(b));
@@ -172,7 +173,7 @@ fn unprotect_at_kp(
         *old(f) < u64::MAX,
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= x_open_datagram(pkt.len() as nat),
+        old(b).n() >= c_open_pkt(pkt.len() as nat),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_at_kp(
@@ -201,7 +202,7 @@ fn unprotect_at_kp(
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
         r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
-        old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
+        old(b).n() - final(b).n() <= c_open_pkt(pkt.len() as nat),
 {
     hide(rfc_open);
     hide(rfc_open_1rtt);
@@ -274,7 +275,7 @@ fn unprotect_kp(
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
         *old(f) < u64::MAX,
-        old(bud).n() >= x_open_datagram(b.len() as nat),
+        old(bud).n() >= x_open_work(b.len() as nat),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_kp(
@@ -311,7 +312,7 @@ fn unprotect_kp(
     proof {
         lemma_header_bounds(b@);
     }
-    match parse_header(b, LOCAL_CID_LEN) {
+    match parse_header(b, LOCAL_CID_LEN, Tracked(bud)) {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // 0-RTT is always rejected (RFC 9001 §4.6.2): dropped unprocessed.
@@ -380,7 +381,7 @@ pub fn open_datagram_kp_b(
     requires
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
-        old(bud).n() >= x_open_datagram(d@.len()),
+        old(bud).n() >= x_open_work(d@.len()),
     ensures
         opt_kp_wf(*final(kp)),
         (r@, opt_kp_view(*final(kp)), *final(f) as nat) == rfc_open_datagram_kp(
@@ -398,6 +399,7 @@ pub fn open_datagram_kp_b(
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
 {
     hide(rfc_unprotect_kp);
     let ghost kd = keys.deep_view();
@@ -457,7 +459,7 @@ pub fn open_datagram_kp_b(
             forall|i: int|
                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i == packets@.len() - 1
                     && off == d.len(),
-            n0 >= x_open_datagram(d@.len()),
+            n0 >= x_open_work(d@.len()),
             n0 == old(bud).n(),
             f0 == *old(f) as nat,
             off < d.len() ==> n0 - bud.n() <= c_open_byte() * off,
@@ -478,12 +480,12 @@ pub fn open_datagram_kp_b(
         let ghost nb = bud.n();
         proof {
             assert(n0 - bud.n() <= c_open_byte() * off);
-            assert(bud.n() >= x_open_datagram(rest@.len())) by (nonlinear_arith)
+            assert(bud.n() >= x_open_work(rest@.len())) by (nonlinear_arith)
                 requires
                     n0 >= c_open_byte() * d@.len() + 1,
                     n0 - bud.n() <= c_open_byte() * off,
                     rest@.len() == d@.len() - off,
-                    x_open_datagram(rest@.len()) == c_open_byte() * rest@.len() + 1;
+                    x_open_work(rest@.len()) == c_open_byte() * rest@.len() + 1;
         }
         let res = unprotect_kp(rest, keys, largest, kp, f, nn, now, pto, Tracked(bud));
         match res {

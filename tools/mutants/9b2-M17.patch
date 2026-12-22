@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
+index def69aa1..7afa6336 100644
+--- a/crates/quic/src/send_stream.rs
++++ b/crates/quic/src/send_stream.rs
+@@ -2242,8 +2242,6 @@ impl SendStream {
+         }
+         let ghost sp0 = s0.open_slots();
+         if short && end - off < FLOOR {
+-            self.slots[self.nslots] = (off, end);
+-            self.nslots = self.nslots + 1;
+         }
+         self.credit.consume(end - off);
+         self.sent_end = end;

@@ -11,7 +11,7 @@
 //! `BULK` per unit it ticks and `BULK` more; `open` is not yet shown and counts one step, so the claim says nothing of the
 //! time spent inside. An instance that no line names and that has no body is refused.
 //! A panic ends the program (`panic = "abort"`), so `Assert`'s failure and `unwind` edges are not followed.
-use crate::eval_tab::{tabs, t_callee_of, t_drop_row, t_inst_idx, t_place_ty, Tabs};
+use crate::eval_tab::{tabs, t_callee_of, t_drop_row, t_inst_idx, t_adt_row, t_proj_ty, t_rigid, Tabs};
 #[cfg(verus_keep_ghost)]
 use crate::eval_tab::tabs_ok;
 use crate::json::{bytes_eq, parse};
@@ -22,7 +22,7 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::rel::views;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{callee_of, drop_row, inst_body, inst_idx, place_ty};
+use crate::sem::{callee_of, drop_row, inst_body, inst_idx, adt_row, proj_ty, rigid};
 use crate::policy::{split_exec, starts_pub, sub};
 #[cfg(verus_keep_ghost)]
 use crate::policy::split;
@@ -61,12 +61,38 @@ pub open spec fn enter(m: MirCrate, ls: Seq<Seq<u8>>, j: nat) -> Tk {
     else { Tk::Bad }
 }
 
+/// `proj_ty`, and through a raw pointer or a `Box` too: drop glue reaches what it drops through them.
+pub open spec fn drop_proj(m: MirCrate, t: Ty, e: ProjectionElem) -> Option<Ty> {
+    if e is Deref {
+        match rigid(m, t) {
+            Some(RigidTy::RawPtr(p, _)) => Some(p),
+            Some(RigidTy::Adt(_, ga)) => if adt_row(m, t) matches Some(a) && a.is_box && ga.0@.len() >= 1 && ga.0@[0] is Type {
+                Some(ga.0@[0]->Type_0)
+            } else { None },
+            _ => proj_ty(m, t, e),
+        }
+    } else { proj_ty(m, t, e) }
+}
+
+pub open spec fn drop_along(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>) -> Option<Ty>
+    decreases ps.len(),
+{
+    if ps.len() == 0 { Some(t) } else {
+        match drop_proj(m, t, ps[0]) { Some(u) => drop_along(m, u, ps.skip(1)), None => None }
+    }
+}
+
+/// The type of what a `Drop` of `p` drops.
+pub open spec fn dropped_ty(m: MirCrate, b: Body, p: Place) -> Option<Ty> {
+    if p.local < b.locals@.len() { drop_along(m, b.locals@[p.local as int].ty, p.projection@) } else { None }
+}
+
 pub open spec fn tk_of(m: MirCrate, ls: Seq<Seq<u8>>, b: Body, k: TerminatorKind) -> Tk {
     match k {
         TerminatorKind::Goto { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::Assert { .. } => Tk::Go,
         TerminatorKind::Return => Tk::Ret,
         TerminatorKind::Resume | TerminatorKind::Abort | TerminatorKind::Unreachable => Tk::Stop,
-        TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
+        TerminatorKind::Drop { place, .. } => match dropped_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
                 Some(d) => if d.empty { Tk::Go } else { match inst_idx(m, d.glue) { Some(j) => enter(m, ls, j), None => Tk::Bad } },
                 None => Tk::Bad,
@@ -358,6 +384,44 @@ fn enters(m: &MirCrate, ls: &Vec<Vec<u8>>) -> (r: Vec<Tk>)
     r
 }
 
+fn x_drop_proj(m: &MirCrate, tb: &Tabs, t: Ty, e: &ProjectionElem) -> (r: Option<Ty>)
+    requires tabs_ok(*m, *tb),
+    ensures r == drop_proj(*m, t, *e),
+{
+    if let ProjectionElem::Deref = e {
+        match t_rigid(m, tb, t) {
+            Some(RigidTy::RawPtr(p, _)) => Some(*p),
+            Some(RigidTy::Adt(_, ga)) => match t_adt_row(m, tb, t) {
+                Some(a) => if a.is_box && ga.0.len() >= 1 {
+                    match &ga.0[0] { GenericArgKind::Type(x) => Some(*x), _ => None }
+                } else { None },
+                None => None,
+            },
+            _ => t_proj_ty(m, tb, t, e),
+        }
+    } else { t_proj_ty(m, tb, t, e) }
+}
+
+fn x_dropped_ty(m: &MirCrate, tb: &Tabs, b: &Body, p: &Place) -> (r: Option<Ty>)
+    requires tabs_ok(*m, *tb),
+    ensures r == dropped_ty(*m, *b, *p),
+{
+    if p.local >= b.locals.len() { return None; }
+    let mut u = b.locals[p.local].ty;
+    let mut k: usize = 0;
+    assert(p.projection@.skip(0) =~= p.projection@);
+    while k < p.projection.len()
+        invariant k <= p.projection@.len(), tabs_ok(*m, *tb),
+            dropped_ty(*m, *b, *p) == drop_along(*m, u, p.projection@.skip(k as int)),
+        decreases p.projection.len() - k,
+    {
+        assert(p.projection@.skip(k as int).skip(1) =~= p.projection@.skip(k as int + 1));
+        u = match x_drop_proj(m, tb, u, &p.projection[k]) { Some(v) => v, None => return None };
+        k += 1;
+    }
+    Some(u)
+}
+
 fn x_tk(m: &MirCrate, tb: &Tabs, Ghost(ls): Ghost<Seq<Seq<u8>>>, en: &Vec<Tk>, b: &Body, k: &TerminatorKind) -> (r: Tk)
     requires tabs_ok(*m, *tb), en@.len() == m.insts@.len(), forall|j: int| 0 <= j < en@.len() ==> #[trigger] en@[j] == enter(*m, ls, j as nat),
     ensures r == tk_of(*m, ls, *b, *k),
@@ -366,7 +430,7 @@ fn x_tk(m: &MirCrate, tb: &Tabs, Ghost(ls): Ghost<Seq<Seq<u8>>>, en: &Vec<Tk>, b
         TerminatorKind::Goto { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::Assert { .. } => Tk::Go,
         TerminatorKind::Return => Tk::Ret,
         TerminatorKind::Resume | TerminatorKind::Abort | TerminatorKind::Unreachable => Tk::Stop,
-        TerminatorKind::Drop { place, .. } => match t_place_ty(m, tb, b, place) {
+        TerminatorKind::Drop { place, .. } => match x_dropped_ty(m, tb, b, place) {
             Some(t) => match t_drop_row(m, tb, t) {
                 Some(d) => if d.empty { Tk::Go } else {
                     match t_inst_idx(m, tb, d.glue) { Some(j) => if j < en.len() { en[j] } else { Tk::Bad }, None => Tk::Bad }

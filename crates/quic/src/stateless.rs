@@ -82,16 +82,16 @@ pub open spec fn rfc_version_negotiation(d: Seq<u8>) -> Option<Seq<u8>> {
 /// The Version Negotiation packet answering `datagram`, if it warrants one.
 pub fn version_negotiation(datagram: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
-        old(bud).n() >= 510,
+        old(bud).n() >= 510 + crate::header::c_header(datagram@.len()),
     ensures
         r.deep_view() == rfc_version_negotiation(datagram@),
         r matches Some(v) ==> v@.len() <= 521,
-        old(bud).n() - final(bud).n() <= 510,
+        old(bud).n() - final(bud).n() <= 510 + crate::header::c_header(datagram@.len()),
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
         return None;
     }
-    match parse_long_header(datagram) {
+    match parse_long_header(datagram, Tracked(bud)) {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
             // Created at its final length (design §6.6): 6 + |scid| + 1 + |dcid| + 4 bytes.
             let sl = scid.len();

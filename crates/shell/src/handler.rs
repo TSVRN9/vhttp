@@ -662,7 +662,7 @@ impl Handler for StaticHandler {
     }
 }
 
-/// What judging a request's authority may tick: its copy, and the lookup (`Names::covers`).
+/// What judging a request's authority may tick: its copy, and the lookup (`C_COVERS`).
 pub open spec fn c_authority() -> nat {
     0x8000
 }
@@ -736,8 +736,7 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
     proof {
         assert(a@ =~= req@.authority);
     }
-    let (r, _) = names.covers(a.as_slice(), Tracked(b));
-    r
+    names.covers(a.as_slice(), Tracked(b))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.4

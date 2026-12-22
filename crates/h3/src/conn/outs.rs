@@ -1,9 +1,8 @@
 //! `H3Conn`'s outputs (F-H3 cutover, ruling R1): the request's head, content and trailers leave by move in their lazy
-//! forms (`SecRequest`, the content's exact `CapVec`, a `Section`), each viewing as the eager form did, so `SpecOutput`
+//! forms (`SecRequest`, the content's exact `CapVec`, `SecTrailers`), each viewing as the eager form did, so `SpecOutput`
 //! and every spec over it are unchanged.
 use super::*;
-use crate::head::SecRequest;
-use crate::qpack::section::Trailers;
+use crate::head::{SecRequest, SecTrailers};
 
 verus! {
 
@@ -18,7 +17,7 @@ pub enum Output {
     /// Request content as it arrives; never empty.
     RequestBody { stream_id: u64, data: CapVec<u8> },
     /// The request's end, with its trailer section (empty when it had none).
-    RequestEnd { stream_id: u64, trailers: Trailers },
+    RequestEnd { stream_id: u64, trailers: SecTrailers },
 }
 
 impl byteq::capvec::SlotType for Output {

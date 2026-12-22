@@ -141,7 +141,7 @@ proof fn lemma_refeed_run(
 pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         conn.wf(),
-        old(b).n() >= 2 * x_conn(0),
+        old(b).n() >= 2 * x_conn(0) + c_header(d@.len()),
     ensures
         match r {
             Some(h) => conn.view().v_live(PacketKind::OneRtt) && conn.view().v_phase_spec() is Open
@@ -149,7 +149,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
             None => !conn.view().v_live(PacketKind::OneRtt) || !(conn.view().v_phase_spec() is Open)
                 || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
         },
-        old(b).n() - final(b).n() <= 2 * x_conn(0),
+        old(b).n() - final(b).n() <= 2 * x_conn(0) + c_header(d@.len()),
 {
     if !conn.handshake_complete(Tracked(b)) {
         return None;
@@ -158,7 +158,10 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     if !matches!(ph, Phase::Open) {
         return None;
     }
-    parse_header(d, LOCAL_CID_LEN)
+    proof {
+        lemma_header_bounds(d@);
+    }
+    parse_header(d, LOCAL_CID_LEN, Tracked(b))
 }
 
 /// `refeed_one_rtt`'s `k1`: only the 1-RTT key.
@@ -429,9 +432,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
+            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x8000 * d@.len() + 0x8000) by (nonlinear_arith)
+                requires
+                    c_h3s_byte() == 0x8000,
+            ;
         }
         let ghost v0 = self.view();
-        let hdr = match refeed_gate(&self.conn, d, Tracked(b)) {
+        let hdr = refeed_gate(&self.conn, d, Tracked(b));
+        let hdr = match hdr {
             Some(h) => h,
             None => {
                 proof {

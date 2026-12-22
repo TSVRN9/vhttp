@@ -509,6 +509,16 @@ pub open spec fn c_payload(n: nat) -> nat {
     4 * n + 4
 }
 
+/// A frame joins the list before it.
+proof fn lemma_prepend_push(a: Seq<SpecFrame>, f: SpecFrame, r: Result<Seq<SpecFrame>, u64>)
+    ensures
+        prepend(a, prepend(seq![f], r)) == prepend(a.push(f), r),
+{
+    if let Ok(fs) = r {
+        assert(a + (seq![f] + fs) =~= a.push(f) + fs);
+    }
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
@@ -593,23 +603,17 @@ pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>
         };
         let ghost fv = f@;
         let ghost acc = frames_view(out@);
-        let ghost o0 = out@;
         match f {
             Frame::Padding => {},
             _ => {
                 out.push(f);
-                assert(out@ =~= o0.push(f));
             },
         }
         p = p + n + m;
         proof {
-            if let Ok(fs) = rfc_frames(b@, p as int, k) {
-                if fv is Padding {
-                    assert(frames_view(out@) =~= acc);
-                } else {
-                    assert(frames_view(out@) =~= acc.push(fv));
-                    assert(acc + (seq![fv] + fs) =~= acc.push(fv) + fs);
-                }
+            if !(fv is Padding) {
+                assert(frames_view(out@) =~= acc.push(fv));
+                lemma_prepend_push(acc, fv, rfc_frames(b@, p as int, k));
             }
         }
     }

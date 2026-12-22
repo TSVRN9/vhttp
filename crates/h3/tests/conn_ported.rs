@@ -74,8 +74,20 @@ fn conv(o: NewOutput) -> Output {
         NewOutput::RequestBody { stream_id, data } => Output::RequestBody { stream_id, data: drain(data) },
         NewOutput::RequestEnd { stream_id, trailers } => Output::RequestEnd {
             stream_id,
-            trailers: (0..trailers.section().len())
-                .map(|i| FieldLine { name: name_of(trailers.section(), i), value: value_of(trailers.section(), i) })
+            trailers: (0..trailers.len())
+                .map(|i| {
+                    let s = trailers.section();
+                    let l = trailers.line(i);
+                    let name = name_of(s, l);
+                    let value = if name == b"cookie" {
+                        let v: Vec<_> =
+                            (0..trailers.cookie_count()).map(|k| value_of(s, trailers.cookie_line(k))).collect();
+                        v.join(&b"; "[..])
+                    } else {
+                        value_of(s, l)
+                    };
+                    FieldLine { name, value }
+                })
                 .collect(),
         },
     }
@@ -301,7 +313,8 @@ fn chunked_request_with_body_and_trailers() {
     ]);
     b.extend(frame(0x00, b"he"));
     b.extend(frame(0x00, b"llo"));
-    b.extend(headers(&[fl("x-t", "1")]));
+    // RFC 9114 §4.2.1: the application gets several cookie lines as one, in a trailer section too.
+    b.extend(headers(&[fl("cookie", "a=1"), fl("x-t", "1"), fl("cookie", "b=2")]));
     let mut c = ready(&[]);
     let mut out = Vec::new();
     for x in &b {
@@ -319,8 +332,9 @@ fn chunked_request_with_body_and_trailers() {
             Output::Request { stream_id: 4, head } => assert_eq!(head.method, b"POST"),
             Output::RequestBody { stream_id: 4, data } => body.extend_from_slice(data),
             Output::RequestEnd { stream_id: 4, trailers } => {
-                assert_eq!(trailers.len(), 1);
-                assert_eq!(trailers[0].name, b"x-t");
+                assert_eq!(trailers.len(), 2);
+                assert_eq!((&trailers[0].name[..], &trailers[0].value[..]), (&b"cookie"[..], &b"a=1; b=2"[..]));
+                assert_eq!((&trailers[1].name[..], &trailers[1].value[..]), (&b"x-t"[..], &b"1"[..]));
                 ended = true;
             }
             _ => panic!("unexpected output"),
@@ -479,6 +493,110 @@ fn non_http_scheme_gets_421() {
     assert_eq!(out.len(), 1);
     let (fr, _) = write_on(&out, 0);
     assert_eq!(status_of(&fr), b"421");
+}
+
+/// RFC 9110 §5.4: a header section over our limit, announced or decoded, in one piece or many, is answered 431 with
+/// nothing delivered, and the rest of the stream ignored; with the FIN no STOP_SENDING follows. A trailer section over
+/// it resets the stream.
+#[test]
+fn too_large_head_gets_431() {
+    let mut p = vec![0x00u8, 0x00];
+    p.extend(std::iter::repeat(0xc0u8 | 31).take(2000));
+    let mut announced = Vec::new();
+    serialize_frame_header(0x01, 32769, &mut announced);
+    for (b, step) in [(frame(0x01, &p), 4096), (frame(0x01, &p), 7), (announced.clone(), 1), (announced.clone(), 4096)] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        for x in b.chunks(step) {
+            data(&mut c, 0, x, false, &mut out);
+        }
+        assert_eq!(out.len(), 2);
+        let (fr, fin) = write_on(&out, 0);
+        assert!(fin);
+        assert_eq!(status_of(&fr), b"431");
+        assert!(is_stop(&out[1], 0, H3_NO_ERROR));
+        assert_eq!(c.send_response(0, &resp(200, &[], ""), &mut out), Err(()));
+        let mut out = Vec::new();
+        data(&mut c, 0, b"more", true, &mut out);
+        assert!(out.is_empty());
+        // The connection goes on.
+        data(&mut c, 4, &get("/"), true, &mut out);
+        assert!(matches!(&out[0], Output::Request { .. }));
+    }
+    let mut c = ready(&[]);
+    let mut out = Vec::new();
+    data(&mut c, 0, &frame(0x01, &p), true, &mut out);
+    assert_eq!(out.len(), 1);
+    assert_eq!(status_of(&write_on(&out, 0).0), b"431");
+    let mut c = ready(&[]);
+    let mut out = Vec::new();
+    data(&mut c, 0, &get("/"), false, &mut out);
+    let mut out = Vec::new();
+    data(&mut c, 0, &frame(0x01, &p), false, &mut out);
+    assert_eq!(out.len(), 2);
+    assert!(is_reset(&out[0], 0, H3_EXCESSIVE_LOAD) && is_stop(&out[1], 0, H3_EXCESSIVE_LOAD));
+}
+
+/// RFC 9114 §4.1.2: an invalid `:method` or `:path` value is a stream error H3_MESSAGE_ERROR, by the stream machine's
+/// fold, whether its line is a literal, a Huffman string or a static entry; `OPTIONS *` is delivered.
+#[test]
+fn invalid_pseudo_values_reset() {
+    let rq = |m: &str, p: &str| headers(&[fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)]);
+    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x")] {
+        for step in [1, 7, 4096] {
+            let mut c = ready(&[]);
+            let mut out = Vec::new();
+            for b in rq(m, p).chunks(step) {
+                data(&mut c, 0, b, false, &mut out);
+            }
+            assert_eq!(out.len(), 2, "{m} {p}");
+            assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
+        }
+    }
+    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x y"), ("DELETE", "/")] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        data(&mut c, 0, &rq(m, p), true, &mut out);
+        assert!(matches!(&out[0], Output::Request { .. }), "{m} {p}");
+    }
+}
+
+/// RFC 9110 §15.3.6 (205), §15.3.5 (204), §15.4.5 (304): a response head sent with its body to follow admits no content
+/// piece; the refusal changes nothing, and an empty piece still ends the response.
+#[test]
+fn no_content_pieces_refused() {
+    for status in [200u16, 204, 205, 206, 304] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        data(&mut c, 0, &get("/"), true, &mut out);
+        let (r, _) = c.0.send_response(0, &resp(status, &[], ""), false, Tracked::assume_new());
+        assert!(r.is_ok(), "{status}");
+        let admits = status == 200 || status == 206;
+        for fin in [false, true] {
+            let mut c2 = ready(&[]);
+            data(&mut c2, 0, &get("/"), true, &mut out);
+            assert!(c2.0.send_response(0, &resp(status, &[], ""), false, Tracked::assume_new()).0.is_ok());
+            let (r, o) = c2.0.send_body(0, b"x", fin, Tracked::assume_new());
+            assert_eq!((r.is_ok(), o.len()), (admits, admits as usize), "{status} {fin}");
+        }
+        assert!(c.0.send_body(0, b"", false, Tracked::assume_new()).0.is_ok(), "{status}");
+        let (r, o) = c.0.send_body(0, b"", true, Tracked::assume_new());
+        assert!(r.is_ok() && o.len() == 1, "{status}");
+    }
+}
+
+/// RFC 9110 §4.2.2: `:443` names no host; the stream machine's fold refuses it like the whole-section check.
+#[test]
+fn empty_host_resets() {
+    for (n, a) in [(":authority", ":443"), ("host", ":443"), (":authority", ":"), ("host", ":")] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        let mut f = vec![fl(":method", "GET"), fl(":scheme", "https"), fl(":path", "/")];
+        f.push(fl(n, a));
+        data(&mut c, 0, &headers(&f), false, &mut out);
+        assert_eq!(out.len(), 2, "{n} {a}");
+        assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
+    }
 }
 
 #[test]
@@ -721,7 +839,7 @@ fn head_and_bodiless_statuses() {
     }
 }
 
-/// D10: the input path's constant 501 (CONNECT) and 421 (a non-http scheme) are the bytes `send_response` writes for
+/// D10: the input path's constant 501 (CONNECT), 421 (a non-http scheme) and 431 (a header section too large) are the bytes `send_response` writes for
 /// the same empty response.
 #[test]
 fn answers_match_send_response() {
@@ -733,6 +851,11 @@ fn answers_match_send_response() {
     data(&mut c, 4, &ftp, true, &mut out);
     data(&mut c, 8, &get("/"), true, &mut out);
     data(&mut c, 12, &get("/"), true, &mut out);
+    let mut large = Vec::new();
+    serialize_frame_header(0x01, 32769, &mut large);
+    data(&mut c, 16, &large, false, &mut out);
+    data(&mut c, 20, &get("/"), true, &mut out);
+    assert!(c.send_response(20, &resp(431, &[], ""), &mut out).is_ok());
     assert!(c.send_response(8, &resp(501, &[], ""), &mut out).is_ok());
     assert!(c.send_response(12, &resp(421, &[], ""), &mut out).is_ok());
     let raw = |id: u64| {
@@ -747,6 +870,8 @@ fn answers_match_send_response() {
     assert_eq!(raw(4), raw(12));
     assert_eq!(raw(0), [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, b'5', b'0', b'1']);
     assert_eq!(raw(4), [0x01, 0x04, 0x00, 0x00, 0xFF, 0x06]);
+    assert_eq!(raw(16), raw(20));
+    assert_eq!(raw(16), [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, b'4', b'3', b'1']);
 }
 
 /// Review Focus 6 (the stream table on `byteq::avl`): a FIN for an ID whose entry is gone. A request that ended and was

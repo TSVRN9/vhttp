@@ -1,56 +1,85 @@
 //! What the unverified adapter may rely on (catalog C9): Verus checks a callee's `requires` only at calls in verified code, and a
-//! trait's `ensures` only in an impl it verifies, and `crates/os` is neither. So this module makes the adapter's calls into
-//! verified code with arbitrary arguments, and implements its trait with arbitrary results. It verifies only while the fns
-//! have no `requires` and the trait no `ensures`. Which fns the adapter calls and which methods it implements is read off
-//! tools/ct-driver/expected-forward.txt (ctmir::fwd). Nothing calls this module.
-use crate::io::{Io, RAND_POOL};
-use crate::server::{Server, ServerConfig};
-use crate::theorem::{Addr, MAX_RECV};
-use crate::units::Units;
+//! trait's `ensures` only in an impl it verifies, and `crates/os` is neither. So this module makes the adapter's one call into
+//! verified code with an arbitrary argument, and implements its trait with arbitrary results. It verifies only while
+//! `program` has no `requires` and `Sys` no `ensures`. Nothing calls this module.
+use crate::sys::{Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
+use crate::theorem::MAX_RECV;
 use vstd::prelude::*;
 
 verus! {
 
-/// `os::start`'s and `os`'s `main`'s calls.
-pub fn calls<'a, U: Units<'a>, I: Io>(
-    argv: &[Vec<u8>], args: &[Vec<u8>], files: &[Vec<u8>], df: bool, io: &mut I, cfg: &'a mut Option<ServerConfig>, s: Server<'a, U>,
-) {
-    let _ = loader::load::listen(argv);
-    let _ = Server::<'a, U>::boot(args, files, df, io, cfg);
-    crate::run(s, io);
-}
-
-/// The adapter calls `clock` itself, from `recv`; the other methods stand with it.
-pub fn methods<I: Io>(io: &mut I, buf: &mut [u8; MAX_RECV], wait: Option<u64>, d: &[u8], to: Addr, pool: &mut [u8; RAND_POOL]) {
-    let _ = io.recv(buf, wait);
-    let _ = io.send(d, to);
-    let _ = io.clock();
-    io.random(pool);
-    io.log(d);
+/// `os`'s `main`'s call.
+pub fn calls<S: Sys>(s: S) {
+    let _ = crate::host::program(s);
 }
 
 /// An OS that answers anything: its fields are whatever its maker chose.
 pub struct Any {
+    pub r: i64,
+    pub n: usize,
+    pub u: u64,
+    pub ev: i16,
+    pub chunk: [u8; CHUNK],
     pub buf: [u8; MAX_RECV],
-    pub got: Option<(usize, Addr)>,
-    pub sent: bool,
-    pub now: u64,
-    pub pool: [u8; RAND_POOL],
+    pub sa: [u8; SA_MAX],
+    pub ctl: [u8; CTL_MAX],
+    pub rand: [u8; RAND_CHUNK],
 }
 
-impl Io for Any {
-    fn recv(&mut self, buf: &mut [u8; MAX_RECV], _wait_until: Option<u64>) -> (r: Option<(usize, Addr)>) {
-        *buf = self.buf;
-        self.got
+impl Sys for Any {
+    fn args(&mut self) -> (r: Vec<Vec<u8>>) { Vec::new() }
+
+    fn open(&mut self, _path: &Vec<u8>) -> (r: i64) { self.r }
+
+    fn read(&mut self, _fd: i32, buf: &mut [u8; CHUNK]) -> (r: i64) {
+        *buf = self.chunk;
+        self.r
     }
 
-    fn send(&mut self, _d: &[u8], _to: Addr) -> (r: bool) { self.sent }
+    fn close_fd(&mut self, _fd: i32) -> (r: i64) { self.r }
 
-    fn clock(&mut self) -> (r: u64) { self.now }
+    fn write(&mut self, _fd: i32, _d: &[u8]) -> (r: i64) { self.r }
 
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) { *out = self.pool; }
+    fn socket(&mut self, _domain: i32) -> (r: i64) { self.r }
 
-    fn log(&mut self, _line: &[u8]) {}
+    fn setsockopt(&mut self, _fd: i32, _level: i32, _name: i32, _val: i32) -> (r: i64) { self.r }
+
+    fn bind(&mut self, _fd: i32, _sa: &[u8; SA_MAX], _len: usize) -> (r: i64) { self.r }
+
+    fn sigaction(&mut self, _sig: u64) -> (r: (i64, u64)) { (self.r, self.u) }
+
+    fn sigblock(&mut self, _mask: u64) -> (r: i64) { self.r }
+
+    fn signalfd(&mut self, _mask: u64) -> (r: i64) { self.r }
+
+    fn wait(&mut self, _fd: i32, _sig: i32, _timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16)) { (self.r, self.ev, self.ev) }
+
+    fn recvmsg(&mut self, _fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (r: (
+        i64,
+        usize,
+        usize,
+    )) {
+        *buf = self.buf;
+        *sa = self.sa;
+        *ctl = self.ctl;
+        (self.r, self.n, self.n)
+    }
+
+    fn sendmsg(&mut self, _fd: i32, _d: &[u8], _sa: &[u8; SA_MAX], _sn: usize, _ctl: &[u8; CTL_MAX], _cn: usize) -> (r: i64) { self.r }
+
+    fn clock(&mut self) -> (r: (i64, i64)) { (self.r, self.r) }
+
+    fn getrandom(&mut self, buf: &mut [u8; RAND_CHUNK]) -> (r: i64) {
+        *buf = self.rand;
+        self.r
+    }
+
+    /// It never returns: all a caller may rely on.
+    #[verifier::exec_allows_no_decreases_clause]
+    fn exit(&mut self, _code: i32) -> ! {
+        loop {
+        }
+    }
 }
 
 } // verus!

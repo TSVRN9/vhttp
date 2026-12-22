@@ -23,7 +23,10 @@ A read is vouched for by one of:
     vouches only for the read it names (another read on the line is still reported);
   - a `name` line of the allowlist (ROOT, FN, READ: READ, a name or a field read in FN under ROOT, is
     the RFC quantity the reason says), or a `call` line (ROOT, CALLER, CALLEE: CALLEE is an RFC spec fn,
-    not followed from CALLER under ROOT); every reason cites `RFC N §x`. There is no prefix rule:
+    not followed from CALLER under ROOT); every reason cites `RFC N §x`, or, under a ROOT of shell::host alone
+    (start-up, which no RFC covers), begins with the system call's own standard, `POSIX.1 CALL: why` or
+    `Linux CALL(N): why`, where the ROOT or a fn its walk follows names that call (`Call::X`, SYS_CALLS); an
+    annotation may give that reason too, and then vouches under such a ROOT alone. There is no prefix rule:
     rfc_* fns in this tree include models of the code (rfc_recv, rfc_tp_apply) that return bookkeeping;
   - a line of the open ratchet (ROOT, FN, READ, COUNT, OWNER, REASON): a known violation that is
     not an RFC quantity and cannot be fixed by this phase. It only shrinks: a line absent from
@@ -67,15 +70,23 @@ import hashlib, importlib.util, os, re, sys
 
 # sha256 of the allowlist's non-comment lines, sorted and joined by newlines: any change to the vouched-for set (a
 # new line, a swap, an edited reason) needs this constant changed in the same diff, so it is reviewed
-ALLOW_DIGEST = '3d531cca0f3a74cf3edde3310e4c7b8ff6383f47c9bcddd3d7be2799d175c766'
+ALLOW_DIGEST = '107595c1bc3c5b771638fa090b563f3e28dfcafcf933115612983ea9df53c614'
 VSTD_TYPES = {'Seq', 'Set', 'Map', 'Multiset'}
 VSTD_METHODS = {'len', 'skip', 'take', 'subrange', 'push', 'last', 'first', 'drop_last', 'drop_first',
                 'contains', 'contains_key', 'insert', 'remove', 'union', 'intersect', 'difference', 'dom',
-                'index', 'add', 'update', 'to_multiset', 'is_prefix_of', 'is_empty'}
+                'index', 'add', 'update', 'to_multiset', 'is_prefix_of', 'is_empty', 'map_values'}
 KEYWORDS = {'if', 'else', 'match', 'let', 'true', 'false', 'as', 'is', 'has', 'matches', 'forall', 'exists',
             'choose', 'in', 'mut', 'ref', 'return', 'int', 'nat', 'bool', 'char', 'str', 'u8', 'u16', 'u32',
             'u64', 'u128', 'usize', 'i8', 'i16', 'i32', 'i64', 'i128', 'isize', '_', 'crate', 'super'}
 CITE = re.compile(r'RFC \d+ §\d+(?:\.\d+)*')
+# the second kind of reason: the standard of a system call, for the roots of SYS_MODULE alone
+SYS_MODULE = 'shell::host::'
+SYS_REASON = re.compile(r'(?:POSIX\.1 ([a-z][a-z0-9_]*)|Linux ([a-z][a-z0-9_]*)\([1-9]\)): \S')
+# (standard, call): the variants of shell::sys::Call that record it. POSIX.1 where it defines the call, else Linux.
+SYS_CALLS = {('POSIX.1', 'open'): {'Open'}, ('POSIX.1', 'read'): {'Read', 'ReadErr'}, ('POSIX.1', 'close'): {'Close'},
+             ('POSIX.1', 'socket'): {'Socket'}, ('POSIX.1', 'setsockopt'): {'SetOpt'}, ('POSIX.1', 'bind'): {'Bind'},
+             ('POSIX.1', 'sigaction'): {'SigAction'}, ('POSIX.1', 'sigprocmask'): {'SigBlock'},
+             ('Linux', 'signalfd'): {'SignalFd'}}
 ANNOT = re.compile(r'//\s*rfc-quantity:(.*)$')
 IDENT = re.compile(r'(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*')
 # path roots outside the crates: a `a::b::NAME` path starting here names no constant item of ours
@@ -734,6 +745,12 @@ def sha(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+def sys_call(reason):
+    """The (standard, call) a system-call reason names, None if the reason is not of that kind."""
+    m = SYS_REASON.match(reason)
+    return m and (('POSIX.1', m.group(1)) if m.group(1) else ('Linux', m.group(2)))
+
+
 def annotation(line):
     """(read, reason) of a `// rfc-quantity: READ: <reason>` on line, ('', '') if malformed, None if there is none."""
     a = ANNOT.search(line)
@@ -768,7 +785,7 @@ def main(argv):
         acc_ = load_acc()
         g = Gate(acc_, root)
         # the allowlist: every vouch is keyed by its root predicate, whose body text is pinned by the root's line
-        rootd, calls, names, pins = {}, {}, {}, {}  # calls/names: root -> {(fn, x): used}; pins: root -> {fn path}
+        rootd, calls, names, pins, sysr = {}, {}, {}, {}, {}  # sysr: root -> [(line, (standard, call))]; calls/names: root -> {(fn, x): used}; pins: root -> {fn path}
         al = read_list(allow, 'allowlist')
         # the allowlist names fns by path-independent keys (acceptance.pinned_keys; owner 2026-12-03): each is read
         # as the scanner's key of that fn, so a fn moved between modules keeps its lines and its digest
@@ -786,7 +803,15 @@ def main(argv):
             if f[0] == 'pin':
                 if f[2] in pins.setdefault(f[1], set()): fail.append('%s:%d: duplicate pin line' % (allow, n))
                 pins[f[1]].add(f[2]); continue
-            if not CITE.search(f[4]): fail.append('%s:%d: the reason cites no `RFC N §x`' % (allow, n))
+            sc = sys_call(f[4])
+            if sc and not f[1].startswith(SYS_MODULE):
+                fail.append('%s:%d: a system call\'s standard is a reason only for the roots of %s, not for %s' % (allow, n, SYS_MODULE[:-2], f[1]))
+            elif sc and sc not in SYS_CALLS:
+                fail.append('%s:%d: the reason names %s %s, which is no call of SYS_CALLS' % ((allow, n) + sc))
+            elif sc: sysr.setdefault(f[1], []).append((n, sc))
+            elif not CITE.search(f[4]):
+                fail.append('%s:%d: the reason cites no `RFC N §x`%s' % (allow, n, ' and names no call (`POSIX.1 CALL: why`, `Linux CALL(N): why`)'
+                                                                       if f[1].startswith(SYS_MODULE) else ''))
             d = (calls if f[0] == 'call' else names).setdefault(f[1], {})
             if (f[2], f[3]) in d: fail.append('%s:%d: duplicate line' % (allow, n))
             d[(f[2], f[3])] = False
@@ -824,7 +849,7 @@ def main(argv):
         for r in roots:
             rp = r[2]
             rc, rn = calls.setdefault(rp, {}), names.setdefault(rp, {})
-            seen, work, walked, unf = {rp}, [r], [], []
+            seen, work, walked, unf, anns = {rp}, [r], [], [], []
             while work:
                 st = work.pop()
                 reads, callees, allowed = g.analyse(st, rc, rp)
@@ -834,11 +859,21 @@ def main(argv):
                     if kind in ('name', 'field') and (st[2], text) in rn:
                         rn[(st[2], text)] = True; continue
                     a = annotation(g.raw[f][ln - 1])
-                    if a and a[0] == text:  # an annotation vouches only for the read it names
-                        used_ann.add((f, ln)); continue
+                    sc = a and sys_call(a[1])
+                    if a and a[0] == text and (not sc or rp.startswith(SYS_MODULE)):  # an annotation vouches only for the read it names
+                        used_ann.add((f, ln))
+                        if sc: anns.append(('%s:%d' % (os.path.relpath(f, root), ln), sc))
+                        continue
                     hits.setdefault((rp, st[2], text), []).append((kind, f, ln))
                 for t in callees:
                     if t[2] not in seen: seen.add(t[2]); work.append(t)
+            # a system-call reason names a call that the root's own text is about
+            made = set()
+            for st in walked:
+                lo, hi = g.body(st)
+                made |= set(re.findall(r'(?<![A-Za-z0-9_])Call::([A-Z][A-Za-z0-9]*)', g.text[st[0]][lo:hi]))
+            for at, sc in [('%s:%d' % (allow, n), sc) for n, sc in sysr.get(rp, [])] + anns:
+                if not SYS_CALLS.get(sc, set()) & made: fail.append('%s: the reason names %s %s, a call %s does not speak of' % ((at,) + sc + (rp,)))
             # the root's digest: the source text its vouches rest on, comments included
             ps = []
             for p in sorted(pins.get(rp, {})):
@@ -864,6 +899,7 @@ def main(argv):
                 a = annotation(l)
                 if a is None: continue
                 rel = os.path.relpath(f, root)
+                if a[0] and sys_call(a[1]) in SYS_CALLS and (f, n + 1) in used_ann: continue
                 if not a[0] or not CITE.search(a[1]):
                     fail.append('%s:%d: `// rfc-quantity:` needs `READ: <why it is the RFC quantity, citing RFC N §x>`' % (rel, n + 1))
                 elif (f, n + 1) not in used_ann:

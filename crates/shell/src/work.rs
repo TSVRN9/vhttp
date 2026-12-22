@@ -4,7 +4,10 @@
 //! turn reads the clock once, `turn_events_ok`). The logarithm of the server's size is inside the constants, at the size
 //! the memory bound caps (`n_max`).
 //!
-//! `Server::turn` proves `work_ok(hist, spent)` with `spent` the units its Budget lost since boot. What a unit is, and that
+//! A stopping server also takes one step per connection to tell it and one to end it (`Server::part`), which read no clock:
+//! `parts` counts them, and `shell::run` takes at most two for each of the `MAX_CONNS` slots.
+//!
+//! `Server::turn` and `Server::part` prove `work_ok(hist, parts, spent)` with `spent` the units their Budgets lost since boot. What a unit is, and that
 //! a loop cannot run without one, is `byteq::budget`'s and ctmir's `cost_rel`, not this file's. `boot` is not counted.
 use vstd::prelude::*;
 
@@ -34,9 +37,9 @@ pub open spec fn x_run(h: Seq<Ev>) -> nat {
     c_turn_byte() * recv_bytes(h) + c_turn_dgram() * sent_dgrams(h) + x_idle() * n_turns(h)
 }
 
-/// The cost clause: `spent` units of work explain history `h`.
-pub open spec fn work_ok(h: Seq<Ev>, spent: nat) -> bool {
-    spent <= x_run(h)
+/// The cost clause: `spent` units of work are at most what history `h` and `parts` steps of the stop allow.
+pub open spec fn work_ok(h: Seq<Ev>, parts: nat, spent: nat) -> bool {
+    spent <= x_run(h) + x_idle() * parts
 }
 
 /// The constants' values, so `x_run` reads as a formula in the history alone.
@@ -86,6 +89,39 @@ pub proof fn lemma_x_run_split(h: Seq<Ev>, k: int)
     assert(x * (recv_bytes(a) + recv_bytes(b)) == x * recv_bytes(a) + x * recv_bytes(b)) by (nonlinear_arith);
     assert(y * (sent_dgrams(a) + sent_dgrams(b)) == y * sent_dgrams(a) + y * sent_dgrams(b)) by (nonlinear_arith);
     assert(z * (n_turns(a) + n_turns(b)) == z * n_turns(a) + z * n_turns(b)) by (nonlinear_arith);
+}
+
+/// The operator's request to stop is no work.
+pub proof fn lemma_x_run_stop(h: Seq<Ev>)
+    ensures
+        x_run(h.push(Ev::Stop)) == x_run(h),
+{
+    assert(h.push(Ev::Stop).drop_last() =~= h);
+}
+
+/// One more step of the stop, from history `h0` to `h1`: its unit and its sends' bound is its sends' share of `x_run` and
+/// one `x_idle`.
+pub proof fn lemma_part_run(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
+    requires
+        h1.len() >= h0.len(),
+        h1.take(h0.len() as int) == h0,
+        n <= n_max(),
+        used <= x_turn(0, turn_sent(h0, h1), n),
+        work_ok(h0, parts, spent),
+    ensures
+        work_ok(h1, parts + 1, spent + used),
+{
+    lemma_x_run_split(h1, h0.len() as int);
+    let t = h1.subrange(h0.len() as int, h1.len() as int);
+    lemma_log2_mono(n, n_max());
+    let (x, l, z) = (c_turn_byte(), c_turn_level(), x_idle());
+    assert(l * (log2(n) + 1) <= l * (log2(n_max()) + 1)) by (nonlinear_arith)
+        requires
+            log2(n) <= log2(n_max()),
+    ;
+    assert(x * (0 + 1) == x) by (nonlinear_arith);
+    assert(x * recv_bytes(t) >= 0 && z * n_turns(t) >= 0) by (nonlinear_arith);
+    assert(z * (parts + 1) == z * parts + z) by (nonlinear_arith);
 }
 
 /// A turn's bound at any size the server reaches is its events' share of `x_run`.

@@ -12,7 +12,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
@@ -164,6 +164,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_core_ok(v0),
         qsg_log_ok(v1.log),
+        qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -187,7 +188,7 @@ pub open spec fn feed_tls_post(
 ) -> bool {
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(v0.h3s, v.h3s),
         tls: v.tls,
         keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
@@ -244,6 +245,52 @@ pub proof fn lemma_feed_refusal_ok(
     assert(allowed_qs_apply_err(s2, dv, code) == allowed_qs_apply_err(v1, dv, code));
 }
 
+/// `feed_tls_post` where TLS succeeded on `data` (`v1`) and `apply` took its events `dv` to `v` (split from
+/// `feed_tls_ok` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_feed_ok_post(
+    v0: SpecQuicServer,
+    v1: SpecQuicServer,
+    v: SpecQuicServer,
+    l: Level,
+    data: Seq<u8>,
+    rt: Seq<u8>,
+    dv: Seq<SpecTlsEvent>,
+    was: bool,
+    ok: bool,
+)
+    requires
+        v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
+        v1.tls == (SpecTls { hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).0, ..v0.tls }),
+        spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
+        !(l is OneRtt),
+        was ==> l is OneRtt,
+        !(v0.tls.hs.phase is Failed) ==> !(v1.tls.hs.phase is Failed),
+        qsg_core_ok(v),
+        kp_step(v1, v),
+        v == (SpecQuicServer {
+            h3s: h3s_moved(v1.h3s, v.h3s),
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v1
+        }),
+        v_fed_kept(v.h3s.conn, v1.h3s.conn),
+        v.h3s.conn.v_out_log() == v1.h3s.conn.v_out_log(),
+        ok == (v.h3s.conn.v_phase_spec() is Open),
+        !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why))
+            && why == Seq::<u8>::empty() && allowed_qs_apply_err(v1, dv, code)),
+    ensures
+        feed_tls_post(v0, v, l, data, rt, was, ok),
+{
+    if !ok {
+        lemma_feed_refusal_ok(v0, v1, l, data, rt, dv, v.h3s.conn.v_close_spec().unwrap().1);
+    }
+    reveal(feed_tls_post);
+}
+
 /// `feed`'s charge: the read, TLS's step and its events, and the read buffer's free.
 pub open spec fn x_feed(l: Level, max: nat) -> nat {
     x_feed_read(max) + x_feed_tls(l, max) + 1
@@ -278,7 +325,7 @@ pub proof fn lemma_read_feed(o: SpecConn, c: SpecConn, k: PacketKind, max: u64, 
 /// What `feed` knows of its read: `feed_read`'s step from `v0` to `w`, read through `lemma_read_feed`.
 #[verifier::opaque]
 pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: nat, data: Seq<u8>) -> bool {
-    &&& w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
+    &&& w == (SpecQuicServer { h3s: h3s_moved(v0.h3s, w.h3s), fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
     &&& w.v_fed_spec(l) == v0.v_fed_spec(l) + (if l is OneRtt { 0 } else { data.len() })
     &&& data.len() <= max
     &&& data == v_crypto_read_bytes(v0.h3s.conn, level_kind(l), data.len())
@@ -310,7 +357,7 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
         // `feed`'s frame (as in `lemma_feed_full`).
         w.tls.cfg == v0.tls.cfg,
         w == (SpecQuicServer {
-            h3s: w.h3s,
+            h3s: h3s_moved(v0.h3s, w.h3s),
             tls: w.tls,
             keys: w.keys, kp: w.kp, sec: w.sec,
             level: w.level,
@@ -340,7 +387,7 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
         qsg_core_ok(v),
         v.tls.cfg == v0.tls.cfg,
         v == (SpecQuicServer {
-            h3s: v.h3s,
+            h3s: h3s_moved(v0.h3s, v.h3s),
             tls: v.tls,
             keys: v.keys, kp: v.kp, sec: v.sec,
             level: v.level,
@@ -375,7 +422,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 fed_i: final(self).view().fed_i,
                 fed_h: final(self).view().fed_h,
                 ..old(self).view()
@@ -488,6 +535,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_fed(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             lemma_log_fed(self.log@, l, self.level);
             lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
+            reveal(qsg_new_data_ok);
             reveal(qsg_phase_ok);
             reveal(qsg_send_ok);
             reveal(qsg_known_ok);
@@ -495,6 +544,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
         proof {
+            lemma_new_data_push(v0.log, v0.tls, self.view().tls, TlsCall::Fed { level: l, current: v0.level });
             lemma_core_tls(v0, self.view());
         }
         res
@@ -522,7 +572,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 ..old(self).view()
             }),
@@ -637,11 +687,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ok = self.apply(ev, now, r, Tracked(b));
         proof {
-            if !ok {
-                let code = self.view().h3s.conn.v_close_spec().unwrap().1;
-                lemma_feed_refusal_ok(v0, v1, l, data, r.tls@, tls_events(ev@), code);
-            }
-            reveal(feed_tls_post);
+            lemma_feed_ok_post(v0, v1, self.view(), l, data, r.tls@, tls_events(ev@), was, ok);
         }
         ok
     }
@@ -720,7 +766,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 fed_i: final(self).view().fed_i,
                 fed_h: final(self).view().fed_h,
                 ..old(self).view()
@@ -774,7 +820,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             qsg_core_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 tls: final(self).view().tls,
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,

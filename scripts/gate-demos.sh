@@ -1593,6 +1593,16 @@ cfresh; sed -i 's/^pub open spec fn allowed_demo_err/pub open spec fn demo_pred/
 expect_fail "citations: no allowed predicate" "no allowed_*err spec fn" cite
 cfresh; sed -i 's/\.close_spec()/.phase_spec()/' "$cit"
 expect_fail "citations: no close-code fn" "no close-code fn" cite
+# a predicate of shell::host names its system call's standard instead; nowhere else, no call off the list, none its code does not use
+csys() { cfresh; mkdir -p "$tmp/cit/crates/shell/src"; printf '%s\n' '//! demo' 'verus! {' '' "/// $2" 'pub open spec fn allowed_sys_err(c: Call) -> bool {' '    c matches Call::Open { fd, .. } && fd < 0' '}' '' '} // verus!' > "$tmp/cit/crates/shell/src/$1.rs"; }
+csys host 'POSIX.1 open: the open that failed.'
+expect_pass "citations: a shell::host predicate with its system call's standard" cite
+csys other 'POSIX.1 open: the open that failed.'
+expect_fail "citations: a system call's standard outside shell::host" "allowed_sys_err has no" cite
+csys host 'POSIX.1 frobnicate: the call that failed.'
+expect_fail "citations: a shell::host predicate with an unknown call" "allowed_sys_err has no" cite
+csys host 'POSIX.1 read: the read that failed.'
+expect_fail "citations: a shell::host predicate with a call its code does not name" "allowed_sys_err has no" cite
 # aud-F7: the `matches` spelling, and a close whose code only the body shows, found as a caller of a close helper
 cfresh; strip_cite '^pub fn demo_match'
 expect_fail "citations: a close code pinned by the matches spelling, no citation" "demo_match has no" cite
@@ -1790,6 +1800,36 @@ expect_fail "rfc-quantity: a call of a fn outside the scanned verus! blocks" "re
 fresh rfcq; qadd recv_stream.rs 'pub open spec fn dup(n: nat) -> bool { n > 0 }'; qadd tp.rs 'pub open spec fn dup(n: nat) -> bool { n > 0 }'
 sed -i 's/^    c == CRYPTO_BUFFER_EXCEEDED \&\& /&dup(len) \&\& /' "$qx/crypto_stream.rs"
 expect_fail "rfc-quantity: a callee name two modules define" "calls dup, which names 2 spec fns" rq
+# the system call's own standard as the reason, for start-up's roots alone
+qsys() {  # qsys <crate> <reason>: a predicate over one system call in <crate>'s host.rs, its one read vouched for by <reason>
+    fresh rfcq; mkdir -p "$tmp/rfcq/crates/$1/src"
+    printf 'use vstd::prelude::*;\n\nverus! {\n\npub open spec fn allowed_open_err(last: Call) -> bool {\n    last matches Call::Open { .. } // no Call::Bind\n}\n\n} // verus!\n' > "$tmp/rfcq/crates/$1/src/host.rs"
+    printf 'root\t%s::host::allowed_open_err\t-\nname\t%s::host::allowed_open_err\t%s::host::allowed_open_err\tlast\t%s\n' "$1" "$1" "$1" "$2" >> "$qal"
+    qredig
+}
+qsys shell "POSIX.1 open: the call that failed, with its result"
+expect_pass "rfc-quantity: a start-up predicate vouched for by its system call's standard" rqn
+qsys quic "POSIX.1 open: the call that failed, with its result"
+expect_fail "rfc-quantity: a system call's standard outside shell::host" "is a reason only for the roots of shell::host" rqn
+qsys shell "POSIX.1: the call that failed, with its result"
+expect_fail "rfc-quantity: a POSIX reason that names no call" "cites no \`RFC N §x\` and names no call" rqn
+qsys shell "POSIX.1 bind: the call that failed, with its result"
+expect_fail "rfc-quantity: a POSIX reason naming a call the predicate does not speak of (a comment does)" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
+qsys shell "Linux open(2): the call that failed, with its result"
+expect_fail "rfc-quantity: a Linux reason for a call POSIX.1 defines" "names Linux open, which is no call of SYS_CALLS" rqn
+qann() {  # qann <crate> <reason>: the same, by an annotation
+    qsys "$1" "$2"; sed -i '/\tlast\t/d' "$qal"
+    sed -i "s|// no Call::Bind|// rfc-quantity: last: $2|" "$tmp/rfcq/crates/$1/src/host.rs"; qredig
+}
+qann shell "POSIX.1 open: the call that failed, with its result"
+expect_pass "rfc-quantity: a start-up read annotated with its system call's standard" rqn
+qann quic "POSIX.1 open: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation with a system call's standard outside shell::host" "allowed_open_err reads \`last\`" rqn
+qann shell "POSIX.1 bind: the call that failed, with its result"
+expect_fail "rfc-quantity: an annotation naming a call the predicate does not speak of" "names POSIX.1 bind, a call shell::host::allowed_open_err does not speak of" rqn
+qsys shell "POSIX.1 open: the call that failed, with its result"
+sed -i 's/Call::Open/Call::Close/' "$tmp/rfcq/crates/shell/src/host.rs"
+expect_fail "rfc-quantity: a start-up predicate edited under its vouches" "re-review the vouches for shell::host::allowed_open_err" rqn
 fresh rfcq; sed -i 's/allowed_/permitted_/g' "$qx"/*.rs
 expect_fail "rfc-quantity: no predicate" "no allowed_*err spec fn found" rq
 fresh rfcq; rm "$qal"
@@ -3265,7 +3305,8 @@ expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
 # passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
-# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret byte
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret or a secret
+# tag a `Drop` impl writes through a borrow it holds fails (docs/rca/2026-12-22-taint-drop-back.md), a secret byte
 # written into a union's byte field and read as its bool then branched on fails (docs/rca/2026-12-08-taint-pun-write.md),
 # a branch on a `verdict` root's accept bit beside its secret payload passes and fails without the entry
 # (crates/ctmir/src/taint_acc.rs), and a branch on a root's result variant passes when the root's arguments hold no
@@ -3379,6 +3420,10 @@ fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
 fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::drop_orig n  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret a Drop impl originates and writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_orig" tf
+fresh taint; echo 'source ct_taint::drop_back x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag a Drop impl writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_back" tf
 fresh taint; echo 'source ct_taint::union_bool x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret byte written into a union's byte field and read as its bool, then branched on" "fail unlisted ct_taint ct_taint::union_bool" tf
 fresh taint; printf 'source ct_taint::acc_gate x  # demo\nverdict ct_taint::split  # demo\n' >> "$tmp/taint/taint.txt"

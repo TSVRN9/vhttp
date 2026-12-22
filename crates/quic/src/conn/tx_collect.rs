@@ -62,6 +62,7 @@ impl Connection {
         &&& self.cid_updates == o.cid_updates
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
+        &&& self.tls_out == o.tls_out
         &&& self.rs_view() == o.rs_view()
         // COORD-CT121: nothing recorded (`built_sizes` holds across it).
         &&& self.rs == o.rs
@@ -76,6 +77,7 @@ impl Connection {
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
         &&& no_path_frames(p.frames)
+        &&& crypto_of(p.frames, k, self.tls_out@)
     }
 
     /// Space `k`'s next packet number (RFC 9000 §12.3), `rs`'s store's.
@@ -85,6 +87,7 @@ impl Connection {
         ensures
             r == self.sent(k).next_pn_spec(),
             r <= PN_MAX,
+            r <= pn_end(k),
     {
         proof {
             reveal(parts::wf_pn);
@@ -755,6 +758,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
+            crypto_of(frames_view(old(fs)@), k, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@), k, old(self).tls_out@),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
@@ -800,6 +804,10 @@ impl Connection {
             k is Initial ==> final(self).ctx_h == old(self).ctx_h,
             k is Handshake ==> final(self).ctx_i == old(self).ctx_i,
             r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> ({
+                let w = old(self).tls_out@.at(k);
+                c.off + c.data@.len() <= w.len() && c.data@ == w.subrange(c.off as int, c.off + c.data@.len())
+            }),
             r matches Some(c) ==> (if k is Initial { old(self).ctx_i } else { old(self).ctx_h }).next_off_spec() == Some(
                 c.off,
             ),
@@ -815,6 +823,7 @@ impl Connection {
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_written); assert(self.wf_written()); }
         proof {
             self.ctx_i.lemma_wf();
             self.ctx_h.lemma_wf();
@@ -1038,6 +1047,7 @@ impl Connection {
     )
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
@@ -1055,6 +1065,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_fr(k),
             Connection::streams_tx(*old(self), *final(self)),
+            crypto_of(frames_view(old(fs)@), k, old(self).tls_out@) ==> crypto_of(frames_view(final(fs)@), k, old(self).tls_out@),
             // ruling POLLC-R1: a 1-RTT packet that gained nothing had a stream poll that found nothing owed.
             k is OneRtt && final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> final(self).owed_clear(),
@@ -1187,6 +1198,7 @@ impl Connection {
                     Connection::lemma_streams_conn(cs, *self);
                     Connection::close_preserves_wf_parts(*old(self), *self);
                     Connection::close_preserves_wf_streams(*old(self), *self);
+                    self.lemma_spent_ground(k);
                     Connection::lemma_stx_cut(*old(self), *self);
                 }
                 return None;

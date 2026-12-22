@@ -60,11 +60,13 @@ impl View for ReqEvent {
     }
 }
 
-/// A connection error or a stream error, with its code.
+/// A connection error or a stream error, with its code; or a header section larger than we accept, which the connection
+/// answers with a 431 instead of a reset (RFC 9110 §5.4).
 #[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum ReqError {
     Connection(u64),
     Stream(u64),
+    HeadTooLarge,
 }
 
 /// `ReqError` holds only codes, so it is its own spec value.
@@ -287,7 +289,7 @@ pub open spec fn rfc_end(ph: Phase, acc: Seq<SpecReqEvent>) -> (
 //# the message header it will accept on an individual HTTP message.
 /// The error a request-stream frame earns from its header alone. A GOAWAY is a control-stream
 /// frame, so on a request stream it is an invalid sequence of frames. A HEADERS payload over
-/// our MAX_FIELD_SECTION_SIZE is refused before it is buffered. Unknown frames have no limit.
+/// our MAX_FIELD_SECTION_SIZE is refused before it is buffered (`rfc_too_large`). Unknown frames have no limit.
 pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<ReqError> {
     if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
         == FRAME_MAX_PUSH_ID || ty == FRAME_PUSH_PROMISE || is_h2_reserved_frame_spec(ty) {
@@ -296,9 +298,27 @@ pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<Re
         == FRAME_HEADERS) && ph is Trailers) {
         Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if ty == FRAME_HEADERS && len > MAX_FIELD_SECTION_SIZE {
-        Some(ReqError::Stream(H3_EXCESSIVE_LOAD))
+        Some(rfc_too_large(ph))
     } else {
         None
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# A
+//# server that receives a larger header section than it is willing to
+//# handle can send an HTTP 431 (Request Header Fields Too Large) status
+//# code ([RFC6585]).
+/// The error of a field section over our limit in phase `ph`: the header section's is answered with a 431
+/// (`err_outs`); a trailer section comes after a request the application may have answered, so it is a stream error.
+pub open spec fn rfc_too_large(ph: Phase) -> ReqError {
+    if ph is AwaitHeaders {
+        ReqError::HeadTooLarge
+    } else {
+        ReqError::Stream(H3_EXCESSIVE_LOAD)
     }
 }
 
@@ -308,13 +328,22 @@ pub open spec fn rfc_req_header_error(ph: Phase, ty: u64, len: u64) -> Option<Re
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# Malformed requests or responses that are
 //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8
+//# An endpoint MAY choose to treat a stream error as a connection error
+//# under certain circumstances, closing the entire connection in
+//# response to a condition on a single stream.
 /// A complete HEADERS payload in phase `ph`: the header section, then the trailer section.
-/// QPACK errors are connection errors (Phase 2a ruling); a decoded size over the budget is
-/// H3_EXCESSIVE_LOAD.
+/// QPACK errors, the value too large of RFC 9204 §7.4 among them, are connection errors (Phase 2a ruling, as RFC 9114 §8
+/// permits); a decoded size over the budget is `rfc_too_large`. Either section's cookie lines are merged
+/// (`request_headers`; a trailer section has no pseudo-header).
 pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Phase), ReqError> {
     match rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) {
         Err(BoundedError::Qpack(c)) => Err(ReqError::Connection(c)),
-        Err(BoundedError::OverBudget) => Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+        Err(BoundedError::OverBudget) => Err(rfc_too_large(ph)),
         Ok(f) => match ph {
             Phase::AwaitHeaders => match rfc_validate_request(f) {
                 Ok(h) => Ok(
@@ -323,7 +352,7 @@ pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Pha
                 Err(_) => Err(ReqError::Stream(H3_MESSAGE_ERROR)),
             },
             Phase::Body { cl_left } => if rfc_validate_trailers(f) {
-                Ok((SpecReqEvent::Trailers(f), Phase::Trailers { cl_left }))
+                Ok((SpecReqEvent::Trailers(request_headers(f)), Phase::Trailers { cl_left }))
             } else {
                 Err(ReqError::Stream(H3_MESSAGE_ERROR))
             },
@@ -876,7 +905,7 @@ proof fn lemma_run_err(all: Seq<u8>, a0: Seq<SpecReqEvent>, m0: Mode, ph0: Phase
 pub const MAX_REQ_EVENTS: usize = 4;
 
 /// The cost constant of `headers_frame`: the decode (`c_sec`), then `validate_request` and `content_length` (or
-/// `validate_trailers`) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
+/// `validate_trailers` and the merge) and the free of the decoded lines, over at most 77 decoded bytes and lines per encoded byte
 /// (`lemma_section_expansion`): 308 + 77·(500 + 20 + 2) = 40,502, rounded up with the constants.
 #[verifier::inline]
 spec fn c_hf() -> nat {
@@ -1091,10 +1120,11 @@ proof fn lemma_request_headers_len(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
-/// A validated request head has at most as many regular fields as the section has lines.
+/// A validated request head has at most as many regular fields as the section has lines, and so have its trailers.
 proof fn lemma_validate_lines(f: Seq<(Seq<u8>, Seq<u8>)>)
     ensures
         rfc_validate_request(f) matches Ok(SpecRequestHead::Request(r)) ==> r.headers.len() <= f.len(),
+        request_headers(f).len() <= f.len(),
 {
     lemma_request_headers_len(f);
 }
@@ -1345,7 +1375,11 @@ pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Result<(), 
         && after_trailers) {
         Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if ty == FRAME_HEADERS && len > MAX_FIELD_SECTION_SIZE {
-        Err(ReqError::Stream(H3_EXCESSIVE_LOAD))
+        Err(if await_headers {
+            ReqError::HeadTooLarge
+        } else {
+            ReqError::Stream(H3_EXCESSIVE_LOAD)
+        })
     } else {
         Ok(())
     }
@@ -1688,7 +1722,10 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
     let fields = match dec {
         Ok(f) => f,
         Err(BoundedError::Qpack(c)) => return Err(ReqError::Connection(c)),
-        Err(BoundedError::OverBudget) => return Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+        Err(BoundedError::OverBudget) => return Err(match ph {
+            Phase::AwaitHeaders => ReqError::HeadTooLarge,
+            _ => ReqError::Stream(H3_EXCESSIVE_LOAD),
+        }),
     };
     proof {
         lemma_section_size(p@, MAX_FIELD_SECTION_SIZE);
@@ -1721,9 +1758,11 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
         Phase::Body { cl_left } => {
             let vt = validate_trailers_b(fields.as_slice(), Tracked(bud));
             if vt {
-                events.push(ReqEvent::Trailers(fields));
+                let merged = build_headers_b(fields.as_slice(), Tracked(bud));
+                events.push(ReqEvent::Trailers(merged));
                 *ph = Phase::Trailers { cl_left };
-                tick(Tracked(bud), 1);
+                // the free of the decoded lines
+                tick(Tracked(bud), 2 * fields.len() as u64 + 1);
                 Ok(())
             } else {
                 free_lines(fields, Tracked(bud));

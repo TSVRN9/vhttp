@@ -17,6 +17,8 @@ use crate::api_spec::h3_must::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_refused::*;
 #[allow(unused_imports)]
+use crate::api_spec::h3_heads::*;
+#[allow(unused_imports)]
 use crate::api_spec::h3_height::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
@@ -328,6 +330,7 @@ impl H3Api for H3Conn {
             lemma_wnew_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_rs_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_kept_data(*old(self), *self, stream_id, data, fin, o0, out);
+            lemma_heads_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
         }
         out
     }

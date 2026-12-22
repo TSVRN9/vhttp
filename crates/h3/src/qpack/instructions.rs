@@ -6,10 +6,6 @@
 //! Stream Cancellation (decoder stream). Our own encoder side is silent by construction: this
 //! crate has no encoder-instruction serializer.
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-3.2.3
-//# When the maximum table capacity is zero, the encoder MUST NOT insert
-//# entries into the dynamic table and MUST NOT send any encoder
-//# instructions on the encoder stream.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};

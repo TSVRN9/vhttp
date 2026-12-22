@@ -1,0 +1,14 @@
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 61970b65a..13570b18c 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -1947,6 +1947,9 @@ fn ld_next(r: &RecSpaces, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: P
+         assert(to.0 == rfc_loss_time(v, e, o) && (if blocked[2] { None } else { to.1 }) == rfc_pto_time(v, e, o));
+     }
+     let loss = earlier_in(earlier_in(earlier_in(None, ti.0, i), th.0, h), to.0, o);
++    if blocked[0] && blocked[1] && blocked[2] {
++        return LdNext::Off;
++    }
+     if let Some((t, _)) = loss {
+         return LdNext::Loss(t);
+     }

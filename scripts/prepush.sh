@@ -7,7 +7,8 @@ set -o pipefail
 # on (for a failure only the reviewer may settle: MAX_UNCALLED, rfc-quantity's allowlist), and the exit is still 1.
 # No quick.sh run: rlimit-seeds.sh's seed 0 is the same whole-crate Verus run, judged by the same cap.
 # A test or seed run that passed on the same committed inputs, in any worktree of this clone, is skipped (.git/prepush), so a
-# rerun after a docs, pin or mutant commit costs the gates only. In the rest, a check whose exact text already passed under the
+# rerun after a docs, pin or mutant commit costs the gates only; for a seed run those inputs are the crate's own code and the
+# declarations of the crates it builds on (tools/incr/cratekey.py). In the rest, a check whose exact text already passed under the
 # same Z3 and seed is answered from tools/incr's cache (.git/incr; INCR=0 turns it off), whose self-test runs first. Not a gate of record: the merge runs its own (verify.sh).
 cd "$(dirname "$0")/.."
 keep=0
@@ -39,7 +40,7 @@ say gates
 for g in textgate deps-gate cost-charge gates-wired carryovers requirements proof-callers exec-callers stub-gate; do
     gate "scripts/$g.sh" .
 done
-for g in check-quotes acceptance rfc-quantity lint-scripts; do
+for g in check-quotes acceptance rfc-quantity lint-scripts duvet; do
     gate "scripts/$g.sh"
 done
 gate python3 -I tools/citations.py cite "$PWD"
@@ -67,12 +68,9 @@ key() {
         test-*) # the whole tree but the files no test reads
             git ls-tree -r HEAD | awk -F'\t' '$2 !~ /^docs\/|^[^\/]*\.md$|^tools\/(mutants|textgate-pins|proof-uncalled|rfc-quantity)/' ;;
         incr) git ls-tree HEAD -- tools/incr tools/verus-pin.txt ;;
-        *) # the crate, the workspace crates it builds on, and what builds and judges the run
-            deps=$(cargo tree --locked -q -p "${1#seeds-}" -e normal,build --all-features --prefix none -f '{p}' |
-                sed -n 's|.*/\(crates/[a-z0-9_-]*\)).*|\1|p' | sort -u)
-            # shellcheck disable=SC2086 # $deps is a word list
-            git ls-tree HEAD -- $deps Cargo.toml Cargo.lock rust-toolchain.toml .cargo scripts/rlimit-seeds.sh \
-                scripts/verus-features.sh tools/verus-features.txt tools/verus-pin.txt tools/rlseeds.py tools/rlreplay.py tools/incr \
+        *) # what a whole-crate Verus run reads of the sources and the pins, and what judges the run
+            python3 -I tools/incr/cratekey.py . "${1#seeds-}"
+            git ls-tree HEAD -- scripts/rlimit-seeds.sh scripts/verus-features.sh tools/rlseeds.py tools/rlreplay.py tools/incr \
                 tools/rlimit-ceilings.txt ;;
     esac; } | sha256sum | cut -c1-32
 }

@@ -45,6 +45,12 @@ use quictls::api::hs_dl_kept;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
+#[cfg(verus_keep_ghost)]
+use crate::wire::{got_of, sent_of};
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// One more send recorded.
@@ -256,6 +262,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit(MAX_POLLS as nat, old(self).v@.size),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
+                final(self).v@.hist,
+            ),
             final(self).inv(),
             sent_ok(old(self).v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
@@ -320,6 +331,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             polled_run::<S>(a.v@.slots[slot], (a.slots@[slot as int])->Some_0, g, now, a.v@.hist, k as nat, chain, paths, h),
             old(b).n() >= 4 * x_q(0) + x_tm() + 1,
         ensures
+            final(self).v@.hist == h,
             final(self).inv(),
             sent_ok(a.v@, slot, now, final(self).v@),
             polled_out(slot, now, final(self).v@),
@@ -388,6 +400,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_tx(),
         ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
+                r.3@,
+            ),
             polled_run::<S>(s0, *old(g), *final(g), now, h0, r.0 as nat, r.1@, r.2@, r.3@),
             old(b).n() - final(b).n() <= (r.0 + 1) * x_tx(),
     {
@@ -403,6 +420,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
+                kept(*old(io), *io),
+                io.seen().only_sent(old(io).seen()),
+                old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
@@ -483,6 +503,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                         assert(h.push(e).take(n0) =~= h0) by {
                             assert(h.take(n0) == h0);
                         }
+                        crate::wire::lemma_sent_push(h, e);
                         h = h.push(e);
                         chain = chain.push(g.q.view());
                         paths = paths.push(p);
@@ -516,7 +537,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             a.inv(),
             a.v@.slots.contains_key(slot),
             self.slots@ == a.slots@.update(slot as int, x),
-            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm,
             self.route == a.route,
             self.free == a.free,
             x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(
@@ -544,7 +565,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
             i1 == a.backlog.items(),
             self.backlog.items() == i1 || self.backlog.items() == i1.push(slot as u32),
-            chain.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(slot as u32),
+            work_due(chain.last()) ==> self.backlog.items().contains(slot as u32),
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),
@@ -597,7 +618,7 @@ fn from_none() -> (r: Addr)
     requires
         false,
 {
-    Addr { b: [0u8; 19] }
+    Addr { b: [0u8; 19], local: [0u8; 16], link: [0u8; 4] }
 }
 
 } // verus!

@@ -1251,11 +1251,11 @@ proof fn lemma_find_none_len(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
 /// Version Negotiation packet answers a datagram (§17.2.1).
 pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
     requires
-        old(bud).n() >= 510,
+        old(bud).n() >= 510 + 2 * crate::header::c_header(datagram@.len()),
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    let h = parse_header(datagram, LOCAL_CID_LEN);
+    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(bud));
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),

@@ -10,13 +10,11 @@ use byteq::budget::Budget;
 use h3::conn::tables::*;
 use h3::head::SecRequest;
 #[cfg(verus_keep_ghost)]
-use h3::head::index_bytes_max;
+use h3::head::head_bytes_max;
 #[cfg(verus_keep_ghost)]
 use h3::limits::H3_MAX_PEER_STREAMS;
 #[cfg(verus_keep_ghost)]
 use h3::message::SpecRequest;
-#[cfg(verus_keep_ghost)]
-use h3::qpack::section::section_bytes_max;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 
@@ -29,8 +27,9 @@ pub open spec fn held_view(t: Held) -> Map<u64, SpecRequest> {
     tv(t).map_values(|v: Box<SecRequest>| v@)
 }
 
-/// One held entry's bytes: its tree node and its head.
-pub const HELD_NODE_BYTES: u64 = 64;
+/// One held entry's tree node and its boxed head's own fields (rustc checks it, at the end of this file); what the head
+/// owns besides is `SecRequest::bytes`.
+pub const HELD_NODE_BYTES: usize = 384;
 
 pub open spec fn held_one_bytes(h: SecRequest) -> nat {
     HELD_NODE_BYTES as nat + h.bytes()
@@ -54,7 +53,7 @@ pub open spec fn held_bytes(t: Held) -> nat {
 
 /// The most one held entry takes.
 pub open spec fn held_one_max() -> nat {
-    HELD_NODE_BYTES as nat + section_bytes_max() + index_bytes_max()
+    HELD_NODE_BYTES as nat + head_bytes_max()
 }
 
 /// The most the held heads take.
@@ -79,8 +78,8 @@ pub open spec fn c_held_op() -> nat {
 pub proof fn lemma_held_values()
     ensures
         c_held_op() == 4358,
-        held_one_max() == 62560,
-        held_max() == 6_256_000,
+        held_one_max() == 39_047,
+        held_max() == 3_904_700,
         HELD_DROP as nat == H3_MAX_PEER_STREAMS as nat * c_held_op(),
 {
 }
@@ -418,3 +417,7 @@ pub fn held_first<'a>(t: &'a Held, Tracked(bud): Tracked<&mut Budget>) -> (r: Op
 }
 
 } // verus!
+
+const _: () = assert!(
+    core::mem::size_of::<Node<Box<SecRequest>>>() + core::mem::size_of::<SecRequest>() <= HELD_NODE_BYTES
+);

@@ -36,11 +36,11 @@ pub const RAND_COPY: u64 = 2 * 483;
 /// client's DCID and the earlier ranges, a spare's copy).
 pub const ROUTE_STEPS: u64 = 0x100;
 
-/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` a path.
-pub const PATH_SCAN: u64 = 80;
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
+pub const PATH_SCAN: u64 = 160;
 
 /// One address comparison: 19 bytes and the step.
-pub const ADDR_CMP: u64 = 20;
+pub const ADDR_CMP: u64 = 40;
 
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
@@ -97,15 +97,15 @@ pub open spec fn x_dgram_fixed() -> nat {
 }
 
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
-/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy.
+/// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy. And the header's parse.
 pub open spec fn x_adm(d: nat) -> nat {
-    quic::api::cost::x_admit(d + 19) + quic::api::cost::x_admit(256) + 0x100
+    quic::api::cost::x_admit(d + 19) + quic::api::cost::x_admit(256) + 0x100 + quic::header::c_header(d)
 }
 
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x600,
+        x_q(0) == 0x80_0000 + 0x1_0000 * 24 + 0x600,
         x_tx() == 0x900_0000 + x_q(0),
         x_bk() == 0x8000_0000 + x_q(0),
         x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100,
@@ -119,7 +119,7 @@ pub proof fn lemma_envelope_values()
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     crate::handler::lemma_c_resp_value();
-    assert(h3::api::cost_log2(0x184_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0xd2_3000) == 23) by (compute);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     assert(lg(MAX_CONNS as nat + 1) == 6) by (compute);
     let a = quictls::api::c_qs_copy();
@@ -174,6 +174,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
         x_rx(d) + quictls::api::mem_qs() + x_dgram_fixed() + x_adm(d) <= x_datagram(d, n),
         x_bk() + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_pump(n),
         x_q(0) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
+        2 * x_q(0) + 2 * x_tm() + x_finish() <= x_timer(n),
         x_tx() <= c_turn_dgram(),
         x_tx() + 5 * x_q(0) + 2 * x_tm() <= x_unit(n),
 {
@@ -214,6 +215,17 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
         requires
             d1 <= d2,
     ;
+}
+
+/// A stopping server's two calls on a connection cost less than a timer's one.
+pub proof fn lemma_part_cost(m: nat)
+    requires
+        m <= quictls::api::mem_qs(),
+    ensures
+        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_body(0, m) + x_q(0) <= 2 * x_q(0),
+{
+    lemma_q_le(0, 0, m);
 }
 
 /// The route table at its caps (`table_wf`) is within `ROUTE_N` entries.

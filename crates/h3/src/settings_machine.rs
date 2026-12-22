@@ -612,3 +612,6 @@ impl SetsExec {
 }
 
 } // verus!
+
+// The node size `SetsExec::bytes` charges.
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<()>>() <= 40);

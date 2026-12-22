@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 50714bf7..84621186 100644
+index c6aaee3a..731fb697 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
-@@ -347,7 +347,7 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
+@@ -409,7 +409,7 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
          None
      } else {
          match rfc_tp_value(id, v, t) {
@@ -11,7 +11,7 @@ index 50714bf7..84621186 100644
              None => None,
          }
      }
-@@ -1586,7 +1586,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], pv: Option<(usize, u64)>, from_client:
+@@ -1637,7 +1637,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
      }
      let (r, w) = tp_value(id, v, pv, t);
      match r {

@@ -242,7 +242,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, n: nat)
     assert(x_feed(Level::Initial, m) == 0xE35E6D4 + 0x840 * m);
     assert(x_feed(Level::Handshake, m) == 0xDF42854 + 0x840 * m);
     assert(x_feed(Level::OneRtt, m) == 0xDF42854 + 0x840 * m);
-    assert(k_rx(d) == k_bytes(d) + 0x3880 * d + 1 + 13608);
+    assert(k_rx(d) == k_bytes(d) + 0x38C0 * d + 1 + 13608);
     assert(x_rx(d, m) <= 0x2A80_0000 + 0x120000 * d + 0x18C0 * m);
     assert(x_aead() <= 0x20_0000);
     let l = 2 * EV_WEIGHT as nat * d;

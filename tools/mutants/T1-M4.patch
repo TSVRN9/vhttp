@@ -1,8 +1,9 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 290961c5..9acd741d 100644
+index 14856ec8..1437eb4e 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -411,7 +411,6 @@ impl Connection {
+@@ -392,7 +392,6 @@ impl Connection {
+             return;
          }
          proof { Connection::lemma_ids_wf(*self); }
          if let Err(c) = self.ids.check_peer_tp(tp, Tracked(bud)) {

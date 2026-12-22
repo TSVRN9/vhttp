@@ -37,6 +37,8 @@ pub struct SpecH3Server {
     pub started: bool,
     pub pending: Seq<SpecPending>,
     pub reset_ids: Set<u64>,
+    /// Per stream, every byte the peer sent on it that reached h3 (or would have, had h3 not closed), in order.
+    pub heard: spec_fn(u64) -> Seq<u8>,
     /// Per stream, every byte h3 emitted, every byte passed to `stream_write`, and the streams whose queue was purged.
     pub emitted: spec_fn(u64) -> Seq<u8>,
     pub written: spec_fn(u64) -> Seq<u8>,
@@ -61,6 +63,10 @@ impl SpecH3Server {
 
     pub open spec fn v_idle_spec(&self) -> bool {
         self.pending.len() == 0
+    }
+
+    pub open spec fn v_heard(&self, id: u64) -> Seq<u8> {
+        (self.heard)(id)
     }
 
     pub open spec fn v_emitted(&self, id: u64) -> Seq<u8> {

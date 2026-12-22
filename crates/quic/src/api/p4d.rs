@@ -74,7 +74,7 @@ pub trait KeyPhaseApi: Sized {
             o + 20 <= pkt.len(),
             !crate::protect::pn_exhausted(largest),
             hp_same(old(self).view().next, nn@),
-            old(b).n() >= crate::protect::x_open_datagram(pkt.len() as nat),
+            old(b).n() >= crate::protect::c_open_pkt(pkt.len() as nat),
         ensures
             final(self).wf(),
             ({
@@ -103,6 +103,8 @@ pub trait KeyPhaseApi: Sized {
                 r.1 is Next,
             ),
             old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
+            // the CT root and the payload's parse (tr-51), which leaves `x_open_datagram` room for the packet's header
+            old(b).n() - final(b).n() <= crate::protect::c_open_pkt(pkt.len() as nat),
     ;
 
     /// Whether one more packet may be protected with the current keys (§6.6: never past the confidentiality limit).
@@ -301,6 +303,7 @@ pub trait H3sKpApi: H3ServerApi {
                 keys.deep_view(),
                 Some(s.view().conn),
             ) && n as nat == accept_failed(d@, keys.deep_view()),
+            r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat) + crate::protect::x_open_datagram(
                 d@.len() as nat,
             ),

@@ -994,17 +994,31 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
 }
 
 /// The drop rule at one drop of fn `i`.
-fn k_drop_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, i: usize,
-    Ghost(b): Ghost<Body>, place: &Place, d: Option<Option<usize>>, t: &Vec<bool>, kx: &mut KX, ch: &mut bool) -> (r: Result<(), ()>)
-    requires tabs_ok(m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), kx_ok(t@, off@, *old(kx)),
-        match d { Some(x) => drop_target(m, b, *place) == Some(on(x)), None => drop_target(m, b, *place) is None },
-        d matches Some(Some(x)) ==> x < tabs@.len(),
-    ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)),
-        r is Ok && !*final(ch) ==> k_drop(m, tview(t@, off@), kview(*final(kx), off@), i as nat, b, *place),
+fn k_drop_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, i: usize,
+    b: &Body, place: &Place, d: Option<Option<usize>>, df: bool, t: &Vec<bool>, o: &Vec<bool>, kx: &mut KX, tm: &mut TyM, ch: &mut bool) -> (r: Result<(), ()>)
+    requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
+        o@.len() == tabs@.len(), kx_ok(t@, off@, *old(kx)), tym_ok(*m, *old(tm)),
+        match d { Some(x) => drop_target(*m, *b, *place) == Some(on(x)), None => drop_target(*m, *b, *place) is None },
+        d matches Some(Some(x)) ==> x < tabs@.len(), df ==> dfree(*m, *b, *place),
+    ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)), tym_ok(*m, *final(tm)),
+        r is Ok && !*final(ch) ==> k_drop(*m, pol, tp, tview(t@, off@), o@, kview(*final(kx), off@), i as nat, *b, *place),
 {
     let ghost k0 = *kx;
+    let tab = &tabs[i];
+    proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); }
     if let Some(Some(g)) = d {
-        proof { assert(tab_ok(m, pol, tp, g as nat, tabs@[g as int])); }
+        let y = place.local;
+        proof { assert(tab_ok(*m, pol, tp, g as nat, tabs@[g as int])); }
+        if !df {
+            let e = if tabs[g].fo { kbx(t, &kx.k, off, g, 1) } else {
+                let mut pl: Vec<usize> = Vec::new();
+                x_place_locals(place, &mut pl);
+                proof { assert(nv(pl@) =~= place_locals(*place)); }
+                (any_x(t, off, i, &pl) || o[g]) && !x_lef(m, b, y, tm)
+            };
+            if e { mk(t, &mut kx.k, off, i, y, ch)?; }
+        }
+        let ghost kb0 = *kx;
         if tabs[g].has_body {
             let l = x_kld(t, kx, off, i, place);
             let kk = kbx(t, &kx.k, off, i, place.local);
@@ -1013,8 +1027,9 @@ fn k_drop_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
             if l { mk(t, &mut kx.p, off, g, 1, ch)?; }
             let ghost k2 = *kx;
             if kk || l { mk(t, &mut kx.k, off, g, 1, ch)?; }
-            proof { if !*ch { assert(kxe(k0, k1) && kxe(k1, k2) && kxe(k2, *kx)); assert(kview(*kx, off@) == kview(k0, off@)); } }
+            proof { if !*ch { assert(kxe(kb0, k1) && kxe(k1, k2) && kxe(k2, *kx)); } }
         }
+        proof { if !*ch { assert(kxe(k0, kb0) && kxe(kb0, *kx)); assert(kview(*kx, off@) == kview(k0, off@)); } }
     }
     Ok(())
 }
@@ -1086,8 +1101,8 @@ fn k_fn_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTa
                 k_call_pass(m, Ghost(pol), tp, tabs, off, i, b, func, args, destination, cal, tgt, t, o, kx, tm, ch)?;
             },
             TerminatorKind::Drop { place, .. } => {
-                let d = match &tab.tg[bb] { Tgt::Drop { d } => *d, _ => { proof { assert(false); } None } };
-                k_drop_pass(Ghost(*m), Ghost(pol), Ghost(*tp), tabs, off, i, Ghost(*b), place, d, t, kx, ch)?;
+                let (d, df) = match &tab.tg[bb] { Tgt::Drop { d, df } => (*d, *df), _ => { proof { assert(false); } (None, false) } };
+                k_drop_pass(m, Ghost(pol), Ghost(*tp), tabs, off, i, b, place, d, df, t, o, kx, tm, ch)?;
             },
             _ => {},
         }

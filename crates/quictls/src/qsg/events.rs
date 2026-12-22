@@ -14,7 +14,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::keychg::*;
@@ -22,7 +22,7 @@ use super::cost::*;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
-use crate::glue::Rand;
+use crate::glue::{Rand, TlsCall};
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_kind;
 use byteq::budget::{tick, Budget};
@@ -41,7 +41,7 @@ use tls::flight::{SpecTlsEvent, TlsEvent};
 use tls::api::{lemma_tls_send_bytes_add, tls_params_fit, tls_send_bytes};
 use quic::codes::PROTOCOL_VIOLATION;
 #[cfg(verus_keep_ghost)]
-use tls::server::{spec_send_level, spec_secrets_level};
+use tls::server::{spec_rank, spec_secrets_level, spec_secrets_of, spec_send_level, spec_send_of, spec_sends_highest};
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
 
@@ -168,6 +168,10 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     &&& forall|k: int, j: int|
         0 <= k < dv.len() && 0 <= j < dv.len() && #[trigger] dv[k] is PeerParams && #[trigger] dv[j] is PeerParams
             ==> k == j
+    // `theorem_new_data_level`: new data at the highest level whose keys TLS has given, in the batch and before it.
+    &&& spec_sends_highest(dv)
+    &&& forall|k: int| 0 <= k < dv.len() && (#[trigger] spec_send_of(dv[k]) is Some) ==> log_no_secrets(s.log)
+    &&& forall|k: int| 0 <= k < dv.len() && (#[trigger] spec_secrets_of(dv[k]) is Some) ==> spec_rank(s.tls.hs.phase) <= 1
     // `lemma_hello_order`: `Complete` only from a call that found the parameters known, and a call that left the
     // ClientHello phases gives them.
     &&& s.h3s.conn.v_phase_spec() is Open ==> forall|k: int|
@@ -184,6 +188,81 @@ pub open spec fn ids_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_streams_known_spec() == o.v_streams_known_spec()
 }
 
+/// The log's entry for `e`, if it has one.
+pub open spec fn ev_call(e: SpecTlsEvent) -> Option<TlsCall> {
+    match e {
+        SpecTlsEvent::Send { level, .. } => Some(TlsCall::Sent { level }),
+        SpecTlsEvent::Secrets { level, .. } => Some(TlsCall::Secrets { level }),
+        _ => None,
+    }
+}
+
+/// The log after the first `i` events of `dv`.
+pub open spec fn log_after(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int) -> Seq<TlsCall>
+    decreases i,
+{
+    if i <= 0 {
+        log
+    } else {
+        match ev_call(dv[i - 1]) {
+            Some(c) => log_after(log, dv, i - 1).push(c),
+            None => log_after(log, dv, i - 1),
+        }
+    }
+}
+
+/// The key entries of `log_after`: those of `log`, and one for each `Secrets` of the prefix.
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_after(log: Seq<TlsCall>, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i <= dv.len(),
+        log_no_secrets(log),
+    ensures
+        forall|n: int| 0 <= n < log_after(log, dv, i).len() ==> (#[trigger] log_after(log, dv, i)[n] matches TlsCall::Secrets { level }
+            ==> exists|k: int| 0 <= k < i && #[trigger] spec_secrets_of(dv[k]) == Some(level)),
+        forall|k: int| 0 <= k < i ==> (#[trigger] spec_secrets_of(dv[k]) matches Some(level) ==> exists|n: int|
+            0 <= n < log_after(log, dv, i).len() && #[trigger] log_after(log, dv, i)[n] == (TlsCall::Secrets { level })),
+    decreases i,
+{
+    if i > 0 {
+        lemma_log_after(log, dv, i - 1);
+        let p = log_after(log, dv, i - 1);
+        let q = log_after(log, dv, i);
+        assert(forall|n: int| 0 <= n < p.len() ==> q[n] == p[n]);
+        assert forall|n: int| 0 <= n < q.len() implies (#[trigger] q[n] matches TlsCall::Secrets { level } ==> exists|k: int|
+            0 <= k < i && #[trigger] spec_secrets_of(dv[k]) == Some(level)) by {
+            if n < p.len() {
+                assert(q[n] == p[n]);
+            } else if let TlsCall::Secrets { level } = q[n] {
+                assert(spec_secrets_of(dv[i - 1]) == Some(level));
+            }
+        }
+        assert forall|k: int| 0 <= k < i implies (#[trigger] spec_secrets_of(dv[k]) matches Some(level) ==> exists|n: int|
+            0 <= n < q.len() && #[trigger] q[n] == (TlsCall::Secrets { level })) by {
+            if let Some(level) = spec_secrets_of(dv[k]) {
+                if k < i - 1 {
+                    let n = choose|n: int| 0 <= n < p.len() && #[trigger] p[n] == (TlsCall::Secrets { level });
+                    assert(q[n] == p[n]);
+                } else {
+                    assert(q[p.len() as int] == (TlsCall::Secrets { level }));
+                }
+            }
+        }
+    }
+}
+
+/// `dv[i]`, a `Send` at `l`, may join the log.
+pub proof fn lemma_may_send(s: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int, l: Level)
+    requires
+        events_ok(s, dv),
+        0 <= i < dv.len(),
+        spec_send_of(dv[i]) == Some(l),
+    ensures
+        log_may_send(log_after(s.log, dv, i), l),
+{
+    lemma_log_after(s.log, dv, i);
+}
+
 /// The batch from `s` applied up to index `i`.
 #[verifier::opaque]
 pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int) -> bool {
@@ -191,13 +270,15 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     let o = s.h3s.conn;
     &&& qsg_batch_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(s.h3s, v.h3s),
         keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
         init_end: v.init_end,
         init_rx: v.init_rx,
+        log: v.log,
         ..s
     })
+    &&& v.log == log_after(s.log, dv, i)
     &&& kp_step(s, v)
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
@@ -219,11 +300,12 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     let c = v.h3s.conn;
     &&& qsg_core_ok(v)
     &&& v == (SpecQuicServer {
-        h3s: v.h3s,
+        h3s: h3s_moved(s.h3s, v.h3s),
         keys: v.keys, kp: v.kp, sec: v.sec,
         level: v.level,
         init_end: v.init_end,
         init_rx: v.init_rx,
+        log: v.log,
         ..s
     })
     &&& kp_step(s, v)
@@ -370,7 +452,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_send_le(dv, i + 1);
         }
         self.on_send(l, data, Tracked(b));
+        let ghost v1 = self.view();
+        self.log = Ghost(self.log@.push(TlsCall::Sent { level: l }));
         proof {
+            assert(spec_send_of(dv[i]) == Some(l));
+            lemma_may_send(s, dv, i, l);
+            lemma_new_data_push(v1.log, v1.tls, v1.tls, TlsCall::Sent { level: l });
+            lemma_log_push_other(v1.log, TlsCall::Sent { level: l });
             let c = self.view().h3s.conn;
             let c0 = v0.h3s.conn;
             self.s.lemma_wf();
@@ -395,6 +483,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] == (SpecTlsEvent::Secrets { level: l, client: client@, server: server@ }),
+            events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev() - 2,
         ensures
@@ -418,7 +507,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         self.on_secrets(l, client, server, Tracked(b));
+        let ghost v1 = self.view();
+        self.log = Ghost(self.log@.push(TlsCall::Secrets { level: l }));
         proof {
+            assert(spec_secrets_of(dv[i]) == Some(l));
+            lemma_new_data_push(v1.log, v1.tls, v1.tls, TlsCall::Secrets { level: l });
+            lemma_log_push_other(v1.log, TlsCall::Secrets { level: l });
             reveal(apply_inv);
             lemma_kp_step_trans(s, v0, self.view());
             lemma_sent_other(self.view().h3s.conn, v0.h3s.conn, s.h3s.conn, dv, i);
@@ -624,7 +718,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             qsg_core_ok(final(self).view()),
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
                 level: final(self).view().level,
                 init_end: final(self).view().init_end,

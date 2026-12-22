@@ -39,8 +39,8 @@ pub proof fn lemma_ev_drop_values()
 {
     assert(QS_EV_CAP == qs_ev_cap()) by (compute);
     assert(c_ev_drop() <= 400) by (compute);
-    assert(QS_EV_CAP == 4284) by (compute);
-    assert(4284 * c_ev_drop() <= 4284 * 400) by (nonlinear_arith)
+    assert(QS_EV_CAP == 2352) by (compute);
+    assert(2352 * c_ev_drop() <= 2352 * 400) by (nonlinear_arith)
         requires
             c_ev_drop() <= 400,
     ;
@@ -54,7 +54,7 @@ fn drop_event(e: AppEvent, Tracked(b): Tracked<&mut Budget>)
     ensures
         1 <= old(b).n() - final(b).n() <= c_ev_drop(),
         e matches AppEvent::H3(Output::Request { .. }) ==> old(b).n() - final(b).n() == c_ev_drop(),
-        e matches AppEvent::H3(Output::RequestEnd { .. }) ==> old(b).n() - final(b).n() == 1 + c_section_drop(),
+        e matches AppEvent::H3(Output::RequestEnd { .. }) ==> old(b).n() - final(b).n() == c_ev_drop(),
         e matches AppEvent::H3(Output::RequestBody { .. }) ==> old(b).n() - final(b).n() == 2,
         e matches AppEvent::H3(Output::StreamWrite { .. }) ==> old(b).n() - final(b).n() == 2,
         e matches AppEvent::H3(Output::ResetStream { .. }) ==> old(b).n() - final(b).n() == 1,

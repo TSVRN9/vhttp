@@ -6,6 +6,7 @@
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
+use byteq::budget::{tick, Budget};
 use wire::varint::*;
 
 use crate::ack::*;
@@ -636,12 +637,32 @@ fn copy_range(b: &[u8], from: usize, len: usize) -> (r: Vec<u8>)
     slice_to_vec(slice_subrange(b, from, from + len))
 }
 
-pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
+/// A header decoder's cost, `n` the bytes the header and its packet take (all of `b` when nothing says): the copies of its connection IDs and token, disjoint in `n`, each with its allocation, and the token's free.
+pub open spec fn c_header(n: nat) -> nat {
+    n + 24
+}
+
+/// The bytes `c_header` is charged on: a long header names its packet's end, which bounds its fields.
+pub open spec fn header_used(b: Seq<u8>, r: Option<Header>) -> nat {
+    match r {
+        Some(Header::Long { packet_end, .. }) => packet_end as nat,
+        _ => b.len(),
+    }
+}
+
+/// `rfc_long_header`.
+pub fn parse_long_header(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Header>)
+    requires
+        b@.len() > 0 ==> old(bud).n() >= c_header(b@.len()),
     ensures
         match r {
             Some(h) => rfc_long_header(b@) == Some(h@),
             None => rfc_long_header(b@) is None,
         },
+        old(bud).n() - final(bud).n() <= c_header(header_used(b@, r)),
+        b@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
+        // two connection IDs of at most 255 bytes, however long the datagram
+        r matches Some(Header::UnsupportedVersion { .. }) ==> old(bud).n() - final(bud).n() <= 512,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
         return None;
@@ -658,6 +679,7 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
         return None;
     }
     if version != QUIC_V1 {
+        tick(Tracked(bud), (d + 1 + s + 1) as u64);
         return Some(
             Header::UnsupportedVersion {
                 version,
@@ -690,6 +712,7 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
                 if tl > (b.len() - p - n) as u64 {
                     return None;
                 }
+                tick(Tracked(bud), tl + 1);
                 token = copy_range(b, p + n, tl as usize);
                 q = p + n + tl as usize;
             },
@@ -703,6 +726,7 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
             if len > (b.len() - q - m) as u64 {
                 None
             } else {
+                tick(Tracked(bud), (d + 1 + s + 1) as u64);
                 Some(
                     Header::Long {
                         ty,
@@ -718,22 +742,50 @@ pub fn parse_long_header(b: &[u8]) -> (r: Option<Header>)
     }
 }
 
-pub fn parse_header(b: &[u8], dcid_len: usize) -> (r: Option<Header>)
+/// The Destination Connection ID of a client Initial: what the shell looks keys up by for
+/// `Route::NewInitial`.
+pub fn initial_dcid(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        d@.len() > 0 ==> old(bud).n() >= c_header(d@.len()),
+    ensures
+        match r {
+            Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
+                && dcid == c@,
+            None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
+        },
+        old(bud).n() - final(bud).n() <= c_header(d@.len()),
+        d@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
+{
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    match parse_long_header(d, Tracked(bud)) {
+        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),
+        _ => None,
+    }
+}
+
+/// `rfc_header`.
+pub fn parse_header(b: &[u8], dcid_len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         1 <= dcid_len <= MAX_CID_LEN,
+        b@.len() > 0 ==> old(bud).n() >= c_header(b@.len()),
     ensures
         match r {
             Some(h) => rfc_header(b@, dcid_len as nat) == Some(h@),
             None => rfc_header(b@, dcid_len as nat) is None,
         },
+        old(bud).n() - final(bud).n() <= c_header(header_used(b@, r)),
+        b@.len() == 0 ==> old(bud).n() - final(bud).n() == 0,
 {
     if b.len() == 0 {
         None
     } else if b[0] & 0x80 != 0 {
-        parse_long_header(b)
+        parse_long_header(b, Tracked(bud))
     } else if b.len() < MIN_SHORT_PACKET || b[0] & 0x40 == 0 {
         None
     } else {
+        tick(Tracked(bud), dcid_len as u64 + 1);
         Some(Header::Short { dcid: copy_range(b, 1, dcid_len), pn_offset: 1 + dcid_len })
     }
 }

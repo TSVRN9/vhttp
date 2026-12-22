@@ -34,6 +34,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-flat-ticks.md`: budgeted fns paid one sum before a loop or an unbudgeted callee, so the charge was a promise; `ctmir::paid_loops` refuses it in every budgeted body (C15).
 - `2026-12-22-turn-constant.md`: MC-7, a turn's bound held by a constant of 1.4e17 that hid its `d` and `log n` terms (C15).
 - `2026-12-22-pto-beside-loss-time.md`: a PTO was armed and fired beside another packet number space's loss time; the timer is specified over all spaces from RFC 9002 A.8 and A.9 (C20).
+- `2026-12-22-pto-without-room.md`: a PTO was armed, fired and backed off when the anti-amplification budget had no room for a probe (C20).
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `2026-12-22-budget-instances-unread.md`: the cost run covered items only, so the generic instances the server's binary runs (201 of 248 budgeted bodies) were roots of no run and nothing named them; coverage now ranges over every body of every dump, proved (C15).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.

@@ -64,7 +64,7 @@ pub proof fn lemma_min_nodes<V>(t: avl::Tree<V>)
     }
 }
 
-/// The map's height bound: 10, since `min_nodes(11)` = 232 exceeds `max_entries()` = 203.
+/// The map's height bound: 10, since `min_nodes(11)` = 232 exceeds `max_entries()` = 111.
 pub open spec fn map_ht() -> nat {
     10
 }
@@ -78,7 +78,7 @@ pub proof fn lemma_map_ht<V>(t: avl::Tree<V>)
         avl::ht(t) <= map_ht(),
 {
     lemma_min_nodes(t);
-    assert(max_entries() == 203) by (compute_only);
+    assert(max_entries() == 111) by (compute_only);
     assert(min_nodes(11) == 232) by (compute_only);
     if avl::ht(t) > 10 {
         lemma_min_nodes_mono(11, avl::ht(t));
@@ -108,14 +108,14 @@ pub(super) struct EntryMap {
 }
 
 /// The cells reserved for the entries: `max_entries()`.
-pub(super) const ENTRY_CELLS: u32 = 203;
+pub(super) const ENTRY_CELLS: u32 = 111;
 
 /// The cells reserved for the pending sets.
 pub(super) const IX_CELLS: u32 = 3 * ENTRY_CELLS;
 
 /// `em_new`: the two slabs' reservation.
 pub open spec fn c_emap_new() -> nat {
-    c_slab_new(203) + c_slab_new(609)
+    c_slab_new(111) + c_slab_new(333)
 }
 
 /// `Streams::new`: the entry map's reservation.
@@ -214,10 +214,10 @@ proof fn lemma_res_max(n: nat)
         n * res_max() <= u64::MAX,
 {
     assert(res_max() == 3_221_225_472) by (compute_only);
-    assert(max_entries() == 203) by (compute_only);
-    assert(n * res_max() <= 204 * 3_221_225_472) by (nonlinear_arith)
+    assert(max_entries() == 111) by (compute_only);
+    assert(n * res_max() <= 112 * 3_221_225_472) by (nonlinear_arith)
         requires
-            n <= 204,
+            n <= 112,
             res_max() == 3_221_225_472,
     ;
 }
@@ -454,7 +454,7 @@ impl EntryMap {
     {
         proof {
             self.lemma_ix_ht();
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
         }
         if kind == 0 {
             ix_ge(&self.ix, &self.ctl, c, Tracked(bud))
@@ -528,7 +528,7 @@ impl EntryMap {
         lemma_map_ht(self.t.tree());
         lemma2_to64();
         lemma2_to64_rest();
-        assert(max_entries() == 203) by (compute_only);
+        assert(max_entries() == 111) by (compute_only);
     }
 
     /// The pending sets' heights within the map's (each holds at most one key per entry).
@@ -882,7 +882,7 @@ impl EntryMap {
         }
         proof {
             // Each set that lacks the entry's id has a cell to spare.
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
             if !avl::has_key(self.ctl.tree(), k) {
                 lemma_ix_room(self@, self.ctl.tree(), i as int, 0);
             }
@@ -946,7 +946,7 @@ impl EntryMap {
     {
         let ghost m0 = *self;
         proof {
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
         }
         let r = self.em_ins_raw(e, Tracked(bud));
         proof {
@@ -974,7 +974,7 @@ impl EntryMap {
         let ghost m0 = *self;
         proof {
             self.lemma_ix_ht();
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
             if avl::has_key(self.ctl.tree(), e.id) {
                 assert(has_id(m0@, e.id));
             }
@@ -1019,7 +1019,7 @@ impl EntryMap {
     {
         proof {
             self.lemma_ht();
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
             avl::lemma_wf_sorted(self.t.tree());
         }
         let ghost s0 = avl::seq(self.t.tree());
@@ -1190,7 +1190,7 @@ impl EntryMap {
                     avl::ht(r) <= map_ht(),
                     emap_ht1() == map_ht() + 1,
             ;
-            assert(max_entries() == 203) by (compute_only);
+            assert(max_entries() == 111) by (compute_only);
         }
         let t = self.t.take();
         let (t2, _k, v) = self.es.pop_root_b(t, Tracked(bud));

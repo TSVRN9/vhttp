@@ -13,7 +13,7 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_view::qs_rand_cids;
+use crate::api_spec::qs_view::{h3s_moved, qs_rand_cids};
 
 use super::apply::*;
 use super::cost::*;
@@ -191,13 +191,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
-                h3s: final(self).view().h3s,
+                h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s),
                 log: final(self).view().log,
                 ..old(self).view()
             }),
             qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
+            log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
                 Level::Initial,
@@ -233,12 +234,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if to_hs || done {
             proof {
                 lemma_log_key_change(self.log@, Level::Initial);
+                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Initial, unread: 0 });
             }
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
         }
         if done {
             proof {
                 lemma_log_key_change(self.log@, Level::Handshake);
+                lemma_new_data_push(self.log@, v0.tls, v0.tls, TlsCall::KeyChange { lower: Level::Handshake, unread: 0 });
             }
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
         }

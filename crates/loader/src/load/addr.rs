@@ -1,9 +1,9 @@
 //! The listen address: `A.B.C.D:PORT` (each octet decimal 0..=255 without a leading zero, like Rust's
-//! `Ipv4Addr::from_str`) or `[V6]:PORT` with V6 in RFC 4291 §2.2 text forms 1 and 2 (eight groups of one to four hex
-//! digits, or `::` once for one or more zero groups; no embedded IPv4, no zone id). PORT is one to five decimal digits,
+//! `Ipv4Addr::from_str`) or `[V6]:PORT` with V6 in RFC 4291 §2.2 text forms 1 to 3 (eight groups of one to four hex
+//! digits, or `::` once for one or more zero groups, the last two groups also as `A.B.C.D`; no zone id). PORT is one to five decimal digits,
 //! at most 65535. The result is `Addr`: b[0] the family (4 or 6), b[1..17] the IPv6 address (IPv4 as
 //! the v4-mapped `::ffff:a.b.c.d`), b[17..19] the port big-endian. Total, O(d): every octet is read a bounded number
-//! of times.
+//! of times, each iteration ticks the budget (`load::names` parses a request's authority with the same fns).
 use crate::Addr;
 use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
@@ -108,8 +108,31 @@ pub open spec fn spec_dc(s: Seq<u8>, i: int, e: int) -> Option<int>
     }
 }
 
-/// The groups of `s[i..e)` (a `:`-separated list, at most 8 of them) after `acc`.
-pub open spec fn spec_groups(s: Seq<u8>, i: int, e: int, acc: Seq<int>) -> Option<Seq<int>>
+/// The IPv4 address `s[a..e)`: four decimal octets (RFC 3986 §3.2.2 IPv4address).
+pub open spec fn spec_v4(s: Seq<u8>, a: int, e: int) -> Option<Seq<u8>> {
+    match spec_find_octet(s, a, e, 46) {
+        None => None,
+        Some(p1) => match spec_find_octet(s, p1 + 1, e, 46) {
+            None => None,
+            Some(p2) => match spec_find_octet(s, p2 + 1, e, 46) {
+                None => None,
+                Some(p3) => match (
+                    spec_oct(s, a, p1),
+                    spec_oct(s, p1 + 1, p2),
+                    spec_oct(s, p2 + 1, p3),
+                    spec_oct(s, p3 + 1, e),
+                ) {
+                    (Some(a), Some(b), Some(c), Some(d)) => Some(seq![a as u8, b as u8, c as u8, d as u8]),
+                    _ => None,
+                },
+            },
+        },
+    }
+}
+
+/// The groups of `s[i..e)` (a `:`-separated list, at most 8 of them) after `acc`. With `tail` the address ends at `e`, and
+/// its last two groups may be an IPv4 address (§2.2 form 3).
+pub open spec fn spec_groups(s: Seq<u8>, i: int, e: int, tail: bool, acc: Seq<int>) -> Option<Seq<int>>
     decreases e - i,
 {
     if i < 0 || i > e || e > s.len() {
@@ -120,24 +143,31 @@ pub open spec fn spec_groups(s: Seq<u8>, i: int, e: int, acc: Seq<int>) -> Optio
             None => e,
         };
         match spec_group(s, i, j) {
-            None => None,
+            None => if tail && j == e && acc.len() <= 6 {
+                match spec_v4(s, i, e) {
+                    Some(q) => Some(acc.push(q[0] as int * 256 + q[1]).push(q[2] as int * 256 + q[3])),
+                    None => None,
+                }
+            } else {
+                None
+            },
             Some(g) => if acc.len() >= 8 || j < i || j > e {
                 None
             } else if j == e {
                 Some(acc.push(g))
             } else {
-                spec_groups(s, j + 1, e, acc.push(g))
+                spec_groups(s, j + 1, e, tail, acc.push(g))
             },
         }
     }
 }
 
 /// The groups of `s[a..e)`: none for an empty range.
-pub open spec fn spec_glist(s: Seq<u8>, a: int, e: int) -> Option<Seq<int>> {
+pub open spec fn spec_glist(s: Seq<u8>, a: int, e: int, tail: bool) -> Option<Seq<int>> {
     if a == e {
         Some(Seq::empty())
     } else {
-        spec_groups(s, a, e, Seq::empty())
+        spec_groups(s, a, e, tail, Seq::empty())
     }
 }
 
@@ -156,10 +186,10 @@ pub open spec fn spec_merge(l: Seq<int>, r: Seq<int>) -> Seq<int> {
     )
 }
 
-/// The eight groups of the IPv6 text `s[a..e)` (RFC 4291 §2.2 forms 1 and 2).
+/// The eight groups of the IPv6 text `s[a..e)` (RFC 4291 §2.2).
 pub open spec fn spec_v6(s: Seq<u8>, a: int, e: int) -> Option<Seq<int>> {
     match spec_dc(s, a, e) {
-        None => match spec_glist(s, a, e) {
+        None => match spec_glist(s, a, e, true) {
             Some(g) => if g.len() == 8 {
                 Some(g)
             } else {
@@ -167,7 +197,7 @@ pub open spec fn spec_v6(s: Seq<u8>, a: int, e: int) -> Option<Seq<int>> {
             },
             None => None,
         },
-        Some(d) => match (spec_glist(s, a, d), spec_glist(s, d + 2, e)) {
+        Some(d) => match (spec_glist(s, a, d, false), spec_glist(s, d + 2, e, true)) {
             (Some(l), Some(r)) => if l.len() + r.len() <= 7 {
                 Some(spec_merge(l, r))
             } else {
@@ -245,47 +275,42 @@ pub open spec fn spec_addr(s: Seq<u8>) -> Option<Addr> {
     }
 }
 
-/// `spec_find_octet` (the exec scan), and the work: one unit per octet read.
-pub fn find(b: &[u8], i: usize, e: usize, c: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<usize>, Ghost<nat>))
+/// `spec_find_octet` (the exec scan): one unit per octet read.
+pub fn find(b: &[u8], i: usize, e: usize, c: u8, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
-        i <= e ==> old(bud).n() >= e - i,
         e <= b@.len(),
+        i <= e ==> old(bu).n() >= e - i,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        match r.0 {
-            None => spec_find_octet(b@, i as int, e as int, c) is None && r.1@ == (if i <= e {
+        final(bu).n() <= old(bu).n(),
+        match r {
+            None => spec_find_octet(b@, i as int, e as int, c) is None && old(bu).n() - final(bu).n() == (if i <= e {
                 e - i
             } else {
                 0
             }),
-            Some(j) => spec_find_octet(b@, i as int, e as int, c) == Some(j as int) && i <= j < e && r.1@ == j - i + 1,
+            Some(j) => spec_find_octet(b@, i as int, e as int, c) == Some(j as int) && i <= j < e && old(bu).n() - final(bu).n() == j - i + 1,
         },
 {
-    let ghost mut work: nat = 0;
     let mut k = i;
     while k < e
         invariant
-            old(bud).n() - bud.n() <= work,
-            i <= e ==> old(bud).n() >= e - i,
             e <= b@.len(),
             i <= k || i > e,
             i <= k,
             i <= e ==> k <= e,
             i > e ==> k == i,
-            work == k - i,
+            bu.n() == old(bu).n() - (k - i),
+            i <= e ==> old(bu).n() >= e - i,
             spec_find_octet(b@, i as int, e as int, c) == spec_find_octet(b@, k as int, e as int, c),
         decreases e - k,
     {
-        tick(Tracked(bud), 1);
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         if b[k] == c {
-            return (Some(k), Ghost(work));
+            return Some(k);
         }
         k += 1;
     }
-    (None, Ghost(work))
+    None
 }
 
 pub open spec fn p10(n: int) -> int
@@ -298,16 +323,15 @@ pub open spec fn p10(n: int) -> int
     }
 }
 
-/// `spec_dec` and the digit check of `digits(s, a, e, lo, hi)`: the value, and the work (one unit per digit read).
-fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u32>, Ghost<nat>))
+/// `spec_dec` and the digit check of `digits(s, a, e, lo, hi)`: the value, one unit per digit read.
+fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u32>)
     requires
-        old(bud).n() >= e - a,
         a <= e <= b@.len(),
+        old(bu).n() >= e - a,
         hi <= 5,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= e - a,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= e - a,
+        match r {
             None => !digits(b@, a as int, e as int, lo as int, hi as int),
             Some(v) => digits(b@, a as int, e as int, lo as int, hi as int) && v as int == spec_dec(
                 b@,
@@ -316,31 +340,26 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bud): Tracked
             ),
         },
 {
-    let ghost mut work: nat = 0;
     if e - a < lo || e - a > hi {
-        return (None, Ghost(work));
+        return None;
     }
     let mut v: u32 = 0;
     let mut k = a;
     while k < e
         invariant
-            old(bud).n() - bud.n() <= work,
-            old(bud).n() >= e - a,
             a <= k <= e <= b@.len(),
-            work == k - a,
+            bu.n() == old(bu).n() - (k - a),
+            old(bu).n() >= e - a,
             e - a <= 5,
             v as int == spec_dec(b@, a as int, k as int),
             v < p10(k - a),
             forall|m: int| a <= m < k ==> is_digit(#[trigger] b@[m]),
         decreases e - k,
     {
-        tick(Tracked(bud), 1);
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         let c = b[k];
         if c < 48 || c > 57 {
-            return (None, Ghost(work));
+            return None;
         }
         proof {
             reveal_with_fuel(p10, 7);
@@ -351,54 +370,52 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize, Tracked(bud): Tracked
         v = v * 10 + (c - 48) as u32;
         k += 1;
     }
-    (Some(v), Ghost(work))
+    Some(v)
 }
 
 /// `spec_oct`.
-pub fn oct(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u8>, Ghost<nat>))
+pub fn oct(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u8>)
     requires
-        old(bud).n() >= e - a,
         a <= e <= b@.len(),
+        old(bu).n() >= e - a,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= e - a,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= e - a,
+        match r {
             None => spec_oct(b@, a as int, e as int) is None,
             Some(v) => spec_oct(b@, a as int, e as int) == Some(v as int),
         },
 {
-    let (d, Ghost(w)) = dec(b, a, e, 1, 3, Tracked(bud));
+    let d = dec(b, a, e, 1, 3, Tracked(bu));
     match d {
         Some(v) => if (e - a == 1 || b[a] != 48) && v <= 255 {
-            (Some(v as u8), Ghost(w))
+            Some(v as u8)
         } else {
-            (None, Ghost(w))
+            None
         },
-        None => (None, Ghost(w)),
+        None => None,
     }
 }
 
 /// `spec_port`.
-fn port_at(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u16>, Ghost<nat>))
+fn port(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u16>)
     requires
-        old(bud).n() >= e - a,
         a <= e <= b@.len(),
+        old(bu).n() >= e - a,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= e - a,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= e - a,
+        match r {
             None => spec_port(b@, a as int, e as int) is None,
             Some(v) => spec_port(b@, a as int, e as int) == Some(v as int),
         },
 {
-    let (d, Ghost(w)) = dec(b, a, e, 1, 5, Tracked(bud));
+    let d = dec(b, a, e, 1, 5, Tracked(bu));
     match d {
         Some(v) => if v <= 65535 {
-            (Some(v as u16), Ghost(w))
+            Some(v as u16)
         } else {
-            (None, Ghost(w))
+            None
         },
-        None => (None, Ghost(w)),
+        None => None,
     }
 }
 
@@ -413,84 +430,72 @@ pub open spec fn p16(n: int) -> int
 }
 
 /// The first `::` in `b[i..e)`.
-fn dc(b: &[u8], i: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<usize>, Ghost<nat>))
+fn dc(b: &[u8], i: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
-        i <= e ==> old(bud).n() >= e - i,
         e <= b@.len(),
+        i <= e ==> old(bu).n() >= e - i,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= (if i <= e {
+        0 <= old(bu).n() - final(bu).n() <= (if i <= e {
             e - i
         } else {
             0
         }),
-        match r.0 {
+        match r {
             None => spec_dc(b@, i as int, e as int) is None,
             Some(d) => spec_dc(b@, i as int, e as int) == Some(d as int) && i <= d && d + 2 <= e,
         },
 {
-    let ghost mut work: nat = 0;
     let mut k = i;
     while k < e && e - k >= 2
         invariant
-            old(bud).n() - bud.n() <= work,
-            i <= e ==> old(bud).n() >= e - i,
             e <= b@.len(),
             i <= k || i > e,
             i <= k,
             i <= e ==> k <= e,
             i > e ==> k == i,
-            work == k - i,
+            bu.n() == old(bu).n() - (k - i),
+            i <= e ==> old(bu).n() >= e - i,
             spec_dc(b@, i as int, e as int) == spec_dc(b@, k as int, e as int),
         decreases e - k,
     {
-        tick(Tracked(bud), 1);
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         if b[k] == 58 && b[k + 1] == 58 {
-            return (Some(k), Ghost(work));
+            return Some(k);
         }
         k += 1;
     }
-    (None, Ghost(work))
+    None
 }
 
 /// `spec_group`.
-fn group(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u16>, Ghost<nat>))
+fn group(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<u16>)
     requires
-        old(bud).n() >= e - a,
         a <= e <= b@.len(),
+        old(bu).n() >= e - a,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= e - a,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= e - a,
+        match r {
             None => spec_group(b@, a as int, e as int) is None,
             Some(v) => spec_group(b@, a as int, e as int) == Some(v as int),
         },
 {
-    let ghost mut work: nat = 0;
     if e - a < 1 || e - a > 4 {
-        return (None, Ghost(work));
+        return None;
     }
     let mut v: u32 = 0;
     let mut k = a;
     while k < e
         invariant
-            old(bud).n() - bud.n() <= work,
-            old(bud).n() >= e - a,
             a <= k <= e <= b@.len(),
-            work == k - a,
+            bu.n() == old(bu).n() - (k - a),
+            old(bu).n() >= e - a,
             e - a <= 4,
             v as int == spec_hex(b@, a as int, k as int),
             v < p16(k - a),
             forall|m: int| a <= m < k ==> is_hex(#[trigger] b@[m]),
         decreases e - k,
     {
-        tick(Tracked(bud), 1);
-        proof {
-            work = work + 1;
-        }
+        tick(Tracked(bu), 1);
         let c = b[k];
         let h: u32 = if 48 <= c && c <= 57 {
             (c - 48) as u32
@@ -499,7 +504,7 @@ fn group(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r
         } else if 65 <= c && c <= 70 {
             (c - 55) as u32
         } else {
-            return (None, Ghost(work));
+            return None;
         };
         proof {
             reveal_with_fuel(p16, 6);
@@ -514,7 +519,7 @@ fn group(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r
         reveal_with_fuel(p16, 6);
         assert(p16(e - a) <= 65536);
     }
-    (Some(v as u16), Ghost(work))
+    Some(v as u16)
 }
 
 /// The first `n` groups of `g`.
@@ -522,149 +527,150 @@ pub open spec fn gseq(g: [u16; 8], n: int) -> Seq<int> {
     Seq::new(n as nat, |k: int| g@[k] as int)
 }
 
-/// `spec_glist`: the groups and how many.
-fn groups(b: &[u8], s: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<([u16; 8], usize)>, Ghost<nat>))
+/// `spec_v4`.
+pub fn v4(s: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<[u8; 4]>)
     requires
-        old(bud).n() >= 2 * (e - s) + 2,
-        s <= e <= b@.len(),
+        a <= e <= s@.len(),
+        old(bu).n() >= 2 * (e - a),
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= 2 * (e - s) + 2,
-        match r.0 {
-            None => spec_glist(b@, s as int, e as int) is None,
-            Some((g, n)) => n <= 8 && spec_glist(b@, s as int, e as int) == Some(gseq(g, n as int)),
+        0 <= old(bu).n() - final(bu).n() <= 2 * (e - a),
+        match r {
+            None => spec_v4(s@, a as int, e as int) is None,
+            Some(q) => spec_v4(s@, a as int, e as int) == Some(q@),
         },
 {
-    let ghost mut work: nat = 0;
-    let mut g: [u16; 8] = [0; 8];
-    if s == e {
-        proof {
-            assert(gseq(g, 0int) =~= Seq::<int>::empty());
-        }
-        return (Some((g, 0)), Ghost(work));
+    let Some(p1) = find(s, a, e, 46, Tracked(bu)) else { return None };
+    let Some(p2) = find(s, p1 + 1, e, 46, Tracked(bu)) else { return None };
+    let Some(p3) = find(s, p2 + 1, e, 46, Tracked(bu)) else { return None };
+    let o0 = oct(s, a, p1, Tracked(bu));
+    let o1 = oct(s, p1 + 1, p2, Tracked(bu));
+    let o2 = oct(s, p2 + 1, p3, Tracked(bu));
+    let o3 = oct(s, p3 + 1, e, Tracked(bu));
+    let (Some(o0), Some(o1), Some(o2), Some(o3)) = (o0, o1, o2, o3) else { return None };
+    let r = [o0, o1, o2, o3];
+    proof {
+        assert(r@ =~= seq![o0 as int as u8, o1 as int as u8, o2 as int as u8, o3 as int as u8]);
     }
-    let mut n: usize = 0;
-    let mut i: usize = s;
+    Some(r)
+}
+
+/// `spec_glist`: the groups and how many.
+fn groups(b: &[u8], s: usize, e: usize, tail: bool, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<([u16; 8], usize)>)
+    requires
+        s <= e <= b@.len(),
+        old(bu).n() >= 4 * (e - s) + 2,
+    ensures
+        0 <= old(bu).n() - final(bu).n() <= 4 * (e - s) + 2,
+        match r {
+            None => spec_glist(b@, s as int, e as int, tail) is None,
+            Some((g, n)) => n <= 8 && spec_glist(b@, s as int, e as int, tail) == Some(gseq(g, n as int)),
+        },
+{
+    let mut g: [u16; 8] = [0; 8];
     proof {
         assert(gseq(g, 0int) =~= Seq::<int>::empty());
     }
+    if s == e {
+        return Some((g, 0));
+    }
+    let mut n: usize = 0;
+    let mut i: usize = s;
     loop
         invariant
-            old(bud).n() - bud.n() <= work,
-            old(bud).n() >= 2 * (e - s) + 2,
             s <= i <= e <= b@.len(),
-            work <= 2 * (i - s),
+            0 <= old(bu).n() - bu.n() <= 2 * (i - s),
+            old(bu).n() >= 4 * (e - s) + 2,
             n <= 8,
             s < e,
-            spec_glist(b@, s as int, e as int) == spec_groups(b@, i as int, e as int, gseq(g, n as int)),
+            spec_glist(b@, s as int, e as int, tail) == spec_groups(b@, i as int, e as int, tail, gseq(g, n as int)),
         decreases e - i,
     {
-        tick(Tracked(bud), 1);
-        let (f, Ghost(w1)) = find(b, i, e, 58, Tracked(bud));
-        let j = match f {
+        tick(Tracked(bu), 1);
+        let j = match find(b, i, e, 58, Tracked(bu)) {
             Some(j) => j,
             None => e,
         };
-        let (gv, Ghost(w2)) = group(b, i, j, Tracked(bud));
-        proof {
-            work = work + 1 + w1 + w2;
-        }
-        let Some(v) = gv else {
-            return (None, Ghost(work));
+        let ghost old = gseq(g, n as int);
+        let Some(v) = group(b, i, j, Tracked(bu)) else {
+            if !tail || j != e || n > 6 {
+                return None;
+            }
+            let Some(q) = v4(b, i, e, Tracked(bu)) else { return None };
+            g[n] = q[0] as u16 * 256 + q[1] as u16;
+            g[n + 1] = q[2] as u16 * 256 + q[3] as u16;
+            proof {
+                assert(gseq(g, n as int + 2) =~= old.push(q@[0] as int * 256 + q@[1]).push(q@[2] as int * 256 + q@[3]));
+            }
+            return Some((g, n + 2));
         };
         if n >= 8 {
-            return (None, Ghost(work));
+            return None;
         }
-        let ghost old = gseq(g, n as int);
         g[n] = v;
         proof {
             assert(gseq(g, n as int + 1) =~= old.push(v as int));
         }
         n += 1;
         if j == e {
-            return (Some((g, n)), Ghost(work));
+            return Some((g, n));
         }
         i = j + 1;
     }
 }
 
 /// `spec_v6`: the eight groups.
-pub fn v6_at(b: &[u8], a: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<[u16; 8]>, Ghost<nat>))
+pub fn v6(b: &[u8], a: usize, e: usize, Tracked(bu): Tracked<&mut Budget>) -> (r: Option<[u16; 8]>)
     requires
-        old(bud).n() >= 3 * (e - a) + 9,
         a <= e <= b@.len(),
+        old(bu).n() >= 5 * (e - a) + 4,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= 3 * (e - a) + 9,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 5 * (e - a) + 4,
+        match r {
             None => spec_v6(b@, a as int, e as int) is None,
             Some(g) => spec_v6(b@, a as int, e as int) == Some(gseq(g, 8int)),
         },
 {
-    let ghost mut work: nat = 0;
-    let (dd, Ghost(w0)) = dc(b, a, e, Tracked(bud));
+    let Some(d) = dc(b, a, e, Tracked(bu)) else {
+        let Some((g, n)) = groups(b, a, e, true, Tracked(bu)) else { return None };
+        return if n == 8 {
+            Some(g)
+        } else {
+            None
+        };
+    };
+    let lo = groups(b, a, d, false, Tracked(bu));
+    let hi = groups(b, d + 2, e, true, Tracked(bu));
+    let (Some((lg, nl)), Some((rg, nr))) = (lo, hi) else { return None };
+    if nl + nr > 7 {
+        return None;
+    }
+    let ghost b0 = bu.n();
+    let mut out: [u16; 8] = [0; 8];
+    let mut k: usize = 0;
+    while k < 8
+        invariant
+            k <= 8,
+            bu.n() == b0 - k,
+            b0 >= 8,
+            nl + nr <= 7,
+            forall|m: int|
+                0 <= m < k ==> #[trigger] out@[m] as int == spec_merge(gseq(lg, nl as int), gseq(rg, nr as int))[m],
+        decreases 8 - k,
+    {
+        tick(Tracked(bu), 1);
+        out[k] = if k < nl {
+            lg[k]
+        } else if k < 8 - nr {
+            0
+        } else {
+            rg[k - (8 - nr)]
+        };
+        k += 1;
+    }
     proof {
-        work = work + w0;
+        assert(gseq(out, 8int) =~= spec_merge(gseq(lg, nl as int), gseq(rg, nr as int)));
     }
-    match dd {
-        None => {
-            let (gs, Ghost(w1)) = groups(b, a, e, Tracked(bud));
-            proof {
-                work = work + w1;
-            }
-            let Some((g, n)) = gs else {
-                return (None, Ghost(work));
-            };
-            if n != 8 {
-                return (None, Ghost(work));
-            }
-            (Some(g), Ghost(work))
-        },
-        Some(d) => {
-            let (lo, Ghost(w1)) = groups(b, a, d, Tracked(bud));
-            let (hi, Ghost(w2)) = groups(b, d + 2, e, Tracked(bud));
-            proof {
-                work = work + w1 + w2;
-            }
-            let (Some((lg, nl)), Some((rg, nr))) = (lo, hi) else {
-                return (None, Ghost(work));
-            };
-            if nl + nr > 7 {
-                return (None, Ghost(work));
-            }
-            let ghost w8 = work;
-            let mut out: [u16; 8] = [0; 8];
-            let mut k: usize = 0;
-            while k < 8
-                invariant
-                    old(bud).n() - bud.n() <= work,
-                    old(bud).n() >= w8 + 8,
-                    k <= 8,
-                    work == w8 + k,
-                    nl + nr <= 7,
-                    forall|m: int|
-                        0 <= m < k ==> #[trigger] out@[m] as int == spec_merge(gseq(lg, nl as int), gseq(rg, nr as int))[m],
-                decreases 8 - k,
-            {
-                tick(Tracked(bud), 1);
-                proof {
-                    work = work + 1;
-                }
-                out[k] = if k < nl {
-                    lg[k]
-                } else if k < 8 - nr {
-                    0
-                } else {
-                    rg[k - (8 - nr)]
-                };
-                k += 1;
-            }
-            proof {
-                assert(gseq(out, 8int) =~= spec_merge(gseq(lg, nl as int), gseq(rg, nr as int)));
-            }
-            (Some(out), Ghost(work))
-        },
-    }
+    Some(out)
 }
 
 proof fn lemma_addr_with(b: [u8; 19], q: Seq<u8>)
@@ -686,22 +692,21 @@ proof fn lemma_addr_with(b: [u8; 19], q: Seq<u8>)
     assert(a =~= b);
 }
 
-/// `spec_addr`, and the work: linear in the argument's length.
-pub fn addr(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Addr>, Ghost<nat>))
+/// `spec_addr`, in work linear in the argument's length.
+pub fn addr(s: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Addr>)
     requires
-        old(bud).n() >= 4 * s@.len() + 4,
+        old(bu).n() >= 6 * s@.len() + 4,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= 4 * s@.len() + 4,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 6 * s@.len() + 4,
+        match r {
             None => spec_addr(s@) is None,
             Some(x) => spec_addr(s@) == Some(x),
         },
 {
     if s.len() > 0 && s[0] == 91 {
-        addr6(s, Tracked(bud))
+        addr6(s, Tracked(bu))
     } else {
-        addr4(s, Tracked(bud))
+        addr4(s, Tracked(bu))
     }
 }
 
@@ -741,97 +746,72 @@ fn v6_addr(g: &[u16; 8], p: u16) -> (r: Addr)
 }
 
 /// `spec_addr`'s bracketed IPv6 branch.
-fn addr6(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Addr>, Ghost<nat>))
+fn addr6(s: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Addr>)
     requires
-        old(bud).n() >= 4 * s@.len() + 4,
         s@.len() > 0 && s@[0] == 91,
+        old(bu).n() >= 6 * s@.len() + 4,
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= 4 * s@.len() + 4,
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 6 * s@.len() + 4,
+        match r {
             None => spec_addr(s@) is None,
             Some(x) => spec_addr(s@) == Some(x),
         },
 {
-    let ghost mut work: nat = 0;
     let n = s.len();
     {
-        let (f, Ghost(w0)) = find(s, 1, n, 93, Tracked(bud));
-        proof {
-            work = work + w0;
-        }
+        let f = find(s, 1, n, 93, Tracked(bu));
         let Some(k) = f else {
-            return (None, Ghost(work));
+            return None;
         };
         if k + 1 >= n || s[k + 1] != 58 {
-            return (None, Ghost(work));
+            return None;
         }
-        let (gv, Ghost(w1)) = v6_at(s, 1, k, Tracked(bud));
-        let (pv, Ghost(w2)) = port_at(s, k + 2, n, Tracked(bud));
-        proof {
-            work = work + w1 + w2;
-        }
+        let gv = v6(s, 1, k, Tracked(bu));
+        let pv = port(s, k + 2, n, Tracked(bu));
         let (Some(g), Some(p)) = (gv, pv) else {
-            return (None, Ghost(work));
+            return None;
         };
-        (Some(v6_addr(&g, p)), Ghost(work))
+        Some(v6_addr(&g, p))
     }
 }
 
 /// `spec_addr`'s dotted IPv4 branch.
-fn addr4(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Addr>, Ghost<nat>))
+fn addr4(s: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Addr>)
     requires
-        old(bud).n() >= 2 * s@.len(),
         !(s@.len() > 0 && s@[0] == 91),
+        old(bu).n() >= 2 * s@.len(),
     ensures
-        old(bud).n() - final(bud).n() <= r.1@,
-        r.1@ <= 2 * s@.len(),
-        match r.0 {
+        0 <= old(bu).n() - final(bu).n() <= 2 * s@.len(),
+        match r {
             None => spec_addr(s@) is None,
             Some(x) => spec_addr(s@) == Some(x),
         },
 {
-    let ghost mut work: nat = 0;
     let n = s.len();
     {
-        let (f1, Ghost(w1)) = find(s, 0, n, 46, Tracked(bud));
-        proof {
-            work = work + w1;
-        }
+        let f1 = find(s, 0, n, 46, Tracked(bu));
         let Some(p1) = f1 else {
-            return (None, Ghost(work));
+            return None;
         };
-        let (f2, Ghost(w2)) = find(s, p1 + 1, n, 46, Tracked(bud));
-        proof {
-            work = work + w2;
-        }
+        let f2 = find(s, p1 + 1, n, 46, Tracked(bu));
         let Some(p2) = f2 else {
-            return (None, Ghost(work));
+            return None;
         };
-        let (f3, Ghost(w3)) = find(s, p2 + 1, n, 46, Tracked(bud));
-        proof {
-            work = work + w3;
-        }
+        let f3 = find(s, p2 + 1, n, 46, Tracked(bu));
         let Some(p3) = f3 else {
-            return (None, Ghost(work));
+            return None;
         };
-        let (f4, Ghost(w4)) = find(s, p3 + 1, n, 58, Tracked(bud));
-        proof {
-            work = work + w4;
-        }
+        let f4 = find(s, p3 + 1, n, 58, Tracked(bu));
         let Some(c) = f4 else {
-            return (None, Ghost(work));
+            return None;
         };
-        let (v1, Ghost(x1)) = oct(s, 0, p1, Tracked(bud));
-        let (v2, Ghost(x2)) = oct(s, p1 + 1, p2, Tracked(bud));
-        let (v3, Ghost(x3)) = oct(s, p2 + 1, p3, Tracked(bud));
-        let (v4, Ghost(x4)) = oct(s, p3 + 1, c, Tracked(bud));
-        let (vp, Ghost(x5)) = port_at(s, c + 1, n, Tracked(bud));
-        proof {
-            work = work + x1 + x2 + x3 + x4 + x5;
-        }
+        let v1 = oct(s, 0, p1, Tracked(bu));
+        let v2 = oct(s, p1 + 1, p2, Tracked(bu));
+        let v3 = oct(s, p2 + 1, p3, Tracked(bu));
+        let v4 = oct(s, p3 + 1, c, Tracked(bu));
+        let vp = port(s, c + 1, n, Tracked(bu));
         let (Some(o1), Some(o2), Some(o3), Some(o4), Some(p)) = (v1, v2, v3, v4, vp) else {
-            return (None, Ghost(work));
+            return None;
         };
         let b: [u8; 19] = [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, o1, o2, o3, o4, (p / 256) as u8, (p % 256) as u8];
         proof {
@@ -839,7 +819,7 @@ fn addr4(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Addr>, Gho
             assert(b@ =~= q);
             lemma_addr_with(b, q);
         }
-        (Some(Addr { b }), Ghost(work))
+        Some(Addr { b })
     }
 }
 

@@ -518,7 +518,7 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
             0
         },
         TerminatorKind::Drop { place, .. } => {
-            let d = match &tab.tg[bb] { Tgt::Drop { d } => *d, _ => { proof { assert(false); } None } };
+            let d = match &tab.tg[bb] { Tgt::Drop { d, .. } => *d, _ => { proof { assert(false); } None } };
             let mut pl: Vec<usize> = Vec::new();
             x_place_locals(place, &mut pl);
             proof { assert(nv(pl@) =~= place_locals(*place)); }
