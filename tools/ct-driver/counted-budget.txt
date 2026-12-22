@@ -59,5 +59,10 @@ counted std::intrinsics::typed_swap_nonoverlapping
 counted byteq::capvec::filled std::vec::from_elem
 counted byteq::list::copied vstd::slice::slice_to_vec
 counted byteq::queue::ByteQueue::with_slots_b std::vec::from_elem
+# `List`'s buffer: an allocation that writes nothing; an append whose ticks are the elements that move; a push, one step in
+# the cost model as `Vec::push` is everywhere (TRUSTED.md, `Cost model`: its growth is hidden; carryover sc-budget-drops).
+counted byteq::list::List::with_capacity std::vec::Vec::with_capacity
+counted byteq::list::List::append std::vec::Vec::append
+counted byteq::list::List::push std::vec::Vec::push
 # One value of a size its type fixes: a node or an entry moved to the heap.
 counted std::boxed::Box::new
