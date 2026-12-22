@@ -8,6 +8,8 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 #[allow(unused_imports)]
 use wire::varint::*;
 
+use byteq::budget::{tick, Budget};
+
 use crate::cid_evict::EvictedCids;
 use crate::codes::*;
 use crate::frame::*;
@@ -2024,10 +2026,12 @@ impl PeerCids {
     /// active ones, a RETIRE_CONNECTION_ID is owed for it, and no late NEW_CONNECTION_ID brings it back.
     /// O(PEER_CID_CAP + EVICT_GONE_CAP).
     #[verifier::spinoff_prover]
-    pub fn evict_cid(&mut self, cid: &[u8]) -> (r: bool)
+    pub fn evict_cid(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
+            old(bud).n() >= c_evict_cid(),
         ensures
+            old(bud).n() - final(bud).n() <= c_evict_cid(),
             final(self).wf(),
             r == old(self).evict_fits(cid@),
             !r ==> *final(self) == *old(self),
@@ -2042,6 +2046,7 @@ impl PeerCids {
             lemma_cids_step_same(e0, self.received@);
         }
         assert(self.ev.wf()) by { reveal(ev_ok); }
+        tick(Tracked(bud), PEER_CID_CAP * (MAX_CID_LEN as u64 + 2));
         let i = match find_cid(&self.active, cid) {
             Some(i) => i,
             None => return false,
@@ -2058,14 +2063,15 @@ impl PeerCids {
             return false;
         }
         assert(evictable_at(e0, i as int, cid@));
-        self.evict_entry(i, j);
+        self.evict_entry(i, j, Tracked(bud));
         true
     }
 
     /// `evict_cid`'s entry `i` goes; the used entry `j` is current if it was.
     #[verifier::spinoff_prover]
-    fn evict_entry(&mut self, i: usize, j: usize)
+    fn evict_entry(&mut self, i: usize, j: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_evict_entry(),
             old(self).wf(),
             i + 1 < old(self).active@.len(),
             j < old(self).active@.len(),
@@ -2073,6 +2079,7 @@ impl PeerCids {
             old(self).active@[j as int].3,
             old(self).ev.room_spec(),
         ensures
+            old(bud).n() - final(bud).n() <= c_evict_entry(),
             final(self).wf(),
             cid_evicted(*old(self), *final(self), old(self).active@[i as int].1@),
             entries_survive(old(self).entries(), final(self).entries()),
@@ -2082,8 +2089,9 @@ impl PeerCids {
         proof { reveal(rings_of); }
         assert(self.ev.wf() && e0[i as int].0 <= VARINT_MAX) by { reveal(ev_ok); }
         let keep = self.active.get(j).0;
+        tick(Tracked(bud), PEER_CID_CAP + 1);
         let e = self.active.remove(i);
-        self.ev.retire(e.0);
+        self.ev.retire(e.0, Tracked(bud));
         if self.current == e.0 {
             self.current = keep;
         }
@@ -3077,6 +3085,16 @@ proof fn lemma_skip_membership(e: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c:
     if k == 0 {
         assert(r =~= e);
     }
+}
+
+/// `evict_cid`'s bound: each entry's CID compared (its length, then its bytes) and its used mark read, then the entry.
+pub open spec fn c_evict_cid() -> nat {
+    PEER_CID_CAP as nat * (MAX_CID_LEN as nat + 2) + c_evict_entry()
+}
+
+/// `evict_entry`'s bound: the ring shifted down, the CID's bytes freed, and `EvictedCids::retire`.
+pub open spec fn c_evict_entry() -> nat {
+    PEER_CID_CAP as nat + 1 + crate::cid_evict::c_retire()
 }
 
 /// The entry with a later sequence number than the evicted `seq` stays when those below `rpt` go.

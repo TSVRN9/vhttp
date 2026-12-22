@@ -3,6 +3,7 @@
 use quic::cid::*;
 use quic::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
 use quic::frame::Frame;
+use vstd::prelude::Tracked;
 
 #[allow(non_snake_case)]
 fn T(x: u8) -> [u8; 16] {
@@ -384,10 +385,10 @@ fn evicted_cid_stays_retired() {
     assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8), Ok(()));
     assert_eq!(p.use_next(), Some(A.to_vec()));
     // The latest CID stays: a late Retire Prior To must leave one to send with.
-    assert!(!p.evict_cid(&A));
+    assert!(!p.evict_cid(&A, Tracked::assume_new()));
     assert_eq!(p.on_new_cid(2, 0, &B, T(2), 8), Ok(()));
-    assert!(!p.evict_cid(&[9; 8]));
-    assert!(p.evict_cid(&A));
+    assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
+    assert!(p.evict_cid(&A, Tracked::assume_new()));
     assert!(!p.is_active(&A));
     assert!(!p.matches_reset(&T(1)));
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
@@ -416,15 +417,15 @@ fn evictions_leave_the_peers_room() {
     for s in 1..=9u8 {
         assert_eq!(p.on_new_cid(s as u64, 0, &[s; 8], T(s), 8), Ok(()));
         if s > 1 {
-            assert_eq!(p.evict_cid(&[s - 1; 8]), true, "{s}");
+            assert_eq!(p.evict_cid(&[s - 1; 8], Tracked::assume_new()), true, "{s}");
         }
     }
     // Eight owed: one more waits until the peer acknowledges one.
     assert_eq!(p.on_new_cid(10, 0, &[10; 8], T(10), 8), Ok(()));
-    assert!(!p.evict_cid(&[9; 8]));
+    assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
     p.commit_retire();
     p.retire_acked(1);
-    assert!(p.evict_cid(&[9; 8]));
+    assert!(p.evict_cid(&[9; 8], Tracked::assume_new()));
     // Sixteen retirements by Retire Prior To fit, as without evictions; the seventeenth is the limit error.
     assert_eq!(p.on_new_cid(17, 16, &[17; 8], T(17), 8), Ok(()));
     assert_eq!(p.current(), &[17; 8]);
@@ -442,7 +443,7 @@ fn evictions_never_run_out() {
         assert_eq!(p.on_new_cid(s, 0, &c(s), t(s), 8), Ok(()));
         assert_eq!(p.on_new_cid(s + 1, 0, &c(s + 1), t(s + 1), 8), Ok(()));
         for q in [s, s - 1] {
-            assert!(p.evict_cid(&c(q)), "{q}");
+            assert!(p.evict_cid(&c(q), Tracked::assume_new()), "{q}");
             assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(q)));
             p.commit_retire();
             p.retire_acked(q);

@@ -346,7 +346,7 @@ proof fn lemma_sat_rec_full()
 #[cfg(verus_keep_ghost)]
 pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>))
     requires
-        old(b).n() >= crate::path::c_replace_path(),
+        old(b).n() >= crate::cid::c_evict_cid() + crate::path::c_replace_path(),
     ensures
         conn_evicts(r.0@, r.1@, 1),
         r.0@.paths.paths.wf() && r.1@.paths.paths.wf(),
@@ -410,7 +410,7 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
             assert forall|q: PathId| #[trigger] p0.has(q) && q != 1 implies p0.path(q).dcid is None by {}
         }
     }
-    let ok = pc.evict_cid(cid.as_slice());
+    let ok = pc.evict_cid(cid.as_slice(), Tracked(b));
     proof {
         assert(ok);
         crate::cid::lemma_evicted_room(pc0, pc, cid@);

@@ -9,6 +9,8 @@ use vstd::prelude::*;
 #[allow(unused_imports)]  // ghost: erased in a plain build
 use wire::varint::*;
 
+use byteq::budget::{tick, Budget};
+
 use crate::cid::index_of_u64;
 use crate::smallq::SmallQ;
 
@@ -30,6 +32,7 @@ spec fn joined(out: Seq<(u64, u64)>, a: u64, b: u64, x: u64) -> bool {
     in_ranges(out, x) || a <= x < b
 }
 
+/// Each list is allocated once at its cap (`retire` and `prune` rebuild `gone` at its cap), so none grows.
 pub struct EvictedCids {
     gone: Vec<(u64, u64)>,
     pending: SmallQ<u64>,
@@ -91,7 +94,11 @@ impl EvictedCids {
             r.room_spec(),
             forall|s: u64| !#[trigger] r.gone_spec(s),
     {
-        EvictedCids { gone: Vec::new(), pending: SmallQ::new(EVICT_RETIRE_CAP + 1), unacked: Vec::new() }
+        EvictedCids {
+            gone: Vec::with_capacity(EVICT_GONE_CAP),
+            pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
+            unacked: Vec::with_capacity(EVICT_RETIRE_CAP),
+        }
     }
 
     pub fn room(&self) -> (r: bool)
@@ -127,19 +134,22 @@ impl EvictedCids {
 
     /// Retires `s`: a RETIRE_CONNECTION_ID is owed for it, and it joins the ranges, merging those it touches.
     /// O(EVICT_GONE_CAP).
-    pub fn retire(&mut self, s: u64)
+    pub fn retire(&mut self, s: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_retire(),
             old(self).wf(),
             old(self).room_spec(),
             s <= VARINT_MAX,
         ensures
+            old(bud).n() - final(bud).n() <= c_retire(),
             final(self).wf(),
             final(self).pending_spec() == old(self).pending_spec().push(s),
             final(self).unacked_spec() == old(self).unacked_spec(),
             forall|x: u64| #[trigger] final(self).gone_spec(x) == (old(self).gone_spec(x) || x == s),
     {
         let ghost g0 = self.gone@;
-        let mut out: Vec<(u64, u64)> = Vec::new();
+        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
+        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
         let mut a = s;
         let mut b = s + 1;
         let mut i: usize = 0;
@@ -209,7 +219,7 @@ impl EvictedCids {
             forall|x: u64| x >= rpt ==> #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
         let ghost g0 = self.gone@;
-        let mut out: Vec<(u64, u64)> = Vec::new();
+        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
@@ -298,6 +308,11 @@ impl EvictedCids {
             }
         }
     }
+}
+
+/// `retire`'s bound: the ranges scanned and rebuilt, the new list made, the old one freed, and the ring's push.
+pub open spec fn c_retire() -> nat {
+    EVICT_GONE_CAP as nat + 3
 }
 
 proof fn lemma_push(v: Seq<(u64, u64)>, r: (u64, u64))

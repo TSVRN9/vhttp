@@ -2119,6 +2119,9 @@ impl Connection {
             frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec(),
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2171,6 +2174,9 @@ impl Connection {
             frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec(),
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2217,6 +2223,9 @@ impl Connection {
             frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec(),
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2274,6 +2283,9 @@ impl Connection {
             frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec(),
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2325,6 +2337,9 @@ impl Connection {
             frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec(),
+            frame_of_desc(*d) is RetireConnectionId ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -2414,6 +2429,12 @@ impl Connection {
             ) ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec().push(s),
+            // RFC 9000 §13.3, for one retired with an evicted path.
+            frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) && old(self).peer_cids.evict_unacked_spec().contains(s) ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec().push(s),
             !(frame_of_desc(*d) is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
             frame_of_desc(*d) matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
                 == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
@@ -2473,6 +2494,12 @@ impl Connection {
             ) ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec().push(s),
+            // RFC 9000 §13.3, for one retired with an evicted path.
+            frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) && old(self).peer_cids.evict_unacked_spec().contains(s) ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec().push(s),
             !(frame_of_desc(*d) is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
             frame_of_desc(*d) matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
                 == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
@@ -2539,6 +2566,12 @@ impl Connection {
             ) ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec().push(s),
+            // RFC 9000 §13.3, for one retired with an evicted path.
+            frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) && old(self).peer_cids.evict_unacked_spec().contains(s) ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec().push(s),
             !(frame_of_desc(*d) is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
             frame_of_desc(*d) matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
                 == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
@@ -2607,6 +2640,12 @@ impl Connection {
             ) ==> final(self).peer_cids.retire_pending_spec() == old(
                 self,
             ).peer_cids.retire_pending_spec().push(s),
+            // RFC 9000 §13.3, for one retired with an evicted path.
+            frame_of_desc(*d) matches SpecFrame::RetireConnectionId(s) ==> !old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) && old(self).peer_cids.evict_unacked_spec().contains(s) ==> final(self).peer_cids.evict_pending_spec() == old(
+                self,
+            ).peer_cids.evict_pending_spec().push(s),
             !(frame_of_desc(*d) is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
             frame_of_desc(*d) matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
                 == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
