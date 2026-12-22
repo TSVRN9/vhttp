@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_kp::sec_next;
 use crate::glue::*;
 use crate::keys::*;
@@ -222,6 +223,19 @@ pub proof fn lemma_other_kept(a: Seq<TlsCall>, e: TlsCall, keys: Seq<Option<Spec
     }
     reveal(fresh_ok);
     reveal(secrets_new);
+}
+
+/// Nothing logged and no Handshake or 1-RTT key: `held_ok`, and nothing installed.
+pub proof fn lemma_held_start(keys: Seq<Option<SpecKeyPair>>, cfg: Seq<SpecCertChain>, tp: Seq<u8>)
+    requires
+        keys[1] is None,
+        keys[2] is None,
+    ensures
+        held_ok(Seq::empty(), keys, cfg, tp),
+        forall|l: Level| !#[trigger] installed(Seq::empty(), l),
+{
+    reveal(held_ok);
+    reveal(installed);
 }
 
 /// The same installs under other keys: the Handshake and 1-RTT ones kept or forgotten.

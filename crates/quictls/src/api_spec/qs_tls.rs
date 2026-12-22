@@ -13,6 +13,7 @@ use crate::glue::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
 use quic::reassembly::{frames_grown, lemma_carries_next, rfc_carries, rfc_prefix, rfc_received};
 use tls::api_spec::SpecTls;
 use tls::flight::{Level, SpecTlsEvent};
@@ -127,6 +128,13 @@ pub open spec fn installs_told(log: Seq<TlsCall>, evs: Seq<SpecTlsEvent>) -> boo
     )
 }
 
+/// The handshake is complete at the connection, so 1-RTT packets are opened (RFC 9001 §5.7), only once TLS answered
+/// `Complete`: it verified the client's Finished.
+#[verifier::opaque]
+pub open spec fn done_told(c: SpecConn, evs: Seq<SpecTlsEvent>) -> bool {
+    c.v_live(PacketKind::OneRtt) ==> evs.contains(SpecTlsEvent::Complete)
+}
+
 /// `told`, with the last answers after the first `m` events not yet carried out, and `gap` read at `gl` and not yet given
 /// to TLS.
 pub open spec fn told_upto(v: SpecQuicServer, gl: Level, gap: Seq<u8>, m: int) -> bool {
@@ -135,6 +143,7 @@ pub open spec fn told_upto(v: SpecQuicServer, gl: Level, gap: Seq<u8>, m: int) -
     &&& arrived_ok(v.h3s.conn, v.log, v.fed_i, v.fed_h, gl, gap)
     &&& wrote_ok(v.h3s.conn, answers(v.log).take(m))
     &&& installs_told(v.log, answers(v.log))
+    &&& done_told(v.h3s.conn, answers(v.log))
 }
 
 /// The connection's handshake is the RFC's on the bytes the client sent.
@@ -426,9 +435,11 @@ pub proof fn lemma_told_kept(o: SpecQuicServer, n: SpecQuicServer, gl: Level, ga
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
         n.h3s.conn.v_live(PacketKind::Handshake) ==> o.h3s.conn.v_live(PacketKind::Handshake),
+        n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt) || answers(o.log).contains(SpecTlsEvent::Complete),
     ensures
         told_upto(n, gl, gap, m),
 {
+    reveal(done_told);
     lemma_arrived_kept(o.h3s.conn, n.h3s.conn, o.log, o.fed_i, o.fed_h, gl, gap);
     lemma_wrote_kept(o.h3s.conn, n.h3s.conn, answers(o.log).take(m));
 }
@@ -489,6 +500,11 @@ pub proof fn lemma_told_sent(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
 {
     let evs = answers(o.log);
     let (c, b) = (n.h3s.conn, o.h3s.conn);
+    assert(done_told(c, evs)) by {
+        reveal(done_told);
+        unfold::lemma_unfold_v_live(c, PacketKind::OneRtt);
+        unfold::lemma_unfold_v_live(b, PacketKind::OneRtt);
+    }
     lemma_arrived_kept(b, c, o.log, o.fed_i, o.fed_h, Level::Initial, Seq::empty());
     assert(evs.take(m + 1).drop_last() =~= evs.take(m));
     assert(evs.take(m + 1).last() == evs[m]);
@@ -565,6 +581,7 @@ pub proof fn lemma_told_read(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
         n.h3s.conn.v_live(PacketKind::Handshake) ==> o.h3s.conn.v_live(PacketKind::Handshake),
+        n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt),
         data.len() > 0 ==> o.h3s.conn.v_phase_spec() is Open,
         // The read begins where the last one ended.
         data.len() > 0 && !(l is OneRtt) ==> o.h3s.conn.v_crypto_base_spec(level_kind(l)) == o.v_fed_spec(l),
@@ -578,6 +595,7 @@ pub proof fn lemma_told_read(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
     lemma_wrote_kept(b, c, answers(o.log).take(answers(o.log).len() as int));
     lemma_arrived_kept(b, c, o.log, o.fed_i, o.fed_h, Level::Initial, Seq::empty());
     reveal(arrived_ok);
+    reveal(done_told);
     let e = Seq::<u8>::empty();
     let (ri, rh) = (read_of(o.log, Level::Initial), read_of(o.log, Level::Handshake));
     assert(ri + e =~= ri && rh + e =~= rh);
@@ -621,6 +639,13 @@ pub proof fn lemma_told_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, cur:
     lemma_ran_fed(o.log, o.tls, l, cur, data, rand);
     let (a, b) = (answers(o.log), answers(n.log));
     assert(b.take(a.len() as int) =~= a.take(a.len() as int));
+    assert(done_told(n.h3s.conn, b)) by {
+        reveal(done_told);
+        if a.contains(SpecTlsEvent::Complete) {
+            let j = choose|j: int| 0 <= j < a.len() && a[j] == SpecTlsEvent::Complete;
+            assert(b[j] == a[j]);
+        }
+    }
     reveal(arrived_ok);
     let e = Seq::<u8>::empty();
     assert(forall|k: Level| #[trigger] read_of(n.log, k) + e =~= read_of(n.log, k));
@@ -646,10 +671,12 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
         v.fed_h == 0,
         v.h3s.conn.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty(),
         v.h3s.conn.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty(),
+        !v.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
         told(v),
 {
     hide(hs_ran);
+    reveal(done_told);
     let e = Seq::<SpecTlsEvent>::empty();
     assert(answers(v.log) =~= e && e.take(0) =~= e);
     lemma_hs_whole_none(v.tls.cfg, v.tls.tp, Seq::empty());

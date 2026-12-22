@@ -316,6 +316,7 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_g(*old(self), data@.len()),
+            final(self).crypto_took(*old(self), k, offset, data@, r is Ok),
             r matches Err(c) ==> c <= VARINT_MAX,
             // RFC 9000 §7.5's floor (FLOOR-R2): a refusal holds more than 4096 positions past the contiguous end.
             r is Err ==> crate::crypto_stream::crypto_floor_exceeded(old(self).crx_spec(k), offset, data@),
@@ -372,6 +373,7 @@ impl Connection {
                 ..*old(self)
             }),
             final(self).frames_kept_g(*old(self), data@.len()),
+            final(self).crypto_took(*old(self), k, offset, data@, r is Ok),
             r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
@@ -387,8 +389,13 @@ impl Connection {
             PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
         };
         proof {
+            assert(old(self).crx_spec(k).reads_got());
+            CryptoStream::lemma_reads_step(old(self).crx_spec(k), self.crx_spec(k), 0);
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+            if r is Ok {
+                Connection::lemma_got_crypto(*old(self), *self, k, offset, data@);
+            }
         }
         r
     }

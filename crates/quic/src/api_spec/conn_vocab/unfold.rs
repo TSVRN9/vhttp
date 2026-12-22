@@ -245,6 +245,16 @@ pub proof fn lemma_unfold_v_crypto_base_spec(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_crypto_came`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_came(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>)
+    ensures
+        this.v_crypto_came(o, ps) == ({
+            forall|k: PacketKind| came(o.v_crypto_frames(k), #[trigger] this.v_crypto_frames(k), k, ps)
+        }),
+{
+}
+
 /// `v_crypto_contiguous_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_contiguous_spec(this: SpecConn, k: PacketKind)
@@ -416,6 +426,7 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
             &&& o.live.complete ==> this.live.complete
             &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
             &&& this.v_frames_kept_in(o)
+            &&& g == 0 ==> this.v_frames_same(o)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h
@@ -545,6 +556,26 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 {
 }
 
+/// `v_dgram_in`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        this.v_dgram_in(o, ps, took) == ({
+            &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
+                ps[i].pn,
+            ) && (ps[i].dcid == o.v_odcid_spec() || this.cids.issued_g.contains(ps[i].dcid))
+            &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+                && ps[i].pn == ps[j].pn)
+            &&& this.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
+                o.v_crypto_frames(k),
+                #[trigger] this.v_crypto_frames(k),
+                taken_crypto(ps, took, k),
+            )
+        }),
+{
+    reveal(SpecConn::v_dgram_in);
+}
+
 /// `v_dgram_took`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
@@ -645,6 +676,18 @@ pub proof fn lemma_unfold_v_frames_kept_in(this: SpecConn, o: SpecConn)
             &&& crate::reassembly::frames_grown(o.crypto.crx_i.history(), this.crypto.crx_i.history())
             &&& crate::reassembly::frames_grown(o.crypto.crx_h.history(), this.crypto.crx_h.history())
             &&& crate::reassembly::frames_grown(o.crypto.crx_1.history(), this.crypto.crx_1.history())
+        }),
+{
+}
+
+/// `v_frames_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_frames_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_frames_same(o) == ({
+            &&& this.crypto.crx_i.history() == o.crypto.crx_i.history()
+            &&& this.crypto.crx_h.history() == o.crypto.crx_h.history()
+            &&& this.crypto.crx_1.history() == o.crypto.crx_1.history()
         }),
 {
 }
@@ -1583,7 +1626,8 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
-            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind)
+            &&& forall|i: int|
+                0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
             &&& forall|i: int|
                 0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.v_crypto_written_spec(d.packets[i].kind))
         }),

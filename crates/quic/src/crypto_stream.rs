@@ -418,6 +418,38 @@ impl CryptoStream {
     {
     }
 
+    /// Every byte read arrived in a CRYPTO frame (so none was skipped by `retire`).
+    #[verifier::opaque]
+    pub open spec fn reads_got(&self) -> bool {
+        forall|p: nat| p < self.base_spec() ==> #[trigger] self.received(p)
+    }
+
+    /// Nothing read yet.
+    pub proof fn lemma_reads_none(&self)
+        requires
+            self.base_spec() == 0,
+        ensures
+            self.reads_got(),
+    {
+        reveal(CryptoStream::reads_got);
+    }
+
+    /// `b` is `a` read `n` further, over bytes that arrived, or with more bytes in.
+    pub proof fn lemma_reads_step(a: CryptoStream, b: CryptoStream, n: nat)
+        requires
+            a.reads_got(),
+            b.base_spec() == a.base_spec() + n,
+            forall|p: nat| #[trigger] a.received(p) ==> b.received(p),
+            forall|p: nat| a.base_spec() <= p < a.base_spec() + n ==> #[trigger] a.received(p),
+        ensures
+            b.reads_got(),
+    {
+        reveal(CryptoStream::reads_got);
+        assert forall|p: nat| p < b.base_spec() implies #[trigger] b.received(p) by {
+            assert(a.received(p));
+        }
+    }
+
     /// Read to the contiguous end: no in-order byte is left unread.
     pub open spec fn drained(&self) -> bool {
         self.base_spec() == crypto_contiguous(*self)
@@ -514,6 +546,7 @@ impl CryptoStream {
         ensures
             r.wf(),
             r.inserted_frames() == Seq::<(nat, Seq<u8>)>::empty(),
+            r.history() == Seq::<(nat, Seq<u8>)>::empty(),
             r.base_spec() == 0,
             crypto_contiguous(r) == 0,
             r.held_spec() == 0,
@@ -1536,12 +1569,19 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
     }
     assert forall|p: nat| p >= b.base && #[trigger] rfc_received(b.ins@).contains_key(p) implies b.received(p)
         && rfc_received(b.hist@)[p] == rfc_received(b.ins@)[p] by {
-        assert(rfc_received(b.hist@).contains_key(p) || !(off <= p < off + d.len()));
-        if rfc_received(a.ins@).contains_key(p) {
+        let (ai, ah) = (rfc_received(a.ins@), rfc_received(a.hist@));
+        if ai.contains_key(p) {
             assert(a.received(p));
+            assert(ah[p] == ai[p]);
         } else {
-            assert(!a.received(p));
+            assert(off <= p < off + d.len());
+            assert(!ah.contains_key(p)) by {
+                if ah.contains_key(p) {
+                    assert(a.received(p));
+                }
+            }
         }
+        assert(rfc_received(a.hist@.push((off as nat, d))).contains_key(p));
     }
 }
 

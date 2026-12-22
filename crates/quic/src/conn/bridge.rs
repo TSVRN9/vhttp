@@ -518,6 +518,30 @@ pub(super) proof fn lemma_bridge_crypto_base_spec()
     }
 }
 
+/// `v_crypto_frames` is `crypto_frames` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_frames()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_frames(k)] #![trigger cn.crypto_frames(k)] cn.view_spec().v_crypto_frames(k) == cn.crypto_frames(k),
+{
+    lemma_bridge_crx_spec();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_frames(k)] #![trigger cn.crypto_frames(k)] cn.view_spec().v_crypto_frames(k) == cn.crypto_frames(k) by {
+        lemma_unfold_v_crypto_frames(cn.view_spec(), k);
+    }
+}
+
+/// `v_crypto_came` is `crypto_came` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_came()
+    ensures
+        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>| #![trigger cn.view_spec().v_crypto_came(o.view_spec(), ps)] #![trigger cn.crypto_came(o, ps)] cn.view_spec().v_crypto_came(o.view_spec(), ps) == cn.crypto_came(o, ps),
+{
+    lemma_bridge_crypto_frames();
+    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>| #![trigger cn.view_spec().v_crypto_came(o.view_spec(), ps)] #![trigger cn.crypto_came(o, ps)] cn.view_spec().v_crypto_came(o.view_spec(), ps) == cn.crypto_came(o, ps) by {
+        lemma_unfold_v_crypto_came(cn.view_spec(), o.view_spec(), ps);
+    }
+}
+
 /// `v_crypto_contiguous_spec` is `crypto_contiguous_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_contiguous_spec()
@@ -564,18 +588,6 @@ pub(super) proof fn lemma_bridge_crypto_flushed()
     }
 }
 
-/// `v_crypto_frames` is `crypto_frames` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_crypto_frames()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_frames(k)] #![trigger cn.crypto_frames(k)] cn.view_spec().v_crypto_frames(k) == cn.crypto_frames(k),
-{
-    lemma_bridge_crx_spec();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_frames(k)] #![trigger cn.crypto_frames(k)] cn.view_spec().v_crypto_frames(k) == cn.crypto_frames(k) by {
-        lemma_unfold_v_crypto_frames(cn.view_spec(), k);
-    }
-}
-
 /// `v_crypto_load` is `crypto_load` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_load()
@@ -614,6 +626,17 @@ pub(super) proof fn lemma_bridge_frames_kept_in()
     }
 }
 
+/// `v_frames_same` is `frames_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_frames_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_frames_same(o.view_spec())] #![trigger cn.frames_same(o)] cn.view_spec().v_frames_same(o.view_spec()) == cn.frames_same(o),
+{
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_frames_same(o.view_spec())] #![trigger cn.frames_same(o)] cn.view_spec().v_frames_same(o.view_spec()) == cn.frames_same(o) by {
+        lemma_unfold_v_frames_same(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_crypto_recv_kept` is `crypto_recv_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_recv_kept()
@@ -624,6 +647,7 @@ pub(super) proof fn lemma_bridge_crypto_recv_kept()
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_end_spec();
     lemma_bridge_frames_kept_in();
+    lemma_bridge_frames_same();
     assert forall|cn: Connection, o: Connection, skip: Option<PacketKind>, g: nat| #![trigger cn.view_spec().v_crypto_recv_kept(o.view_spec(), skip, g)] #![trigger cn.crypto_recv_kept(o, skip, g)] cn.view_spec().v_crypto_recv_kept(o.view_spec(), skip, g) == cn.crypto_recv_kept(o, skip, g) by {
         lemma_unfold_v_crypto_recv_kept(cn.view_spec(), o.view_spec(), skip, g);
     }
@@ -861,6 +885,34 @@ pub(super) proof fn lemma_bridge_deadline_passed()
     lemma_bridge_idle_term();
     assert forall|cn: Connection, t: u64| #![trigger cn.view_spec().v_deadline_passed(t)] #![trigger cn.deadline_passed(t)] cn.view_spec().v_deadline_passed(t) == cn.deadline_passed(t) by {
         lemma_unfold_v_deadline_passed(cn.view_spec(), t);
+    }
+}
+
+/// `v_odcid_spec` is `odcid_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_odcid_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec() by {
+        lemma_unfold_v_odcid_spec(cn.view_spec());
+    }
+}
+
+/// `v_dgram_in` is `dgram_in` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_dgram_in()
+    ensures
+        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took)] #![trigger cn.dgram_in(o, ps, took)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took) == cn.dgram_in(o, ps, took),
+{
+    lemma_bridge_live();
+    lemma_bridge_recv();
+    lemma_bridge_odcid_spec();
+    lemma_bridge_phase_spec();
+    lemma_bridge_crypto_frames();
+    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took)] #![trigger cn.dgram_in(o, ps, took)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took) == cn.dgram_in(o, ps, took) by {
+        reveal(Connection::dgram_in);
+        lemma_unfold_v_dgram_in(cn.view_spec(), o.view_spec(), ps, took);
     }
 }
 
@@ -1108,17 +1160,6 @@ pub(super) proof fn lemma_bridge_mtu_failed_frames()
 {
     assert forall|d: SpecOutDatagram| #![trigger v_mtu_failed_frames(d)] #![trigger super::tx_spec::mtu_failed_frames(d)] v_mtu_failed_frames(d) == super::tx_spec::mtu_failed_frames(d) by {
         lemma_unfold_v_mtu_failed_frames(d);
-    }
-}
-
-/// `v_odcid_spec` is `odcid_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_odcid_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec() by {
-        lemma_unfold_v_odcid_spec(cn.view_spec());
     }
 }
 
@@ -1463,6 +1504,7 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_recv();
     lemma_bridge_live();
     lemma_bridge_tx_live();
+    lemma_bridge_tx_open();
     lemma_bridge_crypto_written_spec();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
@@ -1501,6 +1543,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_events_spec();
     lemma_bridge_tls_left_spec();
     lemma_bridge_crypto_written_spec();
+    lemma_bridge_crypto_frames();
     lemma_bridge_hs_dl_spec();
     lemma_bridge_live();
 }
@@ -1692,6 +1735,8 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_now_spec();
     lemma_bridge_peer_mad_spec();
     lemma_bridge_rx_rec_req();
+    lemma_bridge_crypto_came();
+    lemma_bridge_dgram_in();
     lemma_bridge_dgram_took();
 }
 

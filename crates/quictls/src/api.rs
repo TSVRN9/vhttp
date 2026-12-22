@@ -14,6 +14,8 @@
 //! takes as premises the connection-level facts `ConnApi`'s witness (Task 20) supplies.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::{installed, lemma_ext_refl, lemma_held_start};
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_kp::*;
@@ -564,7 +566,10 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
         qs_inv(r),
 {
     sat_h3s_fresh(c);
-    qs_around(h3s_around(c), t)
+    let r = qs_around(h3s_around(c), t);
+    lemma_held_start(r.keys, r.tls.cfg, r.tls.tp);
+    reveal(installed);
+    r
 }
 
 /// `accept`: refusing the datagram (no connection, no event) always meets `accepted_ok`.
@@ -677,6 +682,8 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
+    lemma_ext_refl(q.log);
+    crate::qsg::kp::lemma_frames_refl(c);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
 }
@@ -743,6 +750,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
     assert(qs_aead_close(s1, s1, now));
     crate::qsg::inv::lemma_done_same(c1, c1);
+    lemma_ext_refl(old.log);
+    crate::qsg::kp::lemma_frames_refl(c1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

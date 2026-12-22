@@ -21,6 +21,7 @@ use quic::api::route::{route_step_apply, route_step_remove_conn};
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};

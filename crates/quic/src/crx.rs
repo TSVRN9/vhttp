@@ -20,6 +20,8 @@ pub(crate) open spec fn crx_ok(i: CryptoStream, h: CryptoStream, o: CryptoStream
     &&& !live_h ==> h.drained()
     &&& !complete ==> o.drained()
     &&& open ==> (live_i ==> i.td_nodes() == 0) && (live_h ==> h.td_nodes() == 0) && o.td_nodes() == 0
+    // A level that still takes frames has read only bytes that arrived.
+    &&& open ==> (live_i ==> i.reads_got()) && (live_h ==> h.reads_got()) && o.reads_got()
     &&& i.td_nodes() > 0 ==> i.held_spec() == 0
     &&& h.td_nodes() > 0 ==> h.held_spec() == 0
     &&& o.td_nodes() > 0 ==> o.held_spec() == 0

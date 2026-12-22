@@ -140,6 +140,15 @@ pub open spec fn accepted_ok(
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
+//# The secret used by clients to construct Initial packets uses the PRK
+//# and the label "client in" as input to the HKDF-Expand-Label function
+/// The Initial keys held are those of the Destination Connection ID of the client's first Initial.
+#[verifier::opaque]
+pub open spec fn accept_keys_ok(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>) -> bool {
+    crate::cids::initial_od(d) matches Some(od) && k[0] == Some(crate::keys::rfc_initial_keys(od))
+}
+
 pub open spec fn accept_mid(
     d: Seq<u8>,
     path: PathId,
@@ -154,6 +163,7 @@ pub open spec fn accept_mid(
     s2: SpecQuicServer,
 ) -> bool {
     &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& accept_keys_ok(d, k)
     &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
     &&& accept_fresh(s1, c)
     &&& s1.keys == k

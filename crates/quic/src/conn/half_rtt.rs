@@ -38,15 +38,20 @@ impl Connection {
         o.phase_spec() is Open && self.phase_spec() is Open && o.flight_sent() ==> self.tx_open()
     }
 
+    /// `open_half_rtt` leaves HANDSHAKE_DONE's state, or opens the level.
+    pub open(super) spec fn half_step(&self, o: Connection) -> bool {
+        self.hs_done == o.hs_done || self.hs_done is Early && o.hs_done is No
+    }
+
     /// The level's step, the free rounds and the step again, as one `freed_frame` (`lemma_freed_tx`).
     pub(super) proof fn lemma_half_freed(o: Connection, e: Connection, f: Connection, m: Connection)
         requires
             e == (Connection { hs_done: e.hs_done, ..o }),
-            o.tx_open() ==> e.tx_open(),
+            e.half_step(o),
             Connection::freed_frame(e, f),
             Connection::streams_quiet(e, f),
             m == (Connection { hs_done: m.hs_done, ..f }),
-            f.tx_open() ==> m.tx_open(),
+            m.half_step(f),
         ensures
             Connection::freed_frame(o, m),
             Connection::streams_quiet(o, m),
@@ -75,6 +80,7 @@ impl Connection {
             final(self).settled(),
             *final(self) == (Connection { hs_done: final(self).hs_done, ..*old(self) }),
             old(self).tx_open() ==> final(self).tx_open(),
+            final(self).half_step(*old(self)),
             old(self).phase_spec() is Open && old(self).flight_sent() ==> final(self).tx_open(),
     {
         let ghost o = *self;

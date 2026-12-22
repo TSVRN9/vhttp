@@ -50,6 +50,7 @@ pub open spec fn sel_ix(h: KpHist, sel: KeySel) -> int {
     }
 }
 
+#[verifier::opaque]
 pub open spec fn kp_hist_ok(h: KpHist) -> bool {
     let g = h.keys.len() - 1;
     &&& g >= 0
@@ -165,6 +166,7 @@ pub proof fn lemma_kp_order(h: KpHist, e: KpEv, nn: SpecKeyPair, now: u64, pto: 
                 n.rx.contains(a) && a.1 > i
         }),
 {
+    reveal(kp_hist_ok);
     let n = kp_hist_next(h, e, nn, now, pto);
     let g = h.keys.len() - 1;
     if h.k.first_rx is Some {
@@ -184,6 +186,7 @@ pub proof fn lemma_kp_init(cur: SpecKeyPair, next: SpecKeyPair)
     ensures
         kp_hist_ok(kp_hist_init(cur, next)),
 {
+    reveal(kp_hist_ok);
 }
 
 /// Non-vacuity: the history of our own update (initiated once a packet of phase 0 was acknowledged), a packet of the
@@ -204,6 +207,8 @@ pub proof fn lemma_kp_order_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: Spe
             &&& sel_of(h3.k, KeySel::Prev, 4)
         }),
 {
+    reveal(kp_hist_ok);
+    reveal(kp_reach);
     lemma_kp_init(cur, next);
     let h0 = kp_hist_init(cur, next);
     let e0 = KpEv::Tx(p);
@@ -251,6 +256,7 @@ pub open spec fn kp_evs_ok(h: KpHist, es: Seq<KpAt>) -> bool {
 }
 
 /// `n` is `h` some events later.
+#[verifier::opaque]
 pub open spec fn kp_reach(h: KpHist, n: KpHist) -> bool {
     exists|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && n == kp_hist_from(h, es)
 }
@@ -267,6 +273,7 @@ pub proof fn lemma_kp_reach_refl(h: KpHist)
     ensures
         kp_reach(h, h),
 {
+    reveal(kp_reach);
     let es = Seq::<KpAt>::empty();
     assert(kp_evs_ok(h, es) && h == kp_hist_from(h, es));
 }
@@ -283,8 +290,8 @@ pub proof fn lemma_kp_reach_step(h: KpHist, m: KpHist, x: KpAt)
 {
     hide(kp_hist_next);
     hide(kp_ev_ok);
-    hide(kp_hist_ok);
     hide(rx_key_ordered);
+    reveal(kp_reach);
     let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && m == kp_hist_from(h, es);
     let e2 = es.push(x);
     lemma_kp_order(m, x.e, x.nn, x.now, x.pto);
@@ -311,6 +318,8 @@ pub proof fn lemma_kp_reach_trans(a: KpHist, b: KpHist, c: KpHist)
     ensures
         kp_reach(a, c),
 {
+    reveal(kp_hist_ok);
+    reveal(kp_reach);
     lemma_kp_reach_ok(a, b);
     let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(b, es) && c == kp_hist_from(b, es);
     lemma_kp_trans_from(a, b, es);
@@ -328,8 +337,6 @@ proof fn lemma_kp_trans_from(a: KpHist, b: KpHist, es: Seq<KpAt>)
 {
     hide(kp_hist_next);
     hide(kp_ev_ok);
-    hide(kp_hist_ok);
-    hide(kp_reach);
     hide(rx_key_ordered);
     if es.len() > 0 {
         let e0 = es.drop_last();
@@ -367,6 +374,8 @@ pub proof fn lemma_kp_reach_ok(h: KpHist, n: KpHist)
         kp_hist_ok(n),
         kp_ext(h, n),
 {
+    reveal(kp_hist_ok);
+    reveal(kp_reach);
     let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && n == kp_hist_from(h, es);
     lemma_kp_from_ok(h, es);
 }
@@ -382,7 +391,6 @@ proof fn lemma_kp_from_ok(h: KpHist, es: Seq<KpAt>)
 {
     hide(kp_hist_next);
     hide(kp_ev_ok);
-    hide(kp_hist_ok);
     hide(rx_key_ordered);
     if es.len() > 0 {
         let e0 = es.drop_last();
@@ -441,8 +449,6 @@ proof fn lemma_unprotect_reach(
     hide(rfc_open_1rtt);
     hide(crate::protect::rfc_open);
     hide(kp_rx_next);
-    hide(kp_reach);
-    hide(kp_hist_ok);
     let k1 = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1;
     lemma_kp_reach_refl(h);
     if k1 == kp {
@@ -542,8 +548,6 @@ proof fn lemma_walk_reach(
     decreases d.len() - off,
 {
     hide(rfc_unprotect_kp);
-    hide(kp_reach);
-    hide(kp_hist_ok);
     if off >= d.len() || rx_over(kp, f) {
         lemma_kp_reach_refl(h);
         h
@@ -585,8 +589,6 @@ pub proof fn lemma_rx_reach(
 {
     hide(open_from_kp);
     hide(rfc_unprotect_kp);
-    hide(kp_reach);
-    hide(kp_hist_ok);
     lemma_kp_reach_refl(h);
     if d.len() > crate::aead::MAX_UDP_PAYLOAD {
         h
@@ -619,8 +621,6 @@ proof fn lemma_protect_keyed_reach(ps: Seq<SpecOutPacket>, keys: Seq<Option<Spec
             0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && ps[i].pn == a.0,
     decreases ps.len(),
 {
-    hide(kp_reach);
-    hide(kp_hist_ok);
     hide(kp_tx_next);
     hide(crate::protect::rfc_protect);
     hide(rfc_protect_kp);
@@ -683,8 +683,6 @@ pub proof fn lemma_tx_reach(
         forall|a: (u64, int)| #[trigger] n.tx.contains(a) ==> h.tx.contains(a) || a.1 == h.keys.len() - 1 && exists|i: int|
             0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind is OneRtt && d.packets[i].pn == a.0,
 {
-    hide(kp_reach);
-    hide(kp_hist_ok);
     hide(protect_keyed_kp);
     lemma_kp_reach_refl(h);
     let m = lemma_protect_keyed_reach(d.packets, keys, h, lo, hi);

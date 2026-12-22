@@ -22,8 +22,8 @@ pub struct SpecTls {
 }
 
 /// `on_crypto(level, data, rand, ev)`: `ev0` is the events vector before, `ev1` after, `r` the result. As
-/// `ServerHandshake::on_crypto`'s ensures: the configuration and parameters are kept; the new state and the events are
-/// `spec_on_crypto`'s, or an internal error fails the handshake with no event.
+/// `ServerHandshake::on_crypto`'s ensures: the configuration and parameters are kept; the new state, the result and the
+/// events are `spec_on_crypto`'s, its alert included.
 pub open spec fn tls_step(
     old: SpecTls,
     level: Level,
@@ -39,9 +39,7 @@ pub open spec fn tls_step(
     &&& ({
         let (s2, res) = spec_on_crypto(old.cfg, old.tp, old.hs, level, data, rand);
         &&& res matches Err(e) ==> r == Err::<(), u64>(e) && new.hs == s2 && ev1 == ev0
-        &&& res matches Ok(evs) ==> (r is Ok && new.hs == s2 && ev1 == ev0 + evs) || (r == Err::<(), u64>(
-            ALERT_INTERNAL_ERROR,
-        ) && new.hs == spec_failed(s2, ALERT_INTERNAL_ERROR) && ev1 == ev0)
+        &&& res matches Ok(evs) ==> r is Ok && new.hs == s2 && ev1 == ev0 + evs
     })
 }
 

@@ -127,6 +127,7 @@ impl Connection {
             c.live_h == o.live_h,
             c.complete == o.complete,
             c.tx_open() == o.tx_open(),
+            c.written_same(o),
     {
         reveal(Connection::tx_frame);
     }
@@ -147,6 +148,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
         &&& c.hs_path == o.hs_path
+        &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
         &&& c.complete == o.complete

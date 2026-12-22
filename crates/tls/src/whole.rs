@@ -6,6 +6,7 @@ use crate::codes::*;
 use crate::config::*;
 use crate::flight::*;
 use crate::handshake::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::schedule::zeros32;
 use crate::server::*;
 use vstd::prelude::*;

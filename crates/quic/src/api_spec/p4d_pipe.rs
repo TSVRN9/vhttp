@@ -337,6 +337,7 @@ pub open spec fn rx_of_kp(
 
 /// The accepting datagram's authentication failures (Initial keys only, nothing received before; RFC 9001 §6.6
 /// counts them: they are the connection's).
+#[verifier::opaque]
 pub open spec fn accept_failed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>) -> nat {
     rfc_open_datagram_kp(d, rx_keys(keys, false), None, 0, seq![None, None, None], keys[0]->Some_0, 0, 0).2
 }
@@ -938,7 +939,7 @@ proof fn lemma_unprotect_kp_none(
 
 /// With no key phase and room for one failure per byte below the integrity limit, `open_from_kp` is `open_from` and
 /// the key phase stays absent.
-proof fn lemma_open_from_kp_none(
+pub(super) proof fn lemma_open_from_kp_none(
     d: Seq<u8>,
     off: nat,
     keys: Seq<Option<SpecKeyPair>>,

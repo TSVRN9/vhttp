@@ -78,6 +78,8 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         &&& o.kp is Some ==> (n.kp == o.kp && n.sec == o.sec && n.keys[2] == o.keys[2]) || (n.kp is None && !(
         n.v_conn_spec().v_phase_spec() is Open))
         &&& log_ext(o.log, n.log)
+        &&& n.h3s.conn.v_frames_same(o.h3s.conn)
+        &&& n.keys[0] == o.keys[0] || n.keys[0] is None
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
             && !installed(o.log, Level::OneRtt) && one_rtt_from(n.log, n.keys[2]->Some_0, n.sec->Some_0)
         &&& o.kp is None && !(o.v_conn_spec().v_phase_spec() is Open) ==> n.kp is None
@@ -95,6 +97,8 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.tls.cfg == o.tls.cfg,
         n.tls.tp == o.tls.tp,
         n.keys[1] == o.keys[1] || n.keys[1] is None,
+        n.keys[0] == o.keys[0] || n.keys[0] is None,
+        n.h3s.conn.v_frames_same(o.h3s.conn),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_step(o, n),
@@ -116,6 +120,7 @@ pub proof fn lemma_kp_logged(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
         kp_step(o, n),
 {
     lemma_other_kept(o.log, e, o.keys, o.tls.cfg, o.tls.tp);
+    lemma_frames_refl(o.h3s.conn);
 }
 
 pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
@@ -126,6 +131,7 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
         kp_step(a, c),
 {
     if kp_ok(a) {
+        super::events::lemma_frames_same_trans(c.h3s.conn, b.h3s.conn, a.h3s.conn);
         lemma_ext_trans(a.log, b.log, c.log);
         if installed(a.log, Level::OneRtt) {
             lemma_ext_installed(a.log, b.log, Level::OneRtt);
@@ -134,6 +140,13 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
             lemma_ext_from(b.log, c.log, b.keys[2]->Some_0, b.sec->Some_0);
         }
     }
+}
+
+pub proof fn lemma_frames_refl(c: quic::api_spec::conn_view::SpecConn)
+    ensures
+        c.v_frames_same(c),
+{
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_frames_same(c, c);
 }
 
 /// Without an install, no 1-RTT key phase.
@@ -346,8 +359,9 @@ pub open spec fn kp_moved(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: 
     match a {
         None => b is None,
         Some(a) => b matches Some(b) && {
-            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && b.sent == a.sent
+            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && b.sent == a.sent && b.prev_rx == a.prev_rx
             ||| b.phase != a.phase && b.cur == a.next && b.next == nn && b.sent == 0 && b.unacked_update is Some
+                && b.prev_rx == Some(a.cur.rx)
         },
     }
 }

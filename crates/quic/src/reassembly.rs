@@ -64,6 +64,18 @@ pub open spec fn frames_grown(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>) ->
     &&& forall|i: int| 0 <= i < o.len() ==> n[i] == #[trigger] o[i]
 }
 
+pub proof fn lemma_grown_trans(a: Seq<(nat, Seq<u8>)>, b: Seq<(nat, Seq<u8>)>, c: Seq<(nat, Seq<u8>)>)
+    requires
+        frames_grown(a, b),
+        frames_grown(b, c),
+    ensures
+        frames_grown(a, c),
+{
+    assert forall|i: int| 0 <= i < a.len() implies c[i] == #[trigger] a[i] by {
+        assert(b[i] == a[i]);
+    }
+}
+
 /// A byte that arrived is not changed by later frames.
 pub proof fn lemma_received_grown(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>)
     requires

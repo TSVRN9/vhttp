@@ -183,6 +183,17 @@ pub open spec fn x_stash(d: nat) -> nat {
     5 * k_h3s() + 2 * d + 2
 }
 
+/// A datagram's CRYPTO bytes do not reopen a connection.
+proof fn lemma_g_phase(c: SpecConn, o: SpecConn, g: nat)
+    requires
+        c.v_crypto_kept_g(o, g),
+    ensures
+        !(o.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
+{
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept_g(c, o, g);
+    lemma_kept_told(c, o, None, g);
+}
+
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
 /// hold, the loads within theirs, the events' load grown by at most the datagram's bytes.
 #[verifier::spinoff_prover]
@@ -199,12 +210,14 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
         held_ok_plus(s1.h3s.conn, max),
         v_loads_ok(s1.h3s.conn),
         ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        !(v0.h3s.conn.v_phase_spec() is Open) ==> !(s1.h3s.conn.v_phase_spec() is Open),
 {
     reveal(h3s_step_receive_kp);
     let c0 = v0.h3s.conn;
     let c1 = s1.h3s.conn;
     lemma_pipe_step(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, rand, c1);
     lemma_core_kept_g(v0, s1, dgram_g(d));
+    lemma_g_phase(c1, c0, dgram_g(d));
     assert(v_loads_ok(c0)) by {
         assert forall|k: PacketKind| #[trigger] c0.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
             assert(c0.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
@@ -525,10 +538,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_refeed_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d@, path, now, r.refeed@, s2b.h3s, s2b.kp,
                     s2b.failed_lh);
             }
-            lemma_refeed_ok(v0, s2b, qs_nn(v0), d@, path, now, r.refeed@);
             reveal(h3s_step_refeed_kp);
             lemma_refeed_pipe(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d@, path, now, r.refeed@, cb, s2b.kp,
                 s2b.failed_lh);
+            lemma_g_phase(cb, c0, dgram_g(d@));
+            lemma_refeed_ok(v0, s2b, qs_nn(v0), d@, path, now, r.refeed@);
             lemma_core_kept_g(v0, s2b, g);
         }
         let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));
@@ -594,8 +608,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_receive_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp,
                     v.failed_lh);
             }
-            lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
             lemma_rx_pipe(v0, v, d@, path, now, r.conn@, feed_max(d@));
+            lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);
         }
     }
 
@@ -812,6 +826,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());
         }
         proof {
+            lemma_frames_refl(v3c.h3s.conn);
             lemma_kp_same(v3c, v4);
             lemma_kp_step_pre(v3c, v4);
         }

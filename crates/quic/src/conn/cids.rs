@@ -2096,6 +2096,7 @@ impl Connection {
             ..o
         })
         &&& o.tx_open() ==> c.tx_open()
+        &&& c.written_same(o)
     }
 
     /// `rec_kept` leaves `rs` as it was.

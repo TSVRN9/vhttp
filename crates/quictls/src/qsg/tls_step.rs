@@ -11,6 +11,8 @@ use quic::api::p4d::opt_kp_wf;
 #[allow(unused_imports)]
 use super::kp::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::lemma_ext_refl;
+#[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_view::qs_rand_cids;
@@ -255,12 +257,35 @@ proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
     if fed_h {
         lemma_fed_kept_trans(v.h3s.conn, c1, c0);
         lemma_cids_by_trans(c0, c1, v.h3s.conn, qs_rand_cids(r));
+        if !fed_i {
+            lemma_kp_refl(v0);
+        }
         lemma_kp_step_trans(v0, v1, v);
+    } else if !fed_i {
+        lemma_kp_refl(v0);
     }
     if v.h3s.conn.v_phase_spec() is Open {
         lemma_hs_held(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
     }
     reveal(levels_post);
+}
+
+/// The state itself.
+proof fn lemma_kp_refl(v: SpecQuicServer)
+    ensures
+        kp_step(v, v),
+{
+    lemma_frames_refl(v.h3s.conn);
+    lemma_kp_same(v, v);
+}
+
+proof fn lemma_kept_frames(c: SpecConn, o: SpecConn)
+    requires
+        v_fed_kept(c, o),
+    ensures
+        c.v_frames_same(o),
+        !(o.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
+{
 }
 
 /// No feed: the outcome is the state itself, closed by `superseded`.
@@ -273,6 +298,8 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool)
 {
     reveal(levels_post);
     lemma_kept_refl(va.h3s.conn);
+    lemma_ext_refl(va.log);
+    lemma_frames_refl(va.h3s.conn);
 }
 
 /// `qs_ensures_tls_step` from its parts: `superseded` (`v0` to `va`), the feeds (`va` to `vb`, or none), the sync.
@@ -322,7 +349,8 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
 {
     reveal(levels_post);
     reveal(feed_stop_ok);
-    assert(kp_step(v0, va));
+    lemma_kept_frames(va.h3s.conn, v0.h3s.conn);
+    lemma_kp_same(v0, va);
     lemma_kp_step_trans(v0, va, vb);
     lemma_kp_step_trans(v0, vb, v);
     let c = v.h3s.conn;

@@ -34,6 +34,7 @@ use quic::h3_server_api::h3s_held_ok;
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
 use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};

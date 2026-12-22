@@ -84,6 +84,19 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept_g(c2, c0, g);
     lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
     lemma_unfold_v_crypto_recv_kept(c2, c0, None, g);
+    lemma_unfold_v_written_same(c2, c1);
+    lemma_unfold_v_written_same(c1, c0);
+    lemma_unfold_v_written_same(c2, c0);
+    lemma_unfold_v_frames_kept_in(c2, c1);
+    lemma_unfold_v_frames_kept_in(c1, c0);
+    lemma_unfold_v_frames_kept_in(c2, c0);
+    lemma_unfold_v_frames_same(c2, c1);
+    lemma_unfold_v_frames_same(c1, c0);
+    lemma_unfold_v_frames_same(c2, c0);
+    let (a, b, c) = (c0.crypto, c1.crypto, c2.crypto);
+    quic::reassembly::lemma_grown_trans(a.crx_i.history(), b.crx_i.history(), c.crx_i.history());
+    quic::reassembly::lemma_grown_trans(a.crx_h.history(), b.crx_h.history(), c.crx_h.history());
+    quic::reassembly::lemma_grown_trans(a.crx_1.history(), b.crx_1.history(), c.crx_1.history());
 }
 
 /// A step that moves nothing is `v_crypto_kept_g`.
@@ -94,6 +107,9 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
     lemma_unfold_v_crypto_recv_kept(c, c, None, g);
+    lemma_unfold_v_written_same(c, c);
+    lemma_unfold_v_frames_kept_in(c, c);
+    lemma_unfold_v_frames_same(c, c);
 }
 
 /// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at

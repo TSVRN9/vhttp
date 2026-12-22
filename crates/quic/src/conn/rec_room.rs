@@ -111,6 +111,7 @@ impl Connection {
         &&& Connection::pns_kept(c, o)
         &&& o.tx_open() ==> c.tx_open()
         &&& c.done_pumped(o)
+        &&& c.written_same(o)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -351,6 +352,11 @@ impl Connection {
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
+            assert(m.tx_open() ==> n.tx_open());
+            assert forall|i: int| 0 <= i < d@.packets.len() implies o.tx_live((#[trigger] d@.packets[i]).kind) || (
+            d@.packets[i].kind is OneRtt && n.tx_open()) by {
+                assert(m.live(d@.packets[i].kind) == o.live(d@.packets[i].kind));
+            }
             assert(transmit_ok(o, n, d@));
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));

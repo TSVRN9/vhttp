@@ -4,6 +4,11 @@ use super::*;
 
 verus! {
 
+/// No CRYPTO frame of `sf` from index `n` on.
+pub(super) open spec fn no_crypto_from(sf: Seq<SpecFrame>, n: int) -> bool {
+    forall|i: int| n <= i < sf.len() ==> !(#[trigger] sf[i] is Crypto)
+}
+
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
@@ -314,6 +319,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+            no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
             old(self).hs_done is Pending && final(self).hs_done is Sent ==> final(fs)@.len() > old(fs)@.len(),
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
@@ -356,6 +362,17 @@ impl Connection {
             // The three steps composed one fact at a time (split for the rlimit).
             assert(extends(v0, v1) && extends(v1, v2) && extends(v2, frames_view(fs@)));
             assert(frame_pieces(frames_view(fs@)) == frame_pieces(v0));
+            assert(no_crypto_from(frames_view(fs@), v0.len() as int)) by {
+                let v = frames_view(fs@);
+                assert forall|i: int| v0.len() <= i < v.len() implies !(#[trigger] v[i] is Crypto) by {
+                    if i < v2.len() {
+                        assert(v[i] == v2[i]);
+                        if i < v1.len() {
+                            assert(v2[i] == v1[i]);
+                        }
+                    }
+                }
+            }
             assert(s1.peer_cids == s0.peer_cids && s1.local_cids == s0.local_cids);
             assert(s2.peer_cids == s1.peer_cids && s2.hs_done == s1.hs_done);
             assert(self.local_cids == s2.local_cids && self.hs_done == s2.hs_done);
@@ -389,6 +406,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+            no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
             (final(fs)@.len() == old(fs)@.len() + 1) <==> (old(self).hs_done is Pending
                 && final(self).hs_done is Sent),
@@ -436,6 +454,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+            no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
             final(self).local_cids.pending_spec().len() + final(fs)@.len() == old(self).local_cids.pending_spec().len()
@@ -460,6 +479,7 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
+                no_crypto_from(frames_view(fs@), sf0.len() as int),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
                 self.peer_cids == s0.peer_cids,
@@ -511,6 +531,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+            no_crypto_from(frames_view(final(fs)@), old(fs)@.len() as int),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
             final(self).peer_cids.retire_pending_spec().len() + final(fs)@.len() == old(
@@ -536,6 +557,7 @@ impl Connection {
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
+                no_crypto_from(frames_view(fs@), sf0.len() as int),
                 self.pend == s0.pend,
                 self.peer_cids.retire_pending_spec().len() + fs@.len() == total,
                 self.local_cids == s0.local_cids,
@@ -1046,6 +1068,10 @@ impl Connection {
                 }
                 let ghost mid = fs@;
                 proof {
+                    if old(self).crypto_sent_ok(f0, k) {
+                        assert forall|i: int| 0 <= i < mid.len() && i < f0.len() implies #[trigger] frames_view(mid)[i] == f0[i] by {}
+                        assert(old(self).crypto_sent_ok(frames_view(mid), k));
+                    }
                     if old(self).hs_done != self.hs_done {
                         reveal(has_done);
                         assert(frames_view(mid)[n as int] is HandshakeDone);

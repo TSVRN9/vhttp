@@ -505,23 +505,32 @@ impl Connection {
     }
 
     /// The packets after a stop that left the connection open (no room for the path) are not taken.
-    pub(super) proof fn lemma_took_pad(o: Connection, b: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
+    pub(super) proof fn lemma_took_pad(o: Connection, b: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, more: Seq<bool>)
         requires
             b.dgram_took(o, path, ps, took),
-            took.len() <= ps.len(),
+            took.len() + more.len() <= ps.len(),
+            forall|i: int| 0 <= i < more.len() ==> !#[trigger] more[i],
             b.paths.wf(),
             b.hs_path == o.hs_path,
             b.amp_grew(o),
         ensures
-            exists|t2: Seq<bool>| t2.len() == ps.len() && #[trigger] b.dgram_took(o, path, ps, t2),
-        decreases ps.len() - took.len(),
+            b.dgram_took(o, path, ps, took + more),
+        decreases more.len(),
     {
-        if took.len() < ps.len() {
+        if more.len() == 0 {
+            assert(took + more =~= took);
+        } else {
+            let m = more.drop_last();
+            assert forall|i: int| 0 <= i < m.len() implies !#[trigger] m[i] by {
+                assert(!more[i]);
+            }
+            Connection::lemma_took_pad(o, b, path, ps, took, m);
             Connection::lemma_took_nil(b, path, ps);
-            assert(Connection::packet_took(b, b, path, ps[took.len() as int], false));
+            assert(Connection::packet_took(b, b, path, ps[(took + m).len() as int], false));
             b.lemma_grew_same(b);
-            Connection::lemma_took_step(o, b, b, path, ps, took, false);
-            Connection::lemma_took_pad(o, b, path, ps, took.push(false));
+            Connection::lemma_took_step(o, b, b, path, ps, took + m, false);
+            assert(!more[m.len() as int]);
+            assert((took + m).push(false) =~= took + more);
         }
     }
 

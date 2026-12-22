@@ -122,6 +122,10 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
 pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& new.failed_lh == old.failed_lh
     &&& log_ext(old.log, new.log)
+    // Nothing opened, so no CRYPTO frame arrived.
+    &&& new.h3s.conn.v_frames_same(old.h3s.conn)
+    // The Initial keys are accept's (RFC 9001 §5.2), until they are discarded.
+    &&& new.keys[0] == old.keys[0] || new.keys[0] is None
     &&& if old.kp is Some {
         new.kp == kp_synced(new.keys, old.kp) && new.sec == sec_synced(new.keys, old.sec)
     } else {

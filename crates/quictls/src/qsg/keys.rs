@@ -90,6 +90,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(k1[2] is None <==> self.keys@[2] is None);
             let v0 = old(self).view();
             lemma_ext_refl(v0.log);
+            super::kp::lemma_frames_refl(v0.h3s.conn);
             if kp_ok(v0) {
                 lemma_held_forget(v0.log, k0, k1, v0.tls.cfg, v0.tls.tp);
             }

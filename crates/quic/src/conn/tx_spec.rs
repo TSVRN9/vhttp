@@ -33,8 +33,10 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
-    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes.
-    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind)
+    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes. The
+    // 1-RTT level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.crypto_written_spec(d.packets[i].kind))
 }

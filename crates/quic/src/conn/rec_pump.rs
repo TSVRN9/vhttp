@@ -424,6 +424,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_pump_rec(),
         ensures
+            final(self).written_same(*old(self)),
             final(self).done_pumped(*old(self)),
             final(self).wf(),
             final(self).settled(),

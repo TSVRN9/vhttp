@@ -89,6 +89,10 @@ pub use pieces::*;
 // RFC 9114 §7.2.4.2: the send-only 1-RTT level before the handshake completes (docs/design/half-rtt.md).
 mod half_rtt;
 mod crypto_out;
+mod came;
+pub use came::*;
+mod took;
+pub use took::*;
 #[cfg(verus_keep_ghost)]
 pub use crypto_out::{crypto_carried, crypto_in, crypto_log_ok, crypto_step, written_at};
 #[cfg(verus_keep_ghost)]
@@ -804,6 +808,7 @@ impl Connection {
         &&& o.complete ==> self.complete
         &&& forall|p: nat| #[trigger] o.crx_i.received(p) ==> self.crx_i.received(p)
         &&& self.frames_kept_in(o)
+        &&& g == 0 ==> self.frames_same(o)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
@@ -2063,6 +2068,7 @@ impl Connection {
         // TLS has written nothing yet: it may still write a whole queue's capacity.
         &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
         &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty()
+        &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty()
         // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
@@ -2109,11 +2115,15 @@ impl Connection {
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_mad_spec(), new.rx_rec_req(old, path))
+        // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
+        &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
-        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
-        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
-            crate::protect::plains_view(packets@), took)
+        // RFC 9000 §12.3, §5.2, §19.6 (conn/took.rs): the packets processed, and their CRYPTO bytes; §8.2.2, §8.2.3, §19.17
+        // (conn/rx_paths.rs): their PATH frames.
+        &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
+            crate::protect::plains_view(packets@), took) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took))
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2754,11 +2764,15 @@ impl Connection {
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_mad_spec(), new.rx_rec_req(old, path))
+        // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
+        &&& new.crypto_came(old, crate::protect::plains_view(packets@))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
-        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
-        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
-            crate::protect::plains_view(packets@), took)
+        // RFC 9000 §12.3, §5.2, §19.6 (conn/took.rs): the packets processed, and their CRYPTO bytes; §8.2.2, §8.2.3, §19.17
+        // (conn/rx_paths.rs): their PATH frames.
+        &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
+            crate::protect::plains_view(packets@), took) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took))
     }
 }
 

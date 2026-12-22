@@ -66,6 +66,8 @@ impl Connection {
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
             r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(path)),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
+            r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty(),
+            r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -169,6 +171,9 @@ impl Connection {
             assert(ids_seq =~= seq![path]);
             assert(c.wf_parts()) by {
                 reveal(crate::crx::crx_ok);
+                c.crx_i.lemma_reads_none();
+                c.crx_h.lemma_reads_none();
+                c.crx_1.lemma_reads_none();
                 lemma_ctx_both(c);
             }
             assert(c.wf_cidq()) by {

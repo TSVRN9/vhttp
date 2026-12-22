@@ -616,6 +616,7 @@ pub proof fn lemma_pump_unrefed(v0: SpecQuicServer, va: SpecQuicServer, was: boo
     reveal(pump_refeed);
     assert(pump_refeed_post(was, v0, now, r, v0, v0, va));
     super::paths::lemma_qs_paths_unstash(v0, va);
+    lemma_frames_refl(v0.h3s.conn);
     lemma_kp_same(v0, va);
     lemma_kp_step_pre(v0, va);
 }
@@ -642,6 +643,7 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
     lemma_kp_step_glue(v0, v2);
     lemma_kp_step_glue(v3, v4);
     if !pump_refeeds(v0, v2) {
+        lemma_frames_refl(v2.h3s.conn);
         lemma_kp_same(v2, v3);
         lemma_kp_step_trans(v0, v2, v3);
         lemma_kp_step_trans(v0, v3, v4);
@@ -806,6 +808,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if !matches!(ph, Phase::Open) {
             proof {
                 lemma_held_fed(c0, c0);
+                lemma_frames_refl(c0);
+                lemma_kp_same(v0, self.view());
             }
             return;
         }
@@ -855,6 +859,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         } else {
             proof {
+                lemma_frames_refl(c0);
+                lemma_kp_same(v0, self.view());
                 lemma_held_fed(c0, c0);
             }
         }
@@ -982,6 +988,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     return false;
                 }
                 proof {
+                    lemma_frames_refl(v0.h3s.conn);
                     lemma_kp_same(v0, self.view());
                     lemma_kp_step_pre(v0, self.view());
                 }
@@ -1037,6 +1044,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v2 = self.view();
         proof {
             lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, qs_rand_cids(qs_rand(*r)));
+            lemma_frames_refl(v0.h3s.conn);
             lemma_kp_same(v0, va);
             lemma_kp_step_trans(v0, va, v1);
             lemma_kp_step_trans(v0, v1, v2);

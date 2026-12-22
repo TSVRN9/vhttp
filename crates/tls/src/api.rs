@@ -334,16 +334,7 @@ pub proof fn sat_TlsApi(
         crate::send_bound::theorem_send_bound(old.cfg, old.tp, old.hs, level, data, rand);
         crate::send_bound::theorem_send_pot(old.cfg, old.tp, old.hs, level, data, rand);
     }
-    let s0 = SpecServerHs {
-        phase: crate::server::SpecPhase::Start,
-        initial: Seq::empty(),
-        handshake: Seq::empty(),
-        transcript: Seq::empty(),
-        ch1: None,
-        ch1_exts: Seq::empty(),
-        client_vd: Seq::empty(),
-        err: 0,
-    };
+    let s0 = crate::whole::hs_start();
     let (s2, res) = spec_on_crypto(old.cfg, old.tp, old.hs, level, data, rand);
     let new = SpecTls { hs: s2, ..old };
     match res {

@@ -178,6 +178,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_calls_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
                 && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
@@ -299,9 +300,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Nothing written, no level discarded.
             ok ==> final(self).view().h3s.conn.live == old(self).view().h3s.conn.live
                 && final(self).view().h3s.conn.crypto == old(self).view().h3s.conn.crypto,
-            ok ==> final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(
-                PacketKind::OneRtt,
-            ),
+            final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_peer_tp_known_spec()
                 && final(self).view().h3s.conn.v_streams_known_spec(),
             // Acceptance (rule 5) and its converse (rule 6, RFC 9000 §7.3, §7.4: MUST close).
@@ -444,6 +443,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if l is OneRtt {
                 lemma_no_phase(v0);
             }
+            lemma_frames_refl(v0.h3s.conn);
             if kp_ok(v0) {
                 lemma_held_forget(v.log, kg, v.keys, v0.tls.cfg, v0.tls.tp);
                 if l is OneRtt && v0.kp is None {

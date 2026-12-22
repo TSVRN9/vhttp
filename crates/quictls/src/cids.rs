@@ -21,7 +21,8 @@ use quic::aead::SpecKeyPair;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::unfold::{
-    lemma_unfold_v_hs_dl_spec, lemma_unfold_v_live, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
+    lemma_unfold_v_crypto_kept, lemma_unfold_v_crypto_kept_bg, lemma_unfold_v_crypto_kept_g, lemma_unfold_v_hs_dl_spec,
+    lemma_unfold_v_live, lemma_unfold_v_written_same, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out,
     lemma_unfold_v_updates_spec,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -132,6 +133,22 @@ pub proof fn lemma_cids_by_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: Spec
     lemma_cids_by_mono(a, b, rand_cids(part), qs_rand_cids(r));
 }
 
+/// A step that keeps the CIDs' record, the datagrams sent and what each CRYPTO stream was written keeps the CIDs.
+proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
+    requires
+        b.cids == a.cids,
+        b.hs.hs_dl == a.hs.hs_dl,
+        b.v_out_log() == a.v_out_log(),
+        b.v_crypto_kept(a),
+    ensures
+        cids_kept(a, b),
+{
+    lemma_unfold_v_crypto_kept(b, a);
+    lemma_unfold_v_crypto_kept_g(b, a, 0);
+    lemma_unfold_v_crypto_kept_bg(b, a, None, 0);
+    lemma_unfold_v_written_same(b, a);
+}
+
 /// h3's pump keeps the CIDs.
 pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
@@ -140,6 +157,7 @@ pub proof fn lemma_pump_cids(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
         cids_kept(o.conn, n.conn),
 {
     reveal(h3s_step_pump);
+    lemma_kept_cids(o.conn, n.conn);
 }
 
 /// `settle` keeps the CIDs: h3's pump, then `crypto_drop`.
@@ -331,6 +349,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
+    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
@@ -345,6 +364,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
 {
     reveal(send_body_step);
     reveal(h3s_step_send_body);
+    lemma_kept_cids(old.h3s.conn, new.h3s.conn);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 

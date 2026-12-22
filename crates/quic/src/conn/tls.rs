@@ -44,6 +44,7 @@ impl Connection {
             }),
             b.crx_spec(level).wf(),
             n == crypto_take(a.crx_spec(level), max),
+            forall|p: nat| a.crx_spec(level).base_spec() <= p < a.crx_spec(level).base_spec() + n ==> #[trigger] a.crx_spec(level).received(p),
             b.crx_spec(level).base_spec() == a.crx_spec(level).base_spec() + n,
             b.crx_spec(level).end_spec() == a.crx_spec(level).end_spec(),
             b.crx_spec(level).inserted_frames() == a.crx_spec(level).inserted_frames(),
@@ -70,6 +71,10 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
         a.crx_spec(level).lemma_wf();
+        if a.live(level) || level is OneRtt {
+            assert(a.crx_spec(level).reads_got());
+            CryptoStream::lemma_reads_step(a.crx_spec(level), b.crx_spec(level), n);
+        }
         lemma_backlog3(a.crx_i, a.crx_h, a.crx_1);
         lemma_backlog3(b.crx_i, b.crx_h, b.crx_1);
     }
@@ -91,6 +96,7 @@ impl Connection {
             }),
             b.crx_spec(level).wf(),
             n == crypto_take(a.crx_spec(level), max),
+            forall|p: nat| a.crx_spec(level).base_spec() <= p < a.crx_spec(level).base_spec() + n ==> #[trigger] a.crx_spec(level).received(p),
             b.crx_spec(level).base_spec() == a.crx_spec(level).base_spec() + n,
             b.crx_spec(level).end_spec() == a.crx_spec(level).end_spec(),
             b.crx_spec(level).inserted_frames() == a.crx_spec(level).inserted_frames(),
@@ -1235,6 +1241,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1265,6 +1272,7 @@ impl Connection {
             old(self).ctx_i.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1298,6 +1306,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() > 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1331,6 +1340,7 @@ impl Connection {
             old(self).ctx_h.td_nodes() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1362,6 +1372,7 @@ impl Connection {
             old(self).dead matches Some(d) && d.len_spec() == 0,
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
@@ -1398,6 +1409,7 @@ impl Connection {
             !(old(self).dead matches Some(d) && d.len_spec() == 0),
             old(bud).n() >= B_PUMP,
         ensures
+            final(self).written_same(*old(self)),
             final(self).wf(),
             final(self).settled(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),

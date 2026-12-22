@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, chal_same, challenges_in, covers, crypto_in, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_frame_is, crypto_in, crypto_of, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -232,6 +232,11 @@ impl SpecConn {
         }
     }
 
+    /// The CRYPTO frames that arrived since `o` are those of the packets `ps`, each at its packet's level.
+    pub closed spec fn v_crypto_came(&self, o: SpecConn, ps: Seq<SpecPlain>) -> bool {
+        forall|k: PacketKind| came(o.v_crypto_frames(k), #[trigger] self.v_crypto_frames(k), k, ps)
+    }
+
     /// The end of level `k`'s in-order CRYPTO data (`crypto_contiguous`).
     pub closed spec fn v_crypto_contiguous_spec(&self, k: PacketKind) -> nat {
         match k {
@@ -351,6 +356,7 @@ impl SpecConn {
         &&& o.live.complete ==> self.live.complete
         &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> self.crypto.crx_i.received(p)
         &&& self.v_frames_kept_in(o)
+        &&& g == 0 ==> self.v_frames_same(o)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
@@ -434,6 +440,22 @@ impl SpecConn {
         }
     }
 
+    /// Of the datagram's packets `ps`, `took` marks those processed: each in a space with keys, with a number new to it, to a
+    /// connection ID of ours. While the connection is open, their CRYPTO bytes are held.
+    #[verifier::opaque]
+    pub closed spec fn v_dgram_in(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+        &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
+            ps[i].pn,
+        ) && (ps[i].dcid == o.v_odcid_spec() || self.cids.issued_g.contains(ps[i].dcid))
+        &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+            && ps[i].pn == ps[j].pn)
+        &&& self.v_phase_spec() is Open ==> forall|k: PacketKind| carries_also(
+            o.v_crypto_frames(k),
+            #[trigger] self.v_crypto_frames(k),
+            taken_crypto(ps, took, k),
+        )
+    }
+
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
     /// to its space, and no other number was recorded; the path table took their frames (`paths_took`).
     #[verifier::opaque]
@@ -497,6 +519,13 @@ impl SpecConn {
         &&& crate::reassembly::frames_grown(o.crypto.crx_i.history(), self.crypto.crx_i.history())
         &&& crate::reassembly::frames_grown(o.crypto.crx_h.history(), self.crypto.crx_h.history())
         &&& crate::reassembly::frames_grown(o.crypto.crx_1.history(), self.crypto.crx_1.history())
+    }
+
+    /// No CRYPTO frame arrived since `o`.
+    pub closed spec fn v_frames_same(&self, o: SpecConn) -> bool {
+        &&& self.crypto.crx_i.history() == o.crypto.crx_i.history()
+        &&& self.crypto.crx_h.history() == o.crypto.crx_h.history()
+        &&& self.crypto.crx_1.history() == o.crypto.crx_1.history()
     }
 
     /// What `gate_packet` accepts. Biconditional, so what is absent is proved absent: no size rule
@@ -1191,8 +1220,10 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
-    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes.
-    &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind)
+    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes. The
+    // 1-RTT level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> o.v_tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.v_tx_open())
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.v_crypto_written_spec(d.packets[i].kind))
 }
