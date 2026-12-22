@@ -51,7 +51,7 @@ the theorem is an induction over the pieces.
 number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `Er::Env` must be shown never to happen: `room`). **A placement is not where the
 machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
 object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
-allocator, every other object lies below `top` (that both have room was proved in `eff_place.rs`, commit de683514; the stage that makes objects takes it back). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
+allocator, every other object lies below `top` (that both have room: `ef_room.rs`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
 machine place, and its bytes are terms.
 
 **Stack and address space.** Each suspended activation has a bound on what its callees take of both, a function of its arguments (`need`), because 102
@@ -82,7 +82,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-tvtypes |
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs` | x86-tvdiv, with the cuts |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if bytes sent are no part of a pointer and no buffer cuts one. Open: `realloc` and `alloc_zeroed`, whose code in the image has no row; the pieces of `ef_sim` made from these |
 
 ## 3. The order
 
