@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api.rs b/crates/quictls/src/api.rs
-index 5346ba25d..9c1b931a3 100644
+index d7405df75..719516276 100644
 --- a/crates/quictls/src/api.rs
 +++ b/crates/quictls/src/api.rs
-@@ -189,7 +189,7 @@ proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecRe
+@@ -188,7 +188,7 @@ proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecRe
  //# request, followed by a single final HTTP response, as detailed below.
  /// When `send_body` may refuse (rule 5): where the glue may (`allowed_h3s_body_err`).
  pub open spec fn allowed_qs_body_err(v: SpecQuicServer, id: u64, d: Seq<u8>, e: SendError) -> bool {

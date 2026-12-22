@@ -407,6 +407,7 @@ mod crates/quic/src/lib.rs pub h3s_glue ;
 mod crates/quic/src/lib.rs pub h3s_kp ;
 mod crates/quic/src/lib.rs pub h3s_held ;
 mod crates/quic/src/lib.rs pub h3s_ans ;
+mod crates/quic/src/lib.rs pub h3s_own ;
 mod crates/quic/src/lib.rs pub h3s_pend ;
 mod crates/quic/src/lib.rs pub h3s_rr ;
 mod crates/quic/src/lib.rs pub h3s_pump ;
