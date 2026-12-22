@@ -41,7 +41,7 @@ pub open spec fn rv_done(m: MirCrate, b: Body, rv: Rvalue, a0: Arena, f: SF, a1:
 }
 
 /// `BinOp` as `ctcore`'s: the ops `ctmir::sem::core_bin` maps (division included, refused later).
-fn x_core_bin(op: &mir::BinOp) -> (r: Option<BinOp>)
+pub fn x_core_bin(op: &mir::BinOp) -> (r: Option<BinOp>)
     ensures r == core_bin(*op),
 {
     match op {
@@ -76,7 +76,7 @@ pub open spec fn int_op(m: MirCrate, b: Body, x: Operand, a0: Arena, f: SF, a1: 
             && val(a1.ns@, q, o.low) == val(a1.ns@, q, o.raw) as nat % md(o.w)
 }
 
-fn x_int_op(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Operand) -> (r: Option<IntOp>)
+pub fn x_int_op(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Operand) -> (r: Option<IntOp>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures final(a).wf() && ext(*old(a), *final(a)), r matches Some(o) ==> int_op(*m, *b, *x, *old(a), *f, *final(a), o),
 {
@@ -126,7 +126,7 @@ fn x_int_ops(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Opera
 }
 
 /// What `rv_bin` gave, in terms of the operands' values.
-proof fn lemma_rv_bin(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
+pub proof fn lemma_rv_bin(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
     requires core_bin(op) == Some(cop), op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it),
     ensures
         eval_rv(m, b, fr, Rvalue::BinaryOp(op, x, y)) matches Some((w, ev, k)) ==>
@@ -191,7 +191,7 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
     Some((SV::Int(t), ev))
 }
 
-proof fn lemma_rv_checked(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
+pub proof fn lemma_rv_checked(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
     requires
         (op is Add && cop is Add) || (op is Sub && cop is Sub) || (op is Mul && cop is Mul),
         op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it),
@@ -593,6 +593,7 @@ pub fn e_rv(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalu
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures rv_done(*m, *b, *rv, *old(a), *f, *final(a), r),
 {
+    if crate::tv_mir_wide::is_wide(m, tb, b, rv) { return crate::tv_mir_wide::w_rv(m, tb, b, a, f, rv); }
     match rv {
         Rvalue::BinaryOp(op, x, y) => e_bin(m, tb, b, a, f, Ghost(*rv), op, x, y),
         Rvalue::CheckedBinaryOp(op, x, y) => e_checked(m, tb, b, a, f, Ghost(*rv), op, x, y),
