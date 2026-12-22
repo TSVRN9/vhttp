@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index a85aa22b..2497c174 100644
+index 14856ec8..417cf6fe 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -1513,7 +1513,6 @@ impl Connection {
+@@ -1514,7 +1514,6 @@ impl Connection {
              return;
          }
          let ghost m = *self;
