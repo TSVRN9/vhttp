@@ -124,3 +124,4 @@ SFC-M1	quic	recv_stream	lemma_recv_anchor	-	postcondition not satisfied.*limit =
 SFC-M2	quic	streams::fc	Streams::theorem_stream_fc	-	postcondition not satisfied.*stream_fc_post	cl-streamfc: the stream limit left out of flow_bad
 SFC-M3	quic	streams::fc	Streams::theorem_stream_fc	-	postcondition not satisfied.*stream_fc_post	cl-streamfc: the connection limit left out of flow_bad
 SFC-M4	quic	streams::poll	Streams::poll_max_data	-	precondition not satisfied.*lemma_credit_tx_push	cl-streamfc: MAX_DATA returned but never enforced
+SFC-M5	quic	recv_stream	lemma_recv_allowed_err_rejects	-	postcondition not satisfied.*recv_allowed_err\(100, Seq::empty\(\), 0, 200, false, 1000, FLOW_CONTROL_ERROR\)	cl-streamfc: recv_allowed_err loses its FLOW_CONTROL_ERROR case
