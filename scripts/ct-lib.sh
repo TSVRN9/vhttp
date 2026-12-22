@@ -64,7 +64,7 @@ steps_diff() {
 verdicts() {
     { awk '$1 == "root" && $3 == "ok" { print "ok", $2 }' "$1"
       awk '$1 == "reject" { print $2, $3 }' "$1" | LC_ALL=C sort -u |
-          awk '{ k[$1] = ($1 in k) ? k[$1] "," $2 : $2 } END { for (p in k) print "reject", p, k[p] }'
+          awk '{ if ($1 in k) k[$1] = k[$1] "," $2; else k[$1] = $2 } END { for (p in k) print "reject", p, k[p] }'
     } | LC_ALL=C sort
 }
 
