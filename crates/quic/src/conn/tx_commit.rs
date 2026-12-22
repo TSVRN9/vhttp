@@ -258,17 +258,31 @@ impl Connection {
     /// N7 (COORD-R3): a datagram logged by a send that kept the paths goes out on one held before it.
     pub(super) proof fn lemma_sent_held(o: Connection, n: Connection, d: SpecOutDatagram)
         requires
+            o.wf(),
             n.wf(),
             n.out_log() == o.out_log().push(d),
             n.paths.ids() == o.paths.ids(),
+            n.paths.retired_spec() == o.paths.retired_spec(),
         ensures
             o.paths.has(d.path),
     {
         reveal(parts::wf_log_paths);
+        reveal(parts::wf_amp);
         assert(n.wf_log_paths());
+        assert(o.wf_amp() && n.wf_amp());
+        let q = d.path;
         let i = n.out_log@.len() - 1;
         assert(n.out_log@[i] == d);
-        assert(n.paths.index_spec(d.path) is Some);
+        assert(n.paths.ever(n.out_log@[i].path));
+        assert(n.paths.has(q) == o.paths.has(q));
+        if !o.paths.has(q) {
+            // An evicted path's trace is as it was, and the datagram would have grown it.
+            assert(o.paths.ever(q));
+            Paths::lemma_path_evicted(o.paths, n.paths, q);
+            assert(o.paths.amp_trace(q) == n.paths.amp_trace(q));
+            assert(n.out_log@.drop_last() =~= o.out_log@);
+            assert(log_sends(n.out_log@, q).len() == log_sends(o.out_log@, q).len() + 1);
+        }
     }
 
     pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId) -> bool {
@@ -352,12 +366,12 @@ impl Connection {
         self.paths.lemma_wf();
         assert(o.paths.has(q));
         assert(self.wf_amp()) by {
-            assert forall|r: PathId| #[trigger] self.paths.has(r) implies amp_ok(
+            assert forall|r: PathId| #[trigger] self.paths.ever(r) implies amp_ok(
                 self.paths.amp_trace(r),
             ) && sent_entries(self.paths.amp_trace(r)) == log_sends(self.out_log@, r)
                 && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(r), r) by {
                 assert(path_ok(self.paths.path(r)));
-                assert(o.paths.has(r));
+                assert(o.paths.ever(r));
                 if r == q {
                     crate::api_spec::p6::lemma_resp_sent(log, d, o.paths.path(q), self.paths.path(q), out_datagram_len(d));
                 } else {
@@ -366,12 +380,12 @@ impl Connection {
             }
         }
         assert(self.wf_log_paths()) by {
-            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.index_spec(
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.ever(
                 self.out_log@[i].path,
-            ) is Some by {
+            ) by {
                 if i < log.len() {
                     assert(self.out_log@[i] == log[i]);
-                    assert(o.paths.index_spec(log[i].path) is Some);
+                    assert(o.paths.ever(log[i].path));
                 } else {
                     assert(self.out_log@[i] == d);
                     assert(self.paths.has(q));
@@ -819,6 +833,7 @@ impl Connection {
     {
         reveal(parts::wf_amp);
         assert(self.wf_amp());
+        assert(self.paths.ever(q));
         reveal(crate::api_spec::p6::resp_slack);
         reveal(crate::api_spec::p6::resp_ok);
     }

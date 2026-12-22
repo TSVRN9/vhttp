@@ -103,6 +103,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
+        &&& c.paths.retired_spec() == o.paths.retired_spec()
         &&& Connection::n9_kept(o, c)
     }
 

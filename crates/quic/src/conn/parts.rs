@@ -115,12 +115,12 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
     &&& no_peer_tp ==> events.len() == 0 && streams is None
 }
 
-/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
+/// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
 /// owed, number at most the datagrams received.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|
-        #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
+        #[trigger] paths.ever(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
             out_log,
             q,
         ) && crate::api_spec::p6::resp_ok(out_log, paths.path(q), q)
@@ -179,10 +179,11 @@ pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
         ==> r.view().cc[q].epoch == 0
 }
 
-/// What lets `Paths::insert` add an id whose filtered log is empty.
+/// What lets `Paths::insert` add an id whose filtered log is empty: every datagram went to a path in the table or
+/// evicted from it, and no such path's ID is fresh.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
-    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.ever(out_log[i].path)
     // §9.5: every packet went under a CID its path was given.
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
 }
