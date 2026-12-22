@@ -354,6 +354,9 @@ pub struct Connection {
     paths: Paths,
     lc: Lifecycle,
     idle: IdleTimer,
+    /// When an unfinished handshake ends (`hs_deadline` of the accept time). `accept` sets it and nothing
+    /// writes it after, so no packet refreshes it.
+    hs_dl: u64,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
@@ -805,6 +808,7 @@ impl Connection {
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
+        &&& self.hs_dl == o.hs_dl
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1996,6 +2000,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // The handshake's deadline, set here once (every other op's frame keeps it).
+        &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
 
     /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.

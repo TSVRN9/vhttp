@@ -31,6 +31,8 @@ pub struct SpecHs {
     pub local_tp: TransportParams,
     pub peer_tp: Option<TransportParams>,
     pub hs_done: HsDone,
+    /// When an unfinished handshake ends (`p10a::hs_deadline` of the accept time), kept by every op's frame.
+    pub hs_dl: u64,
 }
 
 /// The paths, with their amplification traces, challenges and DCIDs; the challenge draws used; the spin bit.

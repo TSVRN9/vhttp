@@ -314,8 +314,30 @@ pub open spec fn v_feed_refusal(
 
 /// Non-vacuity witness (rule 5): a TLS that failed with unexpected_message may close with that alert's code only: not
 /// with another alert's, nor with a code of the events' application.
-pub proof fn lemma_v_feed_refusal_rejects(s: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>, code: u64)
+/// And a server on which TLS fails with alert `e` (internal_error for a signature our key cannot make included) closes
+/// only with that alert's own code.
+pub proof fn lemma_v_feed_refusal_rejects(
+    s: SpecQuicServer,
+    h: SpecServerHs,
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    l: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+    code: u64,
+    e: u64,
+)
     ensures
+        spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e) ==> !v_feed_refusal(
+            s,
+            h,
+            cfg,
+            tp,
+            l,
+            data,
+            rand,
+            (v_report_code(e) + 1) as u64,
+        ),
         ({
             let hs = SpecServerHs { phase: SpecPhase::Failed, err: ALERT_UNEXPECTED_MESSAGE, ..s.tls.hs };
             let f = SpecQuicServer { tls: SpecTls { hs, ..s.tls }, ..s };
