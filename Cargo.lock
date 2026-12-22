@@ -213,6 +213,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "db-disk"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "db-disk-file"
+version = "0.1.0"
+dependencies = [
+ "db-disk",
+]
+
+[[package]]
+name = "db-query"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "db-txn"
 version = "0.1.0"
 dependencies = [
@@ -221,16 +242,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "dbos"
-version = "0.1.0"
-dependencies = [
- "dbspec",
-]
-
-[[package]]
 name = "dbspec"
 version = "0.1.0"
 dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "dbtree"
+version = "0.1.0"
+dependencies = [
+ "dbspec",
  "vstd",
 ]
 

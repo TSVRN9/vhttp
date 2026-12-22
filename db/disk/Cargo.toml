@@ -1,11 +1,10 @@
 [package]
-name = "db-txn"
+name = "db-disk"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
 vstd = "=0.0.0-2026-10-04-0306"
-dbspec = { path = "../../db/spec" }
 
 [package.metadata.verus]
 verify = true

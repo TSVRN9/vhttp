@@ -9,6 +9,7 @@ use crate::key::*;
 use crate::merge::*;
 use crate::model::*;
 use crate::range::*;
+use crate::seek::*;
 use crate::serial::*;
 use crate::store::*;
 use crate::why::*;
@@ -69,6 +70,14 @@ pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>
             b.init(),
             r->0,
         ))
+}
+
+/// A seek as an event: the scan that stops right after the entry found, or finds none to the end.
+pub open spec fn seek_event(from: Bytes, r: Option<(Bytes, Bytes)>) -> TxEv {
+    match r {
+        Some(e) => TxEv::Scan(from, Some(succ(e.0)), seq![e]),
+        None => TxEv::Scan(from, None, Seq::empty()),
+    }
 }
 
 /// `t` has begun, and may have ended.
@@ -645,6 +654,67 @@ impl<S: VersionedStore> TxnDb<S> {
         self.m = Ghost(self.m@.call(t as nat, ev, b));
         proof {
             lemma_foot_scan(c, s, a, b, lo@, opt_view(hi), pairs_view(out@));
+            assert(traced(c, a)) by {
+                assert(old(self).txn_ok(old(self).txns@[i as int]));
+            }
+            lemma_traced(c, a, b, ev);
+            Self::lemma_called(old(self), self, i as int, ev, b);
+            lemma_calls_push(s, c, ev);
+        }
+        Ok(out)
+    }
+
+    /// The first entry at or after `from` as `t` sees it. It observes the keys up to that entry, not beyond.
+    pub fn seek(&mut self, t: u64, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).state() == old(self).state(),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            r matches Ok(o) ==> {
+                &&& is_seek(pair_view(o), old(self).seen(t as nat), from@)
+                &&& final(self).history() == old(self).history().push(
+                    Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) },
+                )
+            },
+            r is Err ==> final(self).history() == old(self).history(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let ghost x = self.txns@[i as int];
+        let ghost s = self.snapshot(t as nat);
+        let ghost a = Act { reads: x.reads.view(), writes: x.writes@ };
+        let ghost c = calls(self.m@.h, t as nat);
+        let out = match seek_over(&self.store, self.txns[i].snap, &self.txns[i].writes, from) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let hi = match &out {
+            Some(e) => Some(succ_of(&e.0)),
+            None => None,
+        };
+        let ghost ev = seek_event(from@, pair_view(out));
+        let ghost h = val_view(hi);
+        let mut y = self.txns.remove(i);
+        y.reads.add(KeyRange { lo: copy(from), hi });
+        self.txns.insert(i, y);
+        let ghost b = Act { reads: self.txns@[i as int].reads.view(), writes: self.txns@[i as int].writes@ };
+        self.m = Ghost(self.m@.call(t as nat, ev, b));
+        proof {
+            lemma_seek_scan(pair_view(out), over(s, a.writes), from@);
+            if let TxEv::Scan(lo, top, rows) = ev {
+                assert(top == h);
+                lemma_foot_scan(c, s, a, b, lo, top, rows);
+            }
             assert(traced(c, a)) by {
                 assert(old(self).txn_ok(old(self).txns@[i as int]));
             }

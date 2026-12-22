@@ -86,6 +86,9 @@ impl Kv for Failing {
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> Result<Rows, DbError> {
         self.0.scan(lo, hi)
     }
+    fn seek(&self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
+        self.0.seek(from)
+    }
     fn apply(&mut self, ws: &Vec<WriteV>) -> Result<(), DbError> {
         if self.1 == 0 {
             return Err((self.2)());
@@ -182,7 +185,13 @@ fn random_schedules_are_serial_in_commit_order() {
                     assert_eq!(v.as_ref(), x.seen.get(&k));
                     x.calls.push(Call::Get(k, v));
                 }
-                4 | 5 => {
+                4 => {
+                    let s = ok(d.seek(x.id, &k));
+                    assert_eq!(s, cut(&x.seen, &k, &None).into_iter().next());
+                    let hi = s.as_ref().map(|e| [&e.0[..], &[0]].concat());
+                    x.calls.push(Call::Scan(k, hi, s.into_iter().collect()));
+                }
+                5 => {
                     let hi = if r.below(4) == 0 { None } else { Some(k2) };
                     let s = ok(d.scan(x.id, &k, hi.as_deref()));
                     assert_eq!(s, cut(&x.seen, &k, &hi));

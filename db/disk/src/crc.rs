@@ -1,0 +1,516 @@
+//! CRC-32C (Castagnoli, reflected; iSCSI's), table driven, and what it is good for: `lemma_burst`, two sealed strings
+//! of one length that differ only within 4 consecutive bytes are equal. That is a theorem about the code, not an
+//! assumption that checksums do not collide.
+use vstd::prelude::*;
+
+verus! {
+
+pub const POLY: u32 = 0x82F63B78;
+
+/// One bit through the register.
+pub open spec fn bit(x: u32) -> u32 {
+    if x & 1 == 1 {
+        (x >> 1) ^ POLY
+    } else {
+        x >> 1
+    }
+}
+
+/// Eight bits.
+pub open spec fn eight(x: u32) -> u32 {
+    bit(bit(bit(bit(bit(bit(bit(bit(x))))))))
+}
+
+/// One byte of input.
+pub open spec fn step(s: u32, b: u8) -> u32 {
+    eight(s ^ (b as u32))
+}
+
+/// The register after the bytes of `d`.
+pub open spec fn run(s: u32, d: Seq<u8>) -> u32
+    decreases d.len(),
+{
+    if d.len() == 0 {
+        s
+    } else {
+        step(run(s, d.drop_last()), d.last())
+    }
+}
+
+/// CRC-32C of `d`.
+pub open spec fn crc32c(d: Seq<u8>) -> u32 {
+    !run(0xffff_ffff, d)
+}
+
+/// `w` as four bytes, low byte first.
+pub open spec fn le32(w: u32) -> Seq<u8> {
+    seq![w as u8, (w >> 8) as u8, (w >> 16) as u8, (w >> 24) as u8]
+}
+
+/// `d` followed by its checksum.
+pub open spec fn seal(d: Seq<u8>) -> Seq<u8> {
+    d + le32(crc32c(d))
+}
+
+pub open spec fn is_sealed(x: Seq<u8>) -> bool {
+    x.len() >= 4 && x == seal(x.take(x.len() - 4))
+}
+
+// --- register algebra ---
+
+proof fn lemma_bit_inj(a: u32, b: u32)
+    requires
+        bit(a) == bit(b),
+    ensures
+        a == b,
+{
+    assert(a == b) by (bit_vector)
+        requires
+            (if a & 1 == 1 { (a >> 1) ^ 0x82F63B78u32 } else { a >> 1 }) == (if b & 1 == 1 {
+                (b >> 1) ^ 0x82F63B78u32
+            } else {
+                b >> 1
+            }),
+    ;
+}
+
+proof fn lemma_eight_inj(a: u32, b: u32)
+    requires
+        eight(a) == eight(b),
+    ensures
+        a == b,
+{
+    let a1 = bit(a); let a2 = bit(a1); let a3 = bit(a2); let a4 = bit(a3); let a5 = bit(a4); let a6 = bit(a5); let a7 = bit(a6);
+    let b1 = bit(b); let b2 = bit(b1); let b3 = bit(b2); let b4 = bit(b3); let b5 = bit(b4); let b6 = bit(b5); let b7 = bit(b6);
+    lemma_bit_inj(a7, b7);
+    lemma_bit_inj(a6, b6);
+    lemma_bit_inj(a5, b5);
+    lemma_bit_inj(a4, b4);
+    lemma_bit_inj(a3, b3);
+    lemma_bit_inj(a2, b2);
+    lemma_bit_inj(a1, b1);
+    lemma_bit_inj(a, b);
+}
+
+/// High bits pass through one bit step shifted.
+proof fn lemma_bit_high(x: u32, y: u32)
+    requires
+        y & 1 == 0,
+    ensures
+        bit(x ^ y) == bit(x) ^ (y >> 1),
+{
+    assert((if (x ^ y) & 1 == 1 { ((x ^ y) >> 1) ^ 0x82F63B78u32 } else { (x ^ y) >> 1 }) == (if x & 1 == 1 {
+        (x >> 1) ^ 0x82F63B78u32
+    } else {
+        x >> 1
+    }) ^ (y >> 1)) by (bit_vector)
+        requires
+            y & 1 == 0,
+    ;
+}
+
+/// Bits above the low byte pass through a byte step shifted.
+proof fn lemma_eight_high(x: u32, y: u32)
+    requires
+        y & 0xff == 0,
+    ensures
+        eight(x ^ y) == eight(x) ^ (y >> 8),
+{
+    let y1 = y >> 1; let y2 = y1 >> 1; let y3 = y2 >> 1; let y4 = y3 >> 1;
+    let y5 = y4 >> 1; let y6 = y5 >> 1; let y7 = y6 >> 1;
+    assert(y & 1 == 0 && (y >> 1) & 1 == 0 && (y >> 1 >> 1) & 1 == 0 && (y >> 1 >> 1 >> 1) & 1 == 0
+        && (y >> 1 >> 1 >> 1 >> 1) & 1 == 0 && (y >> 1 >> 1 >> 1 >> 1 >> 1) & 1 == 0
+        && (y >> 1 >> 1 >> 1 >> 1 >> 1 >> 1) & 1 == 0 && (y >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1) & 1 == 0
+        && (y >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1 >> 1) == y >> 8) by (bit_vector)
+        requires
+            y & 0xff == 0,
+    ;
+    let x1 = bit(x); let x2 = bit(x1); let x3 = bit(x2); let x4 = bit(x3);
+    let x5 = bit(x4); let x6 = bit(x5); let x7 = bit(x6);
+    lemma_bit_high(x, y);
+    lemma_bit_high(x1, y1);
+    lemma_bit_high(x2, y2);
+    lemma_bit_high(x3, y3);
+    lemma_bit_high(x4, y4);
+    lemma_bit_high(x5, y5);
+    lemma_bit_high(x6, y6);
+    lemma_bit_high(x7, y7);
+}
+
+/// Four bytes as the word they make.
+spec fn word(a: u8, b: u8, c: u8, d: u8) -> u32 {
+    (a as u32) ^ ((b as u32) << 8) ^ ((c as u32) << 16) ^ ((d as u32) << 24)
+}
+
+spec fn step4(s: u32, a: u8, b: u8, c: u8, d: u8) -> u32 {
+    step(step(step(step(s, a), b), c), d)
+}
+
+/// Four byte steps are one injective function of the register xored with the word.
+proof fn lemma_step4(s: u32, a: u8, b: u8, c: u8, d: u8)
+    ensures
+        step4(s, a, b, c, d) == eight(eight(eight(eight(s ^ word(a, b, c, d))))),
+{
+    let (b1, c1, d1) = (b as u32, c as u32, d as u32);
+    let x = s ^ (a as u32);
+    let xb = x ^ (b1 << 8);
+    let xc = xb ^ (c1 << 16);
+    assert((b1 << 8) & 0xff == 0 && (b1 << 8) >> 8 == b1) by (bit_vector)
+        requires
+            b1 < 256,
+    ;
+    assert((c1 << 16) & 0xff == 0 && (c1 << 16) >> 8 == c1 << 8 && (c1 << 8) & 0xff == 0 && (c1 << 8) >> 8 == c1)
+        by (bit_vector)
+        requires
+            c1 < 256,
+    ;
+    assert((d1 << 24) & 0xff == 0 && (d1 << 24) >> 8 == d1 << 16 && (d1 << 16) & 0xff == 0 && (d1 << 16) >> 8 == d1
+        << 8 && (d1 << 8) & 0xff == 0 && (d1 << 8) >> 8 == d1) by (bit_vector)
+        requires
+            d1 < 256,
+    ;
+    lemma_eight_high(x, b1 << 8);
+    lemma_eight_high(xb, c1 << 16);
+    lemma_eight_high(eight(xb), c1 << 8);
+    lemma_eight_high(xc, d1 << 24);
+    lemma_eight_high(eight(xc), d1 << 16);
+    lemma_eight_high(eight(eight(xc)), d1 << 8);
+    let a1 = a as u32;
+    assert(s ^ (a1 ^ (b1 << 8) ^ (c1 << 16) ^ (d1 << 24)) == s ^ a1 ^ (b1 << 8) ^ (c1 << 16) ^ (d1 << 24)) by (bit_vector);
+}
+
+proof fn lemma_step4_inj(s: u32, a: u8, b: u8, c: u8, d: u8, a2: u8, b2: u8, c2: u8, d2: u8)
+    requires
+        step4(s, a, b, c, d) == step4(s, a2, b2, c2, d2),
+    ensures
+        a == a2,
+        b == b2,
+        c == c2,
+        d == d2,
+{
+    lemma_step4(s, a, b, c, d);
+    lemma_step4(s, a2, b2, c2, d2);
+    let x = s ^ word(a, b, c, d);
+    let y = s ^ word(a2, b2, c2, d2);
+    lemma_eight_inj(eight(eight(eight(x))), eight(eight(eight(y))));
+    lemma_eight_inj(eight(eight(x)), eight(eight(y)));
+    lemma_eight_inj(eight(x), eight(y));
+    lemma_eight_inj(x, y);
+    assert(a == a2 && b == b2 && c == c2 && d == d2) by (bit_vector)
+        requires
+            s ^ ((a as u32) ^ ((b as u32) << 8) ^ ((c as u32) << 16) ^ ((d as u32) << 24)) == s ^ ((a2 as u32) ^ ((
+            b2 as u32) << 8) ^ ((c2 as u32) << 16) ^ ((d2 as u32) << 24)),
+    ;
+}
+
+proof fn lemma_step_inj(s: u32, t: u32, b: u8)
+    requires
+        step(s, b) == step(t, b),
+    ensures
+        s == t,
+{
+    lemma_eight_inj(s ^ (b as u32), t ^ (b as u32));
+    let w = b as u32;
+    assert(s == t) by (bit_vector)
+        requires
+            s ^ w == t ^ w,
+    ;
+}
+
+/// `run` over the first `n + 1` bytes from `run` over the first `n`.
+proof fn lemma_run_take(s: u32, d: Seq<u8>, n: int)
+    requires
+        0 <= n < d.len(),
+    ensures
+        run(s, d.take(n + 1)) == step(run(s, d.take(n)), d[n]),
+{
+    assert(d.take(n + 1).drop_last() =~= d.take(n));
+}
+
+proof fn lemma_run_take4(s: u32, d: Seq<u8>, n: int)
+    requires
+        0 <= n,
+        n + 4 <= d.len(),
+    ensures
+        run(s, d.take(n + 4)) == step4(run(s, d.take(n)), d[n], d[n + 1], d[n + 2], d[n + 3]),
+{
+    lemma_run_take(s, d, n);
+    lemma_run_take(s, d, n + 1);
+    lemma_run_take(s, d, n + 2);
+    lemma_run_take(s, d, n + 3);
+}
+
+/// Equal registers after a common suffix were equal before it.
+proof fn lemma_run_back(s: u32, x: Seq<u8>, y: Seq<u8>, n: int)
+    requires
+        x.len() == y.len(),
+        0 <= n <= x.len(),
+        run(s, x) == run(s, y),
+        forall|i: int| n <= i < x.len() ==> x[i] == y[i],
+    ensures
+        run(s, x.take(n)) == run(s, y.take(n)),
+    decreases x.len() - n,
+{
+    if n == x.len() {
+        assert(x.take(n) =~= x);
+        assert(y.take(n) =~= y);
+    } else {
+        lemma_run_back(s, x, y, n + 1);
+        lemma_run_take(s, x, n);
+        lemma_run_take(s, y, n);
+        lemma_step_inj(run(s, x.take(n)), run(s, y.take(n)), x[n]);
+    }
+}
+
+/// The register after any sealed string is one constant.
+proof fn lemma_residue(d: Seq<u8>)
+    ensures
+        run(0xffff_ffff, seal(d)) == eight(eight(eight(eight(0xffff_ffff)))),
+{
+    let s = run(0xffff_ffff, d);
+    let w = !s;
+    let x = seal(d);
+    let n = d.len() as int;
+    assert(x.take(n) =~= d);
+    assert(x.take(n + 4) =~= x);
+    lemma_run_take4(0xffff_ffff, x, n);
+    assert(x[n] == w as u8 && x[n + 1] == (w >> 8) as u8 && x[n + 2] == (w >> 16) as u8 && x[n + 3] == (w >> 24) as u8);
+    lemma_step4(s, x[n], x[n + 1], x[n + 2], x[n + 3]);
+    assert(s ^ (((w as u8) as u32) ^ ((((w >> 8) as u8) as u32) << 8) ^ ((((w >> 16) as u8) as u32) << 16) ^ ((((w
+        >> 24) as u8) as u32) << 24)) == 0xffff_ffff) by (bit_vector)
+        requires
+            w == !s,
+    ;
+}
+
+/// Damage confined to 4 consecutive bytes, checksum included, is always noticed.
+pub proof fn lemma_burst(x: Seq<u8>, y: Seq<u8>, k: int)
+    requires
+        is_sealed(x),
+        is_sealed(y),
+        x.len() == y.len(),
+        0 <= k,
+        forall|i: int| 0 <= i < x.len() && !(k <= i < k + 4) ==> #[trigger] y[i] == x[i],
+    ensures
+        x == y,
+{
+    let s = 0xffff_ffffu32;
+    lemma_residue(x.take(x.len() - 4));
+    lemma_residue(y.take(y.len() - 4));
+    let n = if k <= x.len() - 4 { k } else { x.len() - 4 };
+    lemma_run_back(s, x, y, n + 4);
+    assert(x.take(n) =~= y.take(n));
+    lemma_run_take4(s, x, n);
+    lemma_run_take4(s, y, n);
+    lemma_step4_inj(run(s, x.take(n)), x[n], x[n + 1], x[n + 2], x[n + 3], y[n], y[n + 1], y[n + 2], y[n + 3]);
+    assert forall|i: int| 0 <= i < x.len() implies x[i] == y[i] by {
+        if i == n || i == n + 1 || i == n + 2 || i == n + 3 {
+        }
+    }
+    assert(x =~= y);
+}
+
+pub proof fn lemma_seal_is_sealed(d: Seq<u8>)
+    ensures
+        is_sealed(seal(d)),
+        seal(d).len() == d.len() + 4,
+        seal(d).take(d.len() as int) == d,
+{
+    assert(seal(d).take(d.len() as int) =~= d);
+}
+
+// --- code ---
+
+/// The table of byte steps.
+pub struct Crc {
+    table: Vec<u32>,
+}
+
+impl Crc {
+    pub closed spec fn inv(&self) -> bool {
+        &&& self.table@.len() == 256
+        &&& forall|i: int| 0 <= i < 256 ==> #[trigger] self.table@[i] == eight(i as u32)
+    }
+
+    pub fn new() -> (r: Crc)
+        ensures
+            r.inv(),
+    {
+        let mut table: Vec<u32> = Vec::with_capacity(256);
+        let mut i: u32 = 0;
+        while i < 256
+            invariant
+                i <= 256,
+                table@.len() == i,
+                forall|j: int| 0 <= j < i ==> #[trigger] table@[j] == eight(j as u32),
+            decreases 256 - i,
+        {
+            table.push(eight_exec(i));
+            i += 1;
+        }
+        Crc { table }
+    }
+
+    fn step(&self, s: u32, b: u8) -> (r: u32)
+        requires
+            self.inv(),
+        ensures
+            r == step(s, b),
+    {
+        let x = s ^ (b as u32);
+        proof {
+            let lo = x & 0xff;
+            let hi = x & 0xffff_ff00;
+            assert(lo < 256 && hi & 0xff == 0 && lo ^ hi == x && hi >> 8 == x >> 8) by (bit_vector)
+                requires
+                    lo == x & 0xff,
+                    hi == x & 0xffff_ff00,
+            ;
+            lemma_eight_high(lo, hi);
+        }
+        self.table[(x & 0xff) as usize] ^ (x >> 8)
+    }
+
+    /// CRC-32C of the first `n` bytes of `d`.
+    pub fn crc32c(&self, d: &[u8], n: usize) -> (r: u32)
+        requires
+            self.inv(),
+            n <= d@.len(),
+        ensures
+            r == crc32c(d@.take(n as int)),
+    {
+        let mut s: u32 = 0xffff_ffff;
+        let mut i: usize = 0;
+        assert(d@.take(0).len() == 0);
+        while i < n
+            invariant
+                self.inv(),
+                i <= n <= d@.len(),
+                s == run(0xffff_ffff, d@.take(i as int)),
+            decreases n - i,
+        {
+            proof {
+                lemma_run_take(0xffff_ffff, d@, i as int);
+            }
+            s = self.step(s, d[i]);
+            i += 1;
+        }
+        !s
+    }
+
+    /// Appends the checksum.
+    pub fn seal(&self, d: &mut Vec<u8>)
+        requires
+            self.inv(),
+        ensures
+            final(d)@ == seal(old(d)@),
+    {
+        let c = self.crc32c(d.as_slice(), d.len());
+        assert(d@.take(d@.len() as int) =~= d@);
+        push_le32(d, c);
+    }
+
+    /// Whether the first `n` bytes of `x` are sealed.
+    pub fn check(&self, x: &[u8], n: usize) -> (r: bool)
+        requires
+            self.inv(),
+            4 <= n <= x@.len(),
+        ensures
+            r == is_sealed(x@.take(n as int)),
+    {
+        let c = self.crc32c(x, n - 4);
+        let ghost y = x@.take(n as int);
+        assert(y.take(n - 4) =~= x@.take(n - 4));
+        let r = x[n - 4] == c as u8 && x[n - 3] == (c >> 8) as u8 && x[n - 2] == (c >> 16) as u8 && x[n - 1] == (c
+            >> 24) as u8;
+        proof {
+            let z = seal(y.take(n - 4));
+            assert(z[n - 4] == c as u8 && z[n - 3] == (c >> 8) as u8 && z[n - 2] == (c >> 16) as u8 && z[n - 1] == (c
+                >> 24) as u8);
+            assert(y[n - 4] == x@[n - 4] && y[n - 3] == x@[n - 3] && y[n - 2] == x@[n - 2] && y[n - 1] == x@[n - 1]);
+            if r {
+                assert forall|i: int| 0 <= i < n implies y[i] == z[i] by {
+                    if i < n - 4 {
+                        assert(y.take(n - 4)[i] == y[i]);
+                    }
+                }
+                assert(y =~= z);
+            }
+        }
+        r
+    }
+}
+
+fn bit_exec(x: u32) -> (r: u32)
+    ensures
+        r == bit(x),
+{
+    if x & 1 == 1 {
+        (x >> 1) ^ POLY
+    } else {
+        x >> 1
+    }
+}
+
+fn eight_exec(x: u32) -> (r: u32)
+    ensures
+        r == eight(x),
+{
+    bit_exec(bit_exec(bit_exec(bit_exec(bit_exec(bit_exec(bit_exec(bit_exec(x))))))))
+}
+
+pub fn push_le32(d: &mut Vec<u8>, w: u32)
+    ensures
+        final(d)@ == old(d)@ + le32(w),
+{
+    let ghost d0 = d@;
+    assert((w & 0xff) as u8 == w as u8 && ((w >> 8) & 0xff) as u8 == (w >> 8) as u8 && ((w >> 16) & 0xff) as u8 == (w >> 16) as u8)
+        by (bit_vector);
+    assert(w & 0xff < 256 && (w >> 8) & 0xff < 256 && (w >> 16) & 0xff < 256 && w >> 24 < 256) by (bit_vector);
+    d.push((w & 0xff) as u8);
+    d.push(((w >> 8) & 0xff) as u8);
+    d.push(((w >> 16) & 0xff) as u8);
+    d.push((w >> 24) as u8);
+    assert(d@ =~= d0 + le32(w));
+}
+
+/// The word stored at `i`.
+pub fn read_le32(d: &[u8], i: usize) -> (r: u32)
+    requires
+        i + 4 <= d@.len(),
+    ensures
+        le32(r) == d@.subrange(i as int, i + 4),
+{
+    let (a, b, c, e) = (d[i] as u32, d[i + 1] as u32, d[i + 2] as u32, d[i + 3] as u32);
+    let r = a | (b << 8) | (c << 16) | (e << 24);
+    assert(r as u8 == a as u8 && (r >> 8) as u8 == b as u8 && (r >> 16) as u8 == c as u8 && (r >> 24) as u8 == e as u8)
+        by (bit_vector)
+        requires
+            a < 256,
+            b < 256,
+            c < 256,
+            e < 256,
+            r == a | (b << 8) | (c << 16) | (e << 24),
+    ;
+    assert(le32(r) =~= d@.subrange(i as int, i + 4));
+    r
+}
+
+pub proof fn lemma_le32_inj(a: u32, b: u32)
+    requires
+        le32(a) == le32(b),
+    ensures
+        a == b,
+{
+    let (x, y) = (le32(a), le32(b));
+    assert(x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3]);
+    assert(a == b) by (bit_vector)
+        requires
+            a as u8 == b as u8,
+            (a >> 8) as u8 == (b >> 8) as u8,
+            (a >> 16) as u8 == (b >> 16) as u8,
+            (a >> 24) as u8 == (b >> 24) as u8,
+    ;
+}
+
+} // verus!

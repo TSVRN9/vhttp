@@ -73,6 +73,53 @@ impl Kv for MemKv {
         Ok(merge(none, &self.rows, lo, hi, Ghost(Map::empty())))
     }
 
+    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
+        broadcast use crate::key::group_key;
+
+        let ghost e = self.rows.ents@;
+        let n = self.rows.ents.len();
+        let mut j = self.rows.lower(from);
+        proof {
+            lemma_set_of(e);
+        }
+        while j < n
+            invariant
+                self.rows.inv(),
+                e == self.rows.ents@,
+                n == e.len(),
+                j <= n,
+                forall|i: int| 0 <= i < j ==> lex_lt(#[trigger] e[i].0@, from@) || e[i].1 is None,
+                forall|i: int| j <= i < n ==> lex_le(from@, #[trigger] e[i].0@),
+            decreases n - j,
+        {
+            if let Some(v) = &self.rows.ents[j].1 {
+                proof {
+                    broadcast use crate::key::group_key;
+
+                    lemma_set_of(e);
+                    let m = self.view();
+                    let k = e[j as int].0@;
+                    assert forall|x: Bytes| #[trigger] m.contains_key(x) && lex_le(from@, x) implies lex_le(k, x) by {
+                        let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
+                        assert(i > j ==> lex_lt(e[j as int].0@, e[i].0@));
+                    }
+                    assert(m.contains_pair(k, v@));
+                }
+                return Ok(Some((crate::key::copy(&self.rows.ents[j].0), crate::key::copy(v))));
+            }
+            j += 1;
+        }
+        proof {
+            lemma_set_of(e);
+            let m = self.view();
+            assert forall|x: Bytes| #[trigger] m.contains_key(x) implies !lex_le(from@, x) by {
+                let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
+                assert(lex_lt(e[i].0@, from@));
+            }
+        }
+        Ok(None)
+    }
+
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);

@@ -1,0 +1,778 @@
+//! Tree nodes and their page format. A node is a sorted list of cells. In a leaf a cell is an entry; in an inner node it is
+//! (least key of the child's range, child page id), so both kinds are searched, split and joined by the same code (btrfs).
+//!
+//! Page: kind (1 leaf, 2 inner), 0, cell count (u16), then per cell key length (u16), value length (u16), key, value; then
+//! zeros. Integers are little-endian.
+use crate::order::*;
+use crate::store::PAGE;
+use dbspec::bytes::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub const HDR: usize = 4;
+
+/// Bytes for cells in a page.
+pub const CAP: usize = 4092;
+
+pub const MAX_KEY: usize = 511;
+
+/// The largest cell, its 4 length bytes included.
+pub const MAX_CELL: usize = 1023;
+
+/// Key and value bytes of an entry together.
+pub const MAX_ENTRY: usize = 1019;
+
+/// Every node but the root holds at least this many bytes of cells.
+pub const MIN_FILL: usize = 1023;
+
+/// All the proofs use of the numbers.
+pub proof fn lemma_consts()
+    ensures
+        HDR + CAP == PAGE,
+        CAP < 65536,
+        MAX_ENTRY + 4 == MAX_CELL,
+        4 * MAX_CELL <= CAP,
+        4 * MIN_FILL <= CAP,
+        MAX_KEY + 12 < MIN_FILL,
+        MAX_KEY + 12 <= MAX_CELL,
+{
+}
+
+pub ghost struct CellV {
+    pub k: Bytes,
+    pub v: Bytes,
+}
+
+pub open spec fn csz(c: CellV) -> nat {
+    4 + c.k.len() + c.v.len()
+}
+
+pub open spec fn size(c: Seq<CellV>) -> nat
+    decreases c.len(),
+{
+    if c.len() == 0 {
+        0
+    } else {
+        size(c.drop_last()) + csz(c.last())
+    }
+}
+
+pub open spec fn sorted(c: Seq<CellV>) -> bool {
+    forall|i: int, j: int| #![trigger c[i], c[j]] 0 <= i < j < c.len() ==> lex_lt(c[i].k, c[j].k)
+}
+
+pub proof fn lemma_size_add(a: Seq<CellV>, b: Seq<CellV>)
+    ensures
+        size(a + b) == size(a) + size(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_size_add(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
+pub proof fn lemma_size_one(c: CellV)
+    ensures
+        size(seq![c]) == csz(c),
+{
+    assert(seq![c].drop_last() =~= Seq::empty());
+    assert(size(Seq::<CellV>::empty()) == 0);
+}
+
+/// The size when cells `i..j` give way to `g`.
+pub proof fn lemma_size_splice(a: Seq<CellV>, i: int, j: int, g: Seq<CellV>)
+    requires
+        0 <= i <= j <= a.len(),
+    ensures
+        size(a.take(i) + g + a.skip(j)) + size(a.subrange(i, j)) == size(a) + size(g),
+{
+    lemma_size_add(a.take(i) + g, a.skip(j));
+    lemma_size_add(a.take(i), g);
+    assert(a =~= a.take(i) + a.subrange(i, j) + a.skip(j));
+    lemma_size_add(a.take(i) + a.subrange(i, j), a.skip(j));
+    lemma_size_add(a.take(i), a.subrange(i, j));
+}
+
+pub proof fn lemma_size_take(c: Seq<CellV>, i: int)
+    requires
+        0 <= i < c.len(),
+    ensures
+        size(c.take(i + 1)) == size(c.take(i)) + csz(c[i]),
+        size(c.take(i + 1)) <= size(c),
+{
+    assert(c.take(i + 1).drop_last() =~= c.take(i));
+    lemma_size_add(c.take(i + 1), c.skip(i + 1));
+    assert(c =~= c.take(i + 1) + c.skip(i + 1));
+}
+
+pub proof fn lemma_size_len(c: Seq<CellV>)
+    ensures
+        4 * c.len() <= size(c),
+    decreases c.len(),
+{
+    if c.len() > 0 {
+        lemma_size_len(c.drop_last());
+    }
+}
+
+// Integers.
+
+pub open spec fn p256(n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        1
+    } else {
+        256 * p256((n - 1) as nat)
+    }
+}
+
+pub open spec fn le_bytes(x: nat, n: nat) -> Bytes
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        seq![(x % 256) as u8] + le_bytes(x / 256, (n - 1) as nat)
+    }
+}
+
+pub proof fn lemma_le_len(x: nat, n: nat)
+    ensures
+        le_bytes(x, n).len() == n,
+    decreases n,
+{
+    if n > 0 {
+        lemma_le_len(x / 256, (n - 1) as nat);
+    }
+}
+
+pub proof fn lemma_p256()
+    ensures
+        p256(2) == 65536,
+        p256(8) == 0x1_0000_0000_0000_0000,
+{
+    reveal_with_fuel(p256, 9);
+}
+
+fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
+    ensures
+        final(out)@ == old(out)@ + le_bytes(x as nat, n as nat),
+    decreases n,
+{
+    if n > 0 {
+        out.push((x % 256) as u8);
+        put_le(out, x / 256, n - 1);
+    }
+    assert(out@ =~= old(out)@ + le_bytes(x as nat, n as nat));
+}
+
+fn get_le(b: &Vec<u8>, at: usize, n: usize, Ghost(x): Ghost<u64>) -> (r: u64)
+    requires
+        at + n <= b@.len(),
+        b@.subrange(at as int, at + n) == le_bytes(x as nat, n as nat),
+        x < p256(n as nat),
+    ensures
+        r == x,
+    decreases n,
+{
+    if n == 0 {
+        return 0;
+    }
+    assert(at < b.len());
+    proof {
+        let s = b@.subrange(at as int, at + n);
+        assert(s[0] == (x % 256) as u8);
+        assert(b@.subrange(at + 1, at + n) =~= s.skip(1));
+        assert(s.skip(1) =~= le_bytes(x as nat / 256, (n - 1) as nat));
+        assert(((x / 256) as u64) as nat == x as nat / 256);
+    }
+    let hi = get_le(b, at + 1, n - 1, Ghost((x / 256) as u64));
+    b[at] as u64 + 256 * hi
+}
+
+/// A child pointer as a cell's value.
+pub open spec fn ptr(id: u64) -> Bytes {
+    le_bytes(id as nat, 8)
+}
+
+pub fn ptr_of(id: u64) -> (r: Vec<u8>)
+    ensures
+        r@ == ptr(id),
+        r@.len() == 8,
+{
+    let mut r = Vec::with_capacity(8);
+    put_le(&mut r, id, 8);
+    proof {
+        lemma_le_len(id as nat, 8);
+        assert(r@ =~= ptr(id));
+    }
+    r
+}
+
+pub fn ptr_get(b: &Vec<u8>, Ghost(id): Ghost<u64>) -> (r: u64)
+    requires
+        b@ == ptr(id),
+    ensures
+        r == id,
+{
+    proof {
+        lemma_le_len(id as nat, 8);
+        lemma_p256();
+        assert(b@.subrange(0, 8) =~= b@);
+    }
+    get_le(b, 0, 8, Ghost(id))
+}
+
+pub proof fn lemma_le_inj(x: nat, y: nat, n: nat)
+    requires
+        x < p256(n),
+        y < p256(n),
+        le_bytes(x, n) == le_bytes(y, n),
+    ensures
+        x == y,
+    decreases n,
+{
+    if n > 0 {
+        let (a, b) = (le_bytes(x, n), le_bytes(y, n));
+        assert(a[0] == (x % 256) as u8 && b[0] == (y % 256) as u8);
+        assert(a.skip(1) =~= le_bytes(x / 256, (n - 1) as nat));
+        assert(b.skip(1) =~= le_bytes(y / 256, (n - 1) as nat));
+        lemma_le_inj(x / 256, y / 256, (n - 1) as nat);
+    }
+}
+
+// Pages.
+
+pub open spec fn enc_cell(c: CellV) -> Bytes {
+    le_bytes(c.k.len(), 2) + le_bytes(c.v.len(), 2) + c.k + c.v
+}
+
+pub open spec fn body(c: Seq<CellV>) -> Bytes
+    decreases c.len(),
+{
+    if c.len() == 0 {
+        Seq::empty()
+    } else {
+        body(c.drop_last()) + enc_cell(c.last())
+    }
+}
+
+pub open spec fn kind(leaf: bool) -> u8 {
+    if leaf {
+        1
+    } else {
+        2
+    }
+}
+
+pub open spec fn head(leaf: bool, n: nat) -> Bytes {
+    seq![kind(leaf), 0u8] + le_bytes(n, 2)
+}
+
+/// The page that holds a node of at most `CAP` bytes of cells.
+pub open spec fn enc(leaf: bool, c: Seq<CellV>) -> Bytes {
+    head(leaf, c.len()) + body(c) + Seq::new((CAP - size(c)) as nat, |i: int| 0u8)
+}
+
+pub proof fn lemma_cell_len(c: CellV)
+    ensures
+        enc_cell(c).len() == csz(c),
+{
+    lemma_le_len(c.k.len(), 2);
+    lemma_le_len(c.v.len(), 2);
+}
+
+pub proof fn lemma_body_len(c: Seq<CellV>)
+    ensures
+        body(c).len() == size(c),
+    decreases c.len(),
+{
+    if c.len() > 0 {
+        lemma_body_len(c.drop_last());
+        lemma_cell_len(c.last());
+    }
+}
+
+/// Where cell `i` lies in the body.
+pub proof fn lemma_body_at(c: Seq<CellV>, i: int)
+    requires
+        0 <= i < c.len(),
+    ensures
+        size(c.take(i)) + csz(c[i]) == size(c.take(i + 1)),
+        size(c.take(i + 1)) <= size(c),
+        body(c).len() == size(c),
+        body(c).subrange(size(c.take(i)) as int, size(c.take(i + 1)) as int) == enc_cell(c[i]),
+    decreases c.len(),
+{
+    let d = c.drop_last();
+    lemma_size_take(c, i);
+    lemma_body_len(c);
+    lemma_body_len(d);
+    lemma_cell_len(c.last());
+    if i == c.len() - 1 {
+        assert(c.take(i) =~= d);
+        assert(c.take(i + 1) =~= c);
+        assert(body(c).subrange(size(d) as int, size(c) as int) =~= enc_cell(c[i]));
+    } else {
+        lemma_body_at(d, i);
+        assert(d.take(i) =~= c.take(i));
+        assert(d.take(i + 1) =~= c.take(i + 1));
+        assert(body(c).subrange(size(c.take(i)) as int, size(c.take(i + 1)) as int) =~= body(d).subrange(
+            size(c.take(i)) as int,
+            size(c.take(i + 1)) as int,
+        ));
+    }
+}
+
+/// A page's parts.
+pub proof fn lemma_enc(leaf: bool, c: Seq<CellV>)
+    requires
+        size(c) <= CAP,
+    ensures
+        enc(leaf, c).len() == PAGE,
+        enc(leaf, c)[0] == kind(leaf),
+        enc(leaf, c).subrange(2, 4) == le_bytes(c.len(), 2),
+        enc(leaf, c).subrange(4, 4 + size(c) as int) == body(c),
+{
+    lemma_body_len(c);
+    lemma_le_len(c.len(), 2);
+    assert(enc(leaf, c).subrange(2, 4) =~= le_bytes(c.len(), 2));
+    assert(enc(leaf, c).subrange(4, 4 + size(c) as int) =~= body(c));
+}
+
+proof fn lemma_cell_parts(c: CellV)
+    ensures
+        ({
+            let (z, n, w) = (enc_cell(c), c.k.len() as int, csz(c) as int);
+            &&& z.len() == w
+            &&& z.subrange(0, 2) == le_bytes(c.k.len(), 2)
+            &&& z.subrange(2, 4) == le_bytes(c.v.len(), 2)
+            &&& z.subrange(4, 4 + n) == c.k
+            &&& z.subrange(4 + n, w) == c.v
+        }),
+{
+    let (z, n, w) = (enc_cell(c), c.k.len() as int, csz(c) as int);
+    lemma_le_len(c.k.len(), 2);
+    lemma_le_len(c.v.len(), 2);
+    assert(z.subrange(0, 2) =~= le_bytes(c.k.len(), 2));
+    assert(z.subrange(2, 4) =~= le_bytes(c.v.len(), 2));
+    assert(z.subrange(4, 4 + n) =~= c.k);
+    assert(z.subrange(4 + n, w) =~= c.v);
+}
+
+pub proof fn lemma_enc_cell_at(leaf: bool, c: Seq<CellV>, i: int)
+    requires
+        size(c) <= CAP,
+        0 <= i < c.len(),
+    ensures
+        ({
+            let at = 4 + size(c.take(i)) as int;
+            let (k, v) = (c[i].k, c[i].v);
+            let (n, m) = (k.len() as int, v.len() as int);
+            &&& at + 4 + n + m == 4 + size(c.take(i + 1))
+            &&& at + 4 + n + m <= PAGE
+            &&& enc(leaf, c).subrange(at, at + 2) == le_bytes(k.len(), 2)
+            &&& enc(leaf, c).subrange(at + 2, at + 4) == le_bytes(v.len(), 2)
+            &&& enc(leaf, c).subrange(at + 4, at + 4 + n) == k
+            &&& enc(leaf, c).subrange(at + 4 + n, at + 4 + n + m) == v
+        }),
+{
+    lemma_enc(leaf, c);
+    lemma_body_at(c, i);
+    let e = enc(leaf, c);
+    let at = 4 + size(c.take(i)) as int;
+    let (k, v) = (c[i].k, c[i].v);
+    let (n, m) = (k.len() as int, v.len() as int);
+    let w = csz(c[i]) as int;
+    lemma_le_len(k.len(), 2);
+    lemma_le_len(v.len(), 2);
+    lemma_cell_parts(c[i]);
+    let z = enc_cell(c[i]);
+    let y = e.subrange(at, at + w);
+    assert(y =~= e.subrange(4, 4 + size(c) as int).subrange(at - 4, at - 4 + w));
+    assert(y == z);
+    assert(e.subrange(at, at + 2) =~= y.subrange(0, 2));
+    assert(e.subrange(at + 2, at + 4) =~= y.subrange(2, 4));
+    assert(e.subrange(at + 4, at + 4 + n) =~= y.subrange(4, 4 + n));
+    assert(e.subrange(at + 4 + n, at + w) =~= y.subrange(4 + n, w));
+}
+
+// Code.
+
+pub struct Cell {
+    pub k: Vec<u8>,
+    pub v: Vec<u8>,
+}
+
+impl View for Cell {
+    type V = CellV;
+
+    open spec fn view(&self) -> CellV {
+        CellV { k: self.k@, v: self.v@ }
+    }
+}
+
+pub struct Cells {
+    pub v: Vec<Cell>,
+}
+
+impl View for Cells {
+    type V = Seq<CellV>;
+
+    open spec fn view(&self) -> Seq<CellV> {
+        self.v@.map_values(|c: Cell| c@)
+    }
+}
+
+impl Cells {
+    pub fn new() -> (r: Cells)
+        ensures
+            r@ == Seq::<CellV>::empty(),
+    {
+        let r = Cells { v: Vec::new() };
+        assert(r@ =~= Seq::empty());
+        r
+    }
+
+    pub fn len(&self) -> (n: usize)
+        ensures
+            n == self@.len(),
+    {
+        self.v.len()
+    }
+
+    pub fn push(&mut self, c: Cell)
+        ensures
+            final(self)@ == old(self)@.push(c@),
+    {
+        self.v.push(c);
+        assert(self@ =~= old(self)@.push(c@));
+    }
+
+    pub fn insert(&mut self, i: usize, c: Cell)
+        requires
+            i <= old(self)@.len(),
+        ensures
+            final(self)@ == old(self)@.insert(i as int, c@),
+    {
+        self.v.insert(i, c);
+        assert(self@ =~= old(self)@.insert(i as int, c@));
+    }
+
+    pub fn remove(&mut self, i: usize) -> (c: Cell)
+        requires
+            i < old(self)@.len(),
+        ensures
+            final(self)@ == old(self)@.remove(i as int),
+            c@ == old(self)@[i as int],
+    {
+        let c = self.v.remove(i);
+        assert(self@ =~= old(self)@.remove(i as int));
+        c
+    }
+
+    pub fn append(&mut self, mut o: Cells)
+        ensures
+            final(self)@ == old(self)@ + o@,
+    {
+        let ghost b = o@;
+        self.v.append(&mut o.v);
+        assert(self@ =~= old(self)@ + b);
+    }
+
+    /// Cuts the cells from `i` on off.
+    pub fn split_off(&mut self, i: usize) -> (r: Cells)
+        requires
+            i <= old(self)@.len(),
+        ensures
+            final(self)@ == old(self)@.take(i as int),
+            r@ == old(self)@.skip(i as int),
+    {
+        let r = Cells { v: self.v.split_off(i) };
+        assert(self@ =~= old(self)@.take(i as int));
+        assert(r@ =~= old(self)@.skip(i as int));
+        r
+    }
+
+    /// How many cells have a key at or before `key`.
+    pub fn find(&self, key: &[u8]) -> (n: usize)
+        requires
+            sorted(self@),
+        ensures
+            n <= self@.len(),
+            forall|j: int| 0 <= j < n ==> lex_le((#[trigger] self@[j]).k, key@),
+            forall|j: int| n <= j < self@.len() ==> lex_lt(key@, (#[trigger] self@[j]).k),
+    {
+        broadcast use order;
+
+        let mut lo: usize = 0;
+        let mut hi: usize = self.v.len();
+        while lo < hi
+            invariant
+                lo <= hi <= self@.len(),
+                self@.len() == self.v@.len(),
+                sorted(self@),
+                forall|j: int| 0 <= j < lo ==> lex_le((#[trigger] self@[j]).k, key@),
+                forall|j: int| hi <= j < self@.len() ==> lex_lt(key@, (#[trigger] self@[j]).k),
+            decreases hi - lo,
+        {
+            let mid = lo + (hi - lo) / 2;
+            let ghost c = self@[mid as int];
+            assert(c == self.v@[mid as int]@);
+            if less(key, self.v[mid].k.as_slice()) {
+                assert forall|j: int| mid <= j < self@.len() implies lex_lt(key@, (#[trigger] self@[j]).k) by {
+                    assert(lex_lt(key@, c.k));
+                    if j != mid {
+                        assert(lex_lt(self@[mid as int].k, self@[j].k));
+                        lemma_lex_trans(key@, c.k, self@[j].k);
+                    }
+                }
+                hi = mid;
+            } else {
+                assert forall|j: int| 0 <= j <= mid implies lex_le((#[trigger] self@[j]).k, key@) by {
+                    assert(lex_le(c.k, key@));
+                    if j != mid {
+                        assert(lex_lt(self@[j].k, self@[mid as int].k));
+                        if c.k != key@ {
+                            lemma_lex_trans(self@[j].k, c.k, key@);
+                        }
+                    }
+                }
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    pub fn total(&self) -> (n: usize)
+        requires
+            size(self@) <= 0xffff_ffff,
+        ensures
+            n == size(self@),
+    {
+        let mut i: usize = 0;
+        let mut n: usize = 0;
+        assert(self@.take(0) =~= Seq::empty());
+        while i < self.v.len()
+            invariant
+                i <= self.v@.len(),
+                self@.len() == self.v@.len(),
+                n == size(self@.take(i as int)),
+                n <= size(self@) <= 0xffff_ffff,
+            decreases self.v@.len() - i,
+        {
+            proof {
+                lemma_size_take(self@, i as int);
+                assert(self@[i as int] == self.v@[i as int]@);
+            }
+            n = n + 4 + self.v[i].k.len() + self.v[i].v.len();
+            i += 1;
+        }
+        assert(self@.take(i as int) =~= self@);
+        n
+    }
+
+    /// Where to cut an overfull node so that both halves are legal.
+    pub fn split_at(&self, total: usize) -> (m: usize)
+        requires
+            total == size(self@),
+            CAP < total <= CAP + MAX_CELL,
+            forall|i: int| 0 <= i < self@.len() ==> csz(#[trigger] self@[i]) <= MAX_CELL,
+        ensures
+            0 < m < self@.len(),
+            MIN_FILL <= size(self@.take(m as int)) <= CAP,
+            MIN_FILL <= size(self@.skip(m as int)) <= CAP,
+    {
+        let mut i: usize = 0;
+        let mut n: usize = 0;
+        proof {
+            assert(self@.take(0) =~= Seq::empty());
+            assert(self@.take(self@.len() as int) =~= self@);
+        }
+        while 2 * n < total
+            invariant
+                i <= self.v@.len(),
+                self@.len() == self.v@.len(),
+                total == size(self@),
+                self@.take(self@.len() as int) == self@,
+                CAP < total <= CAP + MAX_CELL,
+                n == size(self@.take(i as int)),
+                n <= total,
+                2 * n < total + 2 * MAX_CELL,
+                i == 0 ==> n == 0,
+                forall|i: int| 0 <= i < self@.len() ==> csz(#[trigger] self@[i]) <= MAX_CELL,
+            decreases self.v@.len() - i,
+        {
+            assert(i < self.v.len());
+            proof {
+                lemma_size_take(self@, i as int);
+                assert(self@[i as int] == self.v@[i as int]@);
+            }
+            n = n + 4 + self.v[i].k.len() + self.v[i].v.len();
+            i += 1;
+        }
+        proof {
+            lemma_size_add(self@.take(i as int), self@.skip(i as int));
+            assert(self@ =~= self@.take(i as int) + self@.skip(i as int));
+        }
+        i
+    }
+}
+
+fn extend(out: &mut Vec<u8>, b: &Vec<u8>)
+    ensures
+        final(out)@ == old(out)@ + b@,
+{
+    let mut i: usize = 0;
+    while i < b.len()
+        invariant
+            i <= b.len(),
+            out@ == old(out)@ + b@.take(i as int),
+        decreases b.len() - i,
+    {
+        out.push(b[i]);
+        i += 1;
+        assert(out@ =~= old(out)@ + b@.take(i as int));
+    }
+    assert(b@.take(i as int) =~= b@);
+}
+
+fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
+    requires
+        at + n <= b@.len(),
+    ensures
+        r@ == b@.subrange(at as int, at + n),
+{
+    let mut r: Vec<u8> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            at + n <= b@.len(),
+            r@ == b@.subrange(at as int, at + i),
+        decreases n - i,
+    {
+        assert(at + i < b.len());
+        r.push(b[at + i]);
+        i += 1;
+        assert(r@ =~= b@.subrange(at as int, at + i));
+    }
+    r
+}
+
+pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
+    requires
+        size(c@) <= CAP,
+    ensures
+        r@ == enc(leaf, c@),
+        r@.len() == PAGE,
+{
+    let mut r: Vec<u8> = Vec::with_capacity(PAGE);
+    r.push(if leaf { 1u8 } else { 2u8 });
+    r.push(0u8);
+    put_le(&mut r, c.v.len() as u64, 2);
+    proof {
+        lemma_le_len(c@.len(), 2);
+        assert(r@ =~= head(leaf, c@.len()));
+    }
+    let mut i: usize = 0;
+    assert(c@.take(0) =~= Seq::empty());
+    assert(r@ =~= head(leaf, c@.len()) + body(c@.take(0)));
+    while i < c.v.len()
+        invariant
+            i <= c.v@.len(),
+            c@.len() == c.v@.len(),
+            r@ == head(leaf, c@.len()) + body(c@.take(i as int)),
+        decreases c.v@.len() - i,
+    {
+        let ghost r0 = r@;
+        let ghost x = c@[i as int];
+        assert(x == c.v@[i as int]@);
+        put_le(&mut r, c.v[i].k.len() as u64, 2);
+        put_le(&mut r, c.v[i].v.len() as u64, 2);
+        extend(&mut r, &c.v[i].k);
+        extend(&mut r, &c.v[i].v);
+        i += 1;
+        proof {
+            assert(r@ =~= r0 + enc_cell(x));
+            assert(c@.take(i as int).drop_last() =~= c@.take(i - 1));
+            assert(c@.take(i as int).last() == x);
+            assert(r@ =~= head(leaf, c@.len()) + body(c@.take(i as int)));
+        }
+    }
+    let ghost h = r@;
+    proof {
+        assert(c@.take(i as int) =~= c@);
+        lemma_body_len(c@);
+        lemma_le_len(c@.len(), 2);
+    }
+    while r.len() < PAGE
+        invariant
+            h.len() == HDR + size(c@),
+            h.len() <= r@.len() <= PAGE,
+            r@ == h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8),
+        decreases PAGE - r@.len(),
+    {
+        r.push(0u8);
+        assert(r@ =~= h + Seq::new((r@.len() - h.len()) as nat, |i: int| 0u8));
+    }
+    assert(r@ =~= enc(leaf, c@));
+    r
+}
+
+pub fn decode(b: &Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>) -> (r: (bool, Cells))
+    requires
+        b@ == enc(leaf, c),
+        size(c) <= CAP,
+    ensures
+        r.0 == leaf,
+        r.1@ == c,
+{
+    proof {
+        lemma_enc(leaf, c);
+        lemma_size_len(c);
+        lemma_p256();
+    }
+    let l = b[0] == 1;
+    let n = get_le(b, 2, 2, Ghost(c.len() as u64)) as usize;
+    let mut r = Cells::new();
+    let mut at: usize = 4;
+    let mut i: usize = 0;
+    assert(c.take(0) =~= Seq::empty());
+    while i < n
+        invariant
+            i <= n == c.len(),
+            b@ == enc(leaf, c),
+            b@.len() == PAGE,
+            size(c) <= CAP,
+            at == 4 + size(c.take(i as int)),
+            r@ == c.take(i as int),
+        decreases n - i,
+    {
+        let ghost x = c[i as int];
+        proof {
+            lemma_enc_cell_at(leaf, c, i as int);
+            lemma_p256();
+        }
+        let kl = get_le(b, at, 2, Ghost(x.k.len() as u64)) as usize;
+        let vl = get_le(b, at + 2, 2, Ghost(x.v.len() as u64)) as usize;
+        let k = slice(b, at + 4, kl);
+        let v = slice(b, at + 4 + kl, vl);
+        let cell = Cell { k, v };
+        assert(cell@ == x);
+        r.push(cell);
+        at = at + 4 + kl + vl;
+        i += 1;
+        assert(r@ =~= c.take(i as int));
+    }
+    assert(c.take(i as int) =~= c);
+    (l, r)
+}
+
+} // verus!
