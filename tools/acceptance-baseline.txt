@@ -2,7 +2,5 @@
 # One path-independent key per line (tools/acceptance.py pinned_keys: crate::Type::fn, or crate::fn for a free fn whose name is unique in its crate), or `KEY split-of PARENT`. The baseline only shrinks: delete a line when its fn gains the clause.
 h3::validate_request
 h3::decode_lines_bounded
-quic::Connection::on_cid_frame
-quic::Connection::on_frame_b split-of quic::Connection::on_frame
 quic::Connection::on_frames_b split-of quic::Connection::on_frames
 quic::Connection::on_packet_b split-of quic::Connection::on_packet

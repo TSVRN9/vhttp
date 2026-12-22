@@ -401,6 +401,30 @@ impl Streams {
         }
     }
 
+    /// `recv_allowed_err`'s reasons are the RFC's triggers over the connection (§4.1, §4.5), so a judged frame with one
+    /// always fails (`theorem_stream_fc`).
+    pub proof fn lemma_recv_allowed_fails(&self, f: SpecFrame, c: u64)
+        requires
+            self.wf(),
+            self.fc_judged(f),
+            recv_allowed_err(
+                self.rx_window(frame_stream_id(f)->0),
+                self.rx_trace(frame_stream_id(f)->0),
+                frame_end(f),
+                0,
+                frame_final(f),
+                self.conn_room() as nat,
+                c,
+            ),
+        ensures
+            rx_outcome(*self, f) is Err,
+    {
+        self.lemma_conn_credit();
+        self.theorem_stream_fc(f);
+        reveal(flow_trigger);
+        reveal(recv_allowed_err);
+    }
+
     /// Rule 5 for the receive path: an error `rx_outcome` gives is one `recv_allowed_err` allows the frame, a RESET_STREAM
     /// judged as a FIN at its Final Size.
     pub proof fn lemma_rx_outcome_err(&self, f: SpecFrame)

@@ -167,3 +167,5 @@ ACQ-sign 6538dcbd6d4ed08a
 ACQ-varint 8590c6e51229e1ad
 ACQ-varint_value b73a7bc3e6a718fa
 ACQ-alpn 7bec54d61c70cce3
+ACQ-conn_frame 7cfee77ebc1a9e27
+ACQ-conn_stream d93c3ed935cdbe0c

@@ -2108,6 +2108,9 @@ impl Connection {
             final(self).close_carried(r),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
+            // C7, both ways: the frame is refused iff its kind's RFC rule says so, with that rule's code.
+            r matches Err(c) ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c),
+            (exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c)) ==> r is Err,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
@@ -2192,6 +2195,13 @@ impl Connection {
             },
         };
         proof {
+            if exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c) {
+                let c = choose|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c);
+                assert(f@ is NewConnectionId || f@ is RetireConnectionId
+                    ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c));
+                assert(is_stream_layer_frame(f@)
+                    ==> super::rx_frames::allowed_conn_stream_err(old(self).streams->0, f@, c));
+            }
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
                 Connection::lemma_rx_cut(*old(self), *self);

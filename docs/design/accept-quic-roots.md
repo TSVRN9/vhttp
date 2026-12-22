@@ -2,7 +2,7 @@
 
 Status: a proposal for the reviewer. `tools/rfc-quantity-allow.txt` and `ALLOW_DIGEST` are unchanged, so
 `scripts/rfc-quantity.sh` fails from the commit that adds these predicates until the lines below are reviewed and written:
-no `root` line for the 13 predicates here. No other root's lines or digest change.
+no `root` line for the 15 predicates here. No other root's lines or digest change.
 
 Each predicate's body is one RFC function applied to the bytes or values received, so most need one `call` line. Method
 reads take no line; they carry `// rfc-quantity:` comments in the source.
@@ -11,11 +11,11 @@ reads take no line; they carry `// rfc-quantity:` comments in the source.
 
 1. Append the lines below (tab-separated, in this order) to `tools/rfc-quantity-allow.txt`.
 2. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`; with exactly these lines added to
-   today's list it is `ef3bfe8bda8190d10bd6e6531e8d33fc3343d3bad56e3df9f0bf3c9e0470e0c0`.
+   today's list it is `9b2ff97399ff945168c1e743043934d40f9966b41e1b6339b2b7351837af1c5b`.
 3. A `root` digest covers the text of every fn the predicate reaches. If a merge changed any, re-review and recompute it with
    `--print-digest ROOT`.
 
-Tried with `--allow` and `--allow-digest` on a scratch copy of the list: `rfc-quantity: ok (61 allowed predicates, 89 spec fns read, 305 allowlist lines, 0 open reads in 0 lines)`, exit 0.
+Tried with `--allow` and `--allow-digest` on a scratch copy of the list: `rfc-quantity: ok (63 allowed predicates, 91 spec fns read, 328 allowlist lines, 0 open reads in 0 lines)`, exit 0.
 
 ## Lines
 
@@ -69,4 +69,27 @@ root	wire::allowed_varint_err	a24eadb1a13928fb017de0e9a660c134c4496a6b92e3fd8b15
 name	wire::allowed_varint_value_err	wire::allowed_varint_value_err	v	the value to encode, against the largest a varint holds, 2^62 - 1 (RFC 9000 §16)
 name	wire::allowed_varint_value_err	wire::allowed_varint_value_err	e.kind	the serializer's reason, no wire quantity: the value has no encoding (RFC 9000 §16)
 root	wire::allowed_varint_value_err	64023793d53a7f4e396c895b2fe5ca482a2b555097b6b2f90cd5d746846078be
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_ack_largest_err	an ACK whose Largest Acknowledged is no packet sent in its space, its own root (RFC 9000 §13.1)
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::crypto_allowed_err	CRYPTO data past the buffer, its own root (RFC 9000 §7.5)
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_new_cid_err	the NEW_CONNECTION_ID rules, its own root (RFC 9000 §5.1.1, §19.15)
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_retire_cid_err	the RETIRE_CONNECTION_ID rules, its own root (RFC 9000 §19.16)
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_conn_stream_err	the stream-layer rules, its own root (RFC 9000 §4, §19)
+call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::is_stream_layer_frame	whether the frame is one of the stream or flow-control frames (RFC 9000 §19.4, §19.5, §19.8-§19.14)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	c	the connection error code returned, a transport error code of RFC 9000 §20.1
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	f	the frame received (RFC 9000 §19)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	offset	the CRYPTO frame Offset field (RFC 9000 §19.6)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	data	the CRYPTO frame Crypto Data field (RFC 9000 §19.6)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	seq	the Sequence Number field of the CID frame (RFC 9000 §19.15, §19.16)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	retire_prior_to	the Retire Prior To field (RFC 9000 §19.15)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	cid	the Connection ID field (RFC 9000 §19.15)
+name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	reset_token	the Stateless Reset Token field (RFC 9000 §19.15)
+root	quic::allowed_conn_frame_err	e2c9e4f9cd7078951115c227040c9a00cd639a5003d24a1dddbddf4c9b37c0e4
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::stream_check_allowed_err	the direction, creation and limit table, its own root (RFC 9000 §4.6, §19.4-§19.13)
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::recv_allowed_err	the flow-control and final-size rules, its own root (RFC 9000 §4.1, §4.5)
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_stream_id	the Stream ID field of a frame that has one (RFC 9000 §19.4-§19.13)
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_recv_in	whether the frame reaches a receiving part: STREAM or RESET_STREAM (RFC 9000 §3.2)
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_end	a STREAM frame's Offset plus Length, a RESET_STREAM's Final Size (RFC 9000 §4.5, §19.4, §19.8)
+call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_final	whether the frame gives the final size: the FIN bit, or RESET_STREAM (RFC 9000 §4.5)
+name	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	id	the frame's Stream ID (RFC 9000 §19.4-§19.13)
+root	quic::allowed_conn_stream_err	1c2f54347faec05a1598550e27f5a0ce04244e3f7fccaee82648b29d5895cc42
 ```
