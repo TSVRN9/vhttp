@@ -189,4 +189,40 @@ pub proof fn lemma_rest_finding(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: 
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# Receivers
+//# SHOULD ignore any subsequent packets with a different Destination
+//# Connection ID than the first packet in the datagram.
+/// MM-51: a datagram whose first packet names connection `x` may begin another, `y`, with a later packet of another ID, and
+/// both count its bytes: twice what came, so six times may go to an address not validated.
+pub proof fn lemma_counted_twice(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life, at: int, off: nat, c: Seq<u8>, p: SpecPlain)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        dcid_of(ev_data(h[at])) == Some(c),
+        names(h, cfg, x, at, c),
+        p.kind is Initial && p.dcid == y.odcid && p.dcid.len() >= 8 && p.dcid != c,
+        opened_ok(h, cfg, y, Seq::empty(), at, off, 0, 0, p),
+        y.acts.len() > 0 && y.acts[0] == (Act::Opened { at, off, gen: 0, seen: 0, p }),
+    ensures
+        act_ok(h, cfg, y, Seq::empty(), y.acts[0]),
+        bytes_from(h, cfg, x, (at + 1) as nat, ev_peer(h[at])) == bytes_from(h, cfg, x, at as nat, ev_peer(h[at])) + ev_data(h[at]).len(),
+        bytes_from(h, cfg, y, (at + 1) as nat, ev_peer(h[at])) == bytes_from(h, cfg, y, at as nat, ev_peer(h[at])) + ev_data(h[at]).len(),
+{
+}
+
+/// The same, for `account::lemma_account_findings`.
+pub proof fn lemma_twice_finding(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life, at: int, off: nat, c: Seq<u8>, p: SpecPlain)
+{
+    if 0 <= at < h.len() && h[at] is Recv && dcid_of(ev_data(h[at])) == Some(c) && names(h, cfg, x, at, c) && p.kind is Initial && p.dcid == y.odcid
+        && p.dcid.len() >= 8 && p.dcid != c && opened_ok(h, cfg, y, Seq::empty(), at, off, 0, 0, p) && y.acts.len() > 0 && y.acts[0] == (
+    Act::Opened { at, off, gen: 0, seen: 0, p }) {
+        lemma_counted_twice(h, cfg, x, y, at, off, c, p);
+    }
+}
+
 } // verus!

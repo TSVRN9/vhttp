@@ -60,7 +60,7 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at 23985400; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at 2bc0a9be; `turn` ensures its clauses T1, F and G)
 
 Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`):
 
@@ -74,6 +74,7 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-47 | The datagram that begins a connection owes only its first packet: others coalesced in it are passed over, their violations too (`received_ok` asks nothing where `until_tick` is None). | `drops::lemma_first_datagram_rest` | 9000 §12.2 |
 | MM-48 | Too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0: its closing period is due as it begins (`due_at`), while `gone_ok` keeps the state three PTOs. The server may neither sleep nor drop it. | `acts::lemma_refused_birth_wakes` | 9000 §10.2 |
 | MM-50 | Too strict: only a packet of the client's opens a new burst allowance, however long the server waited: no sender that paces fits, nor ours, which opens one when its loss detection timer was due (`rs_timeout_b`). | `timers::lemma_burst_never_over` | 9002 §7.7 |
+| MM-51 | A datagram whose first packet names one connection may begin another with a later packet of another ID, and both count its bytes: six times may go to an address not validated (new in 2bc0a9be: before, a connection began at offset 0). | `drops::lemma_counted_twice` | 9000 §8.1, §12.2 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
