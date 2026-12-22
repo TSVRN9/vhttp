@@ -12,16 +12,24 @@ What merging the x86 work into the server's branch changes, what it proves by th
 > same exchanges with it: each prefix of the one is a prefix of the other, up to a panic, and as long as the MIR run has a meaning.
 
 An exchange is a system call's number, its scalar arguments, the bytes sent, the result and the bytes received (`eff::io_of`); `mmap` is none.
-`theorem_exact` removes the last condition: if no run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
-claim is `runs_exactly`. Then a statement proved of the source about what the server sends is a statement about the file.
+`theorem_exact` removes the last condition: if no honest run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
+claim is `runs_exactly`.
+
+**What a reader takes from it** is `whole_keep::theorem_keeps`: a property `p` of exchange histories that every run of `rt_start`'s MIR body keeps
+(`keeps(m, i, p)`, which speaks of the MIR alone and rules undefined behaviour out) the file keeps at every step (`file_keeps`): however it is started, whatever the kernel answers, until a
+panic, which it reports before it exits. The proof also shows that some environment answers as the kernel did, so `same_io`, which speaks of each such
+environment, is never empty.
 
 | Hypothesis | Meaning | Who shows it of the shipped file |
 |---|---|---|
 | `boot_ok(img, t)` | `_start` reaches `rt_start` in a loaded image, with the records zero | `whole::check_start`, proved, run by `tests/image.rs`: **holds** |
 | `main_refines(img, m, t, i, stk)` | the row of `rt_start`: from every entry `_start` can make, the exchanges of its MIR body | open, and the only one: no function that makes system calls has a row yet, and the server loops for ever (`cl-x86-live`) |
 | `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
+| **no read strips provenance**, a part of `defined` and `keeps`, and of what `runs_as_mir` is silent after | `EEnv::whole` (set by `whole::env_of`) makes undefined a typed read from memory in which a byte of a pointer becomes a number (`sem_eff_ev::stripped`). Rust defines such a read, so until this row is closed `main_refines` says nothing of the shipped server from the first one on | **open**. To close it: a check, proved in Verus and run on the shipped MIR, that no body reachable from `rt_start` makes such a read, or that its result is never used, so that the hypothesis comes from the checker and not from the reader. Tested only: of the programs of `eff-check` only the two written for it lose their result under the flag |
 
-`check_start` also proves that the kernel can start the file so (`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
+`check_start` returns true only if all of this holds of the file but the two open hypotheses (`start_right`). It takes the row of `rt_start` in either form:
+`main_refines`, or `ef_begin::begin_ok`, which `check_begin` decides on the dump, with `ef_begin::stepped`, which a check of all pieces is to give. It also proves that the kernel can start the file so
+(`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
 That `m` is the dump of the build and `m.insts[i]` its `os_static::rt_start` is for the gate to check that will run the rows (§2).
 
 The rest of the claim is in the definitions, to be read as part of it:
@@ -56,10 +64,10 @@ so that every source theorem carries over without being stated again.
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
 | `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
-| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | stated (`eff_abi`, design §7.4); the row of `rt_start` gives `main_refines` (`eff_whole`). `tv` does not check such rows yet |
-| Rows for all functions `main` reaches | open. The census (design §8) is the measure: 13 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
+| One simulation for everything below `rt_start` that allocates, makes system calls or never returns | the theorem is proved: `ef_sim::theorem_main` gives `main_refines`, and `ef_begin` its first pair, from a relation closed under finite pieces of both runs, and `check_start` hands it on. The checker of pieces is stages E2 to E7 of `calls.md` §2.1. There is no claim per function with effects: it would need a call rule, joined environments and an account of functions that never return |
+| Every function `main` reaches, as a row or as pieces | open. The census (design §8) is the measure: 14 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
-| `main`'s own row | open (`cl-x86-live`) |
+| From the server's theorem to `keeps(m, i, p)` | open, and stated here only. `rt_start` does not return, so `ctmir::contract::meets` says nothing of it: `ensures` is never reached. What Verus does show of an endless program is that each call's `requires` holds when it is made. So `p` has to stand in the `requires` of the one wrapper that makes system calls (`rt::sys::Wrap::sys6`, whose token `Kern` already holds the log of exchanges), and the premise of `source.md` §1 needs a second clause: in every run, each call of a function with a contract is made with its `requires` true, for some ghost arguments. `shell::io::Io` has no `requires`, on purpose; giving it one, `p` of the history with the datagram added, is a change to the server's crates and the coordinator's to order |
 
 **The static build becomes the shipped one before the rows are complete.** It removes std, libc and the loader from what runs, whatever the state of the
 rows, and the rows are of its bytes. That is the coordinator's switch (§3).

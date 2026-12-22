@@ -1,5 +1,6 @@
 //! Terminators, calls and entry frames of `tv_mir`.
 use crate::tv_mir::*;
+use crate::tv_mir_loc::{read_loc, write_loc, x_loc};
 use crate::tv_mir_int::*;
 use crate::tv_mir_rv::*;
 use crate::tv_mir_val::*;
@@ -39,7 +40,7 @@ pub open spec fn term_at(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, s
             ST::Sw { d, br, other } => k == sw_to(br@, other, val(n1, q, d)) && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e),
             ST::Call { j, cf, to } => k == to && fuel > 0
                 && (mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) matches Out::Done(g, e1, _)
-                    && (after_call(t, sframe(n1, q, f1), g) matches Some((f3, e2))
+                    && (after_call(m, t, sframe(n1, q, f1), g) matches Some((f3, e2))
                         && f3 == f2 && sevs(n1, q, es1) + e1 + e2 == sevs(n0, q, es0) + e)),
             ST::Ret | ST::Dead => false,
         },
@@ -258,62 +259,40 @@ fn e_drop(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
 
 // ---- entry ----
 
-/// The entry frame of `i` on `args`, none of whose parameters is `&mut`.
-pub open spec fn entry_of(m: MirCrate, i: nat, a0: Arena, args: Seq<SV>, a1: Arena, f: SF) -> bool {
-    forall|q: Rho, sl: Seq<Val>| sl.len() == args.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
-        sframe(a1.ns@, q, f) == #[trigger] mir_entry(m, i, svals(a0.ns@, q, args), sl)
+/// The entry frame of `i` on `args`, the slots of its `&mut` parameters holding `sls`.
+pub open spec fn entry_of(m: MirCrate, i: nat, a: Arena, args: Seq<SV>, sls: Seq<SV>, f: SF) -> bool {
+    forall|q: Rho| #[trigger] sframe(a.ns@, q, f) == mir_entry(m, i, svals(a.ns@, q, args), svals(a.ns@, q, sls))
 }
 
-/// No parameter of `b` is `&mut`.
-pub open spec fn no_mut(m: MirCrate, b: Body) -> bool {
-    forall|k: int| 1 <= k <= b.arg_count ==> !is_mut_ref(m, #[trigger] b.locals@[k].ty)
-}
-
-fn x_no_mut(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: bool)
-    requires tabs_ok(*m, *tb), b.arg_count < b.locals@.len(),
-    ensures r ==> no_mut(*m, *b),
-{
-    let n = b.locals.len();
-    let mut k: usize = 1;
-    while k <= b.arg_count
-        invariant
-            tabs_ok(*m, *tb), n == b.locals@.len(), b.arg_count < n, 1 <= k <= b.arg_count + 1,
-            forall|j: int| 1 <= j < k ==> !is_mut_ref(*m, #[trigger] b.locals@[j].ty),
-        decreases b.arg_count + 1 - k,
-    {
-        if t_is_mut_ref(m, tb, b.locals[k].ty) { return false; }
-        k += 1;
-    }
-    true
-}
-
-/// The entry frame; the arena is not touched.
-pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>) -> (r: Option<(SF, usize)>)
-    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@),
-    ensures r matches Some((f, _)) ==> sf_in(a.ns@, f) && entry_of(*m, i as nat, *a, args@, *a, f)
+/// The entry frame: a `&mut` parameter is the location of its slot.
+pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>, sls: Vec<SV>) -> (r: Option<SF>)
+    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@), svs_in(a.ns@, sls@),
+    ensures r matches Some(f) ==> sf_in(a.ns@, f) && f.slots@ == sls@ && entry_of(*m, i as nat, *a, args@, sls@, f)
         && inst_body(*m, i as nat) is Some && args@.len() == inst_body(*m, i as nat)->Some_0.arg_count,
 {
     let b = match t_inst_body(m, tb, i) { Some(b) => b, None => return None };
     let n = b.locals.len();
-    if args.len() != b.arg_count || b.arg_count >= n || !x_no_mut(m, tb, b) { return None; }
+    if args.len() != b.arg_count || b.arg_count >= n { return None; }
     let mut locals: Vec<SV> = Vec::new();
     let mut k: usize = 0;
     while k < n
         invariant
             tabs_ok(*m, *tb), n == b.locals@.len(), args@.len() == b.arg_count, b.arg_count < n, k <= n, locals@.len() == k,
-            svs_in(a.ns@, args@), svs_in(a.ns@, locals@), no_mut(*m, *b),
+            svs_in(a.ns@, args@), svs_in(a.ns@, locals@),
             forall|q: Rho, j: int| 0 <= j < k ==> #[trigger] sval(a.ns@, q, locals@[j]) == entry_local(*m, *b, svals(a.ns@, q, args@), j),
         decreases n - k,
     {
         let ghost l0 = locals@;
         let v = if 1 <= k && k <= b.arg_count {
-            proof { assert(sv_in(a.ns@, args@[k - 1])); }
-            sv_clone(&args[k - 1])
+            if t_is_mut_ref(m, tb, b.locals[k].ty) { slot_loc(k - 1) } else {
+                proof { assert(sv_in(a.ns@, args@[k - 1])); }
+                sv_clone(&args[k - 1])
+            }
         } else {
             match e_ul_val(m, tb, b.locals[k].ty) { Ok(c) => SV::C(c), Err(_) => return None }
         };
         proof {
-            if 1 <= k <= b.arg_count {
+            if 1 <= k <= b.arg_count && !is_mut_ref(*m, b.locals@[k as int].ty) {
                 assert(sv_same(args@[k - 1], v));
                 assert(sv_in(a.ns@, args@[k - 1]));
             }
@@ -328,79 +307,152 @@ pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>) -> 
                 if j < k {
                     assert(locals@[j] == l0[j]);
                     assert(sval(a.ns@, q, l0[j]) == entry_local(*m, *b, svals(a.ns@, q, args@), j));
-                } else if 1 <= k <= b.arg_count {
+                } else if 1 <= k <= b.arg_count && !is_mut_ref(*m, b.locals@[k as int].ty) {
                     assert(sv_same(args@[k - 1], v));
-                    assert(!is_mut_ref(*m, b.locals@[k as int].ty));
                 }
             }
         }
         k += 1;
     }
-    let mut slots: Vec<SV> = Vec::new();
-    let mut j: usize = 0;
-    while j < args.len()
-        invariant
-            j <= args@.len(), slots@.len() == j, svs_in(a.ns@, slots@),
-            forall|q: Rho, x: int| 0 <= x < j ==> #[trigger] sval(a.ns@, q, slots@[x]) is Unit,
-        decreases args.len() - j,
-    {
-        let ghost s0 = slots@;
-        slots.push(SV::C(CVal::Unit));
-        proof {
-            assert forall|x: int| 0 <= x < slots@.len() implies sv_in(a.ns@, #[trigger] slots@[x]) by {
-                if x < j { assert(slots@[x] == s0[x]); assert(sv_in(a.ns@, s0[x])); }
-            }
-            assert forall|q: Rho, x: int| 0 <= x < j + 1 implies #[trigger] sval(a.ns@, q, slots@[x]) is Unit by {
-                if x < j { assert(slots@[x] == s0[x]); } else { lemma_cv(CVal::Unit); }
-            }
+    let f = SF { locals, slots: sls };
+    proof {
+        assert forall|q: Rho| #[trigger] sframe(a.ns@, q, f) == mir_entry(*m, i as nat, svals(a.ns@, q, args@), svals(a.ns@, q, sls@)) by {
+            assert(sframe(a.ns@, q, f).locals =~= mir_entry(*m, i as nat, svals(a.ns@, q, args@), svals(a.ns@, q, sls@)).locals);
         }
+    }
+    Some(f)
+}
+
+/// The location of slot `j`.
+fn slot_loc(j: usize) -> (r: SV)
+    ensures
+        forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, r) == Val::Mut(ctcore::sem::Loc { root: ctcore::sem::Root::Slot(j as nat), path: seq![] }),
+        forall|ns: Seq<Node>| #[trigger] sv_in(ns, r),
+{
+    let l = ctmir::interp_val::CLoc { root: ctmir::interp_val::CRoot::Slot(j), path: Vec::new() };
+    proof { lemma_cv(CVal::Mut(l)); assert(ctmir::interp_val::pes(l.path@) =~= Seq::empty()); }
+    SV::C(CVal::Mut(l))
+}
+
+/// The slots of a call without `&mut` parameters.
+pub fn units(n: usize) -> (r: Vec<SV>)
+    ensures r@.len() == n, forall|ns: Seq<Node>| #[trigger] svs_in(ns, r@), forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, r@) == Seq::new(n as nat, |k: int| Val::Unit),
+{
+    let mut r: Vec<SV> = Vec::new();
+    let mut j: usize = 0;
+    while j < n
+        invariant j <= n, r@.len() == j, forall|x: int| 0 <= x < j ==> #[trigger] r@[x] == SV::C(CVal::Unit),
+        decreases n - j,
+    {
+        r.push(SV::C(CVal::Unit));
         j += 1;
     }
-    let f = SF { locals, slots };
     proof {
-        assert forall|q: Rho, sl: Seq<Val>| sl.len() == args@.len() && (forall|x: int| 0 <= x < sl.len() ==> sl[x] is Unit) implies
-            sframe(a.ns@, q, f) == #[trigger] mir_entry(*m, i as nat, svals(a.ns@, q, args@), sl) by {
-            let e = mir_entry(*m, i as nat, svals(a.ns@, q, args@), sl);
-            assert(sframe(a.ns@, q, f).locals =~= e.locals);
-            assert forall|x: int| 0 <= x < sl.len() implies sframe(a.ns@, q, f).slots[x] == sl[x] by {
-                assert(sval(a.ns@, q, f.slots@[x]) is Unit);
-            }
-            assert(sframe(a.ns@, q, f).slots =~= e.slots);
-        }
+        lemma_cv(CVal::Unit);
+        assert forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, r@) == Seq::new(n as nat, |k: int| Val::Unit) by { assert(svals(ns, q, r@) =~= Seq::new(n as nat, |k: int| Val::Unit)); }
     }
-    Some((f, b.arg_count))
+    r
 }
 
 // ---- calls ----
 
-/// Without `&mut` parameters nothing is written back.
-proof fn lemma_no_write_back(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>, cs: Seq<Val>, n: nat)
-    requires no_mut(m, cb), n <= vs.len(), vs.len() == cb.arg_count, cb.arg_count < cb.locals@.len(),
-    ensures write_back(m, cb, fr, vs, cs, n) == Some(fr),
-    decreases n,
+/// The slots a call of `cb` enters with: what its `&mut` arguments point to.
+fn e_slots(m: &MirCrate, tb: &Tabs, cb: &Body, Ghost(ns): Ghost<Seq<Node>>, f: &SF, vs: &Vec<SV>) -> (r: Option<Vec<SV>>)
+    requires tabs_ok(*m, *tb), sf_in(ns, *f), svs_in(ns, vs@), vs@.len() < cb.locals@.len(),
+    ensures r matches Some(us) ==> svs_in(ns, us@) && forall|q: Rho| #[trigger] svals(ns, q, us@) == call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@)),
 {
-    if n > 0 {
-        lemma_no_write_back(m, cb, fr, vs, cs, (n - 1) as nat);
-        assert(!is_mut_ref(m, cb.locals@[n as int].ty));
+    let mut us: Vec<SV> = Vec::new();
+    let mut k: usize = 0;
+    while k < vs.len()
+        invariant
+            k <= vs@.len() < cb.locals@.len(), us@.len() == k, tabs_ok(*m, *tb), sf_in(ns, *f), svs_in(ns, us@),
+            forall|q: Rho, j: int| 0 <= j < k ==> #[trigger] sval(ns, q, us@[j]) == call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@))[j],
+        decreases vs@.len() - k,
+    {
+        let ghost u0 = us@;
+        proof { lemma_cv(CVal::Unit); }
+        let v = if t_is_mut_ref(m, tb, cb.locals[k + 1].ty) {
+            let l = match &vs[k] { SV::C(CVal::Mut(l)) => l, _ => return None };
+            proof { lemma_cv(CVal::Mut(*l)); }
+            match read_loc(Ghost(ns), f, l) { Some(v) => v, None => return None }
+        } else { SV::C(CVal::Unit) };
+        us.push(v);
+        proof {
+            assert forall|j: int| 0 <= j < us@.len() implies sv_in(ns, #[trigger] us@[j]) by { if j < k { assert(us@[j] == u0[j]); assert(sv_in(ns, u0[j])); } }
+            assert forall|q: Rho, j: int| 0 <= j < k + 1 implies #[trigger] sval(ns, q, us@[j]) == call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@))[j] by {
+                if j < k { assert(us@[j] == u0[j]); assert(sval(ns, q, u0[j]) == call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@))[j]); }
+                else { assert(svals(ns, q, vs@)[j] == sval(ns, q, vs@[j])); }
+            }
+        }
+        k += 1;
     }
+    proof {
+        assert forall|q: Rho| #[trigger] svals(ns, q, us@) == call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@)) by {
+            assert(svals(ns, q, us@) =~= call_slots(*m, *cb, sframe(ns, q, *f), svals(ns, q, vs@)));
+        }
+    }
+    Some(us)
 }
 
-/// A body call of `j` without `&mut` parameters or mark, the callee's entry frame being `cf`.
-proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame,
+/// The callee's final slots `cs`, written back to the locations among its arguments `vs`.
+fn e_back(m: &MirCrate, tb: &Tabs, cb: &Body, Ghost(ns): Ghost<Seq<Node>>, f: &mut SF, vs: &Vec<SV>, cs: &Vec<SV>) -> (r: bool)
+    requires tabs_ok(*m, *tb), sf_in(ns, *old(f)), svs_in(ns, vs@), svs_in(ns, cs@), vs@.len() < cb.locals@.len(),
+    ensures
+        r ==> sf_in(ns, *final(f)) && forall|q: Rho| (#[trigger] write_back(*m, *cb, sframe(ns, q, *old(f)), svals(ns, q, vs@), svals(ns, q, cs@), vs@.len())) matches Some(f2)
+            ==> f2 == sframe(ns, q, *final(f)),
+{
+    let ghost f0 = *f;
+    let mut k: usize = 0;
+    while k < vs.len()
+        invariant
+            k <= vs@.len() < cb.locals@.len(), tabs_ok(*m, *tb), sf_in(ns, *f), svs_in(ns, vs@), svs_in(ns, cs@), f0 == *old(f),
+            forall|q: Rho| (#[trigger] write_back(*m, *cb, sframe(ns, q, f0), svals(ns, q, vs@), svals(ns, q, cs@), k as nat)) matches Some(f2) ==> f2 == sframe(ns, q, *f),
+        decreases vs@.len() - k,
+    {
+        let ghost f1 = *f;
+        if t_is_mut_ref(m, tb, cb.locals[k + 1].ty) {
+            if k >= cs.len() { return false; }
+            let l = match &vs[k] { SV::C(CVal::Mut(l)) => l, _ => return false };
+            proof { assert(sv_in(ns, cs@[k as int])); }
+            let w = sv_clone(&cs[k]);
+            if !write_loc(Ghost(ns), f, l, w) { return false; }
+            proof {
+                lemma_cv(CVal::Mut(*l));
+                assert forall|q: Rho| true implies ((#[trigger] write_back(*m, *cb, sframe(ns, q, f0), svals(ns, q, vs@), svals(ns, q, cs@), (k + 1) as nat)) matches Some(f2)
+                    ==> f2 == sframe(ns, q, *f)) by {
+                    assert(svals(ns, q, vs@)[k as int] == sval(ns, q, vs@[k as int]) && svals(ns, q, cs@)[k as int] == sval(ns, q, cs@[k as int]));
+                    assert(sv_same(cs@[k as int], w) && sval(ns, q, w) == sval(ns, q, cs@[k as int]));
+                    let _ = write_back(*m, *cb, sframe(ns, q, f0), svals(ns, q, vs@), svals(ns, q, cs@), k as nat);
+                    assert(store(sframe(ns, q, f1), ctmir::interp_val::loc_v(*l), sval(ns, q, w)) == Some(sframe(ns, q, *f)));
+                }
+            }
+        } else {
+            proof {
+                assert forall|q: Rho| true implies ((#[trigger] write_back(*m, *cb, sframe(ns, q, f0), svals(ns, q, vs@), svals(ns, q, cs@), (k + 1) as nat)) matches Some(f2)
+                    ==> f2 == sframe(ns, q, *f)) by {
+                    let _ = write_back(*m, *cb, sframe(ns, q, f0), svals(ns, q, vs@), svals(ns, q, cs@), k as nat);
+                }
+            }
+        }
+        k += 1;
+    }
+    true
+}
+
+/// A body call of `j` without a mark, the callee's entry frame being `cf`.
+proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize, fr: Frame,
     fuel: nat, j: nat, gargs: GenericArgs, vs: Seq<Val>, cf: Frame)
     requires
+        t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. } && g == func && x@ == args && d == dest && k == to,
         callee_of(m, func) == Some((j, gargs)), j < m.insts@.len(), !is_leaf(m, pol, m.insts@[j as int].key@, gargs),
-        inst_body(m, j) is Some, no_mut(m, inst_body(m, j)->Some_0), vs.len() == inst_body(m, j)->Some_0.arg_count,
-        key_mark(m.insts@[j as int]) == ctcore::syntax::Mark::Plain,
+        inst_body(m, j) is Some, key_mark(m.insts@[j as int]) == ctcore::syntax::Mark::Plain,
         eval_ops(m, fr, args, args.len()) matches Some((w, e, k)) ==> w == vs && e == Seq::<Event>::empty(),
-        forall|sl: Seq<Val>| sl.len() == vs.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit)
-            ==> cf == #[trigger] mir_entry(m, j, vs, sl),
+        cf == mir_entry(m, j, vs, call_slots(m, inst_body(m, j)->Some_0, fr, vs)),
     ensures
-        match call_step(m, pol, b, func, args, dest, tb, fr, fuel) {
-            Step::Jump(k, f2, e, _) => k == tb && fuel > 0
+        match call_step(m, pol, b, func, args, dest, to as nat, fr, fuel) {
+            Step::Jump(k, f2, e, _) => k == to && fuel > 0
                 && (mir_run(m, pol, j, cf, (fuel - 1) as nat) matches Out::Done(g, e1, _)
-                    && (eval_place(fr, dest) matches Some((PRes::At(l), e2)) && g.locals.len() > 0 && store(fr, l, g.locals[0]) == Some(f2)
-                        && e == e1 + e2)),
+                    && (after_call(m, t, fr, g) matches Some((f3, e2)) && f3 == f2 && e == e1 + e2)),
             Step::Stop(Out::Done(_, _, _)) => false,
             Step::Stop(_) => true,
         },
@@ -408,26 +460,19 @@ proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, a
     hide(eval_ops);
     hide(eval_place);
     hide(mir_entry);
+    hide(call_slots);
+    hide(args_ok);
+    hide(write_back);
     let cb = inst_body(m, j)->Some_0;
     match (eval_ops(m, fr, args, args.len()), eval_place(fr, dest)) {
         (Some((w, e1, k1)), Some((PRes::At(l), e2))) => {
             assert(e1 == Seq::<Event>::empty() && w == vs);
             if args_ok(m, cb, fr, vs) && fuel > 0 {
-                let sl = call_slots(m, cb, fr, vs);
-                assert forall|k: int| 0 <= k < sl.len() implies sl[k] is Unit by {
-                    assert(!is_mut_ref(m, cb.locals@[k + 1].ty));
-                }
-                assert(cf == mir_entry(m, j, vs, sl));
                 match mir_run(m, pol, j, cf, (fuel - 1) as nat) {
                     Out::Done(g, e, s) => {
-                        lemma_no_write_back(m, cb, fr, vs, g.slots, vs.len());
                         lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
                         assert(mark_ev(ctcore::syntax::Mark::Plain, vs) + e =~= e);
                         assert(Seq::<Event>::empty() + e + e2 =~= e + e2);
-                        if g.locals.len() > 0 && mut_free(g.locals[0]) {
-                            assert(return_to(m, cb, fr, vs, g) == Some((g.locals[0], fr)));
-                            assert(body_call(m, pol, j, cb, vs, fr, fuel) is Ok);
-                        }
                     },
                     _ => {},
                 }
@@ -444,11 +489,9 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
         t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. }
             && g == func && x@ == args && d == dest && k == to,
         callee_of(m, func) == Some((j as nat, gargs)), j < m.insts@.len(), !is_leaf(m, cpol(pol), m.insts@[j as int].key@, gargs),
-        inst_body(m, j as nat) is Some, no_mut(m, inst_body(m, j as nat)->Some_0), vs.len() == inst_body(m, j as nat)->Some_0.arg_count,
-        key_mark(m.insts@[j as int]) == ctcore::syntax::Mark::Plain,
+        inst_body(m, j as nat) is Some, key_mark(m.insts@[j as int]) == ctcore::syntax::Mark::Plain,
         eval_ops(m, sframe(n0, q, f), args, args.len()) matches Some((w, e, k)) ==> w == vs && e == Seq::<Event>::empty(),
-        forall|sl: Seq<Val>| sl.len() == vs.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit)
-            ==> sframe(n1, q, cf) == #[trigger] mir_entry(m, j as nat, vs, sl),
+        sframe(n1, q, cf) == mir_entry(m, j as nat, vs, call_slots(m, inst_body(m, j as nat)->Some_0, sframe(n0, q, f), vs)),
         sframe(n1, q, f) == sframe(n0, q, f), sevs(n1, q, es) == sevs(n0, q, es),
     ensures term_at(m, pol, b, t, ST::Call { j, cf, to }, n0, f, es, n1, f, es, q, fuel),
 {
@@ -460,15 +503,16 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
     hide(eval_ops);
     hide(inst_body);
     hide(call_step);
+    hide(call_slots);
     hide(mir_run);
     hide(is_leaf);
-    hide(no_mut);
+    hide(after_call);
     let (fr, cp, c) = (sframe(n0, q, f), cpol(pol), sframe(n1, q, cf));
-    lemma_body_call(m, cp, b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, c);
+    lemma_body_call(m, cp, b, t, func, args, dest, to, fr, fuel, j as nat, gargs, vs, c);
     lemma_step_call(m, cp, b, t, func, args, dest, to, fr, fuel);
     if let Step::Jump(k, f2, e, _) = call_step(m, cp, b, func, args, dest, to as nat, fr, fuel) {
         let (g, e1) = (mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_0, mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_1);
-        let e2 = eval_place(fr, dest)->Some_0.1;
+        let e2 = after_call(m, t, fr, g)->Some_0.1;
         assert(sevs(n1, q, es) + e1 + e2 =~= sevs(n0, q, es) + (e1 + e2));
     }
 }
@@ -498,12 +542,15 @@ fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
     hide(val);
     hide(eval_ops);
     hide(mir_entry);
+    hide(call_slots);
     hide(sevs);
     let marked = !matches!(x_key_mark(&m.insts[j]), ctcore::syntax::Mark::Plain);
     if marked { return None; }
-    let (cf, _) = match e_entry(m, tb, j, a, &vs) { Some(x) => x, None => return None };
     let cb = match t_inst_body(m, tb, j) { Some(b) => b, None => return None };
-    if cb.arg_count >= cb.locals.len() || !x_no_mut(m, tb, cb) { return None; }
+    if vs.len() >= cb.locals.len() { return None; }
+    let us = match e_slots(m, tb, cb, Ghost(a.ns@), f, &vs) { Some(us) => us, None => return None };
+    let ghost u = us@;
+    let cf = match e_entry(m, tb, j, a, &vs, us) { Some(x) => x, None => return None };
     let st = ST::Call { j, cf, to };
     proof {
         lemma_sframe_ext(a0, *a, *f);
@@ -513,8 +560,8 @@ fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
             assert(sframe(a.ns@, q, *f) == sframe(a0.ns@, q, *f));
             assert(eval_ops(*m, sframe(a0.ns@, q, *f), args@, args@.len()) matches Some((w, e, k))
                 ==> e == Seq::<Event>::empty() && w == svals(a.ns@, q, vs@));
-            assert forall|sl: Seq<Val>| sl.len() == svals(a.ns@, q, vs@).len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit)
-                implies sframe(a.ns@, q, cf) == #[trigger] mir_entry(*m, j as nat, svals(a.ns@, q, vs@), sl) by {}
+            assert(svals(a.ns@, q, u) == call_slots(*m, *cb, sframe(a.ns@, q, *f), svals(a.ns@, q, vs@)));
+            assert(sframe(a.ns@, q, cf) == mir_entry(*m, j as nat, svals(a.ns@, q, vs@), svals(a.ns@, q, u)));
             lemma_sevs_ext(a0, *a, q, es@);
             lemma_body_term(*m, *pol, *b, *t, *func, args@, *dest, to, j, *gargs, svals(a.ns@, q, vs@), cf, a0.ns@, a.ns@, *f, es@, q, fuel);
         }
@@ -750,28 +797,54 @@ pub fn e_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f:
     }
 }
 
-pub fn e_ret(a: &Arena, f: &mut SF, t: &TerminatorKind, cf: &SF, es: &Vec<SE>) -> (r: bool)
-    requires a.wf(), sf_in(a.ns@, *old(f)), sf_in(a.ns@, *cf), evs_in(a.ns@, es@),
+/// The arena grows by the arguments' terms only: the waiting frame `f` still gives them.
+#[verifier::spinoff_prover]
+pub fn e_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &TerminatorKind, cf: &SF, es: &Vec<SE>) -> (r: bool)
+    requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), sf_in(old(a).ns@, *cf), evs_in(old(a).ns@, es@),
     ensures
-        r ==> sf_in(a.ns@, *final(f)) && forall|q: Rho|
-            (#[trigger] after_call(*t, sframe(a.ns@, q, *old(f)), sframe(a.ns@, q, *cf))) matches Some((f2, e))
-            ==> f2 == sframe(a.ns@, q, *final(f)) && grew_by(a.ns@, es@, a.ns@, es@, q, e),
+        r ==> final(a).wf() && ext(*old(a), *final(a)) && sf_in(final(a).ns@, *final(f)) && evs_in(final(a).ns@, es@) && forall|q: Rho|
+            (#[trigger] after_call(*m, *t, sframe(old(a).ns@, q, *old(f)), sframe(old(a).ns@, q, *cf))) matches Some((f2, e))
+            ==> f2 == sframe(final(a).ns@, q, *final(f)) && grew_by(old(a).ns@, es@, final(a).ns@, es@, q, e),
 {
-    let ghost f0 = *f;
-    let destination = match t { TerminatorKind::Call { destination, .. } => destination, _ => return false };
+    hide(eval_ops);
+    hide(eval_place);
+    hide(write_back);
+    hide(inst_body);
+    hide(store);
+    hide(callee_of);
+    let ghost (a0, f0) = (*a, *f);
+    let (func, args, dest) = match t { TerminatorKind::Call { func, args, destination, .. } => (func, args, destination), _ => return false };
     if cf.locals.len() == 0 { return false; }
+    let (j, _) = match t_callee_of(m, tb, func) { Some(x) => x, None => return false };
+    let cb = match t_inst_body(m, tb, j) { Some(b) => b, None => return false };
+    let vs = match e_ops(m, tb, a, f, args) { Some(v) => v, None => return false };
+    if vs.len() >= cb.locals.len() { return false; }
+    let ghost ns = a.ns@;
+    proof { lemma_sframe_ext(a0, *a, f0); lemma_sframe_ext(a0, *a, *cf); }
+    let l = match x_loc(Ghost(a.ns@), f, dest, dest.projection.len()) { Some(l) => l, None => return false };
+    if !e_back(m, tb, cb, Ghost(a.ns@), f, &vs, &cf.slots) { return false; }
+    let ghost f1 = *f;
     let v = sv_clone(&cf.locals[0]);
-    proof { assert(sv_in(a.ns@, cf.locals@[0])); }
-    if !e_write(Ghost(a.ns@), f, destination, v) { return false; }
+    proof { assert(sv_in(ns, cf.locals@[0])); }
+    if !write_loc(Ghost(a.ns@), f, &l, v) { return false; }
     proof {
-        assert forall|q: Rho| (#[trigger] after_call(*t, sframe(a.ns@, q, f0), sframe(a.ns@, q, *cf))) is Some implies
-            (after_call(*t, sframe(a.ns@, q, f0), sframe(a.ns@, q, *cf)) matches Some((f2, e))
-            ==> (f2 == sframe(a.ns@, q, *f) && grew_by(a.ns@, es@, a.ns@, es@, q, e))) by {
-            let c = sframe(a.ns@, q, *cf);
-            assert(c.locals[0] == sval(a.ns@, q, cf.locals@[0]));
-            assert(sv_same(cf.locals@[0], v));
-            assert(eval_place(sframe(a.ns@, q, f0), *destination) is Some);
-            assert(sevs(a.ns@, q, es@) + Seq::<Event>::empty() =~= sevs(a.ns@, q, es@));
+        assert(evs_in(a.ns@, es@));
+        assert forall|q: Rho| true implies ((#[trigger] after_call(*m, *t, sframe(a0.ns@, q, f0), sframe(a0.ns@, q, *cf))) matches Some((f2, e))
+            ==> f2 == sframe(a.ns@, q, *f) && grew_by(a0.ns@, es@, a.ns@, es@, q, e)) by {
+            let (fr, c) = (sframe(ns, q, f0), sframe(ns, q, *cf));
+            assert(fr == sframe(a0.ns@, q, f0) && c == sframe(a0.ns@, q, *cf));
+            assert(c.locals[0] == sval(ns, q, cf.locals@[0]) && c.slots == svals(ns, q, cf.slots@));
+            assert(sv_same(cf.locals@[0], v) && sval(ns, q, v) == c.locals[0]);
+            lemma_sevs_ext(a0, *a, q, es@);
+            assert(sevs(ns, q, es@) + Seq::<Event>::empty() =~= sevs(ns, q, es@));
+            if after_call(*m, *t, fr, c) is Some {
+                let ws = eval_ops(*m, fr, args@, args@.len())->Some_0.0;
+                assert(eval_ops(*m, sframe(a0.ns@, q, f0), args@, args@.len()) is Some);
+                assert(ws == svals(ns, q, vs@));
+                assert(eval_place(fr, *dest) is Some && eval_place(fr, *dest)->Some_0 == (PRes::At(ctmir::interp_val::loc_v(l)), Seq::<Event>::empty())) by { reveal(eval_place); }
+                assert(write_back(*m, *cb, fr, svals(ns, q, vs@), svals(ns, q, cf.slots@), vs@.len()) == Some(sframe(ns, q, f1)));
+                assert(store(sframe(ns, q, f1), ctmir::interp_val::loc_v(l), sval(ns, q, v)) == Some(sframe(ns, q, *f)));
+            }
         }
     }
     true

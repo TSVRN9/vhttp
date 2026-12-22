@@ -9,6 +9,7 @@ use ctmir::schema::decode;
 use x86::tv_cut::Cut;
 use x86::tv::{check_cert, Cert};
 use x86::tv_leak::{pt_pub_x, PT};
+use x86::tv_mir_term::units;
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, sf_clone, Mx, ML, MT};
 use x86::tv_layout::Sh;
@@ -39,7 +40,7 @@ struct In { m: MirCrate, tb: Tabs, pol: Policy }
 const fn word(slots: usize) -> RK { RK { sh: x86::tv_layout::Sh::Int(8, u64::MAX), at: x86::tv_mode::RM::One(8), slots, z: 0, unit: false } }
 static WORD: [RK; 3] = [word(0), word(1), word(2)];
 
-static ENDS: x86::tv_shape::Ends = x86::tv_shape::Ends { res: None, muts: vec![] };
+static ENDS: x86::tv_shape::Ends = x86::tv_shape::Ends { muts: vec![] };
 static NONE: (Vec<Sig>, Vec<bool>, Vec<usize>) = (vec![], vec![], vec![]);
 
 /// The function `code` at `sym`, alone, one word or less in rax.
@@ -60,7 +61,7 @@ fn load_from(dump: &str) -> In {
 
 fn cut0(x: &In, i: usize) -> Cut {
     let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
-    let f = sym_entry(&x.m, &x.tb, i, &mut a, vec![SV::Int(4 + 7)]).expect("sym_entry");
+    let f = sym_entry(&x.m, &x.tb, i, &a, vec![SV::Int(4 + 7)], units(1)).expect("sym_entry");
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: SYM, log: vec![], x: vec![] };
@@ -201,7 +202,7 @@ fn varint_len_by_call() {
     let one_int = |i: usize| t_inst_body(&x.m, &x.tb, i).is_some_and(|b| b.arg_count == 1 && b.blocks.len() > 4
         && t_int_ty(&x.m, &x.tb, b.locals[1].ty).is_some() && t_int_ty(&x.m, &x.tb, b.locals[0].ty).is_some());
     let inst = (0..x.m.insts.len()).find(|&i| i != outer && one_int(i) && check(&x, i, &VARINT_LEN).is_some()).expect("callee");
-    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: word(1), ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
+    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: word(1), ends: x86::tv_shape::Ends { muts: vec![] }, gs: vec![] }];
     let at = SYM + 0x100;
     let run = |code: &[u8], stk: u64, need: u64, row: bool, pb: bool| -> Option<bool> {
         let mut code = code.to_vec();
@@ -254,7 +255,7 @@ fn load_be64_as_shipped() {
     let entry = || {
         let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
         let args = vec![SV::Shr(Box::new(SV::Arr { p: 4 + 7, n: 4 + 6, w: 1 })), SV::Int(4 + 2)];
-        let f = sym_entry(&x.m, &x.tb, inst, &mut a, args).expect("sym_entry");
+        let f = sym_entry(&x.m, &x.tb, inst, &a, args, units(2)).expect("sym_entry");
         let m = MS { g: (0..16).map(|i| if i == 4 { 3 } else { 4 + i }).collect(), fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc: s.value, log: vec![], x: vec![] };
         Cut { a, m, f, bb: 0, facts: vec![], src: vec![], fl: fl.clone() }
     };

@@ -218,8 +218,8 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
 // ---- rewriting ----
 
 /// What a rule turns `op(x, y)` into: an id, a constant, an operation on ids, one with a constant on the right, the sum
-/// of an operation and a constant, the negation of a comparison, a load, `op` applied twice, `x / c * k` or `x - y * c`.
-pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64) }
+/// of an operation and a constant, `0 - x`, the negation of a comparison, a load, `op` applied twice, `x / c * k` or `x - y * c`.
+pub enum Rw { Is(usize), C(u64), B(Op, usize, usize), Bc(Op, usize, u64), Sum(Op, usize, usize, u64), Not(Op, usize, usize), Nc(Op, usize, u64), Ld(u8, usize), Tri(Op, usize, usize, usize), Dm(usize, u64, u64), Ms(usize, usize, u64), Ng(usize) }
 
 pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
     match w {
@@ -234,6 +234,7 @@ pub open spec fn rw_val(ns: Seq<Node>, q: Rho, w: Rw) -> u64 {
         Rw::Ld(n, x) => le_bytes(q.mem, val(ns, q, x), n as nat) as u64,
         Rw::Dm(x, c, k) => op_val(Op::Mul, op_val(Op::Div, val(ns, q, x), c), k),
         Rw::Ms(x, y, c) => op_val(Op::Sub, val(ns, q, x), op_val(Op::Mul, val(ns, q, y), c)),
+        Rw::Ng(x) => op_val(Op::Sub, 0, val(ns, q, x)),
     }
 }
 
@@ -242,7 +243,7 @@ pub open spec fn rw_in(a: Arena, w: Rw) -> bool {
         Rw::Is(i) => a.has(i),
         Rw::C(_) => true,
         Rw::B(_, x, y) | Rw::Sum(_, x, y, _) | Rw::Not(_, x, y) | Rw::Ms(x, y, _) => a.has(x) && a.has(y),
-        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) => a.has(x),
+        Rw::Bc(_, x, _) | Rw::Nc(_, x, _) | Rw::Ld(_, x) | Rw::Dm(x, _, _) | Rw::Ng(x) => a.has(x),
         Rw::Tri(_, x, y, z) => a.has(x) && a.has(y) && a.has(z),
     }
 }
@@ -794,7 +795,7 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_lin(a, op, x, y);
     if r.is_some() { return r; }
-    // before the rules that would take the bytes of one load apart
+    // before the chains, which would take the bytes of one load apart
     let r = r_bytes(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_chain(a, op, x, y);
@@ -814,6 +815,12 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = r_assoc(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_eq_add(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_eq::r_eq_sub(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_eq::r_eq_low(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_bool::r_bool(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_bound(a, op, x, y);
     if r.is_some() { return r; }
@@ -878,6 +885,12 @@ pub fn bin(a: &mut Arena, op: Op, x: usize, y: usize, fuel: u8) -> (r: usize)
         Some(Rw::Dm(u, c, k)) => {
             let t = bin_c(a, Op::Div, u, c, fuel - 1);
             bin_c(a, Op::Mul, t, k, fuel - 1)
+        },
+        Some(Rw::Ng(x)) => {
+            let z = konst(a, 0);
+            let ghost a1 = *a;
+            proof { lemma_ext(a0, a1); }
+            bin(a, Op::Sub, z, x, fuel - 1)
         },
         Some(Rw::Ms(u, v, c)) => {
             let t = bin_c(a, Op::Mul, v, c, fuel - 1);
@@ -972,7 +985,7 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
             if u < v { u } else { v }
         },
         Node::Bin(Op::Shr, x, _) | Node::Bin(Op::Div, x, _) => { let u = ub(a, x, fuel - 1); crate::tv_rule_div::ub_quot(a, i, x, u) },
-        Node::Bin(Op::Sub, _, _) => crate::tv_rule_div::ub_rem(a, i),
+        Node::Bin(Op::Sub, _, _) => { let (u, v) = (crate::tv_rule_div::ub_rem(a, i), crate::tv_rule_brw::ub_brw(a, i)); if u < v { u } else { v } },
         Node::Bin(Op::Mul, x, y) => {
             let (u, v) = (ub(a, x, fuel - 1), ub(a, y, fuel - 1));
             proof {
@@ -1009,7 +1022,12 @@ pub fn ub(a: &Arena, i: usize, fuel: u8) -> (r: u64)
                     assert(c | d <= add(c, d) || add(c, d) < c) by (bit_vector);
                 }
             }
-            match u.checked_add(v) { Some(m) => m, None => u64::MAX }
+            let w = crate::tv_canon::cover(u, v);
+            match u.checked_add(v) { Some(m) => if m < w { m } else { w }, None => w }
+        },
+        Node::Bin(Op::Xor, x, y) => {
+            proof { lemma_node_bin(*a, i, Op::Xor, x, y); }
+            crate::tv_canon::cover(ub(a, x, fuel - 1), ub(a, y, fuel - 1))
         },
         _ => u64::MAX,
     }

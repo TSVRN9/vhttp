@@ -4,20 +4,11 @@
 use crate::alloc_rep::view;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::*;
-#[cfg(verus_keep_ghost)]
-use crate::whole::{env_of, mem_apart};
-use crate::abi::World;
-use crate::eff::MirEnv;
+use crate::eff_abi::{Known, Lie};
 use crate::state::MState;
-use crate::whole::Places;
-#[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_ev::glob_obj;
-#[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_keep::{obj_kept, thm_keep, well};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::room;
-use ctmir::mir::MirCrate;
-use ctmir::sem_eff::{EEnv, Mem, OKind, Obj, AB};
+use ctmir::sem_eff::Mem;
 #[cfg(verus_keep_ghost)]
 use heap::model::*;
 #[cfg(verus_keep_ghost)]
@@ -127,6 +118,18 @@ pub proof fn thm_block_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, h2: 
     }
 }
 
+/// A block of the allocator lies from `heap_base` on.
+pub proof fn lemma_block_high(kn: Known, mem: Mem, l: Lie, s: MState, k: nat)
+    requires mem_rep(kn, mem, l, s), l.heap, is_block(mem, l, k),
+    ensures mem.objs[k as int].addr >= heap_base(),
+{
+    let (h, o, c) = (view(s, kn.recs), mem.objs[k as int], (l.block)(k)->Some_0);
+    assert(housed(mem, l, s, kn.recs));
+    assert(live(h, cls(o), c));
+    lemma_in_area(h, cls(o), c);
+    lemma_mir_at(h, cls(o), c);
+}
+
 /// A local has room at any aligned address above `top` where the locals already placed leave it.
 pub proof fn lemma_local_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, x: nat, n: nat, al: nat)
     requires
@@ -144,37 +147,6 @@ pub proof fn lemma_local_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, x:
             lemma_mir_at(h, cls(o), c);
         }
     }
-}
-
-proof fn lemma_good(m: MirCrate, e: EEnv, mem: Mem, mem2: Mem)
-    requires
-        mem_good(m, e, mem), mem.objs.len() <= mem2.objs.len(), well(mem) ==> well(mem2),
-        forall|k: int| 0 <= k < mem.objs.len() ==> obj_kept(#[trigger] mem.objs[k], mem2.objs[k]) && (mem.objs[k].live && !(mem.objs[k].kind is Heap) ==> mem2.objs[k].live),
-    ensures mem_good(m, e, mem2),
-{
-    assert(well(mem));
-    assert(mem_apart(mem2));
-    assert forall|k: int| 0 <= k < m.allocs@.len() implies {
-        let (o, g) = (#[trigger] mem2.objs[k], glob_obj(m, e, k as nat));
-        o == Obj { bytes: o.bytes, ..g } && (!g.wr ==> o == g)
-    } by {
-        assert(obj_kept(mem.objs[k], mem2.objs[k]));
-        assert(glob_obj(m, e, k as nat).kind is Global);
-    }
-}
-
-/// **A caller has `mem_good` again after a call**, and every object of its own where it was, alive if it is not on the heap.
-pub proof fn thm_good_after(w: World, kn: Known, r: EffRow, x: ECall, me: MirEnv, pl: Places, fuel: nat)
-    requires eff_in(w, kn, r, x), call_out(w, r, x, me, pl, fuel) is Ret,
-    ensures ({
-        let mem2 = call_out(w, r, x, me, pl, fuel)->Ret_1;
-        &&& mem_good(w.m, env_of(|_h, _c| arbitrary(), x.pl), mem2) && x.mem.objs.len() <= mem2.objs.len()
-        &&& forall|k: int| 0 <= k < x.mem.objs.len() ==> obj_kept(#[trigger] x.mem.objs[k], mem2.objs[k])
-            && (x.mem.objs[k].live && !(x.mem.objs[k].kind is Heap) ==> mem2.objs[k].live)
-    }),
-{
-    thm_keep(w.m, env_of(me, pl), r.inst as nat, x.vs, x.mem, x.io, fuel);
-    lemma_good(w.m, env_of(|_h, _c| arbitrary(), x.pl), x.mem, call_out(w, r, x, me, pl, fuel)->Ret_1);
 }
 
 } // verus!

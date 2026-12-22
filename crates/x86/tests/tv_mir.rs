@@ -12,6 +12,7 @@ use x86::elf::RelKind;
 use x86::elf_read::read_image;
 use x86::refine::Row;
 use x86::tv_entry::{entry_of, sat_row};
+use x86::tv_mir_term::units;
 use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
 use x86::tv_sym::{RLen, SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
@@ -100,7 +101,7 @@ fn varint_len_paths() {
             None => SV::Free(k),
         })
         .collect();
-    let f = sym_entry(&m, &run.tb, i, &mut run.a, args).expect("sym_entry");
+    let f = sym_entry(&m, &run.tb, i, &run.a, args, units(b.arg_count)).expect("sym_entry");
     let rets = run.path(i, 0, f, 0);
     println!("{} blocks walked, {} returning paths, {} terms", run.blocks, rets.len(), run.a.ns.len());
     for f in &rets {
@@ -168,7 +169,7 @@ fn load_be64_paths() {
     let mut run = Run { m: &m, tb, pol, a: Arena { ns: Vec::new() }, steps: 0, blocks: 0, refused: vec![] };
     let v: Vec<usize> = (0..3).map(|k| intern(&mut run.a, Node::Var(k))).collect();
     let args = vec![SV::Shr(Box::new(SV::Arr { p: v[0], n: v[1], w: 1 })), SV::Int(v[2])];
-    let f = sym_entry(&m, &run.tb, i, &mut run.a, args).expect("sym_entry");
+    let f = sym_entry(&m, &run.tb, i, &run.a, args, units(2)).expect("sym_entry");
     let rets = run.path(i, 0, f, 0);
     println!("{} blocks walked, {} returning paths, {} terms", run.blocks, rets.len(), run.a.ns.len());
     for r in &run.refused { println!("refused: {r}"); }

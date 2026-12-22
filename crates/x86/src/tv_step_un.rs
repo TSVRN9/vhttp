@@ -263,7 +263,7 @@ fn sym_incdec(a: &mut Arena, inc: bool, w: Width, x: usize, old_fl: SFl) -> (r: 
 
 /// The result term and flags of a unary op.
 #[verifier::spinoff_prover]
-fn sym_unval(a: &mut Arena, op: Unary, w: Width, x: usize, old_fl: SFl) -> (r: (usize, SFl))
+pub fn sym_unval(a: &mut Arena, op: Unary, w: Width, x: usize, old_fl: SFl) -> (r: (usize, SFl))
     requires old(a).wf(), old(a).has(x), un_ok(op), !(w is W16),
     ensures
         grew(*old(a), *final(a), r.0),

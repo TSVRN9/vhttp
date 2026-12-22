@@ -1,7 +1,10 @@
-//! Array values and pointer coercions of `tv_mir` (docs/x86/design.md §8.3): `Repeat` and `Aggregate(Array)` of ints, reads and
+//! Array values and pointer coercions of `tv_mir` (docs/x86/design.md §8.5): `Repeat` and `Aggregate(Array)` of ints, reads and
 //! writes at a last index of an array held in a local, and the casts `ctmir::sem::rv_cast` gives the operand's own value for.
 //! An array in a local is a constant array under one `SV::Upd` for each element written; a read gives the newest write at an index equal
 //! as a term, past writes at other constant indices, and is refused at any write it cannot tell apart.
+#[cfg(verus_keep_ghost)]
+use crate::tv_mir_loc::led;
+use crate::tv_mir_loc::{read_loc, write_loc, x_loc};
 use crate::tv_mir_rv::*;
 use crate::tv_mir_val::*;
 use crate::tv_sym::*;
@@ -14,7 +17,7 @@ use ctmir::eval_tab::{t_const_usize, Tabs};
 use ctmir::eval_tab::tabs_ok;
 use ctmir::interp_val::{cclone, CVal};
 #[cfg(verus_keep_ghost)]
-use ctmir::interp_val::{cv, cvs, lemma_cv};
+use ctmir::interp_val::{cv, cvs, lemma_cv, loc_v};
 use ctmir::mir::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem::*;
@@ -36,18 +39,6 @@ pub open spec fn el(v: Val, i: int, w: Val) -> bool { v matches Val::Arr(vs) ==>
 /// `r` is element `t` of the array `v`, wherever `v` is an array that long.
 pub open spec fn elem_is(ns: Seq<Node>, v: SV, t: usize, r: SV) -> bool {
     sv_in(ns, r) && forall|q: Rho| el(#[trigger] sval(ns, q, v), val(ns, q, t) as int, sval(ns, q, r))
-}
-
-proof fn lemma_elem_ext(a: Arena, b: Arena, v: SV, t: usize, r: SV)
-    requires ext(a, b), elem_is(a.ns@, v, t, r), sv_in(a.ns@, v), t < a.ns@.len(),
-    ensures elem_is(b.ns@, v, t, r),
-{
-    lemma_sval_ext(a, b, rho0(), r);
-    assert forall|q: Rho| true implies el(#[trigger] sval(b.ns@, q, v), val(b.ns@, q, t) as int, sval(b.ns@, q, r)) by {
-        lemma_sval_ext(a, b, q, v);
-        lemma_sval_ext(a, b, q, r);
-        lemma_ext_val(a, b, q, t);
-    }
 }
 
 pub fn as_const(a: &Arena, t: usize) -> (r: Option<u64>)
@@ -493,7 +484,7 @@ proof fn lemma_write_push(v: Val, path: Seq<PE>, e: PE, w: Val)
     }
 }
 
-/// Stores the int `w` at the place `p`, an element of an array of a local under fields and variants; gives the index's event.
+/// Stores the int `w` at the place `p`, an element of an array of a local or of what a `&mut` leads to; gives the index's event.
 pub fn e_write_index(a: &mut Arena, f: &mut SF, p: &Place, w: SV) -> (r: Option<Option<SE>>)
     requires old(a).wf(), sf_in(old(a).ns@, *old(f)), sv_in(old(a).ns@, w), indexed(*p),
     ensures
@@ -505,56 +496,44 @@ pub fn e_write_index(a: &mut Arena, f: &mut SF, p: &Place, w: SV) -> (r: Option<
 {
     let ghost (a0, f0) = (*a, *f);
     let x = match w { SV::Int(x) => x, _ => return None };
-    if p.local >= f.locals.len() { return None; }
     let n = p.projection.len() - 1;
-    let mut k: usize = 0;
-    while k < n
-        invariant n < p.projection@.len(), k <= n, forall|i: int| 0 <= i < k ==> pe_of(#[trigger] p.projection@[i]) is Some, *a == a0, a0.wf(), a0 == *old(a),
-        decreases n - k,
-    {
-        if x_pe(&p.projection[k]).is_none() { return None; }
-        k += 1;
-    }
-    let v = match e_read_to(Ghost(a.ns@), f, p, n) { Some(v) => v, None => return None };
+    let l = match x_loc(Ghost(a.ns@), f, p, n) { Some(l) => l, None => return None };
+    let v = match read_loc(Ghost(a.ns@), f, &l) { Some(v) => v, None => return None };
     match v { SV::C(_) | SV::Upd(_, _, _) | SV::Arr { .. } => {}, _ => return None }
     let (t, ev) = match e_ix(a, f, &p.projection[n]) { Some(x) => x, None => return None };
     proof {
         lemma_ext(a0, *a);
         lemma_sframe_ext(a0, *a, f0);
         lemma_sval_ext(a0, *a, rho0(), v);
-        assert(sv_in(a.ns@, f.locals@[p.local as int]));
     }
     let ghost gv = v;
     let nv = SV::Upd(Box::new(v), t, x);
-    let y = match write_sv(&f.locals[p.local], &p.projection, 0, n, nv) { Some(y) => y, None => return None };
-    f.locals.set(p.local, y);
+    let ghost gn = nv;
+    proof { assert(sv_in(a.ns@, nv)); }
+    if !write_loc(Ghost(a.ns@), f, &l, nv) { return None; }
     proof {
-        assert(sv_in(a.ns@, nv));
-        assert(sv_in(a.ns@, y));
-        assert forall|i: int| 0 <= i < f.locals@.len() implies sv_in(a.ns@, #[trigger] f.locals@[i]) by { if i != p.local { assert(sv_in(a.ns@, f0.locals@[i])); } }
-        assert forall|i: int| 0 <= i < f.slots@.len() implies sv_in(a.ns@, #[trigger] f.slots@[i]) by { assert(sv_in(a.ns@, f0.slots@[i])); }
         assert forall|q: Rho| true implies ((#[trigger] eval_place(sframe(a0.ns@, q, f0), *p)) matches Some((pr, e)) ==> (e == opt_ev(a.ns@, q, ev)
             && (pr matches PRes::At(l) && (store(sframe(a0.ns@, q, f0), l, sval(a0.ns@, q, w)) matches Some(f2) ==> f2 == sframe(a.ns@, q, *f))))) by {
-            lemma_write_q(a0, *a, q, f0, *f, *p, n as nat, gv, nv, y, x, t, ev);
+            lemma_write_q(a0, *a, q, f0, sframe(a.ns@, q, *f), *p, n as nat, loc_v(l), gv, gn, x, t, ev);
         }
     }
     Some(ev)
 }
 
-/// `e_write_index` under one valuation.
+/// `e_write_index` under one valuation: `l` is the location of the array, `f2` the frame with `nv` stored there.
 #[verifier::spinoff_prover]
-proof fn lemma_write_q(a0: Arena, a1: Arena, q: Rho, f0: SF, f1: SF, p: Place, n: nat, v: SV, nv: SV, y: SV, x: usize, t: usize, ev: Option<SE>)
+proof fn lemma_write_q(a0: Arena, a1: Arena, q: Rho, f0: SF, f2: Frame, p: Place, n: nat, l: Loc, v: SV, nv: SV, x: usize, t: usize, ev: Option<SE>)
     requires
-        ext(a0, a1), sf_in(a0.ns@, f0), p.projection@.len() == n + 1, plain_to(p.projection@, n as int), p.local < f0.locals@.len(),
+        ext(a0, a1), sf_in(a0.ns@, f0), p.projection@.len() == n + 1,
         ix_is(f0, p.projection@[n as int], a1.ns@, t, ev), t < a1.ns@.len(), sv_in(a0.ns@, v), x < a0.ns@.len(),
         nv matches SV::Upd(b, i, z) && *b == v && i == t && z == x,
         places(sframe(a0.ns@, q, f0), PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] }), p.projection@, n) matches Some((pr, e)) ==>
-            e == Seq::<Event>::empty() && pres_val(sframe(a0.ns@, q, f0), pr) == Some(sval(a0.ns@, q, v)),
-        sval(a1.ns@, q, y) == write_at(sval(a1.ns@, q, f0.locals@[p.local as int]), path_of(p.projection@).subrange(0, n as int), sval(a1.ns@, q, nv)),
-        f1.locals@ == f0.locals@.update(p.local as int, y), f1.slots@ == f0.slots@,
+            e == Seq::<Event>::empty() && pr == PRes::At(l),
+        ctmir::sem::load(sframe(a0.ns@, q, f0), l) == Some(sval(a0.ns@, q, v)),
+        store(sframe(a1.ns@, q, f0), l, sval(a1.ns@, q, nv)) == Some(f2),
     ensures
         eval_place(sframe(a0.ns@, q, f0), p) matches Some((pr, e)) ==> (e == opt_ev(a1.ns@, q, ev)
-            && (pr matches PRes::At(l) && (store(sframe(a0.ns@, q, f0), l, sval(a0.ns@, q, SV::Int(x))) matches Some(f2) ==> f2 == sframe(a1.ns@, q, f1)))),
+            && (pr matches PRes::At(l) && (store(sframe(a0.ns@, q, f0), l, sval(a0.ns@, q, SV::Int(x))) matches Some(f3) ==> f3 == f2))),
 {
     let fr = sframe(a0.ns@, q, f0);
     let base = PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] });
@@ -563,26 +542,14 @@ proof fn lemma_write_q(a0: Arena, a1: Arena, q: Rho, f0: SF, f1: SF, p: Place, n
         let vv = sval(a0.ns@, q, v);
         assert(vv is Arr);
         lemma_ix(a0, a1, q, f0, p, n, vv->Arr_0, t, ev);
-        lemma_places_path(fr, p.local as nat, p.projection@, n);
-        let path = path_of(p.projection@).take(n as int);
-        assert(path =~= path_of(p.projection@).subrange(0, n as int));
-        let l0 = f0.locals@[p.local as int];
-        assert(sv_in(a0.ns@, l0));
-        lemma_sval_ext(a0, a1, q, l0);
         lemma_sval_ext(a0, a1, q, v);
         lemma_ext_val(a0, a1, q, x);
-        let v0 = sval(a0.ns@, q, l0);
-        assert(root_val(fr, Root::Local(p.local as nat)) == Some(v0)) by { lemma_local(a0.ns@, q, f0, p.local as int); }
-        assert(read_at(v0, path) == vv);
         let i = val(a1.ns@, q, t) as nat;
         let xv = Val::Int(val(a0.ns@, q, x) as u128);
-        lemma_write_push(v0, path, PE::Index(i), xv);
+        lemma_write_push(root_val(fr, l.root)->Some_0, l.path, PE::Index(i), xv);
         assert(sval(a1.ns@, q, nv) == put(vv, PE::Index(i), xv));
         lemma_sframe_ext(a0, a1, f0);
         assert(sframe(a1.ns@, q, f0) == fr);
-        assert(svals(a1.ns@, q, f1.locals@) =~= svals(a1.ns@, q, f0.locals@).update(p.local as int, sval(a1.ns@, q, y)));
-        assert(sframe(a1.ns@, q, f1).locals == fr.locals.update(p.local as int, sval(a1.ns@, q, y)));
-        assert(sframe(a1.ns@, q, f1).slots == fr.slots);
     }
 }
 

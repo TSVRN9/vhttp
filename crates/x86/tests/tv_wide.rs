@@ -7,6 +7,7 @@ use ctmir::mir::*;
 use ctmir::policy::parse_manifests;
 use ctmir::schema::decode;
 use std::collections::BTreeMap;
+use x86::tv_mir_term::units;
 use x86::tv_mir::{sym_entry, sym_stmts, sym_term, ST};
 use x86::tv_mir_rv::e_rv;
 use x86::tv_mir_wide::is_wide;
@@ -68,7 +69,7 @@ fn straight(m: &MirCrate, name: &str) -> (Arena, usize, usize) {
     let b = m.insts[i].body.as_ref().unwrap();
     let mut a = Arena { ns: (0..b.arg_count).map(Node::Var).collect() };
     let args = (0..b.arg_count).map(SV::Int).collect();
-    let mut f = sym_entry(m, &tb, i, &mut a, args).unwrap();
+    let mut f = sym_entry(m, &tb, i, &a, args, units(b.arg_count)).unwrap();
     let mut bb = 0;
     loop {
         let mut es: Vec<SE> = vec![];

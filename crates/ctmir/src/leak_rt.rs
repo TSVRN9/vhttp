@@ -305,7 +305,7 @@ pub proof fn lemma_adrop(c: Cert, rm: Rm, m: MirCrate, w: Wit, src: Set<nat>, dc
     } else { lm }
 }
 
-proof fn lemma_vls_self(c: Cert, rm: Rm, mem: Mem, ks: Seq<Cs>, vs: Seq<EV>)
+pub proof fn lemma_vls_self(c: Cert, rm: Rm, mem: Mem, ks: Seq<Cs>, vs: Seq<EV>)
     requires
         vsok(c, rm, mem, ks, vs),
     ensures

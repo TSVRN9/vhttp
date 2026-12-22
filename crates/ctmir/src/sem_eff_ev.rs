@@ -95,10 +95,20 @@ pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.
 
 // ------------------------------------------------------------------ typed access
 
+pub open spec fn has_prov(b: AB) -> bool { b is By && b->By_1 is Some }
+
+/// A byte of `bs` that belongs to a pointer is in `x` a number.
+pub open spec fn stripped(bs: Seq<AB>, x: Seq<AB>) -> bool {
+    exists|i: int| 0 <= i < bs.len() && i < x.len() && has_prov(#[trigger] bs[i]) && x[i] is By && !has_prov(x[i])
+}
+
 pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
     match szal(m, pl.ty) {
         Some((n, al)) => if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { match load(e.strict, mem, pl.p, n, al) {
-            Ok(bs) => match tnorm(m, pl.ty, bs) { Ok(x) => Ok(EV { ty: pl.ty, bs: x }), Err(r) => Err(r) },
+            Ok(bs) => match tnorm(m, pl.ty, bs) {
+                Ok(x) => if e.whole && stripped(bs, x) { Err(Er::Ub(Uk::Invalid)) } else { Ok(EV { ty: pl.ty, bs: x }) },
+                Err(r) => Err(r),
+            },
             Err(r) => Err(r),
         } },
         None => Err(Er::Unsup),

@@ -39,8 +39,12 @@ verus! {
 
 /// A parameter: an integer or `bool` of so many bits, `&[T]`, or `&[T; N]`, `T` an integer of so many bytes, or a value of
 /// a zero-sized type, or a tuple, struct or enum in one or two registers by its shape, or `z` bytes in memory read by a shape, whose
-/// address is in a register: what a `&T` refers to, or (`own`) a value too large for the registers, of which the caller made this copy.
-pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst, Val { at: RM, sh: Sh }, At { z: u64, sh: Sh, own: bool } }
+/// address is in a register (`AtK`).
+pub enum Par { Int(u8), Slice(u8), Array(u8, u64), Zst, Val { at: RM, sh: Sh }, At { z: u64, sh: Sh, k: AtK } }
+
+/// Bytes behind an address: what a `&T` refers to, a value too large for the registers of which the caller made this copy, or what a `&mut T` refers to.
+#[derive(Clone, Copy)]
+pub enum AtK { Shr, Own, Mut }
 
 /// The registers a parameter takes.
 pub open spec fn nregs(p: Par) -> nat { match p { Par::Slice(_) => 2, Par::Zst => 0, Par::Val { at, .. } => if at is Two { 2 } else { 1 }, _ => 1 } }
@@ -51,8 +55,11 @@ pub open spec fn is_ref(p: Par) -> bool { p is Slice || p is Array }
 /// A parameter whose value, or part of it, is in memory.
 pub open spec fn has_rg(p: Par) -> bool { is_ref(p) || p is At }
 
-/// A copy the caller made.
-pub open spec fn is_own(p: Par) -> bool { p matches Par::At { own, .. } && own }
+/// Bytes the callee may write: a copy the caller made, or what a `&mut` refers to.
+pub open spec fn is_own(p: Par) -> bool { p matches Par::At { k, .. } && !(k is Shr) }
+
+/// A `&mut` parameter.
+pub open spec fn is_mut(p: Par) -> bool { p matches Par::At { k, .. } && k is Mut }
 
 pub fn x_nregs(p: &Par) -> (n: usize)
     ensures n == nregs(*p), n <= 2,
@@ -100,7 +107,7 @@ pub open spec fn par_is(m: MirCrate, b: Body, j: int, q: Par) -> bool {
         Par::Zst => size_of(m, t, tfuel(m)) == Some(0nat) && !(rigid(m, strip_pat(m, t)) matches Some(RigidTy::Ref(_, _, _)))
             && strip_pat(m, strip_pat(m, t)) == strip_pat(m, t),
         Par::Val { at, sh } => rm_ok(at) && (at is One || at is Two) && val_is(m, t, at, sh),
-        Par::At { z, sh, own } => crate::tv_entry_at::at_is(m, t, z, sh, own),
+        Par::At { z, sh, k } => crate::tv_entry_at::at_is(m, t, z, sh, k),
     }
 }
 
@@ -225,17 +232,21 @@ fn x_par(m: &MirCrate, tb: &Tabs, t: Ty, tf: usize, Ghost(b): Ghost<Body>, Ghost
     if let Some(0) = x_size(m, tb, t, tf) {
         return if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Ref(_, _, _)) | Some(RigidTy::Pat(_, _))) { None } else { Some(Par::Zst) };
     }
-    if let Some(RM::Area) = x_pass(m, tb, t, tf) { return crate::tv_entry_at::x_at(m, tb, t, tf, true, Ghost(b), Ghost(j)); }
+    if let Some(RM::Area) = x_pass(m, tb, t, tf) { return crate::tv_entry_at::x_at(m, tb, t, tf, AtK::Own, Ghost(b), Ghost(j)); }
     if matches!(t_rigid(m, tb, x_strip(m, tb, t)), Some(RigidTy::Tuple(_)) | Some(RigidTy::Adt(_, _))) { return x_val_par(m, tb, t, tf, Ghost(b), Ghost(j)); }
-    let p = match t_rigid(m, tb, t) { Some(RigidTy::Ref(_, p, Mutability::Not)) => *p, _ => return None };
+    let p = match t_rigid(m, tb, t) {
+        Some(RigidTy::Ref(_, p, Mutability::Not)) => *p,
+        Some(RigidTy::Ref(_, _, Mutability::Mut)) => return crate::tv_entry_at::x_at(m, tb, t, tf, AtK::Mut, Ghost(b), Ghost(j)),
+        _ => return None,
+    };
     match t_rigid(m, tb, p) {
         Some(RigidTy::Slice(e)) => match x_elem(m, tb, *e) { Some(z) => Some(Par::Slice(z)), None => None },
         Some(RigidTy::Array(e, c)) => {
-            let z = match x_elem(m, tb, *e) { Some(z) => z, None => return crate::tv_entry_at::x_at(m, tb, t, tf, false, Ghost(b), Ghost(j)) };
+            let z = match x_elem(m, tb, *e) { Some(z) => z, None => return crate::tv_entry_at::x_at(m, tb, t, tf, AtK::Shr, Ghost(b), Ghost(j)) };
             match t_const_usize(m, tb, c.id) { Some(n) => if n > 0 { Some(Par::Array(z, n)) } else { None }, None => None }
         },
         Some(RigidTy::Str) | None => None,
-        _ => crate::tv_entry_at::x_at(m, tb, t, tf, false, Ghost(b), Ghost(j)),
+        _ => crate::tv_entry_at::x_at(m, tb, t, tf, AtK::Shr, Ghost(b), Ghost(j)),
     }
 }
 
@@ -322,7 +333,7 @@ pub proof fn lemma_par_ref(m: MirCrate, b: Body, j: int, q: Par)
 pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
     requires par_is(m, b, j, q),
     ensures
-        !is_mut_ref(m, b.locals@[j + 1].ty), !is_mut_ref(m, strip_pat(m, b.locals@[j + 1].ty)),
+        is_mut_ref(m, b.locals@[j + 1].ty) == is_mut(q), is_mut_ref(m, strip_pat(m, b.locals@[j + 1].ty)) == is_mut(q),
         pass_mode(m, strip_pat(m, b.locals@[j + 1].ty)) == pass_mode(m, b.locals@[j + 1].ty),
         pass_mode(m, b.locals@[j + 1].ty) == Some(match q {
             Par::Zst => Mode::Ignore,
@@ -330,33 +341,16 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
             Par::Slice(_) => Mode::Two(8, 8, 8),
             Par::Array(_, _) => Mode::One(8),
             Par::Val { at, .. } => mode_of(at),
-            Par::At { own, .. } => if own { Mode::Indirect } else { Mode::One(8) },
+            Par::At { k, .. } => if k is Own { Mode::Indirect } else { Mode::One(8) },
         }),
 {
     match q {
         Par::Int(w) => lemma_par(m, b, j, w),
         Par::Zst => {},
         Par::Val { at, sh } => lemma_val_is(m, b.locals@[j + 1].ty, at, sh),
-        Par::At { z, sh, own } => crate::tv_entry_at::lemma_at_is(m, b.locals@[j + 1].ty, z, sh, own),
+        Par::At { z, sh, k } => crate::tv_entry_at::lemma_at_is(m, b.locals@[j + 1].ty, z, sh, k),
         _ => lemma_par_ref(m, b, j, q),
     }
-}
-
-/// The words before the first parameter: the hidden pointer's.
-proof fn lemma_cursor_0(m: MirCrate, b: Body, rk: RK)
-    requires ret_is(m, b, rk),
-    ensures cursor(m, b, 0) == (hid(rk), 0nat),
-{
-}
-
-/// One parameter further.
-#[verifier::spinoff_prover]
-proof fn lemma_cursor_step(m: MirCrate, b: Body, j: nat, q: Par, r: nat)
-    requires j > 0, par_is(m, b, j - 1, q), cursor(m, b, (j - 1) as nat) == (r, 0nat), r + nregs(q) <= 6,
-    ensures cursor(m, b, j) == (r + nregs(q), 0nat),
-{
-    lemma_par_any(m, b, j - 1, q);
-    assert(q matches Par::Val { at, .. } ==> !(at is Area));
 }
 
 /// With such parameters only, `j`'s words are in the argument registers from `regs` on.
@@ -367,13 +361,32 @@ pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     ensures cursor(m, b, j) == (regs(hid(rk), ps, j), 0nat),
     decreases j,
 {
+    hide(cursor);
+    hide(par_is);
+    hide(pass_mode);
+    if j == 0 { reveal_with_fuel(cursor, 1); assert(ret_mode(m, b.locals@[0].ty) == Some(mode_of(rk.at))); }
     if j > 0 {
         lemma_cursor(m, b, ps, rk, (j - 1) as nat);
+        assert(par_is(m, b, j - 1, ps[j - 1]));
+        lemma_par_any(m, b, j - 1, ps[j - 1]);
         lemma_regs_mono(hid(rk), ps, j, ps.len());
-        lemma_cursor_step(m, b, j, ps[j - 1], regs(hid(rk), ps, (j - 1) as nat));
-    } else {
-        lemma_cursor_0(m, b, rk);
+        assert(ps[j - 1] matches Par::Val { at, .. } ==> at is One || at is Two) by { reveal_with_fuel(par_is, 1); }
+        lemma_cursor_next(m, b, ps, rk, j);
     }
+}
+
+/// `cursor` past one more parameter.
+#[verifier::spinoff_prover]
+proof fn lemma_cursor_next(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
+    requires
+        0 < j <= ps.len(), regs(hid(rk), ps, j) <= 6, cursor(m, b, (j - 1) as nat) == (regs(hid(rk), ps, (j - 1) as nat), 0nat),
+        pass_mode(m, b.locals@[j as int].ty) matches Some(md) && !(md is Wide)
+            && nregs(ps[j - 1]) == if md is Ignore { 0nat } else if md is Two { 2 } else { 1 },
+    ensures cursor(m, b, j) == (regs(hid(rk), ps, j), 0nat),
+{
+    hide(pass_mode);
+    hide(ret_mode);
+    hide(nregs);
 }
 
 pub proof fn lemma_at(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)

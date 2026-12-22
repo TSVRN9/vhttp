@@ -212,7 +212,7 @@ proof fn lemma_loaded(img: crate::elf::Image, gs: Seq<Rg>, lay: Layout, s0: MSta
 /// The callee's head is one the rule takes: its entry cut has the entry's registers and nothing else, its result is a scalar or a unit.
 pub open spec fn plain(g: Sig) -> bool {
     let c = g.cuts@[0];
-    &&& c.m.stk@.len() == 0 && c.m.log@.len() == 0 && c.m.x@.len() == 0 && c.m.pc == g.sym && g.ends.muts@.len() == 0
+    &&& c.m.stk@.len() == 0 && c.m.log@.len() == 0 && c.m.x@.len() == 0 && c.m.pc == g.sym
     &&& c.m.fl.cf is None && c.m.fl.zf is None && c.m.fl.sf is None && c.m.fl.of is None && c.m.fl.lt is None
     &&& c.m.g@.len() == 16 && forall|i: int| 0 <= i < 16 ==> c.a.ns@[#[trigger] c.m.g@[i] as int] == Node::Var((if i == 4 { V_RSP as int } else { V_GPR + i }) as usize) && c.m.g@[i] < c.a.ns@.len()
 }
@@ -223,7 +223,7 @@ fn plain_x(g: &Sig) -> (r: bool)
 {
     let c = &g.cuts[0];
     let fl = &c.m.fl;
-    if c.m.stk.len() > 0 || c.m.log.len() > 0 || c.m.x.len() > 0 || c.m.pc != g.sym || g.ends.muts.len() > 0 || c.m.g.len() != 16 { return false; }
+    if c.m.stk.len() > 0 || c.m.log.len() > 0 || c.m.x.len() > 0 || c.m.pc != g.sym || c.m.g.len() != 16 { return false; }
     if fl.cf.is_some() || fl.zf.is_some() || fl.sf.is_some() || fl.of.is_some() || fl.lt.is_some() { return false; }
     let mut k: usize = 0;
     while k < 16
@@ -344,9 +344,7 @@ pub open spec fn entered(cx: Cx, n1: Seq<Node>, m: MS, sg: Sig, cf: SF, x: Site,
     &&& args_ok(sg.gs@) && all_placed(cx.gs@, cx.stk, x.off, n1, m, sg.gs@, x.ps@)
     &&& *e.cx == cx && *e.b == c.a && e.ids@ == x.ids@ && *e.m == m && e.a0@.ns@ == n1
     &&& locs_at(e, c.f.locals@, n1, cf.locals@) && (forall|w: Nw| #[trigger] now(e, w) ==> facts_ok(e.b.ns@, w.p, c.facts@))
-    &&& cf.slots@.len() == c.f.slots@.len()
-    &&& forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, cf.slots@) == Seq::new(cf.slots@.len(), |i: int| Val::Unit)
-    &&& forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, c.f.slots@) == Seq::new(c.f.slots@.len(), |i: int| Val::Unit)
+    &&& are_svs(e, c.f.slots@, n1, cf.slots@)
 }
 
 /// The state enters row `sg`, called in the frame `cf`.
@@ -367,10 +365,20 @@ pub fn enter_row(cx: &Cx, sg: &Sig, a: &mut Arena, facts: &Vec<Fact>, m: &MS, cf
     if x.off > cx.stk || sg.stk > cx.stk - x.off || x.off % 16 != 0 { return None; }
     let ps = match regions(&cx.gs, cx.stk, x.off, a, m, &sg.gs) { Some(ps) => ps, None => return None };
     let x = Site { ps, ..x };
-    if cf.slots.len() != c.f.slots.len() || !all_unit(&cf.slots) || !all_unit(&c.f.slots) { return None; }
     let e = Ec { cx, b: &c.a, ids: &x.ids, facts, m, a0: Ghost(a1) };
     if !locs_x(&e, a, &c.f.locals, &cf.locals) { return None; }
+    let ghost ab = *a;
+    proof { lemma_sframe_ext(a1, ab, *cf); }
+    let o = are_svs_x(&e, a, &c.f.slots, &cf.slots);
     let ghost a2 = *a;
+    proof {
+        lemma_ext_trans(a1, ab, a2);
+        if o { assert forall|k: int| 0 <= k < c.f.slots@.len() implies is_sv(e, #[trigger] c.f.slots@[k], a1.ns@, cf.slots@[k]) by {
+            assert(is_sv(e, c.f.slots@[k], ab.ns@, cf.slots@[k]) && sv_in(a1.ns@, cf.slots@[k]));
+            assert forall|w: Nw| #[trigger] now(e, w) implies sval(e.b.ns@, w.p, c.f.slots@[k]) == sval(a1.ns@, w.q, cf.slots@[k]) by { lemma_sval_ext(a1, ab, w.q, cf.slots@[k]); }
+        } }
+    }
+    if !o { return None; }
     let o = facts_x(&e, a, &c.facts);
     let ghost a3 = *a;
     proof { lemma_ext_trans(a1, a2, a3); lemma_ext_trans(a0, a1, a3); }
@@ -456,7 +464,9 @@ proof fn lemma_args(sg: Sig, cx: Cx, ns: Seq<Node>, m: MS, cf: SF, x: Site, e: E
         if !(us[i] matches SV::Free(j) && j == i) { assert(is_sv(e, us[i], ns, vs[i])); }
     }
     assert(svals(ns, w.q, vs) =~= svals(c.a.ns@, w.p, us));
-    assert(svals(ns, w.q, cf.slots@) == svals(c.a.ns@, w.p, c.f.slots@));
+    assert(svals(ns, w.q, cf.slots@) =~= svals(c.a.ns@, w.p, c.f.slots@)) by {
+        assert forall|i: int| 0 <= i < c.f.slots@.len() implies sval(ns, w.q, cf.slots@[i]) == sval(c.a.ns@, w.p, #[trigger] c.f.slots@[i]) by { assert(is_sv(e, c.f.slots@[i], ns, cf.slots@[i])); }
+    }
 }
 
 /// The machine's part of the callee's entry cut.

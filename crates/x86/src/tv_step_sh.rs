@@ -294,11 +294,11 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
         },
         None => None,
     };
-    let ev = finish(a, stk, m, dst, w, v, fl, rd, None, l, Ghost(a0), Ghost(i), Ghost(vt))?;
+    let ev = finish(a, stk, gs, fs, m, dst, w, v, fl, rd, None, l, Ghost(a0), Ghost(i), Ghost(vt))?;
     proof {
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, vt, ev@, q, lay, s0, s) by {
-            assert(finished(a0.ns@, m0, a4.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, rd, None, vt, ev@, q, lay, s0, s));
+            assert(finished(gs@, fs@, a0.ns@, m0, a4.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, rd, None, vt, ev@, q, lay, s0, s));
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));

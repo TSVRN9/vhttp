@@ -352,26 +352,28 @@ proof fn cmp8_step(z: Fix, s: MState) -> (s4: MState)
     s4
 }
 
-/// The leakage of one turn of the 8-byte loop.
-spec fn turn8_tr(at: u64, d: u64, q: u64) -> Seq<Leak> {
-    seq![lp(at, 0x2), lp(at, 0x6), taken(false)] + seq![lp(at, 0x8), Leak::Rd(q, 8), lp(at, 0xb), Leak::Rd(d, 8), lp(at, 0xe)]
-        + seq![lp(at, 0x11), lp(at, 0x15), lp(at, 0x19), lp(at, 0x1d), Leak::Vt(seq![])]
+/// The trace of one turn of the 8-byte loop.
+spec fn turn8(at: u64, d: u64, q: u64) -> Seq<Leak> {
+    seq![lp(at, 0x2), lp(at, 0x6), taken(false), lp(at, 0x8), Leak::Rd(q, 8), lp(at, 0xb), Leak::Rd(d, 8), lp(at, 0xe),
+        lp(at, 0x11), lp(at, 0x15), lp(at, 0x19), lp(at, 0x1d), Leak::Vt(seq![])]
 }
 
 /// One turn of the 8-byte loop.
 #[verifier::spinoff_prover]
-proof fn turn8(z: Fix, s: MState) -> (b: MState)
+proof fn cmp8_turn(z: Fix, s: MState) -> (b: MState)
     requires cloop_ok(z, s), s.rip == pc(z, 0x2), s.gpr[2] >= 8,
     ensures
-        goes(z, s, b, turn8_tr(z.at, s.gpr[7], s.gpr[6]), 9), cloop_ok(z, b), b.rip == pc(z, 0x2),
+        cloop_ok(z, b), b.rip == pc(z, 0x2), goes(z, s, b, turn8(z.at, s.gpr[7], s.gpr[6]), 9),
         kept(s, b), moved(s, b, 8), accum(s, b, 8),
 {
+    hide(cmp_code);
+    hide(same);
     let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
     let h = cmp8_head(z, s);
-    let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(false)];
     assert(cloop_ok(z, h)) by { reveal(mapped); }
     let a = cmp8_data(z, h);
     let b = cmp8_step(z, a);
+    let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(false)];
     let ta = seq![lp(z.at, 0x8), Leak::Rd(q, 8), lp(z.at, 0xb), Leak::Rd(d, 8), lp(z.at, 0xe)];
     let tb = seq![lp(z.at, 0x11), lp(z.at, 0x15), lp(z.at, 0x19), lp(z.at, 0x1d), Leak::Vt(seq![])];
     lemma_sub_range(s, d, n as nat, 8, (n - 8) as nat);
@@ -379,6 +381,7 @@ proof fn turn8(z: Fix, s: MState) -> (b: MState)
     assert(cloop_ok(z, b)) by { reveal(mapped); }
     lemma_goes_trans(z, s, h, a, th, 2, ta, 3);
     lemma_goes_trans(z, s, a, b, th + ta, 5, tb, 4);
+    assert(th + ta + tb =~= turn8(z.at, d, q));
     b
 }
 
@@ -392,16 +395,17 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         kept(s, r.1), moved(s, r.1, 8 * (s.gpr[2] / 8)), accum(s, r.1, 8 * (s.gpr[2] / 8)),
     decreases s.gpr[2],
 {
+    hide(cmp_code);
+    hide(mapped);
     let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
     if n < 8 {
         (2, cmp8_head(z, s))
     } else {
-        let b = turn8(z, s);
+        let b = cmp8_turn(z, s);
         let (d1, q1, n1) = ((d + 8) as u64, (q + 8) as u64, (n - 8) as u64);
         let (m, e) = loop8(z, b);
-        let tr = turn8_tr(z.at, d, q);
-        lemma_goes_trans(z, s, b, e, tr, 9, cmp8(z.at, d1, q1, n1), m);
-        assert(tr + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
+        lemma_goes_trans(z, s, b, e, turn8(z.at, d, q), 9, cmp8(z.at, d1, q1, n1), m);
+        assert(turn8(z.at, d, q) + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
         lemma_same_split(s.mem, d, q, 8, 8 * (n1 / 8));
         ((9 + m) as nat, e)
     }

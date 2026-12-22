@@ -1,4 +1,4 @@
-//! Rewrites that need the facts of a path, or only the low bytes of a term (docs/x86/design.md §8.3).
+//! Rewrites that need the facts of a path, or only the low bytes of a term (docs/x86/design.md §8.5).
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::tv_term::*;

@@ -427,6 +427,19 @@ pub proof fn lemma_ws_len(gs: Seq<Rg>, ps: Seq<Pl>, s: MState, m2: Map<u64, u8>,
 /// A valuation with those words from `v` on.
 pub open spec fn has_ws(q: Rho, v: int, w: Seq<u64>) -> bool { v + w.len() <= usize::MAX && forall|i: int| 0 <= i < w.len() ==> rv(q, (v + i) as usize) == #[trigger] w[i] }
 
+/// Byte `i` at `p` is a byte of the word it is in.
+#[verifier::spinoff_prover]
+proof fn lemma_rg_byte(m2: Map<u64, u8>, p: int, i: int)
+    requires 0 <= p, 0 <= i,
+    ensures byte_of(le_bytes(m2, wrap(p + 8 * (i / 8)), 8) as u64, i % 8) == mem_rd(m2, p)(i),
+{
+    hide(le_bytes);
+    let k = i / 8;
+    lemma_le_byte(m2, wrap(p + 8 * k), 8, i % 8);
+    crate::tv_bits::lemma_wrap_in(p + 8 * k, i % 8);
+    assert(p + 8 * k + i % 8 == p + i);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_rg_words(q: Rho, v: int, m2: Map<u64, u8>, p: int, z: int)
     requires has_ws(q, v, rg_words(m2, p, z)), 0 <= v, 0 <= p, 0 <= z,
@@ -434,11 +447,9 @@ proof fn lemma_rg_words(q: Rho, v: int, m2: Map<u64, u8>, p: int, z: int)
 {
     let w = rg_words(m2, p, z);
     assert forall|i: int| 0 <= i < z implies byte_of(rv(q, (v + i / 8) as usize), i % 8) == #[trigger] mem_rd(m2, p)(i) by {
-        let k = i / 8;
-        assert(0 <= k < nw(z));
-        assert(w[k] == le_bytes(m2, wrap(p + 8 * k), 8) as u64);
-        lemma_le_byte(m2, wrap(p + 8 * k), 8, i % 8);
-        assert(wrap(wrap(p + 8 * k) + i % 8) == wrap(p + i)) by { assert(p + 8 * k + i % 8 == p + i); }
+        assert(0 <= i / 8 < nw(z));
+        assert(w[i / 8] == le_bytes(m2, wrap(p + 8 * (i / 8)), 8) as u64);
+        lemma_rg_byte(m2, p, i);
     }
 }
 

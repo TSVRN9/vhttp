@@ -1,4 +1,4 @@
-//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.3): `()`, the value the callee's rax and rdx hold by its result's
+//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.5): `()`, the value the callee's rax and rdx hold by its result's
 //! shape, or the value it stored in the result area its caller gave it, read out of the words of `tv_wrote`. Refused: other zero-sized results.
 use crate::tv_area::Pl;
 use crate::tv_callee::*;
@@ -37,6 +37,32 @@ pub open spec fn res_ok(rk: RK, ns: Seq<Node>, cg: SF, g0: usize, g2: usize, ar:
         RM::Ignore => rk.unit && cg.locals@[0] == SV::C(CVal::Unit),
         RM::Area => ar matches Wd::Vars { z, .. } && forall|q: Rho, x: Val, rd: spec_fn(int) -> u8| #[trigger] holds(rk.sh, x, rd, 0) && #[trigger] agree(rd, wd_rd(ns, q, ar), z as int) ==> x == sval(ns, q, cg.locals@[0]),
         _ => forall|q: Rho, x: Val| #[trigger] holds(rk.sh, x, res_rd(rk.at, ns, q, g0, g2), 0) ==> x == sval(ns, q, cg.locals@[0]),
+    }
+}
+
+pub proof fn lemma_res_ext(rk: RK, a: Arena, b: Arena, cg: SF, g0: usize, g2: usize, ar: Wd)
+    requires res_ok(rk, a.ns@, cg, g0, g2, ar), ext(a, b), sf_in(a.ns@, cg), wd_in(a.ns@, ar),
+    ensures res_ok(rk, b.ns@, cg, g0, g2, ar),
+{
+    let v = cg.locals@[0];
+    assert(sv_in(a.ns@, v));
+    match rk.at {
+        RM::Ignore => {},
+        RM::Area => {
+            let z = ar->Vars_z;
+            assert forall|q: Rho, x: Val, rd: spec_fn(int) -> u8| #[trigger] holds(rk.sh, x, rd, 0) && #[trigger] agree(rd, wd_rd(b.ns@, q, ar), z as int) implies x == sval(b.ns@, q, v) by {
+                assert(wd_rd(b.ns@, q, ar) == wd_rd(a.ns@, q, ar));
+                lemma_sval_ext(a, b, q, v);
+            }
+        },
+        _ => {
+            assert forall|q: Rho, x: Val| #[trigger] holds(rk.sh, x, res_rd(rk.at, b.ns@, q, g0, g2), 0) implies x == sval(b.ns@, q, v) by {
+                lemma_ext_val(a, b, q, g0);
+                lemma_ext_val(a, b, q, g2);
+                lemma_sval_ext(a, b, q, v);
+                assert(res_rd(rk.at, b.ns@, q, g0, g2) == res_rd(rk.at, a.ns@, q, g0, g2));
+            }
+        },
     }
 }
 

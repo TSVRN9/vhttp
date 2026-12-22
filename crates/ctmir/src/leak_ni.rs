@@ -75,19 +75,29 @@ pub open spec fn fed(src: Set<nat>, m: MirCrate, e: EEnv, c: Cfg, n: nat) -> Set
     }
 }
 
+/// **What `insts[i]` is started with**, beside the globals: objects of its own after them, and its arguments. For the server these are the
+/// allocator's records, and the address of the records and the constant-time mode (`crates/rt/src/start.s`).
+pub struct Given { pub xs: Seq<Obj>, pub vs: Seq<EV> }
+
+/// The memory at the start.
+pub open spec fn mem0(m: MirCrate, e: EEnv, z: Given) -> Mem { let g = glob_mem(m, e); Mem { objs: g.objs + z.xs, ..g } }
+
+/// The run of `insts[i]` from there.
+pub open spec fn prog_out(m: MirCrate, e: EEnv, i: nat, z: Given, n: nat) -> EOut { eff_run(m, e, i, z.vs, mem0(m, e, z), seq![], n) }
+
 /// Where the program starts, if it can.
-pub open spec fn start(m: MirCrate, e: EEnv, i: nat) -> Result<Cfg, Er> {
+pub open spec fn start(m: MirCrate, e: EEnv, i: nat, z: Given) -> Result<Cfg, Er> {
     if i >= m.insts@.len() { Err(Er::Unsup) } else {
         match (m.insts@[i as int].kind, m.insts@[i as int].body) {
-            (InstanceKind::Item | InstanceKind::Shim, Some(b)) => match enter(m, e, glob_mem(m, e), i, b, seq![], None, None) { Ok((m1, f)) => Ok(Cfg { mem: m1, stk: seq![f], io: seq![] }), Err(r) => Err(r) },
+            (InstanceKind::Item | InstanceKind::Shim, Some(b)) => match enter(m, e, mem0(m, e, z), i, b, z.vs, None, None) { Ok((m1, f)) => Ok(Cfg { mem: m1, stk: seq![f], io: seq![] }), Err(r) => Err(r) },
             _ => Err(Er::Unsup),
         }
     }
 }
 
-pub open spec fn prog_sh(dc: Set<nat>, m: MirCrate, e: EEnv, i: nat, n: nat) -> Seq<Sh> { match start(m, e, i) { Ok(c) => run_sh(dc, m, e, c, n), Err(_) => seq![] } }
+pub open spec fn prog_sh(dc: Set<nat>, m: MirCrate, e: EEnv, i: nat, z: Given, n: nat) -> Seq<Sh> { match start(m, e, i, z) { Ok(c) => run_sh(dc, m, e, c, n), Err(_) => seq![] } }
 
-pub open spec fn prog_fed(src: Set<nat>, m: MirCrate, e: EEnv, i: nat, n: nat) -> Set<nat> { match start(m, e, i) { Ok(c) => fed(src, m, e, c, n), Err(_) => Set::empty() } }
+pub open spec fn prog_fed(src: Set<nat>, m: MirCrate, e: EEnv, i: nat, z: Given, n: nat) -> Set<nat> { match start(m, e, i, z) { Ok(c) => fed(src, m, e, c, n), Err(_) => Set::empty() } }
 
 // ------------------------------------------------------------------ its premise
 
@@ -98,15 +108,15 @@ pub open spec fn run_to(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, c: Cfg
     n > 0 ==> exists|l2: Lm| #[trigger] step_to(dc, se, m, e, c, lm, l2) && (step(m, e, c) matches St::Go(c1) ==> run_to(dc, se, m, e, c1, l2, (n - 1) as nat))
 }
 
-/// The globals have classes `lm`, and the entry's locals `ls`.
-pub open spec fn prog_by(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, i: nat, n: nat, lm: Lm, ls: Seq<Seq<Cb>>) -> bool {
-    &&& ml(lm, glob_mem(m, e), glob_mem(m, e))
-    &&& i < m.insts@.len() ==> (m.insts@[i as int].body matches Some(b) ==> enter_to(m, b, seq![], ls))
-    &&& start(m, e, i) matches Ok(c) ==> run_to(dc, se, m, e, c, lm + ls, n)
+/// The first memory has classes `lm`, the arguments `ks`, and the entry's locals `ls`.
+pub open spec fn prog_by(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, i: nat, z: Given, n: nat, lm: Lm, ks: Seq<Seq<Cb>>, ls: Seq<Seq<Cb>>) -> bool {
+    &&& ml(lm, mem0(m, e, z), mem0(m, e, z)) && vls(ks, z.vs, z.vs)
+    &&& i < m.insts@.len() ==> (m.insts@[i as int].body matches Some(b) ==> enter_to(m, b, ks, ls))
+    &&& start(m, e, i, z) matches Ok(c) ==> run_to(dc, se, m, e, c, lm + ls, n)
 }
 
 /// **The rules hold on the program's first `n` steps**, at some classes.
-pub open spec fn prog_to(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, i: nat, n: nat) -> bool { exists|lm: Lm, ls: Seq<Seq<Cb>>| #[trigger] prog_by(dc, se, m, e, i, n, lm, ls) }
+pub open spec fn prog_to(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, i: nat, z: Given, n: nat) -> bool { exists|lm: Lm, ks: Seq<Seq<Cb>>, ls: Seq<Seq<Cb>>| #[trigger] prog_by(dc, se, m, e, i, z, n, lm, ks, ls) }
 
 // ------------------------------------------------------------------ the proof
 
@@ -162,12 +172,12 @@ pub proof fn lemma_run(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv
 
 /// **The theorem.** `src` are the fns whose reads are secret, `dc` the declassifiers. If the program's run in `e` meets the rules,
 /// then its run in any environment that differs from `e` only in what the secret reads deliver shows the same, up to a release.
-pub proof fn theorem_quiet(src: Set<nat>, dc: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, i: nat, n: nat)
+pub proof fn theorem_quiet(src: Set<nat>, dc: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, i: nat, z: Given, n: nat)
     requires
-        ef(prog_fed(src, m, e, i, n), e, f),
-        prog_to(dc, prog_fed(src, m, e, i, n), m, e, i, n),
+        ef(prog_fed(src, m, e, i, z, n), e, f),
+        prog_to(dc, prog_fed(src, m, e, i, z, n), m, e, i, z, n),
     ensures
-        quiet2(prog_fed(src, m, e, i, n), prog_sh(dc, m, e, i, n), prog_sh(dc, m, f, i, n), prog_run(m, e, i, n), prog_run(m, f, i, n)),
+        quiet2(prog_fed(src, m, e, i, z, n), prog_sh(dc, m, e, i, z, n), prog_sh(dc, m, f, i, z, n), prog_out(m, e, i, z, n), prog_out(m, f, i, z, n)),
 {
     hide(start);
     hide(run);
@@ -176,42 +186,41 @@ pub proof fn theorem_quiet(src: Set<nat>, dc: Set<nat>, m: MirCrate, e: EEnv, f:
     hide(fed);
     hide(enter_to);
     hide(ml);
-    let se = prog_fed(src, m, e, i, n);
-    let (lm, ls) = choose|lm: Lm, ls: Seq<Seq<Cb>>| #[trigger] prog_by(dc, se, m, e, i, n, lm, ls);
-    lemma_start(dc, se, m, e, f, i, n, lm, ls);
-    lemma_open_prog(m, e, i, n);
-    lemma_open_prog(m, f, i, n);
-    if let (Ok(c), Ok(d)) = (start(m, e, i), start(m, f, i)) { lemma_run(dc, se, m, e, f, lm + ls, c, d, n); }
+    let se = prog_fed(src, m, e, i, z, n);
+    let (lm, ks, ls) = choose|lm: Lm, ks: Seq<Seq<Cb>>, ls: Seq<Seq<Cb>>| #[trigger] prog_by(dc, se, m, e, i, z, n, lm, ks, ls);
+    lemma_start(dc, se, m, e, f, i, z, n, lm, ks, ls);
+    lemma_open_prog(m, e, i, z, n);
+    lemma_open_prog(m, f, i, z, n);
+    if let (Ok(c), Ok(d)) = (start(m, e, i, z), start(m, f, i, z)) { lemma_run(dc, se, m, e, f, lm + ls, c, d, n); }
 }
 
-proof fn lemma_open_prog(m: MirCrate, e: EEnv, i: nat, n: nat)
+proof fn lemma_open_prog(m: MirCrate, e: EEnv, i: nat, z: Given, n: nat)
     ensures
-        prog_run(m, e, i, n) == match start(m, e, i) { Ok(c) => run(m, e, c, n), Err(r) => EOut::Stop(r, seq![]) },
+        prog_out(m, e, i, z, n) == match start(m, e, i, z) { Ok(c) => run(m, e, c, n), Err(r) => EOut::Stop(r, seq![]) },
 {
     hide(enter);
     hide(run);
     hide(glob_mem);
 }
 
-proof fn lemma_start(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, i: nat, n: nat, lm: Lm, ls: Seq<Seq<Cb>>)
+proof fn lemma_start(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, f: EEnv, i: nat, z: Given, n: nat, lm: Lm, ks: Seq<Seq<Cb>>, ls: Seq<Seq<Cb>>)
     requires
         ef(se, e, f),
-        prog_by(dc, se, m, e, i, n, lm, ls),
+        prog_by(dc, se, m, e, i, z, n, lm, ks, ls),
     ensures
-        match (start(m, e, i), start(m, f, i)) { (Ok(c), Ok(d)) => cr(se, lm + ls, c, d), (r, s) => ub(r) || ub(s) || (r is Err && s is Err && r->Err_0 == s->Err_0) },
+        match (start(m, e, i, z), start(m, f, i, z)) { (Ok(c), Ok(d)) => cr(se, lm + ls, c, d), (r, s) => ub(r) || ub(s) || (r is Err && s is Err && r->Err_0 == s->Err_0) },
 {
     hide(enter);
     hide(enter_to);
     hide(ml);
     hide(run_to);
     hide(glob_mem);
-    let g = glob_mem(m, e);
+    let g = mem0(m, e, z);
     lemma_glob(m, e, f);
     if i < m.insts@.len() {
         let x = m.insts@[i as int];
         if (x.kind is Item || x.kind is Shim) && x.body is Some {
-            assert(vls(seq![], seq![], seq![]));
-            lemma_enter(m, e, f, lm, g, g, i, x.body->Some_0, seq![], seq![], None, None, seq![], ls);
+            lemma_enter(m, e, f, lm, g, g, i, x.body->Some_0, z.vs, z.vs, None, None, ks, ls);
         }
     }
 }

@@ -25,7 +25,7 @@ use crate::state::{le_bytes, state_ok, wrap};
 use crate::step::{env_ok, Env};
 #[cfg(verus_keep_ghost)]
 use crate::tv_entry_sig::*;
-use crate::tv_entry_sig::{x_sig, Par, WIT_BYTES};
+use crate::tv_entry_sig::{x_sig, AtK, Par, WIT_BYTES};
 #[cfg(verus_keep_ghost)]
 use crate::tv_entry::{lemma_agg_rep, par_ok};
 #[cfg(verus_keep_ghost)]
@@ -48,19 +48,13 @@ use ctmir::eval_const::e_ul_val;
 use ctmir::eval_tab::{t_inst_body, Tabs};
 #[cfg(verus_keep_ghost)]
 use ctmir::eval_tab::tabs_ok;
-use ctmir::interp_val::CVal;
+use ctmir::interp_val::{CLoc, CRoot, CVal};
 #[cfg(verus_keep_ghost)]
 use ctmir::interp_val::{cv, cvs, lemma_cv};
-use ctmir::lower_fn::lower;
-#[cfg(verus_keep_ghost)]
-use ctmir::lower_fn::theorem_lowers_in_subset;
-use ctmir::lower_term::Keys;
 use ctmir::mir::*;
 use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
-#[cfg(verus_keep_ghost)]
-use ctmir::rel::lowers;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem::*;
 #[cfg(verus_keep_ghost)]
@@ -149,23 +143,26 @@ proof fn lemma_byte_words(m: MirCrate, t: Ty, at: RM, w0: u64, w1: u64)
     }
 }
 
-/// `v`, a parameter `x` from the `r`th register on, is what the registers `vs` hold: an int within its width, or zeros at `rsp + 8`.
-pub open spec fn wit_at(v: Val, vs: Seq<u64>, x: Par, r: nat, rsp: u64) -> bool {
+/// `v`, a parameter `x` from the `r`th register on, or its slot if it is a `&mut`, is what the registers `vs` hold: an int within its width, or zeros at `rsp + 8`.
+pub open spec fn wit_at(v: Val, slot: Val, vs: Seq<u64>, x: Par, r: nat, rsp: u64) -> bool {
     match x {
         Par::Int(w) => v == Val::Int(vs[r as int] as u128) && vs[r as int] < pow2(w as nat),
         Par::Slice(z) => vs[r as int] == rsp + 8 && v == zeros(vs[r as int + 1] as nat) && vs[r as int + 1] * z <= WIT_BYTES,
         Par::Array(z, n) => vs[r as int] == rsp + 8 && v == zeros(n as nat) && n * z <= WIT_BYTES,
         Par::Zst => true,
         Par::Val { at, sh } => holds(sh, v, par_rd(at, vs[r as int], vs[r as int + 1]), 0) && byte_words(at, vs[r as int], vs[r as int + 1]),
-        Par::At { sh, own, .. } => if own { vs[r as int] == own_at(rsp, r) && reads(sh, v, Src::Zero, 0) }
-            else { vs[r as int] == rsp + 8 && (v matches Val::Shr(u) && reads(sh, *u, Src::Zero, 0)) },
+        Par::At { sh, k, .. } => match k {
+            AtK::Own => vs[r as int] == own_at(rsp, r) && reads(sh, v, Src::Zero, 0),
+            AtK::Shr => vs[r as int] == rsp + 8 && (v matches Val::Shr(u) && reads(sh, *u, Src::Zero, 0)),
+            AtK::Mut => vs[r as int] == own_at(rsp, r) && reads(sh, slot, Src::Zero, 0),
+        },
     }
 }
 
 #[verifier::opaque]
-pub open spec fn vals_are(h: nat, args: Seq<Val>, vs: Seq<u64>, ps: Seq<Par>, rsp: u64) -> bool {
-    &&& vs.len() == regs(h, ps, ps.len()) && args.len() == ps.len() && (h == 1 ==> vs[0] == area_at(rsp))
-    &&& forall|j: int| 0 <= j < ps.len() ==> wit_at(#[trigger] args[j], vs, ps[j], regs(h, ps, j as nat), rsp)
+pub open spec fn vals_are(h: nat, args: Seq<Val>, sl: Seq<Val>, vs: Seq<u64>, ps: Seq<Par>, rsp: u64) -> bool {
+    &&& vs.len() == regs(h, ps, ps.len()) && args.len() == ps.len() && sl.len() == ps.len() && (h == 1 ==> vs[0] == area_at(rsp))
+    &&& forall|j: int| 0 <= j < ps.len() ==> wit_at(#[trigger] args[j], sl[j], vs, ps[j], regs(h, ps, j as nat), rsp)
 }
 
 #[verifier::opaque]
@@ -205,7 +202,7 @@ pub proof fn lemma_zero(mem: Map<u64, u8>, lo: int, a: u64, n: nat)
 proof fn lemma_witness(w: World, r: Row, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, args: Seq<Val>, sl: Seq<Val>) -> (x: (Env, Layout, MState))
     requires
         sig_is(w.m, r.inst as nat, ps, rk), crate::mem_img::img_ok(w.img), wt_args(w.m, r.inst as nat, args, sl),
-        vals_are(hid(rk), args, vs, ps, rsp), sl.len() == ps.len(),
+        vals_are(hid(rk), args, sl, vs, ps, rsp), sl.len() == ps.len(),
         r.stk <= rsp, rsp + 8 + 8 * WIT_BYTES <= u64::MAX, rsp % 16 == 8, below(w.img, (rsp - r.stk) as u64),
     ensures entry(w, r, x.0, x.1, args, sl, x.2),
 {
@@ -252,7 +249,7 @@ proof fn lemma_witness_zero(img: Image, sym: u64, mem: Map<u64, u8>, hi: int)
     }
 }
 
-/// The regions that are the callee's to write: the result area and the caller's copies.
+/// The regions that are the callee's to write: the result area, the caller's copies and what a `&mut` refers to.
 pub proof fn lemma_witness_excl(w: World, b: Body, lay: Layout, ps: Seq<Par>, rk: RK, k: int)
     requires ret_is(w.m, b, rk), 0 <= k <= ps.len(), b.arg_count == ps.len(), par_is_all(w.m, b, ps),
     ensures excl(w.m, b, lay.ptrs, k) == if k == ps.len() { if rk.at is Area { Some((lay.ptrs[k][0] as int, rk.z as int)) } else { None } }
@@ -262,7 +259,10 @@ pub proof fn lemma_witness_excl(w: World, b: Body, lay: Layout, ps: Seq<Par>, rk
     if k < b.arg_count {
         assert(par_is(w.m, b, k, ps[k]));
         lemma_par_any(w.m, b, k, ps[k]);
-        if ps[k] is At { crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_own); }
+        if ps[k] is At {
+            crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_k);
+            crate::tv_entry_at::lemma_at_excl(w.m, b, lay.ptrs, k, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_k);
+        }
     }
 }
 
@@ -301,7 +301,7 @@ pub proof fn lemma_witness_clear(w: World, b: Body, lay: Layout, ps: Seq<Par>, r
             assert(par_is(w.m, b, k, ps[k])) by { reveal(par_is_all); }
             assert(ps[k]->At_z <= WIT_BYTES) by {
                 reveal(par_is);
-                crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_own);
+                crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_k);
             }
             lemma_slot(hid(rk), ps, k, rsp);
             if 0 <= skip < k { lemma_regs_mono(hid(rk), ps, (skip + 1) as nat, k as nat); }
@@ -343,7 +343,7 @@ proof fn lemma_witness_pointee(w: World, b: Body, lay: Layout, s: MState, ps: Se
 proof fn lemma_witness_arg(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, slot: Val, j: int)
     requires
         ret_is(w.m, b, rk), 0 <= j < ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps),
-        wit_at(v, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs), lay.ptrs == wit_ptrs(hid(rk), ps, vs), hid(rk) == 1 ==> vs[0] == area_at(rsp),
+        wit_at(v, slot, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs), lay.ptrs == wit_ptrs(hid(rk), ps, vs), hid(rk) == 1 ==> vs[0] == area_at(rsp),
         lay.rsp == rsp, lay.stk <= rsp, rsp + 8 + 8 * WIT_BYTES <= u64::MAX, rsp % 16 == 8, zero_from(s.mem, rsp + 8),
         forall|a: u64| #[trigger] s.mem.dom().contains(a), cursor(w.m, b, b.arg_count as nat).1 == 0, wit_lay(lay, ps, rk, rsp),
     ensures arg_rep(w, b, lay, v, slot, j as nat, s),
@@ -375,7 +375,7 @@ proof fn lemma_witness_arg(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Pa
 proof fn lemma_witness_agg(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, slot: Val, j: int)
     requires
         ret_is(w.m, b, rk), 0 <= j < ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps),
-        ps[j] is Val, wit_at(v, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
+        ps[j] is Val, wit_at(v, slot, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
         lay.ptrs == wit_ptrs(hid(rk), ps, vs),
     ensures arg_rep(w, b, lay, v, slot, j as nat, s),
 {
@@ -429,7 +429,7 @@ proof fn lemma_arg_rep_int(w: World, b: Body, lay: Layout, v: Val, slot: Val, j:
 proof fn lemma_witness_int(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, slot: Val, j: int)
     requires
         ret_is(w.m, b, rk), 0 <= j < ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps),
-        ps[j] is Int, wit_at(v, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
+        ps[j] is Int, wit_at(v, slot, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
         lay.ptrs == wit_ptrs(hid(rk), ps, vs),
     ensures arg_rep(w, b, lay, v, slot, j as nat, s),
 {
@@ -525,11 +525,11 @@ proof fn lemma_witness_words(w: World, b: Body, lay: Layout, s: MState, ps: Seq<
 
 /// The value of a shared reference of the witness is represented by its words.
 #[verifier::spinoff_prover]
-proof fn lemma_witness_repr(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, j: int,
+proof fn lemma_witness_repr(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, slot: Val, j: int,
     w0: u64, w1: u64)
     requires
         ret_is(w.m, b, rk), 0 <= j < ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps),
-        is_ref(ps[j]), wit_at(v, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), w0 == rsp + 8, ps[j] is Array ==> w1 == 0,
+        is_ref(ps[j]), wit_at(v, slot, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), w0 == rsp + 8, ps[j] is Array ==> w1 == 0,
         ps[j] is Slice ==> w1 == vs[regs(hid(rk), ps, j as nat) + 1int], wit_lay(lay, ps, rk, rsp),
         lay.rsp == rsp, lay.stk <= rsp, rsp + 8 + 8 * WIT_BYTES <= u64::MAX, rsp % 16 == 8,
         zero_from(s.mem, rsp + 8), forall|a: u64| #[trigger] s.mem.dom().contains(a),
@@ -565,7 +565,7 @@ proof fn lemma_witness_repr(w: World, b: Body, lay: Layout, s: MState, ps: Seq<P
 proof fn lemma_witness_ref(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, v: Val, slot: Val, j: int)
     requires
         ret_is(w.m, b, rk), 0 <= j < ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps),
-        is_ref(ps[j]), wit_at(v, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
+        is_ref(ps[j]), wit_at(v, slot, vs, ps[j], regs(hid(rk), ps, j as nat), rsp), vs.len() == regs(hid(rk), ps, ps.len()), s.gpr == gprs(rsp, vs),
         lay.ptrs == wit_ptrs(hid(rk), ps, vs), hid(rk) == 1 ==> vs[0] == area_at(rsp), lay.rsp == rsp, lay.stk <= rsp, rsp + 8 + 8 * WIT_BYTES <= u64::MAX, rsp % 16 == 8,
         zero_from(s.mem, rsp + 8), forall|a: u64| #[trigger] s.mem.dom().contains(a), cursor(w.m, b, b.arg_count as nat).1 == 0, wit_lay(lay, ps, rk, rsp),
     ensures arg_rep(w, b, lay, v, slot, j as nat, s),
@@ -586,7 +586,7 @@ proof fn lemma_witness_ref(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Pa
     let (w0, w1) = wit_words(s, x, r);
     lemma_witness_words(w, b, lay, s, ps, rk, vs, rsp, j);
     assert(w0 == rsp + 8);
-    lemma_witness_repr(w, b, lay, s, ps, rk, vs, rsp, v, j, w0, w1);
+    lemma_witness_repr(w, b, lay, s, ps, rk, vs, rsp, v, slot, j, w0, w1);
     lemma_arg_rep_ref(w, b, lay, v, slot, j as nat, s, ref_mode(x), w0, w1);
 }
 
@@ -665,7 +665,7 @@ proof fn lemma_witness_rel(w: World, sym: u64, i: nat, lay: Layout, s: MState, b
     args: Seq<Val>, sl: Seq<Val>)
     requires
         inst_body(w.m, i) == Some(b), b.spread_arg is None, b.arg_count == ps.len(), ps.len() <= 6, regs(hid(rk), ps, ps.len()) <= 6,
-        ps.len() < b.locals@.len(), ret_is(w.m, b, rk), par_is_all(w.m, b, ps), vals_are(hid(rk), args, vs, ps, rsp), sl.len() == ps.len(),
+        ps.len() < b.locals@.len(), ret_is(w.m, b, rk), par_is_all(w.m, b, ps), vals_are(hid(rk), args, sl, vs, ps, rsp), sl.len() == ps.len(),
         state_ok(s), loaded(w.img, lay.base, s), s.rip == wrap(lay.base + sym), lay.rsp == s.gpr[4], !s.df, s.gpr == gprs(rsp, vs),
         lay.rsp == rsp, lay.stk <= rsp, rsp + 8 + 8 * WIT_BYTES <= u64::MAX, rsp % 16 == 8, zero_from(s.mem, rsp + 8),
         forall|a: u64| #[trigger] s.mem.dom().contains(a), forall|a: u64| a >= rsp ==> #[trigger] s.wr.contains(a), below(w.img, (rsp - lay.stk) as u64), lay.base == 0,
@@ -684,7 +684,7 @@ proof fn lemma_witness_rel(w: World, sym: u64, i: nat, lay: Layout, s: MState, b
     reveal(vals_are);
     assert(lay.ptrs.len() == ps.len() + 1) by { reveal(wit_ptrs); }
     lemma_witness_ret(w, b, lay, s, ps, rk, vs, rsp);
-    lemma_wit_lay(lay, ps, rk, vs, rsp, args);
+    lemma_wit_lay(lay, ps, rk, vs, rsp, args, sl);
     assert forall|j: int| 0 <= j < b.arg_count implies pass_mode(w.m, (#[trigger] b.locals@[j + 1]).ty) is Some by {
         reveal(par_is_all);
         assert(par_is(w.m, b, j, ps[j]));
@@ -699,14 +699,14 @@ proof fn lemma_witness_rel(w: World, sym: u64, i: nat, lay: Layout, s: MState, b
     }
 }
 
-proof fn lemma_wit_lay(lay: Layout, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, args: Seq<Val>)
-    requires vals_are(hid(rk), args, vs, ps, rsp), lay.ptrs == wit_ptrs(hid(rk), ps, vs),
+proof fn lemma_wit_lay(lay: Layout, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64, args: Seq<Val>, sl: Seq<Val>)
+    requires vals_are(hid(rk), args, sl, vs, ps, rsp), lay.ptrs == wit_ptrs(hid(rk), ps, vs),
     ensures wit_lay(lay, ps, rk, rsp),
 {
     reveal(vals_are);
     reveal(wit_lay);
     assert forall|j: int| 0 <= j < ps.len() && is_own(#[trigger] ps[j]) implies lay.ptrs[j][0] == own_at(rsp, regs(hid(rk), ps, j as nat)) by {
-        assert(wit_at(args[j], vs, ps[j], regs(hid(rk), ps, j as nat), rsp));
+        assert(wit_at(args[j], sl[j], vs, ps[j], regs(hid(rk), ps, j as nat), rsp));
     }
 }
 
@@ -726,7 +726,7 @@ proof fn lemma_witness_owned(w: World, b: Body, lay: Layout, s: MState, ps: Seq<
     if k < ps.len() {
         reveal(par_is_all);
         assert(par_is(w.m, b, k, ps[k]));
-        crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_own);
+        crate::tv_entry_at::lemma_at_is(w.m, b.locals@[k + 1].ty, ps[k]->At_z, ps[k]->At_sh, ps[k]->At_k);
         lemma_regs_mono(hid(rk), ps, (k + 1) as nat, ps.len());
         assert(regs(hid(rk), ps, (k + 1) as nat) == regs(hid(rk), ps, k as nat) + 1);
     }
@@ -820,15 +820,15 @@ fn x_ref(n: u64) -> (v: CVal)
 }
 
 /// One parameter: the ints cut from `c`, a slice of `len` zeros, its pointee at `rsp + 8`.
-fn x_val(m: &MirCrate, tb: &Tabs, t: Ty, x: &Par, c: u64, len: u64, rsp: u64) -> (o: Option<(CVal, u64, u64)>)
+fn x_val(m: &MirCrate, tb: &Tabs, t: Ty, x: &Par, c: u64, len: u64, rsp: u64) -> (o: Option<(CVal, CVal, u64, u64)>)
     requires
         tabs_ok(*m, *tb), par_ok(*x),
         *x matches Par::Int(w) ==> w == 1 || w == 8 || w == 16 || w == 32 || w == 64,
         *x matches Par::Slice(z) ==> z <= 8, *x matches Par::Array(z, _) ==> z <= 8,
         len <= 512, rsp + 8 <= u64::MAX,
     ensures
-        o matches Some((v, a, b)) ==> forall|vs: Seq<u64>, r: nat| vs.len() >= r + nregs(*x) && (nregs(*x) > 0 ==> vs[r as int] == if is_own(*x) { own_at(rsp, r) } else { a }) && (nregs(*x) == 2 ==> vs[r as int + 1] == b)
-            ==> #[trigger] wit_at(cv(v), vs, *x, r, rsp),
+        o matches Some((v, u, a, b)) ==> forall|vs: Seq<u64>, r: nat| vs.len() >= r + nregs(*x) && (nregs(*x) > 0 ==> vs[r as int] == if is_own(*x) { own_at(rsp, r) } else { a }) && (nregs(*x) == 2 ==> vs[r as int + 1] == b)
+            ==> #[trigger] wit_at(cv(v), cv(u), vs, *x, r, rsp),
 {
     proof { lemma_widths(); }
     match x {
@@ -837,25 +837,29 @@ fn x_val(m: &MirCrate, tb: &Tabs, t: Ty, x: &Par, c: u64, len: u64, rsp: u64) ->
             let n: u64 = if w == 1 { c % 2 } else if w == 8 { c % 0x100 } else if w == 16 { c % 0x1_0000 } else if w == 32 { c % 0x1_0000_0000 } else { c };
             let v = CVal::Int(n as u128);
             proof { lemma_cv(v); }
-            Some((v, n, 0))
+            Some((v, CVal::Unit, n, 0))
         },
         Par::Slice(z) => {
             let z = *z;
             assert(len * z <= 4096) by (nonlinear_arith) requires len <= 512, z <= 8;
-            Some((x_ref(len), rsp + 8, len))
+            Some((x_ref(len), CVal::Unit, rsp + 8, len))
         },
-        Par::Zst => match e_ul_val(m, tb, t) { Ok(v) => Some((v, 0, 0)), Err(_) => None },
+        Par::Zst => match e_ul_val(m, tb, t) { Ok(v) => Some((v, CVal::Unit, 0, 0)), Err(_) => None },
         Par::Val { at, sh } => {
             let (b0, b1) = match at { RM::One(n) => (*n == 1, false), RM::Two(n0, _, n1) => (*n0 == 1, *n1 == 1), _ => (false, false) };
             let (c0, c1) = (if b0 { c % 0x100 } else { c }, if b1 { c % 0x100 } else { c });
-            match x_reg_read(*at, sh, c0, c1) { Some(v) => Some((v, c0, c1)), None => None }
+            match x_reg_read(*at, sh, c0, c1) { Some(v) => Some((v, CVal::Unit, c0, c1)), None => None }
         },
-        Par::At { sh, own, .. } => match x_read(sh, Src::Zero, 0) {
-            Some(v) => if *own { Some((v, 0, 0)) } else {
-                let ghost u = cv(v);
-                let v = CVal::Shr(Box::new(v));
-                proof { lemma_cv(v); assert(cv(v) == Val::Shr(Box::new(u))); }
-                Some((v, rsp + 8, 0))
+        Par::At { sh, k, .. } => match x_read(sh, Src::Zero, 0) {
+            Some(v) => match k {
+                AtK::Own => Some((v, CVal::Unit, 0, 0)),
+                AtK::Mut => Some((CVal::Mut(CLoc { root: CRoot::Slot(0), path: Vec::new() }), v, 0, 0)),
+                AtK::Shr => {
+                    let ghost u = cv(v);
+                    let v = CVal::Shr(Box::new(v));
+                    proof { lemma_cv(v); assert(cv(v) == Val::Shr(Box::new(u))); }
+                    Some((v, CVal::Unit, rsp + 8, 0))
+                },
             },
             None => None,
         },
@@ -863,7 +867,7 @@ fn x_val(m: &MirCrate, tb: &Tabs, t: Ty, x: &Par, c: u64, len: u64, rsp: u64) ->
             let (z, n) = (*z, *n);
             if n > 512 { return None; }
             assert(n * z <= 4096) by (nonlinear_arith) requires n <= 512, z <= 8;
-            Some((x_ref(n), rsp + 8, 0))
+            Some((x_ref(n), CVal::Unit, rsp + 8, 0))
         },
     }
 }
@@ -884,8 +888,7 @@ fn x_vals(m: &MirCrate, tb: &Tabs, b: &Body, ps: &Vec<Par>, c: u64, len: u64, rs
     requires h <= 1, tabs_ok(*m, *tb), ps@.len() < b.locals@.len(), pars_ok(ps@), len <= 512, rsp + 8 <= u64::MAX, ps@.len() <= 6,
     ensures
         o matches Some((args, slots, vs)) ==> {
-            &&& args@.len() == ps@.len() && slots@.len() == ps@.len() && vals_are(h, cvs(args@), vs@, ps@, rsp)
-            &&& forall|j: int| 0 <= j < ps@.len() ==> cv(#[trigger] slots@[j]) is Unit
+            &&& args@.len() == ps@.len() && slots@.len() == ps@.len() && vals_are(h, cvs(args@), cvs(slots@), vs@, ps@, rsp)
         },
 {
     let mut args: Vec<CVal> = Vec::new();
@@ -896,23 +899,20 @@ fn x_vals(m: &MirCrate, tb: &Tabs, b: &Body, ps: &Vec<Par>, c: u64, len: u64, rs
         invariant
             tabs_ok(*m, *tb), ps@.len() < b.locals@.len(), pars_ok(ps@), len <= 512, rsp + 8 <= u64::MAX, j <= ps@.len(), args@.len() == j, slots@.len() == j,
             vs.len() == regs(h, ps@, j as nat), h <= 1, h == 1 ==> vs.len() > 0 && vs[0] == area_at(rsp),
-            forall|k: int| 0 <= k < j ==> wit_at(cv(#[trigger] args@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp),
-            forall|k: int| 0 <= k < j ==> cv(#[trigger] slots@[k]) is Unit,
+            forall|k: int| 0 <= k < j ==> wit_at(cv(#[trigger] args@[k]), cv(slots@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp),
         decreases ps.len() - j,
     {
         let x = &ps[j];
-        let (v, a, d) = match x_val(m, tb, b.locals[j + 1].ty, x, c, len, rsp) { Some(o) => o, None => return None };
-        let u = CVal::Unit;
+        let (v, u, a, d) = match x_val(m, tb, b.locals[j + 1].ty, x, c, len, rsp) { Some(o) => o, None => return None };
         proof {
-            lemma_cv(u);
             let old_vs = vs;
             vs = if nregs(*x) == 2 { vs.push(a).push(d) } else if nregs(*x) == 0 { vs } else if is_own(*x) { vs.push(own_at(rsp, vs.len())) } else { vs.push(a) };
             assert(regs(h, ps@, (j + 1) as nat) == regs(h, ps@, j as nat) + nregs(*x));
-            assert(wit_at(cv(v), vs, *x, regs(h, ps@, j as nat), rsp));
-            assert forall|k: int| 0 <= k < j implies wit_at(cv(#[trigger] args@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp) by {
+            assert(wit_at(cv(v), cv(u), vs, *x, regs(h, ps@, j as nat), rsp));
+            assert forall|k: int| 0 <= k < j implies wit_at(cv(#[trigger] args@[k]), cv(slots@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp) by {
                 lemma_regs_mono(h, ps@, (k + 1) as nat, j as nat);
                 assert(regs(h, ps@, (k + 1) as nat) == regs(h, ps@, k as nat) + nregs(ps@[k]));
-                lemma_wit_push(cv(args@[k]), old_vs, vs, ps@[k], regs(h, ps@, k as nat), rsp);
+                lemma_wit_push(cv(args@[k]), cv(slots@[k]), old_vs, vs, ps@[k], regs(h, ps@, k as nat), rsp);
             }
         }
         args.push(v);
@@ -921,40 +921,19 @@ fn x_vals(m: &MirCrate, tb: &Tabs, b: &Body, ps: &Vec<Par>, c: u64, len: u64, rs
     }
     proof {
         reveal(vals_are);
-        assert forall|k: int| 0 <= k < ps@.len() implies wit_at(#[trigger] cvs(args@)[k], vs, ps@[k], regs(h, ps@, k as nat), rsp) by {
-            assert(wit_at(cv(args@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp));
+        assert forall|k: int| 0 <= k < ps@.len() implies wit_at(#[trigger] cvs(args@)[k], cvs(slots@)[k], vs, ps@[k], regs(h, ps@, k as nat), rsp) by {
+            assert(wit_at(cv(args@[k]), cv(slots@[k]), vs, ps@[k], regs(h, ps@, k as nat), rsp));
         }
     }
     Some((args, slots, Ghost(vs)))
 }
 
-proof fn lemma_wit_push(v: Val, a: Seq<u64>, b: Seq<u64>, x: Par, r: nat, rsp: u64)
-    requires wit_at(v, a, x, r, rsp), r + nregs(x) <= a.len() <= b.len(), forall|k: int| 0 <= k < a.len() ==> a[k] == #[trigger] b[k],
-    ensures wit_at(v, b, x, r, rsp),
+proof fn lemma_wit_push(v: Val, slot: Val, a: Seq<u64>, b: Seq<u64>, x: Par, r: nat, rsp: u64)
+    requires wit_at(v, slot, a, x, r, rsp), r + nregs(x) <= a.len() <= b.len(), forall|k: int| 0 <= k < a.len() ==> a[k] == #[trigger] b[k],
+    ensures wit_at(v, slot, b, x, r, rsp),
 {
     if nregs(x) > 0 { assert(a[r as int] == b[r as int]); }
     if nregs(x) == 2 { assert(a[r as int + 1] == b[r as int + 1]); }
-}
-
-/// `insts[i]` is in the subset: `lower` accepts it as a root.
-fn x_in_subset(m: &MirCrate, pol: &Policy, i: usize) -> (r: bool)
-    ensures r ==> in_subset(*m, cpol(*pol), i as nat),
-{
-    if i >= m.insts.len() { return false; }
-    let mut keys: Keys = Vec::new();
-    let (p, infos) = match lower(m, pol, m.insts[i].key.as_slice(), &mut keys) { Ok(x) => x, Err(_) => return false };
-    let mut g: usize = 0;
-    while g < infos.len()
-        invariant g <= infos@.len(), lowers(*m, *pol, m.insts@[i as int].key@, p, infos@), i < m.insts@.len(),
-        decreases infos.len() - g,
-    {
-        if infos[g].inst == i {
-            proof { theorem_lowers_in_subset(*m, *pol, m.insts@[i as int].key@, p, infos@, g as int); }
-            return true;
-        }
-        g += 1;
-    }
-    false
 }
 
 /// The `k`th value tried for every int.
@@ -979,7 +958,7 @@ pub fn sat_row(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row) -> (
     let (ps, rk) = match x_sig(m, tb, r.inst) { Some(x) => x, None => return false };
     let rsp = match x_rsp(img, r.stk) { Some(x) => x, None => return false };
     if rsp > u64::MAX - 8 - 8 * WIT_BYTES { return false; }
-    if !x_in_subset(m, pol, r.inst) { return false; }
+    if !crate::tv_subset::x_in_subset(m, pol, r.inst, &mut Vec::new()) { return false; }
     let b = match t_inst_body(m, tb, r.inst) { Some(b) => b, None => return false };
     proof {
         assert forall|j: int| 0 <= j < ps@.len() implies match #[trigger] ps@[j] {

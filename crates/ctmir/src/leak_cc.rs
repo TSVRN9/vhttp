@@ -260,12 +260,15 @@ pub open spec fn wq_ok(c: Cert, m: MirCrate, dc: Set<nat>, j: nat) -> bool {
     &&& { let q = c.qs@[c.wq@[j as int] as int]; q.j == j && !q.hot && forall|x: int| 0 <= x < q.ls@.len() ==> #[trigger] q.ls@[x] == 0 }
 }
 
+/// The arguments the program is started with: public bytes, and pointers to memory where everything is public.
+pub open spec fn given(m: MirCrate, b: Body) -> Seq<Cs> { Seq::new(b.arg_count as nat, |k: int| fill(Cell::W, match szal(m, b.locals@[k + 1].ty) { Some((n, _)) => n, None => 0 })) }
+
 /// **The certificate is good** for the program from `insts[i]` as instance `q0`.
 pub open spec fn cert_ok(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, i: nat, q0: nat) -> bool {
     &&& regs_ok(c)
     &&& forall|q: int| 0 <= q < c.qs@.len() ==> qi_ok(c, m, w, src, dc, #[trigger] c.qs@[q])
     &&& forall|a: usize| #[trigger] on(w.fp@, a as nat) ==> (inst_idx(m, a) matches Some(j) ==> wq_ok(c, m, dc, j))
-    &&& q0 < c.qs@.len() && c.qs@[q0 as int].j == i && (m.insts@[i as int].body matches Some(b) ==> aenter(c, m, b, c.qs@[q0 as int].ls@, seq![]))
+    &&& q0 < c.qs@.len() && c.qs@[q0 as int].j == i && (m.insts@[i as int].body matches Some(b) ==> aenter(c, m, b, c.qs@[q0 as int].ls@, given(m, b)))
 }
 
 } // verus!

@@ -187,11 +187,11 @@ proof fn lemma_bt_state(a: Arena, m0: MS, m: MS, stk: u64, op: BitOp, w: Width, 
 }
 
 /// One state's BTS, from the written term and the flags after.
-proof fn lemma_bts_state(a0: Arena, m0: MS, a5: Arena, a: Arena, m: MS, stk: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64, v: usize, fl: SFl, ev: Seq<SL>,
+proof fn lemma_bts_state(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, m0: MS, a5: Arena, a: Arena, m: MS, stk: u64, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64, v: usize, fl: SFl, ev: Seq<SL>,
     u: u64, n: u64, q: Rho, lay: Layout, s0: MState, s: MState)
     requires
         op is Bts, w is W4 || w is W8, dst is Reg, pre(a0.ns@, q, lay, s0, m0, stk, s),
-        finished(a0.ns@, m0, a5.ns@, a.ns@, m, stk, Instr::Bit { op, w, dst, bit: bo }, l, dst, w, v, fl, None, None, None, ev, q, lay, s0, s),
+        q.gs == gs, facts_ok(a0.ns@, q, fs), finished(gs, fs, a0.ns@, m0, a5.ns@, a.ns@, m, stk, Instr::Bit { op, w, dst, bit: bo }, l, dst, w, v, fl, None, None, None, ev, q, lay, s0, s),
         read_opnd(next_of(s, l), dst, w, next_of(s, l).rip) == Some((u, Seq::<Leak>::empty())), bit_loc(next_of(s, l), w, bo, false) == Some((0int, n as nat)),
         val(a5.ns@, q, v) == bit_set(u as nat, n as nat), fl_ok(a5.ns@, q, fl, bt_flags(s.flags, bit(u as nat, n as nat))),
     ensures eff_at(a.ns@, m, Instr::Bit { op, w, dst, bit: bo }, l as nat, Go::On, None, ev, q, lay, s0, s),
@@ -216,11 +216,11 @@ proof fn lemma_bts_state(a0: Arena, m0: MS, a5: Arena, a: Arena, m: MS, stk: u64
 }
 
 #[verifier::spinoff_prover]
-pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, m: &mut MS, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64)
+pub fn sym_bt(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: BitOp, w: Width, dst: Opnd, bo: Opnd, l: u64)
     -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
     ensures
-        r matches Some((vt, ev)) ==> done_x(gs, fs, *old(a), *old(m), *final(a), *final(m), stk, Instr::Bit { op, w, dst, bit: bo }, l as nat, vt, ev@),
+        r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Bit { op, w, dst, bit: bo }, l as nat, vt, ev@),
 {
     if !matches!(w, Width::W4 | Width::W8) || !matches!(op, BitOp::Bt | BitOp::Bts) { return None; }
     let Opnd::Reg(g) = dst else { return None };
@@ -257,7 +257,7 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
         let ev = evs(None, None, 8, Ghost(a.ns@));
         proof {
             assert(ms_in(a.ns@, stk, *m)) by { assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len()); }
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(a0.ns@, q, fs)
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
                 && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
                 let s1 = next_of(s, l);
                 lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
@@ -271,11 +271,11 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
     let v = bts_term(a, x, k, Ghost(a2), Ghost(w));
     let ghost a5 = *a;
     proof { lemma_ext(a4, a5); lemma_ext_trans(a0, a4, a5); }
-    let ev = finish(a, stk, m, dst, w, v, fl, None, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
+    let ev = finish(a, stk, gs, fs, m, dst, w, v, fl, None, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(a0.ns@, q, fs)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
-            assert(finished(a0.ns@, m0, a5.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, None, None, None, ev@, q, lay, s0, s));
+            assert(finished(gs@, fs@, a0.ns@, m0, a5.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, None, None, None, ev@, q, lay, s0, s));
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
@@ -284,7 +284,7 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
             lemma_read_bound(s1, dst, w, s1.rip);
             assert(val(a5.ns@, q, v) == bit_set(u as nat, n as nat));
             crate::tv_step_alu::lemma_fl_ext(a4, a5, q, fl, bt_flags(s1.flags, bit(u as nat, n as nat)));
-            lemma_bts_state(a0, m0, a5, *a, *m, stk, op, w, dst, bo, l, v, fl, ev@, u, n, q, lay, s0, s);
+            lemma_bts_state(gs@, fs@, a0, m0, a5, *a, *m, stk, op, w, dst, bo, l, v, fl, ev@, u, n, q, lay, s0, s);
         }
     }
     Some((None, ev))

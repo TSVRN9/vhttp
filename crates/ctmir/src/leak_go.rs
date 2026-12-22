@@ -133,6 +133,11 @@ use crate::leak_cn::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::leak_sys::ef;
+#[cfg(verus_keep_ghost)]
+use crate::leak_rt::lemma_vls_self;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_okp::known;
+
 verus! {
 
 // ------------------------------------------------------------------ secret exchanges
@@ -239,28 +244,45 @@ pub proof fn lemma_arun(c: Cert, rm: Rm, m: MirCrate, w: Wit, src: Set<nat>, dc:
 
 // ------------------------------------------------------------------ the start
 
-/// **What the loader must do**: put the program's globals apart, inside the address space.
-pub open spec fn loaded(m: MirCrate, e: EEnv) -> bool { !e.strict && glob_ok(m, e) }
-
-proof fn lemma_gwell(m: MirCrate, e: EEnv)
-    requires
-        loaded(m, e),
-    ensures
-        well(glob_mem(m, e)),
-{
-    let g = glob_mem(m, e);
-    assert forall|k: int| 0 <= k < g.objs.len() implies (#[trigger] g.objs[k]).bytes.len() == g.objs[k].size by { assert(g.objs[k] == glob_obj(m, e, k as nat)); }
+/// The objects lie apart, aligned, inside the address space.
+pub open spec fn apart(g: Mem) -> bool {
+    forall|k: int| 0 <= k < g.objs.len() && (#[trigger] g.objs[k]).live ==> room(Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), ..g }, g.objs[k].addr, g.objs[k].size, g.objs[k].align)
 }
 
-pub open spec fn rm0(m: MirCrate) -> Rm { Seq::new(m.allocs@.len(), |k: int| 0nat) }
+/// A byte that is a number, or part of a pointer to one of the objects from `lo` to `hi`.
+pub open spec fn points(lo: nat, hi: nat, b: AB) -> bool { b matches AB::By(_, p) ==> (p matches Some(q) ==> (q matches Prov::Obj { id, .. } && lo <= id < hi)) }
+
+/// **What starts the program**: the objects beside the globals hold numbers, and the arguments, of the sizes `insts[i]` takes, are numbers and
+/// pointers to those objects.
+pub open spec fn given_ok(m: MirCrate, i: nat, z: Given) -> bool {
+    let n = m.allocs@.len();
+    &&& forall|k: int| 0 <= k < z.xs.len() ==> (#[trigger] z.xs[k]).bytes.len() == z.xs[k].size && z.xs[k].live && forall|j: int| 0 <= j < z.xs[k].bytes.len() ==> points(0, 0, #[trigger] z.xs[k].bytes[j])
+    &&& z.vs.len() == body_at(m, i).arg_count
+    &&& forall|k: int| 0 <= k < z.vs.len() ==> (#[trigger] z.vs[k]).bs.len() == given(m, body_at(m, i))[k].len() && forall|j: int| 0 <= j < z.vs[k].bs.len() ==> points(n, n + z.xs.len(), #[trigger] z.vs[k].bs[j])
+}
+
+/// **What the loader must do**: put the program's globals and the objects beside them apart, inside the address space.
+pub open spec fn loaded(m: MirCrate, e: EEnv, i: nat, z: Given) -> bool { !e.strict && apart(mem0(m, e, z)) && given_ok(m, i, z) }
+
+proof fn lemma_gwell(m: MirCrate, e: EEnv, i: nat, z: Given)
+    requires
+        loaded(m, e, i, z),
+    ensures
+        well(mem0(m, e, z)),
+{
+    let g = mem0(m, e, z);
+    assert forall|k: int| 0 <= k < g.objs.len() implies (#[trigger] g.objs[k]).bytes.len() == g.objs[k].size by { if k < m.allocs@.len() { assert(g.objs[k] == glob_obj(m, e, k as nat)); } else { assert(g.objs[k] == z.xs[k - m.allocs@.len()]); } }
+}
+
+pub open spec fn rm0(m: MirCrate, z: Given) -> Rm { Seq::new(m.allocs@.len() + z.xs.len(), |k: int| 0nat) }
 
 /// A global's bytes point to globals and fns.
-proof fn lemma_gbytes(m: MirCrate, e: EEnv, a: Allocation)
+proof fn lemma_gbytes(m: MirCrate, e: EEnv, z: Given, a: Allocation)
     ensures
-        alloc_bytes(m, e, a) matches Ok(bs) ==> wbs(rm0(m), bs),
+        alloc_bytes(m, e, a) matches Ok(bs) ==> wbs(rm0(m, z), bs),
 {
     if let Ok(bs) = alloc_bytes(m, e, a) {
-        assert forall|i: int| 0 <= i < bs.len() implies bok(rm0(m), Cell::W, #[trigger] bs[i]) by {
+        assert forall|i: int| 0 <= i < bs.len() implies bok(rm0(m, z), Cell::W, #[trigger] bs[i]) by {
             let j = i as nat;
             assert(abyte(m, e, a, j) is Some);
             if let Some(k) = prov_row(a, j) {
@@ -283,49 +305,70 @@ proof fn lemma_grow(m: MirCrate, e: EEnv, id: AllocId)
     crate::look::lemma_find_spec(m.allocs@, |r: AllocRow| r.id == id);
 }
 
-proof fn lemma_gmok(c: Cert, m: MirCrate, e: EEnv)
+proof fn lemma_gmok(c: Cert, m: MirCrate, e: EEnv, i: nat, z: Given)
     requires
         regs_ok(c),
-        loaded(m, e),
+        loaded(m, e, i, z),
     ensures
-        memo(c, rm0(m), m, e, glob_mem(m, e)),
+        memo(c, rm0(m, z), m, e, mem0(m, e, z)),
 {
-    let (g, rm) = (glob_mem(m, e), rm0(m));
-    lemma_gwell(m, e);
+    let (g, rm) = (mem0(m, e, z), rm0(m, z));
+    lemma_gwell(m, e, i, z);
     assert forall|k: int| 0 <= k < rm.len() implies (#[trigger] rm[k]) < c.regs@.len() && ook(c, rm, g, reg_of(c, rm[k]), g.objs[k]) by {
         let o = g.objs[k];
-        assert(o == glob_obj(m, e, k as nat));
-        if let GlobalAlloc::Memory(a) = m.allocs@[k].alloc { lemma_gbytes(m, e, a); }
+        if k < m.allocs@.len() {
+            assert(o == glob_obj(m, e, k as nat));
+            if let GlobalAlloc::Memory(a) = m.allocs@[k].alloc { lemma_gbytes(m, e, z, a); }
+        } else {
+            let h = k - m.allocs@.len();
+            assert(o == z.xs[h]);
+            assert forall|j: int| 0 <= j < o.bytes.len() implies bok(rm, Cell::W, #[trigger] o.bytes[j]) by { assert(points(0, 0, z.xs[h].bytes[j])); }
+        }
         lemma_wbs_vok(c, rm, g, o.bytes);
         assert(cut(c.regs@[0], 0, o.size) =~= fill(Cell::W, o.size));
     }
 }
 
+/// The arguments are as `given` has them.
+proof fn lemma_given(c: Cert, m: MirCrate, e: EEnv, i: nat, z: Given)
+    requires
+        loaded(m, e, i, z),
+    ensures
+        vsok(c, rm0(m, z), mem0(m, e, z), given(m, body_at(m, i)), z.vs),
+{
+    let (rm, g, ks) = (rm0(m, z), mem0(m, e, z), given(m, body_at(m, i)));
+    assert forall|k: int| 0 <= k < ks.len() implies vok(c, rm, g, #[trigger] ks[k], z.vs[k].bs) by {
+        let bs = z.vs[k].bs;
+        assert forall|j: int| 0 <= j < bs.len() implies bok(rm, Cell::W, #[trigger] bs[j]) by { assert(points(m.allocs@.len(), m.allocs@.len() + z.xs.len(), bs[j])); }
+        lemma_wbs_vok(c, rm, g, bs);
+    }
+}
+
 /// The first frame.
-proof fn lemma_begin(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, i: nat, q0: nat) -> (ls: Seq<Seq<Cb>>)
+proof fn lemma_begin(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, i: nat, z: Given, q0: nat) -> (ls: Seq<Seq<Cb>>)
     requires
         closed(m, w),
         cert_ok(c, m, w, src, dc, i, q0),
-        loaded(m, e),
+        loaded(m, e, i, z),
         on(w.s@, i),
     ensures
-        i < m.insts@.len() ==> (m.insts@[i as int].body matches Some(b) ==> enter_to(m, b, seq![], ls)),
-        start(m, e, i) matches Ok(cf) ==> exists|rm: Rm, qs: Seq<nat>| #[trigger] live_ok(c, rm, m, w, src, dc, e, qs, cf) && labs(c, rm, cf.mem) == labs(c, rm0(m), glob_mem(m, e)) + ls,
+        i < m.insts@.len() ==> (m.insts@[i as int].body matches Some(b) ==> enter_to(m, b, clsss(given(m, b)), ls)),
+        start(m, e, i, z) matches Ok(cf) ==> exists|rm: Rm, qs: Seq<nat>| #[trigger] live_ok(c, rm, m, w, src, dc, e, qs, cf) && labs(c, rm, cf.mem) == labs(c, rm0(m, z), mem0(m, e, z)) + ls,
 {
-    let (g, rm) = (glob_mem(m, e), rm0(m));
+    let (g, rm) = (mem0(m, e, z), rm0(m, z));
     let b = body_at(m, i);
     let ls = qof(c, q0).ls@;
-    lemma_gmok(c, m, e);
+    lemma_gmok(c, m, e, i, z);
     assert(fn_ok(m, w, i));
     lemma_qls(c, m, w, src, dc, q0);
-    assert(vsok(c, rm, g, seq![], seq![]));
-    assert(clsss(Seq::<Cs>::empty()) =~= seq![]);
-    lemma_aenter(c, rm, m, e, g, b, ls, seq![], seq![], i, None, None);
-    lemma_glob_mem_ok(m, w, e, i);
-    if let Ok(cf) = start(m, e, i) {
+    let ks = given(m, b);
+    lemma_given(c, m, e, i, z);
+    lemma_aenter(c, rm, m, e, g, b, ls, ks, z.vs, i, None, None);
+    lemma_glob_mem_ok(m, w, e, i, z);
+    if let Ok(cf) = start(m, e, i, z) {
         let f = cf.stk[0];
         let rn = rm + nats(ls);
-        assert(enter(m, e, g, i, b, seq![], None, None) == Ok::<(Mem, EFr), Er>((cf.mem, f)));
+        assert(enter(m, e, g, i, b, z.vs, None, None) == Ok::<(Mem, EFr), Er>((cf.mem, f)));
         let qs = seq![q0];
         assert(cf.stk =~= seq![f]);
         assert(stko(c, rn, m, dc, cf.mem, qs, cf.stk));
@@ -334,19 +377,29 @@ proof fn lemma_begin(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, 
     lcl(c, m, b, ls)
 }
 
-proof fn lemma_glob_mem_ok(m: MirCrate, w: Wit, e: EEnv, i: nat)
+proof fn lemma_glob_mem_ok(m: MirCrate, w: Wit, e: EEnv, i: nat, z: Given)
     requires
         closed(m, w),
         on(w.s@, i),
-        loaded(m, e),
+        loaded(m, e, i, z),
     ensures
-        start(m, e, i) matches Ok(cf) ==> ci(m, w, cf.mem, cf.stk) && well(cf.mem),
+        start(m, e, i, z) matches Ok(cf) ==> ci(m, w, cf.mem, cf.stk) && well(cf.mem),
 {
+    let (g, n) = (mem0(m, e, z), m.allocs@.len());
     crate::sem_eff_okr::lemma_glob_mem(m, w, e);
-    lemma_gwell(m, e);
+    assert forall|k: int| 0 <= k < g.objs.len() && known(m, w, k as nat) implies cl(m, w, (#[trigger] g.objs[k]).bytes) by {
+        if k < n { assert(g.objs[k] == crate::sem_eff_ev::glob_mem(m, e).objs[k]); } else {
+            assert(g.objs[k] == z.xs[k - n]);
+            assert forall|j: int| 0 <= j < g.objs[k].bytes.len() implies crate::sem_eff_okp::bok(m, w, #[trigger] g.objs[k].bytes[j]) by { assert(points(0, 0, z.xs[k - n].bytes[j])); }
+        }
+    }
+    assert forall|k: int| 0 <= k < z.vs.len() implies cl(m, w, (#[trigger] z.vs[k]).bs) by {
+        assert forall|j: int| 0 <= j < z.vs[k].bs.len() implies crate::sem_eff_okp::bok(m, w, #[trigger] z.vs[k].bs[j]) by { assert(points(n, n + z.xs.len(), z.vs[k].bs[j])); }
+    }
+    lemma_gwell(m, e, i, z);
     assert(fn_ok(m, w, i));
-    crate::sem_eff_oks::lemma_enter(m, w, e, glob_mem(m, e), i, seq![], None, None);
-    crate::sem_eff_keep::thm_enter_well(m, e, glob_mem(m, e), i, body_at(m, i), seq![], None, None);
+    crate::sem_eff_oks::lemma_enter(m, w, e, mem0(m, e, z), i, z.vs, None, None);
+    crate::sem_eff_keep::thm_enter_well(m, e, mem0(m, e, z), i, body_at(m, i), z.vs, None, None);
 }
 
 /// Memory is the same in two runs as its cells say: here, twice the same run.
@@ -365,43 +418,46 @@ proof fn lemma_mok_ml(c: Cert, rm: Rm, mem: Mem)
 // ------------------------------------------------------------------ the theorem
 
 /// **A checked certificate gives the rules of the program's run.**
-pub proof fn theorem_cert(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, i: nat, q0: nat, n: nat)
+pub proof fn theorem_cert(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, i: nat, z: Given, q0: nat, n: nat)
     requires
         closed(m, w),
         on(w.s@, i),
         cert_ok(c, m, w, src, dc, i, q0),
-        loaded(m, e),
+        loaded(m, e, i, z),
     ensures
-        prog_to(dc, prog_fed(src, m, e, i, n), m, e, i, n),
+        prog_to(dc, prog_fed(src, m, e, i, z, n), m, e, i, z, n),
 {
-    let se = prog_fed(src, m, e, i, n);
-    let g = glob_mem(m, e);
-    let lm = labs(c, rm0(m), g);
-    let ls = lemma_begin(c, m, w, src, dc, e, i, q0);
-    lemma_gmok(c, m, e);
-    lemma_mok_ml(c, rm0(m), g);
-    if let Ok(cf) = start(m, e, i) {
+    let se = prog_fed(src, m, e, i, z, n);
+    let g = mem0(m, e, z);
+    let lm = labs(c, rm0(m, z), g);
+    let ls = lemma_begin(c, m, w, src, dc, e, i, z, q0);
+    lemma_gmok(c, m, e, i, z);
+    lemma_mok_ml(c, rm0(m, z), g);
+    lemma_given(c, m, e, i, z);
+    let ks = clsss(given(m, body_at(m, i)));
+    lemma_vls_self(c, rm0(m, z), g, given(m, body_at(m, i)), z.vs);
+    if let Ok(cf) = start(m, e, i, z) {
         let (rm, qs) = choose|rm: Rm, qs: Seq<nat>| #[trigger] live_ok(c, rm, m, w, src, dc, e, qs, cf) && labs(c, rm, cf.mem) == lm + ls;
         lemma_arun(c, rm, m, w, src, dc, e, se, qs, cf, n);
     }
-    assert(prog_by(dc, se, m, e, i, n, lm, ls));
+    assert(prog_by(dc, se, m, e, i, z, n, lm, ks, ls));
 }
 
 /// **Secrets do not reach what an attacker sees.** `m` is the program, `w` its closed set of fns, `c` a certificate; all three are
 /// checked by running code. `src` are the fns whose reads are secret, `dc` the declassifiers. Two runs whose environments differ only
 /// in what the secret reads deliver show the same, up to a release.
-pub proof fn theorem_secrets(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, f: EEnv, i: nat, q0: nat, n: nat)
+pub proof fn theorem_secrets(c: Cert, m: MirCrate, w: Wit, src: Set<nat>, dc: Set<nat>, e: EEnv, f: EEnv, i: nat, z: Given, q0: nat, n: nat)
     requires
         closed(m, w),
         on(w.s@, i),
         cert_ok(c, m, w, src, dc, i, q0),
-        loaded(m, e),
-        ef(prog_fed(src, m, e, i, n), e, f),
+        loaded(m, e, i, z),
+        ef(prog_fed(src, m, e, i, z, n), e, f),
     ensures
-        quiet2(prog_fed(src, m, e, i, n), prog_sh(dc, m, e, i, n), prog_sh(dc, m, f, i, n), prog_run(m, e, i, n), prog_run(m, f, i, n)),
+        quiet2(prog_fed(src, m, e, i, z, n), prog_sh(dc, m, e, i, z, n), prog_sh(dc, m, f, i, z, n), prog_out(m, e, i, z, n), prog_out(m, f, i, z, n)),
 {
-    theorem_cert(c, m, w, src, dc, e, i, q0, n);
-    theorem_quiet(src, dc, m, e, f, i, n);
+    theorem_cert(c, m, w, src, dc, e, i, z, q0, n);
+    theorem_quiet(src, dc, m, e, f, i, z, n);
 }
 
 } // verus!

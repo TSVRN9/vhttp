@@ -6,12 +6,12 @@ trusted, and what is open. Kept true: a row changes in the commit that changes t
 | Piece | State |
 |---|---|
 | One semantics: `sem` (constant time, pure `tv` rows) and `sem_eff` (all of the program) agree on `sem`'s subset | proved (`theorem_agrees`, `thm_agrees_plain`) |
-| Every function the static server reaches has a meaning | measured by a verified checker: 14348 of 14348 (`mir.md` §8) |
+| Every function the static server reaches has a meaning | measured by a verified checker: 14351 of 14351 (`mir.md` §8) |
 | Every symbol of the executable has its MIR body | measured: 853 symbols, `scripts/static-build.sh dump`; 9 are assembly with proved contracts, 3 are the allocator's shims |
 | The premise that joins Verus to MIR, as one predicate | `ctmir::contract::meets` |
-| From that premise to `sem`'s runs, and to the machine code of a row | `ctmir::contract_sem`, `x86::contract` |
+| From that premise to `sem`'s runs, and to the machine code of a row | `ctmir::contract_sem`, `x86::contract`; one shipped function has it with no other premise (§2) |
 | std's functions that vstd gives a contract: the contract against their body in the dump | 46 functions; tested (§3), not proved |
-| Rows with effects: entry, exit and claim on `sem_eff::Mem`, with `Box`, `Vec` and raw pointers; environments and frames of a call | stated in `x86::eff_abi`; `eff_whole`, `sem_eff_same` and `sem_eff_nest` proved. No row yet |
+| Functions with effects, on `sem_eff::Mem`, with `Box`, `Vec` and raw pointers | one simulation of the whole program (`calls.md` §2.1): its theorem and its start are proved, the checker of its pieces is not written |
 
 ## 1. The premise
 
@@ -65,10 +65,25 @@ excluded now, each by a clause above.
 - `x86::contract::thm_contract`: with a row's `fn_refines`, the machine code returns that same result, making no system call.
 
 - `x86::contract_int::thm_word`: for a function from an integer to a `u64` or `usize`, called from the program's first memory, `rax` at the
-  return is a number that `ensures` allows. Nothing of the two MIR memories is left in the statement but the environment. `both` and `ample`
-  stay hypotheses: no witness of either is proved for a shipped function.
+  return is a number that `ensures` allows (`word_kept`). It is for every call that `entry` places and `requires` admits, if MIR completes it.
+- `rt::row_contract::varint_len_kept` is that for `wire::varint::varint_len` as shipped: **one premise, `meets`**. All else is checked on the dump
+  and the executable by verified code, and `crates/rt/tests/row_contract.rs` runs it on them (`TV_STATIC`; skipped without). A changed bit of the code is refused.
 
-The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. No row is instantiated yet.
+The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. The last two do not: an integer has one form in each.
+
+**What is checked and not assumed** (`ctmir::sem_eff_ready::x_ready`, with the witness that `sem_eff_search` finds and nothing rests on):
+
+| Fact | Why it is needed | Checker |
+|---|---|---|
+| the function and all it calls are in both subsets (`both`) | `theorem_agrees` | `sem_eff_okx`, `sem_eff_plain` |
+| sizes and offsets of its types; the dump's constants are not writable | the same | `sem_eff_lay` |
+| a run never lacks an address (`ample`) | a run that finds none claims nothing | ranks bound the depth of calls, so no recursion (`sem_eff_room`) |
+| an environment exists that keeps its contract, with the dump's globals | else the claim is empty | `sem_eff_ready::thm_env` builds it |
+
+**Left open here**: that MIR completes is a hypothesis of `word_kept`. Termination is not the difficulty (without loops and recursion, ranks bound
+the run); `sem::Out::Panic` is: it stands for a panic and for a value of the wrong shape, and agreement speaks only of runs that `sem` completes. What
+is missing is progress: where `sem_eff` goes on, `sem` does. That would also discharge the sentence of `sem.rs` that typed MIR never meets such a value,
+which is trusted now. Functions with pointers have no such instance.
 
 ## 3. The standard library's contracts
 

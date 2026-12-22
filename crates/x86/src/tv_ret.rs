@@ -1,4 +1,4 @@
-//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.3): the bytes of rax and rdx are
+//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.5): the bytes of rax and rdx are
 //! compared with the symbolic MIR value along the result's shape (`tv_layout`). Padding and the bytes above the value are
 //! not looked at.
 use crate::abi::Layout;
@@ -18,6 +18,8 @@ use crate::tv_mx::eq_under;
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
 use crate::tv_layout::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_log::log_rg;
 use crate::tv_mir_agg::{arr_get, arr_len};
 #[cfg(verus_keep_ghost)]
 use crate::tv_mir_agg::{elem_is, len_is};
@@ -162,7 +164,7 @@ pub fn x_sub(a: &mut Arena, w: usize, i: usize, n: u8) -> (t: usize)
 }
 
 /// `t` is `p + c`: `c`.
-fn x_off(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
+pub fn x_off(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t), a.has(p),
     ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(val(a.ns@, q, p) + c),
 {
@@ -200,32 +202,96 @@ proof fn lemma_put_dom(m: Map<u64, u8>, a: u64, n: nat, v: nat)
     }
 }
 
-/// Write `i - 1`, `c` bytes into the area: what it does to byte `k`.
-proof fn lemma_log_step(ns: Seq<Node>, q: Rho, p: usize, z: u64, log: Seq<Wr>, i: int, c: u64, k: int)
-    requires
-        0 < i <= log.len(), log_in(ns, log), c + log[i - 1].n <= z, 0 <= k < z,
-        val(ns, q, p) + z <= 0x1_0000_0000_0000_0000, forall|a: u64| val(ns, q, p) <= a < val(ns, q, p) + z ==> #[trigger] q.mem.dom().contains(a),
-        val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
-    ensures
-        lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == if c <= k < c + log[i - 1].n { byte_of(val(ns, q, log[i - 1].t), k - c) }
-            else { lmem(ns, q, log.take(i - 1))[(val(ns, q, p) + k) as u64] },
+/// A write that has no byte at `x`, wherever it wraps around, leaves the byte there.
+proof fn lemma_put_clear(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
+    requires forall|j: int| 0 <= j < n ==> #[trigger] wrap(a + j) != x,
+    ensures put_bytes(m, a, n, v)[x] == m[x],
+    decreases n,
 {
-    let (w, b) = (log[i - 1], val(ns, q, p));
-    assert(wr_in(ns, w));
-    assert(log.take(i).last() == w && log.take(i).drop_last() =~= log.take(i - 1));
-    let m = lmem(ns, q, log.take(i - 1));
-    let at = val(ns, q, w.at);
-    vstd::arithmetic::div_mod::lemma_small_mod((b + c) as nat, 0x1_0000_0000_0000_0000);
-    assert(at == b + c);
-    lemma_log_dom(ns, q, log.take(i - 1));
-    assert forall|j: int| at <= j < at + w.n implies m.dom().contains(#[trigger] (j as u64)) by { assert(q.mem.dom().contains(j as u64)); }
-    lemma_put_off(m, at, w.n as nat, val(ns, q, w.t) as nat);
-    if c <= k < c + w.n { lemma_put_byte(m, at, w.n as nat, val(ns, q, w.t), (k - c) as nat); }
+    broadcast use vstd::map::group_map_lemmas;
+    if n > 0 {
+        assert(wrap(a + 0) == a);
+        let a1 = wrap(a + 1);
+        assert forall|j: int| 0 <= j < n - 1 implies #[trigger] wrap(a1 + j) != x by { assert(wrap(a1 + j) == wrap(a + (j + 1))); }
+        lemma_put_clear(m.insert(a, (v % 0x100) as u8), a1, (n - 1) as nat, v / 0x100, x);
+    }
 }
 
-/// The `n` bytes at `off` of the area: the last write over them, if it covers them.
+proof fn lemma_clear(b: u64, c: u64, j: int, k: int)
+    requires 0 <= j, c + j < 0x1_0000_0000_0000_0000, 0 <= k, b + k <= u64::MAX, c + j != k,
+    ensures wrap(wrap(b + c) + j) != b + k,
+{
+}
+
+/// Write `i - 1` starts `c` bytes past `p` and ends, going up, before it comes round to `p`: byte `k` is not among them.
+proof fn lemma_log_miss(ns: Seq<Node>, q: Rho, p: usize, log: Seq<Wr>, i: int, c: u64, k: int)
+    requires
+        0 < i <= log.len(), c + log[i - 1].n <= 0x1_0000_0000_0000_0000, 0 <= k < c || c + log[i - 1].n <= k,
+        val(ns, q, p) + k <= u64::MAX, val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
+    ensures lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == lmem(ns, q, log.take(i - 1))[(val(ns, q, p) + k) as u64],
+{
+    let (w, b) = (log[i - 1], val(ns, q, p));
+    assert(log.take(i).last() == w && log.take(i).drop_last() =~= log.take(i - 1));
+    let at = val(ns, q, w.at);
+    let x = (b + k) as u64;
+    assert forall|j: int| 0 <= j < w.n implies #[trigger] wrap(at + j) != x by { lemma_clear(b, c, j, k); }
+    lemma_put_clear(lmem(ns, q, log.take(i - 1)), at, w.n as nat, val(ns, q, w.t) as nat, x);
+}
+
+/// Byte `j` of a write is where it was put, wherever the write wraps around.
+proof fn lemma_put_has(m: Map<u64, u8>, a: u64, n: nat, v: u64, j: int)
+    requires 0 <= j < n <= 8,
+    ensures put_bytes(m, a, n, v as nat)[wrap(a + j)] == byte_of(v, j),
+    decreases n,
+{
+    broadcast use vstd::map::group_map_lemmas;
+    reveal_with_fuel(byte_of, 2);
+    let a1 = wrap(a + 1);
+    let m1 = m.insert(a, (v as nat % 0x100) as u8);
+    assert((v as nat / 0x100) as u64 == v / 256);
+    if j == 0 {
+        assert(wrap(a + 0) == a);
+        assert forall|i: int| 0 <= i < n - 1 implies #[trigger] wrap(a1 + i) != a by { lemma_clear(a, 1, i, 0); }
+        lemma_put_clear(m1, a1, (n - 1) as nat, v as nat / 0x100, a);
+    } else {
+        lemma_put_has(m1, a1, (n - 1) as nat, v / 256, j - 1);
+        assert(wrap(a1 + (j - 1)) == wrap(a + j));
+    }
+}
+
+proof fn lemma_turn(b: u64, c: u64, d: int, k: int)
+    requires 0 <= d < 8, wrap(c + d) == k, b + k <= u64::MAX,
+    ensures wrap(wrap(b + c) + d) == b + k,
+{
+}
+
+/// `s` is `off - c` modulo 2^64.
+proof fn lemma_back_turn(off: u64, c: u64, s: u64, k: int)
+    requires s == if off >= c { off - c } else { off - c + 0x1_0000_0000_0000_0000 }, 0 <= k, s + k < 8, off + k <= u64::MAX,
+    ensures wrap(c + (s + k)) == off + k,
+{
+}
+
+/// Write `i - 1` starts `c` bytes past `p`, modulo 2^64: byte `k` past `p` is its byte `d`.
+proof fn lemma_log_hit(ns: Seq<Node>, q: Rho, p: usize, log: Seq<Wr>, i: int, c: u64, k: int, d: int)
+    requires
+        0 < i <= log.len(), 0 <= d < log[i - 1].n <= 8, 0 <= k, wrap(c + d) == k, val(ns, q, p) + k <= u64::MAX,
+        val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
+    ensures lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == byte_of(val(ns, q, log[i - 1].t), d),
+{
+    hide(wrap);
+    hide(byte_of);
+    hide(put_bytes);
+    let (w, b) = (log[i - 1], val(ns, q, p));
+    assert(log.take(i).last() == w && log.take(i).drop_last() =~= log.take(i - 1));
+    let at = val(ns, q, w.at);
+    lemma_turn(b, c, d, k);
+    lemma_put_has(lmem(ns, q, log.take(i - 1)), at, w.n as nat, val(ns, q, w.t), d);
+}
+
+/// The `n` bytes at `off` of the area: the last write over them, if it covers them, or those of the last cut, if none meets them.
 #[verifier::spinoff_prover]
-fn x_log(a: &mut Arena, p: usize, z: u64, log: &Vec<Wr>, off: usize, n: u8) -> (r: Option<usize>)
+pub fn x_log(a: &mut Arena, p: usize, z: u64, log: &Vec<Wr>, off: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(p), log_in(old(a).ns@, log@), n_ok(n),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -249,41 +315,60 @@ fn x_log(a: &mut Arena, p: usize, z: u64, log: &Vec<Wr>, off: usize, n: u8) -> (
         let w = log[i - 1];
         proof { assert(wr_in(a0.ns@, log@[i - 1])); }
         let c = match x_off(a, w.at, p) { Some(c) => c, None => return None };
-        if c > z || w.n as u64 > z - c { return None; }
-        if c + w.n as u64 <= off as u64 || off as u64 + n as u64 <= c {
+        if c as u128 + w.n as u128 <= off as u128 || off as u64 + n as u64 <= c && c as u128 + w.n as u128 <= 0x1_0000_0000_0000_0000 {
             proof {
                 assert forall|q: Rho, k: int| val(a0.ns@, q, p) + z <= 0x1_0000_0000_0000_0000 && (forall|x: u64| val(a0.ns@, q, p) <= x < val(a0.ns@, q, p) + z ==> #[trigger] q.mem.dom().contains(x)) && off <= k < off + n
                     implies #[trigger] lmem(a0.ns@, q, log@)[(val(a0.ns@, q, p) + k) as u64] == lmem(a0.ns@, q, log@.take(i - 1))[(val(a0.ns@, q, p) + k) as u64] by {
                     assert(val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, p) + c));
-                    lemma_log_step(a0.ns@, q, p, z, log@, i as int, c, k);
+                    lemma_log_miss(a0.ns@, q, p, log@, i as int, c, k);
                 }
             }
             i = i - 1;
-        } else if c <= off as u64 && off as u64 + n as u64 <= c + w.n as u64 {
-            let s = off - c as usize;
-            let t = x_sub(a, w.t, s, n);
+            continue;
+        }
+        let s = (off as u64).wrapping_sub(c);
+        if s as u128 + n as u128 <= w.n as u128 {
+            let t = x_sub(a, w.t, s as usize, n);
             proof {
                 assert forall|q: Rho, rd: spec_fn(int) -> u8| #[trigger] sr_is(a0.ns@, q, Sr::Mem { p, z, log: *log }, rd) implies val(a.ns@, q, t) == rd_le(rd, off as int, n as nat) by {
                     let v = val(a0.ns@, q, w.t);
                     assert(val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, p) + c));
                     assert forall|k: int| 0 <= k < n implies #[trigger] rd(off + k) == byte_of(v, (s as nat + k) as int) by {
-                        lemma_log_step(a0.ns@, q, p, z, log@, i as int, c, off + k);
+                        lemma_back_turn(off as u64, c, s, k);
+                        lemma_log_hit(a0.ns@, q, p, log@, i as int, c, off + k, s + k);
                         assert(lmem(a0.ns@, q, log@)[(val(a0.ns@, q, p) + (off + k)) as u64] == lmem(a0.ns@, q, log@.take(i as int))[(val(a0.ns@, q, p) + (off + k)) as u64]);
                     }
                     lemma_part(rd, v, off as int, s as nat, n);
                 }
             }
             return Some(t);
-        } else {
-            return None;
+        }
+        return None;
+    }
+    let u = if off == 0 { p } else { bin_c(a, Op::Add, p, off as u64, 8) };
+    let ghost a1 = *a;
+    let t = load(a, n, u);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho, rd: spec_fn(int) -> u8| #[trigger] sr_is(a0.ns@, q, Sr::Mem { p, z, log: *log }, rd) implies val(a.ns@, q, t) == rd_le(rd, off as int, n as nat) by {
+            let b = val(a0.ns@, q, p);
+            assert(val(a1.ns@, q, u) == wrap(b + off)) by { reveal(op_val); lemma_wrap_id(b); }
+            let g = mem_rd(q.mem, b as int);
+            assert forall|k: int| 0 <= k < n implies rd(off + k) == #[trigger] g(off + k) by {
+                lemma_wrap_id((b + (off + k)) as u64);
+                assert(lmem(a0.ns@, q, log@)[(b + (off + k)) as u64] == lmem(a0.ns@, q, log@.take(0))[(b + (off + k)) as u64]);
+                assert(lmem(a0.ns@, q, log@.take(0)) == q.mem) by { reveal_with_fuel(lmem, 1); }
+            }
+            lemma_rd_shift(rd, g, off as int, off as int, n as nat);
+            crate::tv_entry_sig::lemma_rd_mem(q.mem, b as int, off as int, n as nat);
         }
     }
-    None
+    Some(t)
 }
 
 /// The `n` bytes at `off`.
 #[verifier::spinoff_prover]
-fn x_bytes(a: &mut Arena, s: &Sr, off: usize, n: u8) -> (r: Option<usize>)
+pub fn x_bytes(a: &mut Arena, s: &Sr, off: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), sr_in(old(a).ns@, *s),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -659,26 +744,9 @@ fn lifts(a: &mut Arena, vs: &Vec<CVal>) -> (r: Option<Vec<SV>>)
     Some(ls)
 }
 
-/// The writes, copied.
-fn wr_copy(log: &Vec<Wr>) -> (r: Vec<Wr>)
-    ensures r@ == log@,
-{
-    let mut r: Vec<Wr> = Vec::new();
-    let mut i: usize = 0;
-    while i < log.len()
-        invariant i <= log@.len(), r@ =~= log@.take(i as int),
-        decreases log@.len() - i,
-    {
-        r.push(log[i]);
-        i += 1;
-    }
-    assert(r@ =~= log@);
-    r
-}
-
-/// Region `k` of `gs` is the result area of `rk`.
-fn x_area(gs: &Vec<Rg>, rk: &RK) -> (r: Option<usize>)
-    ensures r matches Some(k) ==> k < gs@.len() && gs@[k as int].arg == rk.slots && gs@[k as int].p < 16 && gs@[k as int].w == 1 && gs@[k as int].len == RLen::Fix(rk.z),
+/// Region `k` of `gs` is the `z` bytes of parameter `arg`, or of the result area if there is none such.
+pub fn x_area(gs: &Vec<Rg>, arg: usize, z: u64) -> (r: Option<usize>)
+    ensures r matches Some(k) ==> k < gs@.len() && gs@[k as int].arg == arg && gs@[k as int].p < 16 && gs@[k as int].w == 1 && gs@[k as int].len == RLen::Fix(z),
 {
     let mut k: usize = 0;
     while k < gs.len()
@@ -686,7 +754,7 @@ fn x_area(gs: &Vec<Rg>, rk: &RK) -> (r: Option<usize>)
         decreases gs@.len() - k,
     {
         let g = gs[k];
-        if g.arg == rk.slots && g.p < 16 && g.w == 1 && match g.len { RLen::Fix(z) => z == rk.z, _ => false } { return Some(k); }
+        if g.arg == arg && g.p < 16 && g.w == 1 && match g.len { RLen::Fix(c) => c == z, _ => false } { return Some(k); }
         k += 1;
     }
     None
@@ -717,41 +785,49 @@ pub open spec fn ret_at(rk: RK, ns: Seq<Node>, facts: Seq<Fact>, gs: Seq<Rg>, m:
         ==> ret_val(rk, sval(ns, q, v), lay, s)
 }
 
-/// The result in the area of region `k`, whose address is the term `p` and in rax, from its bytes over the arena `a2`.
+/// The bytes of parameter `arg`'s region hold `v` by `sh`, wherever `m` is.
+pub open spec fn area_at(arg: usize, sh: Sh, ns: Seq<Node>, facts: Seq<Fact>, gs: Seq<Rg>, m: MS, stk: u64, v: SV) -> bool {
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && facts_ok(ns, q, facts) && q.gs == gs && #[trigger] mrel(ns, q, lay, s0, m, s)
+        ==> holds(sh, sval(ns, q, v), mem_rd(s.mem, lay.ptrs[arg as int][0] as int), 0)
+}
+
+/// The value in region `k`, whose address is the term `p`, from its bytes over the arena `a1`.
 #[verifier::spinoff_prover]
-proof fn lemma_ret_area(rk: RK, a0: Arena, a1: Arena, a2: Arena, facts: Seq<Fact>, gs: Seq<Rg>, m: MS, stk: u64, v: SV, k: int, p: usize, log: Vec<Wr>)
+proof fn lemma_slot_area(arg: usize, z: u64, sh: Sh, a0: Arena, a1: Arena, facts: Seq<Fact>, gs: Seq<Rg>, m: MS, stk: u64, v: SV, k: int, p: usize, log: Vec<Wr>)
     requires
-        ext(a0, a1), ext(a1, a2), ext(a0, a2), facts_in(a0.ns@, facts), sv_in(a0.ns@, v), ms_in(a0.ns@, stk, m), rk.at is Area, log@ == m.log@,
-        0 <= k < gs.len(), gs[k].arg == rk.slots, gs[k].w == 1, gs[k].len == RLen::Fix(rk.z), p < a1.ns@.len(),
+        ext(a0, a1), facts_in(a0.ns@, facts), sv_in(a0.ns@, v), ms_in(a0.ns@, stk, m), log_rg(a1.ns@, gs, facts, k, m.log@, log@),
+        0 <= k < gs.len(), gs[k].arg == arg, gs[k].w == 1, gs[k].len == RLen::Fix(z), p < a1.ns@.len(),
         forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a1.ns@, q, p) == q.vars[V_GPR + gs[k].p],
-        forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, facts) ==> val(a1.ns@, q, m.g@[0]) == val(a1.ns@, q, p),
-        hold_ok(a2.ns@, facts, rk.sh, v, Sr::Mem { p, z: rk.z, log }, 0),
-    ensures ret_at(rk, a0.ns@, facts, gs, m, stk, v),
+        hold_ok(a1.ns@, facts, sh, v, Sr::Mem { p, z, log }, 0),
+    ensures area_at(arg, sh, a0.ns@, facts, gs, m, stk, v),
 {
     hide(holds);
     hide(mrel);
-    let sr = Sr::Mem { p, z: rk.z, log };
+    let sr = Sr::Mem { p, z, log };
     lemma_facts_ext(a0, a1, facts);
-    lemma_facts_ext(a0, a2, facts);
-    assert(m.g@[0] < a0.ns@.len());
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && facts_ok(a0.ns@, q, facts) && q.gs == gs && #[trigger] mrel(a0.ns@, q, lay, s0, m, s)
-        implies ret_val(rk, sval(a0.ns@, q, v), lay, s) by {
-        lemma_sval_ext(a0, a2, q, v);
-        lemma_ext_val(a1, a2, q, p);
-        lemma_ext_val(a0, a1, q, m.g@[0]);
-        assert(facts_ok(a1.ns@, q, facts) && facts_ok(a2.ns@, q, facts));
+        implies holds(sh, sval(a0.ns@, q, v), mem_rd(s.mem, lay.ptrs[arg as int][0] as int), 0) by {
+        lemma_sval_ext(a0, a1, q, v);
+        assert(facts_ok(a1.ns@, q, facts));
         assert(q.vars.len() >= V_CUT) by { reveal(mrel); }
-        assert(val(a2.ns@, q, p) == q.vars[V_GPR + gs[k].p]);
-        let rd = mem_rd(s.mem, lay.ptrs[rk.slots as int][0] as int);
-        let m1 = MS { g: m.g, fl: m.fl, stk: m.stk, pc: m.pc, log, x: m.x };
-        assert(mrel(a2.ns@, q, lay, s0, m1, s) && s.gpr[0] == val(a0.ns@, q, m.g@[0])) by {
-            reveal(mrel);
-            lemma_mrel_ext(a0, a2, stk, m, q, lay, s0, s);
-        }
-        lemma_area(a2.ns@, q, lay, s0, m1, s, gs[k], k, rk.z, p, rk.slots as int);
-        assert(sr_is(a2.ns@, q, sr, rd));
-        assert(holds(rk.sh, sval(a2.ns@, q, v), rd, 0));
+        assert(val(a1.ns@, q, p) == q.vars[V_GPR + gs[k].p]);
+        let rd = mem_rd(s.mem, lay.ptrs[arg as int][0] as int);
+        lemma_mrel_ext(a0, a1, stk, m, q, lay, s0, s);
+        lemma_area(a1.ns@, q, lay, s0, m, s, gs[k], k, z, p, arg as int);
+        assert(pin(q, lay, s0) && rg_ok(gs[k], lay, s0)) by { reveal(mrel); }
+        let b = val(a1.ns@, q, p);
+        assert forall|j: int| 0 <= j < z implies #[trigger] rd(j) == lmem(a1.ns@, q, log@)[(b + j) as u64] by { assert(rg_has(gs[k], s0, (b + j) as u64)); }
+        assert(sr_is(a1.ns@, q, sr, rd));
     }
+}
+
+/// The address of region `k`'s bytes is the value of its register at the entry.
+proof fn lemma_area_ptr(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState, k: int)
+    requires mrel(ns, q, lay, s0, m, s), 0 <= k < q.gs.len(), q.gs[k].p < 16,
+    ensures lay.ptrs[q.gs[k].arg as int][0] == q.vars[V_GPR + q.gs[k].p], q.vars.len() >= V_CUT, s.gpr[0] == val(ns, q, m.g@[0]),
+{
+    assert(rg_ok(q.gs[k], lay, s0));
+    let _ = m.g@[0];
 }
 
 /// `lemma_rel_ext`, for `mrel`.
@@ -765,6 +841,51 @@ proof fn lemma_mrel_ext(a: Arena, b: Arena, stk: u64, m: MS, q: Rho, lay: Layout
     assert(crate::tv_step_base::rel(b.ns@, q, l2, s0, m, stk, s));
 }
 
+/// The bytes of parameter `arg`'s region of `z` bytes hold `v` by `sh`.
+#[verifier::spinoff_prover]
+pub fn x_slot(arg: usize, z: u64, sh: &Sh, a: &mut Arena, facts: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v: &SV, Ghost(stk): Ghost<u64>) -> (r: bool)
+    requires old(a).wf(), facts_in(old(a).ns@, facts@), sv_in(old(a).ns@, *v), ms_in(old(a).ns@, stk, *m),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r ==> area_at(arg, *sh, old(a).ns@, facts@, gs@, *m, stk, *v),
+{
+    hide(holds);
+    hide(area_at);
+    hide(hold_ok);
+    let ghost a0 = *a;
+    let k = match x_area(gs, arg, z) { Some(k) => k, None => return false };
+    let p = intern(a, Node::Var(V_GPR + gs[k].p));
+    let ghost a1 = *a;
+    proof {
+        lemma_facts_ext(a0, a1, facts@);
+        lemma_ext(a0, a1);
+        lemma_lmem_ext(a0, a1, rho0(), m.log@);
+        lemma_sval_ext(a0, a1, rho0(), *v);
+    }
+    let log = crate::tv_log::log_of(a, gs, facts, k, &m.log);
+    let ghost glog = log;
+    let sr = Sr::Mem { p, z, log };
+    let r = x_holds(a, facts, sh, v, &sr, 0);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        if r { lemma_slot_area(arg, z, *sh, a0, a1, facts@, gs@, *m, stk, *v, k as int, p, glog); }
+    }
+    r
+}
+
+/// `area_at` over a later arena is so over the arena it grew from.
+pub proof fn lemma_area_back(arg: usize, sh: Sh, a: Arena, b: Arena, facts: Seq<Fact>, gs: Seq<Rg>, m: MS, stk: u64, v: SV)
+    requires ext(a, b), facts_in(a.ns@, facts), sv_in(a.ns@, v), ms_in(a.ns@, stk, m), area_at(arg, sh, b.ns@, facts, gs, m, stk, v),
+    ensures area_at(arg, sh, a.ns@, facts, gs, m, stk, v),
+{
+    hide(holds);
+    hide(mrel);
+    lemma_facts_ext(a, b, facts);
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && facts_ok(a.ns@, q, facts) && q.gs == gs && #[trigger] mrel(a.ns@, q, lay, s0, m, s)
+        implies holds(sh, sval(a.ns@, q, v), mem_rd(s.mem, lay.ptrs[arg as int][0] as int), 0) by {
+        lemma_sval_ext(a, b, q, v);
+        lemma_mrel_ext(a, b, stk, m, q, lay, s0, s);
+    }
+}
+
 /// `x_ret_val` for a result area.
 #[verifier::spinoff_prover]
 fn x_ret_area(rk: &RK, a: &mut Arena, facts: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v: &SV, Ghost(stk): Ghost<u64>) -> (r: bool)
@@ -772,29 +893,25 @@ fn x_ret_area(rk: &RK, a: &mut Arena, facts: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v
     ensures final(a).wf(), ext(*old(a), *final(a)), r ==> ret_at(*rk, old(a).ns@, facts@, gs@, *m, stk, *v),
 {
     hide(holds);
-    hide(ret_at);
-    hide(hold_ok);
     let ghost a0 = *a;
     proof { assert(m.g@[0] < a.ns@.len()); }
-    let k = match x_area(gs, rk) { Some(k) => k, None => return false };
-    let p = intern(a, Node::Var(V_GPR + gs[k].p));
+    if !x_slot(rk.slots, rk.z, &rk.sh, a, facts, gs, m, v, Ghost(stk)) { return false; }
     let ghost a1 = *a;
-    proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
-    if !eq_under(a, facts, m.g[0], p) { proof { lemma_ext_trans(a0, a1, *a); } return false; }
+    let k = match x_area(gs, rk.slots, rk.z) { Some(k) => k, None => return false };
+    let p = intern(a, Node::Var(V_GPR + gs[k].p));
     let ghost a2 = *a;
-    let log = wr_copy(&m.log);
-    let ghost glog = log;
-    let sr = Sr::Mem { p, z: rk.z, log };
-    proof {
-        lemma_ext_trans(a0, a1, a2);
-        lemma_lmem_ext(a0, a2, rho0(), m.log@);
-        lemma_sval_ext(a0, a2, rho0(), *v);
-        lemma_facts_ext(a0, a2, facts@);
-    }
-    let r = x_holds(a, facts, &rk.sh, v, &sr, 0);
+    proof { lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, facts@); lemma_ext(a0, a2); }
+    let r = eq_under(a, facts, m.g[0], p);
     proof {
         lemma_ext_trans(a0, a2, *a);
-        if r { lemma_ret_area(*rk, a0, a1, a2, facts@, gs@, *m, stk, *v, k as int, p, glog); }
+        if r {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && facts_ok(a0.ns@, q, facts@) && q.gs == gs@ && #[trigger] mrel(a0.ns@, q, lay, s0, *m, s)
+                implies ret_val(*rk, sval(a0.ns@, q, *v), lay, s) by {
+                lemma_area_ptr(a0.ns@, q, lay, s0, *m, s, k as int);
+                lemma_ext_val(a0, a2, q, m.g@[0]);
+                assert(facts_ok(a2.ns@, q, facts@));
+            }
+        }
     }
     r
 }

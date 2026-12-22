@@ -541,6 +541,21 @@ pub enum Bad {
     Open, Regs, Start, Fp(usize), At(usize, Option<usize>),
 }
 
+fn x_given(cx: &Cx, b: &Body) -> (r: Vec<Cv>)
+    requires cx_ok(*cx),
+    ensures b.arg_count < b.locals@.len() ==> vw(r@) == given(*cx.m, *b),
+{
+    let mut ks: Vec<Cv> = Vec::new();
+    if b.arg_count >= b.locals.len() { return ks; }
+    for k in 0..b.arg_count
+        invariant cx_ok(*cx), b.arg_count < b.locals@.len(), ks@.len() == k, forall|j: int| 0 <= j < k ==> (#[trigger] ks@[j])@ == given(*cx.m, *b)[j],
+    {
+        ks.push(x_fill(Cell::W, match x_szal(cx, b.locals[k + 1].ty) { Some((n, _)) => n, None => 0 }));
+    }
+    assert(vw(ks@) =~= given(*cx.m, *b));
+    ks
+}
+
 /// **The check of a certificate** for the program from `insts[i]` as instance `q0`: `Ok` only for one that `cert_ok` takes.
 pub fn x_cert(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: usize) -> (r: Result<(), Bad>)
     requires cx_ok(*cx),
@@ -549,8 +564,8 @@ pub fn x_cert(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: 
     if !x_regs_ok(c) { return Err(Bad::Regs); }
     if q0 >= c.qs.len() || c.qs[q0].j != i || i >= cx.m.insts.len() { return Err(Bad::Start); }
     if let Some(b) = &cx.m.insts[i].body {
-        let ks: Vec<Cv> = Vec::new();
-        assert(vw(ks@) =~= seq![]);
+        let ks = x_given(cx, b);
+        if b.arg_count >= b.locals.len() { return Err(Bad::Start); }
         if !x_aenter(cx, c, b, &c.qs[q0].ls, &ks) { return Err(Bad::Start); }
     }
     for a in 0..cx.w.fp.len()
@@ -566,21 +581,24 @@ pub fn x_cert(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: 
     Ok(())
 }
 
-/// **The check of a program for secrets**: `Ok` only if, in any environment where the globals can be loaded, two runs of `insts[i]` whose
-/// environments differ only in what the fns `src` read show the same, up to what a fn of `dc` returns.
+/// **Two runs of `insts[i]`, from what it is given, whose environments differ only in what the fns `src` read, show the same**, up to what a
+/// fn of `dc` returns.
+pub open spec fn keeps_secrets(m: MirCrate, src: Set<nat>, dc: Set<nat>, i: nat) -> bool {
+    forall|e: EEnv, f: EEnv, z: Given, n: nat| #[trigger] loaded(m, e, i, z) && #[trigger] ef(prog_fed(src, m, e, i, z, n), e, f)
+        ==> quiet2(prog_fed(src, m, e, i, z, n), prog_sh(dc, m, e, i, z, n), prog_sh(dc, m, f, i, z, n), prog_out(m, e, i, z, n), prog_out(m, f, i, z, n))
+}
+
+/// **The check of a program for secrets.**
 pub fn x_secrets(cx: &Cx, c: &Cert, src: &Vec<bool>, dc: &Vec<bool>, i: usize, q0: usize) -> (r: Result<(), Bad>)
     requires cx_ok(*cx),
-    ensures
-        r is Ok ==> forall|e: EEnv, f: EEnv, n: nat| loaded(*cx.m, e) && #[trigger] ef(prog_fed(marks(src@), *cx.m, e, i as nat, n), e, f) ==> quiet2(
-            prog_fed(marks(src@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, f, i as nat, n),
-            prog_run(*cx.m, e, i as nat, n), prog_run(*cx.m, f, i as nat, n)),
+    ensures r is Ok ==> keeps_secrets(*cx.m, marks(src@), marks(dc@), i as nat),
 {
     if !x_on(&cx.w.s, i) || !x_closed(cx) { return Err(Bad::Open); }
     x_cert(cx, c, src, dc, i, q0)?;
     proof {
-        assert forall|e: EEnv, f: EEnv, n: nat| loaded(*cx.m, e) && #[trigger] ef(prog_fed(marks(src@), *cx.m, e, i as nat, n), e, f) implies quiet2(
-            prog_fed(marks(src@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, e, i as nat, n), prog_sh(marks(dc@), *cx.m, f, i as nat, n),
-            prog_run(*cx.m, e, i as nat, n), prog_run(*cx.m, f, i as nat, n)) by { theorem_secrets(*c, *cx.m, *cx.w, marks(src@), marks(dc@), e, f, i as nat, q0 as nat, n); }
+        let (m, s, d, i) = (*cx.m, marks(src@), marks(dc@), i as nat);
+        assert forall|e: EEnv, f: EEnv, z: Given, n: nat| #[trigger] loaded(m, e, i, z) && #[trigger] ef(prog_fed(s, m, e, i, z, n), e, f)
+            implies quiet2(prog_fed(s, m, e, i, z, n), prog_sh(d, m, e, i, z, n), prog_sh(d, m, f, i, z, n), prog_out(m, e, i, z, n), prog_out(m, f, i, z, n)) by { theorem_secrets(*c, m, *cx.w, s, d, e, f, i, z, q0 as nat, n); }
     }
     Ok(())
 }

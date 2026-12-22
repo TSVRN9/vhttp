@@ -40,7 +40,9 @@ verus! {
 pub use crate::tv_ret::RK;
 #[cfg(verus_keep_ghost)]
 use crate::tv_ret::ret_val;
-use crate::tv_ret::x_ret_val;
+use crate::tv_ret::{x_ret_val, x_slot};
+#[cfg(verus_keep_ghost)]
+use crate::tv_ret::{area_at, lemma_area_back};
 
 /// `s2` is a return to the entry's caller with the MIR result of `fr` where `rk` and `en` say, and what `en` says of the `&mut` slots; it
 /// wrote nothing but its stack and the exclusive regions of `gs`.
@@ -210,29 +212,14 @@ pub fn rsp_down(a: &Arena, t: usize, stk: u64) -> (r: Option<u64>)
 
 // ---- facts ----
 
-/// Records that `t` has the value `v`, and what that says of the comparison under a negation.
+/// Records that `t` has the value `v`, and what that says of its parts.
 pub fn add_fact(a: &Arena, facts: &mut Vec<Fact>, t: usize, v: u64)
     requires a.wf(), a.has(t), facts_in(a.ns@, old(facts)@),
     ensures
         facts_in(a.ns@, final(facts)@), final(facts)@.len() >= old(facts)@.len(), final(facts)@.take(old(facts)@.len() as int) == old(facts)@,
         forall|q: Rho| #[trigger] facts_ok(a.ns@, q, final(facts)@) <== facts_ok(a.ns@, q, old(facts)@) && val(a.ns@, q, t) == v,
 {
-    let ghost f0 = facts@;
-    facts.push(Fact { t, v });
-    proof { assert(facts@.take(f0.len() as int) =~= f0); }
-    if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
-        proof { lemma_node_bin(*a, t, Op::Eq, x, y); }
-        if let Some(c) = as_const(a, y) {
-            proof { lemma_node_const(*a, y, c); }
-            if v == 1 {
-                facts.push(Fact { t: x, v: c });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            } else if v == 0 && c == 0 && cmp_node(a, x) {
-                facts.push(Fact { t: x, v: 1 });
-                proof { assert(facts@.take(f0.len() as int) =~= f0); }
-            }
-        }
-    }
+    crate::tv_facts::deep(a, facts, t, v, 8);
 }
 
 /// Results `simp1` already has, by the id of the term modulo the length: (term, result), or `usize::MAX` for none. A term is a graph with much
@@ -292,7 +279,20 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     proof { lemma_ext(a0, a0); }
     if e.0 == i && i != usize::MAX { return e.1; }
     let r = simp2(a, facts, i, fuel, c);
-    proof { lemma_facts_ext(a0, *a, facts@); }
+    let ghost (a2, r2) = (*a, r);
+    let r = crate::tv_rule_part::part(a, r);
+    let ghost (a3, r3) = (*a, r);
+    let r = crate::tv_rule_brw::borrow(a, r);
+    proof {
+        lemma_ext(a2, a3);
+        lemma_ext_trans(a2, a3, *a);
+        lemma_ext(a2, *a);
+        lemma_ext_trans(a0, a2, *a);
+        lemma_facts_ext(a0, *a, facts@);
+        lemma_facts_ext(a0, a2, facts@);
+        lemma_memo_ext(a2, *a, facts@, c@);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by { assert(val(a3.ns@, q, r3) == val(a2.ns@, q, r2)); assert(val(a2.ns@, q, r2) == val(a0.ns@, q, i)); }
+    }
     let ghost c1 = c@;
     c.set(i % MEMO, (i, r));
     proof {
@@ -421,7 +421,23 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
             }
         }
     }
-    u == v
+    if u == v { return true; }
+    let (cu, cv) = crate::tv_canon::canon(a, u, v);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        if cu == cv {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
+                assert(facts_ok(a1.ns@, q, facts@));
+                assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
+                assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+                assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
+                assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+                assert(val(a.ns@, q, cu) == val(a2.ns@, q, u));
+                assert(val(a.ns@, q, cv) == val(a2.ns@, q, v));
+            }
+        }
+    }
+    cu == cv
 }
 
 // ---- the return ----
@@ -435,6 +451,44 @@ fn reg_kept(a: &Arena, m: &MS, j: usize) -> (r: bool)
     if i < a.ns.len() { match a.ns[i] { Node::Var(k) => k == V_GPR + j, _ => false } } else { false }
 }
 
+/// The machine holds the final value of the `k`th `&mut` parameter's slot.
+pub open spec fn mut_at(cx: Cx, ns: Seq<Node>, facts: Seq<Fact>, m: MS, g: SF, k: int) -> bool {
+    let u = cx.en.muts@[k];
+    u.arg < g.slots@.len() && area_at(u.arg, u.sh, ns, facts, cx.gs@, m, cx.stk, g.slots@[u.arg as int])
+}
+
+/// The machine holds the final values of all of them.
+fn muts_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF, Ghost(a0): Ghost<Arena>) -> (r: bool)
+    requires old(a).wf(), ext(a0, *old(a)), ms_in(a0.ns@, cx.stk, *m), sf_in(a0.ns@, *g), facts_in(a0.ns@, facts@),
+    ensures final(a).wf(), ext(a0, *final(a)), ext(*old(a), *final(a)), r ==> forall|k: int| 0 <= k < cx.en.muts@.len() ==> #[trigger] mut_at(*cx, a0.ns@, facts@, *m, *g, k),
+{
+    let ghost a1 = *a;
+    let mut k: usize = 0;
+    while k < cx.en.muts.len()
+        invariant
+            a.wf(), ext(a0, *a), ext(a1, *a), a1 == *old(a), ms_in(a0.ns@, cx.stk, *m), sf_in(a0.ns@, *g), facts_in(a0.ns@, facts@),
+            forall|j: int| 0 <= j < k ==> #[trigger] mut_at(*cx, a0.ns@, facts@, *m, *g, j),
+        decreases cx.en.muts.len() - k,
+    {
+        let u = &cx.en.muts[k];
+        if u.arg >= g.slots.len() { return false; }
+        let v = &g.slots[u.arg];
+        let ghost a2 = *a;
+        proof {
+            assert(sv_in(a0.ns@, *v));
+            lemma_facts_ext(a0, a2, facts@);
+            lemma_sval_ext(a0, a2, rho0(), *v);
+            lemma_ms_ext(a0, a2, cx.stk, *m);
+        }
+        let ok = x_slot(u.arg, u.z, &u.sh, a, facts, &cx.gs, m, v, Ghost(cx.stk));
+        proof { lemma_ext_trans(a0, a2, *a); lemma_ext_trans(a1, a2, *a); }
+        if !ok { return false; }
+        proof { lemma_area_back(u.arg, u.sh, a0, a2, facts@, cx.gs@, *m, cx.stk, *v); assert(mut_at(*cx, a0.ns@, facts@, *m, *g, k as int)); }
+        k += 1;
+    }
+    true
+}
+
 /// The state after the RET that pops the entry's return address is a proper return.
 fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool)
     requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), sf_in(old(a).ns@, *g), facts_in(old(a).ns@, facts@),
@@ -445,9 +499,10 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
 {
     let ghost a0 = *a;
     if !(reg_kept(a, m, 3) && reg_kept(a, m, 5) && reg_kept(a, m, 12) && reg_kept(a, m, 13) && reg_kept(a, m, 14) && reg_kept(a, m, 15)) { return false; }
-    if g.locals.len() == 0 || g.slots.len() != cx.rk.slots || cx.en.res.is_some() || cx.en.muts.len() > 0 { return false; }
+    if g.locals.len() == 0 || g.slots.len() != cx.rk.slots { return false; }
     proof { assert(sv_in(a.ns@, g.locals@[0])); }
-    let ok = x_ret_val(cx.rk, a, facts, &cx.gs, m, &g.locals[0], Ghost(cx.stk));
+    if !x_ret_val(cx.rk, a, facts, &cx.gs, m, &g.locals[0], Ghost(cx.stk)) { return false; }
+    let ok = muts_ok(cx, a, facts, m, g, Ghost(a0));
     proof {
         if ok {
             assert forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
@@ -461,6 +516,11 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
                 assert(sframe(a0.ns@, q, *g).slots.len() == g.slots@.len() && sframe(a0.ns@, q, *g).locals.len() == g.locals@.len());
                 assert(s.gpr[2] == val(a0.ns@, q, m.g@[2]));
                 assert(sframe(a0.ns@, q, *g).locals[0] == sval(a0.ns@, q, g.locals@[0]));
+                assert forall|k: int| 0 <= k < cx.en.muts@.len() implies mu_ok(#[trigger] cx.en.muts@[k], lay, sframe(a0.ns@, q, *g), s) by {
+                    let u = cx.en.muts@[k];
+                    assert(mut_at(*cx, a0.ns@, facts@, *m, *g, k));
+                    assert(sframe(a0.ns@, q, *g).slots[u.arg as int] == sval(a0.ns@, q, g.slots@[u.arg as int]));
+                }
             }
         }
     }
@@ -644,9 +704,16 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     match l {
         ML::At(bb, g) => if let Some(c) = cut_at(cuts, *bb, m.pc) {
             proof { assert(cut_in(cuts@[c as int], cx.stk)); }
-            let ids = match enter(&cuts[c], cx.stk, a, facts, &m, g) { Some(ids) => ids, None => return None };
-            proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
-            return Some(PT::Goto(c, ids));
+            let n = a.ns.len();
+            match enter(&cuts[c], cx.stk, a, facts, &m, g) {
+                Some(ids) => {
+                    proof { lemma_mx_goto(*cx, cuts@, a0, *a, f0, m, *bb, *g, c, ids); }
+                    return Some(PT::Goto(c, ids));
+                },
+                // a segment starts at the address of its own cut, which it may have to come back to
+                None => if fuel != crate::tv_seg::X_FUEL { return None; },
+            }
+            crate::tv_case::back_to(a, n, Ghost(a0));
         },
         ML::Call(c) => if let Some(k) = crate::tv_call::callee(cx, c, m.pc) {
             return crate::tv_call::mx_call(cx, cuts, a, facts, &m, l, c, k, fuel - 1);

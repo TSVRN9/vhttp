@@ -178,10 +178,10 @@ pub open spec fn meets_at<A: Args, R: Repr, F: FnOnce<A, Output = R>>(m: MirCrat
 }
 
 /// **The premise** (docs/x86/source.md §1): `insts[i]` is `f`, as its contract describes it. With `strict` it also says that
-/// the aliasing checks find nothing, which is claimed of safe code only.
+/// the aliasing checks and that of `EEnv::whole` find nothing, which is claimed of safe code only.
 #[verifier::prophetic]
 pub open spec fn meets<A: Args, R: Repr, F: FnOnce<A, Output = R>>(m: MirCrate, i: nat, f: F, strict: bool) -> bool {
-    forall|e: EEnv, a: A, vs: Seq<EV>, s: At, n: nat| (e.strict ==> strict) ==> #[trigger] meets_at(m, i, f, e, a, vs, s, n)
+    forall|e: EEnv, a: A, vs: Seq<EV>, s: At, n: nat| (e.strict || e.whole ==> strict) ==> #[trigger] meets_at(m, i, f, e, a, vs, s, n)
 }
 
 // ------------------------------------------------------------------ values without pointers
@@ -219,7 +219,10 @@ impl Repr for bool {
 /// A type of no bytes.
 pub open spec fn empty_at(m: MirCrate, v: EV) -> bool { szal(m, v.ty) matches Some((n, _)) && n == 0 && v.bs.len() == 0 }
 
-impl Repr for () {
+/// Named, since `tools/rfc_quantity.py` reads an `impl` by its type's name.
+pub type Unit = ();
+
+impl Repr for Unit {
     open spec fn holds(self, m: MirCrate, s: At, v: EV) -> bool { empty_at(m, v) }
 
     open spec fn now(self, o: Self) -> bool { self == o }
@@ -312,7 +315,7 @@ impl<T: Repr> Repr for &mut T {
 
 // ------------------------------------------------------------------ argument lists
 
-impl Args for () {
+impl Args for Unit {
     open spec fn all_hold(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { vs.len() == 0 }
 
     open spec fn all_now(self, o: Self) -> bool { true }

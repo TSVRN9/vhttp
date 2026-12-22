@@ -19,7 +19,7 @@ use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem::{exec_stmt, exec_stmts, mir_run, step_term, store, eval_place, Out, PRes, Step};
+use ctmir::sem::{callee_of, eval_ops, eval_place, exec_stmt, exec_stmts, inst_body, mir_run, return_to, step_term, store, Out, PRes, Step};
 use vstd::prelude::*;
 
 verus! {
@@ -106,14 +106,18 @@ pub open spec fn sw_to(br: Seq<(u64, usize)>, other: usize, d: u64) -> usize
     if br.len() == 0 { other } else if br[0].0 == d { br[0].1 } else { sw_to(br.drop_first(), other, d) }
 }
 
-/// The caller's frame after the call `t`, made in `fr`, of a body without `&mut` parameters returned in `cf`, and the
-/// destination's events.
-pub open spec fn after_call(t: TerminatorKind, fr: Frame, cf: Frame) -> Option<(Frame, Seq<Event>)> {
+/// The caller's frame after the call `t`, made in `fr`, of a body returned in `cf`: the callee's final slots written back to the locations
+/// passed, then the result stored; and the destination's events. The arguments are those `t` has in `fr`, which waited unchanged.
+pub open spec fn after_call(m: MirCrate, t: TerminatorKind, fr: Frame, cf: Frame) -> Option<(Frame, Seq<Event>)> {
     match t {
-        TerminatorKind::Call { destination, .. } => match eval_place(fr, destination) {
-            Some((PRes::At(l), e)) => if cf.locals.len() > 0 {
-                match store(fr, l, cf.locals[0]) { Some(f2) => Some((f2, e)), None => None }
-            } else { None },
+        TerminatorKind::Call { func, args, destination, .. } => match (callee_of(m, func), eval_ops(m, fr, args@, args@.len()), eval_place(fr, destination)) {
+            (Some((j, _)), Some((vs, _, _)), Some((PRes::At(l), e))) => match inst_body(m, j) {
+                Some(cb) => match return_to(m, cb, fr, vs, cf) {
+                    Some((v, f2)) => match store(f2, l, v) { Some(f3) => Some((f3, e)), None => None },
+                    None => None,
+                },
+                None => None,
+            },
             _ => None,
         },
         _ => None,
@@ -132,7 +136,7 @@ pub open spec fn term_sim(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, 
                 ST::Sw { d, br, other } => k == sw_to(br@, other, val(n1, q, d)) && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e),
                 ST::Call { j, cf, to } => k == to && fuel > 0
                     && (mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) matches Out::Done(g, e1, _)
-                        && (after_call(t, sframe(n1, q, f1), g) matches Some((f3, e2))
+                        && (after_call(m, t, sframe(n1, q, f1), g) matches Some((f3, e2))
                             && f3 == f2 && sevs(n1, q, es1) + e1 + e2 == sevs(n0, q, es0) + e)),
                 ST::Ret | ST::Dead => false,
             },
@@ -150,7 +154,7 @@ pub open spec fn st_in(ns: Seq<Node>, st: ST) -> bool {
     }
 }
 
-/// Refuses a call of a body with a `&mut` parameter, a marked callee (`key_mark`), and a drop that runs glue.
+/// Refuses a marked callee (`key_mark`), and a drop that runs glue.
 pub fn sym_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &mut Vec<SE>) -> (r: Option<ST>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -171,24 +175,19 @@ pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &Terminato
             &&& final(a).wf() && ext(*old(a), *final(a))
             &&& sf_in(final(a).ns@, *final(f)) && evs_in(final(a).ns@, final(es)@)
             &&& forall|q: Rho|
-                (#[trigger] after_call(*t, sframe(old(a).ns@, q, *old(f)), sframe(old(a).ns@, q, *cf))) matches Some((f2, e))
+                (#[trigger] after_call(*m, *t, sframe(old(a).ns@, q, *old(f)), sframe(old(a).ns@, q, *cf))) matches Some((f2, e))
                 ==> f2 == sframe(final(a).ns@, q, *final(f)) && grew_by(old(a).ns@, old(es)@, final(a).ns@, final(es)@, q, e)
         },
 {
-    e_ret(a, f, t, cf, es)
+    e_ret(m, tb, a, f, t, cf, es)
 }
 
-/// The entry frame of instance `i` on `args`, its parameters none of them `&mut`.
-pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>) -> (r: Option<SF>)
-    requires tabs_ok(*m, *tb), old(a).wf(), svs_in(old(a).ns@, args@),
-    ensures
-        r matches Some(f) ==> {
-            &&& final(a).wf() && ext(*old(a), *final(a)) && sf_in(final(a).ns@, f)
-            &&& forall|q: Rho, sl: Seq<ctcore::sem::Val>| sl.len() == args@.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
-                sframe(final(a).ns@, q, f) == #[trigger] ctmir::sem::mir_entry(*m, i as nat, svals(old(a).ns@, q, args@), sl)
-        },
+/// The entry frame of instance `i` on `args`, the slots of its `&mut` parameters holding `sls`.
+pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: Vec<SV>, sls: Vec<SV>) -> (r: Option<SF>)
+    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@), svs_in(a.ns@, sls@),
+    ensures r matches Some(f) ==> sf_in(a.ns@, f) && entry_of(*m, i as nat, *a, args@, sls@, f),
 {
-    match e_entry(m, tb, i, a, &args) { Some((f, _)) => Some(f), None => None }
+    e_entry(m, tb, i, a, &args, sls)
 }
 
 proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)

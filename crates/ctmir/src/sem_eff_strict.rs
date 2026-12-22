@@ -1,4 +1,4 @@
-//! `EEnv::strict` only stops runs: a strict run is the plain one, or ends as undefined or without a meaning
+//! `EEnv::strict` and `EEnv::whole` only stop runs: a run with them is the plain one, or ends as undefined or without a meaning
 //! (`thm_strict`).
 #[allow(unused_imports)]
 use crate::mir::*;
@@ -18,8 +18,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `e` without the strict checks.
-pub open spec fn lax(e: EEnv) -> EEnv { EEnv { strict: false, ..e } }
+/// `e` without these checks.
+pub open spec fn lax(e: EEnv) -> EEnv { EEnv { strict: false, whole: false, ..e } }
 
 /// Undefined, or without a meaning.
 pub open spec fn out(r: Er) -> bool { r is Ub || r is Unsup }
