@@ -15,7 +15,9 @@ use crate::path::PathState;
 #[cfg(verus_keep_ghost)]
 use crate::path::{MAX_PATHS, MAX_RESPONSES};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{event_views, frame_post, is_stream_layer_frame};
+use crate::recv_stream::event_views;
+#[cfg(verus_keep_ghost)]
+use crate::streams::{frame_post, is_stream_layer_frame};
 
 verus! {
 

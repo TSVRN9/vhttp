@@ -1139,7 +1139,6 @@ proof fn lemma_sat_dgram_fx(w: SatOpen, p: SatOpenParts)
         crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(o, PacketKind::OneRtt);
         let l = o.cids.local_cids.active_spec();
         assert(l[0].1@ == k.dcid);
-        reveal_with_fuel(crate::conn::count_ch, 2);
         reveal_with_fuel(crate::api_spec::conn_vocab::v_count_ch, 2);
         assert(o.paths.paths.path(0) == fresh_path(0));
     }
