@@ -265,7 +265,7 @@ proof fn lemma_out_in(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, na
 }
 
 /// The machine's byte `x`, in buffer `k`, is in a seen object that may be written.
-proof fn lemma_out_seen(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, k: int, x: u64) -> (j: nat)
+pub proof fn lemma_out_seen(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, k: int, x: u64) -> (j: nat)
     requires mem_rep(kn, mem, l, s), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), ms[k] <= x < ms[k] + outs[k].1,
     ensures
         seen(mem, l, j), s.wr.contains(x), within(extent(mem, l, j), x as int), (l.at)(j)->Some_0 <= x < (l.at)(j)->Some_0 + mem.objs[j as int].size,

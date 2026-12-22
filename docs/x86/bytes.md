@@ -42,13 +42,16 @@ those read: two reads at `p` can have different lengths.
 Two ways not taken: such a read undefined under a flag, which left `main_refines` silent about the server from the first one on unless a check excludes them; and an invariant at
 every cut that integers in memory have no provenance, which needs a quantifier over the elements of each `Vec`.
 
+**Proved** (`ctmir::sem_eff_kept`, `ef_load`): a typed copy keeps each byte, forgets it or takes its provenance, for every type; so what `get` reads from a seen object is `bytes_rep` of the
+machine's bytes there (`thm_read`), if the numbers chosen for the read are those bytes (`shows`). No case per type.
+
 ## 2. To do, in order
 
 | Piece | File | Mirrors |
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
 | Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
-| Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
+| Typed reads from seen objects: the theorem is proved (`thm_read`). To do: the chunks, `Word` for whole aligned words and `Int` where the type has no pointer; the same for private objects; the numbers in `Ch::nu` and that they still show the machine's bytes at the next cut; the facts a valid value gives | `ef_load.rs` | `sem_eff_ev::get` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
 | Terminators: calls, returns, storage, jumps, callees, drops are proved, over values that come as chunks (`calls.md`, E4). To do with E3: intrinsics, switches and asserts from an operand's number | `ef_term.rs`, `ef_call.rs` | `sem_eff_run::term` |

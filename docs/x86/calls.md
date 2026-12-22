@@ -86,15 +86,53 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 
 | Stage | Files (`crates/x86/src`) | State |
 |---|---|---|
-| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
+| E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump. The constants of the MIR are in the file: `check_known` takes a table of where, compares each byte and each pointer inside one, and gives `eff_abi::Known` | `ef_begin.rs` (`theorem_begin`), `ef_known.rs` (`thm_first_rel`) | proved: `ef_frame::rel` holds between the first two memories, and any relation of the pieces that has the pair at the entry (`taken_up`: from each of its pairs `ef_go::goal`) gives `stepped`. `tests/image.rs` finds the table by search: 259 of the 388 constants are in the file, the others are not (panic texts, values the code has as immediates). A global that the MIR writes to is refused; the shipped dump has none |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
 | E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs`, `ef_call.rs` | proved on memory (`thm_call`, `thm_ret`, `thm_live`, `thm_dead`; `thm_laid`: all else keeps the layout, which the start has, `ef_begin::thm_first_laid`) and on terms: after a call, a return, `StorageLive`, `StorageDead` or a jump the symbolic state is that of MIR's configuration (`thm_called`, `thm_popped`, `thm_alive`, `thm_dead_st`, `thm_jumped`), and values and places mean what they did (`kept`). The callee of a named function with its untupled arguments (`target`), the glue a drop calls (`drop_to`), the sizes of the locals (`sizes`). Open: the copy of each argument at its parameter's type and the write of the result (E3: `ef_norm.rs`, `set`); calls through a vtable or a function pointer; `spread_arg`; intrinsics |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
-| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if the bytes sent are no part of a pointer. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object. Open: exit; the pieces of `ef_sim` made from these |
+| E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_go.rs`, `ef_seg.rs`, .. | x86-tvcall. `ef_go.rs` is proved: `goal`, what is left to show from a pair, and its rules from the end of a piece backwards (machine steps, a step of MIR, undefined, a panic, the related pair; `lemma_closed` gives `theorem_main` its premise). `ef_seg.rs`, the same on terms (§2.3), is proved. `ef_act.rs`, `ef_cut.rs`: the relation at a cut with the activations that wait (§2.4), what a piece leaves of them, and arrival, are proved. Open: a call, a return, and the walk itself |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs`, `ef_al.rs`, `ef_piece*.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if the bytes sent are no part of a pointer. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object. The exit: MIR's call of `rt_exit` and the machine at its entry are one end (`ef_piece_sys::thm_piece_exit`); the allocator's calls, system calls and `mmap` are pieces of `ef_sim` (`ef_piece_heap`, `ef_piece_sys`) |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
+
+### 2.2 The inside of a piece
+
+**One environment is enough** (`ctmir/src/sem_eff_blank.rs`). `piece` and `ending` ask for one result under every environment that follows the choices `ch1`.
+A walk looks at the step under `spot(ch1, f)`, which puts the objects of `ch1` where they lie, has no room for a later one and no answer that the kernel may
+give. `thm_blank`: a step that is not `Er::Env` there and makes no exchange is the same step under every environment that agrees on those objects. `f` gives the numbers of a pointer's
+bytes (`EEnv::num`): `ends` asks for one end under every `f` that agrees with those settled in `Ch::nu`, so a read that takes such a number must have its key there. So a rule may
+compute with `step` and needs no statement about all environments.
+
+### 2.3 A piece on terms
+
+`ef_seg::seg(g, ns, facts, m, st, go)`: every pair that the machine's symbolic state `m` and MIR's `st` describe under one valuation where `facts` hold has `ef_go::goal`. The
+rules, all proved: a step of the machine (`thm_seg_mach`, on `tv_glue::steps`), a step of MIR (`thm_seg_mir`), a case split, facts that contradict each other, arrival.
+
+**What stages E3 and E4 give it**: `mir_goes(w, n0, f0, st, n1, ws, die)`. From every configuration that `st` describes where the facts `f0` hold, one step of
+`sem_eff_run::step`, a whole basic block, under `ef_go::spot` for some choices `ch1` of the new objects' addresses, is undefined, or leads to one of the ways `ws` (new facts, new state), or, if `die`, panics.
+`ws[j].facts` are all the facts that hold then, not the new ones alone. A load of a seen object may add `Node::Can`: `reach` says that `Rho::may` has the bytes of every seen object.
+`calm` is what the piece owes the activations below it: no object of the cut moves or comes back to life, and their private ones (`Bk::rest`) are as they were. `kept`: no write to a
+seen object meets the allocator's own bytes. A step keeps both, because no pointer that the code can have names a private object of another activation (`eff_abi::ptr_rep`).
+
+**A panic** needs `dead_end`: the machine walks on to the entry of the panic code (`ef_die::panics`) before MIR's side takes the step that panics.
+
+### 2.4 The relation at a cut
+
+A pair at a cut is a chain of activations (`ef_act.rs`): the one that runs, at a cut described by a node over its own variables (`ef_cut::Stop`), and those below, each waiting at
+a call of its code (`Site`, `Act`). No function gets a claim of its own, so recursion and functions that do not return need no measure.
+
+- **The machine's frames lie one after the other**: from `rsp` at the call up to the caller's return address (`zone`). An activation of the machine is one or more of MIR, those that LLVM
+  inlined; the first of them is marked `SFr::out`, for where its result goes and what runs next is known to the caller alone (`act_dest`).
+- **What is known of one that waits is said by terms without memory** (`ef_cut::plain`): slots, private objects and registers that a callee preserves are variables of the site. So nothing
+  in it goes stale, and `act_mem`, `act_mir`, `act_clear`, `act_dest` say the rest of the present memories.
+- **At every cut `s0` is the machine's state there**, with the registers of the entry, and `Rho::may` is made anew: the bytes of the seen objects, of the constants, the area lent for the
+  result, the holes of the function's own frame (`may_is`). So it says exactly what a piece may write, which is why the frames below survive it.
+- **The area lent for the result** is part of the caller's frame. The callee may write there what no MIR object has yet, so the two memories may differ there at a cut (`logs`), unless the
+  function has objects there that others see (`Fun::sees`).
+
+Proved: `thm_chain`, a piece leaves all that wait as they were; `thm_arrive`, a node that `joins` the cut is at it, with the hypothesis `begun` for the next piece. `begun` is the
+`hy` that `ef_seg::seg` carries. Open: a call puts the caller into the chain; a return takes it out; the walk.
 
 ## 3. Calls of the byte routines
 

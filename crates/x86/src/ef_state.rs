@@ -35,8 +35,9 @@ pub struct Ob { pub cs: Vec<Ck>, pub live: bool }
 #[derive(Clone, Copy)]
 pub struct SPl { pub p: PK, pub meta: Option<PK>, pub ty: Ty, pub var: Option<usize> }
 
-/// An activation: `sem_eff::EFr`, whose `muts` only `strict` reads.
-pub struct SFr { pub inst: usize, pub bb: usize, pub locs: Vec<LK>, pub dest: Option<SPl>, pub next: Option<usize> }
+/// An activation: `sem_eff::EFr`, whose `muts` only `strict` reads. `out`: the machine's activation begins with this one, so where its result goes and what
+/// runs after it is known to the caller's code only (`ef_act::Site`).
+pub struct SFr { pub inst: usize, pub bb: usize, pub locs: Vec<LK>, pub out: bool, pub dest: Option<SPl>, pub next: Option<usize> }
 
 /// The activation that the cut is in and those entered since (the last runs), the private objects, and the writes to seen ones since the cut, the oldest first.
 pub struct SSt { pub frs: Vec<SFr>, pub obs: Vec<Ob>, pub log: Vec<Wr> }
@@ -76,10 +77,15 @@ pub open spec fn loc_ok(v: Vw, ns: Seq<Node>, q: Rho, k: LK, id: nat) -> bool {
     }
 }
 
+/// Where the result goes and what runs next.
+pub open spec fn back_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
+    opt_nat(a.next, f.next) && match (a.dest, f.dest) { (Some(d), Some(p)) => pl_ok(v, ns, q, d, p), (None, None) => true, _ => false }
+}
+
 pub open spec fn fr_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
-    &&& a.inst == f.inst && a.bb == f.bb && opt_nat(a.next, f.next) && a.locs@.len() == f.locs.len()
+    &&& a.inst == f.inst && a.bb == f.bb && a.locs@.len() == f.locs.len()
     &&& forall|i: int| 0 <= i < f.locs.len() ==> loc_ok(v, ns, q, #[trigger] a.locs@[i], f.locs[i])
-    &&& match (a.dest, f.dest) { (Some(d), Some(p)) => pl_ok(v, ns, q, d, p), (None, None) => true, _ => false }
+    &&& a.out || back_ok(v, ns, q, a, f)
 }
 
 /// The private objects are different objects that the machine does not have, with these bytes.

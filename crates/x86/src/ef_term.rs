@@ -82,7 +82,7 @@ pub proof fn lemma_fr_kept(v: Vw, v2: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr)
 {
     hide(ptr_rep);
     hide(pl_ok);
-    if let (Some(d), Some(p)) = (a.dest, f.dest) { lemma_pl_kept(v, v2, ns, q, d, p); }
+    if !a.out { if let (Some(d), Some(p)) = (a.dest, f.dest) { lemma_pl_kept(v, v2, ns, q, d, p); } }
     assert forall|i: int| 0 <= i < f.locs.len() implies loc_ok(v2, ns, q, #[trigger] a.locs@[i], f.locs[i]) by {
         assert(loc_ok(v, ns, q, a.locs@[i], f.locs[i]));
         assert(v2.mem.objs[f.locs[i] as int].live ==> v.mem.objs[f.locs[i] as int].live);
@@ -163,7 +163,7 @@ pub open spec fn first_cs(args: Seq<Vec<Ck>>, zs: Seq<usize>, x: int) -> Seq<Ck>
 pub open spec fn called(st: SSt, j: usize, args: Seq<Vec<Ck>>, zs: Seq<usize>, dest: Option<SPl>, nx: Option<usize>, r: SSt) -> bool {
     let (h, n) = (st.obs@.len(), zs.len());
     &&& r.log == st.log && r.frs@.len() == st.frs@.len() + 1 && r.frs@.drop_last() == st.frs@
-    &&& ({ let f = r.frs@.last(); f.inst == j && f.bb == 0 && f.dest == dest && f.next == nx && f.locs@.len() == n && forall|x: int| 0 <= x < n ==> #[trigger] f.locs@[x] == LK::Priv((h + x) as usize) })
+    &&& ({ let f = r.frs@.last(); f.inst == j && f.bb == 0 && !f.out && f.dest == dest && f.next == nx && f.locs@.len() == n && forall|x: int| 0 <= x < n ==> #[trigger] f.locs@[x] == LK::Priv((h + x) as usize) })
     &&& r.obs@.len() == h + n && h + n <= usize::MAX && r.obs@.take(h as int) == st.obs@
     &&& forall|x: int| 0 <= x < n ==> (#[trigger] r.obs@[h + x]).live && r.obs@[h + x].cs@ == first_cs(args, zs, x)
 }
@@ -195,7 +195,7 @@ pub fn push_call(st: SSt, j: usize, args: Vec<Vec<Ck>>, zs: &Vec<usize>, dest: O
         }
         x += 1;
     }
-    frs.push(SFr { inst: j, bb: 0, locs, dest, next: nx });
+    frs.push(SFr { inst: j, bb: 0, locs, out: false, dest, next: nx });
     proof { assert(frs@.drop_last() =~= st.frs@); assert(obs@.take(h as int) =~= obs@.take(h as int)); }
     Some(SSt { frs, obs, log })
 }
@@ -619,7 +619,7 @@ pub proof fn thm_dead_st(x: Cx, ns: Seq<Node>, q: Rho, st: SSt, r: SSt, f: nat, 
 pub open spec fn anew(st: SSt, n: usize, z: usize, r: SSt) -> bool {
     let (w, h) = (st.frs@.len() - 1, st.obs@.len());
     &&& w >= 0 && n < st.frs@.last().locs@.len() && r.log == st.log && r.frs@.len() == w + 1 && r.frs@.drop_last() == st.frs@.drop_last()
-    &&& ({ let (a, f) = (st.frs@.last(), r.frs@.last()); f.inst == a.inst && f.bb == a.bb && f.dest == a.dest && f.next == a.next && f.locs@ == a.locs@.update(n as int, LK::Priv(h as usize)) })
+    &&& ({ let (a, f) = (st.frs@.last(), r.frs@.last()); f.inst == a.inst && f.bb == a.bb && f.out == a.out && f.dest == a.dest && f.next == a.next && f.locs@ == a.locs@.update(n as int, LK::Priv(h as usize)) })
     &&& r.obs@.len() == h + 1 && h < usize::MAX && unloc(st.frs@.last().locs@[n as int], st.obs@, r.obs@.take(h as int))
     &&& r.obs@[h as int].live && r.obs@[h as int].cs@ == seq![Ck { n: z, k: CK::Un }]
 }
@@ -632,7 +632,7 @@ pub fn alive(st: SSt, n: usize, z: usize) -> (r: Option<SSt>)
     let SSt { mut frs, mut obs, log } = st;
     let h = obs.len();
     if h == usize::MAX { return None; }
-    let SFr { inst, bb, mut locs, dest, next } = match frs.pop() { Some(f) => f, None => return None };
+    let SFr { inst, bb, mut locs, out, dest, next } = match frs.pop() { Some(f) => f, None => return None };
     if n >= locs.len() { return None; }
     if let LK::Priv(ob) = locs[n] { if ob < h { bury(&mut obs, ob); } }
     let ghost o1 = obs@;
@@ -640,7 +640,7 @@ pub fn alive(st: SSt, n: usize, z: usize) -> (r: Option<SSt>)
     u.push(Ck { n: z, k: CK::Un });
     obs.push(Ob { cs: u, live: true });
     locs.set(n, LK::Priv(h));
-    frs.push(SFr { inst, bb, locs, dest, next });
+    frs.push(SFr { inst, bb, locs, out, dest, next });
     proof { assert(frs@.drop_last() =~= st.frs@.drop_last()); assert(obs@.take(h as int) =~= o1); assert(u@ =~= seq![Ck { n: z, k: CK::Un }]); }
     Some(SSt { frs, obs, log })
 }

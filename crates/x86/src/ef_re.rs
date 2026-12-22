@@ -40,7 +40,7 @@ pub open spec fn enters_ef(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64
     &&& mem_rep(kn, mem, l, s) && l.heap && whole_objs(mem) && low(mem, l, top) && top <= heap_base() && clear(kn, mem, l, s, frame_ra(lay.rsp, stk))
 }
 
-proof fn lemma_enters(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, s: MState, sym: u64, kn: Known, mem: Mem, l: Lie, top: int)
+pub proof fn lemma_enters(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, s: MState, sym: u64, kn: Known, mem: Mem, l: Lie, top: int)
     requires enters_ef(img, tab, z, lay, stk, s, sym, kn, mem, l, top),
     ensures calm(s, kn.recs, lay.rsp, stk), clear(kn, mem, l, s, frame(lay.rsp, stk)),
 {
