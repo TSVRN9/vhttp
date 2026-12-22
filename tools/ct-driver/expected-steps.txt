@@ -1,5 +1,5 @@
 # <run> <pass line>: the per-vector `pass <path> steps=<n>` (or `panic`) lines of each selftest run, pinned exactly.
-# scripts/ct-lib.sh steps_diff diffs a run report against its lines here; re-pin (reason in the commit) only after reviewing
+# `ct-front claim` (ctmir::claim, `steps_pinned`) compares each run's report with its lines here; re-pin (reason in the commit) only after reviewing
 # a change. See step-budget.txt.
 crypto pass crypto::aes::aes128_encrypt_block steps=545880
 crypto pass crypto::sha256::sha256 steps=9614
