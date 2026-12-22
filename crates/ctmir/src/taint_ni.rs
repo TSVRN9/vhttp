@@ -296,7 +296,8 @@ pub open spec fn ncall(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: 
     }
 }
 
-/// `sem::drop_step`, and the public nodes.
+/// `sem::drop_step`'s events. The frame is the caller's: in `sem`'s subset a dropped value holds no
+/// borrow (`args_ok`), so its glue writes only into the place it drops, which MIR leaves uninitialized and nothing reads.
 pub open spec fn ndrop(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> NStep
     decreases fuel, 1nat,
 {
@@ -305,7 +306,7 @@ pub open spec fn ndrop(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: 
             Some(d) => if d.empty || vec_int(m, t) { Some((Some(tb), fr, e)) } else {
                 match glue_of(m, d.glue) {
                     Some((j, gb)) => match nbody(w, m, pol, tp, j, gb, seq![Val::Mut(l)], fr, fuel) {
-                        Some((_, f2, e2)) => if fits(m, b, f2) { Some((Some(tb), f2, e + e2 + pubs(m, tp, i, f2, b.locals@.len()))) } else { None },
+                        Some((_, _, e2)) => Some((Some(tb), fr, e + e2)),
                         None => None,
                     },
                     None => None,

@@ -47,7 +47,10 @@
 //!   untainted; each argument local whose type is
 //!   not `ty_free`, likewise, or when the destination is tainted and not `ty_free`; and the
 //!   callee's parameter `k + 1`, when argument `k` is tainted (the callee is then `hit`);
-//! - at a `Drop` of a tainted place in an analysed fn: its drop glue's parameter (`hit`).
+//! - at a `Drop` of a tainted place in an analysed fn: its drop glue's parameter (`hit`); and the place's base local, when
+//!   the value may hold a borrow (not `dfree`) and the place is tainted or the glue may originate taint (`orig`): a `Drop`
+//!   impl writes through the borrows the value holds, and the alias rule takes it on from there
+//!   (docs/rca/2026-12-22-taint-drop-back.md).
 //!
 //! A `public` node is never entered. `orig` holds of every fn holding a source and of every fn
 //! calling (or dropping through) one that does. Implicit flows (a branch on a secret) are not
@@ -879,11 +882,23 @@ pub open spec fn drop_target(m: MirCrate, b: Body, p: Place) -> Option<Option<na
     }
 }
 
-pub open spec fn drop_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, h: Seq<bool>, i: nat, b: Body, p: Place) -> bool {
+/// The value dropped at `p` has a `ty_free` type: its glue writes nothing but the value itself, which the drop leaves
+/// uninitialized.
+pub open spec fn dfree(m: MirCrate, b: Body, p: Place) -> bool { tplace_ty(m, b, p) matches Some(ty) && ty_free(m, ty, tfuel(m), false) }
+
+/// Taint enters a drop of place `p` whose glue is fn `g`, or the glue may originate it.
+pub open spec fn drop_in(t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, g: nat, p: Place) -> bool {
+    any_t(t, i, place_locals(p)) || (g < o.len() && o[g as int])
+}
+
+pub open spec fn drop_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body, p: Place) -> bool {
     match drop_target(m, b, p) {
-        Some(Some(g)) => any_t(t, i, place_locals(p)) ==> {
-            &&& g < h.len() && h[g as int]
-            &&& inst_body(m, g) is Some && !pub_node(m, tp, g, 1) ==> in_t(t, g as int, 1)
+        Some(Some(g)) => {
+            &&& any_t(t, i, place_locals(p)) ==> {
+                &&& g < h.len() && h[g as int]
+                &&& inst_body(m, g) is Some && !pub_node(m, tp, g, 1) ==> in_t(t, g as int, 1)
+            }
+            &&& drop_in(t, o, i, g, p) && !dfree(m, b, p) && !pub_node(m, tp, i, p.local as nat) ==> in_t(t, i as int, p.local as int)
         },
         _ => true,
     }
@@ -892,7 +907,7 @@ pub open spec fn drop_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, h: Seq<bo
 pub open spec fn term_closed(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body, tk: TerminatorKind) -> bool {
     match tk {
         TerminatorKind::Call { func, args, destination, target: _, unwind: _ } => call_closed(m, pol, tp, t, o, h, i, b, func, args@, destination),
-        TerminatorKind::Drop { place, target: _, unwind: _ } => drop_closed(m, tp, t, h, i, b, place),
+        TerminatorKind::Drop { place, target: _, unwind: _ } => drop_closed(m, tp, t, o, h, i, b, place),
         _ => true,
     }
 }

@@ -34,6 +34,9 @@
 //!   and gives argument `k`'s base local, when it is not free or is read through a part, the callee's parameter's tag bit
 //!   (followed), or else the tag bit when the call may write through it (`kcond`) and its type reaches an enum;
 //! - a drop gives its glue's parameter (a pointer to the place) the place's location as own bits and its local's tag bit;
+//!   and gives the place's local, when the value is not free (`dfree`), the glue's parameter's tag bit
+//!   (followed), or else the tag bit when taint enters the drop or its glue originates it (`drop_in`) and its type
+//!   reaches an enum: the glue writes through the borrows the value holds, as a callee through its arguments;
 //! - a source has every bit.
 //!
 //! A local whose `t` is unset needs no bit (`km`). The refined flow test `kflow_ok` asks what `flow_ok` asks of `t`, of
@@ -443,13 +446,23 @@ pub open spec fn k_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o
         && kback_in(m, pol, tp, t, o, kt, i, b, func, args, dest, k, op_base(args[k])[q]) ==> km(t, kt.k, i, op_base(args[k])[q])
 }
 
-/// A drop: its glue's parameter (a pointer to the place) takes the place's location as own bits, and its local's tag bit.
-pub open spec fn k_drop(m: MirCrate, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body, p: Place) -> bool {
+/// The dropped place's local takes the tag bit from its glue `g` (`kback_in`'s argument route).
+pub open spec fn kdrop_back(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, g: nat, p: Place) -> bool {
+    if follows(m, pol, tp, g) { kb(t, kt.k, g, 1) } else { drop_in(t, o, i, g, p) && !lef(m, b, p.local as nat) }
+}
+
+/// A drop: its glue's parameter (a pointer to the place) takes the place's location as own bits, and its local's tag bit;
+/// the place's local, the value not `dfree`, takes the glue's back (`kdrop_back`).
+pub open spec fn k_drop(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, p: Place) -> bool {
     match drop_target(m, b, p) {
-        Some(Some(g)) => inst_body(m, g) is Some ==> {
-            let l = kld(t, kt, i, p);
-            &&& l ==> km(t, kt.o, g, 1) && km(t, kt.p, g, 1)
-            &&& kb(t, kt.k, i, p.local as nat) || l ==> km(t, kt.k, g, 1)
+        Some(Some(g)) => {
+            &&& inst_body(m, g) is Some ==> {
+                let l = kld(t, kt, i, p);
+                &&& l ==> km(t, kt.o, g, 1) && km(t, kt.p, g, 1)
+                &&& kb(t, kt.k, i, p.local as nat) || l ==> km(t, kt.k, g, 1)
+            }
+            &&& !dfree(m, b, p) && kdrop_back(m, pol, tp, t, o, kt, i, b, g, p)
+                ==> km(t, kt.k, i, p.local as nat)
         },
         _ => true,
     }
@@ -458,7 +471,7 @@ pub open spec fn k_drop(m: MirCrate, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Bo
 pub open spec fn k_term(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, tk: TerminatorKind) -> bool {
     match tk {
         TerminatorKind::Call { func, args, destination, .. } => k_call(m, pol, tp, t, o, kt, i, b, func, args@, destination),
-        TerminatorKind::Drop { place, .. } => k_drop(m, t, kt, i, b, place),
+        TerminatorKind::Drop { place, .. } => k_drop(m, pol, tp, t, o, kt, i, b, place),
         _ => true,
     }
 }
