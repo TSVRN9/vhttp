@@ -1,6 +1,8 @@
 //! Symbolic MIR (docs/x86/design.md §8): statements and terminators of `ctmir::sem` over symbolic frames. Each fn says
 //! what the MIR step did *if it succeeded*: a panic or undefined behaviour has no claim (`refine::fn_refines`), so nothing
 //! here proves a MIR step defined. `None`/`false` refuses a construct and claims nothing.
+use crate::tv_mir_rv::*;
+use crate::tv_mir_term::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -13,7 +15,7 @@ use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem::{exec_stmts, mir_run, step_term, store, eval_place, Out, PRes, Step};
+use ctmir::sem::{exec_stmt, exec_stmts, mir_run, step_term, store, eval_place, Out, PRes, Step};
 use vstd::prelude::*;
 
 verus! {
@@ -29,7 +31,6 @@ pub open spec fn stmts_sim(m: MirCrate, b: Body, ss: Seq<Statement>, n0: Seq<Nod
         ==> f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e)
 }
 
-// SC-STUB: cl-x86-tv
 pub fn sym_stmts(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &mut SF, ss: &Vec<Statement>, es: &mut Vec<SE>) -> (r: bool)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -39,7 +40,53 @@ pub fn sym_stmts(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &mut SF, s
             &&& stmts_sim(*m, *b, ss@, old(a).ns@, *old(f), old(es)@, final(a).ns@, *final(f), final(es)@)
         },
 {
-    false
+    let ghost a0 = *a;
+    let ghost f0 = *f;
+    let ghost es0 = es@;
+    let mut i: usize = 0;
+    proof {
+        assert forall|q: Rho| #[trigger] sevs(a.ns@, q, es@) == sevs(a0.ns@, q, es0) + Seq::<Event>::empty() by {
+            assert(sevs(a.ns@, q, es@) =~= sevs(a0.ns@, q, es0) + Seq::<Event>::empty());
+        }
+    }
+    while i < ss.len()
+        invariant
+            tabs_ok(*m, *tb), a0.wf(), a.wf(), ext(a0, *a), sf_in(a.ns@, *f), evs_in(a.ns@, es@), evs_in(a0.ns@, es0), i <= ss@.len(),
+            forall|q: Rho| (#[trigger] exec_stmts(*m, *b, sframe(a0.ns@, q, f0), ss@, i as nat)) matches Some((f2, e, n))
+                ==> f2 == sframe(a.ns@, q, *f) && sevs(a.ns@, q, es@) == sevs(a0.ns@, q, es0) + e,
+        decreases ss.len() - i,
+    {
+        let ghost a1 = *a;
+        let ghost f1 = *f;
+        let ghost es1 = es@;
+        let ev = match e_stmt(m, tb, b, a, f, &ss[i]) { Some(x) => x, None => return false };
+        match ev { Some(x) => es.push(x), None => {} }
+        proof {
+            lemma_evs_ext(a1, *a, es1);
+            assert forall|k: int| 0 <= k < es@.len() implies (#[trigger] es@[k]).a < a.ns@.len() && es@[k].b < a.ns@.len() by {
+                if k < es1.len() { assert(es@[k] == es1[k]); }
+            }
+            assert forall|q: Rho| true implies ((#[trigger] exec_stmts(*m, *b, sframe(a0.ns@, q, f0), ss@, (i + 1) as nat)) matches Some((f2, e, n))
+                ==> f2 == sframe(a.ns@, q, *f) && sevs(a.ns@, q, es@) == sevs(a0.ns@, q, es0) + e) by {
+                match exec_stmts(*m, *b, sframe(a0.ns@, q, f0), ss@, i as nat) {
+                    Some((g1, e1, n1)) => {
+                        assert(sevs(a1.ns@, q, es1) == sevs(a0.ns@, q, es0) + e1);
+                        lemma_sevs_ext(a1, *a, q, es1);
+                        assert(sevs(a.ns@, q, es@) =~= sevs(a1.ns@, q, es1) + opt_ev(a.ns@, q, ev));
+                        match exec_stmt(*m, *b, g1, ss@[i as int]) {
+                            Some((g2, e2, n2)) => {
+                                assert((sevs(a0.ns@, q, es0) + e1) + e2 =~= sevs(a0.ns@, q, es0) + (e1 + e2));
+                            },
+                            None => {},
+                        }
+                    },
+                    None => {},
+                }
+            }
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A terminator's outcome over the symbolic frame. `To`: on to `to`, and if `fact` is given it holds on every run that
@@ -100,7 +147,6 @@ pub open spec fn st_in(ns: Seq<Node>, st: ST) -> bool {
 }
 
 /// Refuses a call of a body with a `&mut` parameter, a marked callee (`key_mark`), and a drop that runs glue.
-// SC-STUB: cl-x86-tv
 pub fn sym_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &mut Vec<SE>) -> (r: Option<ST>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -110,11 +156,10 @@ pub fn sym_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, 
             &&& term_sim(*m, *pol, *b, *t, st, old(a).ns@, *old(f), old(es)@, final(a).ns@, *final(f), final(es)@)
         },
 {
-    None
+    e_term(m, tb, pol, b, a, f, t, es)
 }
 
 /// The caller's frame after the callee returned in `cf`: `t` is the `Call` that `sym_term` gave `ST::Call` for.
-// SC-STUB: cl-x86-tv
 pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &TerminatorKind, cf: &SF, es: &mut Vec<SE>) -> (r: bool)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), sf_in(old(a).ns@, *cf), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -126,11 +171,10 @@ pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &Terminato
                 ==> f2 == sframe(final(a).ns@, q, *final(f)) && grew_by(old(a).ns@, old(es)@, final(a).ns@, final(es)@, q, e)
         },
 {
-    false
+    e_ret(a, f, t, cf, es)
 }
 
 /// The entry frame of instance `i` on `args`, its parameters none of them `&mut`.
-// SC-STUB: cl-x86-tv
 pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>) -> (r: Option<SF>)
     requires tabs_ok(*m, *tb), old(a).wf(), svs_in(old(a).ns@, args@),
     ensures
@@ -140,7 +184,13 @@ pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>
                 sframe(final(a).ns@, q, f) == #[trigger] ctmir::sem::mir_entry(*m, i as nat, svals(old(a).ns@, q, args@), sl)
         },
 {
-    None
+    match e_entry(m, tb, i, a, &args) { Some((f, _)) => Some(f), None => None }
+}
+
+proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)
+    requires ext(a, b), evs_in(a.ns@, es),
+    ensures evs_in(b.ns@, es),
+{
 }
 
 } // verus!
