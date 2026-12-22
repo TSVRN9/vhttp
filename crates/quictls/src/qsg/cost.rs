@@ -54,20 +54,24 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
     assert(cost_log2(0x164_0000) == 24) by (compute);
 }
 
-/// `x_h3s_pump`'s bound in the held events' load alone.
+/// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.
 pub open spec fn pump_cap(load: nat) -> nat {
     0x10_0000 * (load + B_PUMP as nat + 1) + (load + 1) * k_h3s()
 }
 
-/// The pump on `m` events of load `load` (each event is at least one unit of it) is within `pump_cap`.
-pub proof fn lemma_pump_le(load: nat, m: nat)
+/// `x_h3s_pump(load, ns)` at the glue's largest size: per event `c_h3s_byte + k_h3s`, and the `B_PUMP` flush.
+pub proof fn lemma_pump_le(load: nat, ns: nat)
     requires
-        m <= load,
+        ns <= mem_h3s(),
     ensures
-        x_h3s_pump(load, m) <= pump_cap(load),
+        x_h3s_pump(load, ns) <= pump_cap(load),
 {
+    lemma_cost_floor(ns, 0, 0);
     lemma_h3s_cost_values();
-    lemma_h3_cost_values();
+    assert((load + 1) * x_h3s_call(ns) <= (load + 1) * k_h3s()) by (nonlinear_arith)
+        requires
+            x_h3s_call(ns) <= k_h3s(),
+    ;
 }
 
 /// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`, and the key phase's
@@ -115,16 +119,15 @@ pub proof fn lemma_ledger_transmit(ns: nat, n: nat)
 }
 
 /// `on_timeout`: `H3ServerApi::on_timeout` (its call and pump), and the sync.
-pub proof fn lemma_ledger_timeout(e: nat, m: nat, ns: nat, n: nat)
+pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     requires
-        m <= e,
         ns <= mem_h3s(),
     ensures
-        x_h3s_call(ns) + x_h3s_pump(e, m) + 4 * k_h3s() + quic::api::cost::x_conn(0) <= x_qs_bytes(e, n),
+        x_h3s_call(ns) + x_h3s_pump(e, ns) + 4 * k_h3s() + quic::api::cost::x_conn(0) <= x_qs_bytes(e, n),
 {
     lemma_cost_floor(ns, e, n);
-    lemma_pump_le(e, m);
-    let p = x_h3s_pump(e, m);
+    lemma_pump_le(e, ns);
+    let p = x_h3s_pump(e, ns);
     let c = x_h3s_call(ns);
     let y = 4 * k_h3s();
     let q = x_qs_bytes(e, n);
@@ -172,14 +175,14 @@ pub proof fn lemma_ledger_respond(r: SpecResponse, ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3_send_response(r, ns) + x_h3s_pump(0, 0) + 4 * k_h3s() <= x_qs_respond(r, n),
+        x_h3_send_response(r, ns) + x_h3s_pump(0, ns) + 4 * k_h3s() <= x_qs_respond(r, n),
 {
     let d = fields_size(resp_fields(r)) as nat + r.body.len();
     lemma_cost_floor(ns, d + B_PUMP as nat, n);
-    lemma_pump_le(0, 0);
+    lemma_pump_le(0, ns);
     lemma_h3_cost_values();
     let h = x_h3_send_response(r, ns);
-    let p = x_h3s_pump(0, 0);
+    let p = x_h3s_pump(0, ns);
     let y = 4 * k_h3s();
     let q = x_qs_respond(r, n);
     assert(h == 0x100 * (d + 1) + x_h3_call(ns));
@@ -197,14 +200,14 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3_send_body(h3s_body_taken(d), ns) + x_h3s_pump(0, 0) + 4 * k_h3s() <= x_qs_body(d, n),
+        x_h3_send_body(h3s_body_taken(d), ns) + x_h3s_pump(0, ns) + 4 * k_h3s() <= x_qs_body(d, n),
 {
     let t = h3s_body_taken(d);
     lemma_cost_floor(ns, t + B_PUMP as nat, n);
-    lemma_pump_le(0, 0);
+    lemma_pump_le(0, ns);
     lemma_h3_cost_values();
     let h = x_h3_send_body(t, ns);
-    let p = x_h3s_pump(0, 0);
+    let p = x_h3s_pump(0, ns);
     let y = 4 * k_h3s();
     let q = x_qs_body(d, n);
     assert(h == 0x100 * (t + 1) + x_h3_call(ns));

@@ -218,14 +218,6 @@ pub open spec fn h3s_pending_count(v: SpecH3Server) -> nat {
     v.conn.v_events_spec().len()
 }
 
-/// Each held event is at least one unit of the events' load.
-pub proof fn lemma_count_le(v: SpecH3Server)
-    ensures
-        h3s_pending_count(v) <= h3s_pending_events(v),
-{
-    crate::h3s_pump::lemma_load_ge_len(crate::recv_stream::event_views(v.conn.v_events_spec()));
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
 //# Therefore, the transport parameters sent by both clients
 //# and servers MUST allow the peer to create at least three

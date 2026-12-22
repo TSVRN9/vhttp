@@ -374,8 +374,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
-            quic::h3_server_api::lemma_count_le(v0.h3s);
-            lemma_ledger_timeout(qs_events(v0), h3s_pending_count(v0.h3s), self.s.mem_len(), self.mem_len());
+            lemma_ledger_timeout(qs_events(v0), self.s.mem_len(), self.mem_len());
         }
         let ev = self.s.on_timeout(now, rand, Tracked(b));
         proof {
@@ -538,8 +537,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_unfold_v_events_spec(v0.h3s.conn);
             assert(h3s_pending_events(m) == h3s_pending_events(v0.h3s));
             self.s.lemma_wf();
-            quic::h3_server_api::lemma_count_le(m);
-            lemma_pump_le(qs_events(v0), h3s_pending_count(m));
+            lemma_pump_le(qs_events(v0), self.s.mem_len());
         }
         let ev = self.s.pump(Tracked(b));
         proof {

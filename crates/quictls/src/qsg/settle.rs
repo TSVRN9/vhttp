@@ -70,8 +70,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
-            quic::h3_server_api::lemma_count_le(v0.h3s);
-            lemma_pump_le(qs_events(v0), quic::h3_server_api::h3s_pending_count(v0.h3s));
+            lemma_pump_le(qs_events(v0), self.s.mem_len());
             quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v0.h3s.conn);
         }
         let ev = self.s.pump(Tracked(b));
