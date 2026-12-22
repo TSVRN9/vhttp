@@ -67,7 +67,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
             ],
         ),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
 {
@@ -95,7 +95,7 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
@@ -286,7 +286,7 @@ pub fn receive_b(
         Connection::lemma_crypto_kept_refl(c1);
     }
     if let Some(tail) = rx.reset_tail {
-        c.on_reset_candidate(&tail, now);
+        c.on_reset_candidate(&tail, now, Tracked(bud));
     }
     proof {
         Connection::lemma_crypto_kept_g_zero(*c, c1);

@@ -102,11 +102,13 @@ impl Connection {
 
     /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
     /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
-    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= crate::cid::c_matches_reset(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_matches_reset(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
@@ -120,7 +122,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_reset_candidate_body(tail, now);
+            self.on_reset_candidate_body(tail, now, Tracked(bud));
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -139,11 +141,13 @@ impl Connection {
     //# stateless reset token, the endpoint MUST enter the draining period
     //# and not send any further packets on this connection.
     #[verifier::spinoff_prover]
-    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64)
+    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= crate::cid::c_matches_reset(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_matches_reset(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
@@ -163,7 +167,7 @@ impl Connection {
         if now > self.now {
             self.now = now;
         }
-        if self.peer_cids.matches_reset(tail) {
+        if self.peer_cids.matches_reset(tail, Tracked(bud)) {
             let pto = self.pto();
             self.lc.enter_draining(self.now, pto);
             let ghost cs = *self;

@@ -235,7 +235,7 @@ impl Connection {
         let ghost a = p0.path(q);
         let ghost mut n: int = 0;
         // At most `MAX_RESPONSES` and a challenge: the reservation never grows.
-        let mut fs: List<Frame> = Vec::with_capacity(MAX_RESPONSES + 1);
+        let mut fs: List<Frame> = List::with_capacity(MAX_RESPONSES + 1);
         proof {
             assert(frames_view(fs@) =~= resp_frames(a.responses.take(0)));
             assert(path_frames_ok(frames_view(fs@)));
@@ -790,7 +790,7 @@ impl Connection {
         let ghost s1 = *self;
         let p = self.path_packet(q, fs, pn_len);
         let ghost v = p@;
-        let mut ps: List<OutPacket> = Vec::with_capacity(1);
+        let mut ps: List<OutPacket> = List::with_capacity(1);
         ps.push(p);
         let mut d = OutDatagram { path: q, packets: ps };
         proof {
@@ -1731,7 +1731,7 @@ impl Connection {
             b as usize
         };
         let can_pad = budget >= MIN_INITIAL_DATAGRAM;
-        let mut d = OutDatagram { path: q, packets: Vec::new() };
+        let mut d = OutDatagram { path: q, packets: List::new() };
         let mut pad = false;
         let mut n: u64 = 0;
         proof {

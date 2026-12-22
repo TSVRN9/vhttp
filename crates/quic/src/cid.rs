@@ -56,6 +56,11 @@ pub const ISSUE_CAP_LIFETIME: usize = 16;
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
 pub const PEER_CID_CAP: u64 = 8;
 
+/// `PeerCids::matches_reset`: the peer's active CIDs gathered, then compared.
+pub open spec fn c_matches_reset() -> nat {
+    2 * PEER_CID_CAP as nat
+}
+
 // =============================================================================
 // Costs: one unit a table entry read, compared or moved, whatever its fixed size (a CID is at most 20 bytes, a token 16).
 // =============================================================================
@@ -2442,10 +2447,12 @@ impl PeerCids {
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
     /// have used. The tokens are gathered into one flat buffer (copies, branching only on whether
     /// an entry has a token), and the comparison is `reset_scan`, a CT root.
-    pub fn matches_reset(&self, tail: &[u8; 16]) -> (r: bool)
+    pub fn matches_reset(&self, tail: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(bud).n() >= c_matches_reset(),
         ensures
+            old(bud).n() - final(bud).n() <= c_matches_reset(),
             r == reset_match(self.entries(), tail@),
     {
         proof { reveal(rings_of); }
@@ -2462,6 +2469,8 @@ impl PeerCids {
                 e == self.active@,
                 n == e.len() <= PEER_CID_CAP,
                 i <= n,
+                old(bud).n() >= c_matches_reset(),
+                old(bud).n() - bud.n() <= i,
                 z@ == Seq::new(16, |k: int| 0u8),
                 toks@.len() == 16 * i,
                 live@.len() == i,
@@ -2472,6 +2481,7 @@ impl PeerCids {
                         == e[j].2->0@,
             decreases n - i,
         {
+            tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             let ghost t0 = toks@;
             match &self.active.get(i).2 {
@@ -2498,7 +2508,7 @@ impl PeerCids {
             }
             i += 1;
         }
-        let r = reset_scan(toks.as_slice(), live.as_slice(), tail);
+        let r = reset_scan(toks.as_slice(), live.as_slice(), tail, Tracked(bud));
         proof {
             if r {
                 let j = choose|j: int|
@@ -2515,10 +2525,12 @@ impl PeerCids {
     }
 
     /// The reset tokens of every active CID we have used (registered with the shell).
-    pub fn used_tokens(&self) -> (r: Vec<[u8; 16]>)
+    pub fn used_tokens(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<[u8; 16]>)
         requires
             self.wf(),
+            old(bud).n() >= self.entries().len(),
         ensures
+            old(bud).n() - final(bud).n() <= self.entries().len(),
             r@.len() <= self.entries().len(),
             forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
@@ -2535,6 +2547,8 @@ impl PeerCids {
                 e == self.active@,
                 i <= e.len(),
                 out@.len() <= i,
+                old(bud).n() >= e.len(),
+                old(bud).n() - bud.n() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
                 forall|m: int|
                     0 <= m < i && (#[trigger] e[m]).3 && e[m].2 is Some ==> out@.contains(
@@ -2542,6 +2556,7 @@ impl PeerCids {
                     ),
             decreases e.len() - i,
         {
+            tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             if self.active.get(i).3 {
                 if let Some(t) = self.active.get(i).2 {
@@ -3227,28 +3242,44 @@ proof fn lemma_used_after_mark(e: Seq<PeerEntry>, i: int)
 // Byte helpers
 // =============================================================================
 
+/// `a[k] == b[k]` for the four `k` from `i` on that are below the length.
+fn eq4(a: &[u8], b: &[u8], i: usize) -> (r: bool)
+    requires
+        a@.len() == b@.len(),
+        i <= 16,
+    ensures
+        r == forall|k: int| i <= k < i + 4 && k < a@.len() ==> a@[k] == b@[k],
+{
+    let n = a.len();
+    let r = (i >= n || a[i] == b[i]) && (i + 1 >= n || a[i + 1] == b[i + 1]) && (i + 2 >= n || a[i + 2] == b[i + 2])
+        && (i + 3 >= n || a[i + 3] == b[i + 3]);
+    proof {
+        if r {
+            assert forall|k: int| i <= k < i + 4 && k < a@.len() implies a@[k] == b@[k] by {
+                assert(k == i || k == i + 1 || k == i + 2 || k == i + 3);
+            }
+        }
+    }
+    r
+}
+
+/// Equality of two connection IDs or tokens: at most 20 bytes (RFC 9000 §17.2), so no loop and nothing to charge.
 pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> (r: bool)
+    requires
+        a@.len() <= 20 || b@.len() <= 20,
     ensures
         r == (a@ == b@),
 {
     if a.len() != b.len() {
         return false;
     }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a@.len(),
-            a@.len() == b@.len(),
-            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
-        decreases a@.len() - i,
-    {
-        if a[i] != b[i] {
-            return false;
+    let r = eq4(a, b, 0) && eq4(a, b, 4) && eq4(a, b, 8) && eq4(a, b, 12) && eq4(a, b, 16);
+    proof {
+        if r {
+            assert(a@ =~= b@);
         }
-        i += 1;
     }
-    assert(a@ =~= b@);
-    true
+    r
 }
 
 pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
@@ -3262,10 +3293,12 @@ pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 /// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
 /// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
 #[ct::secret(toks, live, tail)]
-pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
+pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
         toks@.len() == 16 * live@.len(),
+        old(bud).n() >= live@.len(),
     ensures
+        old(bud).n() - final(bud).n() <= live@.len(),
         r == exists|j: int|
             0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
 {
@@ -3279,10 +3312,13 @@ pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
             tl == toks@.len(),
             n == live@.len(),
             i <= n,
+            old(bud).n() >= n,
+            old(bud).n() - bud.n() <= i,
             hit == exists|j: int|
                 0 <= j < i && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
         decreases n - i,
     {
+        tick(Tracked(bud), 1);
         assert(16 * i + 16 <= 16 * n) by (nonlinear_arith)
             requires
                 i < n,
@@ -3309,29 +3345,51 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
     ensures
         r == (a@.subrange(off as int, off + 16) == b@),
 {
-    let mut acc: u8 = 0;
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            off + 16 <= a@.len(),
-            b@.len() == 16,
-            (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[off + j] == b@[j]),
-        decreases 16 - i,
-    {
-        proof {
-            lemma_or_xor(acc, a@[off + i], b@[i as int]);
+    let r = ct_dif4(a, off, b, 0) | ct_dif4(a, off, b, 4) | ct_dif4(a, off, b, 8) | ct_dif4(a, off, b, 12);
+    proof {
+        let (x, y, z, w) = (dif4(a@, off as int, b@, 0), dif4(a@, off as int, b@, 4), dif4(a@, off as int, b@, 8), dif4(a@, off as int, b@, 12));
+        assert(((x | y | z | w) == 0) <==> (x == 0 && y == 0 && z == 0 && w == 0)) by (bit_vector);
+        lemma_dif4(a@, off as int, b@, 0);
+        lemma_dif4(a@, off as int, b@, 4);
+        lemma_dif4(a@, off as int, b@, 8);
+        lemma_dif4(a@, off as int, b@, 12);
+        let s = a@.subrange(off as int, off + 16);
+        if r == 0 {
+            assert(s =~= b@);
+        } else if s == b@ {
+            assert forall|k: int| 0 <= k < 16 implies a@[off + k] == #[trigger] b@[k] by {
+                assert(s[k] == b@[k]);
+            }
         }
-        acc = acc | (a[off + i] ^ b[i]);
-        i += 1;
     }
-    if acc == 0 {
-        assert(a@.subrange(off as int, off + 16) =~= b@);
-    } else {
-        let ghost j = choose|j: int| 0 <= j < 16 && a@[off + j] != b@[j];
-        assert(a@.subrange(off as int, off + 16)[j] != b@[j]);
-    }
-    acc == 0
+    r == 0
+}
+
+/// The differences of four bytes, or-ed.
+spec fn dif4(a: Seq<u8>, off: int, b: Seq<u8>, i: int) -> u8 {
+    (a[off + i] ^ b[i]) | (a[off + i + 1] ^ b[i + 1]) | (a[off + i + 2] ^ b[i + 2]) | (a[off + i + 3] ^ b[i + 3])
+}
+
+proof fn lemma_dif4(a: Seq<u8>, off: int, b: Seq<u8>, i: int)
+    ensures
+        dif4(a, off, b, i) == 0 <==> (a[off + i] == b[i] && a[off + i + 1] == b[i + 1] && a[off + i + 2] == b[i + 2]
+            && a[off + i + 3] == b[i + 3]),
+{
+    let (a0, a1, a2, a3) = (a[off + i], a[off + i + 1], a[off + i + 2], a[off + i + 3]);
+    let (b0, b1, b2, b3) = (b[i], b[i + 1], b[i + 2], b[i + 3]);
+    assert((((a0 ^ b0) | (a1 ^ b1) | (a2 ^ b2) | (a3 ^ b3)) == 0) <==> (a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3))
+        by (bit_vector);
+}
+
+#[ct::secret(a, b)] #[ct::public(off, i)]
+fn ct_dif4(a: &[u8], off: usize, b: &[u8; 16], i: usize) -> (r: u8)
+    requires
+        off + 16 <= a@.len(),
+        i <= 12,
+    ensures
+        r == dif4(a@, off as int, b@, i as int),
+{
+    (a[off + i] ^ b[i]) | (a[off + i + 1] ^ b[i + 1]) | (a[off + i + 2] ^ b[i + 2]) | (a[off + i + 3] ^ b[i + 3])
 }
 
 fn contains_q(v: &SmallQ<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)

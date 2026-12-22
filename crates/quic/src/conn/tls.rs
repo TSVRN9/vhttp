@@ -760,8 +760,7 @@ impl Connection {
         let ghost s1 = *self;
         self.discard_b(PacketKind::Handshake, Tracked(bud));
         let ghost s2 = *self;
-        tick(Tracked(bud), (crate::streams::EV_CAP + 1) as u64);
-        self.retire_one_rtt();
+        self.retire_one_rtt(Tracked(bud));
         proof {
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);

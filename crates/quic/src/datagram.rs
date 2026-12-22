@@ -40,7 +40,7 @@ pub const MIN_PN_AND_PAYLOAD: usize = 4;
 // =============================================================================
 
 /// A received packet after decryption: the header fields and the parsed frames.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(Clone, Debug, PartialEq, Eq))]
 pub struct PlainPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -48,19 +48,6 @@ pub struct PlainPacket {
     pub token: Vec<u8>,
     pub pn: u64,
     pub frames: List<Frame>,
-}
-
-impl Clone for PlainPacket {
-    fn clone(&self) -> (r: PlainPacket) {
-        PlainPacket {
-            kind: self.kind,
-            dcid: self.dcid.clone(),
-            scid: self.scid.clone(),
-            token: self.token.clone(),
-            pn: self.pn,
-            frames: self.frames.clone(),
-        }
-    }
 }
 
 pub struct SpecPlain {
@@ -95,6 +82,11 @@ pub open spec fn plain_wf(p: SpecPlain) -> bool {
     &&& p.dcid.len() <= MAX_CID_LEN
     &&& p.scid.len() <= MAX_CID_LEN
     &&& p.pn <= PN_MAX
+}
+
+/// What it guarantees of the header it hands over with an error: `plain_wf`, and no frame.
+pub open spec fn err_wf(p: SpecPlain) -> bool {
+    plain_wf(p) && p.frames.len() == 0
 }
 
 // =============================================================================
@@ -426,7 +418,7 @@ fn frames_byte_len(frames: &List<Frame>, kind: PacketKind) -> (n: usize)
         n == spec_frames_bytes(frames_view(frames@)).len(),
 {
     let mut buf: Vec<u8> = Vec::new();
-    serialize_payload(frames.as_slice(), kind, &mut buf);
+    serialize_payload(frames, kind, &mut buf);
     assert(buf@ =~= spec_frames_bytes(frames_view(frames@)));
     buf.len()
 }
@@ -673,9 +665,10 @@ pub fn pad_datagram(d: &mut OutDatagram, target: usize)
         gap
     };
     let ghost ps0 = d.packets@;
-    let mut p = d.packets.remove(i);
+    let mut p = d.packets.replace(i, no_packet());
     p.padding = p.padding + x;
-    d.packets.insert(i, p);
+    let e = d.packets.replace(i, p);
+    e.frames.gone();
     proof {
         // The padding is `lemma_pad_exact`'s: the gap, less one for a 1-byte Length.
         assert(x == pad_amount(s, i as int, target as nat));
@@ -742,6 +735,23 @@ pub fn add_len_padding(p: &mut OutPacket)
     }
 }
 
+/// An empty placeholder for a packet being changed: no allocation.
+fn no_packet() -> (r: OutPacket)
+    ensures
+        r.frames@.len() == 0,
+{
+    OutPacket {
+        kind: PacketKind::Initial,
+        dcid: Vec::new(),
+        scid: Vec::new(),
+        pn: 0,
+        pn_len: 1,
+        frames: List::new(),
+        padding: 0,
+        spin: false,
+    }
+}
+
 /// Ruling P6F2-R1: pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
 /// datagram is exactly `target` bytes; returns the padding added.
 #[verifier::spinoff_prover]
@@ -775,19 +785,10 @@ pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
         lemma_len_pad0(s, x as nat);
     }
     // In place (no front shift): swap packet 0 out for an empty placeholder, pad it, swap it back.
-    let mut p = OutPacket {
-        kind: PacketKind::Initial,
-        dcid: Vec::new(),
-        scid: Vec::new(),
-        pn: 0,
-        pn_len: 1,
-        frames: Vec::new(),
-        padding: 0,
-        spin: false,
-    };
-    d.packets.set_and_swap(0, &mut p);
+    let mut p = d.packets.replace(0, no_packet());
     p.padding = p.padding + x;
-    d.packets.set_and_swap(0, &mut p);
+    let e = d.packets.replace(0, p);
+    e.frames.gone();
     proof {
         assert(d.packets@[0]@ == padded(s[0], x as nat));
         assert(d@.packets =~= s.update(0, padded(s[0], x as nat)));

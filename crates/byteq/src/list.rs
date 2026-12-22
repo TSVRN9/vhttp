@@ -11,6 +11,21 @@ use vstd::prelude::*;
 
 verus! {
 
+/// A copy of `s`: one tick for the allocation and one per byte, in one amount (a `bulk` row of `cost_ctl`).
+pub fn copied(s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(b).n() >= s@.len() + 1,
+    ensures
+        r@ == s@,
+        old(b).n() - final(b).n() == s@.len() + 1,
+{
+    tick(Tracked(b), 1);
+    if s.len() > 0 {
+        tick(Tracked(b), s.len() as u64);
+    }
+    vstd::slice::slice_to_vec(s)
+}
+
 /// Every slot is full.
 pub struct List<T> {
     v: Vec<Slot<T>>,

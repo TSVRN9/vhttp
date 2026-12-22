@@ -172,7 +172,7 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
     ensures
         rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     let k1 = one_rtt_only(keys);
@@ -188,7 +188,7 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked
     ensures
         rx@ == rx_of(conn.view(), keys.deep_view(), d@),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
@@ -239,7 +239,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
         ensures
@@ -289,7 +289,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
             old(b).n() >= x_conn(plains_load(rx@.packets)),
         ensures

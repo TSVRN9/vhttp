@@ -74,7 +74,7 @@ fn open_gen_kp<C: ConnKpApi>(
         plains_crypto(rx@.packets) <= d@.len(),
         d@.len() > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(rx@.packets) == 0,
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);
@@ -108,7 +108,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
         r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         r.1 as nat == accept_failed(d@, keys.deep_view()),
         forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
-        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram_kp);

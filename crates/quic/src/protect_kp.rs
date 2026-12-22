@@ -7,6 +7,7 @@ use vstd::slice::slice_subrange;
 use wire::varint::VARINT_MAX;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+use byteq::list::List;
 use crate::aead::*;
 use crate::api::p4d::*;
 use crate::api_spec::p4d::*;
@@ -119,7 +120,7 @@ fn open_1rtt_kp(
             &&& final(k).view() == kp_rx_next(old(k).view(), s, nn@, now, pto)
         }),
         r matches Ok((Some(p), _)) ==> plain_wf(p@),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(pkt.len() as nat),
 {
     let ghost v = k.view();
@@ -137,7 +138,7 @@ fn open_1rtt_kp(
             (Some(PlainPacket { kind: PacketKind::OneRtt, dcid, scid, token, pn, frames }), end),
         ),
         Err((pn, c)) => {
-            let frames = Vec::new();
+            let frames = List::new();
             assert(frames_view(frames@) =~= Seq::<SpecFrame>::empty());
             Err((c, PlainPacket { kind: PacketKind::OneRtt, dcid, scid, token, pn, frames }))
         },
@@ -197,7 +198,7 @@ fn unprotect_at_kp(
         ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
 {
     hide(rfc_open);
@@ -227,8 +228,7 @@ fn unprotect_at_kp(
             return open_1rtt_kp(pkt, dcid, scid, token, o, x, largest[si], nn, now, pto, Tracked(b));
         }
     }
-    let (opened, Ghost(w)) = open_one(pkt, kind, o, k, largest[si]);
-    tick(Tracked(b), 0x4_0000 * (end as u64));
+    let opened = open_one(pkt, kind, o, k, largest[si], Tracked(b));
     proof {
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
     }
@@ -242,7 +242,7 @@ fn unprotect_at_kp(
             Ok((None, end))
         },
         Some((pn, Err(c))) => {
-            let frames = Vec::new();
+            let frames = List::new();
             assert(frames_view(frames@) =~= Seq::<SpecFrame>::empty());
             Err((c, PlainPacket { kind, dcid, scid, token, pn, frames }))
         },
@@ -285,7 +285,7 @@ fn unprotect_kp(
         r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         r matches Ok((_, n)) ==> (n < b.len() ==> *final(kp) == *old(kp)),
         r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -395,7 +395,7 @@ pub fn open_datagram_kp_b(
             pto,
         ),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
@@ -407,13 +407,13 @@ pub fn open_datagram_kp_b(
     let ghost f0 = *f as nat;
     let ghost n0 = bud.n();
     if d.len() > MAX_UDP_PAYLOAD {
-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
+        let r = Rx { packets: List::new(), error: None, reset_tail: None };
         assert(r@.packets =~= Seq::<SpecPlain>::empty());
         return r;
     }
     let kpf = kp_failed(kp);
     let ghost k0 = *kp;
-    let mut packets: CapVec<PlainPacket> = CapVec::new(d.len() / 21 + 1);
+    let mut packets: List<PlainPacket> = List::with_capacity(3);
     let mut first_dropped = false;
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
@@ -424,8 +424,6 @@ pub fn open_datagram_kp_b(
     while off < d.len() && !over(*f, kpf)
         invariant
             off <= d.len() <= MAX_UDP_PAYLOAD,
-            packets.wf(),
-            packets.cap() == d.len() / 21 + 1,
             21 * packets@.len() <= off,
             kd == keys.deep_view(),
             lv == largest@,
@@ -492,7 +490,6 @@ pub fn open_datagram_kp_b(
         match res {
             Err((c, h)) => {
                 let reset_tail = reset_tail_of(d, first_dropped);
-                let packets = packets.into_vec();
                 let r = Rx { packets, error: Some((c, h)), reset_tail };
                 proof {
                     let w = rfc_open_datagram_kp(d@, kd, kv0, f0, lv, nn@, now, pto);
@@ -540,7 +537,6 @@ pub fn open_datagram_kp_b(
         }
     }
     let reset_tail = reset_tail_of(d, first_dropped);
-    let packets = packets.into_vec();
     let r = Rx { packets, error: None, reset_tail };
     proof {
         lemma_rx_over_sat(kv0, *f as nat, kpf);

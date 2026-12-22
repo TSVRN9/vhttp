@@ -202,7 +202,8 @@ impl ConnApi for Connection {
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
         let ghost o = *self;
-        Connection::on_reset_candidate(self, tail, now);
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        Connection::on_reset_candidate(self, tail, now, Tracked(b));
         proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
     }
 

@@ -212,7 +212,7 @@ impl Connection {
                 ),
     {
         proof { reveal(parts::wf_parts); }
-        let mut fs: List<Frame> = Vec::new();
+        let mut fs: List<Frame> = List::new();
         proof {
             assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty());
         }
@@ -1135,7 +1135,7 @@ impl Connection {
             },
         };
         let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
-        let eliciting = is_ack_eliciting(fs.as_slice());
+        let eliciting = is_ack_eliciting(&fs);
         proof {
             lemma_eliciting(fs@, head as int);
             lemma_polled_empty(self.polled@, frames_view(fs@), head as int);

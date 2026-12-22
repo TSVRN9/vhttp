@@ -2,7 +2,7 @@
 //! and each packet type admits only some frame types.
 use byteq::list::List;
 use vstd::prelude::*;
-use byteq::capvec::CapVec;
+use byteq::budget::{tick, Budget};
 use vstd::slice::slice_subrange;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -495,11 +495,21 @@ pub fn is_ack_eliciting(frames: &List<Frame>) -> (r: bool)
     false
 }
 
+/// `parse_payload`'s cost: a frame takes at least one byte, and pays 3 units and a unit per byte it copies or range it
+/// holds; a refused payload frees the frames read before.
+pub open spec fn c_payload(n: nat) -> nat {
+    4 * n + 4
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
+/// Paid per frame and per byte copied (`c_payload`).
+pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<List<Frame>, u64>)
+    requires
+        old(bud).n() >= c_payload(b@.len()),
     ensures
+        old(bud).n() - final(bud).n() <= c_payload(b@.len()),
         match r {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
                 && v@.len() <= b@.len() && frames_received(frames_view(v@), k),
@@ -518,8 +528,8 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
     if b.len() == 0 {
         return Err(PROTOCOL_VIOLATION);
     }
-    // An exact buffer (no growth): every frame takes at least one byte.
-    let mut out: CapVec<Frame> = CapVec::new(b.len());
+    let ghost n0 = bud.n();
+    let mut out: List<Frame> = List::with_capacity(8);
     let mut p: usize = 0;
     proof {
         if let Ok(fs) = rfc_frames(b@, 0, k) {
@@ -529,9 +539,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
     while p < b.len()
         invariant
             p <= b.len(),
-            out.wf(),
-            out.cap() == b.len(),
             out@.len() <= p,
+            n0 == old(bud).n(),
+            n0 >= c_payload(b@.len()),
+            n0 - bud.n() <= 3 * p,
             rfc_frames(b@, 0, k) == prepend(frames_view(out@), rfc_frames(b@, p as int, k)),
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
             rfc_payload(b@, k) matches Err(e) ==> e == FRAME_ENCODING_ERROR || e
@@ -544,24 +555,33 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
         }
         let (ty, n) = match parse_frame_type(c) {
             Ok(x) => x,
-            Err(e) => return Err(e),
+            Err(e) => {
+                out.free(Tracked(bud));
+                return Err(e);
+            },
         };
         proof {
             lemma_decode_len_bounds(c@);
         }
         if ty > FRAME_HANDSHAKE_DONE {
+            out.free(Tracked(bud));
             return Err(FRAME_ENCODING_ERROR);
         }
         if !is_frame_permitted(ty, k) {
+            out.free(Tracked(bud));
             return Err(PROTOCOL_VIOLATION);
         }
         let body = slice_subrange(c, n, c.len());
         proof {
             assert(body@ =~= c@.skip(n as int));
         }
-        let (f, m) = match parse_frame_body(ty, body) {
+        tick(Tracked(bud), 1);
+        let (f, m) = match parse_frame_body(ty, body, Tracked(bud)) {
             Ok(x) => x,
-            Err(e) => return Err(e),
+            Err(e) => {
+                out.free(Tracked(bud));
+                return Err(e);
+            },
         };
         let ghost fv = f@;
         let ghost acc = frames_view(out@);
@@ -585,7 +605,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<List<Frame>, u64>)
             }
         }
     }
-    Ok(out.into_vec())
+    Ok(out)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.4

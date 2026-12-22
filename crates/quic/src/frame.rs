@@ -4,8 +4,9 @@
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vest_lib::core::spec::*;
+use byteq::budget::Budget;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use wire::varint::*;
 
 use crate::ack::*;
@@ -1235,11 +1236,29 @@ fn vint_at(b: &[u8], off: usize) -> (r: Option<(u64, usize)>)
     }
 }
 
+/// What a parser of `b` pays beside its constant: a unit per byte it consumed, or per byte of `b` when it refuses.
+pub open spec fn c_taken(len: int, r: Option<usize>) -> int {
+    match r {
+        Some(q) => q as int,
+        None => len,
+    }
+}
+
+/// `c_taken` of a parser's result.
+pub open spec fn taken<F>(b: Seq<u8>, r: Option<(F, usize)>) -> int {
+    c_taken(b.len() as int, match r {
+        Some((_, q)) => Some(q),
+        None => None,
+    })
+}
+
 /// A copy of the `len` bytes at offset `off`, made only once they are known to be present.
-fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: Option<(Vec<u8>, usize)>)
+fn bytes_at(b: &[u8], off: usize, len: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>, usize)>)
     requires
         off <= b.len(),
+        old(bud).n() >= b.len() - off + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) - off + 1,
         match r {
             Some((v, q)) => rfc_bytes(b@, off as int, len as int) == Some((v@, q as int)) && q
                 <= b.len(),
@@ -1250,14 +1269,16 @@ fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: Option<(Vec<u8>, usize)>)
         return None;
     }
     let q = off + len as usize;
-    Some((slice_to_vec(slice_subrange(b, off, q)), q))
+    Some((byteq::list::copied(slice_subrange(b, off, q), Tracked(bud)), q))
 }
 
-fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: Option<(Vec<u8>, usize)>)
+fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>, usize)>)
     requires
         off <= b.len(),
         offset <= VARINT_MAX,
+        old(bud).n() >= b.len() - off + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) - off + 1,
         match r {
             Some((v, q)) => rfc_stream_data(b@, off as int, offset, len as int) == Some(
                 (v@, q as int),
@@ -1268,7 +1289,7 @@ fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: Option<(Ve
     if len > VARINT_MAX - offset {
         return None;
     }
-    bytes_at(b, off, len)
+    bytes_at(b, off, len, Tracked(bud))
 }
 
 fn parse_reset_stream(b: &[u8]) -> (r: Option<(Frame, usize)>)
@@ -1318,8 +1339,11 @@ fn parse_two_varints(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     Some((f, q))
 }
 
-fn parse_crypto(b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_crypto(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Frame, usize)>)
+    requires
+        old(bud).n() >= b.len() + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) + 1,
         match r {
             Some((f, n)) => rfc_crypto(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_crypto(b@) is None,
@@ -1333,15 +1357,18 @@ fn parse_crypto(b: &[u8]) -> (r: Option<(Frame, usize)>)
         Some(x) => x,
         None => return None,
     };
-    let (data, q) = match stream_data_at(b, p2, offset, len) {
+    let (data, q) = match stream_data_at(b, p2, offset, len, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
     Some((Frame::Crypto { offset, data }, q))
 }
 
-fn parse_stream(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_stream(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Frame, usize)>)
+    requires
+        old(bud).n() >= b.len() + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) + 1,
         match r {
             Some((f, n)) => rfc_stream(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_stream(ty, b@) is None,
@@ -1367,7 +1394,7 @@ fn parse_stream(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     } else {
         ((b.len() - p2) as u64, p2)
     };
-    let (data, q) = match stream_data_at(b, p3, offset, len) {
+    let (data, q) = match stream_data_at(b, p3, offset, len, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
@@ -1401,8 +1428,11 @@ fn parse_one_varint(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     Some((f, q))
 }
 
-fn parse_new_connection_id(b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_new_connection_id(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Frame, usize)>)
+    requires
+        old(bud).n() >= b.len() + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) + 1,
         match r {
             Some((f, n)) => rfc_new_connection_id(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_new_connection_id(b@) is None,
@@ -1423,7 +1453,7 @@ fn parse_new_connection_id(b: &[u8]) -> (r: Option<(Frame, usize)>)
     if l < 1 || l as usize > MAX_CID_LEN || retire_prior_to > seq {
         return None;
     }
-    let (cid, p3) = match bytes_at(b, p2 + 1, l as u64) {
+    let (cid, p3) = match bytes_at(b, p2 + 1, l as u64, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
@@ -1455,8 +1485,11 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     Some((f, 8))
 }
 
-fn parse_close(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_close(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Frame, usize)>)
+    requires
+        old(bud).n() >= b.len() + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) + 1,
         match r {
             Some((f, n)) => rfc_close(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_close(ty, b@) is None,
@@ -1479,15 +1512,18 @@ fn parse_close(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
         Some(x) => x,
         None => return None,
     };
-    let (reason, q) = match bytes_at(b, p3, len) {
+    let (reason, q) = match bytes_at(b, p3, len, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
     Some((Frame::ConnectionClose { app, error_code, frame_type, reason }, q))
 }
 
-fn parse_frame_fields(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_frame_fields(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Frame, usize)>)
+    requires
+        old(bud).n() >= b.len() + 1,
     ensures
+        old(bud).n() - final(bud).n() <= taken(b@, r) + 1,
         match r {
             Some((f, n)) => rfc_frame_fields(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_frame_fields(ty, b@) is None,
@@ -1503,19 +1539,19 @@ fn parse_frame_fields(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
         == FRAME_STREAM_DATA_BLOCKED {
         parse_two_varints(ty, b)
     } else if ty == FRAME_CRYPTO {
-        parse_crypto(b)
+        parse_crypto(b, Tracked(bud))
     } else if FRAME_STREAM_MIN <= ty && ty <= FRAME_STREAM_MAX {
-        parse_stream(ty, b)
+        parse_stream(ty, b, Tracked(bud))
     } else if ty == FRAME_MAX_DATA || ty == FRAME_MAX_STREAMS_BIDI || ty == FRAME_MAX_STREAMS_UNI
         || ty == FRAME_DATA_BLOCKED || ty == FRAME_STREAMS_BLOCKED_BIDI || ty
         == FRAME_STREAMS_BLOCKED_UNI || ty == FRAME_RETIRE_CONNECTION_ID {
         parse_one_varint(ty, b)
     } else if ty == FRAME_NEW_CONNECTION_ID {
-        parse_new_connection_id(b)
+        parse_new_connection_id(b, Tracked(bud))
     } else if ty == FRAME_PATH_CHALLENGE || ty == FRAME_PATH_RESPONSE {
         parse_path(ty, b)
     } else if ty == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP {
-        parse_close(ty, b)
+        parse_close(ty, b, Tracked(bud))
     } else {
         None
     }
@@ -1547,8 +1583,14 @@ pub fn parse_frame_type(b: &[u8]) -> (r: Result<(u64, usize), u64>)
 }
 
 /// The frame body after type `ty`, as a server receives it, with the bytes consumed.
-pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: Result<(Frame, usize), u64>)
+pub fn parse_frame_body(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(Frame, usize), u64>)
+    requires
+        old(bud).n() >= b.len() + 2,
     ensures
+        old(bud).n() - final(bud).n() <= (match r {
+            Ok((_, n)) => n as int,
+            Err(_) => b.len() as int,
+        }) + 2,
         match r {
             Ok((f, n)) => rfc_frame_body(ty, b@) == Ok::<(SpecFrame, nat), u64>((f@, n as nat))
                 && n <= b.len(),
@@ -1560,19 +1602,21 @@ pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: Result<(Frame, usize), u64>)
         return Err(PROTOCOL_VIOLATION);
     }
     if ty == FRAME_ACK || ty == FRAME_ACK_ECN {
-        return match parse_ack(ty, b) {
+        return match parse_ack(ty, b, Tracked(bud)) {
             Ok((a, n)) => Ok((Frame::Ack(a), n)),
             Err(e) => Err(e),
         };
     }
-    match parse_frame_fields(ty, b) {
+    match parse_frame_fields(ty, b, Tracked(bud)) {
         Some((f, n)) => Ok((f, n)),
         None => Err(FRAME_ENCODING_ERROR),
     }
 }
 
 /// One whole frame from the front of `b`, with the bytes consumed.
-pub fn parse_frame(b: &[u8]) -> (r: Result<(Frame, usize), u64>)
+pub fn parse_frame(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(Frame, usize), u64>)
+    requires
+        old(bud).n() >= b.len() + 2,
     ensures
         match r {
             Ok((f, n)) => rfc_frame(b@) == Ok::<(SpecFrame, nat), u64>((f@, n as nat)) && n
@@ -1589,7 +1633,7 @@ pub fn parse_frame(b: &[u8]) -> (r: Result<(Frame, usize), u64>)
     proof {
         assert(body@ =~= b@.skip(n as int));
     }
-    match parse_frame_body(ty, body) {
+    match parse_frame_body(ty, body, Tracked(bud)) {
         Ok((f, m)) => Ok((f, n + m)),
         Err(e) => Err(e),
     }

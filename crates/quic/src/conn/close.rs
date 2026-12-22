@@ -45,14 +45,15 @@ impl Connection {
     //# all connection state.
     /// N8: a Closed connection's 1-RTT receive ranges (at most `MAX_ACK_RANGES` pairs, one buffer) and its undelivered
     /// stream events (its streams are gone, so nothing reads them) are dropped, as quinn and quiche drop a connection's
-    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays. Its
-    /// O(`c_one_rtt_retire`) drop is charged by its callers (`discard_closed_body`'s work, `_b`'s tick).
+    /// state when its draining ends; the received history stays (CACK-R1). The events' reservation stays.
     #[verifier::spinoff_prover]
-    pub(super) fn retire_one_rtt(&mut self)
+    pub(super) fn retire_one_rtt(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).phase_spec() is Closed,
+            old(bud).n() >= c_one_rtt_retire(),
         ensures
+            old(bud).n() - final(bud).n() <= c_one_rtt_retire(),
             *final(self) == (Connection { recv_1: final(self).recv_1, events: final(self).events, ..*old(self) }),
             final(self).wf(),
             final(self).recv_1.range_count() == 0,
@@ -66,8 +67,7 @@ impl Connection {
             reveal(parts::wf_ev);
         }
         self.recv_1.restart(PacketKind::OneRtt);
-        // Not `clear`: the cost-charge gate matches calls by name (RangeSet::clear is a cost fn).
-        self.events.truncate(0);
+        self.events.clear(Tracked(bud));
         proof {
             assert(self.streams is None);
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());

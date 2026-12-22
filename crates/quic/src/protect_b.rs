@@ -154,7 +154,7 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
         lemma_protect_g(pv, k@, kp);
     }
     let mut f: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(bud));
-    serialize_payload_c(p.frames.as_slice(), p.kind, &mut f, Tracked(bud));
+    serialize_payload_c(&p.frames, p.kind, &mut f, Tracked(bud));
     assert(f@ =~= spec_frames_bytes(pv.frames));
     let pt_len = f.len() + p.padding;
     let mut hdr: CapVec<u8> = CapVec::with_slots_b(HDR_CAP, Tracked(bud));

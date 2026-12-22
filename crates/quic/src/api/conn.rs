@@ -321,7 +321,7 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(b).n() >= x_conn(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
@@ -1112,7 +1112,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
         assert(data@ =~= seq![7u8]);
     }
     let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
-    let mut ev: List<StreamEvent> = Vec::new();
+    let mut ev: List<StreamEvent> = List::new();
     let ghost ev0 = ev@;
     let fr = s.on_frame(&f, &mut ev, Tracked(bud));
     let ghost s1 = s;
@@ -1130,7 +1130,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
     // H34F-R15: the events polled, their credit returned.
     s.on_polled_all(&ev, Tracked(bud));
     let ghost se = s;
-    let mut evb: List<StreamEvent> = Vec::new();
+    let mut evb: List<StreamEvent> = List::new();
     let ghost evb0 = evb@;
     if s.stream_backlog() {
         s.deliver_some(crate::conn::B_PUMP, &mut evb, Tracked(bud));

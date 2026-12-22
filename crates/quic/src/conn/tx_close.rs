@@ -45,7 +45,7 @@ impl Connection {
         proof {
             lemma_close_len(g);
         }
-        let mut fs: List<Frame> = Vec::new();
+        let mut fs: List<Frame> = List::new();
         fs.push(f);
         proof {
             assert(frames_view(fs@) =~= seq![g]);
@@ -130,7 +130,7 @@ impl Connection {
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
-        let mut ps: List<OutPacket> = Vec::new();
+        let mut ps: List<OutPacket> = List::new();
         let mut j: usize = 0;
         proof {
             assert(packets_view(ps@) =~= Seq::<SpecOutPacket>::empty());

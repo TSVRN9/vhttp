@@ -962,7 +962,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
     let (owed, _) = rs.probe_state_core(k, 0);
-    let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
+    let frames = crate::rec_frames::record_frames_b(&p.frames, Tracked(bud));
     let rec = SentRecord {
         pn: p.pn,
         time: t,

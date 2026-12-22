@@ -125,6 +125,9 @@ pub proof fn lemma_api_costs()
         forall|d: nat| d <= #[trigger] crate::api::cost::x_conn(d),
         // The polls' moves (`vec_into_cap`: three units an element, one a call).
         forall|d: nat| 3 * d + 1 <= #[trigger] crate::api::cost::x_conn(d),
+        // `poll_cid_updates`: its updates' moves and the reset tokens' two sets.
+        forall|d: nat| super::poll::c_poll_cids(d) <= #[trigger] crate::api::cost::x_conn(d + 2 * PEER_CID_CAP as nat),
+        crate::cid::c_matches_reset() <= crate::api::cost::x_conn(0),
         // `poll_stream_events`: each event taken back to its stream.
         forall|d: nat| super::poll::c_poll_ev(d) <= #[trigger] crate::api::cost::x_conn(d),
 {

@@ -72,6 +72,11 @@ pub open spec fn c_plains(ps: Seq<SpecPlain>) -> nat
     }
 }
 
+/// The copy of the first packet's DCID (`on_counted_b`): a buffer and at most `MAX_CID_LEN` bytes.
+pub open spec fn c_first() -> nat {
+    21
+}
+
 /// `on_datagram`'s bound: the packets' cost, their buffers freed (`c_pdrop`), the fixed drops and copy (`c_dgfix`), the
 /// error header's gate (`c_gate`), and once the streams the datagram may open (`c_open`).
 pub open spec fn c_dgram(ps: Seq<SpecPlain>) -> nat {

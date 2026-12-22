@@ -811,7 +811,7 @@ impl Connection {
             assert forall|j: int| 0 <= j < p@.frames.len() implies p@.frames[j] == #[trigger] p.frames@[j]@ by {}
             assert forall|j: int| 0 <= j < p.frames@.len() implies p.frames@[j]@ == #[trigger] p@.frames[j] by {}
         }
-        if is_ack_eliciting(p.frames.as_slice()) {
+        if is_ack_eliciting(&p.frames) {
             let ghost c = *self;
             proof {
                 c.lemma_active_flight();

@@ -6,10 +6,21 @@ use super::*;
 verus! {
 
 /// `poll_stream_events_b`'s bound for `n` events: each is taken back to its stream (`Streams::on_polled`) and moved
-/// four times (out of the queue, into the result by way of `vec_into_cap`'s buffer), and the result's slots; the
+/// four times (out of the queue, into the result by way of `list_into_cap`), and the result's slots; the
 /// allocations and frees of the two buffers.
 pub open spec fn c_poll_ev(n: nat) -> nat {
     n * crate::streams::c_polled() + 5 * n + 5
+}
+
+/// The reset tokens' part of `poll_cid_updates`: the tokens in use read off the peer's CIDs, then each of the two sets
+/// (at most `PEER_CID_CAP` tokens each) looked up in the other.
+pub open spec fn c_tok_sync() -> nat {
+    (PEER_CID_CAP + 2 * PEER_CID_CAP * (PEER_CID_CAP + 1)) as nat
+}
+
+/// `poll_cid_updates_b`'s bound for `n` queued updates.
+pub open spec fn c_poll_cids(n: nat) -> nat {
+    3 * (n + 2 * PEER_CID_CAP as nat) + n + 5 + c_tok_sync()
 }
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
@@ -45,11 +56,7 @@ impl Connection {
                 s.on_polled_all(&self.events, Tracked(bud));
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
-            tick(Tracked(bud), 1);
-            if self.events.len() > 0 {
-                tick(Tracked(bud), self.events.len() as u64);
-            }
-            out.append(&mut self.events);
+            out.append(&mut self.events, Tracked(bud));
             proof {
                 Connection::lemma_poll_wf(o, *self);
                 self.lemma_keeps_streams(o);
@@ -60,11 +67,13 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn poll_cid_updates_body(&mut self, out: &mut List<CidUpdate>)
+    pub(super) fn poll_cid_updates_body(&mut self, out: &mut List<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= old(self).updates_spec().len() + 1 + c_tok_sync(),
         ensures
+            old(bud).n() - final(bud).n() <= old(self).updates_spec().len() + 1 + c_tok_sync(),
             *final(self) == (Connection {
                 cid_updates: final(self).cid_updates,
                 tokens_registered: final(self).tokens_registered,
@@ -117,21 +126,21 @@ impl Connection {
         let ghost n0 = out@.len() as int;
         let ghost updates = self.cid_updates@;
         // Moved out in place, so the reservation stays (`accept`).
-        out.append(&mut self.cid_updates);
+        out.append(&mut self.cid_updates, Tracked(bud));
         self.add_mark = Ghost(self.issued_g@.len());
         self.od_add = Ghost(Seq::empty());
         self.routed_g = Ghost(route_fold(o.routed_g@, updates));
         let ghost dn: nat = o.dirty_g@ + (if log_fresh(o.routed_g@, updates) { 0nat } else { 1nat });
         self.dirty_g = Ghost(dn);
         let ghost s0 = out@;
-        let used = self.sync_tokens();
-        push_removes(&self.tokens_registered, &used, out);
+        let used = self.sync_tokens(Tracked(bud));
+        push_removes(&self.tokens_registered, &used, out, Tracked(bud));
         proof {
             self.peer_cids.lemma_wf();
             assert(o.wf_cidq());
         }
         let ghost s1 = out@;
-        push_adds(&self.tokens_registered, &used, out);
+        push_adds(&self.tokens_registered, &used, out, Tracked(bud));
         let ghost s2 = out@;
         let ghost regs = self.tokens_registered@;
         self.tokens_registered = used;
@@ -216,10 +225,12 @@ impl Connection {
     /// The reset tokens the shell is to hold for this connection: the used tokens of the peer's active CIDs while not
     /// Closed, none once Closed (N8: RFC 9000 §10.2, a Closed connection's state is discarded, its reset tokens with
     /// it; quinn and quiche drop them with the connection).
-    fn sync_tokens(&self) -> (r: Vec<[u8; 16]>)
+    fn sync_tokens(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<[u8; 16]>)
         requires
             self.peer_cids.wf(),
+            old(bud).n() >= PEER_CID_CAP,
         ensures
+            old(bud).n() - final(bud).n() <= PEER_CID_CAP,
             r@.len() <= self.peer_cids.entries().len(),
             forall|t: [u8; 16]|
                 #![trigger r@.contains(t)]
@@ -229,7 +240,7 @@ impl Connection {
         if matches!(self.lc.phase(), Phase::Closed) {
             return Vec::new();
         }
-        let used = self.peer_cids.used_tokens();
+        let used = self.peer_cids.used_tokens(Tracked(bud));
         proof {
             self.peer_cids.lemma_wf();
             assert forall|t: [u8; 16]| #[trigger]
@@ -253,79 +264,51 @@ impl Connection {
     }
 }
 
-/// Moves `v`'s elements into `out` in order: popped into `tmp` (reversed), then popped from `tmp` into `out`. Each
-/// element moves twice, no data is copied, and `v` keeps its reservation.
-fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>, Tracked(bud): Tracked<&mut Budget>)
+/// Moves `v`'s elements into `out` in order, a tick each, and frees `v`'s buffer.
+fn list_into_cap<T: byteq::capvec::SlotType>(v: List<T>, out: &mut CapVec<T>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(out).wf(),
-        old(out)@.len() + old(v)@.len() <= old(out).cap(),
-        old(bud).n() >= 3 * old(v)@.len() + 1,
+        old(out)@.len() + v@.len() <= old(out).cap(),
+        old(bud).n() >= v@.len(),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
-        final(out)@ == old(out)@ + old(v)@,
-        final(v)@ == Seq::<T>::empty(),
-        old(bud).n() - final(bud).n() <= 3 * old(v)@.len() + 1,
+        final(out)@ == old(out)@ + v@,
+        old(bud).n() - final(bud).n() <= v@.len(),
 {
     let ghost v0 = v@;
     let ghost o0 = out@;
     let ghost b0 = bud.n();
-    let n = v.len();
-    let mut tmp: CapVec<T> = CapVec::with_slots_b(n, Tracked(bud));
-    while v.len() > 0
+    let mut f = v.feed();
+    while f.left() > 0
         invariant
-            tmp.wf(),
-            tmp.cap() == n,
-            n == v0.len(),
-            v@ == v0.take(v@.len() as int),
-            tmp@.len() + v@.len() == n,
-            forall|i: int| 0 <= i < tmp@.len() ==> #[trigger] tmp@[i] == v0[n - 1 - i],
-            bud.n() <= b0,
-            b0 - bud.n() <= n + 1 + (n - v@.len()),
-            b0 >= 3 * n + 1,
-        decreases v@.len(),
-    {
-        let ghost vb = v@;
-        let x = v.pop().unwrap();
-        tick(Tracked(bud), 1);
-        proof {
-            assert(x == v0[vb.len() - 1]);
-            assert(v@ =~= v0.take(v@.len() as int));
-        }
-        tmp.push(x);
-    }
-    while tmp.len() > 0
-        invariant
-            tmp.wf(),
             out.wf(),
-            tmp.cap() == n,
-            n == v0.len(),
             out.cap() == old(out).cap(),
-            o0.len() + n <= out.cap(),
-            v@ == Seq::<T>::empty(),
-            out@ == o0 + v0.take(n - tmp@.len()),
-            tmp@.len() <= n,
-            forall|i: int| 0 <= i < tmp@.len() ==> #[trigger] tmp@[i] == v0[n - 1 - i],
-            bud.n() <= b0,
-            b0 - bud.n() <= n + 1 + n + (n - tmp@.len()),
-            b0 >= 3 * n + 1,
-        decreases tmp@.len(),
+            o0.len() + v0.len() <= out.cap(),
+            f@.len() <= v0.len(),
+            f@ == v0.skip(v0.len() - f@.len()),
+            out@ == o0 + v0.take(v0.len() - f@.len()),
+            b0 - bud.n() <= v0.len() - f@.len(),
+            b0 >= v0.len(),
+        decreases f@.len(),
     {
-        let ghost tb = tmp@;
-        let x = tmp.pop().unwrap();
+        let ghost k = v0.len() - f@.len();
         tick(Tracked(bud), 1);
-        proof {
-            assert(x == v0[n - tb.len()]);
-            assert(v0.take(n - tb.len() + 1) =~= v0.take(n - tb.len()).push(x));
-        }
-        out.push(x);
-        proof {
-            assert(out@ =~= o0 + v0.take(n - tmp@.len()));
+        match f.next() {
+            Some(x) => {
+                proof {
+                    assert(x == v0[k]);
+                    assert(v0.take(k + 1) =~= v0.take(k).push(x));
+                }
+                out.push(x);
+                assert(out@ =~= o0 + v0.take(k + 1));
+                assert(f@ =~= v0.skip(k + 1));
+            },
+            None => {},
         }
     }
-    proof {
-        assert(v0.take(n as int) =~= v0);
-    }
+    assert(v0.take(v0.len() as int) =~= v0);
+    f.gone();
 }
 
 impl Connection {
@@ -347,7 +330,7 @@ impl Connection {
         let n = self.events.len();
         // The first buffer's allocation; the second's is `with_slots_b`'s.
         tick(Tracked(bud), 1);
-        let mut v: List<StreamEvent> = Vec::with_capacity(n);
+        let mut v: List<StreamEvent> = List::with_capacity(n);
         let ghost v0 = v;
         self.poll_stream_events_body(&mut v, Tracked(bud));
         proof {
@@ -357,7 +340,7 @@ impl Connection {
         }
         let mut r: CapVec<StreamEvent> = CapVec::with_slots_b(v.len(), Tracked(bud));
         let ghost v1 = v;
-        vec_into_cap(&mut v, &mut r, Tracked(bud));
+        list_into_cap(v, &mut r, Tracked(bud));
         proof {
             assert(r@ =~= v1@);
             super::bridge::lemma_step_poll_stream_events(o, *self, v0, v1);
@@ -372,7 +355,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
+            old(bud).n() >= c_poll_cids(old(self).updates_spec().len()),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -380,22 +363,22 @@ impl Connection {
             r@.len() <= old(self).updates_spec().len() + 2 * PEER_CID_CAP,
             crate::api_spec::conn_step::conn_step_poll_cid_updates(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
-            old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
+            old(bud).n() - final(bud).n() <= c_poll_cids(old(self).updates_spec().len()),
     {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }
         let cap = self.cid_updates.len() + 2 * (PEER_CID_CAP as usize);
-        let mut v: List<CidUpdate> = Vec::with_capacity(cap);
+        let mut v: List<CidUpdate> = List::with_capacity(cap);
         let ghost v0 = v;
-        self.poll_cid_updates_body(&mut v);
+        self.poll_cid_updates_body(&mut v, Tracked(bud));
         proof {
             Connection::lemma_rs_kept_refl(o);
             assert(Connection::rs_kept(o, *self));
             lemma_rs_kept_view(o, *self);
         }
-        let mut r: CapVec<CidUpdate> = CapVec::new(v.len());
+        let mut r: CapVec<CidUpdate> = CapVec::with_slots_b(v.len(), Tracked(bud));
         let ghost v1 = v;
-        vec_into_cap(&mut v, &mut r, Tracked(bud));
+        list_into_cap(v, &mut r, Tracked(bud));
         proof {
             assert(r@ =~= v1@);
             super::bridge::lemma_step_poll_cid_updates(o, *self, v0, v1);

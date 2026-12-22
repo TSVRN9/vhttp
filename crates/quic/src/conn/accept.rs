@@ -88,7 +88,7 @@ impl Connection {
         }
         paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
-        let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
+        let mut cid_updates: List<CidUpdate> = List::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
         let ghost od0 = cid_updates@[0]->Add_0@;
@@ -127,7 +127,7 @@ impl Connection {
             streams: None,
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
-            events: Vec::with_capacity(EV_CAP),
+            events: List::with_capacity(EV_CAP),
             local_cids: LocalCids::new(l0, token0),
             peer_cids,
             cid_updates,
