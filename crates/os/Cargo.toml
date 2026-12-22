@@ -10,3 +10,7 @@ edition = "2021"
 shell = { path = "../shell" }
 loader = { path = "../loader" }
 libc = "=0.2.191"
+
+# scripts/textgate.sh's main (examples/textgate.rs): a gate, never part of the shipped lib or binary
+[dev-dependencies]
+textgate = { path = "../textgate" }

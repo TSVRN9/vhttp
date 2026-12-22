@@ -82,9 +82,9 @@ fn stmts_tiny() {
     assert_eq!(show(&fr.locals[6]), "1"); // 1 < 4
 }
 
-/// An out-of-bounds `Index` is a panic (`proj_step`'s bound), not a read.
+/// An out-of-bounds `Index` has no value (`proj_step`'s bound): it is not a read.
 #[test]
-fn index_oob_panics() {
+fn index_oob_no_value() {
     let m = dec(TINY);
     let tb = tabs(&m).unwrap();
     let mut fr = entry(&m, &tb);
@@ -136,6 +136,7 @@ fn done(e: Ev) -> (String, u64) {
     match e {
         Ev::Done(fr, n) => (show(&fr.locals[0]), n),
         Ev::Panic => ("panic".into(), 0),
+        Ev::Stuck => ("stuck".into(), 0),
         Ev::Fuel => ("fuel".into(), 0),
         Ev::GaveUp => ("gave up".into(), 0),
     }
@@ -204,6 +205,7 @@ fn eval_probe() {
         let (kind, n, ret) = match &e {
             Ev::Done(fr, n) => ("Done", *n, show(&fr.locals[0])),
             Ev::Panic => ("Panic", 0, String::new()),
+            Ev::Stuck => ("Stuck", 0, String::new()),
             Ev::Fuel => ("Fuel", 0, String::new()),
             Ev::GaveUp => ("GaveUp", 0, String::new()),
         };
