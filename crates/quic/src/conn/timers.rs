@@ -1236,14 +1236,16 @@ impl Connection {
     /// Abandons every expired validation, and says whether the active path's was one. Only `paths`
     /// changes.
     #[verifier::spinoff_prover]
-    pub(super) fn expire_paths(&mut self, now: u64, pto0: u64) -> (active_failed: bool)
+    pub(super) fn expire_paths(&mut self, now: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>) -> (active_failed: bool)
         requires
+            old(bud).n() >= MAX_PATHS + 1,
             old(self).wf(),
         ensures
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            old(bud).n() - final(bud).n() <= MAX_PATHS + 1,
             active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
@@ -1256,8 +1258,12 @@ impl Connection {
         let ghost s = *self;
         let a = self.paths.active();
         let mut active_failed = false;
+        proof { self.paths.lemma_timed_count(); }
         loop
+            invariant_except_break
+                bud.n() + MAX_PATHS >= old(bud).n() + self.paths.timed_count(),
             invariant
+                old(bud).n() >= MAX_PATHS + 1,
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1266,6 +1272,7 @@ impl Connection {
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
                 active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
+                old(bud).n() - bud.n() <= MAX_PATHS + 1,
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1278,6 +1285,7 @@ impl Connection {
                     ),
             decreases self.paths.timed_count(),
         {
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let ghost s1 = *self;
             proof {
@@ -1565,10 +1573,10 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn fail_paths(&mut self, t: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_fail_paths(),
             old(self).wf(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_fail_paths(),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1596,7 +1604,7 @@ impl Connection {
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
-        let active_failed = self.expire_paths(t, pto0);
+        let active_failed = self.expire_paths(t, pto0, Tracked(bud));
         let ghost s4 = *self;
         proof {
             self.paths.lemma_wf();
@@ -1618,7 +1626,12 @@ impl Connection {
 /// `on_timeout_b`'s bound, a constant (rule 7): the timers on `rs` (`c_timeout_rs`), an unused CID for the path fallen
 /// back to (`fall_back_to`), and the CIDs issued.
 pub open spec fn c_timeout() -> nat {
-    c_timeout_rs() + crate::cid::c_pc_walk() + c_issue_cids()
+    c_timeout_rs() + c_fail_paths() + c_issue_cids()
+}
+
+/// `fail_paths`' bound: a pass per path whose challenge ran out and the last, then the CID of the path fallen back to.
+pub open spec fn c_fail_paths() -> nat {
+    crate::cid::c_pc_walk() + MAX_PATHS as nat + 1
 }
 
 /// `rs_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`.
@@ -2249,11 +2262,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn timeout_ends(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, Ghost<Connection>))
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_fail_paths(),
             old(self).wf(),
             old(self).settled(),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_fail_paths(),
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
             final(self).streams == old(self).streams || final(self).streams is None,

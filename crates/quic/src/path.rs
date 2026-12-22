@@ -311,6 +311,16 @@ spec fn tcount(s: Seq<Path>) -> nat
     }
 }
 
+proof fn lemma_tcount_len(s: Seq<Path>)
+    ensures
+        tcount(s) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_tcount_len(s.drop_last());
+    }
+}
+
 proof fn lemma_tcount_update(s: Seq<Path>, i: int, p: Path)
     requires
         0 <= i < s.len(),
@@ -604,6 +614,15 @@ impl Paths {
     /// The number of sent challenges awaiting a response: `on_timeout` lowers it.
     pub closed spec fn timed_count(&self) -> nat {
         tcount(self.paths@)
+    }
+
+    pub proof fn lemma_timed_count(&self)
+        requires
+            self.wf(),
+        ensures
+            self.timed_count() <= MAX_PATHS,
+    {
+        lemma_tcount_len(self.paths@);
     }
 
     pub closed spec fn wf(&self) -> bool {

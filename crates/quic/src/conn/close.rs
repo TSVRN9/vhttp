@@ -420,6 +420,48 @@ impl Connection {
         pto_max(self.rs_view()->0, crate::api_spec::evict::slots(self.paths.ids()), self.peer_mad_spec())
     }
 
+    /// The first `i` paths' longest PTO.
+    spec fn pto_to(&self, mad: u64, i: int) -> u64 {
+        let ids = slots(self.paths.ids());
+        pto_max(self.rs.view(), ids.take(if i <= ids.len() { i } else { ids.len() as int }), mad)
+    }
+
+    /// `pto`'s step at path `i`, if there is one: at most four paths, so the walk is written out.
+    fn pto_at(&self, mad: u64, i: usize, m: u64) -> (r: u64)
+        requires
+            self.wf(),
+            i < 4,
+            mad == self.peer_mad_spec(),
+            m == self.pto_to(mad, i as int),
+        ensures
+            r == self.pto_to(mad, i + 1),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+            self.rs.lemma_wf();
+        }
+        if i >= self.paths.len() {
+            return m;
+        }
+        let q = slot_of(self.paths.id_at(i));
+        proof {
+            let ids = slots(self.paths.ids());
+            assert(ids[i as int] == q);
+            assert(ids.contains(q));
+            assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
+            assert(ids.take(i + 1).last() == q);
+            reveal(pto_max);
+        }
+        let p = self.rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
+        if p > m {
+            p
+        } else {
+            m
+        }
+    }
+
     /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
     pub(super) fn pto(&self) -> (r: u64)
@@ -434,52 +476,20 @@ impl Connection {
             self.paths.lemma_wf();
         }
         let mad = self.peer_mad();
-        let rs = &self.rs;
-        {
-            {
-                let ghost v = rs.view();
-                let ghost ids = slots(self.paths.ids());
-                proof {
-                    rs.lemma_wf();
-                    assert(ids.take(0) =~= Seq::<PathId>::empty());
-                    reveal(pto_max);
-                }
-                let n = self.paths.len();
-                let mut m: u64 = 0;
-                let mut i: usize = 0;
-                while i < n
-                    invariant
-                        self.wf(),
-                        rs.wf(),
-                        v == rs.view(),
-                        ids == slots(self.paths.ids()),
-                        n == ids.len(),
-                        i <= n,
-                        mad == self.peer_mad_spec(),
-                        forall|q: PathId| #[trigger] ids.contains(q) ==> v.rtt.contains_key(q),
-                        m == pto_max(v, ids.take(i as int), mad),
-                    decreases n - i,
-                {
-                    let q = slot_of(self.paths.id_at(i));
-                    proof {
-                        assert(ids[i as int] == q);
-                        assert(ids.contains(q));
-                        assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
-                        assert(ids.take(i + 1).last() == q);
-                        reveal(pto_max);
-                    }
-                    let p = rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
-                    if p > m {
-                        m = p;
-                    }
-                    i = i + 1;
-                }
-                proof {
-                    assert(ids.take(n as int) =~= ids);
-                }
-                m
-            }
+        proof {
+            self.rs.lemma_wf();
+            assert(slots(self.paths.ids()).take(0) =~= Seq::<PathId>::empty());
+            reveal(pto_max);
         }
+        let m = self.pto_at(mad, 0, 0);
+        let m = self.pto_at(mad, 1, m);
+        let m = self.pto_at(mad, 2, m);
+        let m = self.pto_at(mad, 3, m);
+        proof {
+            let ids = slots(self.paths.ids());
+            assert(ids.take(ids.len() as int) =~= ids);
+        }
+        m
     }
 
     /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor).

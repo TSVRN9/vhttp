@@ -1567,34 +1567,30 @@ impl Connection {
 
     /// Which paths are Validated, by entry (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
-    pub(super) fn validated_paths(&self) -> (r: Vec<bool>)
+    pub(super) fn validated_paths(&self) -> (r: [bool; 4])
         requires
             self.wf(),
         ensures
-            r@.len() == self.paths.ids().len(),
+            self.paths.ids().len() <= 4,
             forall|k: int|
-                0 <= k < r@.len() ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
+                0 <= k < self.paths.ids().len() ==> #[trigger] r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
+    {
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
+        [self.validated_at(0), self.validated_at(1), self.validated_at(2), self.validated_at(3)]
+    }
+
+    /// Whether there is a path `i` and it is validated.
+    fn validated_at(&self, i: usize) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            i < self.paths.ids().len() ==> r == (self.paths.state_spec(self.paths.ids()[i as int]) is Validated),
     {
         proof { reveal(parts::wf_parts); }
-        let n = self.paths.len();
-        let mut r: Vec<bool> = Vec::new();
-        let mut i: usize = 0;
-        while i < n
-            invariant
-                self.wf(),
-                n == self.paths.ids().len(),
-                i <= n,
-                r@.len() == i,
-                forall|k: int|
-                    0 <= k < i ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
-            decreases n - i,
-        {
-            proof { reveal(parts::wf_parts); }
-            let q = self.path_at(i);
-            r.push(matches!(self.paths.state(q), PathState::Validated));
-            i += 1;
-        }
-        r
+        i < self.paths.len() && matches!(self.paths.state(self.path_at(i)), PathState::Validated)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
