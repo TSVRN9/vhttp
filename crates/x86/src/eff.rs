@@ -1,7 +1,6 @@
 //! The statement for functions that allocate or make system calls, `main` among them (docs/x86/design.md §7.4). Both sides
 //! make the same system calls with the same contents and get the same answers; what each allocates is related, not equal.
-//! It covers runs that never return. `ctmir::sem` has no environment and no heap in its runs, so `eff_run` is an
-//! interface that `ctmir` is to provide. There is no leakage claim: the trace holds addresses the allocator chose.
+//! It covers runs that never return. The MIR side is `ctmir::sem_eff` (docs/x86/mir.md). There is no leakage claim: the trace holds addresses the allocator chose.
 use crate::abi::{Layout, World};
 #[cfg(verus_keep_ghost)]
 use crate::refine::{prefix, run_at};
@@ -11,11 +10,17 @@ use crate::state::MState;
 use crate::step::env_ok;
 use crate::step::{End, Env};
 #[cfg(verus_keep_ghost)]
-use crate::sys::io_abs;
+use crate::sys::{io_abs, is_err, SYS_MMAP};
 use crate::sys::{IoCall, IoRet};
 use ctcore::sem::{Frame, Val};
 use ctmir::mir::MirCrate;
 use ctmir::sem::CallPolicy;
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::{EEnv, Er};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_val::{val_run, VOut};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_heap::BShape;
 use ctmir::sem_heap::Block;
 use vstd::prelude::*;
 
@@ -32,10 +37,43 @@ pub type MirEnv = spec_fn(Io, IoCall) -> IoRet;
 /// A run's outcome; `Fuel` holds the exchanges made before the fuel ran out.
 pub enum EffOut { Done(Frame, Heap, Io), Fuel(Io), Panic, Unsup }
 
-/// `ctmir::sem::mir_run` with a heap and system calls, in a subset that holds every function `main` reaches.
-// SC-STUB: cl-x86-mir
+pub open spec fn call_in(c: ctmir::sem_eff::IoCall) -> IoCall { IoCall { nr: c.nr, args: c.args, sent: c.sent } }
+
+pub open spec fn io_in(io: ctmir::sem_eff::Io) -> Io {
+    io.map_values(|x: (ctmir::sem_eff::IoCall, ctmir::sem_eff::IoRet)| (call_in(x.0), IoRet { ret: x.1.ret, got: x.1.got }))
+}
+
+/// The address `me` gives for what `args` describes: its answer to an `mmap`, the call that is no exchange (`sys::io_abs`),
+/// so `env_sim` leaves it open. `None`: a failure.
+pub open spec fn addr_of(me: MirEnv, args: Seq<u64>) -> Option<nat> {
+    let r = me(seq![], IoCall { nr: SYS_MMAP, args, sent: seq![] }).ret;
+    if is_err(r) { None } else { Some(r as nat) }
+}
+
+/// The choices `ctmir::sem_eff` leaves to its environment: the kernel's answers, and the addresses of heap blocks,
+/// locals, globals and functions, by the number of objects so far, the size and the alignment.
+pub open spec fn eenv(me: MirEnv) -> EEnv {
+    EEnv {
+        io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
+        heap: |sh: Seq<BShape>, n: nat, al: nat| addr_of(me, seq![0u64, sh.len() as u64, n as u64, al as u64]),
+        stack: |sh: Seq<BShape>, n: nat, al: nat| addr_of(me, seq![1u64, sh.len() as u64, n as u64, al as u64]),
+        glob: |k: nat| me(seq![], IoCall { nr: SYS_MMAP, args: seq![2u64, k as u64], sent: seq![] }).ret as nat,
+        func: |i: usize| me(seq![], IoCall { nr: SYS_MMAP, args: seq![3u64, i as u64], sent: seq![] }).ret as nat,
+        strict: false,
+    }
+}
+
+/// `ctmir::sem::mir_run` with a heap and system calls, for every function `main` reaches: `ctmir::sem_eff` at the
+/// interface of `Val`s. `cp` has no part in it: the bodies of `core` and `alloc` run. A run that ends the process makes no
+/// further exchange (`Fuel`). Undefined behaviour, and an environment that gives no usable address, claim nothing, as a
+/// panic.
 pub open spec fn eff_run(m: MirCrate, cp: CallPolicy, i: nat, args: Seq<Val>, slots: Seq<Val>, h: Heap, me: MirEnv, fuel: nat) -> EffOut {
-    EffOut::Unsup
+    match val_run(m, eenv(me), i, args, slots, h, fuel) {
+        VOut::Done(fr, h2, io) => EffOut::Done(fr, h2, io_in(io)),
+        VOut::Exit(io) | VOut::Fuel(io) => EffOut::Fuel(io_in(io)),
+        VOut::Stop(Er::Unsup, _) => EffOut::Unsup,
+        VOut::Stop(_, _) => EffOut::Panic,
+    }
 }
 
 /// `abi::entry_rel` with a heap: every live block of `h` is represented in `s`, disjoint from the others, the stack and

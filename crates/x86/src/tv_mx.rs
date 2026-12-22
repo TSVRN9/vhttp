@@ -294,7 +294,8 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
         Node::Low(n, x) => {
             let u = simp(a, facts, x, fuel - 1);
             let ghost a1 = *a;
-            let r = low(a, n, u);
+            proof { lemma_facts_ext(a0, a1, facts@); }
+            let r = crate::tv_simp::low_in(a, facts, n, u);
             proof {
                 lemma_ext_trans(a0, a1, *a);
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {

@@ -80,6 +80,7 @@ pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
     hide(alu_val);
     hide(alu_flags);
     hide(cond);
+    hide(gpr_index);
     room(z, s);
     let (a, b) = (gv(s, r), src_val(s, src));
     f_alu(z.ctx.fs, s, Alu::Cmp, r, src, l);
@@ -581,7 +582,21 @@ proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
 
 // ---- the routine ----
 
+/// `imul_val` of two values that are not negative, and whose product fits.
+#[verifier::spinoff_prover]
+proof fn imul_small(a: u64, b: u64)
+    requires a < 0x8000_0000_0000_0000, b < 0x8000_0000_0000_0000, a * b < 0x1_0000_0000_0000_0000,
+    ensures crate::grp_arith_val::imul_val(Width::W8, a, b).0 == (a * b) as u64,
+{
+    assert(a * b >= 0) by (nonlinear_arith) requires a >= 0, b >= 0;
+    assert(wmod(Width::W8) == 0x1_0000_0000_0000_0000);
+    assert(sx(Width::W8, a as nat) == a);
+    assert(sx(Width::W8, b as nat) == b);
+    vstd::arithmetic::div_mod::lemma_small_mod((a * b) as nat, 0x1_0000_0000_0000_0000);
+}
+
 /// The group's part of `f_imul`: the product in `r`, its flags, no events.
+#[verifier::spinoff_prover]
 proof fn imul_exec(s: MState, r: Gpr, q: Gpr) -> (f: Flags)
     requires
         state_ok(s), gv(s, r) < 0x8000_0000_0000_0000, gv(s, q) < 0x8000_0000_0000_0000,
@@ -596,17 +611,12 @@ proof fn imul_exec(s: MState, r: Gpr, q: Gpr) -> (f: Flags)
     hide(read_opnd);
     hide(write_opnd);
     hide(crate::grp_arith_val::mul_flags);
+    hide(crate::grp_arith_val::imul_val);
     let (a, b) = (gv(s, r), gv(s, q));
     let e = Seq::<Leak>::empty();
-    assert(a * b >= 0) by (nonlinear_arith) requires a >= 0, b >= 0;
     let v = (a * b) as u64;
     let c = crate::grp_arith_val::imul_val(Width::W8, a, b).1;
-    assert(crate::grp_arith_val::imul_val(Width::W8, a, b).0 == v) by {
-        assert(wmod(Width::W8) == 0x1_0000_0000_0000_0000);
-        assert(sx(Width::W8, a as nat) == a);
-        assert(sx(Width::W8, b as nat) == b);
-        vstd::arithmetic::div_mod::lemma_small_mod((a * b) as nat, 0x1_0000_0000_0000_0000);
-    }
+    imul_small(a, b);
     assert(wmod(Width::W8) == 0x1_0000_0000_0000_0000);
     assert(a as nat % wmod(Width::W8) == a);
     let f = crate::grp_arith_val::mul_flags(c);

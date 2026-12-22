@@ -1,0 +1,96 @@
+//! The proved checks on the static executable without libc (docs/x86/runtime.md): `X86_STATIC` names it, as
+//! `scripts/static-build.sh` leaves it. Skipped when it is not set. The addresses come from the symbol table; each check
+//! compares the bytes there, so a wrong address fails and is not believed.
+
+use std::collections::BTreeMap;
+use x86::alloc::{check_alloc, AllocTab};
+use x86::decode::decode;
+use x86::elf::{read_elf, Image, Rel, RelKind};
+use x86::isa::Instr;
+use x86::mem::{check_mem, MemTab};
+use x86::rt_boot::Boot;
+use x86::rt_boot_x::check_boot;
+use x86::rt_sys::check_sys;
+
+fn image() -> Option<(Image, BTreeMap<String, u64>)> {
+    let Some(path) = std::env::var_os("X86_STATIC") else {
+        eprintln!("skipped: X86_STATIC is not set");
+        return None;
+    };
+    let img = read_elf(&std::fs::read(&path).unwrap()).expect("read_elf refuses the executable");
+    let out = std::process::Command::new("nm").arg(&path).output().expect("nm");
+    let syms = String::from_utf8(out.stdout).unwrap().lines().filter_map(|l| {
+        let mut f = l.split_whitespace();
+        let v = u64::from_str_radix(f.next()?, 16).ok()?;
+        Some((f.nth(1)?.to_string(), v))
+    }).collect();
+    Some((img, syms))
+}
+
+fn boot(s: &BTreeMap<String, u64>) -> Boot {
+    Boot { start: s["_start"], main: s["rt_start"] }
+}
+
+#[test]
+fn the_static_executable_passes_the_proved_checks() {
+    let Some((img, s)) = image() else { return };
+    assert!(check_mem(&img, &MemTab { memcpy: s["memcpy"], memmove: s["memmove"], memset: s["memset"], bcmp: s["bcmp"] }), "byte routines");
+    assert!(check_alloc(&img, &AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] }), "allocator");
+    assert!(check_sys(&img, s["rt_sys6"], s["rt_exit"]), "system-call wrappers");
+    assert!(check_boot(&img, &boot(&s)), "start-up");
+    // linked for fixed addresses, one segment per permission: code, constants (those that hold addresses too), and data
+    assert!(img.fixed && img.segs.iter().map(|g| (g.r, g.w, g.x)).eq([(true, false, false), (true, false, true), (true, true, false)]));
+}
+
+/// One wrong byte or address, and each check says no.
+#[test]
+fn the_checks_refuse_a_changed_image() {
+    let Some((mut img, s)) = image() else { return };
+    let at = |img: &Image, a: u64| {
+        let k = img.segs.iter().position(|g| g.vaddr <= a && a - g.vaddr < g.data.len() as u64).unwrap();
+        (k, (a - img.segs[k].vaddr) as usize)
+    };
+    // the UD2 after exit_group, `_start`'s first byte, its SETDOITM, its XOR and the UD2 after its CALL
+    for (name, o) in [("rt_exit", 7), ("_start", 0), ("_start", 3), ("_start", 8), ("_start", 0x16)] {
+        let (k, i) = at(&img, s[name] + o);
+        img.segs[k].data[i] ^= 1;
+        assert!(!(check_sys(&img, s["rt_sys6"], s["rt_exit"]) && check_boot(&img, &boot(&s))), "{name}+{o:#x}");
+        img.segs[k].data[i] ^= 1;
+    }
+    assert!(!check_boot(&img, &Boot { main: s["rt_exit"], ..boot(&s) }));
+    img.relro_hi += 4096;
+    assert!(!check_boot(&img, &boot(&s)));
+    img.relro_hi -= 4096;
+    img.rels.push(Rel { off: s["rt_start"], kind: RelKind::Relative, sym: vec![], addend: 0 });
+    assert!(!check_boot(&img, &boot(&s)));
+}
+
+/// SYSCALL is an instruction of the code twice: in `rt_sys6`, and in `rt_exit` with a UD2 behind it. The
+/// bytes 0F 05 anywhere else must lie inside an instruction of the function there, decoded from its start.
+#[test]
+fn only_the_wrappers_enter_the_kernel() {
+    let Some((img, s)) = image() else { return };
+    let mut found = Vec::new();
+    for g in img.segs.iter().filter(|g| g.x) {
+        for i in 0..g.data.len().saturating_sub(1) {
+            if g.data[i..i + 2] == [0x0f, 0x05] {
+                let here = g.vaddr + i as u64;
+                let (f, a) = s.iter().filter(|(_, &a)| a <= here).max_by_key(|(_, &a)| a).unwrap();
+                let mut at = i - (here - a) as usize;
+                while at < i {
+                    at += decode(&g.data[at..], 0).unwrap_or_else(|| panic!("{f}: undecoded at {:#x}", g.vaddr + at as u64)).1;
+                }
+                if at > i {
+                    continue;
+                }
+                found.push((f.clone(), here - a));
+                if f == "rt_exit" {
+                    assert!(matches!(decode(&g.data[i + 2..], 0), Some((Instr::Ud2, 2))));
+                }
+            }
+        }
+    }
+    found.sort();
+    let names: Vec<_> = found.iter().map(|f| f.0.as_str()).collect();
+    assert_eq!(names, ["rt_exit", "rt_sys6"], "{found:x?}");
+}

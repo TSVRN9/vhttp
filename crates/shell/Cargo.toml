@@ -4,15 +4,24 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vstd = "=0.0.0-2026-10-04-0306"
+vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
 # `root`: `budget::mint`, which only the shell enables (design §5.2 rule 4, §6.8)
-byteq = { path = "../byteq", features = ["root"] }
-quic = { path = "../quic" }
-quictls = { path = "../quictls" }
-tls = { path = "../tls" }
-loader = { path = "../loader" }
-crypto = { path = "../crypto" }
-h3 = { path = "../h3" }
+byteq = { path = "../byteq", features = ["root"], default-features = false }
+quic = { path = "../quic", default-features = false }
+quictls = { path = "../quictls", default-features = false }
+tls = { path = "../tls", default-features = false }
+loader = { path = "../loader", default-features = false }
+crypto = { path = "../crypto", default-features = false }
+h3 = { path = "../h3", default-features = false }
+# feature `nostd`: this package in the place of std (docs/x86/runtime.md)
+std = { path = "../nostd", package = "nostd", optional = true }
+
+[features]
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
+# `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
+default = ["std"]
+std = ["vstd/std", "byteq/default", "quic/default", "quictls/default", "tls/default", "loader/default", "crypto/default", "h3/default"]
+nostd = ["dep:std", "byteq/nostd", "quic/nostd", "quictls/nostd", "tls/nostd", "loader/nostd", "crypto/nostd", "h3/nostd"]
 
 [package.metadata.verus]
 verify = true

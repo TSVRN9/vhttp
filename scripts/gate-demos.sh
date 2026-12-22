@@ -1660,12 +1660,12 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir x86 h3 tls loader quic quictls shell os; do
+for c in wire byteq crypto ctcore ctmir heap x86 h3 tls loader quic quictls shell nostd rt os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
 done
-printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: rlimit-gate.sh fails an os with proofs
+for c in os nostd rt; do printf 'use vstd::prelude::*;\n' > "$nc/crates/$c/src/lib.rs"; done  # rlimit-gate.sh fails these with proofs
 git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
 export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
 ncq() { "$nc/scripts/quick.sh" quic; }

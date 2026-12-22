@@ -171,6 +171,6 @@ fn kind(i: &Instr) -> &'static str {
         Call { .. } => "Call", Jmp { .. } => "Jmp", Jcc { .. } => "Jcc", Ret => "Ret", Ud2 => "Ud2",
         Syscall => "Syscall", Nop => "Nop", Sse { .. } => "Sse", RepMovs { .. } => "RepMovs", RepStos { .. } => "RepStos",
         Cld => "Cld", Std => "Std", Scan { .. } => "Scan", Conv { .. } => "Conv", Cwd { .. } => "Cwd",
-        Atomic { .. } => "Atomic",
+        Atomic { .. } => "Atomic", Setdoitm => "Setdoitm", Rddoitm { .. } => "Rddoitm",
     }
 }

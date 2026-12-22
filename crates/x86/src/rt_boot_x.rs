@@ -1,0 +1,323 @@
+//! The check of an image's start-up code (`rt_boot`): its bytes and the file's headers, compared with what the theorem
+//! needs; and a state the kernel can hand over, so that the theorem is not empty.
+use crate::alloc_wit::*;
+use crate::decode::*;
+use crate::elf::*;
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem_code::*;
+use crate::mem_img::*;
+#[cfg(verus_keep_ghost)]
+use crate::prim::*;
+use crate::prim_ops::*;
+use crate::rt_boot::*;
+use crate::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::step::*;
+#[cfg(verus_keep_ghost)]
+use crate::sys::*;
+use crate::xops::*;
+use vstd::prelude::*;
+
+verus! {
+
+// ---- equality of instructions ----
+
+fn same_gpr(a: Gpr, b: Gpr) -> (r: bool)
+    ensures r ==> a == b,
+{
+    Ops::gpr_index_x(a) == Ops::gpr_index_x(b)
+}
+
+fn same_w(a: Width, b: Width) -> (r: bool)
+    ensures r ==> a == b,
+{
+    match (a, b) { (Width::W4, Width::W4) => true, (Width::W8, Width::W8) => true, _ => false }
+}
+
+fn same_alu(a: Alu, b: Alu) -> (r: bool)
+    ensures r ==> a == b,
+{
+    matches!((a, b), (Alu::Xor, Alu::Xor))
+}
+
+fn same_opnd(a: Opnd, b: Opnd) -> (r: bool)
+    ensures r ==> a == b,
+{
+    match (a, b) { (Opnd::Reg(x), Opnd::Reg(y)) => same_gpr(x, y), (Opnd::Imm(x), Opnd::Imm(y)) => x == y, _ => false }
+}
+
+/// For the forms of `_start`; false on the others.
+fn same_instr(a: Instr, b: Instr) -> (r: bool)
+    ensures r ==> a == b,
+{
+    match (a, b) {
+        (Instr::Mov { w, dst, src }, Instr::Mov { w: w2, dst: d2, src: s2 }) => same_w(w, w2) && same_opnd(dst, d2) && same_opnd(src, s2),
+        (Instr::Alu { op, w, dst, src }, Instr::Alu { op: o2, w: w2, dst: d2, src: s2 }) =>
+            same_alu(op, o2) && same_w(w, w2) && same_opnd(dst, d2) && same_opnd(src, s2),
+        (Instr::Call { t: Target::Direct(x) }, Instr::Call { t: Target::Direct(y) }) => x == y,
+        (Instr::Rddoitm { dst }, Instr::Rddoitm { dst: d2 }) => same_gpr(dst, d2),
+        (Instr::Setdoitm, Instr::Setdoitm) => true,
+        (Instr::Ud2, Instr::Ud2) => true,
+        _ => false,
+    }
+}
+
+// ---- the bytes ----
+
+proof fn lemma_undo(bs: Seq<u8>, i0: Instr, l: nat)
+    requires dec(bs, 0) == Some((abs_target(i0, l as u64), l)),
+    ensures dec0(bs) == Some((i0, l)),
+{
+    hide(prefixes);
+    hide(dec_fam);
+    hide(fam);
+}
+
+/// As `decode` at address 0 gives it.
+fn call_x(t: &Boot, o: u64, a: u64) -> (i: Instr)
+    requires small(*t), a < 0x4000_0000_0000, o < 0x100,
+    ensures i == abs_target(Instr::Call { t: Target::Direct(wrap(off_to(*t, o as int, 5, a))) }, 5),
+{
+    Instr::Call { t: Target::Direct(a.wrapping_sub(t.start + o)) }
+}
+
+/// `start_i`, a CALL's or Jcc's target as `decode` at address 0 gives it.
+#[verifier::spinoff_prover]
+fn start_x(t: &Boot, o: u64) -> (r: (Instr, usize))
+    requires small(*t), o < 0x17,
+    ensures r.1 < 16, r.1 == start_i(*t, o as int).1, r.0 == abs_target(start_i(*t, o as int).0, r.1 as u64),
+{
+    if o == 0x0 { (Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rdi), src: Opnd::Reg(Gpr::Rsp) }, 3) }
+    else if o == 0x3 { (Instr::Setdoitm, 4) }
+    else if o == 0x7 { (Instr::Alu { op: Alu::Xor, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rax) }, 2) }
+    else if o == 0x9 { (Instr::Rddoitm { dst: Gpr::Rax }, 5) }
+    else if o == 0xe { (Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rsi), src: Opnd::Reg(Gpr::Rax) }, 3) }
+    else if o == 0x11 { (call_x(t, 0x11, t.main), 5) }
+    else if o == 0x16 { (Instr::Ud2, 2) }
+    else { (Instr::Ud2, 0) }
+}
+
+#[verifier::spinoff_prover]
+fn row(t: &Boot, bs: &[u8], o: usize) -> (r: bool)
+    requires bs@.len() == START_LEN(), o < 0x17, small(*t),
+    ensures r ==> start_i(*t, o as int).1 != 0 ==> dec0(at15(bs@, o as int)) == Some(start_i(*t, o as int)),
+{
+    hide(dec);
+    hide(abs_target);
+    hide(dec0);
+    hide(start_i);
+    hide(small);
+    let (want, l) = start_x(t, o as u64);
+    if l == 0 {
+        return true;
+    }
+    match decode(vstd::slice::slice_subrange(bs, o, o + 15), 0) {
+        Some((i, n)) => {
+            let ok = n == l && same_instr(i, want);
+            proof { if ok { lemma_undo(at15(bs@, o as int), start_i(*t, o as int).0, l as nat); } }
+            ok
+        },
+        None => false,
+    }
+}
+
+fn rows(t: &Boot, bs: &[u8]) -> (r: bool)
+    requires bs@.len() == START_LEN(), small(*t),
+    ensures r ==> start_code(*t, bs@),
+{
+    hide(start_i);
+    hide(dec0);
+    hide(small);
+    let mut o: usize = 0;
+    while o < 0x17
+        invariant
+            o <= 0x17, bs@.len() == START_LEN(), small(*t),
+            forall|i: int| 0 <= i < o && (#[trigger] start_i(*t, i)).1 != 0 ==> dec0(at15(bs@, i)) == Some(start_i(*t, i)),
+        decreases 0x17 - o,
+    {
+        if !row(t, bs, o) {
+            return false;
+        }
+        o += 1;
+    }
+    true
+}
+
+/// The `START_LEN` bytes at `start` of an executable segment.
+fn start_bytes(img: &Image, start: u64) -> (r: Option<Vec<u8>>)
+    ensures r matches Some(v) ==> v@.len() == START_LEN(),
+{
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        decreases img.segs@.len() - k,
+    {
+        let g = &img.segs[k];
+        if g.x && g.vaddr <= start && start - g.vaddr <= g.data.len() as u64 && g.data.len() - (start - g.vaddr) as usize >= 0x25 {
+            let o = (start - g.vaddr) as usize;
+            return Some(vstd::slice::slice_to_vec(vstd::slice::slice_subrange(g.data.as_slice(), o, o + 0x25)));
+        }
+        k += 1;
+    }
+    None
+}
+
+// ---- the pages ----
+
+fn floor_x(a: u64) -> (r: u64)
+    ensures r == floor(a as int), r <= a,
+{
+    a / 4096 * 4096
+}
+
+/// The end of the last page of `g`.
+fn end_x(g: &Seg) -> (r: u64)
+    requires g.vaddr + g.memsz <= top_hp(),
+    ensures r == ceil(g.vaddr + g.memsz), r <= top_hp() + PAGE,
+{
+    floor_x(g.vaddr + g.memsz + 4095)
+}
+
+fn pages_ok_x(img: &Image) -> (r: bool)
+    requires low(*img),
+    ensures r ==> pages_ok(*img),
+{
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        invariant
+            low(*img), k <= img.segs@.len(),
+            forall|i: int, j: int| 0 <= i < j < k ==> page_apart(#[trigger] img.segs@[i], #[trigger] img.segs@[j]),
+        decreases img.segs@.len() - k,
+    {
+        let h = &img.segs[k];
+        assert(img.segs@[k as int].vaddr + img.segs@[k as int].memsz <= top_hp());
+        let mut j: usize = 0;
+        while j < k
+            invariant
+                low(*img), j <= k < img.segs@.len(), *h == img.segs@[k as int], h.vaddr + h.memsz <= top_hp(),
+                forall|i: int| 0 <= i < j ==> page_apart(#[trigger] img.segs@[i], *h),
+            decreases k - j,
+        {
+            let g = &img.segs[j];
+            assert(img.segs@[j as int].vaddr + img.segs@[j as int].memsz <= top_hp());
+            if g.w != h.w && end_x(g) > floor_x(h.vaddr) && end_x(h) > floor_x(g.vaddr) {
+                return false;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    true
+}
+
+// ---- a state the kernel can hand over ----
+
+/// On a page of a writable segment.
+pub open spec fn page_w(img: Image, a: u64) -> bool { exists|k: int| 0 <= k < img.segs@.len() && #[trigger] on_pages(img.segs@[k], 0, a as int) && img.segs@[k].w }
+
+pub open spec fn wit_rsp() -> u64 { 0x8000_0000_0000 }
+
+pub open spec fn in_slot(a: u64) -> bool { wit_rsp() - 8 <= a < wit_rsp() }
+
+/// The image at 0 as in the file, every address mapped, the stack at 2^47.
+pub open spec fn state1(img: Image, start: u64) -> MState {
+    let all = Set::<u64>::from_finite_type(|a: u64| true);
+    MState {
+        rip: start, gpr: Seq::new(16, |i: int| if i == 4 { wit_rsp() } else { 0u64 }),
+        mem: Map::<u64, u8>::new(all, |a: u64| if hit(img, a) { file_byte(img.segs@[hit_at(img, a)], 0, a as int) } else { 0u8 }),
+        wr: Set::<u64>::from_finite_type(|a: u64| page_w(img, a) || in_slot(a)),
+        ..state0(img, start)
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_handed_sat(img: Image, start: u64)
+    requires img_ok(img), low(img), pages_ok(img),
+    ensures handed(img, 0, state1(img, start)), state1(img, start).rip == start,
+{
+    hide(file_byte);
+    hide(floor);
+    hide(ceil);
+    broadcast use vstd::set_lib::full_set_properties;
+    broadcast use vstd::set::group_set_lemmas;
+    let s = state1(img, start);
+    assert(state_ok(s)) by { lemma_state0(img, start); }
+    assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], 0, a as int) implies
+        s.mem.dom().contains(a) && s.mem[a] == file_byte(img.segs@[k], 0, a as int) by {
+        assert(hit(img, a));
+        let h = hit_at(img, a);
+        if h < k { assert(apart(img.segs@[h], img.segs@[k])); }
+        if k < h { assert(apart(img.segs@[k], img.segs@[h])); }
+        assert(h == k);
+    }
+    assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] on_pages(img.segs@[k], 0, a as int) implies !in_slot(a) by {
+        assert(img.segs@[k].vaddr + img.segs@[k].memsz <= top_hp());
+        assert(a < top_hp() + PAGE) by { reveal(ceil); reveal(floor); }
+    }
+    assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] on_pages(img.segs@[k], 0, a as int) && s.mem.dom().contains(a) implies
+        (s.wr.contains(a) <==> img.segs@[k].w) by {
+        assert(!in_slot(a));
+        if img.segs@[k].w {
+            assert(page_w(img, a));
+        } else if page_w(img, a) {
+            let h = choose|h: int| 0 <= h < img.segs@.len() && #[trigger] on_pages(img.segs@[h], 0, a as int) && img.segs@[h].w;
+            if h < k { assert(page_apart(img.segs@[h], img.segs@[k])); }
+            if k < h { assert(page_apart(img.segs@[k], img.segs@[h])); }
+        }
+    }
+    assert forall|a: u64| s.gpr[4] - 8 <= a < s.gpr[4] implies s.mem.dom().contains(a) && #[trigger] s.wr.contains(a)
+        && forall|k: int| 0 <= k < img.segs@.len() ==> !on_pages(#[trigger] img.segs@[k], 0, a as int) by {
+        assert(in_slot(a));
+    }
+    assert forall|k: int| 0 <= k < img.segs@.len() implies 0 + (#[trigger] img.segs@[k]).vaddr + img.segs@[k].memsz + 2 * PAGE <= two64() by {}
+}
+
+// ---- the check ----
+
+proof fn lemma_boot_ok(img: Image, t: Boot)
+    requires img_ok(img), low(img), pages_ok(img), boot_img(img, t),
+    ensures boot_ok(img, t),
+{
+    hide(state1);
+    hide(img_ok);
+    hide(low);
+    hide(pages_ok);
+    hide(boot_img);
+    hide(boot_run);
+    hide(handed);
+    assert forall|base: u64, fs: u64, e: Env, s: MState| #[trigger] handed(img, base, s) && s.rip == base + t.start implies
+        #[trigger] boot_run(img, t, base, fs, e, s) by {
+        lemma_boot(img, t, base, fs, e, s);
+    }
+    lemma_handed_sat(img, t.start);
+    let s1 = state1(img, t.start);
+    assert(handed(img, 0, s1) && s1.rip == 0 + t.start);
+}
+
+/// `img`'s start-up code does what `boot_ok` says.
+pub fn check_boot(img: &Image, t: &Boot) -> (r: bool)
+    ensures r ==> boot_ok(*img, *t),
+{
+    hide(img_ok);
+    hide(low);
+    hide(holds);
+    hide(boot_ok);
+    hide(pages_ok);
+    hide(start_code);
+    hide(boot_img);
+    if t.start >= 0x4000_0000_0000 || t.main >= 0x4000_0000_0000 {
+        return false;
+    }
+    let bs = match start_bytes(img, t.start) { Some(b) => b, None => return false };
+    let ok = img_ok_x(img) && low_x(img) && img.rels.len() == 0 && img.relro_hi <= img.relro_lo && pages_ok_x(img)
+        && holds_x(img, t.start, bs.as_slice()) && rows(t, bs.as_slice());
+    proof {
+        if ok {
+            assert(boot_img(*img, *t)) by { reveal(boot_img); }
+            lemma_boot_ok(*img, *t);
+        }
+    }
+    ok
+}
+
+} // verus!

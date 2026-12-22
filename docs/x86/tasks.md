@@ -21,10 +21,13 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 ## Status
 
 Filled on `phase-x86-fill`: `prim`, `xstate`, the nine groups, `elf`, `sys`, and `entry_rel`/`exit_rel` of `abi`. The
-differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`; they are not
-yet called by `scripts/verify.sh`. `mem` is proved, `check_mem` included; its code is not yet in the
-image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
-(needs `mir` and the allocator of `rt`), `tv`.
+differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`. `mem` is proved, `check_mem` included.
+
+Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static executable imports nothing; the allocator, the system-call
+wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
+The std build is still the default.
+
+Open: `eff`, `tv`.
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
@@ -32,6 +35,9 @@ Findings on the frozen contracts, reported and not edited:
   of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`lemma_stops`). The gate
   (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
   be shown never to pass 231: that is the `eff` rows' part.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. The runtime has one, and `rt_sys::check_sys` checks for it.
+- `sys` has no row for mprotect, without which a position-independent image cannot become `loaded` (RELRO). The static image
+  is therefore linked for fixed addresses and needs none (`docs/x86/runtime.md` §4).
 
 ## Order
 
@@ -108,9 +114,9 @@ the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok`
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
-| cl-x86-rt | the static executable without libc (design D8): `_start` with relocation, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
-| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on when RDDOITM reads 1; else P-CPU's condition covers it, and the server logs that |
+| cl-x86-mir (interface and semantics written, `mir.md`; proofs and measurement open) | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
+| cl-x86-rt | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
+| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
 | cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 
@@ -121,8 +127,8 @@ whole `verify.sh`. The three SC-STUBs in `eff.rs` still stop `verify.sh` until `
 
 ## Imports still in the binary
 
-Open work of `cl-x86-rt` (and `cl-x86-mem` for the first line). None of these gets an accepted contract; a line is done when
-`nm -uD` no longer lists its names. The list is that of `docs/x86/inventory.md` §6.
+The static executable of `cl-x86-rt` has none of these; the std build, still the default, has them all. None gets an accepted
+contract. The list is that of `docs/x86/inventory.md` §6.
 
 | Imports | Leaves by |
 |---|---|
