@@ -188,7 +188,7 @@ pub proof fn lemma_sent_before_a_client(h: Seq<Ev>, cfg: SpecConfig, i: int)
 }
 
 /// Every view's history is a prefix of the run's.
-proof fn lemma_run_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_run_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
         0 <= k < run.len(),
@@ -208,7 +208,7 @@ proof fn lemma_run_prefix(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A unit's history only grows.
-proof fn lemma_grows(s: SpecServer, u: Unit, t: SpecServer)
+pub proof fn lemma_grows(s: SpecServer, u: Unit, t: SpecServer)
     requires
         unit_ok(s, u, t),
     ensures

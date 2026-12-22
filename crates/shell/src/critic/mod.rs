@@ -6,7 +6,9 @@ use vstd::prelude::*;
 pub mod conns;
 pub mod cost;
 pub mod frames;
+pub mod http;
 pub mod keys;
+pub mod random;
 pub mod runs;
 pub mod silent;
 
@@ -35,7 +37,11 @@ use quic::lifecycle::Lifecycle;
 #[cfg(verus_keep_ghost)]
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
-use h3::message::SpecRequest;
+use h3::message::{SpecRequest, SpecResponse};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_step_pump;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::{h3s_next_req, SendError};
 #[cfg(verus_keep_ghost)]
 use quic::aead::SpecKeyPair;
 #[cfg(verus_keep_ghost)]
@@ -43,7 +49,7 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::receive_mid_kp;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::receive_step;
+use quictls::api_spec::qs_step::{receive_step, respond_step, send_body_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
 
@@ -68,8 +74,9 @@ pub proof fn lemma_open_findings(
     x: (u64, SpecRequest, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
+    z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
 ) {
-    lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6);
+    lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) {
         silent::lemma_silent_mute(h, cfg);
@@ -86,6 +93,9 @@ pub proof fn lemma_open_findings(
     }
     silent::lemma_time_is_free(cfg, from);
     runs::lemma_good_vn(cfg, now, d, from, true);
+    if server_ok(h, cfg) && h.len() > 1 && h.last() is Rand {
+        random::lemma_random_is_unused(h, cfg, h.len() - 1, d);
+    }
     frames::lemma_clock_runs_back(cfg, from);
     if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() {
         frames::lemma_every_initial_refused(v, d, from, now, rnd);
@@ -100,7 +110,7 @@ pub proof fn lemma_open_findings(
     }
 }
 
-/// `lemma_open_findings` for a slot's relations (MC-12 to MC-17).
+/// `lemma_open_findings` for a slot's relations (MC-10, MC-12 to MC-17, MC-27, MC-28).
 proof fn lemma_open_slot_findings(
     s: SpecServer,
     c: ConnId,
@@ -116,8 +126,18 @@ proof fn lemma_open_slot_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     k: SpecKeyPair,
     sec: (Seq<u8>, Seq<u8>),
+    a: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
 ) {
+    if a.0 is Ok && send_body_step(s.slots[c].q, id, d, true, new, ev, a.0) {
+        http::lemma_body_forgets_requests(s.slots[c].q, id, d, true, new, ev, a.0);
+    }
+    if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
+        http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
+    }
     if conns::open_slot(s, c) {
+        if respond_step(s.slots[c].q, id, a.2, true, new, ev, a.1) && h3s_next_req(s.slots[c].q.h3s, id) && a.1 is Ok {
+            http::lemma_any_response_answers(s, c, id, a.2, true, new, ev, a.1);
+        }
         let q = s.slots[c].q;
         conns::lemma_requests_forgotten(s, c);
         conns::lemma_transmit_sends_nothing(s, c, now);

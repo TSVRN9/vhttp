@@ -547,7 +547,9 @@ mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
 mod crates/shell/src/critic/mod.rs pub conns ;
 mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub frames ;
+mod crates/shell/src/critic/mod.rs pub http ;
 mod crates/shell/src/critic/mod.rs pub keys ;
+mod crates/shell/src/critic/mod.rs pub random ;
 mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub silent ;
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]

@@ -29,6 +29,10 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-18 | `poll_transmit` with nothing to send may close the connection and tell nobody (`lc` is in no frame). | quic `conn_vocab::critic::lemma_poll_closes_silently` | 9000 §10 | open |
 | MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
 | MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
+| MC-9 | The randomness drawn means nothing: put any other pool in an accepted history and it is accepted still, every sent byte the same. | `random::lemma_random_is_unused` | 9000 §5.1, §10.3, 8446 C.1 | open |
+| MC-10 | Any response answers the next request, whatever it asked: neither the handler nor the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open |
+| MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
+| MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
 
 MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20 are steps of the relations it is made of, taken alone:
 `conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
@@ -37,9 +41,6 @@ Read, not yet lemmas:
 
 - MC-8: `server_ok` hides its run in an existential, chosen anew at each turn: nothing says a later turn's run extends an
   earlier one's, and `timers_armed`, `woke_ok`, `mem_len` speak of the closed `Server::view`, not of that run.
-- MC-9: a unit's `rnd` is not tied to the history's `Rand` events: connection IDs, the TLS random and the ephemeral key
-  may be constants (RFC 9000 §5.1, §10.3; RFC 8446 §4.1.3, C.1).
-- MC-10: the response in `shell_answered` is any response; `StaticHandler`'s ensures does not reach the statement.
 - MC-11: memory (`MEM_TOTAL`) and cost are `turn`'s ensures and not `server_ok`'s; `MEM_TOTAL` is
   102 * 25.4 MB + 16 MB, about 2.6 GB.
 - MC-21, HTTP: sent STREAM frames are not tied to `emitted` or `pending`; received STREAM bytes are tied to the events by
@@ -49,8 +50,9 @@ Read, not yet lemmas:
   peer's flow control (RFC 9000 §8.1, §4.1); authentic packets may be ignored; no loss is ever repaired (RFC 9002 §6.2).
 - MC-23, TLS: the certificate chains reach no connection's relation; a bad Finished need not close, and 1-RTT may turn
   complete without one (RFC 8446 §4.4.4).
-- MC-24, outside the proof (`crates/os`): the IPv6 scope id is dropped, so a link-local client cannot be answered; the log
-  writes to stderr and blocks when the pipe is full; a failing `recv_from` returns `None` at once, so the loop may spin.
+- MC-24, outside the proof (`crates/os`), each with a carryover row: `mc-os-scope` (link-local clients cannot be
+  answered), `mc-os-local` (a wildcard bind may answer from another address), `mc-os-log` (a blocking log, a spin on a
+  failing socket).
 - MC-25, load: 102 connections and no Retry, so 64 spoofed Initials (`RETRY_THRESHOLD`) refuse everyone else.
 - MC-26, witnesses: no lemma shows that `accepted_ok(.., Some(q), ..)` holds of anything (`sat_qs_accept` refuses, and
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
