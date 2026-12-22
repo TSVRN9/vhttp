@@ -520,7 +520,7 @@ proof fn lemma_mid(m: MirCrate, pol: Policy, b: Body, ns: Seq<Node>, q: Rho, t: 
 
 // ---- arenas ----
 
-proof fn lemma_ok_ext(m: MirCrate, pol: Policy, b: Body, a1: Arena, a2: Arena, q: Rho, t: MT, pre: Seq<Event>, o: Out, fuel: nat, lt: bool)
+pub proof fn lemma_ok_ext(m: MirCrate, pol: Policy, b: Body, a1: Arena, a2: Arena, q: Rho, t: MT, pre: Seq<Event>, o: Out, fuel: nat, lt: bool)
     requires ext(a1, a2), mt_in(a1.ns@, t), mt_ok(m, pol, b, a1.ns@, q, t, pre, o, fuel, lt),
     ensures mt_ok(m, pol, b, a2.ns@, q, t, pre, o, fuel, lt),
 {
@@ -984,7 +984,7 @@ fn mt_sw(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fa
         let t = if w != 0 {
             let g = sf_clone(f);
             let t = match mt(x, b, stops, a, facts, g, to, false, fuel) { Some(t) => t, None => return None };
-            proof { lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, fs0, *f, g, a.ns@, t); }
+            proof { lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, fs0, *f, g, a.ns@, t, false); }
             t
         } else {
             match mt_sw(x, b, stops, a, facts, f, d, br, k + 1, other, fuel) { Some(t) => t, None => return None }
@@ -1006,7 +1006,7 @@ fn mt_sw(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fa
     let ghost a2 = *a;
     proof {
         assert(facts@ =~= fs0);
-        lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, g1, *f, g, a2.ns@, t1);
+        lemma_same_frame(*x.m, *x.pol, *b, to as nat, a1.ns@, g1, *f, g, a2.ns@, t1, false);
         lemma_facts_ext(a1, a2, fs0);
         lemma_sframe_ext(a1, a2, *f);
     }
@@ -1030,16 +1030,16 @@ fn mt_sw(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fa
 }
 
 /// Frames that denote the same have the same paths.
-proof fn lemma_same_frame(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>, facts: Seq<Fact>, f: SF, g: SF, n1: Seq<Node>, t: MT)
-    requires mt_right(m, pol, b, bb, ns, facts, g, n1, t, false), forall|q: Rho| #[trigger] sframe(ns, q, g) == sframe(ns, q, f),
-    ensures mt_right(m, pol, b, bb, ns, facts, f, n1, t, false),
+pub proof fn lemma_same_frame(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>, facts: Seq<Fact>, f: SF, g: SF, n1: Seq<Node>, t: MT, lt: bool)
+    requires mt_right(m, pol, b, bb, ns, facts, g, n1, t, lt), forall|q: Rho| #[trigger] sframe(ns, q, g) == sframe(ns, q, f),
+    ensures mt_right(m, pol, b, bb, ns, facts, f, n1, t, lt),
 {
     hide(mt_ok);
     hide(sframe);
     assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
-        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), fuel, false) by {
+        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), fuel, lt) by {
         assert(sframe(ns, q, g) == sframe(ns, q, f));
-        assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(ns, q, g), fuel), fuel, false));
+        assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(ns, q, g), fuel), fuel, lt));
     }
 }
 
@@ -1049,7 +1049,7 @@ proof fn lemma_sw_none(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64
 {
     hide(mt_ok);
     hide(sframe);
-    lemma_same_frame(m, pol, b, other as nat, ns, facts, f, g, n1, t);
+    lemma_same_frame(m, pol, b, other as nat, ns, facts, f, g, n1, t, false);
     assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
         mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, sw_to(br, other, val(ns, q, d)) as nat, sframe(ns, q, f), fuel), fuel, false) by {
         assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, other as nat, sframe(ns, q, f), fuel), fuel, false));

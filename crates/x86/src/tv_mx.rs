@@ -74,7 +74,7 @@ pub open spec fn mx_right(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact
 
 pub open spec fn cuts_in(cuts: Seq<Cut>, stk: u64) -> bool { forall|c: int| 0 <= c < cuts.len() ==> cut_in(#[trigger] cuts[c], stk) }
 
-proof fn lemma_lands_ext(a: Arena, b: Arena, z: Fix, cx: Cx, cuts: Seq<Cut>, q: Rho, lay: Layout, s0: MState, g: SF, at: Option<usize>, w: XT, s: MState)
+pub proof fn lemma_lands_ext(a: Arena, b: Arena, z: Fix, cx: Cx, cuts: Seq<Cut>, q: Rho, lay: Layout, s0: MState, g: SF, at: Option<usize>, w: XT, s: MState)
     requires ext(a, b), xt_in(a.ns@, w), sf_in(a.ns@, g), lands(z, cx, cuts, a.ns@, q, lay, s0, g, at, w, s),
     ensures lands(z, cx, cuts, b.ns@, q, lay, s0, g, at, w, s),
 {
@@ -395,7 +395,7 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
 
 // ---- the explorer ----
 
-fn ms_clone(m: &MS, pc: u64) -> (r: MS)
+pub fn ms_clone(m: &MS, pc: u64) -> (r: MS)
     ensures r.g@ == m.g@, r.fl == m.fl, r.stk@ == m.stk@, r.pc == pc,
 {
     let mut g: Vec<usize> = Vec::new();
