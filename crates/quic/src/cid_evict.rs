@@ -134,15 +134,17 @@ impl EvictedCids {
             old(bud).n() - final(bud).n() <= EVICT_GONE_CAP as nat,
             r == self.gone_spec(s),
     {
-        tick(Tracked(bud), EVICT_GONE_CAP as u64);
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
-                old(bud).n() - bud.n() <= EVICT_GONE_CAP as nat,
+                self.gone@.len() <= EVICT_GONE_CAP,
+                old(bud).n() >= EVICT_GONE_CAP as nat,
+                old(bud).n() - bud.n() == i,
                 i <= self.gone@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] self.gone@[j]).0 <= s < self.gone@[j].1),
             decreases self.gone@.len() - i,
         {
+            tick(Tracked(bud), 1);
             if self.gone[i].0 <= s && s < self.gone[i].1 {
                 assert(self.gone@[i as int].0 <= s);
                 return true;
