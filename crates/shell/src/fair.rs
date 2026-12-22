@@ -20,11 +20,11 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
+use crate::compose::{all_sent, dispatch_hist, explained, extends, lemma_extends_trans, slot_tail};
 #[cfg(verus_keep_ghost)]
 use crate::wake::{timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
-use crate::wire::reads_of;
+use crate::wire::{reads_of, tallies, Came, Seen};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
@@ -844,6 +844,84 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
     }
     let q = lemma_run_push(r, v0, an, t, v1, zn);
     reveal(run_step);
+    q
+}
+
+/// The history's clock reads are the `Io`'s.
+pub proof fn lemma_reads_tied(a: Seen, h: Seq<Ev>, w: Seq<Came>)
+    ensures
+        tallies(a, h, w) ==> a.reads == reads_of(h),
+{
+    reveal(tallies);
+}
+
+/// One more turn, whole: from `v0` through its observations (`v2`), its unit (`v3`) and its transmit to `v4`, over the runs that
+/// explain each.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sched_turn(
+    r: Run,
+    run0: Seq<SpecServer>,
+    run2: Seq<SpecServer>,
+    run3: Seq<SpecServer>,
+    run4: Seq<SpecServer>,
+    units4: Seq<Unit>,
+    v0: SpecServer,
+    v2: SpecServer,
+    v3: SpecServer,
+    v4: SpecServer,
+    e1: Ev,
+    e2: Ev,
+    now: u64,
+    pool: Seq<u8>,
+    t: Turn,
+    touched: Option<ConnId>,
+    an: bool,
+    zn: bool,
+) -> (q: Run)
+    requires
+        run_at(r, v0, an),
+        woven(r, run0),
+        extends(run0, run2) && extends(run2, run3) && extends(run3, run4),
+        explained(v4, run4, units4),
+        view_sound(v4),
+        v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
+        e1 matches Ev::Clock { now: at, .. } && at == now,
+        e2 == (Ev::Rand { bytes: pool }),
+        unit_tied(v2, now, pool, t, touched, v3),
+        v4.last_now == now,
+        v4.hist.len() >= v3.hist.len(),
+        v4.hist.take(v3.hist.len() as int) == v3.hist,
+        all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
+        match touched {
+            Some(c) => sent_ok(v3, c, now, v4),
+            None => v4 == v3,
+        },
+        turn_fair(v0.backlog, an, timer_due(v0, now), t, t.mid, zn),
+        ring_grew(t.mid, v4.backlog),
+        turn_events_ok(v0.hist, v4.hist, v0.last_now),
+        sleep_ok(v0, t.ask),
+        timer_due(v0, now) && now < u64::MAX ==> woke_ok(v0, v4),
+    ensures
+        run_at(q, v4, zn),
+        run_step(r, q, timer_due(v0, now)),
+        q.ts.last() == t,
+        turn_tied(v0, v4, t),
+        asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
+        backlog_served(q),
+        socket_asked(q),
+        woven(q, run4),
+        sched_real(q, v4),
+        placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) ==> placed(q),
+{
+    lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, pool, t, touched);
+    let q = lemma_sched_push(r, v0, an, t, v4, zn);
+    lemma_extends_trans(run0, run2, run3);
+    lemma_extends_trans(run0, run3, run4);
+    lemma_woven_push(r, q, run0, run4, units4, v4);
+    if placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) {
+        reveal(run_step);
+        lemma_placed_push(r, q, v0, an);
+    }
     q
 }
 

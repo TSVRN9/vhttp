@@ -371,16 +371,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let ghost mut sched2 = sched@;
         proof {
-            lemma_turn_tied(v0, v2, v3, v4, e1, e2, now, p0, last, touched);
-            sched2 = lemma_sched_push(sched@, v0, dgrams_next, last, v4, dgrams_next2);
-            lemma_extends_trans(run@, run2, run3);
-            lemma_extends_trans(run@, run3, run4);
-            lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
-            if placed(sched@) && tallies(old(io).seen(), v0.hist, s.held_spec()) {
-                reveal(run_step);
-                reveal(tallies);
-                lemma_placed_push(sched@, sched2, v0, dgrams_next);
-            }
+            sched2 = lemma_sched_turn(
+                sched@, run@, run2, run3, run4, units4, v0, v2, v3, v4, e1, e2, now, p0, last, touched, dgrams_next, dgrams_next2,
+            );
+            lemma_reads_tied(old(io).seen(), v0.hist, s.held_spec());
         }
         Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
