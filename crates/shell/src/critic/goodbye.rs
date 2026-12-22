@@ -223,8 +223,9 @@ proof fn lemma_sleeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Se
     requires
         parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
     ensures
-        asleep_ok(h.take(5), cfg, l, l.acts.take(3), Some((read + first_closing()) as u64)),
+        asleep_fine(h.take(5), cfg, l, l.acts.take(3), Some((read + first_closing()) as u64)),
 {
+    reveal(asleep_fine);
     let g = h.take(5);
     assert(alert_first(g, cfg, l, p, ch, read, pool, from, d, w));
     lemma_closed(g, cfg, l, p, ch, read, pool, from, d, w);
@@ -354,29 +355,57 @@ proof fn lemma_parted_ticks(l: Life)
     assert(l.acts[3] == (Act::Tick { at: 5 }));
 }
 
-proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: u64)
+/// `life_ok`'s clauses about clock reads.
+pub open spec fn ticks_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(l, at) is Some
+    &&& forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_fine(h.take(at), cfg, l, a, until)))
+}
+
+#[verifier::opaque]
+pub open spec fn asleep_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    asleep_ok(h, cfg, l, a, until)
+}
+
+proof fn lemma_parted_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: u64)
     requires
         h.len() == 6,
         h[1] matches Ev::Clock { slept, .. } && slept is None,
         !(h[0] is Clock) && !(h[2] is Clock) && !(h[3] is Clock) && !(h[4] is Clock),
         h[5] matches Ev::Clock { slept, .. } && slept == Some(Some(e)),
-        l.acts.len() == 5,
-        forall|i: int| 0 <= i < 5 && i != 3 ==> !((#[trigger] l.acts[i]) is Tick),
         born(l) == 3,
         until_tick(l, 5) == Some(l.acts.take(3)),
-        asleep_ok(h.take(5), cfg, l, l.acts.take(3), Some(e)),
+        asleep_fine(h.take(5), cfg, l, l.acts.take(3), Some(e)),
+    ensures
+        ticks_fine(h, cfg, l),
+{
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Clock implies at == 1 || at == 5 by {
+        assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4 || at == 5);
+    }
+}
+
+proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        ticks_fine(h, cfg, l),
+        l.acts.len() == 5,
+        forall|i: int| 0 <= i < 5 && i != 3 ==> !((#[trigger] l.acts[i]) is Tick),
         tokens_fine(h, l),
         acts_fine(h, cfg, l),
     ensures
         life_fine(h, cfg, l),
 {
-    reveal(life_fine);
-    reveal(acts_fine);
-    reveal(act_fine);
-    reveal(tokens_fine);
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Clock implies at == 1 || at == 5 by {
-        assert(at == 0 || at == 1 || at == 2 || at == 3 || at == 4 || at == 5);
+    assert(tokens_ok(h, l)) by {
+        reveal(tokens_fine);
     }
+    assert forall|i: int| 0 <= i < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
+        reveal(acts_fine);
+        reveal(act_fine);
+    }
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at)
+        matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until))) by {
+        reveal(asleep_fine);
+    }
+    reveal(life_fine);
 }
 
 proof fn lemma_parted_events(h: Seq<Ev>)
@@ -451,7 +480,8 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);
     lemma_parted_ticks(l);
     lemma_sleeps(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_parted_life(h, cfg, l, (read + first_closing()) as u64);
+    lemma_parted_wakes(h, cfg, l, (read + first_closing()) as u64);
+    lemma_parted_life(h, cfg, l);
     lemma_parted_heard(h, cfg, ls, p);
     lemma_parted_accounts(h, cfg, l, ls);
 }
@@ -475,7 +505,7 @@ pub proof fn lemma_good_end(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8
     lemma_good_end_to(cfg, read, later, pool, from, a_datagram(ch), a_plain(ch), ch, 1200);
 }
 
-proof fn lemma_c_parted(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>)
+proof fn lemma_c_parted(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, w: Seq<u8>)
     requires
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
@@ -486,11 +516,19 @@ proof fn lemma_c_parted(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8>, f
         server_tp_wf(b_params(cfg, pool, p.dcid)),
         long_enough(read, later),
     ensures
-        parted(c_run(cfg, read, later, pool, from, p, d), cfg, c_life(cfg, p, ch, pool), p, ch, read, later, pool, from, d, rfc_protect_g(
-            b_close(pool, p.scid),
-            rfc_initial_keys(p.dcid).tx,
-            false,
-        )),
+        parted(
+            answered_run(cfg, read, pool, from, d, w).push(woken(read, later)),
+            cfg,
+            c_life(cfg, p, ch, pool),
+            p,
+            ch,
+            read,
+            later,
+            pool,
+            from,
+            d,
+            w,
+        ),
 {
 }
 
@@ -512,7 +550,7 @@ proof fn lemma_good_end_to(cfg: SpecConfig, read: u64, later: u64, pool: Seq<u8>
     let w = rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false);
     let l = c_life(cfg, p, ch, pool);
     lemma_b_sealed(pool, p);
-    lemma_c_parted(cfg, read, later, pool, from, d, p, ch);
+    lemma_c_parted(cfg, read, later, pool, from, d, p, ch, w);
     lemma_parted_run(c_run(cfg, read, later, pool, from, p, d), cfg, l, Seq::empty().push(l), p, ch, read, later, pool, from, d, w, n);
 }
 

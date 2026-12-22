@@ -88,11 +88,14 @@ pub open spec fn b_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
     }
 }
 
-/// The history: `hello`'s and the answer.
+/// The history: `hello`'s and the answer `w`.
+pub open spec fn answered_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>) -> Seq<Ev> {
+    a_run(cfg, read, pool, from, d).push(Ev::Sent { now: read, to: from, bytes: w, ok: true })
+}
+
+/// That history, the answer being the packet `b_close`, protected.
 pub open spec fn b_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, p: SpecPlain, d: Seq<u8>) -> Seq<Ev> {
-    a_run(cfg, read, pool, from, d).push(
-        Ev::Sent { now: read, to: from, bytes: rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false), ok: true },
-    )
+    answered_run(cfg, read, pool, from, d, rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false))
 }
 
 /// What the lemmas below need of the history and the packet, the datagram `d` left as it is: this run, or a longer one that
@@ -977,7 +980,7 @@ pub proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
     reveal(sealed_as);
 }
 
-proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>)
+proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, w: Seq<u8>)
     requires
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
@@ -987,7 +990,7 @@ proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
         p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
         server_tp_wf(b_params(cfg, pool, p.dcid)),
     ensures
-        alerted(b_run(cfg, read, pool, from, p, d), cfg, b_life(cfg, p, ch, pool), p, ch, read, pool, from, d, rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false)),
+        alerted(answered_run(cfg, read, pool, from, d, w), cfg, b_life(cfg, p, ch, pool), p, ch, read, pool, from, d, w),
 {
 }
 
@@ -1008,7 +1011,7 @@ proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Ad
     let w = rfc_protect_g(b_close(pool, p.scid), rfc_initial_keys(p.dcid).tx, false);
     let l = b_life(cfg, p, ch, pool);
     lemma_b_sealed(pool, p);
-    lemma_b_alerted(cfg, read, pool, from, d, p, ch);
+    lemma_b_alerted(cfg, read, pool, from, d, p, ch, w);
     lemma_alert_run(b_run(cfg, read, pool, from, p, d), cfg, l, Seq::empty().push(l), p, ch, read, pool, from, d, w, n);
 }
 
