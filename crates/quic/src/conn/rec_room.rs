@@ -129,7 +129,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         };
         if b.next + 1 >= b.records.len() && live && b.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
-            assert(w == pc_apply(done, b.records, mad));
+            assert(w == pc_apply(done, b.records, b.floor, mad));
             assert forall|q: PathId| #[trigger] v.rtt.contains_key(q) implies w.rtt.contains_key(q) && w.rtt[q].smoothed
                 == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
                 assert(done.rtt == v.rtt);
@@ -309,6 +309,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             Connection::freed_frame(*old(self), *final(self)),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             rs_freed(old(self).rs, final(self).rs),
@@ -398,6 +399,7 @@ impl Connection {
             o.wf(),
             m.wf(),
             Connection::freed_frame(o, m),
+            !(o.phase_spec() is Open) ==> m == o,
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),

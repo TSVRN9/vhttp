@@ -43,6 +43,7 @@ use crate::datagram::plain_wf;
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
+use crate::h3s_ans::*;
 use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_bytes::*;
@@ -181,6 +182,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         old(b).n() >= x_start(),
     ensures
         final(g).wf(),
+        h3s_talked(old(g).emitted@, old(g).heard@, final(g).emitted@, final(g).heard@),
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
         final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
@@ -204,6 +206,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     proof {
         lemma_conn_cost_values();
         lemma_pump_kept_refl(c0);
+        lemma_talked_refl(e0, g.heard@);
         lemma_path_refl(p0);
         g.conn.lemma_wf();
     }
@@ -254,7 +257,10 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         assert(outs_view(outs@)[0] == outs@[0]@);
     }
     g.started = true;
-    g.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
+    g.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
+    proof {
+        lemma_ans_other_ids(c0, h0, h1, g.es@, Seq::empty(), e0, g.heard@, outs_view(outs@), 3);
+    }
     let mut outs = outs;
     let o = outs.replace(0, Output::CloseConnection { code: 0 });
     // `outs` drops at the end of this fn: its one slot visited and its buffer freed (`cap() + 1`, ruling 13).
@@ -375,6 +381,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(ev0.len() == c0.streams.events.len());
             lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x45_0000 * ev0.len());
             lemma_pump_kept_refl(c0);
+            lemma_talked_refl(v0.emitted, v0.heard);
             lemma_path_refl(v0.pending);
         }
         let mut cl = false;
@@ -384,6 +391,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c1 = self.conn.view();
         let ghost h1 = self.h3.view();
         let ghost p1 = self.pend.view();
+        let ghost em1 = self.emitted@;
+        let ghost hd1 = self.heard@;
         let ghost path1 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p1, path);
         let ghost n1 = b.n();
         proof {
@@ -403,6 +412,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
                 lemma_unfold_v_events_spec(c2);
                 lemma_g_poll(c1, c2, h1, self.es@, p1);
+                lemma_ans_poll(c1, c2, h1, self.es@, em1, hd1);
                 lemma_pump_kept_poll(c1, c2, Seq::empty(), evs@);
                 assert(evs@.len() <= EV_CAP);
             }
@@ -427,6 +437,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             app = CapVec::new(0);
             proof {
                 lemma_pump_kept_refl(c1);
+                lemma_talked_refl(em1, hd1);
                 lemma_path_refl(p1);
                 assert(app_grew(Seq::empty(), app@));
             }
@@ -438,6 +449,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let path2 = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(p1, p3, path);
             lemma_path_cat(v0.pending, p1, p3, path1, path2);
             lemma_pump_kept_trans(c3, c1, c0);
+            lemma_talked_trans(v0.emitted, v0.heard, em1, hd1, self.emitted@, self.heard@);
         }
         let ghost pathx = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p3, path);
         let att = self.flush(Tracked(b));

@@ -182,6 +182,72 @@ pub proof fn lemma_cost_turn(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64, r0: Res, r
     }
 }
 
+/// A longer stretch has carried at least the bytes of its prefix.
+proof fn lemma_bytes_prefix(h: Seq<Ev>, n: int)
+    requires
+        0 <= n <= h.len(),
+    ensures
+        recv_bytes(h.take(n)) <= recv_bytes(h),
+        sent_bytes(h.take(n)) <= sent_bytes(h),
+    decreases h.len(),
+{
+    if n == h.len() {
+        assert(h.take(n) =~= h);
+    } else {
+        let p = h.drop_last();
+        lemma_bytes_prefix(p, n);
+        assert(p.take(n) =~= h.take(n));
+    }
+}
+
+/// G for a history that grew without a clock read (`Server::stop`, `Server::part`): no turn more, and the last one's
+/// stretch only longer.
+pub proof fn lemma_cost_more(h0: Seq<Ev>, h1: Seq<Ev>, r: Res)
+    requires
+        cost_ok(h0, r),
+        h0.len() <= h1.len(),
+        h1.take(h0.len() as int) == h0,
+        forall|i: int| h0.len() <= i < h1.len() ==> !(#[trigger] h1[i] is Clock),
+    ensures
+        cost_ok(h1, r),
+{
+    let n = h0.len() as int;
+    let c = clocks(h0);
+    lemma_clocks_rest(h1, n);
+    lemma_clocks_in(h0);
+    assert forall|i: int| 0 <= i < r.steps.len() implies #[trigger] r.steps[i] <= x_turn(
+        recv_bytes(turn_of(h1, i)),
+        sent_bytes(turn_of(h1, i)),
+        n_max(),
+    ) by {
+        assert(0 <= c[i] < n);
+        if i + 1 < c.len() {
+            assert(0 <= c[i + 1] < n);
+            assert(c[i] < c[i + 1]);
+            assert(h1.take(n).subrange(c[i], c[i + 1]) =~= h1.subrange(c[i], c[i + 1]));
+        } else {
+            let t = turn_of(h1, i);
+            assert(t.take(n - c[i]) =~= h1.take(n).subrange(c[i], n));
+            lemma_bytes_prefix(t, n - c[i]);
+            lemma_x_turn_bytes(turn_of(h0, i), t);
+        }
+    }
+}
+
+proof fn lemma_x_turn_bytes(a: Seq<Ev>, b: Seq<Ev>)
+    requires
+        recv_bytes(a) <= recv_bytes(b),
+        sent_bytes(a) <= sent_bytes(b),
+    ensures
+        x_turn(recv_bytes(a), sent_bytes(a), n_max()) <= x_turn(recv_bytes(b), sent_bytes(b), n_max()),
+{
+    let (x, y, k) = (recv_bytes(a) + sent_bytes(a) + 1, recv_bytes(b) + sent_bytes(b) + 1, c_turn_byte());
+    assert(k * x <= k * y) by (nonlinear_arith)
+        requires
+            x <= y,
+    ;
+}
+
 /// A history with no clock read has had no turn.
 pub proof fn lemma_cost_boot(h: Seq<Ev>, r: Res)
     requires

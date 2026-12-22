@@ -9,9 +9,12 @@ use super::conn_step::*;
 use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
-use crate::aead::SpecKeyPair;
+use crate::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use crate::cid::LOCAL_CID_LEN;
 use crate::datagram::{PathId, SpecPlain};
+use crate::codes::{MAX_CID_LEN, MIN_INITIAL_DATAGRAM};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handshake::local_tp_ok;
 use crate::header::{LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::header::{rfc_header, rfc_long_header};
@@ -154,7 +157,46 @@ pub open spec fn accept_mid(
     &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
 }
 
-/// What `accept_datagram` returned: no connection, or one reached by `accept_mid`.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+//# A server MUST discard an Initial packet that is carried in a UDP
+//# datagram with a payload that is smaller than the smallest allowed
+//# maximum datagram size of 1200 bytes.
+/// The only reasons a client's datagram `d` makes no connection under `keys`: it does not start with an Initial; it is longer
+/// than a UDP payload or shorter than 1200 bytes; no packet of it opens; the first that does is not an Initial, is for another
+/// connection ID than the first header's, or has connection IDs of a length RFC 9000 forbids (§7.2, §17.2); or our own
+/// transport parameters `tp` are not ones we can run (`local_tp_ok`).
+#[verifier::opaque]
+pub open spec fn allowed_accept_err(d: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>) -> bool {
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);  // rfc-quantity: seq!: the largest packet number received in each space, none before the first datagram (RFC 9000 §17.1)
+    let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    ||| !(rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }))
+    ||| d.len() > MAX_UDP_PAYLOAD || d.len() < MIN_INITIAL_DATAGRAM
+    ||| rx.packets.len() == 0 && rx.error is None
+    ||| !(p.kind is Initial)
+    ||| rfc_long_header(d) matches Some(SpecHeader::Long { dcid, .. }) && p.dcid != dcid
+    ||| p.dcid.len() < 8 || p.dcid.len() > MAX_CID_LEN || p.scid.len() > MAX_CID_LEN
+    ||| !local_tp_ok(tp@)
+}
+
+/// Non-vacuity: a datagram of 1200 bytes whose one packet opens as an Initial for its header's 8-byte connection ID is not
+/// refused; one byte less is.
+pub proof fn lemma_allowed_accept_err_rejects(d: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>)
+    ensures
+        ({
+            let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+            d.len() == 1200 && rx.packets.len() > 0 && rx.packets[0].kind is Initial && rx.packets[0].dcid.len() == 8
+                && rx.packets[0].scid.len() == 0 && local_tp_ok(tp@) && (rfc_long_header(d) matches Some(
+                SpecHeader::Long { ty: LongType::Initial, dcid, .. },
+            ) && dcid == rx.packets[0].dcid)
+        }) ==> !allowed_accept_err(d, tp, keys),
+        d.len() == 1199 ==> allowed_accept_err(d, tp, keys),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_long_header);
+    reveal(allowed_accept_err);
+}
+
+/// What `accept_datagram` returned: no connection, for one of `allowed_accept_err`'s reasons, or one reached by `accept_mid`.
 #[verifier::opaque]
 pub open spec fn accept_datagram_step(
     d: Seq<u8>,
@@ -165,7 +207,10 @@ pub open spec fn accept_datagram_step(
     keys: Seq<Option<SpecKeyPair>>,
     r: Option<SpecConn>,
 ) -> bool {
-    r matches Some(c) ==> exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c)
+    match r {
+        Some(c) => exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c),
+        None => allowed_accept_err(d, local_tp, keys),
+    }
 }
 
 } // verus!

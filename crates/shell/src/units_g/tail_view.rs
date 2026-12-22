@@ -10,7 +10,7 @@ use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use crate::units::{hs_armed, hs_slot_ok, units_inv};
+use crate::units::{hs_armed, hs_slot_ok, units_inv, work_due};
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_step_remove_conn;
 #[cfg(verus_keep_ghost)]
@@ -68,7 +68,7 @@ pub open spec fn tail_views(
 /// `base` against the view `old` before the unit: every other slot and timer and the settings unchanged, slot `c`
 /// present (new or not), its size the slot count.
 pub open spec fn base_ok(old: SpecServer, base: SpecServer, c: ConnId) -> bool {
-    &&& base.cfg == old.cfg && base.last_now == old.last_now
+    &&& base.cfg == old.cfg && base.stop == old.stop && base.last_now == old.last_now
     &&& base.slots.contains_key(c)
     &&& base.slots.dom() == old.slots.dom().insert(c)
     &&& base.slots.dom().len() <= MAX_CONNS
@@ -227,9 +227,9 @@ pub proof fn lemma_tail_end(
         qs.len() > 0 && qs.len() == ts.len(),
         base.slots[c].mem <= mem_conn(),
         forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
-        forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && old.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+        forall|d: ConnId| #[trigger] old.slots.contains_key(d) && d != c && work_due(old.slots[d].q)
             ==> base.backlog.contains(d),
-        !drop && qs.last().v_conn_spec().v_phase_spec() is Closed ==> base.backlog.contains(c),
+        !drop && work_due(qs.last()) ==> base.backlog.contains(c),
         drop ==> !base.timers.contains_key(c) && !base.backlog.contains(c),
         !drop ==> hs_slot_ok(SpecSlot { q: qs.last(), ..base.slots[c] }, c, base.timers),
     ensures
@@ -285,7 +285,7 @@ pub proof fn lemma_tail_end(
             assert(base.backlog.contains(base.backlog[i]));
         }
     }
-    assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) && w.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+    assert forall|d: ConnId| #[trigger] w.slots.contains_key(d) && work_due(w.slots[d].q)
         implies w.backlog.contains(d) by {
         if d != c {
             assert(old.slots.contains_key(d));

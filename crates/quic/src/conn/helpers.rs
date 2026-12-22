@@ -718,9 +718,9 @@ pub open spec fn c_free() -> nat {
     3 * c_free_one()
 }
 
-/// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets.
+/// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets, or the mark that nothing is left.
 pub open spec fn c_tx() -> nat {
-    c_free() + c_tx_one()
+    c_free() + c_tx_one() + 2 * crate::api::cost::x_rec(0)
 }
 
 /// The record's part as a number.
@@ -779,7 +779,7 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!
