@@ -2145,6 +2145,30 @@ impl Connection {
         rr
     }
 
+    /// A frame of the 1-RTT space alone is refused by that space's rule (split from `on_frame_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_frame_err_level(&self, k: PacketKind, dcid: Seq<u8>, f: SpecFrame)
+        requires
+            self.wf(),
+            k is OneRtt ==> self.complete,
+            frame_wf(f),
+            frame_permitted(spec_frame_type(f), k),
+            is_stream_layer_frame(f) ==> k is OneRtt,
+        ensures
+            forall|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(self.rx_limits(k), dcid, f, c) ==> {
+                &&& f is NewConnectionId || f is RetireConnectionId ==> super::rx_frames::allowed_conn_frame_err(
+                    self.rx_limits(PacketKind::OneRtt),
+                    dcid,
+                    f,
+                    c,
+                )
+                &&& is_stream_layer_frame(f) ==> super::rx_frames::allowed_conn_stream_err(self.streams->0, f, c)
+            },
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_frame_b(
         &mut self,
@@ -2289,13 +2313,7 @@ impl Connection {
             },
         };
         proof {
-            if exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c) {
-                let c = choose|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c);
-                assert(f@ is NewConnectionId || f@ is RetireConnectionId
-                    ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c));
-                assert(is_stream_layer_frame(f@)
-                    ==> super::rx_frames::allowed_conn_stream_err(old(self).streams->0, f@, c));
-            }
+            old(self).lemma_frame_err_level(k, dcid@, f@);
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
                 Connection::lemma_rx_cut(*old(self), *self);
