@@ -63,5 +63,11 @@ By `phase-db-engine`.
 | M8 | `check`: *proved*, `scrubbed` of the database at some moment. The others: *said* in `engine.md`, no contract makes a call succeed |
 | M9 | *Fixed.* The first model is as long as what the file has on the drive |
 | M10 | *Fixed.* Who lands goes first |
+| M11 | *Fixed.* `reopen` answers `Whole` or `Short`, and a session that is owed something gets one `Io` |
+| M12 | *Fixed.* A panic there is as one in any call: `Io`, `Closed` or `Stuck`, and nobody waits |
+| M13, M15, M16 | *Fixed.* Each answer names its own cause |
+| M14 | *Fixed.* The database and its number are read under one lock |
+| M17 | *Fixed.* Only its COMMIT may have to wait (`Session::firm`) |
+| M18 | *Fixed.* Such a call does not reach the database, and changes nothing there |
 
 Found while fixing them: a reader made just after a `run_lazy` could miss that commit, if a flight that left before it landed at the same time. `State::age` counts lazy calls too.

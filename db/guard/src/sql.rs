@@ -51,7 +51,7 @@ struct State {
     streak: u32,
     /// Reads that go before anybody who wants to be alone.
     first: u32,
-    /// How often the device came back, and whether a flush failed.
+    /// How often the device came back with all that had been written on the drive, and whether a flush failed.
     landed: u64,
     failed: bool,
     /// `Inner::shut` is closing it, or has.
@@ -167,7 +167,7 @@ impl Gate for Way {
         let mut s = self.0.state();
         s.out = false;
         s.landing = None;
-        s.landed += 1;
+        s.landed += u64::from(ok);
         s.failed |= !ok;
     }
 
@@ -277,7 +277,11 @@ impl<D: Disk> Inner<D> {
         }
         s.leader = Some(thread::current().id());
         drop(s);
-        let r = self.call(|db| db.depart()).and_then(|d| self.fly(d));
+        let r = self.call(|db| db.depart()).and_then(|d| self.fly(d)).map_err(|e| {
+            // it was not closed (`shut` leads when it does that), so its device failed in a commit
+            self.door.state().failed = true;
+            if matches!(e, Fail::Closed) { Fail::Store(DbError::Io) } else { e }
+        });
         self.resign();
         r
     }
@@ -300,30 +304,28 @@ impl<D: Disk> Inner<D> {
         })
     }
 
-    /// Closes the database, with all that had committed on the drive if that can be, and drops the device. `false`: a call that panicked has it. Who waits in `settle` learns how it went.
-    fn shut(&self) -> bool {
+    /// Closes the database, with all that had committed on the drive if that can be, and drops the device. `None`: a call that panicked has it. `false`: the flush failed. Who waits in `settle` learns it too.
+    fn shut(&self) -> Option<bool> {
         self.renew(None);
         let mut s = self.door.state();
         while s.leader.is_some() && !s.stuck {
             s = self.door.wait(s);
         }
         if s.stuck {
-            return false;
+            return None;
         }
         // so nobody flies, and no `settle` comes between closing and flushing
         s.leader = Some(thread::current().id());
         s.closing = true;
         drop(s);
-        let Some((mut sql, _)) = self.call(|db| db.close()) else { return false };
-        let ok = sql.sync().is_ok();
-        drop(sql);
+        let ok = self.call(|db| db.close().map(|(mut sql, _)| sql.sync().is_ok()))?;
         let mut s = self.door.state();
         s.shut = true;
         s.failed |= !ok;
         s.leader = None;
         drop(s);
         self.door.news.notify_all();
-        true
+        Some(ok)
     }
 
     /// Another may lead, if it was this thread.
@@ -347,16 +349,37 @@ impl<D: Disk> Drop for Inner<D> {
 }
 
 struct House<D: Disk> {
-    /// `None` after a `reopen` that failed.
-    now: RwLock<Option<Arc<Inner<D>>>>,
-    /// How often it was opened again.
+    now: RwLock<Now<D>>,
+    /// `Now::turn`, to look at without the lock.
     turn: AtomicU64,
 }
 
+struct Now<D: Disk> {
+    /// `None` after a `reopen` that failed.
+    db: Option<Arc<Inner<D>>>,
+    /// How often it was opened again.
+    turn: u64,
+    /// The flush before it was closed failed.
+    short: bool,
+}
+
 impl<D: Disk> House<D> {
-    fn now(&self) -> Result<Arc<Inner<D>>, Fail> {
-        self.now.read().unwrap_or_else(PoisonError::into_inner).clone().ok_or(Fail::Closed)
+    /// Waits for a `reopen` that is under way.
+    fn now(&self) -> Result<(Arc<Inner<D>>, u64), Fail> {
+        let now = self.now.read().unwrap_or_else(PoisonError::into_inner);
+        Ok((now.db.clone().ok_or(Fail::Closed)?, now.turn))
     }
+}
+
+/// What `Sql::reopen` did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reopened {
+    /// Every commit is there.
+    Whole,
+    /// The last flush failed, or the device had failed before. Commits that nobody but the caller of a `run_lazy` was told of may be gone, and so may those that were answered with `Io`.
+    Short,
+    /// Nothing: somebody else had opened it again.
+    Before,
 }
 
 /// Why `Sql::reopen` failed.
@@ -379,43 +402,59 @@ impl<D: Disk> Clone for Sql<D> {
 
 impl<D: Disk> Sql<D> {
     pub fn new(sql: session::Sql<D>) -> Self {
-        Sql(Arc::new(House { now: RwLock::new(Some(Inner::new(sql))), turn: AtomicU64::new(0) }))
+        Sql(Arc::new(House { now: RwLock::new(Now { db: Some(Inner::new(sql)), turn: 0, short: false }), turn: AtomicU64::new(0) }))
     }
 
     /// Closes the database, and goes on with the one that `open` opens: after `Io`, or to make its file longer after `Full`. The clones and the sessions stay good, and their calls wait meanwhile. A transaction
     /// that was open is rolled back, and its session answers `RolledBack` until it is told ROLLBACK; a `Reader` answers `Closed`. What `run_lazy` left is flushed before, if that can be.
     ///
-    /// `open` is called when the device was dropped. If it fails, all calls answer `Closed`, and this can be tried again.
-    pub fn reopen<E>(&self, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<(), Reopen<E>> {
+    /// `open` is called when the device was dropped, and must not use this database. If it fails, all calls answer `Closed`, and this can be tried again.
+    pub fn reopen<E>(&self, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
+        self.reopen_as(None, open)
+    }
+
+    /// How often it was opened again.
+    pub fn turn(&self) -> u64 {
+        self.0.turn.load(SeqCst)
+    }
+
+    /// `reopen`, unless that was done since `turn` was read: of many threads that all see the same failure, one opens the database.
+    pub fn reopen_since<E>(&self, turn: u64, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
+        self.reopen_as(Some(turn), open)
+    }
+
+    fn reopen_as<E>(&self, turn: Option<u64>, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
         let mut now = self.0.now.write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(old) = &*now {
-            if !old.shut() {
-                return Err(Reopen::Stuck);
-            }
+        if now.db.is_some() && turn.is_some_and(|t| t != now.turn) {
+            return Ok(Reopened::Before);
         }
-        *now = None;
-        self.0.turn.fetch_add(1, SeqCst);
-        *now = Some(Inner::new(open().map_err(Reopen::Open)?));
-        Ok(())
+        // if there is none, a call of this that failed has closed it
+        if let Some(old) = &now.db {
+            now.short = !old.shut().ok_or(Reopen::Stuck)?;
+        }
+        now.db = None;
+        now.turn += 1;
+        self.0.turn.store(now.turn, SeqCst);
+        now.db = Some(Inner::new(open().map_err(Reopen::Open)?));
+        Ok(if now.short { Reopened::Short } else { Reopened::Whole })
     }
 
     /// A connection: `BEGIN`, `COMMIT` and every other statement. Its calls wait for those of others, and for reads that are at the store just then.
     pub fn session(&self) -> Result<Session<D>, Fail> {
-        let turn = self.0.turn.load(SeqCst);
         // if it is closed just now, the first call moves on
-        let of = self.0.now()?;
+        let (of, turn) = self.0.now()?;
         let it = match of.call(|db| db.session()) {
             Err(_) if of.door.state().moved() => None,
             r => Some(r?),
         };
-        Ok(Session { it, of, house: self.0.clone(), turn, lost: false })
+        Ok(Session { it, of, house: self.0.clone(), turn, lost: false, owes: None, firm: false })
     }
 
     /// A snapshot for any number of statements that only read: every commit that was told to anybody before this call, and none that is not on the drive. Its statements wait for no flush,
     /// unless they need a page that is not in memory; nor does this, but for the first after a while.
     pub fn reader(&self) -> Result<Reader<D>, Fail> {
         loop {
-            let me = self.0.now()?;
+            let me = self.0.now()?.0;
             match Self::reader_of(&me) {
                 // `reopen` closed it just then
                 Err(Fail::Closed) if me.door.state().moved() => {}
@@ -452,15 +491,26 @@ impl<D: Disk> Sql<D> {
         Ok(Reader { it, of: me.clone() })
     }
 
-    /// Returns when all that has committed is on the drive: after `Session::run_lazy`.
+    /// Returns when all that has committed is on the drive. It knows of nothing before the last `reopen`, which says itself whether something was lost; `Session::sync` does.
     pub fn sync(&self) -> Result<(), Fail> {
-        self.0.now()?.settle()
+        loop {
+            let me = self.0.now()?.0;
+            let r = me.settle();
+            // `reopen` closed it just then, and flushed: `settle` knows how that went
+            if !matches!(r, Err(Fail::Closed)) || !me.door.state().moved() {
+                return r;
+            }
+        }
     }
 
     /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
     pub fn backup<E: Disk>(&self, dev: E, log: u64, most: usize) -> Result<session::Sql<E>, Stop> {
         use dbkv::api::Error;
-        let r = self.reader().map_err(|e| Stop::Source(if matches!(e, Fail::Store(_)) { Error::Full } else { Error::Closed }))?;
+        let r = self.reader().map_err(|e| Stop::Source(match e {
+            Fail::Store(DbError::Full) => Error::Full,
+            Fail::Store(_) => Error::Io,
+            _ => Error::Closed,
+        }))?;
         // only what reads the source is a call: a panic of `dev` is not its business
         let mut to = r.snap().copier(dev, log).map_err(Stop::Dest)?;
         loop {
@@ -475,20 +525,27 @@ impl<D: Disk> Sql<D> {
 
     /// Reads every page in use and returns the damaged ones, and how many were not read since the log still has them, while others go on. `None`: the device failed before.
     pub fn check(&self) -> Option<(Vec<Damage>, u64)> {
-        let me = self.0.now().ok()?;
-        let (mut bad, mut logged, mut from) = (Vec::new(), 0, Some(0));
-        while let Some(p) = from {
-            let s = me.call(|db| db.check(p, STEP))?;
-            bad.extend(s.bad);
-            logged += s.logged;
-            from = s.next;
+        'anew: loop {
+            let me = self.0.now().ok()?.0;
+            let (mut bad, mut logged, mut from) = (Vec::new(), 0, Some(0));
+            while let Some(p) = from {
+                let Some(s) = me.call(|db| db.check(p, STEP)) else {
+                    if me.door.state().moved() {
+                        continue 'anew;
+                    }
+                    return None;
+                };
+                bad.extend(s.bad);
+                logged += s.logged;
+                from = s.next;
+            }
+            return Some((bad, logged));
         }
-        Some((bad, logged))
     }
 
     /// Keeps about `pages` pages of 4 KiB in memory from now on, until `reopen`.
     pub fn set_cache(&self, pages: usize) {
-        if let Ok(me) = self.0.now() {
+        if let Ok((me, _)) = self.0.now() {
             me.call(|db| db.set_cache(pages));
         }
     }
@@ -500,17 +557,26 @@ pub struct Session<D: Disk> {
     it: Option<many::Session<D, Way>>,
     of: Arc<Inner<D>>,
     house: Arc<House<D>>,
-    /// `House::turn` before `of` was looked up.
+    /// `Now::turn` of `of`.
     turn: u64,
     /// `reopen` ended its transaction, and it was not told ROLLBACK or COMMIT since.
     lost: bool,
+    /// `State::landed` when `run_lazy` last returned, unless this session waited since: if nothing has landed after that, a crash or a `reopen` can take back what it did.
+    owes: Option<u64>,
+    /// It has waited since its open transaction began, and that sees no more than it saw then.
+    firm: bool,
 }
 
 impl<D: Disk> Session<D> {
     /// Runs one statement (`dbkv::session::Sql::run`). It returns when all that its answer rests on is on the drive, its own commit and those it saw. Sessions that
     /// commit at the same time share a flush.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
-        let ((r, late), off) = self.ask(sql, |it| it.run_off(sql, params), |r| ((r, false), None), |r| &r.0 .0)?;
+        let firm = self.firm;
+        // in a firm transaction only a COMMIT may have to wait, and it can do that by itself
+        let f = |_: &Inner<D>, it: &mut many::Session<D, Way>| if firm { (it.run_lazy(sql, params), None) } else { it.run_off(sql, params) };
+        let ((r, late), off) = self.ask(sql, f, |r| ((r, false), None), |r| &r.0 .0)?;
+        let open = self.it.as_ref().is_some_and(|it| !it.is_idle());
+        self.firm &= open;
         if let Some(d) = off {
             let home = self.of.fly(d);
             self.of.resign();
@@ -518,35 +584,56 @@ impl<D: Disk> Session<D> {
         } else if late {
             // it may have been told to lead, and could not depart
             self.of.resign();
-            if !matches!(r, Err(Fail::Closed)) {
-                self.of.settle()?;
+            // `Io`: whether it is there is seen when the database is open again. `Closed`: nothing was done
+            if self.firm || matches!(r, Err(Fail::Closed | Fail::Store(DbError::Io))) {
+                return r;
+            }
+            self.of.settle()?;
+        }
+        if !matches!(r, Err(Fail::Closed | Fail::Store(DbError::Io))) && !self.lost {
+            self.firm = open;
+            if late {
+                self.owes = None;
             }
         }
         r
     }
 
-    /// `run`, but it does not wait: a crash may take back what this commits, and what it saw of others, until `Sql::sync` or any later `run` that waited has returned. What is
-    /// taken back are always the last transactions, never one without all that committed after it.
+    /// `run`, but it does not wait: a crash may take back what this commits, and what it saw of others, until `Session::sync` or any later `run` that waited has returned. What is
+    /// taken back are always the last transactions, never one without all that committed after it. If `Sql::reopen` could not flush them, the next call of this session does nothing and says `Io`.
     pub fn run_lazy(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
-        // it would keep in memory what each of these changes
-        self.of.renew(None);
-        let r = self.ask(sql, |it| it.run_lazy(sql, params).0, |r| r, |r| r)?;
-        self.of.door.state().lazy += 1;
+        let f = |of: &Inner<D>, it: &mut many::Session<D, Way>| {
+            // it would keep in memory what each of these changes
+            of.renew(None);
+            let r = it.run_lazy(sql, params).0;
+            let mut s = of.door.state();
+            s.lazy += 1;
+            (r, Some(s.landed))
+        };
+        let (r, owes) = self.ask(sql, f, |r| (r, None), |r| &r.0)?;
+        self.owes = owes.or(self.owes);
+        self.firm = false;
         r
+    }
+
+    /// Returns when all that this session was told of is on the drive: after `run_lazy`.
+    pub fn sync(&mut self) -> Result<(), Fail> {
+        self.stay()?;
+        self.of.settle()?;
+        self.owes = None;
+        Ok(())
     }
 
     /// One call of this connection, on the database as it was opened last. `own` makes the answer when the call is not needed, `says` finds it.
     fn ask<R>(
         &mut self,
         sql: &[u8],
-        f: impl Fn(&mut many::Session<D, Way>) -> R,
+        f: impl Fn(&Inner<D>, &mut many::Session<D, Way>) -> R,
         own: impl Fn(Result<Out, Fail>) -> R,
         says: impl Fn(&R) -> &Result<Out, Fail>,
     ) -> Result<R, Fail> {
         loop {
-            if self.turn != self.house.turn.load(SeqCst) || self.it.is_none() {
-                self.move_in()?;
-            }
+            self.stay()?;
             if self.lost {
                 // as `session::Sql` answers after an error that ended the transaction
                 let k = read(sql).0;
@@ -554,7 +641,7 @@ impl<D: Disk> Session<D> {
                 return Ok(own(if matches!(k, Kind::Rollback) { Ok(Out::Done) } else { Err(Fail::RolledBack) }));
             }
             let it = self.it.as_mut().ok_or(Fail::Closed)?;
-            let r = self.of.call(|_| f(it));
+            let r = self.of.call(|_| f(&self.of, it));
             // `reopen` closed it before it came to the statement: nothing was done, so do it on the next one, when that is there
             let closed = matches!(says(&r), Err(Fail::Closed)) && self.of.door.state().moved();
             if !closed || self.house.now().is_err() {
@@ -563,24 +650,29 @@ impl<D: Disk> Session<D> {
         }
     }
 
-    /// A connection to the database that `reopen` opened.
-    fn move_in(&mut self) -> Result<(), Fail> {
-        let turn = self.house.turn.load(SeqCst);
-        if let Some(it) = self.it.take() {
-            self.lost |= !it.is_idle();
-            self.of.call(|_| it.end());
-        }
-        loop {
-            self.of = self.house.now()?;
-            match self.of.call(|db| db.session()) {
-                Err(_) if self.of.door.state().moved() => {}
-                r => {
-                    self.it = Some(r?);
-                    break;
+    /// Sees to it that this has a connection to the database that was opened last.
+    fn stay(&mut self) -> Result<(), Fail> {
+        while self.turn != self.house.turn.load(SeqCst) || self.it.is_none() {
+            if let Some(it) = self.it.take() {
+                self.lost |= !it.is_idle();
+                self.of.call(|_| it.end());
+            }
+            self.firm = false;
+            {
+                let s = self.of.door.state();
+                // what it did before the last landing is there, and after it too if the last flush went well
+                if self.owes.is_some_and(|n| s.failed && s.landed <= n) {
+                    self.owes = None;
+                    return Err(Fail::Store(DbError::Io));
                 }
             }
+            let (of, turn) = self.house.now()?;
+            (self.of, self.turn, self.owes) = (of, turn, None);
+            match self.of.call(|db| db.session()) {
+                Err(_) if self.of.door.state().moved() => {}
+                r => self.it = Some(r?),
+            }
         }
-        self.turn = turn;
         Ok(())
     }
 }
