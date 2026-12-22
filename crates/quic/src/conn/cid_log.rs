@@ -44,6 +44,21 @@ pub open spec fn conn_chals_by(o: SpecConn, n: SpecConn, cs: Seq<Seq<u8>>) -> bo
     issued_from(o.paths.paths.drawn_spec(), n.paths.paths.drawn_spec(), cs)
 }
 
+/// The spin bit `rand` draws.
+pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
+    rand[128] & 1 == 1
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# An
+//# endpoint that does not support this feature MUST disable it, as
+//# defined below.
+/// The spin bit a step leaves is the one before it or the op's own draw `b`, never the peer's: what §17.4 lets an
+/// endpoint that disables the feature send. A 1-RTT packet carries it (`dcid_unshared`).
+pub open spec fn conn_spin_by(o: SpecConn, n: SpecConn, b: bool) -> bool {
+    n.paths.spin == o.paths.spin || n.paths.spin == b
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -349,10 +364,13 @@ impl Connection {
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
         &&& c.paths.drawn_spec() == o.paths.drawn_spec()
+        &&& c.spin == o.spin
     }
 
-    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled, and the challenges started by `cs`'s only.
-    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>) -> bool {
+    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled, and the challenges started by `cs`'s only;
+    /// the spin bit kept or `sp`.
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>, sp: bool) -> bool {
+        &&& c.spin == o.spin || c.spin == sp
         &&& issued_from(o.issued_g@, c.issued_g@, ks)
         &&& issued_from(o.paths.drawn_spec(), c.paths.drawn_spec(), cs)
         &&& c.add_mark == o.add_mark
@@ -363,12 +381,12 @@ impl Connection {
     }
 
     /// `n9_from` composes (either step may be `n9_kept`).
-    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>, sp: bool)
         requires
-            Connection::n9_from(a, b, ks, cs) || Connection::n9_kept(a, b),
-            Connection::n9_from(b, c, ks, cs) || Connection::n9_kept(b, c),
+            Connection::n9_from(a, b, ks, cs, sp) || Connection::n9_kept(a, b),
+            Connection::n9_from(b, c, ks, cs, sp) || Connection::n9_kept(b, c),
         ensures
-            Connection::n9_from(a, c, ks, cs),
+            Connection::n9_from(a, c, ks, cs, sp),
     {
         if Connection::n9_kept(a, b) {
             assert(issued_from(a.issued_g@, b.issued_g@, ks));
@@ -383,14 +401,15 @@ impl Connection {
     }
 
     /// `conn_issued_by` from the fields, for an op that keeps `wf` and the poll marks.
-    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>, sp: bool)
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_from(c0, c1, ks, cs),
+            Connection::n9_from(c0, c1, ks, cs, sp),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
             conn_chals_by(c0.view_spec(), c1.view_spec(), cs),
+            conn_spin_by(c0.view_spec(), c1.view_spec(), sp),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();

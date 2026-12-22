@@ -493,7 +493,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
@@ -575,7 +575,7 @@ impl Connection {
         let r_rk = {
             self.discard_closed_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty(), Seq::empty()); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, Seq::empty(), Seq::empty(), false); }
         r_rk
     }
 
@@ -691,6 +691,8 @@ impl Connection {
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             // §8.2.1: the challenges started carry `rand`'s data.
             conn_chals_by(old(self).view_spec(), final(self).view_spec(), rand_chals(rand@)),
+            // §17.4: the spin bit is kept or drawn.
+            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -700,7 +702,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
         r_rk
     }
 
@@ -1490,7 +1492,7 @@ impl Connection {
             }),
             Connection::rs_kept(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1581,7 +1583,7 @@ impl Connection {
             Connection::rs_kept(o, *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
@@ -1651,7 +1653,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             Connection::pns_kept(*final(self), *old(self)),
     {
         proof { reveal(parts::wf_parts); }

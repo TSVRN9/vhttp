@@ -289,9 +289,12 @@ PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     # `dgram_fx` (api_spec/frame_fx.rs): what its packets and their frames did (RFC 9000 §12.2, §13.1).
     'on_datagram': ['conn_paths_within(old, new, path)', 'dgram_fx(old, new, path, datagram_len, packets)',
-                    'conn_chals_by(old, new, rand_chals(rand))'],
-    'on_timeout': ['conn_paths_kept(old, new)', 'conn_chals_by(old, new, rand_chals(rand))'],
-    'on_handshake_complete': ['conn_chals_by(old, new, rand_chals(rand))'],
+                    'conn_chals_by(old, new, rand_chals(rand))',
+                    'conn_spin_by(old, new, rand_spin(rand))'],
+    'on_timeout': ['conn_paths_kept(old, new)', 'conn_chals_by(old, new, rand_chals(rand))',
+                    'conn_spin_by(old, new, rand_spin(rand))'],
+    'on_handshake_complete': ['conn_chals_by(old, new, rand_chals(rand))',
+                    'conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_chals_by(old, new, Seq::empty())'],
 }
 # N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame

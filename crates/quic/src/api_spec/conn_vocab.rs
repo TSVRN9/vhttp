@@ -374,13 +374,14 @@ impl SpecConn {
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
     /// holds, shared only as the NAT-rebinding MAY allows. An Initial or Handshake packet goes to the Source Connection
-    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2).
+    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2). A 1-RTT packet's spin bit is
+    /// the connection's (`conn_spin_by`, §17.4).
     pub closed spec fn v_dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.v_dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            )
+            ) && d.packets[i].spin == self.paths.spin
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid
                 == self.hs.ids@.client_scid && d.packets[i].scid == self.hs.ids@.local_scid

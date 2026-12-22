@@ -66,7 +66,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
     {
         proof { reveal(parts::wf_parts); }
         match f {

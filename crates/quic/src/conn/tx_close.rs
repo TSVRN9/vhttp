@@ -65,6 +65,7 @@ impl Connection {
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
         &&& !(k is OneRtt) ==> p.scid == self.ids@.local_scid
+        &&& k is OneRtt ==> p.spin == self.spin
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1

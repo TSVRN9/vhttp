@@ -151,6 +151,7 @@ impl Connection {
         &&& self.out_log@ == o.out_log@
         &&& self.paths == o.paths
         &&& self.ids == o.ids
+        &&& self.spin == o.spin
         &&& self.lc == o.lc
         &&& self.complete == o.complete
         &&& self.live_i == o.live_i
@@ -293,6 +294,7 @@ impl Connection {
         &&& self.polled == o.polled
         &&& self.complete == o.complete
         &&& self.ids == o.ids
+        &&& self.spin == o.spin
     }
 
     pub(super) proof fn lemma_only_logged(&self, o: Connection)
@@ -405,6 +407,7 @@ impl Connection {
         &&& self.sent(p.kind).next_pn_spec() <= p.pn
         &&& p.dcid == self.tx_dcid()
         &&& !(p.kind is OneRtt) ==> p.dcid == self.ids@.client_scid && p.scid == self.ids@.local_scid
+        &&& p.kind is OneRtt ==> p.spin == self.spin
         &&& p.kind is OneRtt ==> self.complete
         &&& no_path_frames(p.frames)
         &&& forall|j: int|
@@ -417,6 +420,7 @@ impl Connection {
     pub(super) open(super) spec fn built_ok(&self, o: Connection, s: Seq<SpecOutPacket>) -> bool {
         &&& self.paths == o.paths
         &&& self.ids == o.ids
+        &&& self.spin == o.spin
         &&& self.lc == o.lc
         &&& self.complete == o.complete
         &&& self.live_i == o.live_i
@@ -505,11 +509,13 @@ impl Connection {
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
             !(p.kind is OneRtt) ==> p.scid == c.ids@.local_scid,
+            p.kind is OneRtt ==> p.spin == c.spin,
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
             self.paths == c.paths,
             self.ids == c.ids,
+            self.spin == c.spin,
             self.lc == c.lc,
             self.complete == c.complete,
             self.live_i == c.live_i,
@@ -685,6 +691,7 @@ impl Connection {
             d.path == o.paths.active_spec(),
             self.paths_charged(c, d.path),
             self.ids == c.ids,
+            self.spin == c.spin,
         ensures
             transmit_ok(o, *self, d),
             same_dcid(d),
@@ -737,6 +744,7 @@ impl Connection {
             d.path == o.paths.active_spec(),
             self.paths_charged(c, d.path),
             self.ids == c.ids,
+            self.spin == c.spin,
         ensures
             self.path_rules(o, d),
     {
@@ -756,7 +764,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) by {
+            ) && d.packets[i].spin == self.spin by {
                 assert(o.packet_built(d.packets[i]));
                 assert(self.paths.path(d.path).dcid == o.paths.path(d.path).dcid);
                 self.lemma_held(d.path, d.packets[i].dcid);
@@ -886,13 +894,14 @@ impl Connection {
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
     /// holds, shared only as the NAT-rebinding MAY allows. An Initial or Handshake packet goes to the Source Connection
-    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2).
+    /// ID of the client's first Initial, from the connection ID we issued with it (§7.2). A 1-RTT packet's spin bit is
+    /// the connection's (`conn_spin_by`, §17.4).
     pub open(super) spec fn dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            )
+            ) && d.packets[i].spin == self.spin
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid
                 == self.ids@.client_scid && d.packets[i].scid == self.ids@.local_scid

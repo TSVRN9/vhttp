@@ -1113,7 +1113,7 @@ impl Connection {
             marks_only(old(self).peer_cids, final(self).peer_cids),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1264,7 +1264,7 @@ impl Connection {
             // §8.2.3: the path whose outstanding challenge carried this data.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
             final(self).rs == old(self).rs,
@@ -1397,7 +1397,7 @@ impl Connection {
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1547,7 +1547,7 @@ impl Connection {
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1602,7 +1602,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1644,7 +1644,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1748,7 +1748,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1805,7 +1805,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1863,7 +1863,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_rx_quiet_trans(s0, s2, *self);
-            Connection::lemma_n9_trans(s0, s2, *self, rand_cids(rand@), rand_chals(rand@));
+            Connection::lemma_n9_trans(s0, s2, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
             self.lemma_grew_trans(s2, s0);
             assert(self.paths.has(path));
             assert forall|q: PathId|

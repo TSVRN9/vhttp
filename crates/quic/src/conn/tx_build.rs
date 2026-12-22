@@ -400,6 +400,7 @@ impl Connection {
             p@.kind is OneRtt,
             p@.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
             Some(p@.dcid) == self.paths.path(q).dcid,
+            p@.spin == self.spin,
             p@.frames == frames_view(fs@),
             p@.pn_len == pn_len,
             p@.padding == 0,
@@ -513,6 +514,7 @@ impl Connection {
             self.paths.path(q).responses.len() == 0,
             self.paths.path(q).responses_taken == o.paths.path(q).responses_taken + o.paths.path(q).responses,
             self.dcid_held(q, w.dcid),
+            w.spin == self.spin,
         ensures
             only_path_frames(d),
             o.challenges_recorded(d),
@@ -544,7 +546,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) by {
+            ) && d.packets[i].spin == self.spin by {
                 assert(d.packets[i] == w);
             }
         }
@@ -1234,6 +1236,7 @@ impl Connection {
             self.sent(k).next_pn_spec() == v.pn + 1,
             self.paths == c.paths,
             self.ids == c.ids,
+            self.spin == c.spin,
             self.lc == c.lc,
             self.complete == c.complete,
             self.live_i == c.live_i,

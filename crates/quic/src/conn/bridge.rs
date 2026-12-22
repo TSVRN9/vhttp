@@ -1488,6 +1488,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_paths_within(old.view_spec(), new.view_spec(), path),
         dgram_fx(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
         conn_chals_by(old.view_spec(), new.view_spec(), rand_chals(rand@)),
+        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
@@ -1514,6 +1515,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
         conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_chals_by(old.view_spec(), new.view_spec(), rand_chals(rand@)),
+        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
@@ -1584,6 +1586,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_chals_by(old.view_spec(), new.view_spec(), rand_chals(rand@)),
+        conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
