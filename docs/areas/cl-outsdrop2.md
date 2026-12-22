@@ -55,7 +55,8 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - **A label is worth what ties it to the run.** `pump_ran` gives states for the timer's and the work's units, and with a timer due
   some of them are free: a review met it with a server that took a connection out of the ring, never pumped it and put it back.
   So `woven` now says of the run's own steps between two views (`stretch`): at most one is a datagram's, a backlog step or a
-  stopping server's; it is there exactly if the label says so; and a backlog step is that of the connection named, at the ring's head.
+  stopping server's; one of the first two is there exactly if the label says so, one of the third only in an aside; and a backlog
+  step is that of the connection named, at the ring's head.
 - `ran` takes the place of `extends` in every step's ensures: the longer run, and which turn's steps it adds.
 
 ## Decisions (step 3)
@@ -75,6 +76,12 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - **A bad draw is read off the history** (`waits::bad_draw`): the bytes of the turn's `Rand` event gave no fresh connection IDs, or the
   same one in both pools. No label of the server's enters it.
 - 204 is twice `MAX_CONNS`: the last place of the ring, whose length is now part of `units_inv`.
-- The bound is in turns. What a turn costs is `x_turn` (rule 7), so in work it is at most `204 * X_TURN` between two bad draws. In time it
-  is nothing: `Io` promises no speed.
+- **Served means dealt with.** A review met the first statement with a server that pumped a connection and never answered its request, or
+  never dropped its closed slot. Now the backlog step's own views say it (`units::tail_served`, carried by `stretch`): the next request is
+  answered, unless none was due, and a slot whose connection is Closed is gone after it, unless a backlog is left.
+- For that the shell's calls after a unit run in another order: `retire` first, then the CID poll. Discarding the Initial keys gives up the
+  original DCID; polled before, that update stayed in the log and cost the closed slot one more visit.
+- The bound is in turns. What a turn costs is `x_turn` (rule 7), so in work a window with no bad draw is at most `204 * X_TURN`, plus up to
+  one `X_TURN` for each `Server::part` a stopping server makes in it. In time it is nothing: `Io` promises no speed.
+- Left out, and named in the statements: how many asides the caller makes between two turns; and output, whose clause is E1.
 - What is left out: the kernel's own queue of datagrams, where the kernel decides, and the clock's last value (2^64 - 1 microseconds).

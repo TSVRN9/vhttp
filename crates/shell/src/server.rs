@@ -1032,7 +1032,8 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
     requires
         explained(v, run, units),
         match t.pumped {
-            Some(c) => unit_ok(v, Unit::Pump { now, rnd }, vs[0]) && works_as(v, Unit::Pump { now, rnd }, vs[0], t),
+            Some(x) => x == c && unit_ok(v, Unit::Pump { now, rnd }, vs[0]) && works_as(v, Unit::Pump { now, rnd }, vs[0], t)
+                && tail_served(c, vs),
             None => unit_ok(v, Unit::Deferred { pool: p0 }, vs[0]) && !(t.src is Datagram),
         },
         slot_tail(c, vs),
@@ -1050,9 +1051,13 @@ proof fn lemma_pump_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, n
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Deferred { pool: p0 }), c, vs)
     };
     lemma_told_trans(v, vs[0], vs.last());
-    let u = if t.pumped is Some { Unit::Pump { now, rnd } } else { Unit::Deferred { pool: p0 } };
-    lemma_ran_push(v, run, units, u, vs[0], Some(t));
-    lemma_ran_trans(run, units, run.push(vs[0]), units.push(u), r.0, r.1, Some(t), None);
+    if t.pumped is Some {
+        lemma_ran_pump(v, run, units, Unit::Pump { now, rnd }, vs, r.0, r.1, c, t);
+    } else {
+        let u = Unit::Deferred { pool: p0 };
+        lemma_ran_push(v, run, units, u, vs[0], Some(t));
+        lemma_ran_trans(run, units, run.push(vs[0]), units.push(u), r.0, r.1, Some(t), None);
+    }
     r
 }
 
@@ -1063,7 +1068,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         explained(v, run, units),
         dispatch_ok(v, d, from, now, rnd, vs[0]) || unit_ok(v, Unit::Dropped { d, from, now, pool: p0 }, vs[0]),
         slot_tail(c, vs),
-        t.src is Datagram,
+        t.src is Datagram && t.pumped is None,
         d.len() <= MAX_RECV,
         admitted_ok(v, vs[0]),
     ensures
@@ -1147,7 +1152,7 @@ fn backlog_step<'a, U: Units<'a>>(
         v2,
         Unit::Pump { now, rnd: rand_of(pool@) },
         vs[0],
-    );
+    ) && tail_served(tc, vs);
     let ghost tn = turn_of_unit(Src::Backlog, pumped, tc, v2.backlog, v3.backlog, ask@);
     let ghost mut rt = Seq::<SpecServer>::empty();
     let ghost mut ut = Seq::<Unit>::empty();

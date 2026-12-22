@@ -69,7 +69,9 @@ pub open spec fn bad_draws(r: Run, m: int, n: int) -> nat
     }
 }
 
-/// Connection `c` was served in the backlog between steps `m` and `n`.
+/// Connection `c` was served in the backlog between steps `m` and `n`: a turn there is labelled with it, and `compose::stretch`
+/// ties the label to the run (`woven`). Its backlog step made progress (`pump_step`), and the calls after it answered its next
+/// request if one was due and, if it was Closed, dropped its slot unless a backlog is left (`units::tail_served`).
 pub open spec fn pumped_in(r: Run, m: int, n: int, c: ConnId) -> bool {
     exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(c)
 }
@@ -84,8 +86,10 @@ pub open spec fn socket_in(r: Run, m: int, n: int) -> bool {
     exists|k: int| m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].found_none())
 }
 
-/// Nothing connection `c` waits for at view `m` still waits at view `n`: its place in the backlog came up and it was served
-/// there, no timer of its stayed due, and the socket, where its datagrams are, was asked.
+/// Connection `c`, as it was at view `m`, had its turn by view `n` at each of the three things a turn chooses between: its place in
+/// the backlog, if it had one, came up and it was served there; no timer of its stayed due; and the socket, where its datagrams
+/// are, was asked. Its output is not one of them: each unit on a connection is followed by its transmit, and that none is
+/// kept back while the server sleeps is clause E1's.
 pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
     &&& r.views[m].backlog.contains(c) ==> pumped_in(r, m, n, c)
     &&& undue_in(r, m, n, c)
@@ -94,6 +98,8 @@ pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
 
 /// Clause E6: no connection waits longer than `round()` turns (204), and as many more for each bad draw among them, whatever
 /// the other connections do. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
+/// It counts turns. An aside (`Server::stop`, or a stopping server's `Server::part`) is none, and how many the caller makes
+/// between two turns is not said here.
 #[verifier::opaque]
 pub open spec fn no_wait_over(r: Run) -> bool {
     forall|m: int, n: int, c: ConnId|

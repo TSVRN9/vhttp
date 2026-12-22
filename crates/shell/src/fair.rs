@@ -23,7 +23,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{
-    all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, slot_tail, stretch, works_as,
+    all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
 };
 #[cfg(verus_keep_ghost)]
 use crate::wake::{timer_served, timers_armed, woke_ok};
@@ -1124,7 +1124,7 @@ proof fn lemma_stretch_same(
         stretch(run0, units0, m, n, t),
         0 <= m,
         n < run0.len(),
-        run0.len() == units0.len() + 1,
+        run0.len() == units0.len() + 1 && run0.len() <= run.len(),
         forall|i: int| 0 <= i < run0.len() ==> #[trigger] run[i] == run0[i],
         forall|i: int| 0 <= i < units0.len() ==> #[trigger] units[i] == units0[i],
     ensures
@@ -1142,6 +1142,12 @@ proof fn lemma_stretch_same(
     if t matches Some(t) && has_work(t) {
         let i = choose|i: int| m <= i < n && is_work(#[trigger] units0[i]);
         assert(is_work(units[i]));
+    }
+    if t is Some && t->Some_0.pumped is Some {
+        let c = t->Some_0.pumped->Some_0;
+        let (i, e) = choose|i: int, e: int| #[trigger] served_at(run0, units0, m, n, c, i, e);
+        assert(run.subrange(i + 1, e) =~= run0.subrange(i + 1, e));
+        assert(served_at(run, units, m, n, c, i, e));
     }
 }
 

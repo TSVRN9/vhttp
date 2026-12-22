@@ -16,6 +16,8 @@ use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::units::work_due;
 #[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_req_due;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
@@ -55,11 +57,11 @@ use quic::api::route::route_step_apply;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]
-use quictls::api::qs_poll_cids_step;
+use quictls::api::{qs_poll_cids_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
-    lemma_unfold_v_timers_cover,
+    lemma_unfold_v_closed_retired, lemma_unfold_v_crx_spec, lemma_unfold_v_crypto_held, lemma_unfold_v_timers_cover, lemma_unfold_v_timers_later,
 };
 
 verus! {
@@ -206,6 +208,7 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
     ensures
         final(q).wf(),
         final(route).wf(),
+        exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(old(q).view(), final(q).view(), out),
         route_by_poll(old(q).view(), final(q).view(), c, old(route).view(), final(route).view()),
         authority_judged(names, old(q).view(), final(q).view()),
         S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
@@ -246,9 +249,10 @@ fn tail_poll<'a, S: QsNeeds<'a>, R: RouteApi>(
 }
 
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
-/// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
-/// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
-/// (`tail_post`).
+/// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. A Closed connection is retired first, so that
+/// the CID poll takes the original DCID its Initial keys' discard gives up, and one tail leaves it `drained` but for its
+/// backlog (`tail_done`). The poll comes before any answer, so the log it applies holds only the main call's fresh `ks`
+/// (`tail_pre`, SCT-R10) and the table ends mirroring the connection (`tail_post`).
 pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     q: &mut S,
     route: &mut R,
@@ -268,6 +272,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         final(q).wf(),
         final(route).wf(),
         tail_chain(names@, r.0@, r.1@, c),
+        tail_done(r.0@),
         r.0@[0] == old(q).view(),
         r.1@[0] == old(route).view(),
         r.0@.last() == final(q).view(),
@@ -286,12 +291,36 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     let ghost mut qs = seq![q.view()];
     let ghost mut ts = seq![route.view()];
     let ghost resp_part = c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat);
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    if q.is_closed(Tracked(b)) {
+        q.retire(Tracked(b));
+        proof {
+            assert(shell_sent(q0, q.view()));
+            lemma_sent_pre::<S>(t0, c, q0, q.view(), ks);
+            assert(route_by_poll(q0, q.view(), c, t0, t0));
+            lemma_chain_push(names@, qs, ts, c, q.view(), t0);
+            lemma_route_shell(q0, q.view(), c, t0, t0);
+            S::lemma_paths(q0, q.view(), 0);
+            qs = qs.push(q.view());
+            ts = ts.push(t0);
+        }
+    }
+    let ghost qa = q.view();
+    let ghost b3 = b.n();
     tail_poll(q, route, c, Ghost(names@), Ghost(ks), Tracked(b));
     proof {
         lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
         qs = qs.push(q.view());
         ts = ts.push(route.view());
+        lemma_poll_kept(qa, q.view());
+        if qa.v_conn_spec().v_phase_spec() is Closed {
+            lemma_closed_ready(q.view());
+        }
     }
+    let ghost q1 = q.view();
     let ghost b1 = b.n();
     proof {
         q.lemma_wf();
@@ -342,23 +371,85 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         q.lemma_wf();
         lemma_q_le(0, 0, q.mem_len());
     }
-    if q.is_closed(Tracked(b)) {
-        let ghost a = q.view();
-        q.retire(Tracked(b));
-        proof {
-            lemma_retire_later(a, q.view());
-            assert(shell_sent(a, q.view()));
-            lemma_sent_routes::<S>(a, q.view());
-            lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
-            assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-            lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
-            lemma_route_shell(a, q.view(), c, route.view(), route.view());
-            S::lemma_paths(a, q.view(), 0);
-            qs = qs.push(q.view());
-            ts = ts.push(route.view());
-        }
+    proof {
+        lemma_tail_done(qs, q0, qa, q1, q.view());
     }
     (Ghost(qs), Ghost(ts))
+}
+
+/// The CID poll leaves the phase and what the retire dropped as they are, and no update.
+proof fn lemma_poll_kept(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out),
+    ensures
+        a.v_conn_spec().v_phase_spec() == b.v_conn_spec().v_phase_spec(),
+        a.v_conn_spec().v_closed_retired() ==> b.v_conn_spec().v_closed_retired(),
+        b.v_conn_spec().v_updates_spec().len() == 0,
+        b.v_conn_spec().v_tokens_in_sync(),
+{
+    reveal(qs_poll_cids_step);
+    let (x, y) = (a.v_conn_spec(), b.v_conn_spec());
+    lemma_unfold_v_phase_spec(x);
+    lemma_unfold_v_phase_spec(y);
+    lemma_unfold_v_closed_retired(x);
+    lemma_unfold_v_closed_retired(y);
+    assert forall|k: PacketKind| x.v_crypto_held(k) == 0 implies #[trigger] y.v_crypto_held(k) == 0 by {
+        lemma_unfold_v_crypto_held(x, k);
+        lemma_unfold_v_crypto_held(y, k);
+        lemma_unfold_v_crx_spec(x, k);
+        lemma_unfold_v_crx_spec(y, k);
+    }
+}
+
+/// A Closed connection has no timer.
+proof fn lemma_closed_ready(q: SpecQuicServer)
+    requires
+        q.v_conn_spec().v_phase_spec() is Closed,
+    ensures
+        forall|t: u64| #[trigger] ready(q, t),
+{
+    lemma_unfold_v_phase_spec(q.v_conn_spec());
+    assert forall|t: u64| #[trigger] ready(q, t) by {
+        lemma_unfold_v_timers_later(q.v_conn_spec(), t);
+    }
+}
+
+/// `tail_done` from the calls: `retire` if Closed (to `qa`), the poll (to `q1`), an answer if one is due (to `z`).
+proof fn lemma_tail_done(qs: Seq<SpecQuicServer>, q0: SpecQuicServer, qa: SpecQuicServer, q1: SpecQuicServer, z: SpecQuicServer)
+    requires
+        qs.len() > 0 && qs[0] == q0 && qs.last() == z,
+        if h3s_req_due(q1.h3s) {
+            qs.len() >= 2 && qs[qs.len() - 2] == q1 && shell_answered(q1, z)
+        } else {
+            q1 == z
+        },
+        qa.v_conn_spec().v_phase_spec() == q1.v_conn_spec().v_phase_spec(),
+        qa.v_conn_spec().v_closed_retired() ==> q1.v_conn_spec().v_closed_retired(),
+        q1.v_conn_spec().v_updates_spec().len() == 0,
+        q1.v_conn_spec().v_tokens_in_sync(),
+        q0.v_conn_spec().v_phase_spec() is Closed ==> qs_retire_step(q0, qa),
+    ensures
+        tail_done(qs),
+{
+    reveal(tail_done);
+    if h3s_req_due(q1.h3s) {
+        assert(met_at(qs, qs.len() - 2));
+    } else {
+        assert(met_at(qs, qs.len() - 1));
+    }
+}
+
+/// `tail_pre` kept by a call of the shell's own other than the poll.
+proof fn lemma_sent_pre<'a, S: QsNeeds<'a>>(t: SpecTable, c: ConnId, a: SpecQuicServer, z: SpecQuicServer, ks: Seq<Seq<u8>>)
+    requires
+        tail_pre::<S>(t, c, a, ks),
+        qs_retire_step(a, z),
+    ensures
+        tail_pre::<S>(t, c, z, ks),
+{
+    lemma_sent_routes::<S>(a, z);
+    reveal(tail_pre);
+    quictls::cids::lemma_retire_adds(a, z, ks);
 }
 
 /// A call of the shell's own other than the poll keeps the connection's routed CIDs and adds no `Add` (N9, N11).

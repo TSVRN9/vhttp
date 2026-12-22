@@ -203,6 +203,22 @@ pub(crate) mod private {
 /// after the main step, `Unit::Slot` steps from the view after the main step, `vs[0]`, to the unit's last view).
 pub type UnitOut = (Option<ConnId>, Ghost<ConnId>, Ghost<Seq<SpecServer>>);
 
+/// What a backlog step's views `vs` (`slot_tail`) did for connection `c` beyond the step's own progress (`pump_step`): the
+/// next request was answered, unless at some view none was due; and a connection Closed when the step ended is gone, or has a
+/// backlog still, which the next step makes smaller.
+#[verifier::opaque]
+pub open spec fn tail_served(c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& exists|j: int| 0 <= j < vs.len() && #[trigger] request_met(c, vs, j)
+    &&& vs[0].slots.contains_key(c) && vs[0].slots[c].q.v_conn_spec().v_phase_spec() is Closed && vs.last().slots.contains_key(c)
+        ==> vs.last().slots[c].q.v_has_backlog_spec()
+}
+
+/// At view `j` of `vs` connection `c` has no request due, or the step from it answers the next.
+pub open spec fn request_met(c: ConnId, vs: Seq<SpecServer>, j: int) -> bool {
+    ||| !vs[j].slots.contains_key(c) || !h3s_req_due(vs[j].slots[c].q.h3s)
+    ||| j + 1 < vs.len() && vs[j + 1].slots.contains_key(c) && shell_answered(vs[j].slots[c].q, vs[j + 1].slots[c].q)
+}
+
 /// The tail of a unit's result `r` ends at `new`.
 pub open spec fn tail_ok(r: UnitOut, new: SpecServer) -> bool {
     &&& slot_tail(r.1@, r.2@)
@@ -459,7 +475,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the ring's head was served, unless the unit is deferred
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
-                && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0])
+                && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0]) && tail_served(r.1@, r.2@)
                 || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None)
                 && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
             timer_left(old(self).view(), now, r, final(self).view()),

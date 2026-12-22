@@ -650,6 +650,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r.0 matches Some(x) ==> x == c as u64,
             pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
+            pumped ==> tail_served(c as u64, r.2@),
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
@@ -697,12 +698,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             let r = self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
                 lemma_left_kept(a.v@, r, self.v@);
+                if pumped {
+                    lemma_tail_served(cc, qs, r.2@);
+                }
             }
             r
         } else {
             let r = self.finish_gone(c, g, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
                 lemma_cids_gone(a.v@.route, t1, self.v@.route, ks, cc);
+                lemma_tail_served(cc, qs, r.2@);
             }
             r
         }
@@ -764,6 +769,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.route == ts.last(),
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
+            tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
     {
         let ghost cc = c as u64;
@@ -807,6 +813,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
+            tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
     {
         let ghost cc = c as u64;
@@ -1002,6 +1009,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@.route == old(self).route.view(),
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
+            tail_shows(c as u64, qs, r.2@),
             old(b).n() - final(b).n() == 1,
     {
         let ghost cc = c as u64;
@@ -1013,6 +1021,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(self.slots@ =~= a.slots@.update(c as int, xg));
             self.lemma_finish(a, c, xg, pumped, kept, base0, base, qs, ts, td, i1, gh0);
             assert(vs[0] == kept_view(base, cc, qs[0], ts[0]));
+            lemma_tail_shows(base, cc, qs, ts, !kept, td);
             assert(vs[0].slots.dom() =~= base0.slots.dom());
             if kept {
                 assert(vs.len() == qs.len() && qs.len() > 0);
@@ -1097,6 +1106,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             base_ok(a.v@, base, c as u64),
             base.slots[c as u64].mem <= mem_conn(),
+            base.backlog.len() <= MAX_CONNS,
             forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
             forall|d: ConnId| #[trigger]
                 a.v@.slots.contains_key(d) && d != c as u64 && work_due(a.v@.slots[d].q)
@@ -1113,6 +1123,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let cc = c as u64;
         let v0 = a.v@;
         a.backlog.lemma_unique();
+        self.backlog.lemma_unique();
         assert(v0.slots.dom().finite());
         assert(base.slots.dom() =~= base0.slots.dom());
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
@@ -1452,6 +1463,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_ok(old(self).v@, Unit::Pump { now, rnd: rand_of(rnd@) }, r.2@[0]),
             head_pumped(old(self).v@, now, rand_of(rnd@), r.1@, r.2@[0]),
             r.0 matches Some(c) ==> c == r.1@,
+            tail_served(r.1@, r.2@),
             timer_left(old(self).v@, now, r, final(self).v@),
             cids_drawn(old(self).v@.route, final(self).v@.route, rnd@, N_RANGES as int),
             ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),

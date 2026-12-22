@@ -15,6 +15,6 @@ statement of how long the others wait.
   before the earliest deadline (`Server::timer_at`). The bounds are theorems over the run since boot, in `host::served`: `backlog_served`
   (`2 * i + 2` turns from place `i`), `socket_asked` (2 turns), `timers_looked` (102 turns).
 - **Class.** C35 WAIT WITH NO BOUND. It is closed for the turn: each of its three sources of work has its theorem, `Src` lists them, and a
-  fourth would have to take its place in `turn_fair`. Two exclusions stand in the statements, both read off the drawn bytes: a draw with no
-  fresh connection IDs, and two pools with an ID in common.
+  fourth would have to take its place in `turn_fair`. Three exclusions stand in the statements: a draw with no fresh connection
+  IDs and two pools with an ID in common, both read off the drawn bytes; and, for timers, the clock's last value (2^64 - 1 microseconds).
 - **Evidence.** `fair::theorem_fair`, `fair::theorem_timers`; `Server::turn` ensures `run_step`, `turn_tied`, `woke_ok`.
