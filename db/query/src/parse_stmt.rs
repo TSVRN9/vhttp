@@ -1888,6 +1888,18 @@ pub open spec fn p_drop_index(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
+pub open spec fn p_alter(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Alter) && starts(s.skip(1), K::Table) && s.len() > 2 && s[2] is Id && starts(s.skip(3), K::AddColumn) {
+        let word = starts(s.skip(4), K::Column);
+        match p_coldef(s.skip(if word { 5 } else { 4 })) {
+            Some((col, r)) => Some((SStmt::AddColumn { table: s[2]->Id_0, word, col }, r)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
 /// From VALUES on.
 pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Values) {
@@ -1955,6 +1967,7 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
             } else {
                 p_drop(s)
             },
+            Tok::K(K::Alter) => p_alter(s),
             Tok::K(K::Insert) => p_insert(s),
             Tok::K(K::Select) => match p_select(s) {
                 Some((q, r)) => Some((SStmt::Select(q), r)),
@@ -2167,6 +2180,29 @@ proof fn lemma_update_sound(s: Seq<STok>)
     }
 }
 
+/// The text of an UPDATE in parts.
+#[verifier::spinoff_prover]
+proof fn lemma_update_text(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, z: Seq<STok>)
+    ensures
+        ({
+            let s = y_stmt(SStmt::Update { table, sets, wher }) + z;
+            &&& s.len() > 2
+            &&& s[0] == Tok::<Name>::K(K::Update)
+            &&& s[1] == Tok::Id(table)
+            &&& starts(s.skip(2), K::Set)
+            &&& s.skip(3) == y_list(sets, |x: SSetItem| y_set(x)) + (y_where(wher) + z)
+        }),
+{
+    hide(y_expr);
+    hide(y_set);
+    hide(y_where);
+    let s = y_stmt(SStmt::Update { table, sets, wher }) + z;
+    let l = y_list(sets, |x: SSetItem| y_set(x));
+    assert(s.skip(2)[0] == s[2]);
+    assert(s.skip(3) =~= l + (y_where(wher) + z));
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_update_complete(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, z: Seq<STok>)
     requires
         wf_stmt(SStmt::Update { table, sets, wher }),
@@ -2174,13 +2210,12 @@ proof fn lemma_update_complete(table: Name, sets: Seq<SSetItem>, wher: Option<SE
     ensures
         p_update(y_stmt(SStmt::Update { table, sets, wher }) + z) == Some((SStmt::Update { table, sets, wher }, z)),
 {
+    hide(y_stmt);
     let fs = |x: SSetItem| y_set(x);
-    let s = y_stmt(SStmt::Update { table, sets, wher }) + z;
     let r = y_where(wher) + z;
+    lemma_update_text(table, sets, wher, z);
     lemma_fol(y_where(wher), z, 3);
     lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
-    assert(s.skip(2)[0] == s[2]);
-    assert(s.skip(3) =~= y_list(sets, fs) + r);
     lemma_list0_complete::<SetItem>(sets, r, fs);
 }
 
@@ -2188,6 +2223,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
     ensures
         p_stmt(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
+    hide(p_alter);
     hide(p_create);
     hide(p_insert);
     hide(p_update);
@@ -2201,6 +2237,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
             } else {
                 lemma_create_sound(s);
             },
+            Tok::K(K::Alter) => lemma_alter_sound(s),
             Tok::K(K::Insert) => lemma_insert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
             Tok::K(K::Select) => lemma_select_sound(s),
@@ -2267,6 +2304,56 @@ proof fn lemma_create_index_complete(name: Name, table: Name, cols: Seq<Name>, u
     lemma_paren_complete::<Vec<u8>>(cols, z, |n: Name| y_name(n));
 }
 
+proof fn lemma_alter_sound(s: Seq<STok>)
+    ensures
+        p_alter(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(y_coldef);
+    hide(p_coldef);
+    if let Some((q, r)) = p_alter(s) {
+        let word = starts(s.skip(4), K::Column);
+        let n = if word { 5int } else { 4 };
+        ColDef::sound(s.skip(n));
+        let col = (p_coldef(s.skip(n))->0).0;
+        assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+        if word {
+            assert(s.skip(4)[0] == s[4]);
+        }
+        let h: Seq<STok> = seq![Tok::K(K::Alter), Tok::K(K::Table), s[2], Tok::K(K::AddColumn)] + if word {
+            k(K::Column)
+        } else {
+            Seq::empty()
+        };
+        assert(s =~= h + s.skip(n));
+        lemma_assoc(h, y_coldef(col), r);
+    }
+}
+
+proof fn lemma_coldef_first(c: SColDef)
+    ensures
+        y_coldef(c).len() > 0,
+        y_coldef(c)[0] == Tok::Id(c.name),
+{
+}
+
+proof fn lemma_alter_complete(table: Name, word: bool, col: SColDef, z: Seq<STok>)
+    requires
+        fol(z, 8),
+    ensures
+        p_alter(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),
+{
+    hide(y_coldef);
+    hide(p_coldef);
+    lemma_coldef_first(col);
+    let s = y_stmt(SStmt::AddColumn { table, word, col }) + z;
+    let n = if word { 5int } else { 4 };
+    let y = y_coldef(col);
+    assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3] && s.skip(4)[0] == s[4]);
+    assert(!word ==> s[4] == y[0]);
+    assert(s.skip(n) =~= y + z);
+    ColDef::complete(col, z);
+}
+
 proof fn lemma_drop_index_complete(name: Name, table: Name, z: Seq<STok>)
     ensures
         p_drop_index(y_stmt(SStmt::DropIndex { name, table }) + z) == Some((SStmt::DropIndex { name, table }, z)),
@@ -2308,6 +2395,7 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
     hide(wf_expr);
+    hide(p_alter);
     hide(p_create);
     hide(p_insert);
     hide(p_update);
@@ -2329,6 +2417,9 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
         },
         SStmt::DropIndex { name, table } => {
             lemma_drop_index_complete(name, table, z);
+        },
+        SStmt::AddColumn { table, word, col } => {
+            lemma_alter_complete(table, word, col, z);
         },
         SStmt::Drop { name } => {
             lemma_drop_complete(name, z);
@@ -2458,6 +2549,34 @@ fn parse_index(t: &Vec<Token>, i: usize, drop: bool, uniq: bool) -> (r: Option<(
             assert(vws(cols@) =~= names(cols@));
             Some((Stmt::CreateIndex { name, table, cols, uniq }, j))
         },
+        None => None,
+    }
+}
+
+fn parse_alter(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_alter(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_alter(rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::Alter) || !at(t, i + 1, K::Table) || !(i + 2 < t.len()) {
+        return None;
+    }
+    assert(s[2] == t@[i + 2]@);
+    let table = match &t[i + 2] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if !at(t, i + 3, K::AddColumn) {
+        return None;
+    }
+    let word = at(t, i + 4, K::Column);
+    match ColDef::parse(t, if word { i + 5 } else { i + 4 }) {
+        Some((col, j)) => Some((Stmt::AddColumn { table, word, col }, j)),
         None => None,
     }
 }
@@ -2593,6 +2712,7 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
             } else {
                 parse_drop_delete(t, 0, false)
             },
+            K::Alter => parse_alter(t, 0),
             K::Insert => parse_insert(t, 0),
             K::Select => match parse_select(t, 0) {
                 Some((q, j)) => Some((Stmt::Select(q), j)),

@@ -511,6 +511,54 @@ fn defaults_exec(cols: &Vec<ColDef>) -> (r: Result<Vec<Value>, SqlErr>)
     Ok(out)
 }
 
+/// `sem::new_col`
+pub fn new_col_exec(cols: &Vec<Col>, c: &ColDef) -> (r: Result<Col, SqlErr>)
+    ensures
+        match r {
+            Ok(x) => new_col(colsv(cols@), c@) == Ok::<SCol, SqlErr>(x@),
+            Err(e) => new_col(colsv(cols@), c@) == Err::<SCol, SqlErr>(e),
+        },
+{
+    let ghost w = colsv(cols@);
+    if cols.len() >= MAX_COLS as usize {
+        return Err(SqlErr::TooMany);
+    }
+    let mut i = 0;
+    while i < cols.len()
+        invariant
+            i <= cols@.len(),
+            cols@.len() < MAX_COLS,
+            w == colsv(cols@),
+            forall|j: int| 0 <= j < i ==> (#[trigger] w[j]).name != c@.name,
+        decreases cols@.len() - i,
+    {
+        assert(w[i as int] == cols@[i as int]@);
+        if same(cols[i].name.as_slice(), c.name.as_slice()) {
+            return Err(SqlErr::DuplicateColumn);
+        }
+        i += 1;
+    }
+    if col_has(c, ColCon::PrimaryKey) {
+        return Err(SqlErr::PrimaryKey);
+    }
+    if col_has(c, ColCon::Unique) {
+        return Err(SqlErr::Unique);
+    }
+    assert(seq![c@].drop_last() =~= Seq::empty());
+    assert(seq![c@].last() == c@);
+    reveal_with_fuel(defaults, 2);
+    let d = match &c.def {
+        None => Val::Null,
+        Some(d) => match lit_val_exec(&d.lit, c.ty) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        },
+    };
+    assert(defaults(seq![c@]) == Ok::<Seq<SVal>, SqlErr>(Seq::empty().push(d@)));
+    let not_null = col_has(c, ColCon::NotNull);
+    Ok(Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null, default: d })
+}
+
 fn list_has(cons: &Vec<ColCon>, c: ColCon) -> (r: bool)
     ensures
         r == cons@.contains(c),

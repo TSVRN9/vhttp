@@ -430,6 +430,11 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
             Tok::K(K::On),
             Tok::Id(table),
         ],
+        SStmt::AddColumn { table, word, col } => (seq![Tok::K(K::Alter), Tok::K(K::Table), Tok::Id(table), Tok::K(K::AddColumn)] + (if word {
+            k(K::Column)
+        } else {
+            Seq::empty()
+        })) + y_coldef(col),
         SStmt::Insert { table, cols, rows } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
             Seq::empty()
         } else {

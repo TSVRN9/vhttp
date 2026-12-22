@@ -13,6 +13,10 @@ verus! {
 pub open spec fn kw(w: Seq<u8>) -> Option<K> {
     if w == b"and"@ {
         Some(K::And)
+    } else if w == b"add"@ {
+        Some(K::AddColumn)
+    } else if w == b"alter"@ {
+        Some(K::Alter)
     } else if w == b"as"@ {
         Some(K::As)
     } else if w == b"asc"@ {
@@ -31,6 +35,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::By)
     } else if w == b"case"@ {
         Some(K::Case)
+    } else if w == b"column"@ {
+        Some(K::Column)
     } else if w == b"commit"@ {
         Some(K::Commit)
     } else if w == b"count"@ {
@@ -365,6 +371,10 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
 {
     if same(s, b"and") {
         Some(K::And)
+    } else if same(s, b"add") {
+        Some(K::AddColumn)
+    } else if same(s, b"alter") {
+        Some(K::Alter)
     } else if same(s, b"as") {
         Some(K::As)
     } else if same(s, b"asc") {
@@ -383,6 +393,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::By)
     } else if same(s, b"case") {
         Some(K::Case)
+    } else if same(s, b"column") {
+        Some(K::Column)
     } else if same(s, b"commit") {
         Some(K::Commit)
     } else if same(s, b"count") {

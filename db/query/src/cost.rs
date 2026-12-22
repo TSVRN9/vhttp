@@ -214,6 +214,11 @@ pub open spec fn index_cost(t: STable) -> Cost {
     Cost { reads: 2 * t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
 }
 
+/// ALTER TABLE has the rows in memory and writes each again.
+pub open spec fn alter_cost(t: STable) -> Cost {
+    Cost { reads: t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
+}
+
 pub open spec fn drop_cost(t: STable) -> Cost {
     let (n, k) = (t.rows.len(), t.schema.idx.len());
     Cost { reads: n * (1 + k) + 1, writes: n * (1 + k) + 1, cmps: 0, peak: 1 }
@@ -244,6 +249,7 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
         SStmt::Drop { name } => on_table(db, name, |t: STable| drop_cost(t)),
         SStmt::CreateIndex { name, table, cols, uniq } => on_table(db, table, |t: STable| new_index_cost(t, uniq)),
         SStmt::DropIndex { name, table } => on_table(db, table, |t: STable| index_cost(t)),
+        SStmt::AddColumn { table, word, col } => on_table(db, table, |t: STable| alter_cost(t)),
         SStmt::Insert { table, cols, rows } => on_table(
             db,
             table,
@@ -291,6 +297,15 @@ pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, cons: S
         cost(SStmt::DropIndex { name, table }, params, db) == after(
             1,
             if db.dom().contains(table) { index_cost(db[table]) } else { free_of_charge() },
+        ),
+{
+}
+
+pub proof fn lemma_cost_alter(table: Name, word: bool, col: SColDef, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::AddColumn { table, word, col }, params, db) == after(
+            1,
+            if db.dom().contains(table) { alter_cost(db[table]) } else { free_of_charge() },
         ),
 {
 }

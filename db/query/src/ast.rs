@@ -8,6 +8,7 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
+    Alter, AddColumn, Column,
     And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
     In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
@@ -313,6 +314,8 @@ pub enum Stmt {
     Drop { name: Vec<u8> },
     CreateIndex { name: Vec<u8>, table: Vec<u8>, cols: Vec<Vec<u8>>, uniq: bool },
     DropIndex { name: Vec<u8>, table: Vec<u8> },
+    /// `word`: whether COLUMN is written.
+    AddColumn { table: Vec<u8>, word: bool, col: ColDef },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
     Select(Select),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
@@ -328,6 +331,7 @@ pub enum SStmt {
     Drop { name: Name },
     CreateIndex { name: Name, table: Name, cols: Seq<Name>, uniq: bool },
     DropIndex { name: Name, table: Name },
+    AddColumn { table: Name, word: bool, col: SColDef },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
     Select(SSelect),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
@@ -486,6 +490,7 @@ impl View for Stmt {
             Stmt::Drop { name } => SStmt::Drop { name: name@ },
             Stmt::CreateIndex { name, table, cols, uniq } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq },
             Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
+            Stmt::AddColumn { table, word, col } => SStmt::AddColumn { table: table@, word, col: col@ },
             Stmt::Insert { table, cols, rows } => SStmt::Insert {
                 table: table@,
                 cols: names(cols@),

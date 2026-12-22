@@ -283,6 +283,11 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
             lemma_sem_delete(table, wher, params, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
         },
+        SStmt::AddColumn { table, word, col } => {
+            lemma_sem_alter(table, word, col, params, a);
+            lemma_sem_alter(table, word, col, params, b);
+            assert(a.dom().contains(table) <==> b.dom().contains(table));
+        },
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
             lemma_sem_txn(params, a);
             lemma_sem_txn(params, b);

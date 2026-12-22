@@ -301,6 +301,32 @@ fn comparisons_that_are_no_operator() {
 }
 
 #[test]
+fn add_column() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE a (id INT PRIMARY KEY, s TEXT UNIQUE)");
+    db.rows("CREATE TABLE b (id INT PRIMARY KEY)");
+    db.rows("INSERT INTO b VALUES (7)");
+    db.rows("INSERT INTO a VALUES (1, 'x'), (2, NULL)");
+    db.rows("ALTER TABLE a ADD COLUMN n INT NOT NULL DEFAULT 5");
+    db.rows("ALTER TABLE a ADD t TEXT");
+    db.rows("INSERT INTO a (id, s) VALUES (3, 'y')");
+    assert_eq!(db.rows("SELECT * FROM a"), "1,x,5,null;2,null,5,null;3,y,5,null");
+    assert_eq!(db.err("INSERT INTO a (id, s) VALUES (4, 'x')"), "unique");
+    db.rows("CREATE INDEX a_n ON a (n)");
+    db.rows("UPDATE a SET n = 6 WHERE id = 2");
+    assert_eq!(db.rows("SELECT id FROM a WHERE n = 5"), "1;3");
+    assert_eq!(db.rows("SELECT * FROM b"), "7");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN n INT"), "duplicate");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT NOT NULL"), "not null");
+    db.rows("CREATE TABLE c (id INT PRIMARY KEY)");
+    db.rows("ALTER TABLE c ADD COLUMN m INT NOT NULL");
+    assert_eq!(db.err("INSERT INTO c (id) VALUES (1)"), "not null");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT UNIQUE"), "unique");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT DEFAULT 'q'"), "type");
+    assert_eq!(db.err("ALTER TABLE z ADD COLUMN m INT"), "table");
+}
+
+#[test]
 fn count_distinct() {
     let mut db = Db::new(&[]);
     db.rows("CREATE TABLE d (id INT PRIMARY KEY, g INT, s TEXT)");

@@ -2283,6 +2283,36 @@ pub open spec fn with_idx(db: SDb, n: Name, idx: Seq<SIndex>) -> SDb {
     db.insert(n, STable { schema: SSchema { idx, ..db[n].schema }, rows: db[n].rows })
 }
 
+// ==== ALTER TABLE ====
+
+/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE.
+pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
+    if cols.len() >= MAX_COLS {
+        Err(SqlErr::TooMany)
+    } else if exists|i: int| 0 <= i < cols.len() && (#[trigger] cols[i]).name == c.name {
+        Err(SqlErr::DuplicateColumn)
+    } else if has_con(c, ColCon::PrimaryKey) {
+        Err(SqlErr::PrimaryKey)
+    } else if has_con(c, ColCon::Unique) {
+        Err(SqlErr::Unique)
+    } else {
+        match defaults(seq![c]) {
+            Err(e) => Err(e),
+            Ok(d) => Ok(SCol { name: c.name, ty: c.ty, not_null: has_con(c, ColCon::NotNull), default: d[0] }),
+        }
+    }
+}
+
+/// The rows there are can have the DEFAULT of `c`.
+pub open spec fn can_fill(t: STable, c: SCol) -> bool {
+    t.rows.len() == 0 || !(c.not_null && c.default is Null)
+}
+
+/// The table with the column `c` after its own; every row there is gets the DEFAULT.
+pub open spec fn more_cols(t: STable, c: SCol) -> STable {
+    STable { schema: SSchema { cols: t.schema.cols.push(c), ..t.schema }, rows: t.rows.map_values(|r: SRow| r.push(c.default)) }
+}
+
 /// The meaning of a statement. An error changes nothing.
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
@@ -2322,6 +2352,18 @@ pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
                 Err(SqlErr::NoSuchIndex)
             } else {
                 Ok((with_idx(db, table, idx.remove(i)), SOut::Done))
+            }
+        },
+        SStmt::AddColumn { table, word, col } => if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match new_col(db[table].schema.cols, col) {
+                Err(e) => Err(e),
+                Ok(c) => if can_fill(db[table], c) {
+                    Ok((db.insert(table, more_cols(db[table], c)), SOut::Done))
+                } else {
+                    Err(SqlErr::NotNull)
+                },
             }
         },
         SStmt::Insert { table, cols, rows } => if !db.dom().contains(table) {

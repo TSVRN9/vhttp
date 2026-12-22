@@ -1,6 +1,7 @@
 //! The query layer of the verified database: a SQL subset over an abstract ordered map (docs/db/query/interface.md).
 #![allow(non_shorthand_field_patterns)] // `verus!` spells out `Struct { mut field }`
 pub mod agg;
+pub mod alter;
 pub mod ast;
 pub mod bind;
 #[cfg(verus_only)]

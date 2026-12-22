@@ -2,6 +2,7 @@
 //! exactly the database that `sem::sem` says.
 //!
 //! No `?` here: for each one the solver goes round in the conversions of errors (`From`), and that was most of its work.
+use crate::alter::*;
 use crate::ast::*;
 use crate::bind::*;
 #[cfg(verus_only)]
@@ -484,6 +485,43 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
     match remove_index(m, table, sc, i, Ghost(db)) {
         Err(e) => Err(DbErr::Store(e)),
         Ok(_) => Ok(Out::Done),
+    }
+}
+
+#[verifier::spinoff_prover]
+fn exec_alter<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, Ghost(word): Ghost<bool>, col: &ColDef, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<
+    SDb,
+>) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem(SStmt::AddColumn { table: table@, word, col: col@ }, params, db), r),
+        paid(old(m).work(), final(m).work(), cost(SStmt::AddColumn { table: table@, word, col: col@ }, params, db), r),
+{
+    hide(sem);
+    hide(cost);
+    hide(stores);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(new_col);
+    hide(more_cols);
+    proof {
+        lemma_cost_alter(table@, word, col@, params, db);
+        lemma_sem_alter(table@, word, col@, params, db);
+    }
+    let sc = match need_schema(m, table, Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    let c = match new_col_exec(&sc.cols, col) {
+        Ok(c) => c,
+        Err(e) => return Err(DbErr::Sql(e)),
+    };
+    match add_column(m, table, sc, c, Ghost(col@), Ghost(db)) {
+        Err(e) => Err(DbErr::Store(e)),
+        Ok(false) => Err(DbErr::Sql(SqlErr::NotNull)),
+        Ok(true) => Ok(Out::Done),
     }
 }
 
@@ -1323,6 +1361,8 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     hide(idx_wf);
     hide(make_schema);
     hide(make_index);
+    hide(new_col);
+    hide(more_cols);
     hide(insert_all);
     hide(bind_update);
     hide(plan_insert);
@@ -1360,6 +1400,17 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
                         }
                         lemma_push_uniq(sc.idx, x, db[table].rows);
                         lemma_idx_table(db, table, sc.idx.push(x));
+                    }
+                }
+            }
+        },
+        SStmt::AddColumn { table, word, col } => {
+            lemma_sem_alter(table, word, col, params, db);
+            if db.dom().contains(table) {
+                if let Ok(c) = new_col(db[table].schema.cols, col) {
+                    if can_fill(db[table], c) {
+                        lemma_more_cols(db[table], col, c);
+                        lemma_db_insert(db, table, more_cols(db[table], c));
                     }
                 }
             }
@@ -1513,6 +1564,7 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
         Stmt::Drop { name } => exec_drop(m, name, Ghost(vals(params@)), Ghost(db)),
         Stmt::CreateIndex { name, table, cols, uniq } => exec_create_index(m, name, table, cols, *uniq, Ghost(vals(params@)), Ghost(db)),
         Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(vals(params@)), Ghost(db)),
+        Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(vals(params@)), Ghost(db)),
         Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, params, Ghost(db)),
         Stmt::Select(s) => exec_select(m, s, params, Ghost(db)),
         Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, params, Ghost(db)),

@@ -164,8 +164,27 @@ setup = [
     "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
     "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT DEFAULT -2)",
     "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, UNIQUE (d, c))",
+    "CREATE TABLE w (a INT NOT NULL PRIMARY KEY, c TEXT)",
+    "CREATE INDEX w_c ON w (c)",
 ]
-stmts = [(s, True) for s in setup] + [select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)]
+
+
+def grow():
+    """The table w gets columns."""
+    r = rnd.random()
+    if r < 0.2:
+        d = rnd.choice(["", " DEFAULT NULL", " DEFAULT 'z'", " DEFAULT 'z' NOT NULL", " NOT NULL"])
+        return f"ALTER TABLE w ADD {rnd.choice(['', 'COLUMN '])}e{rnd.randrange(12)} TEXT{d}", True
+    if r < 0.6:
+        return f"INSERT INTO w (a, c) VALUES ({rnd.randrange(99)}, '{rnd.choice('xyz')}')", True
+    if r < 0.7:
+        return f"DELETE FROM w WHERE a < {rnd.randrange(20)}", True
+    return f"SELECT * FROM w WHERE c {rnd.choice('=<>')} 'y' ORDER BY a", True
+
+
+stmts = [(s, True) for s in setup] + [
+    grow() if rnd.random() < 0.05 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
+]
 ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
@@ -205,19 +224,19 @@ for (sql, ordered), got in zip(stmts, ours):
             assert got == "done"
             continue
         cur = run(sql.split(" ON ")[0] if sql.startswith("DROP") else sql)
-        if cur.description:
+        if cur.description and not sql.startswith("ALTER"):
             rows = [",".join(map(show, r)) for r in cur.fetchall()]
             want = "rows " + ";".join(rows if ordered else sorted(rows))
             if not ordered and got.startswith("rows "):
                 got = "rows " + ";".join(sorted(got[5:].split(";"))) if got[5:] else got
         else:
-            want = "done" if sql.startswith(("CREATE", "DROP")) else f"count {cur.rowcount}"
+            want = "done" if sql.startswith(("CREATE", "DROP", "ALTER")) else f"count {cur.rowcount}"
     except sqlite3.IntegrityError as e:
         want = "error Unique" if "UNIQUE" in str(e) else "error NotNull"
         if got in ("error Unique", "error NotNull"):
             got = want  # which of a row's faults is named first differs
     except sqlite3.OperationalError as e:
-        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else str(e)
+        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else "error DuplicateColumn" if "duplicate column" in str(e) else "error NotNull" if "NOT NULL" in str(e) else str(e)
     kinds[got.split()[0]] = kinds.get(got.split()[0], 0) + 1
     if got != want:
         bad += 1

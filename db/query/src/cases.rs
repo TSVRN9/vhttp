@@ -233,6 +233,42 @@ pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, un
     hide(with_idx);
 }
 
+#[verifier::spinoff_prover]
+pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(SStmt::AddColumn { table, word, col }, params, db) == if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match new_col(db[table].schema.cols, col) {
+                Err(e) => Err(e),
+                Ok(c) => if can_fill(db[table], c) {
+                    Ok((db.insert(table, more_cols(db[table], c)), SOut::Done))
+                } else {
+                    Err(SqlErr::NotNull)
+                },
+            }
+        },
+{
+    hide(make_schema);
+    hide(make_index);
+    hide(uniq_rows);
+    hide(with_idx);
+    hide(ix_pos);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(run_delete);
+    hide(collect);
+    hide(with_rows);
+    hide(new_col);
+    hide(more_cols);
+    hide(can_fill);
+}
+
 pub proof fn lemma_sem_drop_index(name: Name, table: Name, params: Seq<SVal>, db: SDb)
     ensures
         sem(SStmt::DropIndex { name, table }, params, db) == if !db.dom().contains(table) {

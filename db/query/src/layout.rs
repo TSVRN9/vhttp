@@ -41,32 +41,51 @@ pub open spec fn ty_code(t: Ty) -> i64 {
     }
 }
 
-/// The first values of a schema's row: the number of columns; the name, type, NOT NULL and DEFAULT of each; the length of the primary
+/// The type of a column, 10 more if it has a DEFAULT, and 20 more if it is NOT NULL as well.
+pub open spec fn col_code(c: SCol) -> i64 {
+    match c.default {
+        Val::Null => ty_code(c.ty),
+        _ => if c.not_null {
+            (20 + ty_code(c.ty)) as i64
+        } else {
+            (10 + ty_code(c.ty)) as i64
+        },
+    }
+}
+
+/// The DEFAULT if there is one, else whether the column is NOT NULL: so a schema without DEFAULT has the bytes that it had before
+/// there was any, and the row has three values for a column.
+pub open spec fn col_rest(c: SCol) -> SVal {
+    match c.default {
+        Val::Null => Val::Bool(c.not_null),
+        d => d,
+    }
+}
+
+/// The first values of a schema's row: the number of columns; the name, `col_code` and `col_rest` of each; the length of the primary
 /// key; its column numbers.
 pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
     let n = sc.cols.len();
     if i == 0 {
         Val::Int(n as i64)
-    } else if i <= 4 * n {
-        let c = sc.cols[(i - 1) / 4];
-        if (i - 1) % 4 == 0 {
+    } else if i <= 3 * n {
+        let c = sc.cols[(i - 1) / 3];
+        if (i - 1) % 3 == 0 {
             Val::Text(c.name)
-        } else if (i - 1) % 4 == 1 {
-            Val::Int(ty_code(c.ty))
-        } else if (i - 1) % 4 == 2 {
-            Val::Bool(c.not_null)
+        } else if (i - 1) % 3 == 1 {
+            Val::Int(col_code(c))
         } else {
-            c.default
+            col_rest(c)
         }
-    } else if i == 4 * n + 1 {
+    } else if i == 3 * n + 1 {
         Val::Int(sc.pk.len() as i64)
     } else {
-        Val::Int(sc.pk[i - 2 - 4 * n] as i64)
+        Val::Int(sc.pk[i - 2 - 3 * n] as i64)
     }
 }
 
 pub open spec fn schema_fix(sc: SSchema) -> SRow {
-    Seq::new(2 + 4 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
+    Seq::new(2 + 3 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
 }
 
 /// How many columns an index has; below zero, by one more, for a UNIQUE one.

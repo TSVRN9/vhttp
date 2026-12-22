@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -38,7 +38,8 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
-| A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. `VALUES (DEFAULT)` is not there: leave the column out |
+| A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. It is kept in the schema's row in place of the NOT NULL flag, which moves into the type code (`layout::col_code`), so a table without one is stored as before there was any. `VALUES (DEFAULT)` is not there: leave the column out |
+| `ALTER TABLE .. ADD COLUMN` writes every row again with the DEFAULT (`alter.rs`); a new column can be neither PRIMARY KEY nor UNIQUE (error `Unique`; add a UNIQUE index after), and NOT NULL without a DEFAULT only if the table is empty | SQLite's rules. SQLite leaves the rows short and fills them in when they are read: that is faster, but then the bytes of a row no longer follow from the database alone (`layout::stores`) |
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
 | SUM fails only if the total does not fit | independent of row order |
@@ -111,6 +112,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | CREATE TABLE | 1 | 1 | | |
 | DROP TABLE of `n` rows | `n(1 + k) + 2` | `n(1 + k) + 1` | | 1 |
 | CREATE INDEX, DROP INDEX | `2n + 2` | `n + 1` | | `n` |
+| ALTER TABLE ADD COLUMN | `n + 2` | `n + 1` | | `n` |
 | CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
@@ -141,5 +143,16 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `SUM(DISTINCT)`, `AVG`,
-other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.
+The most used first:
+
+1. **Subqueries** (`x IN (SELECT ..)`, `EXISTS`, a query as a value). An expression would then hold a query and a query holds expressions, so
+   `y_expr`/`y_select`, both parsing directions (`parse_expr`, `parse_stmt`) and the binder become one recursion over both, with one depth. A
+   query that does not use the outer row can be run once before the statement, and its rows held: the cost is then the sum. One that does is run per row.
+2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
+3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
+   other table for each row written, and a refusal proved exact as for UNIQUE.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`, `INSERT .. SELECT`, upserts.
+5. `AVG`, floating point, dates and other functions: there is no type for their results.
+
+Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the
+name of a table or index.
