@@ -279,6 +279,7 @@ pub open spec fn not_served(l: Seq<Call>) -> bool {
 
 /// `path` was not read, and `calls` say why: it did not open (`Some`, the result of open), a read failed (`Some`, that
 /// read's result), or the reads got more than `MAX_FILE` bytes (`None`).
+/// POSIX.1 open: a file is read by open, read and close; the result of the one that failed is the reason.
 pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64>) -> bool {
     match r {
         Some(e) => calls == seq![Call::Open { path, fd: e }] && !(0 <= e <= i32::MAX) || exists|fd: i32, c: Strs|  // rfc-quantity: seq!: POSIX.1 open: the one call made, an open that failed
@@ -296,6 +297,7 @@ pub open spec fn cut_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
 }
 
 /// The socket was not made: `e` is the call that failed, with its result, and `last` that call.
+/// POSIX.1 socket: the result of the socket, setsockopt or bind that failed is the reason.
 pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
     match e {
         Refusal::Socket(r) => !(0 <= r <= i32::MAX) && (last matches Call::Socket { fd, .. } && fd == r),
@@ -306,6 +308,7 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
 }
 
 /// The stop signals were not made readable: `e` is the call that failed, and `last` that call.
+/// POSIX.1 sigaction: the result of the sigaction, sigprocmask or signalfd that failed is the reason.
 pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
     e matches Refusal::Signals(r) && match last {
         Call::SigAction { r: got, .. } => got.0 == r && r != 0,
@@ -317,6 +320,7 @@ pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
 
 /// Start-up refused for `e`: the arguments miss their grammar, one of the two files was not read, or the socket was not
 /// made; `calls` are the calls it made.
+/// POSIX.1 open: the call that failed is the reason, or arguments that give no file to open or address to bind.
 pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
     match e {
         Refusal::Load(LoadErr::Usage) => spec_args(argv) is None,
