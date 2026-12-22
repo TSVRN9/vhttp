@@ -1199,6 +1199,7 @@ impl Connection {
         k: PacketKind,
         left: usize,
         room: usize,
+        can_pad: bool,
         budget: usize,
         pad0: bool,
         pad1: bool,
@@ -1222,26 +1223,8 @@ impl Connection {
             left as int == budget - out_datagram_len(d0),
             budget <= MAX_DATAGRAM,
             // What `build_space_packet_b` gave.
-            c.packet_ok(v, k, room as nat),
-            pend_kept_but(c.pend@, self.pend@, k),
-            pend_of(self.pend@, k) == frame_pieces(v.frames),
-            rs_pn(c.rs, self.rs, k),
-            v.frames.len() <= MAX_REC_FRAMES,
-            if eliciting { c.room_after(k, n_elic(d0.packets)) } else { lone_ack(v) },
-            polled_in_packet(self.polled@, v),
-            k is Initial && eliciting ==> length_field(v) >= 64,
-            eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
-            self.sent(k).next_pn_spec() == v.pn + 1,
-            self.paths == c.paths,
-            self.ids == c.ids,
-            self.lc == c.lc,
-            self.complete == c.complete,
-            self.live_i == c.live_i,
-            self.live_h == c.live_h,
+            Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
             self.out_log() == c.out_log(),
-            forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
-            forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),
-            forall|j: PacketKind| #[trigger] self.recv(j).seen() == c.recv(j).seen(),
             // The datagram and the flag after the push.
             d.packets == d0.packets.push(v),
             pad1 == (pad0 || (k is Initial && eliciting)),
@@ -1257,7 +1240,11 @@ impl Connection {
             pad1 == has_eliciting_initial(d.packets),
             init_first(d.packets),
             polled_placed(self.polled@, d),
+            k is Initial && eliciting ==> can_pad,
+            !eliciting ==> self.acks_due() < c.acks_due(),
+            forall|j: PacketKind| j != k ==> #[trigger] self.sent(j).next_pn_spec() == c.sent(j).next_pn_spec(),
     {
+        reveal(Connection::packet_added);
         let s = d0.packets;
         assert(eliciting == elic(v));
         self.lemma_built_push(c, o, s, v);
@@ -1461,7 +1448,6 @@ impl Connection {
         hide(Connection::streams_tx);
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         hide(Connection::built_ok);
-        hide(Connection::packet_ok);
         hide(Connection::probe_ready);
         hide(Connection::stream_fits);
         hide(Connection::room_after);
@@ -1495,7 +1481,7 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
-            self.lemma_added(*old(self), o, d0, v, d@, k, left, room, budget, *old(pad), *pad, eliciting);
+            self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
         }
     }
 
