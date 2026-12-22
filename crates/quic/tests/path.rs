@@ -256,11 +256,12 @@ fn evicts_oldest_unvalidated() {
     assert_eq!(evict(&mut p), Some(2));
     assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (3, 1, None, Some(2)));
     assert_eq!(p.last_validated(), Some(0));
-    // The id again is a new path: nothing received, nothing to send.
-    assert!(p.insert(2));
-    assert_eq!(p.budget(2), 0);
+    // An evicted path's id is never used again; its slot's next one is a new path: nothing received, nothing to send.
+    assert!(!p.insert(2));
+    assert!(p.insert(6));
+    assert_eq!((p.budget(6), p.len()), (0, 4));
     assert_eq!(evict(&mut p), Some(3));
-    assert_eq!(evict(&mut p), Some(2));
+    assert_eq!(evict(&mut p), Some(6));
     assert_eq!(evict(&mut p), None);
     assert_eq!(p.len(), 2);
 }
