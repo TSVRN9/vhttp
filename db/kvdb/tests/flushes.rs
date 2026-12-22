@@ -16,6 +16,8 @@ struct Machine {
     disk: Vec<Vec<u8>>,
     writes: u64,
     flushes: u64,
+    /// This write of the log says it was done and was not.
+    lose: Option<u64>,
 }
 
 /// A device in memory that keeps all it is told.
@@ -52,7 +54,12 @@ impl Disk for Dev {
     }
 
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
-        self.0.borrow_mut().writes += 1;
+        let mut m = self.0.borrow_mut();
+        m.writes += 1;
+        if m.lose == Some(m.writes) && b < 1 + dbpager::vol::parts(LOG) {
+            return Ok(());
+        }
+        drop(m);
         self.set(b as usize, data.to_vec());
         Ok(())
     }
@@ -163,4 +170,31 @@ fn both_hold_the_same() {
         }
     }
     assert!(create_as(Dev::new(100), LOG, Content::Pairs, Flushes::One).is_err());
+}
+
+/// A drive that loses one write of the log and says nothing. With two flushes a commit all commits are there or the file is refused. With one the last ones may be
+/// gone, never one before another that is there: docs/db/pager/interface.md.
+#[test]
+fn a_lost_write_of_the_log() {
+    for k in [Flushes::Two, Flushes::One] {
+        let (mut whole, mut short, mut refused) = (0, 0, 0);
+        for lose in (1..300).step_by(3) {
+            let (dev, mut db) = make(k);
+            dev.cost();
+            dev.0.borrow_mut().lose = Some(lose);
+            (0..150).for_each(|i| put(&mut db, i));
+            drop(db);
+            dev.0.borrow_mut().lose = None;
+            let Ok(mut db) = Database::open(dev) else {
+                refused += 1;
+                continue;
+            };
+            let t = db.begin().unwrap();
+            let rows = db.scan(t, b"", None).unwrap();
+            assert!(rows.iter().enumerate().all(|(i, r)| r.0 == (i as u32).to_be_bytes()));
+            if rows.len() == 150 { whole += 1 } else { short += 1 }
+        }
+        println!("{k:?}: {whole} whole, {short} short, {refused} refused");
+        assert!(whole > 0 && (short > 0) == (k == Flushes::One));
+    }
 }
