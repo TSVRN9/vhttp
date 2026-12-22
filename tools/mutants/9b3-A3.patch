@@ -2,7 +2,7 @@ diff --git a/crates/h3/src/message.rs b/crates/h3/src/message.rs
 index 09014d64..2580212a 100644
 --- a/crates/h3/src/message.rs
 +++ b/crates/h3/src/message.rs
-@@ -2487,7 +2487,7 @@ spec fn request_allowed_err(
+@@ -2489,7 +2489,7 @@ spec fn request_allowed_err(
      h: Option<Seq<u8>>,
      c: u64,
  ) -> bool {

@@ -2,7 +2,7 @@ diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.
 index bff278208..87f894786 100644
 --- a/crates/h3/src/conn/stream_data.rs
 +++ b/crates/h3/src/conn/stream_data.rs
-@@ -1045,7 +1045,7 @@ impl H3Conn {
+@@ -1135,7 +1135,7 @@ impl H3Conn {
              };
              match k {
                  Some(UniKind::Control) | Some(UniKind::QpackEncoder) | Some(UniKind::QpackDecoder) => {

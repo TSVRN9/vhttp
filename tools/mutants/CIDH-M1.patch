@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
 index 36f0cea82..fee8e15b6 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1316,13 +1316,13 @@ impl Connection {
+@@ -1325,13 +1325,13 @@ impl Connection {
          }
          let ghost s2 = *self;
          // Closed first: `cur` is never sent with here.
