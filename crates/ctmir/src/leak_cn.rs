@@ -137,7 +137,7 @@ pub open spec fn lcs(c: Cert, rm: Rm, m: MirCrate, mem: Mem, b: Body, ls: Seq<us
     &&& labs(c, rn, m1) == labs(c, rm, mem) + lcl(c, m, b, ls).take(n as int)
 }
 
-proof fn lemma_cnew_locals(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Body, ls: Seq<usize>, xs: Seq<Seq<AB>>, n: nat)
+pub proof fn lemma_cnew_locals(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Body, ls: Seq<usize>, xs: Seq<Seq<AB>>, n: nat)
     requires
         mok(c, rm, mem),
         ls_ok(c, m, b, ls),
@@ -216,8 +216,36 @@ proof fn lemma_copy_cls(c: Cert, rm: Rm, m: MirCrate, mem: Mem, b: Body, ls: Seq
     assert forall|i: int| 0 <= i < k.len() && is_mut_ref(m, #[trigger] b.locals@[i + 1].ty) implies pb(k[i]) by { assert(aparam1(c, m, b, ls, i, ps[i])); lemma_nos_pb(ps[i]); }
 }
 
+pub proof fn lemma_glob_later(m: MirCrate, rm: Rm, rn: Rm)
+    requires
+        glob_w(m, rm),
+        rm.is_prefix_of(rn),
+    ensures
+        glob_w(m, rn),
+{
+    let n = m.allocs@.len();
+    // the bound by itself: Z3 does not look at `rn[k]` once it has picked `k >= rn.len()`
+    if n > 0 { let z = rm[n - 1]; assert(z == 0 && n <= rm.len()); }
+    assert(n <= rn.len());
+    assert forall|k: int| 0 <= k < n implies #[trigger] rn[k] == 0 by { let z = rm[k]; assert(z == 0); assert(rn[k] == rm[k]); }
+}
+
+/// The classes of the locals, and what the callee's parameters owe them.
+proof fn lemma_center_to(c: Cert, rm: Rm, m: MirCrate, mem: Mem, b: Body, ls: Seq<usize>, ks: Seq<Cs>, us: Seq<EV>, ps: Seq<Cs>)
+    requires
+        ls_ok(c, m, b, ls),
+        psok(c, rm, m, mem, b, ls, ks, us, ps),
+    ensures
+        enter_to(m, b, clsss(ks), lcl(c, m, b, ls)),
+{
+    hide(params); hide(params_to); hide(copies_to); hide(muts_pub); hide(sized); hide(ls_ok); hide(vsok); hide(aparam1); hide(lcl);
+    assert(clsss(ps).len() == ps.len());
+    if ps.len() == b.arg_count && b.arg_count < b.locals@.len() { lemma_copy_cls(c, rm, m, mem, b, ls, ps); }
+    assert(enter_by(m, b, clsss(ks), clsss(ps), lcl(c, m, b, ls)));
+}
+
 /// With all locals, the memory is as the certificate says.
-proof fn lemma_framed(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Body, ls: Seq<usize>, m1: Mem, f: EFr)
+pub proof fn lemma_framed(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Body, ls: Seq<usize>, m1: Mem, f: EFr)
     requires
         regs_ok(c),
         rm.len() == mem.objs.len(),
@@ -237,7 +265,7 @@ proof fn lemma_framed(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Body, 
     assert(locs_ok(c, rn, f.locs, ls)) by {
         assert forall|x: int| 0 <= x < f.locs.len() implies (#[trigger] f.locs[x]) < rn.len() && rn[f.locs[x] as int] == ls[x] && ls[x] < c.regs@.len() by { assert(rn[rm.len() + x] == nats(ls)[x]); }
     }
-    assert(glob_w(m, rn)) by { assert forall|k: int| 0 <= k < m.allocs@.len() implies k < rn.len() && #[trigger] rn[k] == 0 by { assert(rm[k] == 0); assert(rn[k] == rm[k]); } }
+    lemma_glob_later(m, rm, rn);
 }
 
 /// **A call into `b`** on arguments `us` of cells `ks`: the rule for two runs, and memory with the locals as the certificate says.
@@ -253,16 +281,12 @@ pub proof fn lemma_center(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Bo
         enter_to(m, b, clsss(ks), lcl(c, m, b, ls)),
         inok(c, rm, m, e, mem, b, ls, j, dest, next, enter(m, e, mem, j, b, us, dest, next)),
 {
-    hide(glob_w); hide(lcs); hide(params); hide(params_to); hide(param_bytes); hide(new_locals); hide(muts_of); hide(copies_to); hide(muts_pub); hide(sized); hide(args_apart); hide(args_cover);
-    hide(muts_ok); hide(mok); hide(labs); hide(regs_ok); hide(ls_ok); hide(argok); hide(vsok); hide(aparam1); hide(lcl);
-    let l = lcl(c, m, b, ls);
-    assert(clsss(ps).len() == ps.len());
-    if ps.len() == b.arg_count && b.arg_count < b.locals@.len() { lemma_copy_cls(c, rm, m, mem, b, ls, ps); }
-    assert(enter_by(m, b, clsss(ks), clsss(ps), l));
+    hide(glob_w); hide(lcs); hide(params); hide(params_to); hide(param_bytes); hide(new_locals); hide(muts_of); hide(enter_to); hide(args_apart); hide(args_cover);
+    hide(muts_ok); hide(mok); hide(labs); hide(regs_ok); hide(argok); hide(vsok); hide(aparam1); hide(lcl); hide(clsss); hide(aft);
+    lemma_center_to(c, rm, m, mem, b, ls, ks, us, ps);
     if let Ok((m1, f)) = enter(m, e, mem, j, b, us, dest, next) {
         let vs = params(m, b, us)->Ok_0;
         assert(vs.len() == ps.len()) by { reveal(vsok); }
-        assert(ls.len() == b.locals@.len()) by { reveal(ls_ok); }
         lemma_cparam_bytes(c, rm, m, mem, b, ls, ps, vs, vs.len());
         let xs = param_bytes(m, b, vs, vs.len())->Ok_0;
         lemma_cnew_locals(c, rm, m, e, mem, b, ls, xs, ls.len());
@@ -327,10 +351,10 @@ pub proof fn lemma_aenter(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Bo
         enter_to(m, b, clsss(ks), lcl(c, m, b, ls)),
         inok(c, rm, m, e, mem, b, ls, j, dest, next, enter(m, e, mem, j, b, us, dest, next)),
 {
-    hide(params); hide(params_to); hide(aparams); hide(enter); hide(vsok); hide(mok); hide(regs_ok); hide(ls_ok); hide(inok); hide(enter_to); hide(tc); hide(cto); hide(cut);
+    hide(params); hide(params_to); hide(aparams); hide(enter); hide(vsok); hide(mok); hide(clsss); hide(lcl); hide(glob_w); hide(szal); hide(nos); hide(aparam1); hide(regs_ok); hide(ls_ok); hide(inok); hide(enter_to); hide(tc); hide(cto); hide(cut);
     let ps = aparams(m, b, ks)->Some_0;
     lemma_aparams(c, rm, m, mem, b, ks, us);
-    assert forall|i: int| 0 <= i < ps.len() implies aparam1(c, m, b, ls, i, #[trigger] ps[i]) by { assert(aparam(c, m, b, ls, i, ps[i])); }
+    assert forall|i: int| 0 <= i < ps.len() implies aparam1(c, m, b, ls, i, #[trigger] ps[i]) by { reveal(aparam1); assert(aparam(c, m, b, ls, i, ps[i])); }
     lemma_center(c, rm, m, e, mem, b, ls, ks, us, ps, j, dest, next);
 }
 
