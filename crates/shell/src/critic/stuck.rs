@@ -91,6 +91,42 @@ pub proof fn lemma_no_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
+/// The server owes `y` an answer to challenge `x`.
+pub open spec fn owes_answer(h: Seq<Ev>, a: Seq<Act>, x: Seq<u8>, y: Addr) -> bool {
+    times_at(frames_out(h, a), SpecFrame::PathResponse(x), y) < times_at(frames_in(h, a), SpecFrame::PathChallenge(x), y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# An endpoint that exhausts available connection IDs cannot probe new
+//# paths or initiate migration, nor can it respond to probes or attempts
+//# by its peer to migrate.
+/// The same without a move: the client probes from `y`, with no ID left for there. The answer may not go (it is no close,
+/// `lemma_no_packet`'s reason), and the server may not wait. MM-63, where there is an ID: ours keeps four answers for an address
+/// (`MAX_RESPONSES`), so after a fifth challenge in one turn it sleeps in this debt; quiche keeps a few too, but the RFC has no such
+/// limit (§8.2.2).
+pub proof fn lemma_no_wait_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Seq<u8>, y: Addr, until: Option<u64>)
+    requires
+        !ending(h, cfg, l, a),
+        !no_path(h, cfg, l, a),
+        may_go(h, cfg, l, a),
+        roomy(h, cfg, l, a, h.len(), y),
+        owes_answer(h, a, x, y),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+}
+
+/// No packet of that answer is allowed.
+pub proof fn lemma_no_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, y: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+    requires
+        forall|d: Seq<u8>| !#[trigger] cid_for(h, a, d, y),
+        0 <= i < ps[j].frames.len(),
+        ps[j].frames[i] is PathResponse,
+    ensures
+        !packet_allowed(h, cfg, l, a, now, y, ps, gens, j),
+{
+}
+
 /// The finding of this file, for `account::lemma_account_findings`.
 pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, now: u64, at: int, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, i: int, until: Option<u64>)
@@ -112,6 +148,12 @@ pub proof fn lemma_stuck_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
         if !closed_by_them(h, a) && !broken(h, cfg, l, a, false, 0) && !may_close(h, cfg, l, a, false, 0) {
             lemma_no_close(h, cfg, l, a, false, 0);
         }
+    }
+    if !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && may_go(h, cfg, l, a) && roomy(h, cfg, l, a, h.len(), x) && owes_answer(h, a, c, x) {
+        lemma_no_wait_probed(h, cfg, l, a, c, x, until);
+    }
+    if (forall|d: Seq<u8>| !#[trigger] cid_for(h, a, d, x)) && 0 < ps.len() && 0 < ps[0].frames.len() && ps[0].frames[0] is PathResponse {
+        lemma_no_answer(h, cfg, l, a, now, x, ps, gens, 0, 0);
     }
 }
 
