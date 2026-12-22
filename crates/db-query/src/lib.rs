@@ -9,5 +9,6 @@ pub mod parse_expr;
 pub mod parse_stmt;
 pub mod refmap;
 pub mod sem;
+pub mod sort;
 pub mod syn;
 pub mod val;
