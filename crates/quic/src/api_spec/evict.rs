@@ -346,7 +346,8 @@ proof fn lemma_sat_rec_full()
 #[cfg(verus_keep_ghost)]
 pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>))
     requires
-        old(b).n() >= crate::cid::c_evict_cid() + crate::path::c_replace_path(),
+        old(b).n() >= crate::api::conn::c_conn_rings() + 4 * crate::path::MAX_RESPONSES + crate::cid::c_pc_new_table()
+            + crate::cid::c_evict_cid() + crate::path::c_replace_path(),
     ensures
         conn_evicts(r.0@, r.1@, 1),
         r.0@.paths.paths.wf() && r.1@.paths.paths.wf(),
@@ -357,29 +358,29 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
         r.0@.cids.peer_cids.wf() && r.1@.cids.peer_cids.wf(),
         r.0@.paths.paths.path(1).dcid is Some && r.1@.cids.peer_cids.entries().len() < r.0@.cids.peer_cids.entries().len(),
 {
-    let (Ghost(z), Ghost(_zc), _tp, _tp_peer) = crate::api::conn::sat_ConnApi();
-    let mut p = Paths::new(0);
+    let (Ghost(z), Ghost(_zc), _tp, _tp_peer) = crate::api::conn::sat_ConnApi(Tracked(b));
+    let mut p = Paths::new(0, Tracked(b));
     proof {
         assert(p.ids()[0] == 0);
         assert forall|q: PathId| #[trigger] p.has(q) implies q == 0 by {}
         assert(p.next_id(1) == 0 && p.next_id(2) == 0 && p.next_id(3) == 0);
     }
-    let i1 = p.insert(1);
+    let i1 = p.insert(1, Tracked(b));
     assert(i1);
     assert(p.next_id(2) == 0 && p.next_id(3) == 0);
     let ghost p1 = p;
-    let i2 = p.insert(2);
+    let i2 = p.insert(2, Tracked(b));
     assert(i2) by {
         assert forall|q: PathId| #[trigger] p1.has(q) implies q == 0 || q == 1 by {}
     }
     assert(p.next_id(3) == 0);
     let ghost p2 = p;
-    let i3 = p.insert(3);
+    let i3 = p.insert(3, Tracked(b));
     assert(i3) by {
         assert forall|q: PathId| #[trigger] p2.has(q) implies q == 0 || q == 1 || q == 2 by {}
     }
     let cid = [1u8; 1];
-    let mut pc = crate::cid::sat_peer_cids(&cid);
+    let mut pc = crate::cid::sat_peer_cids(&cid, Tracked(b));
     assert(p.has(1)) by {
         assert(p.ids()[1] == 1);
     }

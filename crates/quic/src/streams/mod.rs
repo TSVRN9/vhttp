@@ -52,6 +52,7 @@ use vstd::multiset::Multiset;
 use crate::codes::*;
 use crate::flow::*;
 use crate::frame::*;
+use crate::frame_len::*;
 // `PacketKind` and `frame_permitted` appear only in contracts, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::payload::*;
@@ -106,6 +107,9 @@ pub use release::*;
 pub use take::*;
 pub use evq::*;
 mod send;
+// `c_stop`, for conn's budgets.
+#[allow(unused_imports)]
+pub use send::*;
 mod test_support;
 
 verus! {
@@ -5625,18 +5629,16 @@ fn emit(
     if out.len() >= crate::sent::MAX_REC_FRAMES {
         return false;
     }
-    // Control frames are serialized twice (once to measure); `varint_len` would compute the length.
-    let mut b: Vec<u8> = Vec::new();
-    serialize_frame(&f, &mut b);
     proof {
         lemma_frame_type_small(f@);
     }
-    if b.len() <= *room {
+    let n = frame_len(&f);
+    if n <= *room {
         proof {
-            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - b.len()) as usize);
+            lemma_out_push(s0, pre, budget, out@, *room, f, (*room - n) as usize);
             lemma_out_tx_push(cur, pre.len() as int, out@, f);
         }
-        *room = *room - b.len();
+        *room = *room - n;
         out.push(f);
         true
     } else {

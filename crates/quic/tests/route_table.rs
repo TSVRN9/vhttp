@@ -6,6 +6,12 @@ use quic::route::table::RouteTable;
 use quic::route::*;
 use vstd::prelude::*;
 
+/// `quic::route::route` on `d`'s first header and Version Negotiation answer.
+fn route(d: &[u8], t: &CidTable) -> Route {
+    let h = quic::header::parse_header(d, quic::cid::LOCAL_CID_LEN, Tracked::assume_new());
+    quic::route::route(d, &h, quic::stateless::version_negotiation(d, Tracked::assume_new()), t)
+}
+
 fn short(dcid: &[u8]) -> Vec<u8> {
     [&[0x40][..], dcid, &[0u8; 20]].concat()
 }

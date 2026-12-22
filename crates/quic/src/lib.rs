@@ -36,6 +36,7 @@ pub mod datagram;
 pub mod flow;
 pub mod frags;
 pub mod frame;
+pub mod frame_len;
 pub mod h3_server_api;
 pub mod h3_server_compose;
 pub mod h3s_drain;

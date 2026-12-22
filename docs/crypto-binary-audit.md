@@ -896,6 +896,204 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 
 - **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
+- **2026-12-22, M14 (b2f9a358, crypto and byteq as there; base phase-cl-stage f86e48bf), rustc 1.98.1, GNU objdump 2.42 (GNU Binutils for Ubuntu), `CARGO_HOME` `/root/.cargo`.** `crypto::hkdf`'s exec fns (`hkdf_extract{,_work}`, `hkdf_expand{,_work}`, `copy_t`) and their lemmas are deleted, with `hmac::lemma_c_hmac32` and `byteq::wipe::take32`: nothing shipped calls them (`tls::label_block`'s fixed blocks do that work). No statement of any other crypto fn changed. Units 2 -> 2, 230 -> 224 fns: 2 new, 8 gone. No structural rule failed.
+  - **The objdump line and the machine.** This is not the machine of the earlier records. f86e48bf, whose crypto and byteq sources are those of the last record, was built here by the same gate. It differs from the tracked file in the `objdump` line, three fns (`hkdf_expand_work`, `rsa_pss_sha256_sign`, `rsasp1`) and the two `I anon` lines. The three fns: each has one past-the-end label `<anon.176+0x..>`, and lowering its offset by 14 in this build's text gives the tracked digest exactly, for all three. So their code is the code read before, objdump 2.42 prints it as 2.47 did, and the shift is the `$CARGO_HOME` length effect of the cl-cryptotr record. The two `I anon` lines are the vstd panic locations (`pervasive.rs` 396:13, `slice.rs` 114:11) whose path strings start with this machine's `CARGO_HOME`. All other digests, `U` and `X` lines and the shape file are equal. Step 7's `cmp` against the recorded build's objects was not possible (they are not here); the digests stand in for it. **On the usual machine the `objdump` line, `rsa_pss_sha256_sign`, `rsasp1` and the two `I anon` lines will differ again** for these reasons alone.
+  - **How the two builds were compared.** f86e48bf's build against this one, both under objdump 2.42, per function, by a script outside the repo that masks less than the gate: a relocation to a constant (`.Lanon`, `anon`, `.LCPI`) is replaced by the constant's bytes, followed through its own relocations (`tools/ct_anon.py`'s reader), and a relocation to `.text._R..` by the function's name. Nothing else is dropped but objdump's address comments and the label of a relocated call. **204 equal**, 4 ghost stubs in `hkdf.rs` equal but for the line number of their panic location (`hkdf_t`, `hkdf_t_cat`, `spec_hkdf_expand`, `spec_hkdf_extract`), **14 changed, 2 new.** `p256_ecdsa_sign` and `shift_sel` are among the 204: only the form of some call relocations moved (section symbol against name).
+  - **Why code changed at all.** The codegen-unit partition moved: 49 surviving fns are in the other unit (`gcm_sel` from cgu.1 to cgu.0; `hkdf`, `hmac`, `siphash`, `bytes`, `p256_group::nt` and the `alloc`/`vstd` instantiations from cgu.0 to cgu.1), 169 + 61 fns before, 128 + 96 now. That fits the changes in inlining and in which callees are named imports; LLVM's individual choices were not traced.
+  - **Read whole in the new build**, every conditional jump, `cmov`, `setcc`, division, variable shift and indexed operand, against the same symbol in the base build. Counts are instructions / jcc / cmov / setcc / indexed operands. No `div`, no indirect jump and no bit scan in any.
+    - `rsa::rsa_pss_sha256_sign` (899/91/20/0/76 -> 1132/128/23/0/114). MGF1's 32-octet copy of a digest block is unrolled: 32 `je` on one `cmp %rbx,0x80(%rsp)`, block counter against block count, where two 16-octet stores were; the mask's cut to its length is a copy loop where a `memcpy` call was. The rest: the modulus length and the byte loop over n (16 of the `cmov`, all on n's bits and the count so far; n is public), 33 + 32 tests of the salt's length, the encoding's lengths, block and copy counters, vector thresholds, one pointer distance for the XOR loop's overlap, allocation results, capacities on unwind paths. The other 7 `cmov` are minima and remainders of lengths. The 2 shifts by `%cl` are by the modulus's bit length. d is not read here: its pointer and length are passed to `rsasp1`. Clean.
+    - `rsa::rsasp1` (410/9/0/0/1 -> 393/9/0/0/1): frame and register changes. Jumps: k = 0, the byte counter against the padded length and against k, six capacities. d's byte is loaded at the counter; its 8 bits are shifted and masked into `pow_step_ct`'s argument with no jump from the load to the eighth call. `wipe_prefix(k)` on d's padded copy is still there. Clean.
+    - `hmac::hmac_sha256_core` (131/7/0/0/12 -> 130/7/0/0/12): one copy of the hashed key less (written in place). Jumps: key length above 64, the pad counters against 32, 64 and the key's length; every index is the counter. The four wipes are there. Clean.
+    - `hmac::hmac_sha256` (6 -> 1) and `sha256::sha256` (10 -> 5): the call and return became a tail `jmp` to `hmac_sha256_core` and `sha256_cat`. No jump on data. Clean. (`hmac_sha256_work` is a second symbol at `hmac_sha256`'s address.)
+    - `sha256::sha256_cat` (245/9/3/1/12 -> 246/9/3/1/12): one `mov %rbx,%rax` more, the returned pointer, which is what lets its callers tail-call; read as that diff, everything else is equal. Clean.
+    - `gcm::gctr_write` (195/22/4/0/9 -> 192/22/4/0/9): the tail copy uses 16-octet stores. Jumps and `cmov`: text length, nonce length, `min(16, rest)`, block and copy counters, the output's length. Clean.
+    - `gcm::aes128_gcm_open` (88/5/0/0/0 -> 93/5/0/0/0) and `gcm::aes128_gcm_seal` (75/2/0/0/1 -> 80/2/0/0/1): the same jumps, more argument moves (callees are cross-unit). Lengths, allocation results, and `tag_ne`'s verdict once per open (`aes128_gcm_open#1`). Clean.
+    - `gcm_sel::aes128_gcm_open_sel` (318/21/3/0/2 -> 333/22/3/0/2): one more test of a length's sign and zero before an allocation. The 3 `cmovb` choose the octet or 0 on index against length; the selector d reaches only arithmetic, `and` and `or`; `tag_ne`'s verdict once. Clean. (Its shape line `xor %r13d,%r13d | je` names the wrong producer: the flags are the `test %rbp,%rbp` of the jump before, a length.)
+    - `gcm_sel::aes128_gcm_seal_sel` (594/46/0/0/17 -> 595/48/0/0/17): slice bounds, `i < lo + k`, `i - (lo + k)` against the ciphertext's length, capacities at each push, allocation results. d's masks reach only `and`. Clean.
+    - `bignum::pad_be` (106/9/5/0/3 -> 109/9/3/0/3): jumps and `cmov` on the source's length, the target length and copy counters. Clean.
+    - `bignum::limbs_to_be_n` (197/24/0/0/16 -> 196/24/0/0/16): the empty result writes constant zeros, one landing-pad jump less; the 24 jumps are the same tests in the same order (limb count, k, bounds, counters, allocations). Clean.
+    - `<SpecPoint>::arrow_Affine_0` (6 -> 5): ghost stub; the panic is called directly instead of through `verus_builtin::is_variant`'s stub. No relocation names it. Clean.
+    - `<byteq::capvec::CapVec<u8>>::push` (new, 14/1/0/0/1): `len` against the capacity, then one store at `len`. An out-of-line copy that no relocation in crypto names. Clean.
+    - `sha256::sha256_work` (new, 5): `sha256`'s five instructions, same digest. `pub(crate)`, no `U` line, no relocation names it. Clean.
+  - **Gone:** `hkdf_extract`, `hkdf_expand`, `hkdf_expand_work`, `lemma_spec_hkdf_expand_len` (deleted), and the out-of-line copies `drop_glue::<Vec<u8>>`, `verus_builtin::{get_variant_field, is_variant, recommends}`.
+  - **Removed `U` lines**, each confirmed in the dependent's source at b2f9a358: `quictls` `hkdf_extract_work` (keys.rs no longer calls it); `tls` `hkdf_expand_work` and `copy_at` (hkdf_label.rs), `hkdf_extract` and `hmac_sha256` (schedule.rs). The calls are gone from the source, so none was inlined. No new `U` line and no `D` line.
+  - **`I` and `X` lines.** New: `gcm_tag_exec`, `gctr_write`, `tag_ne`, `hmac_sha256_core`, `sha256_cat`, crypto's own fns now called across its two units, hashed above. Gone: `is_variant`. The two `I anon` constants have new names (unit hash and counter) and the content of the base build here. `X byteq wipe_prefix`: read whole; the one difference is the counter of the panic location's `Lanon` name (65, now 64: `take32` left the unit). The other `X` lines are equal.
+  - **Not checked.** `tls::label_block`, which now does all of the key schedule's HMACs over `sha256_block`, is tls's code: this gate does not hash it. Its fns' conditional jumps were only listed here (compares of what look like offsets and lengths, no `cmov`), not traced: that is not a read. In the 204 equal fns nothing was re-read; their earlier readings carry. Which landing pad each call unwinds to was not checked. Registers were followed by hand, not by a dataflow tool. One target, this profile, no linked binary.
+  - Whole-dump md5 (recipe's command on the gate's units, objdump 2.42): `e244df5cb2f7ca2de1cabd5ff211accd`.
+
+  **Clean**: no secret decides a branch, a `cmov`, a memory index or a variable-latency instruction in a changed or new symbol, outside the `ct-declassify:` rows as before. Timing: not re-run (step 4a).
+
+```text
+F <byteq::capvec::CapVec<u8>>::push insns=14 jcc=1
+cmp %rcx,%rdi | jae
+F <crypto::p256::SpecPoint>::arrow_Affine_0 insns=5 jcc=0
+F crypto::bignum::limbs_to_be_n insns=196 jcc=24
+F crypto::bignum::pad_be insns=109 jcc=9
+sub %rbx,%rax | jae
+test %rbp,%rbp | je
+cmp $0x11,%rax | jae
+cmp %rdx,%rax | jne
+dec %rdx | jne
+F crypto::gcm::aes128_gcm_open insns=93 jcc=5
+F crypto::gcm::aes128_gcm_seal insns=80 jcc=2
+F crypto::gcm::gctr_write insns=192 jcc=22
+test %r9,%r9 | je
+sub %r14,%rdx | je
+cmp $0x11,%rcx | jb
+cmp %r15,%r14 | jb
+F crypto::gcm_sel::aes128_gcm_open_sel insns=333 jcc=22
+add %rbx,%rbp | jns
+test %rax,%rax | jne
+test %rbp,%rbp | jns
+xor %r13d,%r13d | je
+cmp %r13,%rbp | je
+cmp 0x28(%rsp),%r13 | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=595 jcc=48
+add 0x200(%rsp),%r12 | jns
+test %rax,%rax | jne
+cmp %rbx,%r13 | ja
+cmp %rax,%r12 | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%r12 | ja
+add $0x10,%r12 | jns
+cmp %r13,%rax | jae
+cmp 0x60(%rsp),%rax | jae
+cmp 0x58(%rsp),%rax | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x60(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x58(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+F crypto::hmac::hmac_sha256 insns=1 jcc=0
+F crypto::hmac::hmac_sha256_core insns=130 jcc=7
+F crypto::rsa::rsa_pss_sha256_sign insns=1132 jcc=128
+cmp %r11,%rax | jae
+test %r13,%r13 | je
+cmp $0x1,%r13 | je
+cmp $0x2,%r13 | je
+cmp $0x3,%r13 | je
+cmp $0x4,%r13 | je
+cmp $0x5,%r13 | je
+cmp $0x6,%r13 | je
+cmp $0x7,%r13 | je
+cmp $0x8,%r13 | je
+cmp $0x9,%r13 | je
+cmp $0xa,%r13 | je
+cmp $0xb,%r13 | je
+cmp $0xc,%r13 | je
+cmp $0xd,%r13 | je
+cmp $0xe,%r13 | je
+cmp $0xf,%r13 | je
+cmp $0x10,%r13 | je
+cmp $0x11,%r13 | je
+cmp $0x12,%r13 | je
+cmp $0x13,%r13 | je
+cmp $0x14,%r13 | je
+cmp $0x15,%r13 | je
+cmp $0x16,%r13 | je
+cmp $0x17,%r13 | je
+cmp $0x18,%r13 | je
+cmp $0x19,%r13 | je
+cmp $0x1a,%r13 | je
+cmp $0x1b,%r13 | je
+cmp $0x1c,%r13 | je
+cmp $0x1d,%r13 | je
+cmp $0x1e,%r13 | je
+cmp $0x1f,%r13 | je
+cmp $0x20,%r13 | jne
+test %r14,%r14 | je
+test %r13,%r13 | je
+cmp $0x1,%r13 | je
+cmp $0x2,%r13 | je
+cmp $0x3,%r13 | je
+cmp $0x4,%r13 | je
+cmp $0x5,%r13 | je
+cmp $0x6,%r13 | je
+cmp $0x7,%r13 | je
+cmp $0x8,%r13 | je
+cmp $0x9,%r13 | je
+cmp $0xa,%r13 | je
+cmp $0xb,%r13 | je
+cmp $0xc,%r13 | je
+cmp $0xd,%r13 | je
+cmp $0xe,%r13 | je
+cmp $0xf,%r13 | je
+cmp $0x10,%r13 | je
+cmp $0x11,%r13 | je
+cmp $0x12,%r13 | je
+cmp $0x13,%r13 | je
+cmp $0x14,%r13 | je
+cmp $0x15,%r13 | je
+cmp $0x16,%r13 | je
+cmp $0x17,%r13 | je
+cmp $0x18,%r13 | je
+cmp $0x19,%r13 | je
+cmp $0x1a,%r13 | je
+cmp $0x1b,%r13 | je
+cmp $0x1c,%r13 | je
+cmp $0x1d,%r13 | je
+cmp $0x1e,%r13 | je
+cmp $0x1f,%r13 | je
+and $0xffffffffffffffe0,%rbx | je
+shrq $0x5,0x80(%rsp) | jne
+shrq $0x5,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rbx,0x80(%rsp) | je
+cmp %rax,0x80(%rsp) | jne
+cmp %r15,%r14 | ja
+cmp $0x21,%rax | jae
+cmp %rax,%r14 | je
+cmp %rax,%r14 | jne
+test %r14,%r14 | je
+cmp $0x20,%rdx | jb
+cmp %rax,%r13 | je
+cmp %rax,%r14 | je
+cmp %rax,%r13 | jne
+cmpq $0x0,0x68(%rsp) | je
+test %rsi,%rsi | je
+F crypto::rsa::rsasp1 insns=393 jcc=9
+cmpq $0x0,0x14c8(%rsp) | je
+cmp %rcx,0x40(%rsp) | je
+cmp %rcx,0x14c8(%rsp) | jne
+F crypto::sha256::sha256 insns=5 jcc=0
+F crypto::sha256::sha256_cat insns=246 jcc=9
+F crypto::sha256::sha256_work insns=5 jcc=0
+```
 
 ## Method notes
 

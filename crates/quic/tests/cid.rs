@@ -19,11 +19,11 @@ const A: [u8; 8] = [0xa1; 8];
 const B: [u8; 8] = [0xb1; 8];
 
 fn local() -> LocalCids {
-    LocalCids::new([0xa0; 8], T(0xb0))
+    LocalCids::new([0xa0; 8], T(0xb0), Tracked::assume_new())
 }
 
 fn peer() -> PeerCids {
-    PeerCids::new(&[0xc0; 8])
+    PeerCids::new(&[0xc0; 8], Tracked::assume_new())
 }
 
 #[allow(non_snake_case)]
@@ -153,7 +153,7 @@ fn lost_frame_repends_once() {
 
 #[test]
 fn zero_length_peer() {
-    let mut p = PeerCids::new(&[]);
+    let mut p = PeerCids::new(&[], Tracked::assume_new());
     assert_eq!(p.on_new_cid(1, 0, &[1; 8], T(1), 2, Tracked::assume_new()), Err(PROTOCOL_VIOLATION));
     assert_eq!(p.current(Tracked::assume_new()), &[] as &[u8]);
 }
@@ -361,19 +361,19 @@ fn retire_backlog() {
 fn reset_token_used_only() {
     let mut p = peer();
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
-    assert!(!p.matches_reset(&T(1)));
-    assert_eq!(p.used_tokens(), Vec::<[u8; 16]>::new());
+    assert!(!p.matches_reset(&T(1), Tracked::assume_new()));
+    assert_eq!(p.used_tokens(Tracked::assume_new()), Vec::<[u8; 16]>::new());
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
-    assert!(p.matches_reset(&T(1)));
-    assert!(!p.matches_reset(&T(2)));
-    assert!(!p.matches_reset(&[0; 16]));
-    assert_eq!(p.used_tokens(), vec![T(1)]);
+    assert!(p.matches_reset(&T(1), Tracked::assume_new()));
+    assert!(!p.matches_reset(&T(2), Tracked::assume_new()));
+    assert!(!p.matches_reset(&[0; 16], Tracked::assume_new()));
+    assert_eq!(p.used_tokens(Tracked::assume_new()), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
-    assert!(p.matches_reset(&T(2)));
+    assert!(p.matches_reset(&T(2), Tracked::assume_new()));
     assert!(!p.has_unused());
-    let mut u = p.used_tokens();
+    let mut u = p.used_tokens(Tracked::assume_new());
     u.sort();
     assert_eq!(u, vec![T(1), T(2)]);
 }
@@ -390,7 +390,7 @@ fn evicted_cid_stays_retired() {
     assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
     assert!(p.evict_cid(&A, Tracked::assume_new()));
     assert!(!p.is_active(&A, Tracked::assume_new()));
-    assert!(!p.matches_reset(&T(1)));
+    assert!(!p.matches_reset(&T(1), Tracked::assume_new()));
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
     p.commit_retire();
     assert_eq!(p.pending_retire(), None);

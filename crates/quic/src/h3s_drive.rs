@@ -39,7 +39,7 @@ use crate::conn::reason_cap;
 use crate::crypto_count::plains_load;
 use crate::datagram::{PathId, PlainPacket};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
@@ -327,14 +327,15 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat, w: nat)
         w == (EV_WEIGHT - 1) as nat * m + l,
         fl <= 0x200 * l + 0xE_C000 * m,
     ensures
-        x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(w),
+        x_start() + x_poll_ev(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(w),
 {
     lemma_conn_cost_values();
     assert(B_PUMP == 4096);
     assert(x_fstep() == 0x1_C070);
     assert(x_flush() == 0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070);
     assert(x_conn(m) == 0x20 * m + 0x1_0000);
-    assert(0x20 * m + 7 * m + 0xE_C000 * m + 0x200 * l <= 0x200 * (0x7FF * m + l)) by (nonlinear_arith);
+    assert(x_poll_ev(m) == 0x2100 * m + x_conn(m));
+    assert(0x2100 * m + 0x20 * m + 7 * m + 0xE_C000 * m + 0x200 * l <= 0x200 * (0x7FF * m + l)) by (nonlinear_arith);
     assert(0x20 * 4096 + 0x1_0000 * 16 + 16 * 0x1_C070 == 0x2E_0700nat) by (compute_only);
     assert(x_start() + x_flush() + 0x1_0000 + 2 <= 0x38_0000);
 }
@@ -534,7 +535,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + EV_WEIGHT as nat * plains_load(plains_view(packets@)),
                 old(self).mem_len(),

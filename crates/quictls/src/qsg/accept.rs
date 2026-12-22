@@ -189,7 +189,7 @@ pub proof fn lemma_ledger_accept(d: nat)
     requires
         d <= MAX_UDP_PAYLOAD,
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
+        quic::header::x_parse(d) + x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
             + PAIR_LEN <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
@@ -223,7 +223,7 @@ pub proof fn lemma_tls_new_mono(a: nat, c: nat)
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + PAIR_LEN <= x_qs_accept(d),
+        quic::header::x_parse(d) + x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + PAIR_LEN <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -310,8 +310,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
         }
-        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
-        let dcid = match initial_dcid(d) {
+        proof {
+            lemma_ledger_accept_refused(d@.len() as nat);
+        }
+        // The header's DCID.
+        let dcid = match initial_dcid(d, Tracked(b)) {
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);
@@ -321,9 +324,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if dcid.len() > MAX_CID_LEN {
             tick(Tracked(b), 1);
             return (None, CapVec::new(0));
-        }
-        proof {
-            lemma_ledger_accept_refused(d@.len() as nat);
         }
         let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();

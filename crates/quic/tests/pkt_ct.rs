@@ -1,6 +1,7 @@
 //! The CT roots of packet protection (quic::pkt_ct) and the reset-token scan: the values the selftest vectors of
 //! tools/ct-driver/selftest.txt pin, checked against the compiled fns.
 mod common;
+use vstd::prelude::Tracked;
 use common::*;
 use quic::cid::reset_scan;
 use quic::pkt_ct::*;
@@ -35,6 +36,6 @@ fn reset_scan_vectors() {
     let t1 = hex("00112233445566778899aabbccddeeff");
     let t2 = hex("0f0e0d0c0b0a09080706050403020100");
     let toks = [t1.clone(), t2.clone()].concat();
-    assert!(reset_scan(&toks, &[0, 1], &t2.clone().try_into().unwrap()));
-    assert!(!reset_scan(&toks, &[0, 1], &t1.try_into().unwrap()));
+    assert!(reset_scan(&toks, &[0, 1], &t2.clone().try_into().unwrap(), Tracked::assume_new()));
+    assert!(!reset_scan(&toks, &[0, 1], &t1.try_into().unwrap(), Tracked::assume_new()));
 }

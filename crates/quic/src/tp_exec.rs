@@ -228,13 +228,16 @@ impl TpParser {
             old(bud).n() - final(bud).n() <= 40 + c_ids_ins(),
     {
         hide(rfc_tp_apply);
-        tick(Tracked(bud), 40);
+        // the parameter's copy, and its varint below
+        tick(Tracked(bud), 32);
         let mut t = default_transport_params();
         core::mem::swap(&mut t, &mut self.t);
         let ghost s0 = old(self).st();
         let v = slice_subrange(self.val.as_slice(), 0, self.vn);
         assert(v@ =~= s0.val);
-        let (ap, _) = tp_apply(self.id, v, true, t, self.seen);
+        let pv = parse_varint_w_b(v, Tracked(bud));
+        let (ap, Ghost(w)) = tp_apply(self.id, v, pv, true, t, self.seen);
+        assert(w <= 32);
         match ap {
             None => {
                 self.err = true;
@@ -329,8 +332,7 @@ impl TpParser {
             self.tok[k] = b;
             let c = slice_subrange(self.tok.as_slice(), 0, k + 1);
             assert(c@ =~= s0.tok.push(b));
-            tick(Tracked(bud), 8);
-            let (d, _) = parse_varint_w(c);
+            let d = parse_varint_w_b(c, Tracked(bud));
             match d {
                 None => {
                     proof {

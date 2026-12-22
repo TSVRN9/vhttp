@@ -40,6 +40,7 @@ use crate::crypto_stream::*;
 use crate::crypto_count::*;
 use crate::datagram::*;
 use crate::frame::*;
+use crate::frame_len::*;
 use crate::handshake::*;
 use crate::lifecycle::*;
 use crate::path::*;

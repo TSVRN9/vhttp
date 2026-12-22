@@ -9,32 +9,42 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-// ---- Costs: one unit a table entry read, compared or moved (as cid.rs), and one a path a walk visits. The path table's
-// lookups (at most `MAX_PATHS` entries each) are not counted here.
+// ---- Costs: one unit a table entry read, compared or moved and one a byte two CIDs are compared at (as cid.rs), and one
+// a path a walk visits. The path table's lookup has no loop (`Paths::index`) and is not counted.
 
-/// `repair_pairs` and `cur_taken`: one step a path.
+/// The steps of a walk over the paths.
 pub open spec fn c_path_walk() -> nat {
     crate::path::MAX_PATHS as nat
 }
 
-/// `rewrite_active`: `current()`, the walk for another holder, an unused CID, the pairs repaired.
-pub open spec fn c_rw_active() -> nat {
-    2 * crate::cid::c_pc_walk() + 2 * c_path_walk()
+/// `repair_pairs` and `cur_taken`: one step a path, and two CIDs compared at each.
+pub open spec fn c_pair_walk() -> nat {
+    c_path_walk() * (1 + 2 * MAX_CID_LEN as nat)
 }
 
-/// `rewrite_path`: whether its CID is retired, and an unused CID.
+/// `assign_dcid`: the peer's CIDs on two paths compared, and an unused CID.
+pub open spec fn c_assign() -> nat {
+    MAX_CID_LEN as nat + crate::cid::c_pc_walk()
+}
+
+/// `rewrite_active`: `current()`, the walk for another holder, an unused CID, the pairs repaired.
+pub open spec fn c_rw_active() -> nat {
+    2 * crate::cid::c_pc_walk() + 2 * c_pair_walk()
+}
+
+/// `rewrite_path`: whether its CID is retired, and another CID.
 pub open spec fn c_rw_path() -> nat {
-    2 * crate::cid::c_pc_walk()
+    crate::cid::c_pc_find() + c_assign()
 }
 
 /// `rewrite_stale`: the active path, then every path.
 pub open spec fn c_rw_stale() -> nat {
-    crate::cid::c_pc_walk() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
+    crate::cid::c_pc_find() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
 }
 
 /// `assign_owed`: every path, an unused CID each at most.
 pub open spec fn c_owed() -> nat {
-    c_path_walk() * (1 + crate::cid::c_pc_walk())
+    c_path_walk() * (1 + c_assign())
 }
 
 /// `issue_cids`: four attempts, each with its routing update.
@@ -67,6 +77,16 @@ pub open spec fn c_tx_new_cid() -> nat {
 /// and its move to the sent list.
 pub open spec fn c_tx_retire_cid() -> nat {
     (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1) * 2
+}
+
+/// `on_path_response`: which paths are Validated, and the path whose challenge the data answers.
+pub open spec fn c_path_resp() -> nat {
+    MAX_PATHS as nat + crate::path::c_path_find()
+}
+
+/// `on_reset_candidate`: the tail compared to the peer's reset tokens.
+pub open spec fn c_reset() -> nat {
+    crate::cid::c_pc_reset()
 }
 
 /// Step `i` of a walk of at most `m` steps at `k` units each stays within `m * k`.
@@ -577,11 +597,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_assign(),
             old(self).wf(),
             old(self).paths.has(q),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_assign(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -605,7 +625,7 @@ impl Connection {
             s0.paths.lemma_wf();
         }
         let a = self.paths.active();
-        if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+        if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a), Tracked(bud)) {
             let d = self.active_dcid(a);
             proof { self.lemma_may_share(q, a, d@); }
             self.hold_dcid(q, Some(d.as_slice()));
@@ -664,10 +684,10 @@ impl Connection {
                 Connection::rx_quiet(*old(self), *self),
                 n <= c_path_walk(),
                 old(bud).n() >= c_owed(),
-                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
+                old(bud).n() - bud.n() <= i * (1 + c_assign()),
             decreases n - i,
         {
-            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_assign()); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
@@ -678,7 +698,7 @@ impl Connection {
             }
             i += 1;
         }
-        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
+        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_assign()); }
     }
 
     /// A copy of the DCID of the active path `a`, to hand to another path: no unused CID, and
@@ -726,14 +746,14 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn repair_pairs(&mut self, path: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= c_path_walk(),
+            old(bud).n() >= c_pair_walk(),
             old(self).wf_rest(),
             old(self).paths.path(old(self).paths.active_spec()).dcid is Some,
             old(self).unused_unheld(),
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
-            old(bud).n() - final(bud).n() <= c_path_walk(),
+            old(bud).n() - final(bud).n() <= c_pair_walk(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -789,14 +809,15 @@ impl Connection {
                     old(self).not_stale(q) && old(self).paths.has(q) ==> self.not_stale(q),
                 Connection::rx_quiet(*old(self), *self),
                 n <= c_path_walk(),
-                old(bud).n() >= c_path_walk(),
-                old(bud).n() - bud.n() == i,
+                old(bud).n() >= c_pair_walk(),
+                old(bud).n() - bud.n() <= i * (1 + 2 * MAX_CID_LEN as nat),
             decreases n - i,
         {
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + 2 * MAX_CID_LEN as nat); }
             tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
-            if self.pair_conflict(q, path) {
+            if self.pair_conflict(q, path, Tracked(bud)) {
                 let ghost sq = *self;
                 self.split_pair(q, path, Ghost(i as int));
                 proof { Connection::lemma_rx_quiet_trans(*old(self), sq, *self); }
@@ -804,6 +825,7 @@ impl Connection {
             i += 1;
         }
         proof {
+            lemma_walk_end(i as nat, c_path_walk(), 1 + 2 * MAX_CID_LEN as nat);
             assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
                 if q1 == path && q2 != path {
                     let k = choose|k: int| 0 <= k < ids.len() && ids[k] == q2;
@@ -892,17 +914,20 @@ impl Connection {
 
     /// `q1` and `q2` share a DCID though the peer used different CIDs on them.
     #[verifier::spinoff_prover]
-    pub(super) fn pair_conflict(&self, q1: PathId, q2: PathId) -> (r: bool)
+    pub(super) fn pair_conflict(&self, q1: PathId, q2: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
+            old(bud).n() >= 2 * MAX_CID_LEN,
             self.paths.wf(),
             self.paths.has(q1),
             self.paths.has(q2),
         ensures
+            old(bud).n() - final(bud).n() <= 2 * MAX_CID_LEN,
             r == !self.pair_ok(q1, q2),
     {
-        self.paths.dcid(q1).is_some() && opt_eq(self.paths.dcid(q1), self.paths.dcid(q2)) && !opt_eq(
+        self.paths.dcid(q1).is_some() && opt_eq(self.paths.dcid(q1), self.paths.dcid(q2), Tracked(bud)) && !opt_eq(
             self.paths.peer_used(q1),
             self.paths.peer_used(q2),
+            Tracked(bud),
         )
     }
 
@@ -910,12 +935,12 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn is_stale(&self, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= crate::cid::c_pc_find(),
             self.paths.wf(),
             self.peer_cids.wf(),
             self.paths.has(q),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_find(),
             r == !self.not_stale(q),
     {
         match self.paths.dcid(q) {
@@ -929,12 +954,12 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn note_peer_used(&mut self, path: PathId, dcid: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= c_path_walk(),
+            old(bud).n() >= c_pair_walk(),
             old(self).wf(),
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
-            old(bud).n() - final(bud).n() <= c_path_walk(),
+            old(bud).n() - final(bud).n() <= c_pair_walk(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -997,11 +1022,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn cur_taken(&self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
-            old(bud).n() >= c_path_walk(),
+            old(bud).n() >= c_pair_walk(),
             self.paths.wf(),
             self.paths.has(a),
         ensures
-            old(bud).n() - final(bud).n() <= c_path_walk(),
+            old(bud).n() - final(bud).n() <= c_pair_walk(),
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
@@ -1021,21 +1046,24 @@ impl Connection {
                         == Some(cur@) ==> self.paths.path(self.paths.ids()[k]).peer_used is Some
                         && self.paths.path(self.paths.ids()[k]).peer_used == self.paths.path(a).peer_used,
                 n <= c_path_walk(),
-                old(bud).n() >= c_path_walk(),
-                old(bud).n() - bud.n() == i,
+                old(bud).n() >= c_pair_walk(),
+                old(bud).n() - bud.n() <= i * (1 + 2 * MAX_CID_LEN as nat),
             decreases n - i,
         {
+            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + 2 * MAX_CID_LEN as nat); }
             tick(Tracked(bud), 1);
             let q = self.path_at(i);
-            if q != a && opt_eq(self.paths.dcid(q), Some(cur)) && !(self.paths.peer_used(q).is_some() && opt_eq(
+            if q != a && opt_eq(self.paths.dcid(q), Some(cur), Tracked(bud)) && !(self.paths.peer_used(q).is_some() && opt_eq(
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),
+                Tracked(bud),
             )) {
                 return true;
             }
             i += 1;
         }
         proof {
+            lemma_walk_end(i as nat, c_path_walk(), 1 + 2 * MAX_CID_LEN as nat);
             assert forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@) implies self.paths.path(q).peer_used is Some
                 && self.paths.path(q).peer_used == self.paths.path(a).peer_used by {
@@ -1187,7 +1215,7 @@ impl Connection {
         proof {
             self.paths.lemma_wf();
         }
-        if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+        if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a), Tracked(bud)) {
             let d = self.active_dcid(a);
             proof { self.lemma_may_share(q, a, d@); }
             self.hold_dcid(q, Some(d.as_slice()));
@@ -1289,23 +1317,19 @@ impl Connection {
         }
     }
 
-    /// PATH_CHALLENGE or PATH_RESPONSE, arriving on `path`.
+    /// PATH_CHALLENGE, arriving on `path` (a PATH_RESPONSE: `on_path_response_rec_b`).
     #[verifier::spinoff_prover]
     pub(super) fn on_path_frame(
         &mut self,
         path: PathId,
         f: &Frame,
-        now: u64,
-        rand: &[u8; RAND_LEN],
     )
         requires
             old(self).wf(),
             old(self).paths.has(path),
             frame_wf(f@),
-            f@ is PathChallenge || f@ is PathResponse,
-            f@ is PathChallenge ==> old(self).slack(path),
-            // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
-            // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
+            f@ is PathChallenge,
+            old(self).slack(path),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1317,7 +1341,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1328,9 +1352,6 @@ impl Connection {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
                 }
-            },
-            Frame::PathResponse(d) => {
-                self.on_path_response(*d, now, rand);
             },
             _ => {},
         }
@@ -1353,10 +1374,12 @@ impl Connection {
     /// PATH_RESPONSE: §9.4's congestion reset only for a newly validated address (not an MTU probe's
     /// answer, nor §9.3.3's recheck of the old path), then an MTU probe if the path needs one.
     #[verifier::spinoff_prover]
-    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Option<PathId>)
+    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
+            old(bud).n() >= c_path_resp(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_path_resp(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
@@ -1374,7 +1397,7 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
-        let (v, res) = self.on_path_response_v(data);
+        let (v, res) = self.on_path_response_v(data, Tracked(bud));
         if let Some(q) = v {
             // A probe takes one of the datagram's 4 challenge slices only while `chal_used < 2`, so the last two stay for
             // `migrate`'s §9.3.3 challenges (new path, then the old one, which has no retry).
@@ -1400,10 +1423,12 @@ impl Connection {
     /// `on_path_response`'s validation (split from it for the rlimit): `r.0` is the path the response answered, `r.1`
     /// that path if it was not validated before (QC6CUT6-R7).
     #[verifier::spinoff_prover]
-    fn on_path_response_v(&mut self, data: [u8; 8]) -> (r: (Option<PathId>, Option<PathId>))
+    fn on_path_response_v(&mut self, data: [u8; 8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<PathId>, Option<PathId>))
         requires
+            old(bud).n() >= c_path_resp(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_path_resp(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
@@ -1422,10 +1447,10 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
-        let was = self.validated_paths();
+        let was = self.validated_paths(Tracked(bud));
         let ghost s0 = *self;
         let mut res: Option<PathId> = None;
-        if let Some(q) = self.paths.on_response(data) {
+        if let Some(q) = self.paths.on_response(data, Tracked(bud)) {
             proof {
                 self.lemma_path_event(s0, q, AmpEv::Validated);
             }
@@ -1483,7 +1508,7 @@ impl Connection {
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(bud).n() >= crate::api::cost::x_rec(0),
+            old(bud).n() >= c_path_resp() + crate::api::cost::x_rec(0),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1502,12 +1527,12 @@ impl Connection {
             // At most one path validated (QC6-LIFT: one event per frame).
             forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
                 && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
-            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+            old(bud).n() - final(bud).n() <= c_path_resp() + crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
-        let v = self.on_path_response(data, now, rand);
+        let v = self.on_path_response(data, now, rand, Tracked(bud));
         let ghost s1 = *self;
         if let Some(q) = v {
             proof {
@@ -1553,15 +1578,20 @@ impl Connection {
 
     /// Which paths are Validated, by entry (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
-    pub(super) fn validated_paths(&self) -> (r: Vec<bool>)
+    pub(super) fn validated_paths(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<bool>)
         requires
+            old(bud).n() >= MAX_PATHS,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= MAX_PATHS,
             r@.len() == self.paths.ids().len(),
             forall|k: int|
                 0 <= k < r@.len() ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
         let n = self.paths.len();
         let mut r: Vec<bool> = Vec::new();
         let mut i: usize = 0;
@@ -1573,8 +1603,12 @@ impl Connection {
                 r@.len() == i,
                 forall|k: int|
                     0 <= k < i ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
+                n <= MAX_PATHS,
+                old(bud).n() >= MAX_PATHS,
+                old(bud).n() - bud.n() == i,
             decreases n - i,
         {
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             r.push(matches!(self.paths.state(q), PathState::Validated));
@@ -1681,11 +1715,11 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
-            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(bud).n() >= c_assign(),
             old(self).wf(),
             old(self).paths.has(path),
         ensures
-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            old(bud).n() - final(bud).n() <= c_assign(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),

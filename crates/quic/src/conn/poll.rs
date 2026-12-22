@@ -8,11 +8,13 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 impl Connection {
 
-    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
+    pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
+            old(bud).n() >= old(self).events_spec().len() * (2 + c_polled()),
         ensures
+            old(bud).n() - final(bud).n() <= old(self).events_spec().len() * (2 + c_polled()),
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -25,14 +27,22 @@ impl Connection {
             Connection::streams_polled(*old(self), *final(self)),
     {
         let ghost o_rk = *self;
+        proof {
+            let m = self.events_spec().len();
+            assert(m * (2 + c_polled()) == m * (1 + c_polled()) + m) by (nonlinear_arith);
+            assert(0 <= m * (1 + c_polled())) by (nonlinear_arith);
+        }
         let r_rk = {
             let ghost o = *self;
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             // H34F-R15: each event taken returns its bytes' credit and lets its stream deliver again.
             if let Some(s) = &mut self.streams {
-                s.on_polled_all(&self.events);
+                s.on_polled_all_b(&self.events, Tracked(bud));
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
+            if self.events.len() > 0 {
+                tick(Tracked(bud), self.events.len() as u64);
+            }
             out.append(&mut self.events);
             proof {
                 Connection::lemma_poll_wf(o, *self);
@@ -44,11 +54,13 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn poll_cid_updates_body(&mut self, out: &mut Vec<CidUpdate>)
+    pub(super) fn poll_cid_updates_body(&mut self, out: &mut Vec<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_token_sync(),
             old(self).wf(),
             old(self).settled(),
         ensures
+            old(bud).n() - final(bud).n() <= c_token_sync(),
             *final(self) == (Connection {
                 cid_updates: final(self).cid_updates,
                 tokens_registered: final(self).tokens_registered,
@@ -108,14 +120,18 @@ impl Connection {
         let ghost dn: nat = o.dirty_g@ + (if log_fresh(o.routed_g@, updates) { 0nat } else { 1nat });
         self.dirty_g = Ghost(dn);
         let ghost s0 = out@;
-        let used = self.sync_tokens();
-        push_removes(&self.tokens_registered, &used, out);
+        proof {
+            self.peer_cids.lemma_wf();
+            assert(o.wf_cidq());
+        }
+        let used = self.sync_tokens(Tracked(bud));
+        push_removes(&self.tokens_registered, &used, out, Tracked(bud));
         proof {
             self.peer_cids.lemma_wf();
             assert(o.wf_cidq());
         }
         let ghost s1 = out@;
-        push_adds(&self.tokens_registered, &used, out);
+        push_adds(&self.tokens_registered, &used, out, Tracked(bud));
         let ghost s2 = out@;
         let ghost regs = self.tokens_registered@;
         self.tokens_registered = used;
@@ -200,10 +216,12 @@ impl Connection {
     /// The reset tokens the shell is to hold for this connection: the used tokens of the peer's active CIDs while not
     /// Closed, none once Closed (N8: RFC 9000 §10.2, a Closed connection's state is discarded, its reset tokens with
     /// it; quinn and quiche drop them with the connection).
-    fn sync_tokens(&self) -> (r: Vec<[u8; 16]>)
+    fn sync_tokens(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<[u8; 16]>)
         requires
             self.peer_cids.wf(),
+            old(bud).n() >= crate::cid::c_pc_walk(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             r@.len() <= self.peer_cids.entries().len(),
             forall|t: [u8; 16]|
                 #![trigger r@.contains(t)]
@@ -213,7 +231,7 @@ impl Connection {
         if matches!(self.lc.phase(), Phase::Closed) {
             return Vec::new();
         }
-        let used = self.peer_cids.used_tokens();
+        let used = self.peer_cids.used_tokens(Tracked(bud));
         proof {
             self.peer_cids.lemma_wf();
             assert forall|t: [u8; 16]| #[trigger]
@@ -235,6 +253,11 @@ impl Connection {
         }
         used
     }
+}
+
+/// `poll_cid_updates_body`: the peer's used tokens gathered, and each set of tokens looked up in the other.
+pub open spec fn c_token_sync() -> nat {
+    crate::cid::c_pc_walk() + 2 * c_push_tokens()
 }
 
 /// Moves `v`'s elements into `out` in order: popped into `tmp` (reversed), then popped from `tmp` into `out`. Each
@@ -316,26 +339,36 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
     }
 }
 
+/// `poll_stream_events` on `n` queued events: each taken from its stream (`c_polled()`), moved out, and moved into the
+/// `CapVec` (`vec_into_cap`).
+pub open spec fn c_poll_ev(n: nat) -> nat {
+    (5 + c_polled()) * n + 1
+}
+
 impl Connection {
     /// `poll_stream_events` by move (ConnApi's form): the queued events, in order, in a `CapVec` of exactly their count.
     pub fn poll_stream_events_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>)
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() >= c_poll_ev(old(self).events_spec().len()),
         ensures
             final(self).wf(),
             final(self).settled(),
             r.wf(),
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
-            old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
+            old(bud).n() - final(bud).n() <= c_poll_ev(old(self).events_spec().len()),
     {
         let ghost o = *self;
+        proof {
+            let m = self.events_spec().len();
+            assert((5 + c_polled()) * m == m * (2 + c_polled()) + 3 * m) by (nonlinear_arith);
+        }
         let n = self.events.len();
         let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
-        self.poll_stream_events_body(&mut v);
+        self.poll_stream_events_body(&mut v, Tracked(bud));
         proof {
             Connection::lemma_conn_polled(o, *self);
             lemma_rs_kept_view(o, *self);
@@ -358,7 +391,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
+            old(bud).n() >= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1 + c_token_sync(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -366,14 +399,14 @@ impl Connection {
             r@.len() <= old(self).updates_spec().len() + 2 * PEER_CID_CAP,
             crate::api_spec::conn_step::conn_step_poll_cid_updates(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
-            old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
+            old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1 + c_token_sync(),
     {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }
         let cap = self.cid_updates.len() + 2 * (PEER_CID_CAP as usize);
         let mut v: Vec<CidUpdate> = Vec::with_capacity(cap);
         let ghost v0 = v;
-        self.poll_cid_updates_body(&mut v);
+        self.poll_cid_updates_body(&mut v, Tracked(bud));
         proof {
             Connection::lemma_rs_kept_refl(o);
             assert(Connection::rs_kept(o, *self));

@@ -744,7 +744,7 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
             forall|j: int| 0 <= j < i ==> (#[trigger] s[j]).0 != k@,
         decreases v@.len() - i,
     {
-        if eq_bytes(v[i].0.as_slice(), k) {
+        if key_eq(v[i].0.as_slice(), k) {
             proof {
                 lemma_find_scan(s, k@, i as int);
                 assert(s.skip(i as int)[0] == s[i as int]);
@@ -757,6 +757,31 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
         lemma_find_scan(s, k@, i as int);
     }
     None
+}
+
+/// `eq_bytes` without a budget: this table takes none (no shipped caller: `RouteTable` replaced it).
+fn key_eq(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
 }
 
 /// The first index of token `k` (16 bytes) in the token list.
@@ -1221,14 +1246,19 @@ proof fn lemma_find_none_len(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
     }
 }
 
-/// Where `datagram` goes. 3e calls `version_negotiation` only through here, so at most one
-/// Version Negotiation packet answers a datagram (§17.2.1).
-pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
+/// Where `datagram` goes, `h` its first header (`parse_header`) and `vn` its Version Negotiation answer: at most one
+/// answers a datagram (§17.2.1). `RouteTable::lookup` replaced it: no shipped caller, and it takes no budget.
+pub fn route(datagram: &[u8], h: &Option<Header>, vn: Option<Vec<u8>>, table: &CidTable) -> (r: Route)
+    requires
+        match *h {
+            Some(x) => rfc_header(datagram@, LOCAL_CID_LEN as nat) == Some(x@),
+            None => rfc_header(datagram@, LOCAL_CID_LEN as nat) is None,
+        },
+        vn.deep_view() == rfc_version_negotiation(datagram@),
     ensures
         r@ == rfc_route(datagram@, table@),
 {
-    let h = parse_header(datagram, LOCAL_CID_LEN);
-    let owner = match &h {
+    let owner = match h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
         _ => None,
@@ -1242,7 +1272,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
             return Route::Reset(c);
         }
     }
-    let opens = match &h {
+    let opens = match h {
         Some(Header::Long { ty: LongType::Initial, dcid, .. }) => datagram.len()
             >= MIN_INITIAL_DATAGRAM && 8 <= dcid.len() && table.has_room(),
         _ => false,
@@ -1250,8 +1280,8 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
     if opens {
         return Route::NewInitial;
     }
-    if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram) {
+    if let Some(Header::UnsupportedVersion { .. }) = h {
+        if let Some(v) = vn {
             return Route::VersionNegotiation(v);
         }
     }

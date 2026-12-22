@@ -17,6 +17,11 @@ verus! {
 // RFC 9000 §13.2.3's "minimum packet number that increases as ranges are discarded" (proved at the MUST below).
 pub const MAX_ACK_RANGES: usize = 32;
 
+/// `build_ack`: the frame's range slots (`with_slots_b`), and a tick a range past the first.
+pub open spec fn c_ack_build() -> nat {
+    2 * MAX_ACK_RANGES as nat + 1
+}
+
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
 /// First ACK Range (at most 8 bytes each but the type), a one-byte range count, and
 /// `MAX_ACK_RANGES - 1` pairs of 8-byte varints. `max_len` this large always gets every range.
@@ -718,13 +723,15 @@ impl RecvPns {
     /// An ACK frame for the highest ranges that fit in `max_len` bytes: `None` when nothing
     /// was received or even the First ACK Range does not fit.
     #[verifier::spinoff_prover]
-    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize) -> (r: Option<
+    pub fn build_ack(&self, now: u64, ack_delay_exponent: u64, max_len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<
         AckFrame,
     >)
         requires
+            old(bud).n() >= c_ack_build(),
             self.wf(),
             ack_delay_exponent <= 20,
         ensures
+            old(bud).n() - final(bud).n() <= c_ack_build(),
             ({
                 let delay = if self.kind_spec() is OneRtt {
                     ack_delay_field(now, self.largest_time_spec(), ack_delay_exponent)
@@ -788,7 +795,7 @@ impl RecvPns {
             return None;
         }
         // An exact buffer (no growth): at most one pair per range past the first.
-        let mut ranges: CapVec<(u64, u64)> = CapVec::new(n);
+        let mut ranges: CapVec<(u64, u64)> = CapVec::with_slots_b(n, Tracked(bud));
         let mut len = base;
         let mut i: usize = 1;
         let mut full = false;
@@ -807,12 +814,15 @@ impl RecvPns {
                 len == spec_ack_bytes(ack_of(r, (i - 1) as nat, delay)).len(),
                 base <= len <= max_len,
                 full ==> i < n && spec_ack_bytes(ack_of(r, i as nat, delay)).len() > max_len,
+                old(bud).n() >= c_ack_build(),
+                old(bud).n() - bud.n() == n + 1 + (i - 1) + (if full { 1int } else { 0 }),
             decreases (n - i) as int + (if full {
                 0int
             } else {
                 1int
             }),
         {
+            tick(Tracked(bud), 1);
             let (gap, rl) = ack_pair(&self.ranges, i);
             let pl = varint_len(gap) + varint_len(rl);
             proof {

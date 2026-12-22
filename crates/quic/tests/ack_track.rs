@@ -35,13 +35,13 @@ fn dup_suppression() {
     assert!(!r.is_duplicate(4, Tracked::assume_new()));
     r.on_packet_b(4, true, 0, Tracked::assume_new());
     r.on_packet_b(7, true, 0, Tracked::assume_new());
-    assert_eq!(r.build_ack(0, 3, 1200), Some(A(7, 0, 0, vec![(0, 1)])));
+    assert_eq!(r.build_ack(0, 3, 1200, Tracked::assume_new()), Some(A(7, 0, 0, vec![(0, 1)])));
 }
 
 #[test]
 fn ack_matches_received() {
     let r = with(PacketKind::Initial, &[0, 1, 2, 5, 9, 10]);
-    assert_eq!(r.build_ack(0, 3, 1200), Some(A(10, 0, 1, vec![(2, 0), (1, 2)])));
+    assert_eq!(r.build_ack(0, 3, 1200, Tracked::assume_new()), Some(A(10, 0, 1, vec![(2, 0), (1, 2)])));
 }
 
 /// The 33rd range drops the lowest, once an ACK has reported it. With the list full, a
@@ -58,7 +58,7 @@ fn range_cap() {
     assert!(r.is_duplicate(0, Tracked::assume_new()));
     assert!(r.is_duplicate(1, Tracked::assume_new()));
     assert!(!r.is_duplicate(3, Tracked::assume_new()));
-    let a = r.build_ack(0, 3, 1200).unwrap();
+    let a = r.build_ack(0, 3, 1200, Tracked::assume_new()).unwrap();
     assert_eq!(a.ranges.len(), 31);
     assert_eq!(smallest(&a), 2);
     assert_eq!(r.largest(), Some(64));
@@ -116,22 +116,22 @@ fn non_eliciting() {
 fn ack_delay_field() {
     let mut r = RecvPns::new(PacketKind::OneRtt);
     r.on_packet_b(7, true, 1000, Tracked::assume_new());
-    assert_eq!(r.build_ack(9000, 3, 1200).unwrap().delay, 1000);
+    assert_eq!(r.build_ack(9000, 3, 1200, Tracked::assume_new()).unwrap().delay, 1000);
     let mut r = RecvPns::new(PacketKind::Initial);
     r.on_packet_b(7, true, 1000, Tracked::assume_new());
-    assert_eq!(r.build_ack(9000, 3, 1200).unwrap().delay, 0);
+    assert_eq!(r.build_ack(9000, 3, 1200, Tracked::assume_new()).unwrap().delay, 0);
 }
 
 #[test]
 fn build_ack_max_len() {
     let r = with(PacketKind::Initial, &[0, 1, 2, 5, 9, 10]);
-    let a = r.build_ack(0, 3, 7).unwrap();
+    let a = r.build_ack(0, 3, 7, Tracked::assume_new()).unwrap();
     assert_eq!(a, A(10, 0, 1, vec![(2, 0)]));
     let mut out = Vec::new();
     serialize_ack(&a, &mut out);
     assert_eq!(out, [0x02, 0x0a, 0x00, 0x01, 0x01, 0x02, 0x00]);
-    assert_eq!(r.build_ack(0, 3, 5), Some(A(10, 0, 1, vec![])));
-    assert_eq!(r.build_ack(0, 3, 4), None);
+    assert_eq!(r.build_ack(0, 3, 5, Tracked::assume_new()), Some(A(10, 0, 1, vec![])));
+    assert_eq!(r.build_ack(0, 3, 4, Tracked::assume_new()), None);
 }
 
 /// Attacker-chosen gaps never grow the range list's allocation past a small constant:
@@ -150,7 +150,7 @@ fn ranges_capacity_bounded() {
         assert!(!r.is_duplicate(2 * k + 1, Tracked::assume_new()));
         r.on_packet_b(2 * k + 1, false, 0, Tracked::assume_new());
     }
-    assert_eq!(r.build_ack(0, 3, 1200), Some(A(9998, 0, 9998 - 9936, vec![])));
+    assert_eq!(r.build_ack(0, 3, 1200, Tracked::assume_new()), Some(A(9998, 0, 9998 - 9936, vec![])));
     assert!(r.ranges_capacity() <= 64);
 }
 
@@ -167,7 +167,7 @@ fn unreported_never_dropped() {
     assert!(r.is_duplicate(100, Tracked::assume_new()));
     // Extending a range does not drop one, but the list is still full: refused all the same.
     assert!(r.is_duplicate(63, Tracked::assume_new()));
-    let a = r.build_ack(0, 3, 1200).unwrap();
+    let a = r.build_ack(0, 3, 1200, Tracked::assume_new()).unwrap();
     assert_eq!((a.ranges.len(), smallest(&a)), (31, 0));
     r.on_ack_sent(false);
     assert!(!r.is_duplicate(64, Tracked::assume_new()));
@@ -185,6 +185,6 @@ fn unreported_never_dropped() {
     assert!(!r.is_duplicate(64, Tracked::assume_new()));
     r.on_packet_b(64, true, 0, Tracked::assume_new());
     assert!(r.is_duplicate(0, Tracked::assume_new()));
-    let a = r.build_ack(0, 3, 1200).unwrap();
+    let a = r.build_ack(0, 3, 1200, Tracked::assume_new()).unwrap();
     assert_eq!((a.ranges.len(), smallest(&a)), (31, 2));
 }

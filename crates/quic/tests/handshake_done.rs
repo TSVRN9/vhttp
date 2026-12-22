@@ -24,7 +24,7 @@ fn completed() -> Connection {
     c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
     let mut tp = ptp();
     tp.initial_source_connection_id = Some(C1.to_vec());
-    c.on_peer_params(&tp, 0);
+    c.on_peer_params(&tp, 0, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 0, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open, "{:?}", c.close_info());
     c
@@ -69,7 +69,7 @@ fn sent_again_until_acknowledged() {
     let mut c = completed();
     let first = drain(&mut c, 0).0[0];
     // No ACK: the PTO's probe is a later packet, whose ACK declares the first lost by time (§6.1.2).
-    let pto = c.next_timeout().unwrap();
+    let pto = c.next_timeout(Tracked::assume_new()).unwrap();
     c.on_timeout_b(pto, &rnd(4), Tracked::assume_new());
     let (done, last) = drain(&mut c, pto);
     let probe = last.expect("a probe");

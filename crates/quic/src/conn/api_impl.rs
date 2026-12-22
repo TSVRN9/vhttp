@@ -80,7 +80,8 @@ impl ConnApi for Connection {
     }
 
     fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
-        let r = Connection::next_timeout(self);
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let r = Connection::next_timeout(self, Tracked(b));
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
@@ -133,8 +134,9 @@ impl ConnApi for Connection {
     }
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_peer_params(self, tp, now);
+        Connection::on_peer_params(self, tp, now, Tracked(b));
         proof { lemma_step_on_peer_params(o, *self, tp, now); }
     }
 
@@ -183,8 +185,9 @@ impl ConnApi for Connection {
     }
 
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_api_costs(); }
         let ghost o = *self;
-        Connection::stream_stop_sending(self, id, code);
+        Connection::stream_stop_sending(self, id, code, Tracked(b));
         proof { lemma_step_stream_stop_sending(o, *self, id, code); }
     }
 
@@ -199,8 +202,9 @@ impl ConnApi for Connection {
     }
 
     fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_reset_candidate(self, tail, now);
+        Connection::on_reset_candidate(self, tail, now, Tracked(b));
         proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
     }
 

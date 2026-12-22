@@ -1,5 +1,6 @@
 //! Phase 3e Task 3: packet and datagram protection against RFC 9001 Appendix A.2 and A.3.
 mod common;
+use vstd::prelude::Tracked;
 use common::*;
 use quic::ack::AckFrame;
 use quic::aead::*;
@@ -53,7 +54,7 @@ fn keys(handshake: bool) -> [Option<KeyPair>; 3] {
 fn a2_protect() {
     let p = a2_packet();
     assert_eq!(protected(&p, &CLIENT), A2);
-    assert_eq!(packet_len(&p), 1200);
+    assert_eq!(packet_len(&p, Tracked::assume_new()), 1200);
 }
 
 #[test]
@@ -92,7 +93,7 @@ fn datagram_all_keyed() {
     let mut v = Vec::new();
     protect_datagram(&d, &keys(true), &mut v);
     assert_eq!(v, want);
-    assert_eq!(v.len(), datagram_len(&d));
+    assert_eq!(v.len(), datagram_len(&d, Tracked::assume_new()));
 }
 
 // The brief's version keeps A.3's Initial, which carries CRYPTO and so is ack-eliciting: with
@@ -108,7 +109,7 @@ fn datagram_skip_unkeyed() {
     let mut v = Vec::new();
     protect_datagram(&d, &keys(false), &mut v);
     assert_eq!(v, want);
-    assert!(v.len() < datagram_len(&d));
+    assert!(v.len() < datagram_len(&d, Tracked::assume_new()));
     let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs()] };
     let mut v = Vec::new();
     protect_datagram(&d, &keys(false), &mut v);

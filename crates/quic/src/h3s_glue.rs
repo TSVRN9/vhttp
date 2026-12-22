@@ -806,15 +806,16 @@ pub fn accept_conn<C: ConnApi>(
 ) -> (r: Option<(C, u64)>)
     requires
         // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
-        old(b).n() >= x_open_datagram(d@.len()) + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
+        // and the first packet's DCID compared to the datagram's
+        old(b).n() >= x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
     ensures
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
             && n as nat == accept_failed(d@, keys.deep_view()),
-        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     hide(accept_failed);
-    let dcid = match initial_dcid(d) {
+    let dcid = match initial_dcid(d, Tracked(b)) {
         Some(x) => x,
         None => return None,
     };
@@ -831,7 +832,7 @@ pub fn accept_conn<C: ConnApi>(
             None => return None,
         }
     };
-    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice(), Tracked(b)) {
         return None;
     }
     proof {
@@ -942,7 +943,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
             lemma_h3_cost_values();
-            assert(x_open_datagram(d@.len()) + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+            assert(x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + x_conn(d@.len() as nat) + x_conn_rx(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
                     x_open_datagram(d@.len()) == 0x3400 * d@.len() + 1,
                     x_conn(d@.len() as nat) == 0x20 * d@.len() + 0x1_0000,

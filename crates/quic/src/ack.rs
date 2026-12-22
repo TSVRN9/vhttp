@@ -6,6 +6,7 @@
 use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
+use byteq::budget::{tick, Budget};
 use wire::varint::*;
 use byteq::capvec::CapVec;
 
@@ -701,10 +702,12 @@ proof fn lemma_ack_body_parses(a: SpecAck, rest: Seq<u8>)
 // =============================================================================
 
 /// The varint at offset `off`.
-pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
+pub(crate) fn varint_at(b: &[u8], off: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(usize, u64)>)
     requires
+        old(bud).n() >= c_varint(),
         off <= b.len(),
     ensures
+        old(bud).n() - final(bud).n() <= c_varint(),
         match r {
             Some((n, v)) => {
                 &&& rfc_varint_decode(b@.skip(off as int)) == Some((n as nat, v))
@@ -720,15 +723,23 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
         theorem_matches_rfc(t@);
         lemma_parse_bound::<false>(t@);
     }
-    parse_varint(t)
+    parse_varint_w_b(t, Tracked(bud))
+}
+
+/// Parsing one frame's body takes at most this many units, `n` the bytes it consumed, or the bytes given when it fails:
+/// at most seven varints, a copy of its data, and per ACK range two varints of a byte at least and a step.
+pub open spec fn c_body(n: nat) -> nat {
+    9 * n + 80
 }
 
 /// `count` (Gap, ACK Range Length) pairs from offset `p`, walking down from `s0`, with the offset after them; `None`
 /// when the bytes run out or a computed packet number is negative.
-fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVec<(u64, u64)>, usize)>)
+fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(CapVec<(u64, u64)>, usize)>)
     requires
+        old(bud).n() >= 9 * (b.len() - p) + 17,
         p <= b.len(),
     ensures
+        old(bud).n() - final(bud).n() <= 9 * ((if r is Some { (r->0).1 } else { b.len() }) - p) + (if r is Some { 0int } else { 17 }),
         match r {
             Some((v, off)) => {
                 &&& v.wf()
@@ -779,9 +790,12 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
             }),
             rfc_ack_ranges_from(s0 as int, ranges@),
             smallest as int == spec_ack_smallest(s0 as int, ranges@),
+            old(bud).n() >= 9 * (b.len() - p) + 17,
+            old(bud).n() - bud.n() <= 17 * i,
         decreases count - i,
     {
-        let (m1, gap) = match varint_at(b, off) {
+        tick(Tracked(bud), 1);
+        let (m1, gap) = match varint_at(b, off, Tracked(bud)) {
             Some(x) => x,
             None => {
                 proof {
@@ -790,7 +804,7 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
                 return None;
             },
         };
-        let (m2, len) = match varint_at(b, off + m1) {
+        let (m2, len) = match varint_at(b, off + m1, Tracked(bud)) {
             Some(x) => x,
             None => {
                 proof {
@@ -832,24 +846,26 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
 }
 
 /// The three ECN counts from offset `off`, with the offset after them.
-fn parse_ecn_at(b: &[u8], off: usize) -> (r: Option<((u64, u64, u64), usize)>)
+fn parse_ecn_at(b: &[u8], off: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<((u64, u64, u64), usize)>)
     requires
+        old(bud).n() >= 3 * c_varint(),
         off <= b.len(),
     ensures
+        old(bud).n() - final(bud).n() <= 3 * c_varint(),
         match r {
             Some((e, q)) => rfc_ecn(b@, off as int) == Some((e, q as int)) && q <= b.len(),
             None => rfc_ecn(b@, off as int) is None,
         },
 {
-    let (k1, e0) = match varint_at(b, off) {
+    let (k1, e0) = match varint_at(b, off, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
-    let (k2, e1) = match varint_at(b, off + k1) {
+    let (k2, e1) = match varint_at(b, off + k1, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
-    let (k3, ce) = match varint_at(b, off + k1 + k2) {
+    let (k3, ce) = match varint_at(b, off + k1 + k2, Tracked(bud)) {
         Some(x) => x,
         None => return None,
     };
@@ -857,10 +873,13 @@ fn parse_ecn_at(b: &[u8], off: usize) -> (r: Option<((u64, u64, u64), usize)>)
 }
 
 /// An ACK frame of type `ty` from `b`, which starts after the type, with the bytes consumed.
-pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
+pub fn parse_ack(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(AckFrame, usize), u64>)
     requires
+        old(bud).n() >= c_body(b.len() as nat),
         ty == FRAME_ACK || ty == FRAME_ACK_ECN,
     ensures
+        r matches Ok((_, n)) ==> old(bud).n() - final(bud).n() <= c_body(n as nat),
+        old(bud).n() - final(bud).n() <= c_body(b.len() as nat),
         match r {
             Ok((f, n)) => rfc_ack(ty, b@) == Ok::<(SpecAck, nat), u64>((f@, n as nat)) && n
                 <= b.len(),
@@ -871,19 +890,19 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
     proof {
         assert(b@.skip(0) =~= b@);
     }
-    let (n1, largest) = match varint_at(b, 0) {
+    let (n1, largest) = match varint_at(b, 0, Tracked(bud)) {
         Some(x) => x,
         None => return Err(FRAME_ENCODING_ERROR),
     };
-    let (n2, delay) = match varint_at(b, n1) {
+    let (n2, delay) = match varint_at(b, n1, Tracked(bud)) {
         Some(x) => x,
         None => return Err(FRAME_ENCODING_ERROR),
     };
-    let (n3, count) = match varint_at(b, n1 + n2) {
+    let (n3, count) = match varint_at(b, n1 + n2, Tracked(bud)) {
         Some(x) => x,
         None => return Err(FRAME_ENCODING_ERROR),
     };
-    let (n4, first_range) = match varint_at(b, n1 + n2 + n3) {
+    let (n4, first_range) = match varint_at(b, n1 + n2 + n3, Tracked(bud)) {
         Some(x) => x,
         None => return Err(FRAME_ENCODING_ERROR),
     };
@@ -891,13 +910,13 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
     if first_range > largest {
         return Err(FRAME_ENCODING_ERROR);
     }
-    let (ranges, off) = match parse_ack_pairs(b, p, count, largest - first_range) {
+    let (ranges, off) = match parse_ack_pairs(b, p, count, largest - first_range, Tracked(bud)) {
         Some(x) => x,
         None => return Err(FRAME_ENCODING_ERROR),
     };
     let ranges = AckRanges::new(ranges);
     if ty == FRAME_ACK_ECN {
-        match parse_ecn_at(b, off) {
+        match parse_ecn_at(b, off, Tracked(bud)) {
             Some((e, q)) => Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some(e) }, q)),
             None => Err(FRAME_ENCODING_ERROR),
         }

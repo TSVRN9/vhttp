@@ -589,7 +589,7 @@ pub(super) proof fn lemma_ack_reports(a: SpecAck, r: RecvPns)
 
 /// A CONNECTION_CLOSE's bytes, at most: a 64-byte reason under `lemma_close_len`.
 #[allow(dead_code)]
-pub(super) const CLOSE_FRAME_MAX: usize = 83;
+pub const CLOSE_FRAME_MAX: usize = 83;
 
 /// A close's packet, at most: `CLOSE_FRAME_MAX`, a 40-byte header and 4-byte number, and what `lemma_room`
 /// adds. Two of them fit `MAX_DATAGRAM`.
@@ -690,20 +690,6 @@ pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram,
             assert(c[i] == b[i - a.len()]);
         }
     }
-}
-
-// Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).
-/// The frame's encoded length.
-pub(super) fn frame_len(f: &Frame) -> (n: usize)
-    requires
-        frame_wf(f@),
-    ensures
-        n == spec_frame_bytes(f@).len(),
-{
-    let mut buf: Vec<u8> = Vec::new();
-    serialize_frame(f, &mut buf);
-    assert(buf@ =~= spec_frame_bytes(f@));
-    buf.len()
 }
 
 /// `add_space_packet`'s push of packet `v` (space `k`) after `s`: every packet measurable, the polled frames placed,
