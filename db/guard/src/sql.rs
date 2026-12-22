@@ -423,6 +423,11 @@ impl<D: Disk> Sql<D> {
         self.0.turn.load(SeqCst)
     }
 
+    /// `turn`, once a `reopen` under way is over: that one closes the database before it counts, so who finds it closed could still read the turn before.
+    pub(crate) fn turn_after(&self) -> u64 {
+        self.0.now.read().unwrap_or_else(PoisonError::into_inner).turn
+    }
+
     /// `reopen`, unless that was done since `turn` was read: of many threads that all see the same failure, one opens the database.
     pub fn reopen_since<E>(&self, turn: u64, open: impl FnOnce() -> Result<session::Sql<D>, E>) -> Result<Reopened, Reopen<E>> {
         self.told(self.reopen_as(Some(turn), open))
