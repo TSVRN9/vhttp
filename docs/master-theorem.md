@@ -112,6 +112,8 @@ Each is a question for its area: change the code, or show that the RFC allows it
   current path's PTO and the new path's (RFC 9000 §8.2.4) (E5).
 - `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an
   error code in it must close (D2).
+- A packet with more PATH_CHALLENGE frames than there is room for answers (`response_room`, at most 4) is dropped whole
+  (`crates/quic/src/path.rs`); `received_ok` wants every packet that opens opened (E4).
 
 ## The critic's findings (docs/areas/cl-mastercheck.md, against `server_ok`)
 
@@ -148,3 +150,23 @@ Against the statement itself (the same file, MM rows):
 Found while taking these in: a server that ran out of packet numbers or AEAD budget had no lawful end (`spent`); neither had
 one with no path left (`no_path`), nor one the client reset (`Act::Reset`); a server that reverted to the last validated
 address (RFC 9000 §9.3.2 MUST) broke `sent_allowed` (`current_path`); no key had a limit on what it seals.
+
+A second review read the statement against the RFCs, for lawful servers it refused and unlawful ones it let pass:
+
+| Finding | In the statement |
+|---|---|
+| R1 stream 3 only had to exist | `asleep_ok`: its whole content is owed (`answered(.., 3)`) |
+| R2 one PATH_CHALLENGE's data for two addresses | `l.chals`: each draw of challenge data is for one address (`fresh_ok`, `rand_apart`) |
+| R3 credit owed while bytes are missing | `owes_credit` counts bytes received, not the highest offset |
+| R4 the client's RESET_STREAM was not looked at | `asleep_ok`, `frame_ok` (ResetStream), `owes_reset` |
+| R5 old read keys owed for ever | `tries_gen`: the previous generation for three PTOs only (RFC 9001 §6.5) |
+| R6 KEY_UPDATE_ERROR | `may_close` (§6.2); `opened_ok` refuses a packet that goes back a generation (§6.4) |
+| R7 connection IDs over a client's rebinding | `cid_for`: the same ID while the client keeps its own (RFC 9000 §9.5), and empty IDs |
+| R8 a path given up for ever | `given_up` ends when the client uses the path again; `owes_challenge` asks for a new challenge |
+| R9 critical streams reset or refused | `broken`: H3_CLOSED_CRITICAL_STREAM |
+| R10 NEW_CONNECTION_ID to a client with empty IDs | `frame_broken`: PROTOCOL_VIOLATION (RFC 9000 §19.15) |
+| R11 PATH_RESPONSE on any path, of any size | `times_at` counts per address; `sent_allowed` asks for 1200 bytes (§8.2.1, §8.2.2) |
+| R12 retired client IDs still used | `packet_ok` takes `cid_for`, but for a packet that only closes |
+| R13 STREAM after RESET_STREAM | `frame_ok` (RFC 9000 §3.3) |
+| R14 Retire Prior To of an earlier frame | `their_seqs` takes every frame's |
+| R15 our IDs kept apart after they are retired | `ids_apart`, `opens_conn` and `names_none` look at IDs in use (`in_use`, `names`) |

@@ -49,7 +49,8 @@ pub open spec fn is_piece(piece: Seq<u8>, whole: Seq<u8>, offset: u64) -> bool {
 }
 
 /// Frame `f` may be sent in a packet of kind `k`; `s` holds the frames sent before it, its own datagram's included.
-pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, f: SpecFrame) -> bool {
+pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr,
+    f: SpecFrame) -> bool {
     let g = frames_in(h, a);
     let (_, ev, _) = tls(h, cfg, l, a);
     match f {
@@ -59,6 +60,11 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         // A, within the client's limits
         SpecFrame::Stream { stream_id, offset, data, fin } => {
             &&& answered(h, cfg, l, a, stream_id)
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+            //# A sender MUST NOT send a STREAM or
+            //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
+            //# any terminal state -- that is, after sending a RESET_STREAM frame.
+            &&& !reset_by(s, stream_id)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             &&& stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)
@@ -76,11 +82,21 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& forall|n: u64| #[trigger] ack_contains(x, n) ==> was_opened(a, k, n)
             &&& x.delay == ack_delay_field(time_of(h, a), opened_time(h, a, k, x.largest), cfg.params@.ack_delay_exponent)
         },
-        // the client asked (STOP_SENDING, RFC 9000 §3.5), or the request is one RFC 9114 has us abort
+        // the client asked (STOP_SENDING, RFC 9000 §3.5), the request is one RFC 9114 has us abort, or the client reset it
         SpecFrame::ResetStream { stream_id, error_code, final_size } => {
             &&& stream_id % 4 == 0 && final_size == high(s, stream_id)
-            &&& rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, error_code) || exists|i: int|
-                0 <= i < g.len() && (#[trigger] g[i]).f == (SpecFrame::StopSending { stream_id, error_code })
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+            //# If a client-initiated
+            //# stream terminates without enough of the HTTP message to provide a
+            //# complete response, the server SHOULD abort its response stream with
+            //# the error code H3_REQUEST_INCOMPLETE.
+            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || rfc_h3_abort(
+                h3_seen(h, l, a),
+                stream_id,
+                h3_read(a, stream_id).1,
+                error_code,
+            ) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
+                == h3::codes::H3_REQUEST_CANCELLED)
         },
         SpecFrame::StopSending { stream_id, error_code } => stream_id % 4 == 0 && h3_read(a, stream_id).0 > 0 && (
         error_code == h3::codes::H3_NO_ERROR && answered(h, cfg, l, a, stream_id) || rfc_h3_abort(
@@ -99,7 +115,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             if bidi { cfg.params@.initial_max_streams_bidi } else { cfg.params@.initial_max_streams_uni },
         ),
         SpecFrame::DataBlocked(m) => m == may_send_all(ev, g),
-        SpecFrame::StreamDataBlocked { stream_id, max } => l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id),
+        SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id),
         SpecFrame::StreamsBlocked { bidi, max } => !bidi && max == max_streams(g, false, their_tp(ev).initial_max_streams_uni),
         // a sequence number names one ID, and the client holds no more than it allows (RFC 9000 §5.1.1)
         SpecFrame::NewConnectionId { seq, cid, .. } => {
@@ -110,11 +126,15 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         // an ID the client gave
         SpecFrame::RetireConnectionId(q) => q == 0 || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
             SpecFrame::NewConnectionId { seq, .. } && seq == q),
+        // its data is one address's (`fresh_ok`)
         SpecFrame::PathChallenge(x) => x.len() == 8,
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
         //# response to one PATH_CHALLENGE frame; see Section 13.3.
-        SpecFrame::PathResponse(x) => times_in(s, f) < times_in(g, SpecFrame::PathChallenge(x)),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+        //# A PATH_RESPONSE frame MUST be sent on the network path where the
+        //# PATH_CHALLENGE frame was received.
+        SpecFrame::PathResponse(x) => times_at(s, f, to) < times_at(g, SpecFrame::PathChallenge(x), to),
         // the reason phrase tells nothing, and no more bytes than the client may see
         SpecFrame::ConnectionClose { app, error_code, frame_type, reason } => close_ok(h, cfg, l, a, k, app, error_code)
             && frame_type == 0 && reason.len() == 0,
@@ -130,6 +150,11 @@ pub open spec fn times_in(fs: Seq<Fr>, f: SpecFrame) -> nat
     } else {
         times_in(fs.drop_last(), f) + if fs.last().f == f { 1nat } else { 0 }
     }
+}
+
+/// The frames equal to `f` on the path to the client's address `x`.
+pub open spec fn times_at(fs: Seq<Fr>, f: SpecFrame, x: Addr) -> nat {
+    times_in(fs.filter(|y: Fr| y.peer == x), f)
 }
 
 /// The sequence numbers of the IDs we issued and the client has not retired.
@@ -176,7 +201,9 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# number space in one connection.
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
-    &&& theirs(frames_in(h, a), a, p.dcid)
+    // a close may still go out with an ID the client took back
+    &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (
+    #[trigger] p.frames[i]) is ConnectionClose
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_ok(
         h,
@@ -186,6 +213,7 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         s + frs(p.kind, p.pn, now, to, p.frames.take(i)),
         p.kind,
         p.pn,
+        to,
         #[trigger] p.frames[i],
     )
 }
@@ -252,11 +280,20 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // everything the account rests on happened before
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
-    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, at, #[trigger] ps[j])
+    &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, at, #[trigger] ps[j])
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
         >= MIN_INITIAL_DATAGRAM
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+    //# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+    //# to at least the smallest allowed maximum datagram size of 1200 bytes,
+    //# unless the anti-amplification limit for the path does not permit
+    //# sending a datagram of this size.
+    // and §8.2.2 the same of a PATH_RESPONSE
+    &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
@@ -266,7 +303,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
-    &&& !validated(h, a, to) ==> bytes_to(h, a, to) + d.len() <= 3 * bytes_from(h, l, a, at as nat, to)
+    &&& !validated(h, a, to) ==> bytes_to(h, a, to) + d.len() <= 3 * bytes_from(h, cfg, l, at as nat, to)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -278,6 +315,11 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
     &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
     &&& !was_reset(a) && !spent(h, cfg, l, a)
+}
+
+/// The amplification limit lets a datagram of 1200 bytes go to `to`, as of the first `n` events.
+pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
+    validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, cfg, l, n, to)
 }
 
 /// What each byte of a pool of random bytes is for, by its offset: no two uses share a byte, and none of what is sent is
@@ -305,7 +347,9 @@ pub open spec fn chal_off(i: int, j: int) -> int {
 
 /// `x` is what `h[q]` drew at offset `o` for use `u`, before `h[at]`.
 pub open spec fn drawn_at(h: Seq<Ev>, at: int, u: Use, x: Seq<u8>, q: int, o: int) -> bool {
-    &&& 0 <= q < at && spot(u, o) && 0 <= o && o + x.len() <= ev_rand(h[q]).len()
+    // the draw of a turn: the one before every clock read makes the server's own keys (`Server::boot`)
+    &&& 0 <= q < at && tick_of(h, q) > 0
+    &&& spot(u, o) && 0 <= o && o + x.len() <= ev_rand(h[q]).len()
     &&& x.len() == if u is Token { 16int } else { 8 }
     &&& x == ev_rand(h[q]).subrange(o, o + x.len())
 }
@@ -326,12 +370,16 @@ pub open spec fn ev_rand(e: Ev) -> Seq<u8> {
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
 //# corresponding PATH_CHALLENGE.
-/// Connection IDs, reset tokens (RFC 9000 §5.1, §10.3) and path challenges are random.
-pub open spec fn fresh_ok(h: Seq<Ev>, at: int, p: SpecOutPacket) -> bool {
+/// Connection IDs, reset tokens (RFC 9000 §5.1, §10.3) and path challenges are random; and each draw of challenge data
+/// is for one address (`l.chals`), so that only what that address received can validate it.
+pub open spec fn fresh_ok(h: Seq<Ev>, l: Life, at: int, p: SpecOutPacket) -> bool {
     &&& p.kind is OneRtt || was_drawn(h, at, Use::Id, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> match #[trigger] p.frames[i] {
         SpecFrame::NewConnectionId { cid, reset_token, .. } => was_drawn(h, at, Use::Id, cid) && was_drawn(h, at, Use::Token, reset_token),
-        SpecFrame::PathChallenge(x) => was_drawn(h, at, Use::Challenge, x),
+        SpecFrame::PathChallenge(x) => exists|q: int, o: int| #[trigger] drawn_at(h, at, Use::Challenge, x, q, o) && l.chals.contains_pair(
+            (q, o),
+            ev_peer(h[at]),
+        ),
         _ => true,
     }
 }

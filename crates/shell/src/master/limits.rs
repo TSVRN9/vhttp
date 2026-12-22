@@ -14,15 +14,21 @@ use tls::flight::SpecTlsEvent;
 
 verus! {
 
-/// The bytes received from `from` in datagrams that name this connection.
-pub open spec fn bytes_from(h: Seq<Ev>, l: Life, a: Seq<Act>, n: nat, from: Addr) -> nat
+/// The bytes received from `from`, in the first `n` events, in datagrams that name this connection.
+pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: Addr) -> nat
     decreases n,
 {
     if n == 0 || n > h.len() {
         0
     } else {
-        bytes_from(h, l, a, (n - 1) as nat, from) + match h[n - 1] {
-            Ev::Recv { from: f, bytes, .. } if f == from && (dcid_of(bytes) matches Some(c) && ours(h, l, a, c)) => bytes.len(),
+        bytes_from(h, cfg, l, (n - 1) as nat, from) + match h[n - 1] {
+            Ev::Recv { from: f, bytes, .. } if f == from && (n - 1 == born(l) || (dcid_of(bytes) matches Some(c) && names(
+                h,
+                cfg,
+                l,
+                n - 1,
+                c,
+            ))) => bytes.len(),
             _ => 0,
         }
     }

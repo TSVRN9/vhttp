@@ -105,12 +105,14 @@ pub enum Act {
 }
 
 /// A connection: the Destination Connection ID of the client's first Initial, our transport parameters as TLS sends
-/// them, the whole content of every stream we send on, where each reset token was drawn, and the acts in order.
+/// them, the whole content of every stream we send on, where each reset token was drawn, the address each draw of
+/// PATH_CHALLENGE data is for, and the acts in order.
 pub struct Life {
     pub odcid: Seq<u8>,
     pub tp: Seq<u8>,
     pub out: Map<u64, Seq<u8>>,
     pub tokens: Map<u64, (int, int)>,
+    pub chals: Map<(int, int), Addr>,
     pub acts: Seq<Act>,
 }
 
@@ -252,20 +254,20 @@ pub open spec fn in_turn(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 
 /// The datagram `h[at]` opens a connection: a client Initial that names no connection of ours and opens with the keys
 /// its connection ID gives.
-pub open spec fn opens_conn(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+pub open spec fn opens_conn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let d = ev_data(h[at]);
     &&& d.len() >= MIN_INITIAL_DATAGRAM
     &&& dcid_of(d) matches Some(c) && c.len() >= 8 && {
-        &&& forall|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) < at ==> !ours(h, ls[j], ls[j].acts, c)
+        &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, c)
         &&& rfc_unprotect(d, seq![Some(rfc_initial_keys(c)), None, None], seq![None, None, None]) matches Ok((Some(p), _))
             && p.kind is Initial
     }
 }
 
 /// The unsupported-version datagram `h[at]` names no connection of ours.
-pub open spec fn names_none(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+pub open spec fn names_none(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_header(ev_data(h[at]), quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { dcid, .. })
-        && forall|j: int| 0 <= j < ls.len() ==> !ours(h, #[trigger] ls[j], ls[j].acts, dcid)
+        && forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, dcid)
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -331,13 +333,20 @@ pub open spec fn tokens_ok(h: Seq<Ev>, l: Life) -> bool {
         != l.tokens[n]
 }
 
-/// No connection ID of one is an ID of the other while both live.
-pub open spec fn ids_apart(h: Seq<Ev>, x: Life, y: Life) -> bool {
-    !(x.acts.last() is Gone) && !(y.acts.last() is Gone) ==> forall|c: Seq<u8>| #[trigger] ours(h, x, x.acts, c) ==> !ours(h, y, y.acts, c)
+/// No connection ID in use of one is an ID in use of the other while both live.
+pub open spec fn ids_apart(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life) -> bool {
+    !(x.acts.last() is Gone) && !(y.acts.last() is Gone) ==> forall|c: Seq<u8>| #[trigger] in_use(h, cfg, x, x.acts, c) ==> !in_use(
+        h,
+        cfg,
+        y,
+        y.acts,
+        c,
+    )
 }
 
-/// The two connections never give TLS the same random draw, nor their clients the same reset token.
+/// The two connections never give TLS the same random draw, nor their clients the same reset token or challenge data.
 pub open spec fn rand_apart(x: Life, y: Life) -> bool {
+    &&& x.chals.dom().disjoint(y.chals.dom())
     &&& forall|m: u64, n: u64| #[trigger] x.tokens.contains_key(m) && #[trigger] y.tokens.contains_key(n) ==> x.tokens[m] != y.tokens[n]
     &&& forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
         0 <= i < x.acts.len() && 0 <= j < y.acts.len() ==> (x.acts[i] matches Act::Tls { rand: p, .. } ==> (y.acts[j] matches Act::Tls {
@@ -359,7 +368,7 @@ pub open spec fn retry_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
     &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
     &&& initial_of(d) matches Some((dcid, scid, _)) && {
-        &&& forall|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) < at ==> !ours(h, ls[j], ls[j].acts, dcid)
+        &&& forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at - 1, dcid)
         &&& exists|c: Seq<u8>| #[trigger] was_drawn(h, at, Use::Id, c) && c != dcid && ev_data(h[at])
             == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
     }
@@ -386,9 +395,9 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# If the version selected by the client is not acceptable to the
         //# server, the server responds with a Version Negotiation packet; see
         //# Section 17.2.1.
-        &&& names_none(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+        &&& names_none(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
-        &&& opens_conn(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
+        &&& opens_conn(h, cfg, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
             && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
@@ -416,7 +425,7 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
             at,
         ) && takes(ls[k].acts[m], at) ==> j == k
     &&& one_clock(h)
-    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, ls[j], ls[k])
+    &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k])
     &&& forall|j: int, m: int| 0 <= j < ls.len() && 0 <= m && m + stall_turns() < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
@@ -494,7 +503,7 @@ pub open spec fn grows(ls: Seq<Life>, ls2: Seq<Life>) -> bool {
 
 pub open spec fn life_grows(l: Life, m: Life) -> bool {
     &&& l.odcid == m.odcid && l.tp == m.tp
-    &&& l.tokens.submap_of(m.tokens)
+    &&& l.tokens.submap_of(m.tokens) && l.chals.submap_of(m.chals)
     &&& l.acts.is_prefix_of(m.acts)
     &&& forall|id: u64| #[trigger] l.out.contains_key(id) ==> m.out.contains_key(id) && l.out[id].is_prefix_of(m.out[id])
 }

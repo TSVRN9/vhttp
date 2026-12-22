@@ -38,6 +38,30 @@ pub open spec fn ours(h: Seq<Ev>, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
     } && cid == c)
 }
 
+/// `c` is an ID of ours the client may still use after `a`: its first choice until the Initial keys go, and the others
+/// until it retires them.
+pub open spec fn in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<u8>) -> bool {
+    let g = frames_in(h, a);
+    ||| c == l.odcid && !discarded(h, cfg, l, a, PacketKind::Initial)
+    ||| times_in(g, SpecFrame::RetireConnectionId(0)) == 0 && exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt)
+            && a[i]->Sent_ps[j].scid == c
+    ||| exists|i: int| 0 <= i < frames_out(h, a).len() && ((#[trigger] frames_out(h, a)[i]).f matches SpecFrame::NewConnectionId {
+        seq,
+        cid,
+        ..
+    } && cid == c && times_in(g, SpecFrame::RetireConnectionId(seq)) == 0)
+}
+
+/// `c` names the connection `l` when `h[at]` is received: at the clock read before it, or since if the connection
+/// began after that.
+pub open spec fn names(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, c: Seq<u8>) -> bool {
+    match until_tick(l, tick_of(h, at)) {
+        Some(a) => in_use(h, cfg, l, a, c),
+        None => tick_of(h, at) < born(l) < at && ours(h, l, l.acts, c),
+    }
+}
+
 /// The Destination Connection ID a datagram names.
 pub open spec fn dcid_of(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) {
@@ -127,6 +151,12 @@ pub open spec fn taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     &&& ours(h, l, a, p.dcid)
     &&& !discarded(h, cfg, l, a.take(seen as int), p.kind)
     &&& !was_opened(a, p.kind, p.pn)
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+    //# Packets with higher packet numbers MUST be protected with either the
+    //# same or newer packet protection keys than packets with lower packet
+    //# numbers.
+    &&& p.kind is OneRtt ==> forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. }
+        ==> q.kind is OneRtt && n > gen ==> p.pn < q.pn)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
     //# Even if it has 1-RTT secrets, a client MUST NOT process
     //# incoming 1-RTT protected packets before the TLS handshake is

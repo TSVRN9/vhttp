@@ -213,7 +213,8 @@ pub open spec fn kind_at(lv: Level) -> PacketKind {
 pub open spec fn tls_ok(h: Seq<Ev>, a: Seq<Act>, lv: Level, data: Seq<u8>, r: int) -> bool {
     let b = in_order_of(crypto_chunks(frames_in(h, a), kind_at(lv)));
     let n = tls_fed(a, lv);
-    &&& 0 <= r < h.len() && h[r] is Rand
+    // a turn's draw, not boot's (`drawn_at`)
+    &&& 0 <= r < h.len() && h[r] is Rand && tick_of(h, r) > 0
     &&& data.len() > 0 && n + data.len() <= b.len()
     &&& data == b.subrange(n as int, (n + data.len()) as int)
 }

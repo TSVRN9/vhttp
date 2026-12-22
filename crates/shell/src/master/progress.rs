@@ -99,7 +99,7 @@ pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     let to = current_path(h, cfg, l, a);
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
     &&& burst(a) + MIN_INITIAL_DATAGRAM <= BURST
-    &&& validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, l, a, h.len(), to)
+    &&& roomy(h, cfg, l, a, h.len(), to)
 }
 
 /// A packet that is not lost carries what `carries` looks for.
@@ -121,10 +121,7 @@ pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, 
 
 /// We reset stream `id`, or the client asked us to stop.
 pub open spec fn stream_stopped(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    ||| exists|i: int| 0 <= i < frames_out(h, a).len() && ((#[trigger] frames_out(h, a)[i]).f matches SpecFrame::ResetStream { stream_id, .. }
-        && stream_id == id)
-    ||| exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::StopSending { stream_id, .. }
-        && stream_id == id)
+    reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id)
 }
 
 /// The client's flow control lets byte `o` of stream `id` go.
@@ -158,13 +155,14 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# Malformed requests or responses that are
 //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
-/// Stream `id`, which has not sent its end, is owed a RESET_STREAM: the client asked us to stop, or its request is one
-/// that ends in a stream error.
-pub open spec fn owes_reset(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+/// Stream `id`, which has not sent its end, is owed a RESET_STREAM: the client asked us to stop, its request is one that
+/// ends in a stream error, or it reset the request and there is no response to it.
+pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     &&& id % 4 == 0 && !(exists|i: int| 0 <= i < frames_out(h, a).len() && ((#[trigger] frames_out(h, a)[i]).f matches
         SpecFrame::Stream { stream_id, fin, .. } && stream_id == id && fin))
     &&& (exists|c: u64| #[trigger] times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: c }) > 0)
-        || (rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_)))
+        || (rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))) || reset_by(frames_in(h, a), id)
+        && h3_read(a, id).0 > 0 && !answered(h, cfg, l, a, id)
     &&& !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
 }
 
@@ -182,10 +180,17 @@ pub open spec fn owes_retire(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
     &&& !carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(seq))
 }
 
-/// The client moved to an address not validated, and no challenge to it is out (RFC 9000 §9.3, quoted at `sent_allowed`).
+/// The client moved to an address not validated, and no challenge to it is out, neither lost nor given up (RFC 9000 §9.3, quoted at `sent_allowed`).
 pub open spec fn owes_challenge(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
-    !validated(h, a, to) && !carried_by(h, a, |x: Fr| x.peer == to && x.f is PathChallenge)
+    !validated(h, a, to) && !(exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, to, false) && time_of(h, a) < waits_until(
+        h,
+        cfg,
+        l,
+        a.take(n),
+        ev_now(h[a[n]->Sent_at]),
+        to,
+    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !is_lost(a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn))
 }
 
 /// The frames sent in packets not lost.
@@ -198,13 +203,13 @@ pub open spec fn kept_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr> {
 //# STREAM_DATA_BLOCKED or DATA_BLOCKED frame before sending a
 //# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
 //# sender being blocked for the rest of the connection.
-/// The client used all the credit it was given, though everything it sent was read (`asleep_ok`): for the connection; on
+/// The client used all the credit it was given, and all it sent was read, with no byte missing before it: for the connection; on
 /// stream `id`, whose end has not come and which we did not stop; or for new request streams, though every one it opened is over.
 pub open spec fn owes_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     let s = kept_out(h, a);
-    ||| high_all(g) >= max_data(s, cfg.params@.initial_max_data)
-    ||| id % 4 == 0 && high(g, id) > 0 && high(g, id) >= max_stream_data(s, id, cfg.params@.initial_max_stream_data_bidi_remote)
+    ||| high_all(g) >= max_data(s, cfg.params@.initial_max_data) && forall|k: u64| #[trigger] bytes_in(g, k).len() == high(g, k) || reset_by(g, k)
+    ||| id % 4 == 0 && high(g, id) > 0 && bytes_in(g, id).len() >= max_stream_data(s, id, cfg.params@.initial_max_stream_data_bidi_remote)
         && !(exists|n: nat| #[trigger] final_size(g, id, n)) && !(exists|c: u64| #[trigger] times_in(
         s,
         SpecFrame::StopSending { stream_id: id, error_code: c },
@@ -331,18 +336,30 @@ pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> O
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
-/// A challenge sent to `x` stayed without its answer for three PTOs, of the current path or of `x` as it was, whichever is
-/// longer, and none sent to it since was answered.
+/// How long the answer to a challenge sent to `x` at time `t`, after `q`, is waited for: three PTOs, of the current path or
+/// of `x` as it was, whichever is longer.
+pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, t: u64, x: Addr) -> int
+    decreases q.len(), 3nat,
+{
+    let p = 3 * rtt_base(rtt(h, cfg, l, q, x), their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt);
+    t + if p < three_ptos(h, cfg, l, q) { three_ptos(h, cfg, l, q) } else { p }
+}
+
+/// A challenge sent to `x` stayed without its answer for that long; none sent to it since was answered, and the client
+/// did not go on using `x`.
 pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat,
 {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
-        let q = a.take(n);
-        let m = their_mad(tls(h, cfg, l, q).1);
-        let t = 3 * rtt_base(rtt(h, cfg, l, q, x), m, PacketKind::OneRtt);
-        &&& ev_now(h[a[n]->Sent_at]) + (if t < three_ptos(h, cfg, l, q) { three_ptos(h, cfg, l, q) } else { t }) <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true)
+        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        &&& t <= time_of(h, a)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
     }
+}
+
+/// Act `i` opened a 1-RTT packet from `x`, no probe, at time `t` or later.
+pub open spec fn came_from(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, t: int) -> bool {
+    a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && t <= time_of(h, a.take(i + 1))
 }
 
 /// Act `n` sent `x` a PATH_CHALLENGE whose answer has come (`answered`), or has not.
@@ -352,11 +369,28 @@ pub open spec fn challenged(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: 
         == answered)
 }
 
-/// The client's ID `c` may be used to send to `x`: not retired, and never used to another address (RFC 9000 §9.5).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+//# more than one destination address.  Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// The client's ID `c` may be used to send to `x`: not retired, and, unless it is empty (§5.1), used to another address only
+/// if the client's own packets from there and from `x` had one ID.
 pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& c == first_scid(a) && !we_retired(h, a, 0) || exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { seq, cid, .. } && cid == c && !we_retired(h, a, seq))
-    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x
+    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y)
+}
+
+/// Packets came from `x` and from `y` with the same Destination Connection ID.
+pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+    exists|i: int, j: int| #![trigger a[i]->Opened_p, a[j]->Opened_p]
+        0 <= i < a.len() && 0 <= j < a.len() && a[i] is Opened && a[j] is Opened && ev_peer(h[a[i]->Opened_at]) == x && ev_peer(
+            h[a[j]->Opened_at],
+        ) == y && a[i]->Opened_p.dcid == a[j]->Opened_p.dcid
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10
@@ -390,13 +424,25 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     ).len() > DRAW_K
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# An endpoint SHOULD retain old read keys for no more than three times
+//# the PTO after having received a packet protected using the new keys.
+/// The keys a server must try on a 1-RTT packet: the newest generation, the next, and the one before until three PTOs
+/// after a packet of the newest came.
+pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat) -> bool {
+    let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
+    ||| !(k is OneRtt) || g == n || g == n + 1
+    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> p.kind is OneRtt && gen
+        == n ==> time_of(h, a) < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)))
+}
+
 /// The packets of the datagram `h[at]` that open were opened. A server may pass over a datagram from an address new to
 /// the connection (RFC 9000 §9: it said disable_active_migration) and one that came with a pool of random bytes that
 /// held no fresh connection IDs. The acts done before it was taken up are `a`, those by the end of its turn `b`.
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && p.kind == k && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && p.kind == k && tries_gen(h, cfg, l, a, k, g) && (unprotected(
             h,
             cfg,
             l,
@@ -411,7 +457,14 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), c) ==> ending(h, cfg, l, b)
+    forall|off: nat, g: nat, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), c) && tries_gen(
+        h,
+        cfg,
+        l,
+        a,
+        PacketKind::OneRtt,
+        g,
+    ) ==> ending(h, cfg, l, b)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -426,8 +479,7 @@ pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 
 /// The amplification limit lets a datagram go to the client.
 pub open spec fn may_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    let to = current_path(h, cfg, l, a);
-    validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, l, a, h.len(), to)
+    roomy(h, cfg, l, a, h.len(), current_path(h, cfg, l, a))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
@@ -465,7 +517,8 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     &&& ending(h, cfg, l, a) || no_path(h, cfg, l, a) || {
         // everything received has been used: by TLS, by HTTP/3, by loss detection
         &&& forall|lv: Level| #[trigger] tls_fed(a, lv) == in_order_of(crypto_chunks(g, kind_at(lv))).len() || tls(h, cfg, l, a).2 is Some
-        &&& forall|id: u64| id % 2 == 0 ==> (#[trigger] h3_read(a, id)).0 == bytes_in(g, id).len() && (ended_at(g, id, h3_read(a, id).0)
+        // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5)
+        &&& forall|id: u64| id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) ==> (#[trigger] h3_read(a, id)).0 == bytes_in(g, id).len() && (ended_at(g, id, h3_read(a, id).0)
             ==> h3_read(a, id).1)
         &&& forall|i: int| 0 <= i < pkts(h, a).len() && ack_got(h, a, (#[trigger] pkts(h, a)[i]).k, pkts(h, a)[i].pn) ==> !outstanding(
             h,
@@ -476,13 +529,13 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         )
         &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, j)
         // every request that is here has its response, unless RFC 9114 has the stream aborted
-        &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) ==> answered(h, cfg, l, a, id)
+        &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) ==> answered(h, cfg, l, a, id)
         &&& may_answer(h, cfg, l, a) ==> forall|k: PacketKind| !discarded(h, cfg, l, a, k) ==> !#[trigger] owes_probe(a, k)
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this
         //# stream.
-        &&& hs_complete(h, cfg, l, a) ==> l.out.contains_key(3)
+        &&& hs_complete(h, cfg, l, a) ==> answered(h, cfg, l, a, 3)
         // and nothing that may go is kept
         &&& may_go(h, cfg, l, a) ==> {
             &&& forall|id: u64, o: nat| #![trigger owes_stream(h, cfg, a, l, id, o)]
@@ -491,11 +544,12 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
             &&& !owes_done(h, cfg, l, a)
             &&& hs_complete(h, cfg, l, a) ==> {
                 &&& !owes_challenge(h, cfg, l, a)
-                &&& forall|id: u64| !#[trigger] owes_reset(h, l, a, id)
+                &&& forall|id: u64| !#[trigger] owes_reset(h, cfg, l, a, id)
                 &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
                 &&& forall|id: u64| !#[trigger] owes_credit(h, cfg, l, a, id)
             }
-            &&& forall|x: Seq<u8>| times_in(frames_out(h, a), SpecFrame::PathResponse(x)) >= #[trigger] times_in(g, SpecFrame::PathChallenge(x))
+            &&& forall|x: Seq<u8>, y: Addr| roomy(h, cfg, l, a, h.len(), y) ==> times_at(frames_out(h, a), SpecFrame::PathResponse(x), y)
+                >= #[trigger] times_at(g, SpecFrame::PathChallenge(x), y)
         }
     }
 }
