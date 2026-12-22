@@ -192,7 +192,7 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             lemma_rfc6979_step(x@, h1@, i as nat);
             assert(t@.subrange(0, 32) =~= t@);
             // no return shows this retry: the TRUSTED.md row's probability bound is the reason
-            crate::ct::row_only(scalar_valid(t@));
+            crate::ct::retry(x@, h1@, i as nat);
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
         if crate::ct::declassify(scalar_in_range(&t)) {
@@ -205,8 +205,6 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             assert(forall|j: int| 0 <= j < 4 ==> dl@[j] == 0 && tl@[j] == 0);
             proof {
                 work = work + w2 + w3;
-                crate::ct::row_only(if v4(r) == 0 { 1u64 } else { 0u64 });
-                crate::ct::row_only(if v4(s) == 0 { 1u64 } else { 0u64 });
             }
             // ct: declassify the r = 0 / s = 0 outcomes (the RFC 6979 retry is visible through the loop count; r = 0 or s = 0 has negligible probability)
             if crate::ct::declassify(is_zero4(&r)) == 0

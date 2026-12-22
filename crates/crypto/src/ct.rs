@@ -1,9 +1,10 @@
 #[cfg(verus_keep_ghost)]
 use crate::{
-    ecdsa::{p256_ecdsa_sign, spec_ecdsa_p256_sha256_sign},
+    bytes::os2ip,
+    ecdsa::{ecdsa_h, ecdsa_r, ecdsa_s, p256_ecdsa_sign, rfc6979_k, spec_ecdsa_p256_sha256_sign},
     gcm::{aes128_gcm_open, spec_gcm_open},
     gcm_sel::aes128_gcm_open_sel,
-    p256::{p256_ecdh, p256_public_key, spec_p256_ecdh, spec_p256_public_key},
+    p256::{p256_ecdh, p256_n, p256_public_key, spec_p256_ecdh, spec_p256_public_key},
 };
 use vstd::prelude::*;
 
@@ -62,13 +63,22 @@ pub(crate) proof fn outcome(s: Site)
         released(if shows(s) { 1u64 } else { 0u64 }),
 { }
 
-/// Row rule: nothing is proved of `x`. Only its TRUSTED.md row says why it is public (the RFC 6979 retries).
-pub(crate) proof fn row_only<T>(x: T)
-    ensures released(x),
+/// Retry rule: why attempt `j` of RFC 6979 section 3.2 step h, for the key `x` and the message's hash `h1`, is not taken:
+/// its nonce is out of range, or it gives r = 0 or s = 0. The next attempt starts then, which the time shows, and an
+/// attempt that is not taken is never output. No fn's result shows it, so the TRUSTED.md rows say why it is public: it
+/// happens with probability about 2^-32.
+pub(crate) proof fn retry(x: Seq<u8>, h1: Seq<u8>, j: nat)
+    ensures
+        ({
+            let k = rfc6979_k(x, h1, j);
+            &&& released(1 <= k < p256_n())
+            &&& released(if ecdsa_r(k) == 0 { 1u64 } else { 0u64 })
+            &&& released(if ecdsa_s(os2ip(x), ecdsa_h(h1), k) == 0 { 1u64 } else { 0u64 })
+        }),
 { }
 
 /// Constant-time checker marker: the result is treated as public. Every call site has a
-/// `ct-declassify:` row in TRUSTED.md and applies `outcome` or `row_only` to the value first.
+/// `ct-declassify:` row in TRUSTED.md and applies `outcome` or `retry` to the value first.
 #[inline(always)]
 pub(crate) fn declassify<T>(x: T) -> (r: T)
     requires released(x),
