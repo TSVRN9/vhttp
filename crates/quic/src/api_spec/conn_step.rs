@@ -105,6 +105,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
+    // TLS has written nothing yet: it may still write a whole queue's capacity.
+    &&& r matches Some(c) ==> c.v_tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
     // The handshake's deadline, set here once (every other op's frame keeps it).
     &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -123,6 +125,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.lc == old.lc
     &&& new.spaces == old.spaces
     &&& new.live == old.live
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.issued_g == old.cids.issued_g
@@ -218,6 +221,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.live == old.live
     &&& new.crypto.ctx_i == old.crypto.ctx_i
     &&& new.crypto.ctx_h == old.crypto.ctx_h
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
@@ -287,7 +291,8 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: PacketKind, data: Seq<u8>) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.v_out_log() == old.v_out_log()
-    &&& new.v_crypto_kept(old)
+    &&& new.v_crypto_kept_sent(old)
+    &&& new.v_tls_left_spec() == old.v_tls_left_spec() - data.len()
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)
@@ -313,6 +318,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.spaces.sent_1 == old.spaces.sent_1
     &&& new.live.complete == old.live.complete
     &&& new.crypto.crx_1 == old.crypto.crx_1
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams.streams == old.streams.streams
     &&& new.streams.dead == old.streams.dead
     &&& new.cids.peer_cids == old.cids.peer_cids
@@ -362,6 +368,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.lc == old.lc
     &&& new.spaces == old.spaces
     &&& new.live == old.live
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams.streams == old.streams.streams
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
@@ -402,6 +409,7 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.live.complete == old.live.complete
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
     &&& new.cids.od_add == old.cids.od_add
@@ -464,6 +472,7 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.spaces.recv_1 == old.spaces.recv_1
     &&& new.spaces.sent_1 == old.spaces.sent_1
     &&& new.crypto.crx_1 == old.crypto.crx_1
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams.events == old.streams.events
     &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.tokens_registered == old.cids.tokens_registered
@@ -615,6 +624,7 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_i == old.crypto.crx_i
     &&& new.crypto.crx_h == old.crypto.crx_h
     &&& new.crypto.crx_1 == old.crypto.crx_1
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams.events == old.streams.events
     &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.cids.add_mark == old.cids.add_mark
@@ -782,6 +792,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto.crx_i == old.crypto.crx_i
     &&& new.crypto.crx_h == old.crypto.crx_h
     &&& new.crypto.crx_1 == old.crypto.crx_1
+    &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.streams.events == old.streams.events
     &&& new.cids.cid_updates == old.cids.cid_updates
     &&& new.cids.tokens_registered == old.cids.tokens_registered

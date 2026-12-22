@@ -82,6 +82,23 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
     reveal(conn_rec_kept);
 }
 
+/// `lemma_fed_kept_of` from a CRYPTO write's frame (`v_crypto_kept_sent`).
+pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept_sent(o),
+        c.v_rx_measure() <= o.v_rx_measure(),
+        v_drained_kept(c, o),
+        conn_rec_kept(o, c),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.streams.events == o.streams.events,
+        quic::api_spec::conn_paths::conn_paths_kept(o, c),
+    ensures
+        v_fed_kept(c, o),
+{
+    lemma_sent_elim(c, o);
+    reveal(conn_rec_kept);
+}
+
 /// `lemma_fed_kept_of` from `v_crypto_kept_base`.
 pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
     requires
@@ -172,6 +189,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_core_ok(old(self).view()),
             !(l is OneRtt),
+            // The connection has room for these bytes and what TLS may still send.
+            data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)
+                <= old(self).view().h3s.conn.v_tls_left_spec(),
             old(b).n() >= k_bytes(data@.len() as nat),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -183,7 +203,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_core_ok(final(self).view()),
-            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_crypto_kept_sent(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_tls_left_spec() == old(self).view().h3s.conn.v_tls_left_spec() - data@.len(),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
@@ -202,8 +223,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.crypto_write(kind(l), data.as_slice(), Tracked(b));
         proof {
             self.s.lemma_wf();
-            lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
-            lemma_core_kept(v0, self.view());
+            lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
+            lemma_core_sent(v0, self.view());
         }
     }
 

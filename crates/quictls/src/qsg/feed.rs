@@ -152,17 +152,20 @@ pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level)
     }
 }
 
-/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake.
+/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake; nor what it may still send
+/// past the connection's room (`TlsApi::on_crypto`'s bound).
 pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_core_ok(v0),
         qsg_log_ok(v1.log),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
+        tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
     ensures
         qsg_core_ok(v1),
 {
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
 }
 
 /// `feed_tls`'s outcome from `v0` (legacy `feed_tls_b`'s ensures over the view).
@@ -477,6 +480,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_fed(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             lemma_log_fed(self.log@, l, self.level);
             reveal(qsg_phase_ok);
+            reveal(qsg_send_ok);
         }
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));

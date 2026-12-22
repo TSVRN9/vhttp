@@ -58,6 +58,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == tp
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8
@@ -379,6 +380,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_path == 0
     &&& z.hs.hs_dl == hs_deadline(0)
+    &&& z.crypto.tls_left == crate::send_stream::CRYPTO_SEND_CAP
     &&& z.hs.local_tp == w.tp
     &&& z.hs.peer_tp is None
     &&& z.hs.ids@.odcid.len() == 8

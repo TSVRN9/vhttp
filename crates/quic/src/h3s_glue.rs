@@ -263,6 +263,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         requires
             old(self).wf(),
             !(level is OneRtt),
+            // TLS's bytes fit their queue; the caller holds the bound (`TlsApi::on_crypto`).
+            data@.len() <= old(self).view().conn.v_tls_left_spec(),
             old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),

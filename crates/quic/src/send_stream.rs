@@ -776,8 +776,8 @@ pub const STREAM_SEND_CAP: usize = 16384;
 
 /// A CRYPTO send context's queue capacity (`SendStream::with_cap`): the bytes TLS writes at one level, buffered until
 /// acknowledged. 128 KiB holds a handshake flight (EncryptedExtensions, CertificateVerify and Finished, under 0x1_1030
-/// bytes together) with a certificate chain of up to 60 KiB; a write that does not fit is dropped at the gate
-/// (`Connection::crypto_write`, carryover cat-C15-crypto-write), as one past `MAX_QUEUE` was.
+/// bytes together) with a certificate chain of up to 60 KiB. TLS writes at most `TLS_SEND_MAX` bytes over a connection,
+/// less than this, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
 pub const CRYPTO_SEND_CAP: usize = 0x2_0000;
 
 /// The most bytes a write may take into an application stream's queue of length `len` with `b` bytes of reservation
@@ -1620,19 +1620,6 @@ impl SendStream {
         }
     }
 
-    /// Whether a write of `d` bytes fits the queue: `buffered + d <= cap`.
-    pub fn fits(&self, d: usize) -> (r: bool)
-        requires
-            self.wf(),
-        ensures
-            r == (self.buffered_spec() + d <= self.cap_spec()),
-    {
-        proof {
-            self.buf.lemma_wf();
-        }
-        d <= self.cap - self.buf.len()
-    }
-
     /// The send buffer's length: the bytes written past `acked_base`, none once reset.
     pub fn buffered(&self) -> (r: usize)
         requires
@@ -2473,6 +2460,7 @@ impl SendStream {
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
+            final(self).all_written() == old(self).all_written(),
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             r@ <= c_sfree(),
@@ -3920,6 +3908,7 @@ impl SendStream {
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
+            final(self).all_written() == old(self).all_written(),
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
             final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),

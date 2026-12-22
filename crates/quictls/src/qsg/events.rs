@@ -74,6 +74,8 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     &&& forall|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams ==> !s.h3s.conn.v_peer_tp_known_spec()
             && s.tls.hs.phase is WaitFinished
+    // `TlsApi::on_crypto`: the connection has room for the batch and what TLS may still send.
+    &&& tls_send_bytes(dv) + tls::send_bound::send_pot(s.tls.hs.phase) <= s.h3s.conn.v_tls_left_spec()
     &&& forall|k: int, j: int|
         0 <= k < dv.len() && 0 <= j < dv.len() && #[trigger] dv[k] is PeerParams && #[trigger] dv[j] is PeerParams
             ==> k == j
@@ -105,6 +107,8 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
     &&& c.v_out_log() == o.v_out_log()
+    // The events applied took no more than their bytes of the room TLS has.
+    &&& c.v_tls_left_spec() + tls_send_bytes(dv.take(i)) >= o.v_tls_left_spec()
     &&& (v_spec_key_events(dv).0 || v_spec_key_events(dv).1) ==> c.v_crypto_end_spec(PacketKind::Initial)
         <= c.v_crypto_base_spec(PacketKind::Initial) && c.v_crypto_end_spec(PacketKind::Initial) <= v.fed_i
     &&& no_pp_before(dv, i) ==> (c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec())
@@ -218,6 +222,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             0 <= i < dv.len(),
             dv[i] == (SpecTlsEvent::Send { level: l, data: data@ }),
             !(l is OneRtt),
+            events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i]),
         ensures
@@ -234,13 +239,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             reveal(apply_inv);
             lemma_h3s_cost_values();
+            lemma_send_prefix(dv, i);
+            lemma_send_le(dv, i + 1);
         }
         self.on_send(l, data, Tracked(b));
         proof {
             let c = self.view().h3s.conn;
             let c0 = v0.h3s.conn;
             self.s.lemma_wf();
-            lemma_kept_elim(c, c0);
+            lemma_sent_elim(c, c0);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_hs_known_ids(c, c0);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
@@ -274,6 +281,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            lemma_send_prefix(dv, i);
             reveal(apply_inv);
             if l is Handshake {
                 assert(spec_secrets_level(dv[i], Level::Handshake));
@@ -318,6 +326,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         proof {
+            lemma_send_prefix(dv, i);
             reveal(apply_inv);
             lemma_h3s_cost_values();
             self.s.lemma_wf();
@@ -379,6 +388,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         proof {
+            lemma_send_prefix(dv, i);
             reveal(apply_inv);
             self.s.lemma_wf();
             assert(v_spec_key_events(dv).1);

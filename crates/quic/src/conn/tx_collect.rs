@@ -39,6 +39,7 @@ impl Connection {
         &&& self.events == o.events
         &&& self.idle == o.idle
         &&& self.hs_dl == o.hs_dl
+        &&& self.tls_left == o.tls_left
         &&& self.hs_path == o.hs_path
         &&& self.ids == o.ids
         &&& self.local_tp == o.local_tp

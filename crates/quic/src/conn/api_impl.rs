@@ -105,7 +105,7 @@ impl ConnApi for Connection {
     }
 
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
-        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); }
+        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); lemma_bridge_tls_left_spec(); }
         let ghost o = *self;
         self.crypto_write_b(level, data, Tracked(b));
         proof { lemma_step_crypto_write(o, *self, level, data); }

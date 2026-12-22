@@ -16,9 +16,11 @@ pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
             && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
-            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
+                <= crate::send_stream::CRYPTO_SEND_CAP),
         ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
             && c.ctx_i.ranges_held() == 0),
         ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
@@ -28,12 +30,14 @@ pub(super) proof fn lemma_ctx_both(c: Connection)
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
-/// `cap_spec`), one atom in `wf`.
+/// Both contexts' `ctx_done`, both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps `cap_spec`), and
+/// the bytes ever written to both, with the `left` TLS may still write, within one queue's
+/// capacity; one atom in `wf`.
 #[verifier::opaque]
-pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
+pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, left: nat) -> bool {
     &&& ctx_done(ci, li) && ctx_done(ch, lh)
     &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+    &&& ci.all_written().len() + ch.all_written().len() + left <= crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
