@@ -425,7 +425,7 @@ fn put_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     put_row(m, hd, sc, r, Ghost(n), Ghost(with_rows(db, n, cur)))
 }
 
-fn del_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
+pub fn del_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
     Seq<SRow>,
 >) -> (x: Result<(), M::Error>)
     requires
@@ -450,7 +450,7 @@ fn del_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     del_row(m, hd, sc, r, Ghost(n), Ghost(with_rows(db, n, cur)))
 }
 
-proof fn lemma_mul_step(i: nat, k: nat)
+pub proof fn lemma_mul_step(i: nat, k: nat)
     ensures
         (i + 1) * k == i * k + k,
         0 <= i * k,
@@ -459,7 +459,7 @@ proof fn lemma_mul_step(i: nat, k: nat)
     assert(0 <= i * k) by (nonlinear_arith);
 }
 
-proof fn lemma_mul_up(i: nat, j: nat, k: nat)
+pub proof fn lemma_mul_up(i: nat, j: nat, k: nat)
     requires
         i <= j,
     ensures
@@ -591,8 +591,31 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     Ok(())
 }
 
+/// What `insert_all` made of the rows from the `i`-th on, it made one by one.
+pub proof fn lemma_insert_all_grow(sc: SSchema, base: Seq<SRow>, w: Seq<SRow>, i: int)
+    requires
+        0 <= i <= w.len(),
+        fresh(sc, base, w.take(i)),
+        insert_all(sc, grow(sc, base, w.take(i)), w.skip(i)) is Ok,
+        forall|j: int| 0 <= j < w.len() ==> (#[trigger] w[j]).len() == sc.cols.len(),
+    ensures
+        fresh(sc, base, w),
+        insert_all(sc, grow(sc, base, w.take(i)), w.skip(i)) == Ok::<Seq<SRow>, SqlErr>(grow(sc, base, w)),
+    decreases w.len() - i,
+{
+    hide(taken);
+    hide(insert_key);
+    if i == w.len() {
+        assert(w.take(i) =~= w);
+    } else {
+        lemma_insert_all_step(sc, grow(sc, base, w.take(i)), w, i);
+        lemma_grow_step(sc, base, w, i);
+        lemma_insert_all_grow(sc, base, w, i + 1);
+    }
+}
+
 /// One step of `sem::insert_all`.
-fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
+pub fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
     Seq<SRow>,
 >) -> (x: Result<(), DbErr<M::Error>>)
     requires
@@ -747,7 +770,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     Ok(())
 }
 
-proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i: int)
+pub proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i: int)
     requires
         0 <= i < w.len(),
         w[i].len() == sc.cols.len(),

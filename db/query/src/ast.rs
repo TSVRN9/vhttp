@@ -339,6 +339,29 @@ pub ghost struct SSubQ {
 }
 
 #[allow(inconsistent_fields)]
+/// What an INSERT does about a row that is in the way of one of its rows.
+pub enum OnAct {
+    Nothing,
+    Update { sets: Vec<SetItem>, wher: Option<PExpr> },
+}
+
+/// `ON CONFLICT (cols) DO act`. Without `cols`, whatever row is in the way.
+pub struct OnConflict {
+    pub cols: Vec<Vec<u8>>,
+    pub act: OnAct,
+}
+
+#[allow(inconsistent_fields)]
+pub enum SOnAct {
+    Nothing,
+    Update { sets: Seq<SSetItem>, wher: Option<SExpr> },
+}
+
+pub ghost struct SOn {
+    pub cols: Seq<Name>,
+    pub act: SOnAct,
+}
+
 /// In `Insert`, an empty `cols` is no column list.
 pub enum Stmt {
     Create { name: Vec<u8>, cols: Vec<ColDef>, cons: Vec<TabCon> },
@@ -349,6 +372,8 @@ pub enum Stmt {
     AddColumn { table: Vec<u8>, word: bool, col: ColDef },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
     InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Select },
+    /// `src` is one of the two before.
+    Upsert { src: Box<Stmt>, on: OnConflict },
     Select(Select),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
     Delete { table: Vec<u8>, wher: Option<PExpr> },
@@ -368,6 +393,7 @@ pub enum SStmt {
     AddColumn { table: Name, word: bool, col: SColDef },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
     InsertSelect { table: Name, cols: Seq<Name>, q: SSelect },
+    Upsert { src: Box<SStmt>, on: SOn },
     Select(SSelect),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
     Delete { table: Name, wher: Option<SExpr> },
@@ -383,6 +409,20 @@ pub open spec fn oev(o: Option<PExpr>) -> Option<SExpr> {
     match o {
         Some(e) => Some(ev(e)),
         None => None,
+    }
+}
+
+impl View for OnConflict {
+    type V = SOn;
+
+    open spec fn view(&self) -> SOn {
+        SOn {
+            cols: names(self.cols@),
+            act: match self.act {
+                OnAct::Nothing => SOnAct::Nothing,
+                OnAct::Update { sets, wher } => SOnAct::Update { sets: sets@.map_values(|x: SetItem| x@), wher: oev(wher) },
+            },
+        }
     }
 }
 
@@ -565,6 +605,7 @@ pub open spec fn stmtv(s: Stmt) -> SStmt
             rows: rows@.map_values(|r: Vec<PExpr>| exprs(r@)),
         },
         Stmt::InsertSelect { table, cols, q } => SStmt::InsertSelect { table: table@, cols: names(cols@), q: q@ },
+        Stmt::Upsert { src, on } => SStmt::Upsert { src: Box::new(stmtv(*src)), on: on@ },
         Stmt::Select(s) => SStmt::Select(s@),
         Stmt::Update { table, sets, wher } => SStmt::Update {
             table: table@,

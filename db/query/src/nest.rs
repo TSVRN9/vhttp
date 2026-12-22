@@ -46,7 +46,7 @@ fn nth_after(n: usize, i: usize) -> (r: usize)
     (n as u128 + i as u128) as usize
 }
 
-fn nulls_exec(n: usize) -> (r: Row)
+pub fn nulls_exec(n: usize) -> (r: Row)
     ensures
         vals(r@) == nulls(n as nat),
 {

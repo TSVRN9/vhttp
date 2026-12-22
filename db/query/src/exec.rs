@@ -248,7 +248,7 @@ proof fn lemma_make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>,
 // ---- statements ----
 
 /// The table's rows, brought to the form in which `change` works on them.
-proof fn lemma_at_table<M: OrderedMap>(m: M, db: SDb, n: Name)
+pub proof fn lemma_at_table<M: OrderedMap>(m: M, db: SDb, n: Name)
     requires
         ready(m, db),
         db.dom().contains(n),
@@ -323,7 +323,7 @@ proof fn lemma_bind_rows_len(rs: Seq<Seq<SExpr>>, cols: Seq<usize>, tc: Seq<SCol
 }
 
 /// As many rows as VALUES lists.
-proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
+pub proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
     ensures
         plan_insert(t, n, cols, rws, args) matches Ok(new) ==> new.len() == rws.len(),
 {
@@ -343,7 +343,7 @@ proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>
 }
 
 /// The schema of a table that must exist.
-fn need_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<Schema, DbErr<M::Error>>)
+pub fn need_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<Schema, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
@@ -596,7 +596,7 @@ fn exec_insert<M: OrderedMap>(
 /// The one table of an UPDATE or DELETE.
 /// `sem::plan_select`
 #[verifier::spinoff_prover]
-fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
+pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
     Result<Pile<Row>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
@@ -712,7 +712,7 @@ fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &V
     }
 }
 
-fn one_tab(hd: Vec<u8>, sc: Schema, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Vec<Tab>)
+pub fn one_tab(hd: Vec<u8>, sc: Schema, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Vec<Tab>)
     requires
         at_table(db, n, sc@, hd@),
     ensures
@@ -729,7 +729,7 @@ fn one_tab(hd: Vec<u8>, sc: Schema, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>
 
 /// Replaces the rows `gone`, which `pred` picked, by the rows `new`.
 #[verifier::spinoff_prover]
-fn replace_rows<M: OrderedMap>(
+pub fn replace_rows<M: OrderedMap>(
     m: &mut Meter<M>,
     hd: &Vec<u8>,
     sc: &Schema,
@@ -1319,7 +1319,7 @@ proof fn lemma_eval_rows_len(rs: Seq<Seq<SRExpr>>, n: nat)
     }
 }
 
-proof fn lemma_steps_width(q: SStage, acc: Acc, s: Seq<SRow>)
+pub proof fn lemma_steps_width(q: SStage, acc: Acc, s: Seq<SRow>)
     requires
         acc matches Ok(v) ==> forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).len() == q.out.len(),
     ensures
@@ -1382,7 +1382,7 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     }
 }
 
-proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+pub proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
     ensures
         plan_select(sc, name, cols, q, args, db) matches Ok(new) ==> forall|i: int|
             0 <= i < new.len() ==> (#[trigger] new[i]).len() == sc.cols.len(),
@@ -1521,6 +1521,7 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
             }
         },
         SStmt::InsertSelect { table, cols, q } => lemma_insert_select_wf(table, cols, q, args, db),
+        SStmt::Upsert { src, on } => crate::upsert::lemma_upsert_wf(*src, on, args, db),
         SStmt::Select(s) => {
             lemma_sem_select(s, args, db);
         },
@@ -1547,7 +1548,7 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
     }
 }
 
-proof fn lemma_wf_at(db: SDb)
+pub proof fn lemma_wf_at(db: SDb)
     requires
         db_wf(db),
     ensures
@@ -1576,7 +1577,7 @@ proof fn lemma_idx_table(db: SDb, n: Name, idx: Seq<SIndex>)
     lemma_db_insert(db, n, with_idx(db, n, idx)[n]);
 }
 
-proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
+pub proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
     requires
         db_wf(db),
         table_wf(t),
@@ -1592,7 +1593,7 @@ proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
     }
 }
 
-proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
+pub proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
     ensures
         plan_insert(t, n, cols, rws, args) matches Ok(new) ==> forall|i: int|
             0 <= i < new.len() ==> (#[trigger] new[i]).len() == t.schema.cols.len(),
@@ -1692,6 +1693,7 @@ fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db):
         Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(args@), Ghost(db)),
         Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, args, Ghost(db)),
         Stmt::InsertSelect { table, cols, q } => exec_insert_select(m, table, cols, q, args, Ghost(db)),
+        Stmt::Upsert { src, on } => crate::upsert::exec_upsert(m, src, on, args, Ghost(db)),
         Stmt::Select(s) => exec_select(m, s, args, Ghost(db)),
         Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, args, Ghost(db)),
         Stmt::Delete { table, wher } => exec_delete(m, table, wher, args, Ghost(db)),

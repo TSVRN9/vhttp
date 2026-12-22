@@ -517,3 +517,58 @@ fn insert_from_a_query() {
     assert_eq!(db.err("INSERT INTO s (k, x) SELECT id + 50, 20 / id FROM t ORDER BY id"), "unique");
     assert_eq!(db.rows("SELECT COUNT(*) FROM s"), "4");
 }
+
+#[test]
+fn upserts() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE s (k INT NOT NULL PRIMARY KEY, x INT, y TEXT, UNIQUE (x))");
+    assert_eq!(db.rows("INSERT INTO s VALUES (1, 10, 'a'), (2, 20, 'b')"), "2");
+    // nothing, for a key or for any row in the way
+    assert_eq!(db.rows("INSERT INTO s VALUES (1, 11, 'c'), (3, 30, 'c') ON CONFLICT (k) DO NOTHING"), "1");
+    assert_eq!(db.rows("INSERT INTO s VALUES (7, 10, 'd'), (1, 70, 'd') ON CONFLICT DO NOTHING"), "0");
+    assert_eq!(db.rows("SELECT * FROM s"), "1,10,a;2,20,b;3,30,c");
+    // names alone are the table's, `excluded` is the proposed row
+    assert_eq!(db.rows("INSERT INTO s VALUES (1, 5, 'n'), (4, 40, 'n') ON CONFLICT (k) DO UPDATE SET x = x + excluded.x, y = excluded.y"), "2");
+    assert_eq!(db.rows("SELECT * FROM s"), "1,15,n;2,20,b;3,30,c;4,40,n");
+    // the columns of a UNIQUE index, a condition, the key itself
+    assert_eq!(db.rows("INSERT INTO s (k, x) VALUES (9, 20), (8, 30) ON CONFLICT (x) DO UPDATE SET k = excluded.k WHERE s.y = 'b';"), "1");
+    assert_eq!(db.rows("SELECT * FROM s"), "1,15,n;3,30,c;4,40,n;9,20,b");
+    // a row can be changed twice, and one just put in too
+    assert_eq!(db.rows("INSERT INTO s (k) VALUES (5), (5), (5) ON CONFLICT (k) DO UPDATE SET x = COALESCE(x, 0) + 1"), "3");
+    assert_eq!(db.rows("SELECT x FROM s WHERE k = 5"), "2");
+    // from a query, with subqueries and parameters
+    assert_eq!(db.rows("INSERT INTO s (k, x) SELECT id, n FROM t WHERE id < 2 ON CONFLICT (k) DO UPDATE SET x = (SELECT MAX(id) FROM t) + excluded.x"), "1");
+    assert_eq!(db.rows("SELECT k, x FROM s WHERE k < 3"), "1,13");
+}
+
+#[test]
+fn an_upsert_that_fails() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE s (k INT NOT NULL PRIMARY KEY, x INT, y TEXT, UNIQUE (x))");
+    db.rows("CREATE INDEX s_y ON s (y)");
+    assert_eq!(db.rows("INSERT INTO s VALUES (1, 10, 'a'), (2, 20, 'b'), (3, 30, 'c')"), "3");
+    let all = "1,10,a;2,20,b;3,30,c";
+    // a row in the way in other columns; what came before is undone
+    let up = "ON CONFLICT (k) DO UPDATE SET x = excluded.x, y = 'z'";
+    assert_eq!(db.err(&format!("INSERT INTO s VALUES (1, 11, 'q'), (5, 50, 'q'), (2, 21, 'q'), (5, 51, 'q'), (6, 30, 'q') {up}")), "unique");
+    assert_eq!(db.rows("SELECT * FROM s"), all);
+    assert_eq!(db.err(&format!("INSERT INTO s VALUES (1, 11, 'q'), (2, 11, 'q') {up}")), "unique");
+    assert_eq!(db.err("INSERT INTO s VALUES (4, 1, 'q'), (1, 0, 'q') ON CONFLICT (k) DO UPDATE SET x = 1 / excluded.x"), "zero");
+    assert_eq!(db.err("INSERT INTO s VALUES (4, 1, 'q'), (NULL, 0, 'q') ON CONFLICT DO NOTHING"), "not null");
+    assert_eq!(db.rows("SELECT * FROM s"), all);
+    assert_eq!(db.rows("SELECT k FROM s WHERE y = 'c'"), "3");
+    assert_eq!(db.rows("SELECT k FROM s WHERE y = 'z'"), "");
+    // told before any row is looked at
+    assert_eq!(db.err("INSERT INTO s VALUES (9, 9, 'q') ON CONFLICT (y) DO NOTHING"), "no index");
+    assert_eq!(db.err("INSERT INTO s VALUES (9, 9, 'q') ON CONFLICT DO UPDATE SET x = 1"), "no index");
+    assert_eq!(db.err("INSERT INTO s VALUES (9, 9, 'q') ON CONFLICT (z) DO NOTHING"), "column");
+    assert_eq!(db.err("INSERT INTO s VALUES (9, 9, 'q') ON CONFLICT (k) DO UPDATE SET x = excluded.z"), "column");
+    assert_eq!(db.err("INSERT INTO s VALUES (9, 9, 'q') ON CONFLICT (k) DO UPDATE SET x = 'a'"), "type");
+    assert_eq!(db.err("INSERT INTO z VALUES (9) ON CONFLICT DO NOTHING"), "table");
+    for bad in ["ON CONFLICT", "ON CONFLICT DO", "ON CONFLICT () DO NOTHING", "ON CONFLICT (k) DO UPDATE x = 1", "ON x DO NOTHING"] {
+        assert_eq!(db.err(&format!("INSERT INTO s VALUES (9, 9, 'q') {bad}")), "syntax", "{bad}");
+    }
+    // the words are no keywords
+    db.rows("CREATE TABLE do (conflict INT PRIMARY KEY, nothing INT)");
+    assert_eq!(db.rows("INSERT INTO do VALUES (1, 2) ON CONFLICT (conflict) DO NOTHING"), "1");
+}

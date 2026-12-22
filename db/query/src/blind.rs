@@ -405,6 +405,134 @@ proof fn lemma_blind_plan_select(s: SSchema, t: SSchema, name: Name, cols: Seq<N
     lemma_blind_select(q, None, args, a, b);
 }
 
+proof fn lemma_blind_unique_cols(a: SSchema, b: SSchema, cs: Seq<usize>)
+    requires
+        alike_schemas(a, b),
+        unique_cols(a, cs),
+    ensures
+        unique_cols(b, cs),
+{
+    if !same_cols(cs, a.pk) {
+        let k = choose|k: int| 0 <= k < a.idx.len() && (#[trigger] a.idx[k]).uniq && same_cols(cs, a.idx[k].cols);
+        let x = a.idx[k];
+        assert(uniq_on(a.idx, x.cols));
+        assert(uniq_on(b.idx, x.cols));
+        let j = choose|j: int| 0 <= j < b.idx.len() && (#[trigger] b.idx[j]).uniq && b.idx[j].cols == x.cols;
+        assert(same_cols(cs, b.idx[j].cols));
+    }
+}
+
+proof fn lemma_blind_bind_on(s: STable, t: STable, name: Name, on: SOn, args: SArgs)
+    requires
+        alike_schemas(s.schema, t.schema),
+    ensures
+        bind_on(s, name, on, args) == bind_on(t, name, on, args),
+{
+    hide(bind_cols);
+    hide(bind_vals);
+    hide(bind_cond);
+    hide(unique_cols);
+    if let Ok(cs) = bind_cols(scope_of(name, s.schema.cols), on.cols) {
+        if unique_cols(s.schema, cs) {
+            lemma_blind_unique_cols(s.schema, t.schema, cs);
+        }
+        if unique_cols(t.schema, cs) {
+            lemma_blind_unique_cols(t.schema, s.schema, cs);
+        }
+    }
+}
+
+proof fn lemma_blind_up_step(s: STable, t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs)
+    requires
+        alike_schemas(s.schema, t.schema),
+        s.rows == t.rows,
+    ensures
+        up_step(s, name, r, act, cs, args) == up_step(t, name, r, act, cs, args),
+{
+    hide(bind_vals);
+    hide(bind_cond);
+    hide(bind_cols);
+    hide(taken);
+    hide(insert_all);
+    hide(collect);
+    hide(alike_schemas);
+    if taken(s.schema, s.rows, r) {
+        lemma_blind_clash(s.schema, t.schema, s.rows, r);
+    }
+    if taken(t.schema, s.rows, r) {
+        assert(alike_schemas(t.schema, s.schema)) by {
+            reveal(alike_schemas);
+        }
+        lemma_blind_clash(t.schema, s.schema, s.rows, r);
+    }
+    lemma_blind_insert_key(s.schema, t.schema, s.rows, r);
+    assert(s.schema.cols == t.schema.cols) by {
+        reveal(alike_schemas);
+    }
+    if let SOnAct::Update { sets, wher } = act {
+        if let Some(cs) = cs {
+            let x = beside(args, s.schema, r);
+            assert(bind_update(s, name, sets, wher, x) == bind_update(t, name, sets, wher, x));
+            if let Ok((w, out)) = bind_update(s, name, sets, wher, x) {
+                let pred = RExpr::Bin(BinOp::And, Box::new(agrees(cs, r)), Box::new(w));
+                if let Ok(new) = collect(SStage { pred, out, cap: None }, s.rows) {
+                    lemma_blind_insert_all(s.schema, t.schema, s.rows.filter(|r: SRow| !is_hit(pred, r)), new);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_blind_up_all(s: STable, t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs)
+    requires
+        alike_schemas(s.schema, t.schema),
+        s.rows == t.rows,
+    ensures
+        up_all(s, name, new, act, cs, args) == up_all(t, name, new, act, cs, args),
+    decreases new.len(),
+{
+    hide(alike_schemas);
+    hide(up_step);
+    if new.len() > 0 {
+        lemma_blind_up_step(s, t, name, new[0], act, cs, args);
+        if let Ok((rs, _)) = up_step(s, name, new[0], act, cs, args) {
+            lemma_blind_up_all(
+                STable { schema: s.schema, rows: rs },
+                STable { schema: t.schema, rows: rs },
+                name,
+                new.skip(1),
+                act,
+                cs,
+                args,
+            );
+        }
+    }
+}
+
+proof fn lemma_blind_upsert(src: SStmt, on: SOn, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike_ends(out_count(upsert_sem(src, on, args, a)), out_count(upsert_sem(src, on, args, b))),
+{
+    hide(plan_select);
+    hide(bind_on);
+    hide(up_all);
+    let n = into_table(src);
+    assert(a.dom().contains(n) <==> b.dom().contains(n));
+    if a.dom().contains(n) {
+        lemma_blind_bind_on(a[n], b[n], n, on, args);
+        if let SStmt::InsertSelect { table, cols, q } = src {
+            lemma_blind_plan_select(a[n].schema, b[n].schema, table, cols, q, args, a, b);
+        }
+        if let Ok(cs) = bind_on(a[n], n, on, args) {
+            if let Ok(new) = proposed(src, args, a) {
+                lemma_blind_up_all(a[n], b[n], n, new, on.act, cs, args);
+            }
+        }
+    }
+}
+
 proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -457,6 +585,11 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
                     lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
                 }
             }
+        },
+        SStmt::Upsert { src, on } => {
+            lemma_sem_upsert(*src, on, args, a);
+            lemma_sem_upsert(*src, on, args, b);
+            lemma_blind_upsert(*src, on, args, a, b);
         },
         SStmt::Select(s) => {
             lemma_sem_select(s, args, a);

@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -37,6 +37,10 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `ORDER BY 2` is the second column of the result (`sem::order_key`); a number out of range is `NoSuchColumn`, and any other constant orders by nothing | SQL-92 and all common engines |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
 | `INSERT .. SELECT` (`sem::plan_select`): the number and the types of the columns are checked before the query runs, and all its rows are there before one is put in, so it can read the table that it writes | as the static types of the rest; standard SQL |
+| `ON CONFLICT` (`sem::upsert_sem`): the proposed rows go in one by one, each with the table as those before it left it, so one row can be changed twice. The count is of the proposed rows that wrote something | SQLite. PostgreSQL refuses to change a row twice in one statement; the result here is fixed by the order of the rows |
+| The columns of `ON CONFLICT (cols)` are, in any order, the primary key or those of a UNIQUE index, else `NoSuchIndex`; without columns only `DO NOTHING`, for any row in the way. A row in the way in other columns only is the error `Unique` | PostgreSQL's rules and SQLite's; SQLite's `DO UPDATE` without columns has no one row that it means |
+| `excluded` is a query around that has the proposed row (`sem::beside`), so `excluded.c` is a constant in `DO UPDATE`, which is an UPDATE with one more condition (`sem::agrees`); a name alone is the table's own | no second rule for names or for what an UPDATE does; `DO UPDATE` is bound once with NULLs before any row, so its errors do not depend on the rows |
+| `CONFLICT`, `DO`, `NOTHING` and `excluded` are no keywords | they can still name columns and tables |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
@@ -148,6 +152,9 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | INSERT .. SELECT of `r` rows | the SELECT, and as above | as above | the SELECT's | the SELECT's and `r` |
+| .. ON CONFLICT, for each new row | `1 + 4k` | `2(1 + k)` | | 1 |
+| .. ON CONFLICT DO NOTHING, for each row in the way, found by a scan `s` of the key | `1 + 4k + s` | `2(1 + k)` | the scan's | 1, and the scan's and 2 |
+| .. DO UPDATE, for each row in the way | `2 + 11k + 2s` | `8(1 + k)` | the scans' | 3, and the scan's and 2 |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
@@ -169,7 +176,8 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
   compares neighbours (`n` more), each `COUNT(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
-- The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
+- The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes. ON CONFLICT keeps a note of what each row
+  did, with the row before and after an update, to undo it: the peak is the sum over all rows (`cost::up_cost`).
 
 How it is counted: `meter::Meter` wraps the map and counts the calls in ghost state that only it can change, so no loop can forget one;
 `sort::Tally` does the same for comparisons. The rows
@@ -190,7 +198,7 @@ The most used first:
 2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
-4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`, upserts.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`.
 5. `AVG`, floating point, dates and other functions: there is no type for their results.
 
 Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the
