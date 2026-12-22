@@ -466,7 +466,8 @@ fn this_way(d: &XExpr, pred: &XExpr, row: &Row, sc: &Schema) -> (r: Path)
         None => {
             let mut hi: Row = Vec::new();
             hi.push(Val::Null);
-            let p = Path { ix: None, lo: Vec::new(), hi };
+            let lo: Row = Vec::new();
+            let p = Path { ix: None, lo, hi };
             assert(p@.lo =~= nowhere().lo);
             assert(p@.hi =~= nowhere().hi);
             p
