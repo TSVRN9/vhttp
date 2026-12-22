@@ -7,7 +7,7 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 | 0 | Every buffer in a memory sum is made once at its proved size; no growth factor | mem-exact-flag | done |
 | 0b | The same for quic's small lists, charged at their length while they grow by pushes | mem-pushed-len | done |
 | 0c | The buffers made by `Vec::with_capacity`, whose capacity std bounds from below only | mem-with-cap | open |
-| 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | | not started |
+| 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | mem-turn-peak, mem-ask-sites | statement and list below; started |
 | 2 | No address, and nothing not yet validated, holds more than its share | bind-maxconns | not started |
 | 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | not started |
 
@@ -19,3 +19,44 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 - 0: `Octets` and not `CapVec` for the configuration. The secret-reach check follows the key into its holder, and a
   `CapVec`'s count would need a new `length` entry in tools/ct-driver/taint.txt, whose numbers may only fall.
 - 0: chains in arrays of `MAX_CHAINS`, so the lists have no buffer to bound.
+
+## Item 1: what a turn holds at its peak
+
+**Statement.** `Server::turn` ensures `peak <= mem_before + TURN_MEM()`, and `Server::boot` ensures `peak <= BOOT_MEM()`:
+`mem_before` is the held memory the server's memory clause already bounds, and `TURN_MEM` is every byte the turn asks the
+allocator for, whether or not it gives it back before it ends. The bytes asked for are counted by a second meter of
+`byteq::budget::Budget`, lowered only by the fns that allocate; a buffer of `n` slots of `z` bytes takes `n * z`.
+
+**Why requests and not the live bytes.** A live count needs each drop tied to its allocation, so a linear token in every
+buffer. The bytes asked for in one turn bound the live ones from above with no fact about drops, and a turn's work is
+bounded already (a fixed number of datagrams in and out), so the sum stays finite. If the number is too large to
+be useful, one fn at a time can hand back what it freed (its own buffers, which it owns by value at its end).
+
+**Why the Budget.** It goes through every costed fn already, so no exec signature changes and an ensures about units stays as
+it is. A fn that says nothing about the bytes leaves them unknown, so the work can go in leaf by leaf, and nothing can be claimed at the
+top before every callee has its clause. `X_TURN` itself bounds the bytes too, but it is near 10^12, which says nothing.
+
+**How a clause is written.** `Budget::asked()` is the bytes asked since the budget was made. `ask_slots` raises it by a buffer's
+slots times their size, which rustc checks (`global size_of`). `owed(b, z)` is `asked + z * units left`: a fn that asks
+at most `z` bytes for each unit it spends ensures `owed(final, z) <= owed(old, z)`, and that chains over calls and loops as
+plain comparisons. At the end `lemma_owed` turns it into bytes. Used so far: all of byteq's budgeted fns.
+
+**What is not proved.** The meter counts what a fn reports. A `vec!`, a `Box::new` or a `CapVec::new` with no `ask` beside it is
+not seen (row mem-ask-sites); until a check of the sites exists, a clause rests on reading its fn's body.
+
+**Allocation sites** (2026-12-22, a text search of exec fns outside the tests; crypto and loader included). B: the fn takes
+the Budget, so its clause can be added in place. The rest need the Budget, or a stated size that their caller charges.
+
+| Crate | Sites, B | Sites, no Budget | Where most are |
+|---|---|---|---|
+| byteq | 11 | 14 | capvec, chunks, arena, queue: the leaves every other clause rests on |
+| crypto | 0 | 44 | rsa, bignum, ecdsa: fixed sizes; one handshake's signature |
+| tls | 9 | 63 | server_msgs, ch_ext, flight: one handshake; `build_config` at boot only |
+| quictls | 7 | 1 | accept, seal, stash |
+| quic | 66 | 155 | cid, frame, datagram, protect, conn/tx_*: per packet; route: per server |
+| h3 | 42 | 31 | message, field_section, frame: per request |
+| shell | 10 | 28 | handler, dgram; host and timers at boot only |
+| os | 0 | 1 | arguments, at boot |
+| loader | 4 | 106 | at boot only |
+
+Twins count twice: many fns have a form without the Budget (`x`) beside the one the server runs (`x_b`).

@@ -4,10 +4,17 @@
 //! (u8, bool, u64; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
+#[cfg(verus_keep_ghost)]
+use crate::budget::{lemma_owed_k, owed};
 use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
+
+/// The bytes of one slot of a `CapVec<T>`, as rustc lays it out.
+pub open spec fn slot_bytes<T: Elem>() -> nat {
+    vstd::layout::size_of::<T::S>()
+}
 
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
@@ -281,6 +288,20 @@ impl SlotType for (u64, u64) {
 
 }
 
+type PairSlot = Slot<(u64, u64)>;
+
+global size_of PairSlot == 24;
+
+/// The bytes of the slots byteq names a type for (rustc checks each `global`).
+pub proof fn lemma_slot_bytes()
+    ensures
+        slot_bytes::<u8>() == 1,
+        slot_bytes::<u64>() == 8,
+        slot_bytes::<(u64, u64)>() == 24,
+{
+    broadcast use vstd::layout::layout_of_primitives;
+}
+
 /// A connection ID we issued, with its sequence number and its reset token.
 impl SlotType for (u64, [u8; 8], [u8; 16]) {
 
@@ -368,6 +389,8 @@ impl<T: Elem> CapVec<T> {
             r@ == Seq::<T>::empty(),
             r.cap() == c,
             old(b).n() - final(b).n() == c + 1,
+            final(b).asked() == old(b).asked() + c * slot_bytes::<T>(),
+            forall|z: nat| z >= slot_bytes::<T>() ==> #[trigger] owed(*final(b), z) <= owed(*old(b), z),
     {
         tick(Tracked(b), 1);
         if c == 0 {
@@ -379,6 +402,14 @@ impl<T: Elem> CapVec<T> {
         let e = T::blank();
         let buf = vec![e; c];
         proof {
+            b.ask(c as nat * slot_bytes::<T>());
+            assert forall|z: nat| z >= slot_bytes::<T>() implies #[trigger] owed(*b, z) <= owed(*old(b), z) by {
+                assert(c * slot_bytes::<T>() <= c * z) by (nonlinear_arith)
+                    requires
+                        slot_bytes::<T>() <= z,
+                ;
+                lemma_owed_k(*old(b), *b, c as nat, z);
+            }
             assert forall|i: int| 0 <= i < c implies #[trigger] T::vacant(buf@[i]) by {
                 T::lemma_cloned(e, buf@[i]);
             }
@@ -493,6 +524,7 @@ impl<T: Elem> CapVec<T> {
             i <= old(self)@.len() < old(self).cap(),
             old(b).n() >= old(self)@.len() - i + 1,
         ensures
+            final(b).asked() == old(b).asked(),
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             final(self)@ == old(self)@.insert(i as int, x),
@@ -505,6 +537,7 @@ impl<T: Elem> CapVec<T> {
         let ghost b0 = b.n();
         while j <= n
             invariant
+                b.asked() == old(b).asked(),
                 i <= j <= n + 1,
                 n < self.buf@.len() <= usize::MAX,
                 self.buf@.len() == o.len(),
@@ -542,6 +575,7 @@ impl<T: Elem> CapVec<T> {
             i < old(self)@.len(),
             old(b).n() >= old(self)@.len() - i,
         ensures
+            final(b).asked() == old(b).asked(),
             final(self).wf(),
             final(self).cap() == old(self).cap(),
             r == old(self)@[i as int],
@@ -555,6 +589,7 @@ impl<T: Elem> CapVec<T> {
         let ghost b0 = b.n();
         while j > i
             invariant
+                b.asked() == old(b).asked(),
                 i <= j <= n,
                 i < n,
                 n <= self.buf@.len(),
@@ -709,6 +744,7 @@ impl CapVec<u8> {
             old(self)@.len() + s@.len() <= old(self).cap(),
             old(b).n() >= s@.len(),
         ensures
+            final(b).asked() == old(b).asked(),
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             final(self).cap() == old(self).cap(),
@@ -719,6 +755,7 @@ impl CapVec<u8> {
         let mut i: usize = 0;
         while i < s.len()
             invariant
+                b.asked() == old(b).asked(),
                 self.wf(),
                 self.cap() == old(self).cap(),
                 old(self)@.len() + s@.len() <= self.cap(),
