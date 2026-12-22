@@ -1777,8 +1777,8 @@ proof fn lemma_tot_upto(s: Seq<Seq<u8>>, i: int)
     }
 }
 
-/// The operator's files forgotten (tr-43): the key file's octets are the key. The adapter calls it once `load` is done
-/// with them (`os::start`).
+/// The operator's files forgotten (tr-43): the key file's octets are the key. Called once `load` is done
+/// with them (`shell::host::program`).
 pub fn forget_files(fs: &mut Vec<Vec<u8>>, Tracked(bu): Tracked<&mut Budget>)
     requires
         old(bu).n() >= old(fs)@.len() + tot(old(fs).deep_view()),
