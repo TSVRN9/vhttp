@@ -1,5 +1,5 @@
 # The fn instances outside the MIR model among those the shipped binary's `os::main` leads to, through every call and drop its
-# dump names, unwinding's included, each with what in its own body the translator does not take (its words, not proved). ct-front
+# dump names, unwinding's included, each with what in its own body the translator does not take (in its own words). ct-front
 # cover= proves that every other one is in the model (ctmir::cover::covers; cover.rs's header lists what that does not say: calls
 # through a value, what a fn without a body runs, a failed assert, std's start-up code). A new line is a fn that left the model:
 # bring it back, or say in the commit why not.
