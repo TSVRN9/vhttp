@@ -284,7 +284,7 @@ proof fn lemma_stays(c: Cert, rm: Rm, m: MirCrate, w: Wit, src: Set<nat>, dc: Se
 pub open spec fn plain_t(t: TerminatorKind) -> bool { !(t is Call || t is Drop || t is Return) }
 
 /// A jump stays in its frame.
-proof fn lemma_term_stays(m: MirCrate, e: EEnv, cf: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
+pub proof fn lemma_term_stays(m: MirCrate, e: EEnv, cf: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
     requires
         plain_t(t),
     ensures

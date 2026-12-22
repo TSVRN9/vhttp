@@ -56,7 +56,10 @@ pub open spec fn quiet2(se: Set<nat>, s: Seq<Sh>, t: Seq<Sh>, o: EOut, p: EOut) 
 /// One of the fns `src` runs.
 pub open spec fn asks(src: Set<nat>, stk: Seq<EFr>) -> bool { exists|i: int| 0 <= i < stk.len() && src.contains((#[trigger] stk[i]).inst) }
 
-/// **The secret exchanges** of `n` steps from `c`: the ones made while one of the fns `src` runs.
+/// The exchange only fills a buffer: `read` and `getrandom`.
+pub open spec fn feeds(q: IoCall) -> bool { q.nr == 0 || q.nr == 318 }
+
+/// **The secret exchanges** of `n` steps from `c`: what is read, from a file or as random bytes, while one of the fns `src` runs.
 pub open spec fn fed(src: Set<nat>, m: MirCrate, e: EEnv, c: Cfg, n: nat) -> Set<nat>
     decreases n,
 {
@@ -65,7 +68,7 @@ pub open spec fn fed(src: Set<nat>, m: MirCrate, e: EEnv, c: Cfg, n: nat) -> Set
             St::Go(c1) => {
                 let rest = fed(src, m, e, c1, (n - 1) as nat);
                 // a step makes one exchange at most
-                if asks(src, c.stk) && c1.io.len() > c.io.len() { rest.insert(c.io.len()) } else { rest }
+                if asks(src, c.stk) && c1.io.len() > c.io.len() && feeds(c1.io[c.io.len() as int].0) { rest.insert(c.io.len()) } else { rest }
             },
             St::Halt(_) => Set::empty(),
         }

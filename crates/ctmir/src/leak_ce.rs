@@ -104,15 +104,11 @@ use crate::sem_eff_ok::{call_st, callee_st, flat_st};
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_oks::cls as cls_w;
 
+#[cfg(verus_keep_ghost)]
+use crate::leak_ni::feeds;
 verus! {
 
 // ------------------------------------------------------------------ exchanges
-
-/// The call only fills a buffer: `read` and `getrandom`.
-pub open spec fn feeds(q: IoCall) -> bool { q.nr == 0 || q.nr == 318 }
-
-/// `b` is `a` and at most one exchange more.
-pub open spec fn one_io(a: Io, b: Io) -> bool { b == a || (b.len() == a.len() + 1 && b.take(a.len() as int) == a) }
 
 /// If the next exchange is a secret one, the step does not make it, or it fills a buffer while a fn runs whose reads are secret.
 pub open spec fn sfct(se: Set<nat>, io: Io, hot: bool, s: St) -> bool {

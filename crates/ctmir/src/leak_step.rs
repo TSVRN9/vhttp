@@ -422,6 +422,16 @@ pub proof fn lemma_open_dr(m: MirCrate, e: EEnv, cf: Cfg, b: Body, mem: Mem, fr:
     hide(drop);
 }
 
+/// `term` at a return.
+pub proof fn lemma_open_tret(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
+    requires
+        t is Return,
+    ensures
+        term(m, e, c, b, mem, fr, t) == ret(m, e, c, b, mem, fr),
+{
+    hide(ret);
+}
+
 pub proof fn lemma_open_tcall(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
     requires
         t is Call,
@@ -544,13 +554,6 @@ pub proof fn lemma_step(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, f: EEn
             }
         }
     }
-}
-
-/// `n` steps from `c` meet the rules, from classes `lm`.
-pub open spec fn run_to(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, c: Cfg, lm: Lm, n: nat) -> bool
-    decreases n,
-{
-    n > 0 ==> exists|l2: Lm| #[trigger] step_to(dc, se, m, e, c, lm, l2) && (step(m, e, c) matches St::Go(c1) ==> run_to(dc, se, m, e, c1, l2, (n - 1) as nat))
 }
 
 } // verus!

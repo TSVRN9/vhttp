@@ -162,3 +162,5 @@ pub mod leak_cg;
 pub mod leak_ce;
 pub mod leak_rt;
 pub mod leak_tm;
+pub mod leak_io;
+pub mod leak_go;

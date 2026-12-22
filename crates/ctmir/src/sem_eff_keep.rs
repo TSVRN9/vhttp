@@ -596,4 +596,12 @@ pub proof fn thm_step_well(m: MirCrate, e: EEnv, c: Cfg)
     if let St::Go(d) = step(m, e, c) { lemma_kept_well(0, c.mem, d.mem); }
 }
 
+/// So does entering a fn.
+pub proof fn thm_enter_well(m: MirCrate, e: EEnv, mem: Mem, j: nat, b: Body, vs: Seq<EV>, dest: Option<Pl>, next: Option<nat>)
+    ensures enter(m, e, mem, j, b, vs, dest, next) matches Ok((m1, _)) ==> (well(mem) ==> well(m1)),
+{
+    lemma_enter(0, m, e, mem, j, b, vs, dest, next);
+    if let Ok((m1, _)) = enter(m, e, mem, j, b, vs, dest, next) { lemma_kept_well(0, mem, m1); }
+}
+
 } // verus!
