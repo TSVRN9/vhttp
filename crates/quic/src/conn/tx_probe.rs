@@ -6,6 +6,45 @@ use super::*;
 
 verus! {
 
+/// At most an ACK, which is no HANDSHAKE_DONE, and what it leaves of `room`.
+proof fn lemma_start_ok(a: Seq<SpecFrame>, k: PacketKind, left: nat, room: nat)
+    requires
+        tx_frames(a, k, a.len() as int, left, room),
+        a.len() <= 1,
+        a.len() == 1 ==> a[0] is Ack,
+    ensures
+        hd_ok(a, false),
+        left <= room,
+{
+}
+
+/// `tx_frames` with less left, or more room.
+proof fn lemma_tx_slack(a: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat, left2: nat, room2: nat)
+    requires
+        tx_frames(a, k, base, left, room),
+        left2 + room <= left + room2,
+    ensures
+        tx_frames(a, k, base, left2, room2),
+{
+}
+
+/// A PING after the frames `a` is no HANDSHAKE_DONE.
+proof fn lemma_ping_hd(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    requires
+        hd_ok(a, false),
+        extends(a, b),
+        b.len() == a.len() + 1,
+        b.last() == SpecFrame::Ping,
+    ensures
+        hd_ok(b, false),
+{
+    assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
@@ -168,11 +207,23 @@ impl Connection {
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
+        hide(Connection::wf);
+        hide(tx_frames);
+        hide(ack_ok);
+        hide(hd_ok);
         let (mut fs, mut left) = if probe {
             let (f, l) = self.start_frames(k, room - 1, now);
+            proof {
+                lemma_start_ok(frames_view(f@), k, l as nat, (room - 1) as nat);
+                lemma_tx_slack(frames_view(f@), k, f@.len() as int, l as nat, (room - 1) as nat, (l + 1) as nat, room as nat);
+            }
             (f, l + 1)
         } else {
-            self.start_frames(k, room, now)
+            let (f, l) = self.start_frames(k, room, now);
+            proof {
+                lemma_start_ok(frames_view(f@), k, l as nat, room as nat);
+            }
+            (f, l)
         };
         let n = fs.len();
         let ghost sf0 = frames_view(fs@);
@@ -187,14 +238,10 @@ impl Connection {
             let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
             proof {
                 assert(placed);
+                lemma_tx_slack(frames_view(fs@), k, n as int, left as nat, room as nat, 0, room as nat);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
-                let sf = frames_view(fs@);
-                assert(sf[sf.len() - 1] == fs@.last()@);
-                assert forall|i: int| 0 <= i < sf.len() implies !(#[trigger] sf[i] is HandshakeDone) by {
-                    if i < sf0.len() {
-                        assert(sf[i] == sf0[i]);
-                    }
-                }
+                assert(frames_view(fs@).last() == fs@.last()@);
+                lemma_ping_hd(sf0, frames_view(fs@));
             }
         }
         (fs, left, n)
