@@ -320,6 +320,11 @@ pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths,
     }
 }
 
+/// A frame that touches no table: PADDING, PING, CONNECTION_CLOSE.
+pub(super) open(super) spec fn frame_still(f: SpecFrame) -> bool {
+    f is Padding || f is Ping || f is ConnectionClose
+}
+
 impl Connection {
     /// `on_frames_b`'s loop: the first `x` of its frames `fs` taken by the paths and the streams, one opaque fact.
     #[verifier::opaque]
@@ -412,6 +417,28 @@ impl Connection {
         if a.paths.has(path) && !(f is PathChallenge) {
             assert(b.paths.has(path));
             lemma_took_other(a.paths, b.paths, a.hs_path, path, f);
+        }
+    }
+
+    /// `on_frame_b`'s arms but ACK and PATH_RESPONSE: what each took of the streams and the paths (the paths of a
+    /// PATH_CHALLENGE are `lemma_took_challenge`'s, and a CONNECTION_CLOSE leaves the connection closed).
+    pub(super) proof fn lemma_arm_took(a: Connection, b: Connection, path: PathId, f: SpecFrame, src: ISet<SpecFrame>)
+        requires
+            a.wf(),
+            a.paths.has(path),
+            !is_stream_layer_frame(f) ==> Connection::streams_cut(a, b),
+            !(f is ConnectionClose) && !(f is PathChallenge) ==> Connection::rx_quiet(a, b) && b.paths.ids() == a.paths.ids(),
+        ensures
+            !is_stream_layer_frame(f) ==> Connection::streams_rx(a, b, src) && Connection::ev_load(a, b) == 0 && (
+            b.phase_spec() is Open ==> streams_took(a.streams, b.streams, seq![f])),
+            !(f is ConnectionClose) && !(f is PathChallenge) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
+    {
+        reveal(parts::wf_parts);
+        if !is_stream_layer_frame(f) {
+            Connection::lemma_cut_streams(a, b, f);
+        }
+        if !(f is ConnectionClose) && !(f is PathChallenge) {
+            Connection::lemma_quiet_took(a, b, path, f);
         }
     }
 

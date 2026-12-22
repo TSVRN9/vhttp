@@ -2344,11 +2344,8 @@ impl Connection {
             Connection::lemma_dgram_frame_refl(*self);
         }
         let r = match f {
-            Frame::Padding | Frame::Ping => {
-                proof {
-                    Connection::lemma_still_struct(*old(self), *self, path);
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
-                }
+            Frame::Padding | Frame::Ping | Frame::ConnectionClose { .. } => {
+                self.on_frame_still_b(k, path, f, now, rand, Ghost(cx), Ghost(i), Ghost(j));
                 Ok(())
             },
             // `frames_received` excludes it.
@@ -2368,21 +2365,10 @@ impl Connection {
             Frame::Crypto { offset, data } => {
                 proof { Connection::lemma_room_level(*self, k, data@.len()); }
                 let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
-                r
-            },
-            Frame::ConnectionClose { .. } => {
-                let pto = self.pto();
-                self.lc.enter_draining(now, pto);
-                let ghost cs = *self;
-                self.bury_streams();
                 proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                    reveal(Connection::dgram_frame);
-                    Connection::lemma_still_struct(*old(self), *self, path);
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
+                    Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@));
                 }
-                Ok(())
+                r
             },
             Frame::ResetStream { .. }
             | Frame::StopSending { .. }
@@ -2394,18 +2380,25 @@ impl Connection {
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {
                 let r = self.on_stream_frame_b(f, now, Tracked(bud));
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof {
+                    Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@));
+                }
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
                 let r = self.on_cid_frame(dcid, f, rand);
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof {
+                    Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@));
+                }
                 r
             },
             Frame::PathChallenge(_) => {
                 self.on_path_frame(path, f, now, rand);
                 let r: Result<(), u64> = Ok(());
-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof {
+                    Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@));
+                    lemma_took_challenge(old(self).paths, self.paths, old(self).hs_path, path, f@->PathChallenge_0);
+                }
                 r
             },
         };
@@ -2418,17 +2411,77 @@ impl Connection {
                     ==> super::rx_frames::allowed_conn_stream_err(old(self).streams->0, f@, c));
             }
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
-            if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
-                Connection::lemma_cut_streams(*old(self), *self, f@);
+            if !(f@ is Ack) && !(f@ is PathResponse) && !frame_still(f@) {
+                Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
-            if f@ is PathChallenge {
-                lemma_took_challenge(old(self).paths, self.paths, old(self).hs_path, path, f@->PathChallenge_0);
-            } else if !(f@ is Ack) && !(f@ is PathResponse) && !(f@ is ConnectionClose) {
-                Connection::lemma_quiet_took(*old(self), *self, path, f@);
-            }
         }
         r
+    }
+
+    /// `on_frame_b`'s frames that touch no table: PADDING, PING and CONNECTION_CLOSE (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn on_frame_still_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        f: &Frame,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Ghost(cx): Ghost<RxCx>,
+        Ghost(i): Ghost<int>,
+        Ghost(j): Ghost<int>,
+    )
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == f@,
+            cx.packets[i].kind == k,
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.mad == old(self).peer_mad_spec(),
+            frame_still(f@),
+        ensures
+            final(self).phase_spec() is Open ==> paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, seq![f@]),
+            final(self).phase_spec() is Open ==> streams_took(old(self).streams, final(self).streams, seq![f@]),
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), frame_crypto(f@)),
+            final(self).open_debt() <= old(self).open_debt(),
+            Connection::rw_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self), packets_frames(cx.packets)),
+            Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            Connection::rx_frame_work(*old(self), *final(self), Seq::empty(), cx, i, j, true),
+            final(self).close_carried(Ok::<(), u64>(())),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        proof {
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
+            self.lemma_n_live();
+            Connection::lemma_dgram_frame_refl(*self);
+        }
+        if let Frame::ConnectionClose { .. } = f {
+            let pto = self.pto();
+            self.lc.enter_draining(now, pto);
+            let ghost cs = *self;
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(cs, *self);
+                reveal(Connection::dgram_frame);
+            }
+        }
+        proof {
+            Connection::lemma_still_struct(*old(self), *self, path);
+            Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
+            Connection::lemma_arm_took(*old(self), *self, path, f@, packets_frames(cx.packets));
+        }
     }
 
     /// `on_frame_b`'s recovery frames, ACK and PATH_RESPONSE (split from it for the rlimit).

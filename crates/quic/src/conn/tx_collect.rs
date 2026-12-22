@@ -6,6 +6,27 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
+/// Frames that held no STREAM frame, and those a poll added: every STREAM frame carries what was written.
+proof fn lemma_polled_written(o: Option<Streams>, a: Seq<Frame>, b: Seq<Frame>)
+    requires
+        extends(frames_view(a), frames_view(b)),
+        o is None ==> b.len() == a.len(),
+        o matches Some(s) ==> forall|i: int| 0 <= i < b.len() - a.len() ==> polled_rule(s, #[trigger] b.skip(a.len() as int)[i]@),
+    ensures
+        no_stream(frames_view(a)) ==> frames_written(o, frames_view(b)),
+{
+    let (v0, v1) = (frames_view(a), frames_view(b));
+    if no_stream(v0) {
+        assert forall|i: int| 0 <= i < v1.len() implies frame_written(o, #[trigger] v1[i]) by {
+            if i < v0.len() {
+                assert(v1[i] == v0[i]);
+            } else {
+                assert(b.skip(a.len() as int)[i - v0.len()] == b[i]);
+            }
+        }
+    }
+}
+
 impl Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames`: each counts as sent,
     /// so each is in the datagram it returned (P8).
@@ -905,17 +926,7 @@ impl Connection {
             }
             Connection::lemma_ev_tx(*old(self), *self);
             Connection::lemma_stx_writes(*old(self), *self);
-            let v0 = frames_view(out0);
-            let v1 = frames_view(fs@);
-            assert forall|i: int| no_stream(v0) && 0 <= i < v1.len() implies frame_written(old(self).streams, #[trigger] v1[i]) by {
-                if i < v0.len() {
-                    assert(v1[i] == v0[i]);
-                } else if old(self).streams is Some {
-                    let new = fs@.skip(out0.len() as int);
-                    assert(new[i - v0.len()] == fs@[i]);
-                    assert(polled_rule(s0, new[i - v0.len()]@));
-                }
-            }
+            lemma_polled_written(old(self).streams, out0, fs@);
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));

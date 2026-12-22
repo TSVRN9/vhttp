@@ -51,16 +51,11 @@ pub open spec fn rx_took(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), fs, x)
 }
 
-/// No STREAM frame of `fs`.
-pub open spec fn no_stream_in(fs: Seq<SpecFrame>) -> bool {
-    forall|i: int| 0 <= i < fs.len() ==> !(#[trigger] fs[i] is Stream)
-}
-
 /// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM frame.
 pub open spec fn streams_took(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
     match (o, c) {
         (Some(s0), Some(s1)) => rx_took(s0, s1, fs),
-        (None, None) => no_stream_in(fs),
+        (None, None) => no_stream(fs),
         _ => false,
     }
 }
@@ -84,7 +79,7 @@ pub proof fn lemma_chunks_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
 /// Frames none of which is a STREAM frame carry no piece.
 pub proof fn lemma_chunks_none(fs: Seq<SpecFrame>, id: u64)
     requires
-        no_stream_in(fs),
+        no_stream(fs),
     ensures
         chunks_in(fs, id) == Seq::<(nat, Seq<u8>)>::empty(),
     decreases fs.len(),
@@ -158,7 +153,7 @@ pub proof fn lemma_streams_took_trans(
 pub proof fn lemma_took_same(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
     requires
         rx_same(s0, s1),
-        no_stream_in(fs),
+        no_stream(fs),
     ensures
         rx_took(s0, s1, fs),
 {
@@ -172,7 +167,7 @@ pub proof fn lemma_took_same(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
 /// The same streams took any frames that carry no piece.
 pub proof fn lemma_streams_took_same(o: Option<Streams>, fs: Seq<SpecFrame>)
     requires
-        no_stream_in(fs),
+        no_stream(fs),
     ensures
         streams_took(o, o, fs),
 {
@@ -185,7 +180,7 @@ pub proof fn lemma_streams_took_same(o: Option<Streams>, fs: Seq<SpecFrame>)
 pub proof fn lemma_took_quiet(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
     requires
         hist_quiet(s0, s1),
-        no_stream_in(fs),
+        no_stream(fs),
     ensures
         rx_took(s0, s1, fs),
 {
