@@ -12,6 +12,9 @@ use vstd::prelude::*;
 
 verus! {
 
+/// `s` with its flags replaced.
+pub open spec fn with_flags(s: MState, f: Flags) -> MState { MState { flags: f, ..s } }
+
 pub struct Ops;
 
 pub trait XOps {
