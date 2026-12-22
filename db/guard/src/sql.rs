@@ -624,6 +624,16 @@ impl<D: Disk> Session<D> {
         Ok(())
     }
 
+    /// `Sql::turn` of the database that the last call ran on.
+    pub fn turn(&self) -> u64 {
+        self.turn
+    }
+
+    /// No transaction is open, and none is lost.
+    pub fn is_idle(&self) -> bool {
+        !self.lost && self.it.as_ref().is_none_or(|it| it.is_idle())
+    }
+
     /// One call of this connection, on the database as it was opened last. `own` makes the answer when the call is not needed, `says` finds it.
     fn ask<R>(
         &mut self,

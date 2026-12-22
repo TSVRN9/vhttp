@@ -1,6 +1,6 @@
 //! Online backup and compaction of files: `dbkv::copy`, which is proved, and around it what is not: how large the new file is, and when it
 //! gets its name. docs/db/kvdb/backup.md.
-use crate::files::{at, content, log_like, must_be_free, Draft, Size};
+use crate::files::{at, content, log_like, draft, must_be_free, Draft, Size};
 use crate::shell::refused;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::FileDisk;
@@ -80,7 +80,7 @@ impl<D: Disk> Source for (&mut Sql<D>, usize) {
     }
 }
 
-/// From many threads: others go on, steps or not. The copy is one for keys and values, also if the source was made for tables: `db_guard::Txn::copier` has no other.
+/// From many threads: others go on, steps or not.
 impl<D: Disk> Source for db_guard::Db<D> {
     type Snap = db_guard::Txn<D>;
 
@@ -92,8 +92,8 @@ impl<D: Disk> Source for db_guard::Db<D> {
         s.chunk(from, most)
     }
 
-    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64, _: Content) -> Result<Copier<E>, Error> {
-        s.copier(dev, log)
+    fn copier<E: Disk>(s: &Self::Snap, dev: E, log: u64, what: Content) -> Result<Copier<E>, Error> {
+        s.copier_for(dev, log, what)
     }
 
     fn step<E: Disk>(&mut self, s: &mut Self::Snap, to: &mut Copier<E>, most: usize) -> Result<bool, Stop> {
@@ -178,9 +178,9 @@ impl<S: Source> Backup<S> {
     }
 
     fn copy_to(&self, like: &Path, to: &Path) -> Result<Stage, String> {
-        let (draft, disk) = Draft::new(to, self.size)?;
+        let (draft, disk) = draft(to, self.size)?;
         // nobody may read the copy who may not read the original
-        draft.allow(std::fs::metadata(like).map_err(|e| at(like, e))?.permissions())?;
+        draft.allow(std::fs::metadata(like).map_err(|e| at(like, e))?.permissions()).map_err(|e| at(to, e))?;
         let c = S::copier(&self.snap, disk, self.size.log, content(like)?).map_err(|e| why(Stop::Dest(e)))?;
         Ok(Stage::Copy(draft, c))
     }
@@ -203,8 +203,10 @@ pub fn why(s: Stop) -> String {
     }
 }
 
-fn run<S: Source>(src: &mut S, like: &Path, to: &Path) -> Result<(Draft, Database<FileDisk>), String> {
+/// `log`: the blocks of the copy's log, if not as many as the original has.
+fn run<S: Source>(src: &mut S, like: &Path, to: &Path, log: Option<u64>) -> Result<(Draft, Database<FileDisk>), String> {
     let mut b = Backup::begin(src, like)?;
+    b.size.log = log.unwrap_or(b.size.log);
     let r = loop {
         match b.step(src, like, to, STEP) {
             Ok(true) => break Ok(()),
@@ -221,26 +223,35 @@ fn run<S: Source>(src: &mut S, like: &Path, to: &Path) -> Result<(Draft, Databas
 /// For a source that others use meanwhile, take `Backup` and its steps.
 pub fn backup<S: Source>(src: &mut S, like: &Path, to: &Path) -> Result<(), String> {
     must_be_free(to)?;
-    let (draft, _db) = run(src, like, to)?;
-    draft.publish()
+    let (draft, _db) = run(src, like, to, None)?;
+    draft.publish().map_err(|e| at(to, e))
 }
 
 /// Makes the file of a database that nobody has open as small as its entries allow, with a little room: a copy takes its place. Returns
 /// its length before and after. The old file is locked until the new one has its name for good; a crash leaves one of the two there,
 /// and both hold the same. It leaves the file alone if the copy is no smaller.
 pub fn compact(path: &Path) -> Result<(u64, u64), String> {
+    remake(path, None)
+}
+
+/// `compact`, with a log of `log` blocks from now on, whatever that makes of the file's length: for a transaction that was `TooBig`, since each page that one changes takes a block of the log.
+pub fn compact_with(path: &Path, log: u64) -> Result<(u64, u64), String> {
+    remake(path, Some(log))
+}
+
+fn remake(path: &Path, log: Option<u64>) -> Result<(u64, u64), String> {
     // not the link but the file is replaced
     let path = &std::fs::canonicalize(path).map_err(|e| at(path, e))?;
     log_like(path)?;
     let disk = FileDisk::open(path).map_err(|e| at(path, e))?;
     let old = disk.blocks() * BLOCK as u64;
     let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;
-    let (draft, db) = run(&mut src, path, path)?;
-    let new = draft.len()?;
-    if new >= old {
+    let (draft, db) = run(&mut src, path, path, log)?;
+    let new = draft.len().map_err(|e| at(path, e))?;
+    if new >= old && log.is_none() {
         return Ok((old, old));
     }
-    draft.replace()?;
+    draft.replace().map_err(|e| at(path, e))?;
     drop((db, src));
     Ok((old, new))
 }

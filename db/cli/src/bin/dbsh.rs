@@ -1,7 +1,7 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
 use db_cli::adopt::{adopt, schemas};
-use db_cli::backup::{backup, compact};
+use db_cli::backup::{backup, compact, compact_with};
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{grow, open, open_or_create, Dev, Size};
 use db_cli::shell::{damage, first, is_blank, show, why, Mode, Shell};
@@ -28,7 +28,7 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .mode list|quote|table
   .open          close the database and open it again, as after an error of the device
   .backup FILE   copy what is committed now into a new database file
-  .compact       make the file as small as what it holds allows; ends all open transactions
+  .compact [N]   make the file as small as what it holds allows, with a log of N MiB if that is said; ends all open transactions
   .schema        the statements that make the tables and indexes
   .stats on|off  time and device calls of each statement
   .quit";
@@ -146,9 +146,10 @@ impl App {
                     self.error(&e);
                 }
             }
-            [".compact"] => {
+            [".compact", ref n @ ..] if n.len() <= 1 && n.iter().all(|n| n.parse::<u64>().is_ok_and(|n| (1..=1 << 20).contains(&n))) => {
                 self.sh = None;
-                match compact(&self.path) {
+                let log = n.first().and_then(|n| n.parse::<u64>().ok());
+                match log.map_or_else(|| compact(&self.path), |n| compact_with(&self.path, n * 256)) {
                     Ok((a, b)) => eprintln!("{} KiB, before {} KiB", b / 1024, a / 1024),
                     Err(e) => self.error(&e),
                 }

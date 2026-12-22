@@ -57,7 +57,7 @@ pub fn why(f: &Fail) -> String {
         Fail::Sql(e) => sql_error(e).into(),
         Fail::Store(DbError::Conflict) => "Conflict: others have committed, and one of the answers of this transaction would now be another; it is rolled back, run it again".into(),
         Fail::Store(DbError::Io) => "Io: the device failed; .open the database again to see what was kept".into(),
-        Fail::Store(DbError::TooBig) => "TooBig: a row, a key or the transaction is too large; it is rolled back".into(),
+        Fail::Store(DbError::TooBig) => "TooBig: a row or a key is too long, or the log too short for the transaction; it is rolled back; .compact N makes a log of N MiB".into(),
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
         Fail::Store(DbError::Read(w)) => format!("Read: {} cannot be read; the transaction is rolled back", place(w)),
         Fail::Store(DbError::Corrupt(w)) => format!("Corrupt: {} is damaged; the transaction is rolled back; .check names all that is", place(w)),

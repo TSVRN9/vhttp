@@ -288,7 +288,7 @@ proof fn lemma_idx_row(a: Seq<SIndex>, b: Seq<SIndex>, n: nat)
 
 /// Numbers that fit.
 spec fn idx_small(a: Seq<SIndex>, n: nat) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).cols.len() <= n && forall|j: int|
+    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).cols.len() <= MAX_COLS && forall|j: int|
         0 <= j < a[i].cols.len() ==> #[trigger] a[i].cols[j] < n
 }
 

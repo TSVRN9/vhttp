@@ -18,6 +18,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
 | SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a full or failed database goes on without a restart of the program, with its sessions (`db_guard::sql::Sql::reopen`) | *done* |
+| a file that grows by itself, and is made, opened and refused in one place (`db_guard::file::SqlFile`) | *done* |
 | throughput against SQLite, one thread and many (`bench.md`) | *done* |
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |

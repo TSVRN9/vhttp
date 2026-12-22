@@ -113,6 +113,8 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 - **Opened again.** `db_guard::sql::Sql::reopen` is plain Rust around `Many::close`, `Sql::sync` and `Many::new`, so nothing of this is proved. What `run` or `sync` said is on the drive before the device is dropped, or who waits for it gets
   `Io`. A session whose `run_lazy` is not known to be on the drive gets one `Io` if the flush in `reopen` failed (`Session::owes`); `Sql::sync` knows nothing of the time before. A statement that was refused as `Closed` because of it is run on the
   new database, since nothing of it was done. `Told` does not go on from one `Many` to the next: `theorem_sql_lives` joins them. Tested in `tests/{storm,reopen,memory}.rs`.
+- **In a file.** `db_guard::file::SqlFile` is `Sql` with a path: `Full` leads to a `reopen_since` that makes the file longer by a quarter, at least `Growth::step`, zeros written and flushed (`TRUSTED.md`: fully allocated). It holds up everybody
+  for that time. If the drive has no room the old file is opened as it was, and `Full` is the answer. While the file is closed for a moment another process could take it; then all calls say `Closed`, and `again` tries once more.
 - **A crash during a shared flush**: `sqllives::lemma_sql_in_flight` makes it a life of `theorem_sql_lives`.
 - **`Told`** is the evidence, as `Past` is for keys and values: the log of transactions so far, which explains all answers and leads to the committed tables. Of two one begins the other.
 - **`close`** gives the `Sql` back with that log, so `Sql::theorem`, `Sql::lemma_space` and `sqllives` go on from there. That is also how a crash enters: no second theorem about it.
