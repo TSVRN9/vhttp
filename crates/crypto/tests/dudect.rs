@@ -20,7 +20,7 @@ use crypto::aes::aes128_encrypt_block;
 use crypto::ecdsa::p256_ecdsa_sign;
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
 use crypto::p256::{p256_ecdh, p256_public_key};
-use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
+use crypto::rsa::rsa_pss_sha256_sign;
 use crypto::sha256::sha256;
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::BoxedUint;
@@ -234,6 +234,16 @@ fn p256_ecdh_d() {
     });
 }
 
+/// The octets the signer reads: n and d, big-endian.
+struct Key {
+    n: Vec<u8>,
+    d: Vec<u8>,
+}
+
+fn sign(k: &Key, msg: &[u8], salt: &[u8]) -> Vec<u8> {
+    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new()).0
+}
+
 // Same n (RFC 9500's 2048-bit key) and 64 more valid key pairs: d = e^-1 mod lcm(p - 1, q - 1)
 // for random odd e. Every d is zero-padded to k = 256 octets, as the loader must (pad_be's cost
 // depends on d's encoded length, public under spec D7). 10^4 calls is a choice: one takes ~6 ms, so 10^6 would
@@ -255,14 +265,11 @@ fn rsa_pss_sha256_sign_d() {
     while keys.len() < 65 {
         if let Ok(k) = rsa::RsaPrivateKey::from_p_q(u(p), u(q), BoxedUint::from(e)) {
             assert_eq!(k.n().bits(), 2048);
-            let ours = RsaPrivateKey {
+            let ours = Key {
                 n: pad(k.n().to_be_bytes().to_vec(), 0),
-                e: pad(k.e().to_be_bytes().to_vec(), 0),
                 d: pad(k.d().to_be_bytes().to_vec(), 256),
-                p: pad(k.primes()[0].to_be_bytes().to_vec(), 0),
-                q: pad(k.primes()[1].to_be_bytes().to_vec(), 0),
             };
-            let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+            let s = sign(&ours, msg, &salt);
             k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
             keys.push(ours);
         }
@@ -270,7 +277,7 @@ fn rsa_pss_sha256_sign_d() {
     }
     assert!(keys.iter().all(|k| k.n == keys[0].n && k.d.len() == 256));
     check("rsa_pss_sha256_sign 2048 (d, same n)", 10_000, 0usize, |r| 1 + r.next() as usize % 64, |&i| {
-        black_box(rsa_pss_sha256_sign(&keys[i], msg, &salt).0);
+        black_box(sign(&keys[i], msg, &salt));
     });
 }
 

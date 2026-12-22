@@ -128,7 +128,7 @@ fn ecdsa_chain() -> (Vec<u8>, SigningKey) {
 }
 
 fn rsa_chain() -> (Vec<u8>, SigningKey) {
-    (RSA_CERT.to_vec(), SigningKey::Rsa(tls::config::RsaKey(rsa_key())))
+    (RSA_CERT.to_vec(), SigningKey::Rsa(rsa_key()))
 }
 
 #[derive(Debug)]

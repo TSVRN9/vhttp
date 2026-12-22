@@ -1,4 +1,4 @@
-use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
+use crypto::rsa::rsa_pss_sha256_sign;
 use crypto::sha256::sha256;
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::BoxedUint;
@@ -15,15 +15,22 @@ fn min(b: &[u8]) -> Vec<u8> {
     b[z..].to_vec()
 }
 
-fn key(p_hex: &str, q_hex: &str) -> (RsaPrivateKey, rsa::RsaPrivateKey) {
+/// The octets the signer reads: n and d, big-endian.
+struct Key {
+    n: Vec<u8>,
+    d: Vec<u8>,
+}
+
+fn sign(k: &Key, msg: &[u8], salt: &[u8]) -> Vec<u8> {
+    rsa_pss_sha256_sign(&k.n, &k.d, msg, salt, vstd::prelude::Ghost::assume_new()).0
+}
+
+fn key(p_hex: &str, q_hex: &str) -> (Key, rsa::RsaPrivateKey) {
     let u = |s: &str| BoxedUint::from_be_slice_vartime(&h(s));
     let k = rsa::RsaPrivateKey::from_p_q(u(p_hex), u(q_hex), BoxedUint::from(65537u32)).unwrap();
-    let ours = RsaPrivateKey {
+    let ours = Key {
         n: min(&k.n().to_be_bytes()),
-        e: min(&k.e().to_be_bytes()),
         d: min(&k.d().to_be_bytes()),
-        p: min(&k.primes()[0].to_be_bytes()),
-        q: min(&k.primes()[1].to_be_bytes()),
     };
     (ours, k)
 }
@@ -46,12 +53,12 @@ fn check(p: &str, q: &str, bits: u32) -> Vec<u8> {
     assert_eq!(k.n().bits(), bits);
     let salt: Vec<u8> = (0..32).collect();
     let msg = b"TLS 1.3, server CertificateVerify";
-    let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+    let s = sign(&ours, msg, &salt);
     assert_eq!(s.len(), ((bits + 7) / 8) as usize);
-    assert_eq!(rsa_pss_sha256_sign(&ours, msg, &salt).0, s);
+    assert_eq!(sign(&ours, msg, &salt), s);
     let mut salt2 = salt.clone();
     salt2[0] ^= 1;
-    assert_ne!(rsa_pss_sha256_sign(&ours, msg, &salt2).0, s);
+    assert_ne!(sign(&ours, msg, &salt2), s);
     let pubk = k.to_public_key();
     pubk.verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
     // salt recovery from s^e mod n
@@ -86,8 +93,8 @@ fn pss_rfc9500_2048() {
     assert_eq!(hex(&s), SIG2048);
 }
 
-// key() gives minimal big-endian bytes, as PKCS#8 would; rsa_pss_sha256_sign passes key.n and
-// key.d to rsa_pss_sign_inner unchanged.
+// key() gives minimal big-endian bytes, as PKCS#8 would; rsa_pss_sha256_sign passes n and
+// d to rsa_pss_sign_inner unchanged.
 #[test]
 fn pss_rfc9500_2048_inner_args() {
     let (ours, _) = key(P2048, Q2048);
@@ -116,7 +123,7 @@ fn pss_rsa2052_masking_kat() {
     assert_eq!(s, h("04a08314b43fed2b7ea3d175947e1680f6b9b515e96c5e597935b5fcbb51e4f9e4d297e3e95b9a7d2865c5aa3d71b394295be3a0d23684d892a92fe81041304162ae6c1500e67821c05d2d8f02b654517a2a5cb890cc513be2a1e89d05ebf6cbbaf4b7ad62d4c90645952724280d5784289a0555f4d040b8f26cfbada65ac5006bc98a5920f708144f89b52d8ee326e53a64738d409ab946000965fcd0a0e717d4af6bcd5cfed126fa0088531a9b8b5fda2aded8ddf5c5bd4e4c3ab596f118847be17ebab2ba75d03854011a515e854538bcc04cc2a208d8b3c75e8d050872d6290ce7bda30129bd9c8f91ee35561465242362a9cd961fd77cc09f4c8252e751bb"));
 }
 
-// "Leading zeros allowed": zero-padded n, e, d, p and q sign identically.
+// "Leading zeros allowed": zero-padded n and d sign identically.
 #[test]
 fn pss_zero_padded_fields() {
     let (ours, _) = key(
@@ -124,10 +131,10 @@ fn pss_zero_padded_fields() {
         "ccf1e5bb90c8e9781ea75bebf10bc252e11eb023a0260f1887552a56863f4a6421e8c600bf523d6cb1b0adbdd65bfee4a88a037e3d1a415e5bb95648da5a0ca26b54f4a63948522c3d5f89b94a72efff95134d5940ce45758f308980908956588eef575b3e4bc4c368cfe813ee9c252c2b02e0df91f1aa01938d38685d60ba6f",
     );
     let pad = |v: &Vec<u8>| [vec![0u8; 5], v.clone()].concat();
-    let padded = RsaPrivateKey { n: pad(&ours.n), e: pad(&ours.e), d: pad(&ours.d), p: pad(&ours.p), q: pad(&ours.q) };
+    let padded = Key { n: pad(&ours.n), d: pad(&ours.d) };
     let salt: Vec<u8> = (0..32).collect();
-    let s = rsa_pss_sha256_sign(&ours, b"m", &salt).0;
-    assert_eq!(rsa_pss_sha256_sign(&padded, b"m", &salt).0, s);
+    let s = sign(&ours, b"m", &salt);
+    assert_eq!(sign(&padded, b"m", &salt), s);
 }
 
 #[test]
@@ -151,14 +158,11 @@ fn cavp_pss_3072() {
         let salt = vecdata::hex(&r["SaltVal"]);
         assert_eq!(salt.len(), 32);
         let k = rsa::RsaPrivateKey::from_components(u(&nh), u(&eh), u(&dh), vec![]).unwrap();
-        let ours = RsaPrivateKey {
+        let ours = Key {
             n: min(&k.n().to_be_bytes()),
-            e: min(&k.e().to_be_bytes()),
             d: min(&k.d().to_be_bytes()),
-            p: min(&k.primes()[0].to_be_bytes()),
-            q: min(&k.primes()[1].to_be_bytes()),
         };
-        let s = rsa_pss_sha256_sign(&ours, &vecdata::hex(&r["Msg"]), &salt).0;
+        let s = sign(&ours, &vecdata::hex(&r["Msg"]), &salt);
         assert_eq!(s, vecdata::hex(&r["S"]), "vector {count}");
         count += 1;
     }
@@ -173,16 +177,13 @@ fn pss_4096_verifies() {
     let pk = groups.iter().find(|g| g.get("sha").str() == "SHA-256").unwrap().get("privateKey");
     let u = |f: &str| BoxedUint::from_be_slice_vartime(&vecdata::hex(pk.get(f).str()));
     let k = rsa::RsaPrivateKey::from_components(u("modulus"), u("publicExponent"), u("privateExponent"), vec![]).unwrap();
-    let ours = RsaPrivateKey {
+    let ours = Key {
         n: min(&k.n().to_be_bytes()),
-        e: min(&k.e().to_be_bytes()),
         d: min(&k.d().to_be_bytes()),
-        p: min(&k.primes()[0].to_be_bytes()),
-        q: min(&k.primes()[1].to_be_bytes()),
     };
     let salt = [0x5au8; 32];
     let msg = b"TLS 1.3, server CertificateVerify";
-    let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+    let s = sign(&ours, msg, &salt);
     assert_eq!(s.len(), 512);
     k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
 }

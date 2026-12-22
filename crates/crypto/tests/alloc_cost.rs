@@ -5,7 +5,7 @@ use byteq::capvec::CapVec;
 use crypto::ecdsa::{ecdsa_der_len, serialize_ecdsa_der, serialize_ecdsa_der_cap};
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
 use crypto::hkdf::hkdf_expand;
-use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
+use crypto::rsa::rsa_pss_sha256_sign;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -131,7 +131,7 @@ fn h(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
-// tests/rsa_pss.rs's pss_rfc9500_2048 key; rsa_pss_sha256_sign reads only n and d.
+// tests/rsa_pss.rs's pss_rfc9500_2048 key; rsa_pss_sha256_sign reads n and d.
 const N2048: &str = "b0f9e81943a7ae9892aade17ca7c40f8744fed2f8148e6c8eaa27b7d001548fb5192ab28b56c5060b118ccd131e594874c6ca989b56c27296f09fb93a034df32e97c6ff0998cfd8e6f42dda58acd1fa97986f144f3d154d67650175e6854b3a952003bc06887b8455ac2b19f7b2f76504ebc98ec945571b07892150ddc6a74ca0fbcd35497ce81534daf9418844b13aea31f9d5a6b9557bbdf619efd4e887f2d42b8dd8bc987eae1bf89cab85ee21e356305df6c07a8838e3ef41c595dcce43dafc49123ef4d8abba93d3905e4028d7ba91484a27596e07b4b6ed992f077b524d3dcfe7ddd5549be7cce8da035cfa0b3fb8f9e46f732b2a86b460165c08f5313";
 const D2048: &str = "061a931863f94c3a9e3c5f17ea4cea1f67963b73a5a8325ad59f85ab79ad979720be1d41c9d812d6f2e4b713b3fe86113b353837b4012741f4e9743ad2e35ff0ad4034757e3b9af726fbe311cae8138d25d033516728b3735e2099b310dd7300dbaa29babe2032de797de38b16403c7abd41cb48703e98d836f5b0323530456cdaa2afd4edb75478f3ea60342662e493734b2b6c42a1c36d2b33ebffec76079daa507059e8148498758095fe9f2460bfd95715404884240ac1607a1de13a9e52601e0152a136da9226341bf827c85595116120ef202c8d42c44ca47babdd33ab7755885008bbe8cb5ec6d25180f1bf0dcace91972544ea44bc4a13b59b74d6f9";
 const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaffdd8c1aa9c910479b6d778a02f388c942fefd72065b0f105fd5a2b4f9fdfb394a007967926a39a8700f5e9c504078b12d90c8cf5a8c259b9b292bb69c9bd6b2d9f2c141ba8a8f64fa49da75b4c790d82231d0109ae243b1bdd2789c8d9a8a1775f5a201ad6858474c811a379b7df3ec17d906420f67faa09ed0a35325166251371b83fd97404bb646280cdbe3b34d24b0412f56809644d4ffa5cb0806bb05a5e37ccc4319c9dd13763ade7d9c893681d5fc968460373a9ec382a642c25e340616ad7584745e4adc67a649ef63d11221f45b39c82869ce96f4ebf97fb4efb2e15eb57286b";
@@ -140,9 +140,9 @@ const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaff
 // result, EM emLen), then rsasp1's pad_be of n, d and EM to 256 and limbs_to_be_n's 8 nl octets and k-octet result.
 #[test]
 fn rsa_pss_sign_exact() {
-    let key = RsaPrivateKey { n: h(N2048), e: vec![1, 0, 1], d: h(D2048), p: vec![], q: vec![] };
+    let (n, d) = (h(N2048), h(D2048));
     let salt: Vec<u8> = (0..32).collect();
-    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt).0);
+    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&n, &d, b"TLS 1.3, server CertificateVerify", &salt, vstd::prelude::Ghost::assume_new()).0);
     assert_eq!(s, h(SIG2048));
     let mut want = vec![72, 223, 224];
     want.extend([36; 7]);

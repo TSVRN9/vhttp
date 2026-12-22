@@ -897,6 +897,25 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 - **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
 
+- **2026-12-22, cl-membound2 on phase-cl-membound2 (base 098f55b2, phase-cl-stage), rustc 1.98.1, GNU objdump 2.47.20260726 (upstream binutils-2.47 built from source; the recorded `objdump` line is kept).** Row mem-exact-flag: `rsa_pss_sha256_sign` takes n and d as slices where it took `&RsaPrivateKey`; the struct, which held the public exponent and the primes too, is gone. The exponent's code is not touched. Units 2 -> 2, 230 -> 229 fns, no `U` line changed, no structural rule failed.
+  - **Baseline.** The base was built in a scratch worktree with the same toolchain, objdump and `CARGO_HOME` path: every line of its digests file but the `objdump` label, and its shape file, equal the tracked ones. So the build compared against is the build that was recorded.
+  - **Compared per function with it: 219 byte-identical, 9 equal but for the `anon` hash and counter** (one map, one-to-one over the 9: `Vec::set`, `limbs_to_be_n`, `pad_be`, `copy_at`, `push_der_uint_cap`, `serialize_ecdsa_der_cap`, `gctr_write`, `hkdf_expand_work`, `rsasp1`), **1 changed, 0 new, 1 gone.** The one gone is `<RsaPrivateKey as View>::view`, a ghost stub nothing calls. The two `I anon` lines are renamed with the same content digests. The `X` line of `byteq::wipe::wipe_prefix` moved the same way, by the hash of byteq's constants (`byteq::octets` is new there); its text is otherwise equal.
+  - **Read whole: `rsa::rsa_pss_sha256_sign`** (899 -> 895 instructions; 91 jcc, 20 cmov, 0 setcc, 43 calls to the same callees in the same numbers). The four loads of the key's fields are gone: n's and d's pointer and length come in as arguments. d's two words are moved to the frame at entry (`0xa0(%rsp)`, `0x98(%rsp)`), read back only as `rsasp1`'s arguments, and no instruction loads through d's pointer. The jumps: n's length against 0x200 and the counter over its octets (16 of the 17 `cmovs`/`cmovne` test n's bits or the bit count so far, which are public; the other takes the xor's length modulo 32); the salt's length against 0 to 0x20, twice; emLen's sums; the MGF1 block counter; the slice lengths of the copy; the xor's length and the distance between its two buffers; and allocation results and capacities. The 3 `cmovb` are lengths. Indexed operands are at those counters or at emLen. No jump, cmov or index takes a value loaded from the salt, the hashes or the masked block; the shift that clears the top bits is by n's bit length.
+  - Whole-dump md5 (recipe's command on the gate's units): `b69bba16ab7090feaaf2d1bf9bf1c888`.
+
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::rsa::rsa_pss_sha256_sign insns=895 jcc=91
+cmp %rdx,%rax | jae
+cmp $0x20,%rdx | jne
+test %r13,%r13 | jne
+test %r13,%r13 | je
+cmp %r12,%r13 | jne
+cmp %rax,%rbp | je
+cmp $0x1,%rbp | je
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.

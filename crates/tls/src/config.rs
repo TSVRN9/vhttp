@@ -9,6 +9,7 @@ use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crypto::p256::*;
 use crypto::rsa::*;
+use byteq::octets::*;
 use vstd::prelude::*;
 
 verus! {
@@ -23,10 +24,15 @@ pub enum SpecSigningKey {
     Rsa(SpecRsaKey),
 }
 
-/// The RSA key behind a tls-local type. `verus!` gives every enum variant field a spec accessor
-/// whose shipped-build stub is `get_variant_field::<Enum, FieldTy>`; with a crypto field type that
-/// stub would be a `crypto::` definition in tls's object code, which ct-binary's D check refuses.
-pub struct RsaKey(pub RsaPrivateKey);
+/// The RSA key a CertificateVerify is signed with: n and d, each in a buffer of its length, and the whole key in ghost (no
+/// code reads e, p or q once the loader has checked them, so none holds them). A tls-local type: `verus!` gives every enum
+/// variant field a spec accessor whose shipped-build stub is `get_variant_field::<Enum, FieldTy>`; with a crypto field type
+/// that stub would be a `crypto::` definition in tls's object code, which ct-binary's D check refuses.
+pub struct RsaKey {
+    pub n: Octets,
+    pub d: Octets,
+    pub ks: Ghost<SpecRsaKey>,
+}
 
 pub struct SpecRsaKey(pub RsaKeySpec);
 
@@ -34,16 +40,29 @@ impl View for RsaKey {
     type V = SpecRsaKey;
 
     open spec fn view(&self) -> SpecRsaKey {
-        SpecRsaKey(self.0@)
+        self.ks@
+    }
+}
+
+impl RsaKey {
+    /// The octets held are the key's.
+    pub open spec fn wf(&self) -> bool {
+        &&& self.ks@.0.n == crypto::bytes::os2ip(self.n@)
+        &&& self.ks@.0.d == crypto::bytes::os2ip(self.d@)
     }
 }
 
 impl SigningKey {
-    /// The secret octets held behind a pointer (an RSA key's d, p and q): the work of zeroing them.
+    /// The octets held are the key's (`RsaKey::wf`).
+    pub open spec fn wf(&self) -> bool {
+        self matches SigningKey::Rsa(k) ==> k.wf()
+    }
+
+    /// The secret octets held behind a pointer (an RSA key's d): the work of zeroing them.
     pub open spec fn octets(&self) -> nat {
         match self {
             SigningKey::EcdsaP256(_) => 0,
-            SigningKey::Rsa(k) => k.0.d@.len() + k.0.p@.len() + k.0.q@.len(),
+            SigningKey::Rsa(k) => k.d@.len(),
         }
     }
 }
@@ -93,15 +112,21 @@ impl DeepView for CertChain {
 /// The chains are private to tls (design §5.2 rule 1): code outside the crate gets a `ServerConfig` only from the
 /// verified `build_config`, and the type invariant keeps `wf` on every value, so unverified code can neither build one
 /// that skips the checks nor change one after (TRUSTED.md's "the `chains` field is public" row ends here).
+///
+/// It holds what a flight reads and no more: the chains themselves are ghost, and `build_config` frees their DER. One entry
+/// a chain in fixed arrays, blank past `n`, and every octet behind a pointer in an `Octets`, whose length is its capacity
+/// (`mem_len`).
 pub struct ServerConfig {
-    pub(crate) chains: Vec<CertChain>,
+    pub(crate) cs: Ghost<Seq<SpecCertChain>>,
+    pub(crate) n: usize,
+    pub(crate) keys: [SigningKey; MAX_CHAINS],
     pub(crate) tab: SchemeTable,
     /// Per chain: its chain-signature schemes as a mask over `d`, the SHA-1 ones among them, its key's scheme bit.
-    pub(crate) cm: Vec<u64>,
-    pub(crate) sm: Vec<u64>,
-    pub(crate) kb: Vec<u64>,
+    pub(crate) cm: [u64; MAX_CHAINS],
+    pub(crate) sm: [u64; MAX_CHAINS],
+    pub(crate) kb: [u64; MAX_CHAINS],
     /// Per chain: its Certificate message (built once here, so a flight copies and hashes it, never re-encodes it).
-    pub(crate) cert_msgs: Vec<Vec<u8>>,
+    pub(crate) cert_msgs: [Octets; MAX_CHAINS],
 }
 
 /// A chain's masks over the scheme table `d` (9b5 P5): its chain-signature schemes, the SHA-1 ones, its key's scheme.
@@ -131,10 +156,11 @@ pub open spec fn cfg_uses(cfg: Seq<SpecCertChain>, x: u16) -> bool {
 }
 
 /// P5's table `d` (9b5 D10): the schemes the configuration uses, sorted and distinct, with an index from each
-/// SignatureScheme to its position plus one (0: not in `d`), so a ClientHello's scheme is placed in O(1).
+/// SignatureScheme to its position plus one (0: not in `d`), so a ClientHello's scheme is placed in O(1). The index is all
+/// the code reads.
 pub struct SchemeTable {
-    pub(crate) d: Vec<u16>,
-    pub(crate) idx: Vec<u8>,
+    pub(crate) d: Ghost<Seq<u16>>,
+    pub(crate) idx: Octets,
 }
 
 impl SchemeTable {
@@ -158,7 +184,7 @@ impl SchemeTable {
         ensures
             r == mask_add(self.d(), m, x),
     {
-        let k = self.idx[x as usize];
+        let k = self.idx.get(x as usize);
         proof {
             lemma_idx16(self.d@, x);
         }
@@ -174,7 +200,7 @@ impl View for ServerConfig {
     type V = Seq<SpecCertChain>;
 
     open(crate) spec fn view(&self) -> Seq<SpecCertChain> {
-        self.chains.deep_view()
+        self.cs@
     }
 }
 
@@ -210,10 +236,10 @@ impl ServerConfig {
         &&& forall|i: int| 0 <= i < self@.len() ==> chain_capped(#[trigger] self@[i].der)
         &&& self.tab.wf()
         &&& forall|x: u16| #[trigger] self.tab.d@.contains(x) <==> cfg_uses(self@, x)
-        &&& self.cm@.len() == self@.len()
-        &&& self.sm@.len() == self@.len()
-        &&& self.kb@.len() == self@.len()
-        &&& self.cert_msgs@.len() == self@.len()
+        &&& self.n == self@.len()
+        &&& forall|i: int| 0 <= i < self@.len() ==> #[trigger] self.keys@[i]@ == self@[i].key && self.keys@[i].wf()
+        &&& keys_blank(self.keys@, self.n as nat)
+        &&& msgs_blank(self.cert_msgs@, self.n as nat)
         &&& forall|i: int| 0 <= i < self@.len() ==> chain_masks_ok(self.tab.d@, #[trigger] self@[i], self.cm@[i],
             self.sm@[i], self.kb@[i])
         &&& forall|i: int| 0 <= i < self@.len() ==> #[trigger] self.cert_msgs@[i]@ == spec_certificate_bytes(
@@ -247,7 +273,10 @@ impl ServerConfig {
         ensures
             r == self@.len(),
     {
-        self.chains.len()
+        proof {
+            use_type_invariant(self);
+        }
+        self.n
     }
 
     /// Chain `i`'s signing key.
@@ -256,9 +285,12 @@ impl ServerConfig {
             i < self@.len(),
         ensures
             r@ == self@[i as int].key,
+            r.wf(),
     {
-        assert(self@[i as int] == self.chains@[i as int]@);
-        &self.chains[i].key
+        proof {
+            use_type_invariant(self);
+        }
+        &self.keys[i]
     }
 
     /// The scheme chain `i`'s key signs with.
@@ -268,8 +300,10 @@ impl ServerConfig {
         ensures
             r == key_scheme(self@[i as int].key),
     {
-        assert(self@[i as int] == self.chains@[i as int]@);
-        key_scheme_of(&self.chains[i].key)
+        proof {
+            use_type_invariant(self);
+        }
+        key_scheme_of(&self.keys[i])
     }
 
     /// The scheme table.
@@ -358,14 +392,14 @@ pub open spec fn s_sch(cfg: Seq<SpecCertChain>) -> nat
     }
 }
 
-/// One iteration and `serialize_certificate`'s work, per chain.
+/// One iteration, `serialize_certificate`'s work and the copy into a buffer of the message's length, per chain.
 pub open spec fn s_msgs(cfg: Seq<SpecCertChain>) -> nat
     decreases cfg.len(),
 {
     if cfg.len() == 0 {
         0
     } else {
-        s_msgs(cfg.drop_last()) + 1 + c_ser_cert(cfg.last().der)
+        s_msgs(cfg.drop_last()) + 1 + c_ser_cert(cfg.last().der) + c_octets(spec_certificate_bytes(cfg.last().der).len())
     }
 }
 
@@ -597,7 +631,7 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
         x += 1;
         proof { work = work + 1; }
     }
-    let mut idx: Vec<u8> = vec![0u8; 0x1_0000];
+    let mut idx = Octets::zeroed(0x1_0000);
     proof { work = work + 0x1_0000; }
     let mut k: usize = 0;
     while k < d.len()
@@ -637,14 +671,14 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
             lemma_idx16(d@, y);
         }
     }
-    (Some(SchemeTable { d, idx }), Ghost(work))
+    (Some(SchemeTable { d: Ghost(d@), idx }), Ghost(work))
 }
 
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
 pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
     requires
-        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
+        forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@) && chains@[i].key.wf(),
     ensures
         r.0 is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
             0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
@@ -708,13 +742,49 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
     let (cm, sm, kb, Ghost(w5)) = build_masks(&chains, &tab);
     let (cert_msgs, Ghost(w6)) = build_cert_msgs(&chains);
     let ghost ch = chains@;
-    let c = ServerConfig { chains, tab, cm, sm, kb, cert_msgs };
+    let n = chains.len();
+    let mut chains = chains;
+    let mut keys = [blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key(), blank_key()];
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n <= MAX_CHAINS,
+            n == ch.len(),
+            chains@.len() == n,
+            forall|j: int| i <= j < n ==> #[trigger] chains@[j] == ch[j],
+            forall|j: int| 0 <= j < i ==> #[trigger] keys@[j] == ch[j].key,
+            keys_blank(keys@, i as nat),
+        decreases n - i,
+    {
+        let mut c = CertChain { der: Vec::new(), chain_schemes: Vec::new(), key: blank_key() };
+        chains.set_and_swap(i, &mut c);
+        assert(c == ch[i as int]);
+        keys[i] = c.key;
+        i += 1;
+    }
+    let ghost dv = cs;
+    proof {
+        assert forall|j: int| 0 <= j < n implies #[trigger] keys@[j]@ == dv[j].key && keys@[j].wf() by {
+            assert(dv[j] == ch[j]@);
+            assert(key_wf(ch[j].key@));
+        }
+    }
+    let c = ServerConfig { cs: Ghost(dv), n, keys, tab, cm, sm, kb, cert_msgs };
     proof {
         if ch.len() == 1 && ch[0].small() {
+            assert(c.keys@[0] == ch[0].key);
             c.lemma_cfg_mem();
         }
     }
     (Some(c), Ghost(work + w3 + w4 + w5 + w6))
+}
+
+/// The key of an entry no chain has: no buffer.
+fn blank_key() -> (r: SigningKey)
+    ensures
+        r is EcdsaP256,
+{
+    SigningKey::EcdsaP256([0u8; 32])
 }
 
 proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)
@@ -839,32 +909,27 @@ proof fn lemma_bit_zero_all_c()
 }
 
 /// Every chain's masks (boot time).
-fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec<u64>, Vec<u64>, Ghost<nat>))
+fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: ([u64; MAX_CHAINS], [u64; MAX_CHAINS], [u64; MAX_CHAINS], Ghost<nat>))
     requires
         tab.wf(),
         forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
+        chains@.len() <= MAX_CHAINS,
     ensures
-        r.0@.len() == chains@.len(),
-        r.1@.len() == chains@.len(),
-        r.2@.len() == chains@.len(),
         forall|i: int| 0 <= i < chains@.len() ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[i], r.0@[i],
             r.1@[i], r.2@[i]),
         r.3@ == s_sch(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     let ghost mut work: nat = 0;
-    let mut cm: Vec<u64> = Vec::new();
-    let mut sm: Vec<u64> = Vec::new();
-    let mut kb: Vec<u64> = Vec::new();
+    let mut cm = [0u64; MAX_CHAINS];
+    let mut sm = [0u64; MAX_CHAINS];
+    let mut kb = [0u64; MAX_CHAINS];
     let mut i: usize = 0;
     while i < chains.len()
         invariant
             tab.wf(),
             forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
-            i <= chains@.len(),
-            cm@.len() == i,
-            sm@.len() == i,
-            kb@.len() == i,
+            i <= chains@.len() <= MAX_CHAINS,
             forall|q: int| 0 <= q < i ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[q], cm@[q], sm@[q],
                 kb@[q]),
             cs == chains.deep_view(),
@@ -874,9 +939,9 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
         assert(cfg_uses(chains.deep_view(), key_scheme(chains.deep_view()[i as int].key)));
         let (a, b, k, Ghost(w)) = one_masks(&chains[i], tab);
-        cm.push(a);
-        sm.push(b);
-        kb.push(k);
+        cm[i] = a;
+        sm[i] = b;
+        kb[i] = k;
         proof {
             lemma_take_last(cs, i as int);
             work = work + 1 + w;
@@ -887,36 +952,51 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<u64>, Vec
     (cm, sm, kb, Ghost(work))
 }
 
-/// Every chain's Certificate message (boot time).
-fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<Vec<u8>>, Ghost<nat>))
+/// A chain's Certificate message, in a buffer of its length (boot time).
+fn cert_msg_of(der: &Vec<Vec<u8>>) -> (r: (Octets, Ghost<nat>))
     requires
+        cert_chain_ok(der.deep_view()),
+    ensures
+        r.0@ == spec_certificate_bytes(der.deep_view()),
+        r.1@ == c_ser_cert(der.deep_view()) + c_octets(spec_certificate_bytes(der.deep_view()).len()),
+{
+    let mut m: Vec<u8> = Vec::new();
+    let Ghost(w1) = serialize_certificate(der, &mut m);
+    assert(m@ =~= spec_certificate_bytes(der.deep_view()));
+    let (r, Ghost(w2)) = Octets::of(m.as_slice());
+    (r, Ghost(w1 + w2))
+}
+
+/// Every chain's Certificate message (boot time).
+fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: ([Octets; MAX_CHAINS], Ghost<nat>))
+    requires
+        chains@.len() <= MAX_CHAINS,
         forall|i: int| 0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()),
     ensures
-        r.0@.len() == chains@.len(),
         forall|i: int| 0 <= i < chains@.len() ==> #[trigger] r.0@[i]@ == spec_certificate_bytes(
             chains.deep_view()[i].der,
         ),
+        msgs_blank(r.0@, chains@.len()),
         r.1@ == s_msgs(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     let ghost mut work: nat = 0;
-    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut out = [Octets::zeroed(0), Octets::zeroed(0), Octets::zeroed(0), Octets::zeroed(0), Octets::zeroed(0),
+        Octets::zeroed(0), Octets::zeroed(0), Octets::zeroed(0)];
     let mut i: usize = 0;
     while i < chains.len()
         invariant
-            i <= chains@.len(),
+            i <= chains@.len() <= MAX_CHAINS,
             forall|q: int| 0 <= q < chains@.len() ==> cert_chain_ok(#[trigger] chains@[q].der.deep_view()),
-            out@.len() == i,
             forall|q: int| 0 <= q < i ==> #[trigger] out@[q]@ == spec_certificate_bytes(chains.deep_view()[q].der),
+            msgs_blank(out@, i as nat),
             cs == chains.deep_view(),
             work == s_msgs(cs.take(i as int)),
         decreases chains@.len() - i,
     {
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
-        let mut m: Vec<u8> = Vec::new();
-        let Ghost(w) = serialize_certificate(&chains[i].der, &mut m);
-        assert(m@ =~= spec_certificate_bytes(chains.deep_view()[i as int].der));
-        out.push(m);
+        let (m, Ghost(w)) = cert_msg_of(&chains[i].der);
+        out[i] = m;
         proof {
             lemma_take_last(cs, i as int);
             work = work + 1 + w;
@@ -929,22 +1009,12 @@ fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<Vec<u8>>, Ghost<nat>))
 
 // ---- T7: the configuration's memory. Boot builds it and nothing changes it after.
 
-/// The octets a `Vec` of `n` elements of `z` octets each may hold: grown by pushes it doubles, from at least 8 for bytes
-/// and 4 for anything larger.
-pub open spec fn grown(n: nat, z: nat) -> nat {
-    (2 * n + 8) * z
-}
-
-/// A `Vec`'s own three words, and a chain in `ServerConfig::chains` (rustc checks both, at the end of this file).
-pub const VEC_BYTES: usize = 24;
-
-pub const CHAIN_BYTES: usize = 176;
-
-/// The most octets a part of a loaded RSA key takes (`n` is at most 4096 bits, and no part is longer than `n`).
+/// The most octets a part of a loaded RSA key takes (`n` is at most 4096 bits, and `d` is held at `n`'s length).
 pub const RSA_PART: usize = 512;
 
-/// The most a loaded configuration holds: one chain (`ServerConfig::mem_len`, `lemma_cfg_mem`).
-pub const CFG_MEM: usize = 0x10_0000;
+/// The most a loaded configuration holds, one chain (`lemma_cfg_mem`): the scheme index, the longest Certificate message
+/// and the longest key's two parts.
+pub const CFG_MEM: usize = 0x1_0000 + (MAX_CERT_CHAIN + 8) + 2 * RSA_PART;
 
 impl SigningKey {
     /// The key's buffers, one term per part (no `..`).
@@ -952,138 +1022,121 @@ impl SigningKey {
         match self {
             SigningKey::EcdsaP256(_) => 0,
             SigningKey::Rsa(k) => {
-                let RsaPrivateKey { n, e, d, p, q } = k.0;
-                grown(n@.len(), 1) + grown(e@.len(), 1) + grown(d@.len(), 1) + grown(p@.len(), 1) + grown(q@.len(), 1)
+                let RsaKey { n, d, ks } = *k;
+                n.cap() + d.cap()
             },
         }
     }
 
     /// Every part within `RSA_PART` octets, as `rsa_arith` has it of a key the loader takes.
     pub open spec fn parts_small(&self) -> bool {
-        self matches SigningKey::Rsa(k) ==> {
-            &&& k.0.n@.len() <= RSA_PART
-            &&& k.0.e@.len() <= RSA_PART
-            &&& k.0.d@.len() <= RSA_PART
-            &&& k.0.p@.len() <= RSA_PART
-            &&& k.0.q@.len() <= RSA_PART
-        }
-    }
-}
-
-/// The certificates' buffers.
-pub open spec fn ders_bytes(der: Seq<Vec<u8>>) -> nat
-    decreases der.len(),
-{
-    if der.len() == 0 {
-        0
-    } else {
-        ders_bytes(der.drop_last()) + grown(der.last()@.len(), 1)
+        self matches SigningKey::Rsa(k) ==> k.n@.len() <= RSA_PART && k.d@.len() <= RSA_PART
     }
 }
 
 impl CertChain {
-    /// The chain's buffers, a term per field (no `..`).
-    pub open spec fn heap_bytes(&self) -> nat {
-        let CertChain { der, chain_schemes, key } = *self;
-        grown(der@.len(), VEC_BYTES as nat) + ders_bytes(der@) + grown(chain_schemes@.len(), 2) + key.heap_bytes()
-    }
-
-    /// What the loader gives: at most a scheme a certificate, and a key of `parts_small`.
+    /// What the loader gives: a key of `parts_small`.
     pub open spec fn small(&self) -> bool {
-        &&& self.chain_schemes@.len() <= self.der@.len()
-        &&& self.key.parts_small()
+        self.key.parts_small()
     }
 }
 
-/// The chains' buffers.
-pub open spec fn chains_bytes(s: Seq<CertChain>) -> nat
+/// No buffer in the keys from `n` on.
+pub open spec fn keys_blank(s: Seq<SigningKey>, n: nat) -> bool {
+    forall|i: int| n <= i < s.len() ==> #[trigger] s[i] is EcdsaP256
+}
+
+/// No octet in the messages from `n` on.
+pub open spec fn msgs_blank(s: Seq<Octets>, n: nat) -> bool {
+    forall|i: int| n <= i < s.len() ==> (#[trigger] s[i])@.len() == 0
+}
+
+/// The keys' buffers.
+pub open spec fn keys_bytes(s: Seq<SigningKey>) -> nat
     decreases s.len(),
 {
     if s.len() == 0 {
         0
     } else {
-        chains_bytes(s.drop_last()) + s.last().heap_bytes()
+        keys_bytes(s.drop_last()) + s.last().heap_bytes()
+    }
+}
+
+/// The messages' buffers.
+pub open spec fn msgs_bytes(s: Seq<Octets>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        msgs_bytes(s.drop_last()) + s.last().cap()
+    }
+}
+
+/// Only the first key has buffers.
+proof fn lemma_keys_bytes(s: Seq<SigningKey>)
+    requires
+        s.len() >= 1,
+        keys_blank(s, 1),
+    ensures
+        keys_bytes(s) == s[0].heap_bytes(),
+    decreases s.len(),
+{
+    if s.len() > 1 {
+        assert(s.last() is EcdsaP256);
+        assert forall|i: int| 1 <= i < s.drop_last().len() implies #[trigger] s.drop_last()[i] is EcdsaP256 by {
+            assert(s[i] is EcdsaP256);
+        }
+        lemma_keys_bytes(s.drop_last());
+    } else {
+        assert(keys_bytes(s.drop_last()) == 0);
+    }
+}
+
+/// Only the first message has octets.
+proof fn lemma_msgs_bytes(s: Seq<Octets>)
+    requires
+        s.len() >= 1,
+        msgs_blank(s, 1),
+    ensures
+        msgs_bytes(s) == s[0].cap(),
+    decreases s.len(),
+{
+    if s.len() > 1 {
+        assert(s.last()@.len() == 0);
+        assert forall|i: int| 1 <= i < s.drop_last().len() implies (#[trigger] s.drop_last()[i])@.len() == 0 by {
+            assert(s[i]@.len() == 0);
+        }
+        lemma_msgs_bytes(s.drop_last());
+    } else {
+        assert(msgs_bytes(s.drop_last()) == 0);
     }
 }
 
 impl ServerConfig {
-    /// T7: the octets the configuration holds behind its pointers, a term per field (no `..`).
+    /// T7: the octets the configuration holds behind its pointers, a term per field that has one (no `..`): each buffer's
+    /// capacity, which `Octets` proves is its length.
     pub closed spec fn mem_len(&self) -> nat {
-        let ServerConfig { chains, tab, cm, sm, kb, cert_msgs } = *self;
+        let ServerConfig { cs, n, keys, tab, cm, sm, kb, cert_msgs } = *self;
         let SchemeTable { d, idx } = tab;
-        grown(chains@.len(), CHAIN_BYTES as nat) + chains_bytes(chains@) + grown(d@.len(), 2) + grown(idx@.len(), 1)
-            + grown(cm@.len(), 8) + grown(sm@.len(), 8) + grown(kb@.len(), 8) + grown(cert_msgs@.len(), VEC_BYTES as nat)
-            + ders_bytes(cert_msgs@)
+        idx.cap() + keys_bytes(keys@) + msgs_bytes(cert_msgs@)
     }
 
-    /// One chain of `small` parts takes at most `CFG_MEM`.
+    /// One chain with a key of `parts_small` takes at most `CFG_MEM`.
     proof fn lemma_cfg_mem(&self)
         requires
             self.wf(),
-            self.chains@.len() == 1,
-            self.chains@[0].small(),
+            self@.len() == 1,
+            self.keys@[0].parts_small(),
         ensures
             self.mem_len() <= CFG_MEM,
     {
-        let ch = self.chains@;
-        let ms = self.cert_msgs@;
-        assert(self@[0] == ch[0]@);
         assert(chain_wf(self@[0]) && chain_capped(self@[0].der));
-        assert(ms[0]@ == spec_certificate_bytes(self@[0].der));
-        lemma_chain_bytes(ch[0]);
+        assert(self.cert_msgs@[0]@ == spec_certificate_bytes(self@[0].der));
         crate::flight_s::lemma_cert_capped(self@[0].der);
-        assert(chains_bytes(ch) == ch[0].heap_bytes()) by {
-            assert(ch.drop_last().len() == 0);
-            reveal_with_fuel(chains_bytes, 2);
-        }
-        assert(ders_bytes(ms) == grown(ms[0]@.len(), 1)) by {
-            assert(ms.drop_last().len() == 0);
-            reveal_with_fuel(ders_bytes, 2);
-        }
-    }
-}
-
-/// A capped chain of `small` parts: 11 octets for each of its entries' `MAX_CERT_CHAIN`, the key's five parts, and the
-/// two lists' least sizes.
-proof fn lemma_chain_bytes(c: CertChain)
-    requires
-        cert_chain_ok(c@.der),
-        chain_capped(c@.der),
-        c.small(),
-    ensures
-        c.heap_bytes() <= 11 * MAX_CERT_CHAIN + 5 * (2 * RSA_PART + 8) + 208,
-{
-    let v = c.der.deep_view();
-    assert(c@.der == v);
-    assert forall|i: int| 0 <= i < c.der@.len() implies #[trigger] v[i] == c.der@[i]@ by {
-        assert(v[i] =~= c.der@[i]@);
-    }
-    lemma_ders_bytes(c.der@, v);
-}
-
-/// Certificates of at least an octet each, their `Vec`s and their schemes: at most 11 octets for each of their encoded
-/// entries' (an entry is five octets longer than its certificate).
-proof fn lemma_ders_bytes(der: Seq<Vec<u8>>, v: Seq<Seq<u8>>)
-    requires
-        v.len() == der.len(),
-        forall|i: int| 0 <= i < der.len() ==> #[trigger] v[i] == der[i]@,
-        forall|i: int| 0 <= i < v.len() ==> 1 <= #[trigger] v[i].len(),
-    ensures
-        ders_bytes(der) + 52 * der.len() <= 11 * spec_cert_entries_bytes(v).len(),
-    decreases der.len(),
-{
-    if der.len() > 0 {
-        let k = der.len() - 1;
-        assert(v[k] == der[k]@);
-        assert forall|i: int| 0 <= i < der.drop_last().len() implies #[trigger] v.drop_last()[i] == der.drop_last()[i]@ by {
-            assert(v[i] == der[i]@);
-        }
-        lemma_ders_bytes(der.drop_last(), v.drop_last());
-        lemma_entry_len(v.last());
+        lemma_keys_bytes(self.keys@);
+        lemma_msgs_bytes(self.cert_msgs@);
     }
 }
 
 } // verus!
-
-const _: () = assert!(core::mem::size_of::<Vec<u8>>() <= VEC_BYTES);
-const _: () = assert!(core::mem::size_of::<CertChain>() <= CHAIN_BYTES);

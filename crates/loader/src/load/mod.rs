@@ -39,12 +39,12 @@ use crate::Addr;
 use crypto::bytes::*;
 #[allow(unused_imports)]
 use crypto::p256::*;
-use crypto::rsa::RsaPrivateKey;
 #[allow(unused_imports)]
 use crypto::rsa::*;
 use tls::config::*;
 #[allow(unused_imports)]
 use tls::server_msgs::*;
+use byteq::octets::Octets;
 use byteq::wipe::*;
 use vstd::prelude::*;
 
@@ -643,7 +643,7 @@ proof fn lemma_c_key_rsa(a: nat, c: nat, w0: nat, w1: nat, wp: nat, wx: nat)
         w0 <= 26 * a + 24,
         w1 <= 30 * c + 64 * (a + c) * (a + c),
         wp <= c_pratt(c) + 2 * (11 * c + 10 * c * a),
-        wx <= 3 * a + c,
+        wx <= 6 * a + c,
     ensures
         w0 + w1 + wp + wx <= c_key(a + c),
 {
@@ -1104,8 +1104,9 @@ fn rsa_primes_x(kcert: &KeyCert, p: &Vec<u8>, q: &Vec<u8>, Ghost(cb): Ghost<Seq<
     (nodes & p_in & q_in, Ghost(w3 + w4 + w5))
 }
 
-/// `key_rsa`'s last part: d at n's length, the copies.
-fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghost(a): Ghost<nat>) -> (r: (
+/// `key_rsa`'s last part: the key's n and d, d at n's length, each in a buffer of its own; the octets they were copied from,
+/// and p and q, which nothing reads from here on, zeroed (tr-43).
+fn rsa_make(n: Vec<u8>, e: Vec<u8>, d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghost(a): Ghost<nat>) -> (r: (
     SigningKey,
     PubKey,
     Ghost<nat>,
@@ -1115,21 +1116,23 @@ fn rsa_make(n: Vec<u8>, e: Vec<u8>, mut d: Vec<u8>, p: Vec<u8>, q: Vec<u8>, Ghos
         part_lens(n@, e@, d@, p@, q@),
     ensures
         r.0.parts_small(),
+        r.0.wf(),
         r.0@ == SpecSigningKey::Rsa(SpecRsaKey(key_spec(n@, e@, d@, p@, q@))),
         r.1@ == (SpecSpki::Rsa { n: n@, e: e@ }),
         r.0.octets() <= a,
-        r.2@ <= 3 * a,
+        r.2@ <= 6 * a,
 {
     proof {
         reveal(part_lens);
     }
-    let (dp, Ghost(w6)) = crate::load::big::pad(&d, n.len());
-    let pk = PubKey::Rsa(n.clone(), e.clone());
-    let ghost wc = n@.len() + e@.len();
-    // the key holds d at n's length (tr-43)
-    let Ghost(wz) = forget(&mut d);
-    assert(d@ == zeroed(d@.len()));
-    (SigningKey::Rsa(RsaKey(RsaPrivateKey { n, e, d: dp, p, q })), pk, Ghost(w6 + wc + wz))
+    let (mut dp, Ghost(w0)) = crate::load::big::pad(&d, n.len());
+    let ghost ks = SpecRsaKey(key_spec(n@, e@, d@, p@, q@));
+    let (dk, Ghost(w1)) = Octets::of(dp.as_slice());
+    let (nk, Ghost(w2)) = Octets::of(n.as_slice());
+    let Ghost(w3) = forget(&mut dp);
+    assert(dp@ == zeroed(dp@.len()));
+    let Ghost(w4) = forget3(d, p, q);
+    (SigningKey::Rsa(RsaKey { n: nk, d: dk, ks: Ghost(ks) }), PubKey::Rsa(n, e), Ghost(w0 + w1 + w2 + w3 + w4))
 }
 
 /// `key_x`'s RSA key: `key_cert`, the arithmetic, the Pratt certificates, the copies. `w0` is `pkcs8`'s work.
@@ -1150,7 +1153,7 @@ fn key_rsa(
     ensures
         match r.0 {
             Ok((k, pk)) => spec_key(kd, Some(c@)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, pk@)) && k.octets()
-                <= kd.len() && k.parts_small(),
+                <= kd.len() && k.parts_small() && k.wf(),
             Err(e) => allowed_key_err(kd, Some(c@), e),
         },
         r.1@ <= c_key(kd.len() + c@.len()),
@@ -1190,7 +1193,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: (Result<(SigningKey, PubKey
     ensures
         match r.0 {
             Ok((k, p)) => spec_key(kd@, opt_view(*kc)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((k@, p@)) && k.octets()
-                <= kd@.len() && k.parts_small(),
+                <= kd@.len() && k.parts_small() && k.wf(),
             Err(e) => allowed_key_err(kd@, opt_view(*kc), e),
         },
         r.1@ <= c_key(kd@.len() + opt_len(opt_view(*kc))),
@@ -1984,6 +1987,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         spec_key(kdv, kcv) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((key@, pk@)),
         key.octets() <= 2 * files@[a.key as int]@.len(),
         key.parts_small(),
+        key.wf(),
         wp <= c_pre(
             argv@.map_values(|v: Vec<u8>| v@),
             files@.map_values(|v: Vec<u8>| v@),
@@ -2037,10 +2041,12 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
                     Ghost(0)
                 },
                 SigningKey::Rsa(k) => {
-                    let Ghost(z0) = forget(&mut k.0.d);
-                    let Ghost(z1) = forget(&mut k.0.p);
-                    let Ghost(z2) = forget(&mut k.0.q);
-                    Ghost(z0 + z1 + z2)
+                    let mut d = Octets::zeroed(0);
+                    core::mem::swap(&mut k.d, &mut d);
+                    let mut d = d.into_vec();
+                    let w = forget(&mut d);
+                    assert(d@ == zeroed(d@.len()));
+                    w
                 },
             };
             assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
@@ -2065,7 +2071,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     let v = vec![cc];
     proof {
         assert(v@[0]@ == ccv);
-        assert(forall|i: int| 0 <= i < v@.len() ==> key_wf(#[trigger] v@[i].key@));
+        assert(forall|i: int| 0 <= i < v@.len() ==> key_wf(#[trigger] v@[i].key@) && v@[i].key.wf());
         assert(forall|i: int| 0 <= i < v@.len() ==> cert_chain_ok(#[trigger] v@[i].der.deep_view()));
     }
     let ghost vd = v.deep_view();

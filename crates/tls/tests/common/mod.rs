@@ -444,8 +444,7 @@ pub fn ecdsa() -> tls::config::SigningKey {
 }
 
 pub fn rsa() -> tls::config::SigningKey {
-    let b = || vec![1u8];
-    tls::config::SigningKey::Rsa(tls::config::RsaKey(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() }))
+    tls::config::SigningKey::Rsa(rsa_octets(&[1], &[1]))
 }
 
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
@@ -469,14 +468,13 @@ pub const RSA_Q: [u8; 128] = [0xe7, 0xfc, 0x09, 0xd7, 0x89, 0x3f, 0xb9, 0x89, 0x
 pub const ECDSA_CERT: &[u8] = include_bytes!("../data/ecdsa-p256-cert.der");
 pub const RSA_CERT: &[u8] = include_bytes!("../data/rsa2048-cert.der");
 
-pub fn rsa_key() -> crypto::rsa::RsaPrivateKey {
-    crypto::rsa::RsaPrivateKey {
-        n: RSA_N.to_vec(),
-        e: RSA_E.to_vec(),
-        d: RSA_D.to_vec(),
-        p: RSA_P.to_vec(),
-        q: RSA_Q.to_vec(),
-    }
+pub fn rsa_key() -> tls::config::RsaKey {
+    rsa_octets(&RSA_N, &RSA_D)
+}
+
+fn rsa_octets(n: &[u8], d: &[u8]) -> tls::config::RsaKey {
+    let of = |s| byteq::octets::Octets::of(s).0;
+    tls::config::RsaKey { n: of(n), d: of(d), ks: vstd::prelude::Ghost::assume_new() }
 }
 
 /// The real fixtures as one-chain configs.
@@ -484,7 +482,7 @@ pub fn rsa_cfg() -> tls::config::ServerConfig {
     tls::config::build_config(vec![tls::config::CertChain {
         der: vec![RSA_CERT.to_vec()],
         chain_schemes: vec![],
-        key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
+        key: tls::config::SigningKey::Rsa(rsa_key()),
     }])
     .0
     .unwrap()

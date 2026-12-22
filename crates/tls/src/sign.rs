@@ -194,14 +194,15 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
 fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         key_wf(SpecSigningKey::Rsa(k@)),
+        k.wf(),
         content@.len() == 130,
     ensures
         r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
         r.1@ <= c_rsa_sign_max(),
 {
-    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt);
+    let (s, Ghost(w)) = rsa_pss_sha256_sign(k.n.as_slice(), k.d.as_slice(), content, salt, Ghost(k@.0));
     proof {
-        lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
+        lemma_c_rsa_sign_max(k.n@.len(), k.d@.len(), bitlen(k@.0.n), 130);
     }
     (s, Ghost(w))
 }
@@ -218,6 +219,7 @@ fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Gho
 pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
         key_wf(key@),
+        key.wf(),
     ensures
         res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,

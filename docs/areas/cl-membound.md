@@ -5,16 +5,17 @@ What is proved, what the number is made of, and the order in which to bring it d
 ## Proved today
 
 `mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
-connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,416,241,152 (1.32 GiB). It
+connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,415,389,184 (1.32 GiB). It
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
 Outside the number: memory allocated and freed inside one turn.
 
-`mem_tables` is 11,206,656: the certificate names 6,291,468, the slots' table 1,671,168, the route table, the loaded
-configuration and the rings 1,048,576 each, and the receive buffer 65,535. The configuration (`ServerConfig::mem_len`,
-`CFG_MEM`) is one chain: its entries are capped by the loader at 65,536 octets, and an RSA key has at most 4096 bits, so no
-new limit was needed. Its buffers are charged twice their length, since they grow by pushes.
+`mem_tables` is 10,354,688: the certificate names 6,291,468, the slots' table 1,671,168, the route table and the rings
+1,048,576 each, the loaded configuration 132,104 and the receive buffer 65,535. The configuration
+(`ServerConfig::mem_len`, `CFG_MEM`) is one chain: the scheme index, the Certificate message, whose entries the loader caps
+at 65,536 octets, and an RSA key's n and d of at most 4096 bits. Each buffer is made once at its size, so its proved length
+is its capacity (docs/rca/2026-12-22-mem-grown-vecs.md).
 
 Reviewed and approved: 966ea00c.
 Offered: ae1d8481, which prepush.sh passes whole (five seeds).
@@ -105,3 +106,5 @@ Proposed wording for rows this branch does not own (their text is unchanged):
 
 `hide` is not free: each one adds a fuel axiom, and in `lemma_refeed_end` that axiom alone took 78,000 instantiations and
 the whole rlimit. Splitting a lemma so that each part opens one step cost 0.44M where hiding cost over 12M.
+
+The area goes on in docs/areas/cl-membound2.md.

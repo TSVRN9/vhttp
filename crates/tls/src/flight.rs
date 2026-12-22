@@ -737,6 +737,7 @@ proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
 fn sign_cv_r(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec<u8>, u64>)
     requires
         key_wf(key@),
+        key.wf(),
     ensures
         r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
@@ -812,8 +813,7 @@ fn flight_kx(
     };
     let peer = &ks[share].key_exchange;
     assert(ks.deep_view()[share as int] == ks@[share as int]@);
-    let c = &cfg.chains[chain];
-    assert(cfg@[chain as int] == c@);
+    assert(chain_wf(cfg@[chain as int]));
 
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //= type=exception
@@ -926,10 +926,9 @@ fn flight_kx(
     //# with the exception of the end-entity certificate which
     //# MUST be first.
     // trusted config: der[0] is the end-entity certificate (TRUSTED.md, config row); serialize_certificate keeps the order
-    let mut cert: Vec<u8> = Vec::new();
-    serialize_certificate(&c.der, &mut cert);
+    let cert: Vec<u8> = vstd::slice::slice_to_vec(cfg.cert_msg(chain));
     proof {
-        lemma_cert_len(c.der.deep_view());
+        lemma_cert_len(cfg@[chain as int].der);
     }
     Ok((sh, ee, cert, z, salt, Ghost(pk@)))
 }
@@ -1013,7 +1012,7 @@ fn flight_tail(
 /// secrets are done: the signature, the tail and the events.
 #[verifier::spinoff_prover]
 fn flight_rest(
-    c: &CertChain,
+    key: &SigningKey,
     Ghost(cfgv): Ghost<Seq<SpecCertChain>>,
     Ghost(ci): Ghost<nat>,
     local_tp: &[u8],
@@ -1034,18 +1033,19 @@ fn flight_rest(
     hs: HsSecrets,
 ) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
     requires
-        chain_wf(c@),
         ci < cfgv.len(),
-        cfgv[ci as int] == c@,
+        chain_wf(cfgv[ci as int]),
+        key@ == cfgv[ci as int].key,
+        key.wf(),
         local_tp@.len() <= 1024,
-        scheme == key_scheme(c@.key),
+        scheme == key_scheme(key@),
         ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
         rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch@.key_shares.unwrap()[share as int].key_exchange) == Some(z@),
         sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk),
         ee@ == spec_encrypted_extensions_bytes(local_tp@),
-        cert@ == spec_certificate_bytes(c@.der),
+        cert@ == spec_certificate_bytes(cfgv[ci as int].der),
         sh@.len() <= 0x1000,
         ee@.len() <= 0x1000,
         cert@.len() <= 0x100_0004,
@@ -1090,7 +1090,7 @@ fn flight_rest(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
-    let sig = match sign_cv_r(&c.key, &th2, &salt) {
+    let sig = match sign_cv_r(key, &th2, &salt) {
         Ok(s) => s,
         Err(e) => {
             proof {
@@ -1100,7 +1100,7 @@ fn flight_rest(
         },
     };
     proof {
-        lemma_sig_facts(c.key@, th2@, salt@, sig@);
+        lemma_sig_facts(key@, th2@, salt@, sig@);
     }
     let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
     proof {
@@ -1183,8 +1183,6 @@ pub fn build_flight(
     hide(spec_encrypted_extensions_bytes);
     hide(spec_certificate_bytes);
     let ghost t0v = t0@;
-    let c = &cfg.chains[chain];
-    assert(cfg@[chain as int] == c@);
     assert(chain_wf(cfg@[chain as int]));
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@);
@@ -1208,7 +1206,7 @@ pub fn build_flight(
     let ghost t2 = t@;
     let th2 = sha256(t.as_slice());
 
-    flight_rest(c, Ghost(cfg@), Ghost(chain as nat), local_tp, Ghost(t0v), ch, scheme, share, rand, sh, ee, cert, z, salt, Ghost(pk), t, Ghost(t2), th2, hs)
+    flight_rest(cfg.key_at(chain), Ghost(cfg@), Ghost(chain as nat), local_tp, Ghost(t0v), ch, scheme, share, rand, sh, ee, cert, z, salt, Ghost(pk), t, Ghost(t2), th2, hs)
 }
 
 } // verus!

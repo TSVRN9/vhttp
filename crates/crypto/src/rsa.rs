@@ -12,37 +12,13 @@ use vstd::arithmetic::power::*;
 
 verus! {
 
-/// RFC 8017 §3.2 private key (n, e, d) with the primes p and q, as big-endian unsigned integers
-/// (leading zeros allowed). The trusted shell fills it from the PKCS#8 key.
-pub struct RsaPrivateKey {
-    pub n: Vec<u8>,
-    pub e: Vec<u8>,
-    pub d: Vec<u8>,
-    pub p: Vec<u8>,
-    pub q: Vec<u8>,
-}
-
-/// The integers of an `RsaPrivateKey`, by OS2IP (RFC 8017 §4.2).
+/// RFC 8017 §3.2's private key (n, e, d) with the primes p and q, as integers (OS2IP, §4.2, of the PKCS#8 key's octets).
 pub struct RsaKeySpec {
     pub n: nat,
     pub e: nat,
     pub d: nat,
     pub p: nat,
     pub q: nat,
-}
-
-impl View for RsaPrivateKey {
-    type V = RsaKeySpec;
-
-    open spec fn view(&self) -> RsaKeySpec {
-        RsaKeySpec {
-            n: os2ip(self.n@),
-            e: os2ip(self.e@),
-            d: os2ip(self.d@),
-            p: os2ip(self.p@),
-            q: os2ip(self.q@),
-        }
-    }
 }
 
 /// x is prime: x > 1 and no k in (1, x) divides it.
@@ -224,19 +200,21 @@ pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
     assert(c_modulus_bits(nb) <= 4608);
 }
 
-/// Total: under `rsa_key_wf` the spec has no error case. Only projects the key's fields; e, p and
-/// q are not read.
+/// Total: under `rsa_key_wf` the spec has no error case. The key's octets come as big-endian unsigned integers, leading
+/// zeros allowed; e, p and q are in the statement only (`ks`), so no caller holds them for a signature.
 #[inline(never)]
-pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn rsa_pss_sha256_sign(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Ghost(ks): Ghost<RsaKeySpec>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
-        rsa_key_wf(key@),
+        rsa_key_wf(ks),
+        ks.n == os2ip(n@),
+        ks.d == os2ip(d@),
         msg@.len() <= MAX_INPUT_LEN,
         salt@.len() == 32,
     ensures
-        r.0@ == spec_rsassa_pss_sign(key@, msg@, salt@),
-        r.1@ == c_rsa_sign(key.n@.len(), key.d@.len(), bitlen(key@.n), msg@.len()),
+        r.0@ == spec_rsassa_pss_sign(ks, msg@, salt@),
+        r.1@ == c_rsa_sign(n@.len(), d@.len(), bitlen(ks.n), msg@.len()),
 {
-    rsa_pss_sign_inner(key.n.as_slice(), key.d.as_slice(), msg, salt, Ghost(key@))
+    rsa_pss_sign_inner(n, d, msg, salt, Ghost(ks))
 }
 
 proof fn lemma_mgf1_blocks_len(seed: Seq<u8>, n: nat)

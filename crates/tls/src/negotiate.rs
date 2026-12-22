@@ -475,84 +475,80 @@ fn has_h3(a: &Vec<Vec<u8>>) -> (r: bool)
     false
 }
 
-/// One scheme's test in selection pass `pass` (see `chain_ok`).
-pub open spec fn scheme_ok(pass: u8, offered: Seq<u16>, s: u16) -> bool {
-    if pass == 0 {
-        offered.contains(s) && !is_sha1(s)
-    } else if pass == 1 {
-        offered.contains(s)
-    } else {
-        is_sha1(s) ==> offered.contains(s)
-    }
-}
-
-fn schemes_ok(schemes: &Vec<u16>, offered: &Vec<u16>, pass: u8) -> (r: bool)
+/// The schemes of `l` as a mask over the configuration's scheme table.
+fn mask_of(tab: &SchemeTable, l: &Vec<u16>) -> (r: u64)
+    requires
+        tab.wf(),
+        d_ok(tab.d()),
     ensures
-        r == forall|k: int| 0 <= k < schemes@.len() ==> scheme_ok(pass, offered@, #[trigger] schemes@[k]),
+        forall|j: nat| j < tab.d().len() ==> #[trigger] bit(r, j) == l@.contains(tab.d()[j as int]),
 {
+    let ghost d = tab.d();
+    let mut m: u64 = 0;
     let mut i: usize = 0;
-    while i < schemes.len()
+    proof {
+        assert forall|j: nat| j < d.len() implies !#[trigger] bit(0u64, j) by {
+            lemma_bit_zero(j as u64);
+        }
+    }
+    while i < l.len()
         invariant
-            i <= schemes@.len(),
-            forall|k: int| 0 <= k < i ==> scheme_ok(pass, offered@, #[trigger] schemes@[k]),
-        decreases schemes@.len() - i,
+            tab.wf(),
+            d_ok(d),
+            d == tab.d(),
+            i <= l@.len(),
+            forall|j: nat| j < d.len() ==> #[trigger] bit(m, j) == l@.take(i as int).contains(d[j as int]),
+        decreases l@.len() - i,
     {
-        let s = schemes[i];
-        let sha1 = s == RSA_PKCS1_SHA1 || s == DSA_SHA1_RESERVED || s == ECDSA_SHA1;
-        let ok = if pass == 0 {
-            !sha1 && has_u16(offered, s)
-        } else if pass == 1 {
-            has_u16(offered, s)
-        } else {
-            !sha1 || has_u16(offered, s)
-        };
-        if !ok {
-            return false;
+        let x = l[i];
+        let ghost m0 = m;
+        m = tab.mask_add(m, x);
+        proof {
+            let t = l@.take(i as int);
+            assert(l@.take(i + 1) =~= t.push(x));
+            assert forall|j: nat| j < d.len() implies #[trigger] bit(m, j) == l@.take(i + 1).contains(d[j as int]) by {
+                let y = d[j as int];
+                lemma_mask_add(d, m0, x, j);
+                assert(bit(m0, j) == t.contains(y));
+                if t.contains(y) {
+                    let k = choose|k: int| 0 <= k < t.len() && t[k] == y;
+                    assert(t.push(x)[k] == y);
+                }
+                assert(t.push(x)[i as int] == x);
+                if t.push(x).contains(y) && x != y {
+                    let k = choose|k: int| 0 <= k < t.push(x).len() && t.push(x)[k] == y;
+                    assert(t[k] == y);
+                }
+            }
         }
         i += 1;
     }
-    true
+    assert(l@.take(i as int) =~= l@);
+    m
 }
 
-fn select_chain(ch: &ClientHello, cfg: &ServerConfig, pass: u8) -> (r: Option<usize>)
+/// `rfc_select_chain` over the parsed ClientHello's lists.
+fn select_chain(ch: &ClientHello, cfg: &ServerConfig) -> (r: Option<usize>)
     ensures
-        r == (match scan_chain(cfg@, ch@, pass, 0) {
-            Some(i) => Some(i as usize),
-            None => None::<usize>,
-        }),
-        r matches Some(i) ==> i < cfg@.len() && scan_chain(cfg@, ch@, pass, 0) == Some(i as nat),
+        match r {
+            Some(x) => rfc_select_chain(cfg@, ch@) == Some(x as nat) && x < cfg@.len(),
+            None => rfc_select_chain(cfg@, ch@) is None,
+        },
 {
-    let offered = match &ch.sig_algs_cert {
-        Some(s) => s,
-        None => &ch.sig_algs,
-    };
     proof {
+        use_type_invariant(cfg);
+        cfg.lemma_caps();
         assert(ch.sig_algs.deep_view() =~= ch.sig_algs@);
         if let Some(s) = &ch.sig_algs_cert {
             assert(s.deep_view() =~= s@);
         }
-        assert(offered@ == cert_offered(ch@));
     }
-    let mut i: usize = 0;
-    while i < cfg.chains.len()
-        invariant
-            i <= cfg@.len(),
-            offered@ == cert_offered(ch@),
-            scan_chain(cfg@, ch@, pass, 0) == scan_chain(cfg@, ch@, pass, i as nat),
-        decreases cfg@.len() - i,
-    {
-        let c = &cfg.chains[i];
-        assert(cfg@[i as int] == c@);
-        let usable = has_u16(&ch.sig_algs, key_scheme_of(&c.key));
-        let fits = schemes_ok(&c.chain_schemes, offered, pass);
-        assert(cfg@[i as int].chain_schemes == c.chain_schemes@);
-        assert(offered@ == cert_offered(ch@));
-        if usable && fits {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+    let sa = mask_of(cfg.schemes(), &ch.sig_algs);
+    let o = match &ch.sig_algs_cert {
+        Some(s) => mask_of(cfg.schemes(), s),
+        None => sa,
+    };
+    select_chain_m(cfg, sa, o, Ghost(ch@))
 }
 
 fn first_p256(ks: &Vec<KeyShareEntry>) -> (r: Option<usize>)
@@ -594,18 +590,11 @@ pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: R
     if !h3 {
         return Err(ALERT_NO_APPLICATION_PROTOCOL);
     }
-    let i = match select_chain(ch, cfg, 0) {
+    let i = match select_chain(ch, cfg) {
         Some(i) => i,
-        None => match select_chain(ch, cfg, 1) {
-            Some(i) => i,
-            None => match select_chain(ch, cfg, 2) {
-                Some(i) => i,
-                None => return Err(ALERT_HANDSHAKE_FAILURE),
-            },
-        },
+        None => return Err(ALERT_HANDSHAKE_FAILURE),
     };
-    let scheme = key_scheme_of(&cfg.chains[i].key);
-    assert(cfg@[i as int] == cfg.chains@[i as int]@);
+    let scheme = cfg.key_scheme_at(i);
     let g = match &ch.groups {
         Some(gs) => {
             assert(gs.deep_view() =~= gs@);

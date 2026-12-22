@@ -1248,7 +1248,7 @@ pub closed spec fn mem_conn() -> nat {
 }
 
 pub closed spec fn mem_tables() -> nat {
-    0xab_0000
+    0x9e_0000
 }
 
 #[allow(non_snake_case)]
@@ -1259,7 +1259,7 @@ pub open spec fn MEM_TOTAL() -> nat {
 /// The closed constants' values, for `compose` (T7's and T8's sums).
 pub proof fn lemma_theorem_mem_values()
     ensures
-        mem_tables() == 0xab_0000,
+        mem_tables() == 0x9e_0000,
         mem_conn() == quictls::api::mem_qs(),
         n_max() == 0x100_0000,
 {
