@@ -18,3 +18,8 @@ pub mod sql;
 pub mod stmt;
 pub mod text;
 pub mod weight;
+
+/// The program in `docs/db/README.md`, compiled and run by `cargo test`.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/db/README.md")]
+pub struct Readme;

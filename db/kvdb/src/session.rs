@@ -1325,7 +1325,7 @@ impl<D: Disk> Sql<D> {
         }
     }
 
-    /// Runs the text of one statement on connection `c`; `params` are the values of `?1`, `?2` and so on.
+    /// Runs the text of one statement on connection `c`; `params` are the values of `$1`, `$2` and so on.
     pub fn run(&mut self, c: usize, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, Fail>)
         requires
             old(self).inv(),
