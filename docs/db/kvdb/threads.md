@@ -70,6 +70,8 @@ they belong. Reads of what is in memory go on; the database still answers from i
 needs more than that quarter. What a checkpoint must read is read before it writes; if that fails the log stays as it is, the commits are durable, and the commit that needs the room says what is wrong. `reads_beside_a_checkpoint`
 stops the device in the middle of a checkpoint until others have read.
 
+**A scrub beside others** (`Db::check`) lets go of the database after every 64 pages, so a commit waits for that many reads at most; while a flush is out it waits, as other reads of the device do.
+
 Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
 The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.

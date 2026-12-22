@@ -125,6 +125,30 @@ fn sync_after_lazy_before_new() {
     assert_eq!(has(c.image(), b"early"), Some(b"v".to_vec()));
 }
 
+/// A scrub beside commits whose flushes are slow never sees `Busy`, and nothing damaged.
+#[test]
+fn a_scrub_beside_commits() {
+    within(60, || {
+        let (db, c) = raw();
+        c.slow_us.store(3000, SeqCst);
+        let g = Db::new(db).ok().unwrap();
+        thread::scope(|s| {
+            for w in 0..3u8 {
+                let g = g.clone();
+                s.spawn(move || for i in 0..60u8 {
+                    let mut t = g.begin().unwrap();
+                    t.put(&[w, i], &[i; 2000]).unwrap();
+                    t.commit().unwrap();
+                });
+            }
+            for _ in 0..40 {
+                assert_eq!(g.check().unwrap().0, []);
+            }
+        });
+        assert_eq!(g.check().unwrap().0, []);
+    });
+}
+
 /// After `commit` is Ok, what is flushed has it and all it read. Mixed with lazies, readers, dropped ones, syncs.
 #[test]
 fn ok_is_durable() {

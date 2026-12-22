@@ -30,7 +30,7 @@ use dbpager::store::{gave_up, open_calls};
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
-use dbspec::seams::{Chunk, DbError};
+use dbspec::seams::{Chunk, DbError, Scrub};
 #[cfg(verus_only)]
 use dbspec::seams::{ends, goes_on, opt_view, pair_view, pairs_view};
 #[allow(unused_imports)]
@@ -515,6 +515,36 @@ impl<D: Disk> Database<D> {
             return Err(Error::Busy);
         }
         self.enter_txn(t)
+    }
+
+    /// One step of a scrub: the next `n` pages in use from `from` on are read from the device, whatever is in memory, each with the table that says
+    /// which version it should be. Begin with 0 and go on with `next` until it is `None`; between two steps the database can do all else.
+    /// Every page covered is in the list `bad`, or was found as it was committed (`TreeKv::scrubbed`, `Pager::scrubbed`). It changes nothing.
+    ///
+    /// Not read are the blocks of the log and of the header. So of the pages that the log still has, `logged` of them, only what is in memory is
+    /// known to be right; a checkpoint moves them to the file.
+    pub fn check(&self, from: u64, n: u64) -> (r: Result<Scrub, Error>)
+        ensures
+            r matches Err(e) ==> self.refusal_out() == Some(e),
+            r matches Ok(s) ==> {
+                &&& self.refusal_out() is None
+                &&& self.db().scrubbed(from, s)
+                &&& s.bad@.len() > 0 ==> self.db().faulty()
+            },
+    {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        if self.is_lent() {
+            return Err(Error::Busy);
+        }
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            Some(d) => Ok(d.check(from, n)),
+            None => Err(Error::Closed),
+        }
     }
 
     /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.

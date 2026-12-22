@@ -5,7 +5,7 @@ use db_query::exec::Out;
 use db_query::sem::SqlErr;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
-use dbspec::seams::DbError;
+use dbspec::seams::{Damage, DbError, Harm, Place};
 use std::io::{self, Write};
 
 /// How rows are written.
@@ -92,6 +92,18 @@ fn sql_error(e: &SqlErr) -> &'static str {
         SqlErr::Aggregate => "Aggregate: an aggregate where none can be",
         SqlErr::NotGrouped => "NotGrouped: a column neither grouped nor in an aggregate",
         SqlErr::TxnControl => "TxnControl: no transaction is open, or one is already",
+    }
+}
+
+/// A line for one damaged block.
+pub fn damage(d: &Damage) -> String {
+    let what = match d.kind {
+        Harm::Unreadable => "cannot be read",
+        Harm::Wrong => "has a wrong checksum or is an old version",
+    };
+    match d.place {
+        Place::Page(p) => format!("page {p} {what}"),
+        Place::Table(p) => format!("the table of pages {p} to {} {what}", p + 507),
     }
 }
 

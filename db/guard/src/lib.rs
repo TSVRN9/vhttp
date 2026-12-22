@@ -7,8 +7,12 @@ use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
 use dbkv::copy::{Copier, Stop};
 use dbkv::shared;
+use dbspec::seams::Damage;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
+
+/// The pages `Db::check` reads before it lets others go on.
+const STEP: u64 = 64;
 
 /// One database and the gate before it.
 struct Inner<D: Disk> {
@@ -234,6 +238,19 @@ impl<D: Disk> Clone for Db<D> {
 impl<D: Disk> Db<D> {
     pub fn new(db: Database<D>) -> Result<Self, Error> {
         Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), air: Mutex::new(Air { commits: 1, ..Air::default() }), news: Condvar::new(), stuck: AtomicBool::new(false) })))
+    }
+
+    /// Reads every page in use from the device and returns the damaged ones, and how many pages were not read since the log still has them
+    /// (`Database::check`): with an empty list all others were read as they were committed. Others go on meanwhile: it lets go of the database after every `STEP` pages, and waits while a flush is out.
+    pub fn check(&self) -> Result<(Vec<Damage>, u64), Error> {
+        let (mut bad, mut logged, mut from) = (Vec::new(), 0, Some(0));
+        while let Some(p) = from {
+            let s = self.0.pass_read(|| self.0.db.check(p, STEP))?;
+            bad.extend(s.bad);
+            logged += s.logged;
+            from = s.next;
+        }
+        Ok((bad, logged))
     }
 
     /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.

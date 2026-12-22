@@ -385,6 +385,44 @@ impl<D: Disk> Pager<D> {
         self.vol.keep(pages)
     }
 
+    /// `s` is a step of a scrub that began at `from`: each committed page from there to where the next step begins, or to the last one in
+    /// use, is in the list or was found as it was committed: on the device, or in memory if the log has it (`Scrub::logged`).
+    pub open spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        &&& s.next matches Some(k) ==> from < k < self.used_to()
+        &&& checked(self.pgs(), from as int, if s.next is Some { s.next->0 as int } else { self.used_to() }, s.bad@, s.got@)
+    }
+
+    /// The committed pages in use, those on the free list too, are below this.
+    pub closed spec fn used_to(&self) -> int {
+        self.m0.hwm as int
+    }
+
+    /// Looks at `n` pages from `from` on, one at least (`Vol::check`).
+    pub fn check(&self, from: u64, n: u64) -> (r: Scrub)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+        ensures
+            self.scrubbed(from, r),
+            r.bad@.len() > 0 ==> self.faulty(),
+    {
+        let end = self.m0.hwm;
+        if from >= end {
+            return Scrub { next: None, bad: Vec::new(), logged: 0, got: Ghost(Map::empty()) };
+        }
+        let hi = if n < end - from {
+            from + if n == 0 { 1 } else { n }
+        } else {
+            end
+        };
+        proof {
+            lemma_formed_whole(self.vol.pgs(), self.m0, self.fl0@);
+        }
+        let (bad, logged, got) = self.vol.check(from, hi);
+        Scrub { next: if hi < end { Some(hi) } else { None }, bad, logged, got }
+    }
+
     pub fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

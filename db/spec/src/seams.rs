@@ -49,7 +49,7 @@ pub enum DbError {
 
 /// What is wrong with a block that was read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
+pub enum Harm {
     /// The device gave nothing.
     Unreadable,
     /// The checksum does not fit, or a sound block is not the version it should be: lost, old, or from elsewhere.
@@ -67,7 +67,20 @@ pub enum Place {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Damage {
     pub place: Place,
-    pub kind: Kind,
+    pub kind: Harm,
+}
+
+/// One step of a scrub, a look at what the device holds beside all other work.
+pub struct Scrub {
+    /// Where the next one begins; `None`: that was the last page in use.
+    pub next: Option<u64>,
+    /// What is not as it was committed.
+    pub bad: Vec<Damage>,
+    /// How many of the pages are in the log since the last checkpoint. Of them only what is in memory was looked at: their place in the file does not
+    /// count yet, and the log's blocks are not read.
+    pub logged: u64,
+    /// The pages, as they were found.
+    pub got: Ghost<Map<u64, Bytes>>,
 }
 
 /// One write as code: `Some(v)` puts, `None` deletes.
@@ -423,6 +436,21 @@ pub trait Kv: Sized {
                 &&& final(self).synced() == old(self).view()
             },
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    ;
+
+    /// What a step of a scrub from `from` on says of what is committed: each page it covers is in the list, or was read as it should be.
+    spec fn scrubbed(&self, from: u64, s: Scrub) -> bool;
+
+    /// The next `n` pages in use from `from` on, read from the device and not from memory. Begin with 0, and go on with `next`; between two steps
+    /// anything else may be done. A list that is not empty is only of a device that may fail.
+    fn check(&self, from: u64, n: u64) -> (r: Scrub)
+        requires
+            self.wf(),
+            !self.dead(),
+            self.lent() is None,
+        ensures
+            self.scrubbed(from, r),
+            r.bad@.len() > 0 ==> self.faulty(),
     ;
 
     /// Keeps about `pages` pages in memory from now on, if it keeps any.

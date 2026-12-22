@@ -1208,6 +1208,14 @@ impl<D: Disk> Kv for TreeKv<D> {
         a.flushed(&b, ok)
     }
 
+    closed spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        self.p.scrubbed(from, s)
+    }
+
+    fn check(&self, from: u64, n: u64) -> (r: Scrub) {
+        self.p.check(from, n)
+    }
+
     fn keep(&self, pages: usize) {
         self.p.keep(pages)
     }
