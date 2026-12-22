@@ -1,8 +1,5 @@
 //! HTTP/3 frame layout and the SETTINGS / GOAWAY payloads (RFC 9114 §7): RFC-transcribed
 //! specs, executable codec, and proofs that the two agree.
-// Used only in ghost code, which a plain `cargo build` erases.
-#[allow(unused_imports)]
-use vest_lib::core::spec::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
