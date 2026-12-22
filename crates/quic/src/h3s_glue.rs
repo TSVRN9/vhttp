@@ -929,7 +929,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_h3_cost_values();
             assert(x_open_datagram(d@.len()) + x_conn_rx(d@.len() as nat) + x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
-                    x_open_datagram(d@.len()) == 0x3200 * d@.len() + 1,
+                    x_open_datagram(d@.len()) == 0x3A00 * d@.len() + 1,
                     x_conn_rx(d@.len() as nat) == 0x4700 * d@.len() + 0x3_0000,
                     x_conn(d@.len() as nat) == 0x20 * d@.len() + 0xC000,
                     x_h3s_bytes(d@.len() as nat, 0) == 0x1_6000 * (d@.len() + 1) + x_h3s_call(0),

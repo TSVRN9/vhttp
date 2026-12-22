@@ -14,6 +14,7 @@ use tls::codes::{HRR_RANDOM, MAX_HS_BODY};
 use tls::config::ServerConfig;
 use tls::flight::{Level, TlsEvent};
 use tls::server::{ServerHandshake, EV_CAP};
+use vstd::prelude::Tracked;
 
 struct Counting;
 
@@ -432,7 +433,7 @@ fn feed(
 
 /// A fresh handshake on `cfg` fed the ClientHello `msg` in the pieces between `cuts`.
 fn run_ch(cfg: &ServerConfig, msg: &[u8], cuts: &[usize], tag: &'static str) -> (Vec<Call>, Out) {
-    let mut hs = ServerHandshake::new(cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(cfg, TP.to_vec(), Tracked::assume_new());
     let mut calls = Vec::new();
     // the test's event list sized up front, so a push in the test helper `on_crypto_vec` never grows it
     let mut ev = Vec::with_capacity(2 * EV_CAP);
@@ -572,7 +573,7 @@ fn ch_random_splits_equal() {
 #[test]
 fn finished_long_length_bytewise() {
     let cfg = cfg64();
-    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
     let mut ev = Vec::new();
     let mut calls = Vec::new();
     let ch = base(Share::P256);
@@ -651,7 +652,7 @@ fn hrr_ch2_bytewise() {
             }
             let ch2 = join_ch(&h, &e);
             let name = format!("CH2 {field}{}", if late_error { " + decode error" } else { "" });
-            let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+            let mut hs = ServerHandshake::new_b(&cfg, TP.to_vec(), Tracked::assume_new());
             let mut calls = Vec::new();
             let mut ev = Vec::new();
             assert_eq!(feed(&mut hs, Level::Initial, &ch1, &[], true, "ch1", &mut calls, &mut ev), Ok(()));

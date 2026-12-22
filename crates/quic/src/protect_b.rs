@@ -139,14 +139,14 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
     requires
         protect_ok(p@),
         out_packet_len(p@) <= MAX_DATAGRAM,
-        old(bud).n() >= c_pkt_codec(),
+        old(bud).n() >= c_pkt_codec() + c_seal_ct(out_packet_len(p@)),
     ensures
         r.0@ == rfc_protect_g(p@, k@, kp),
         rfc_protect_g(p@, k@, kp).len() == out_packet_len(p@),
         r.0@.len() == out_packet_len(p@),
         out_packet_len(p@) >= 1,
         r.1@ <= c_seal_ct(out_packet_len(p@)),
-        old(bud).n() - final(bud).n() <= c_pkt_codec(),
+        old(bud).n() - final(bud).n() <= c_pkt_codec() + c_seal_ct(out_packet_len(p@)),
 {
     hide(spec_aes128_encrypt);
     hide(gctr);
@@ -173,7 +173,7 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
             lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
         }
     }
-    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t, Tracked(bud));
     proof {
         let n = pv.pn_len as nat;
         assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
@@ -202,20 +202,14 @@ pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bu
     proof {
         // the packet number and payload the sample needs, the tag and the first byte
         assert(t >= 21);
-        assert(c_pkt_codec() <= c_protect_len() * t) by (nonlinear_arith)
-            requires
-                t >= 21;
-    }
-    let (r, _) = protect_bytes_b(p, k, false, Tracked(bud));
-    let tl = r.len();
-    proof {
-        lemma_protect_g(p@, k@, false);
         assert(c_pkt_codec() + 1301 * t + 240000 + t <= c_protect_len() * t) by (nonlinear_arith)
             requires
                 t >= 21;
     }
-    // the CT root's work, `c_seal_ct(t)`
-    tick(Tracked(bud), 1301 * (tl as u64) + 240000);
+    let (r, _) = protect_bytes_b(p, k, false, Tracked(bud));
+    proof {
+        lemma_protect_g(p@, k@, false);
+    }
     let _ = out.push_slice_b(r.as_slice(), Tracked(bud));
 }
 

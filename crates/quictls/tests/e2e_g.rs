@@ -268,7 +268,7 @@ impl Client {
             odcid,
             scid: qc::C1,
             dcid: odcid.to_vec(),
-            keys: [Some(swapped(initial_keys(&odcid))), None, None],
+            keys: [Some(swapped(initial_keys(&odcid, Tracked::assume_new()))), None, None],
             pn: [0; 3],
             rx: Default::default(),
             tx_off: [0; 3],
@@ -292,15 +292,15 @@ impl Client {
                 Some(KeyChange::Handshake { .. }) => {
                     self.level = Level::Handshake;
                     self.keys[1] = Some(KeyPair {
-                        rx: packet_keys(&self.log.get("SERVER_HANDSHAKE_TRAFFIC_SECRET")),
-                        tx: packet_keys(&self.log.get("CLIENT_HANDSHAKE_TRAFFIC_SECRET")),
+                        rx: packet_keys(&self.log.get("SERVER_HANDSHAKE_TRAFFIC_SECRET"), Tracked::assume_new()),
+                        tx: packet_keys(&self.log.get("CLIENT_HANDSHAKE_TRAFFIC_SECRET"), Tracked::assume_new()),
                     });
                 },
                 Some(KeyChange::OneRtt { .. }) => {
                     self.level = Level::OneRtt;
                     self.keys[2] = Some(KeyPair {
-                        rx: packet_keys(&self.log.get("SERVER_TRAFFIC_SECRET_0")),
-                        tx: packet_keys(&self.log.get("CLIENT_TRAFFIC_SECRET_0")),
+                        rx: packet_keys(&self.log.get("SERVER_TRAFFIC_SECRET_0"), Tracked::assume_new()),
+                        tx: packet_keys(&self.log.get("CLIENT_TRAFFIC_SECRET_0"), Tracked::assume_new()),
                     });
                 },
                 None => return,
@@ -334,7 +334,7 @@ impl Client {
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
+        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v, Tracked::assume_new());
         v
     }
 
@@ -409,7 +409,7 @@ impl Client {
         vec![self.dgram(parts)]
     }
 
-    /// A client-side opener (preflight C3): `open_datagram` parses frames as a server does and
+    /// A client-side opener (preflight C3): `open_datagram_b` parses frames as a server does and
     /// rejects HANDSHAKE_DONE. CRYPTO goes in order to rustls.
     pub fn absorb(&mut self, d: &[u8]) -> Vec<(PacketKind, Vec<Frame>)> {
         let mut res = Vec::new();
@@ -434,14 +434,14 @@ impl Client {
                 Some(k) => k.rx,
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
-            let u = remove_hp(pkt, o, &k.hp).0;
+            let u = remove_hp(pkt, o, &k.hp, Tracked::assume_new()).0;
             let n = (u[0] & 3) as usize + 1;
             let mut t = 0u64;
             for b in &u[o..o + n] {
                 t = t << 8 | *b as u64;
             }
             let pn = decode_pn(self.largest[idx(l)], t, n as u8);
-            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..]).expect("server packet opens");
+            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..], Tracked::assume_new()).expect("server packet opens");
             self.largest[idx(l)] = Some(self.largest[idx(l)].map_or(pn, |x| x.max(pn)));
             let mut frames = Vec::new();
             let mut p = 0;

@@ -1,4 +1,5 @@
 use crypto::sha256::{sha256, SHA256_H0, SHA256_K};
+use vstd::prelude::Tracked;
 
 fn h(s: &str) -> Vec<u8> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
@@ -7,12 +8,12 @@ fn h(s: &str) -> Vec<u8> {
 
 #[test]
 fn fips180_examples() {
-    assert_eq!(sha256(b"abc").to_vec(), h("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    assert_eq!(sha256(b"abc", Tracked::assume_new()).to_vec(), h("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
     assert_eq!(
-        sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").to_vec(),
+        sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", Tracked::assume_new()).to_vec(),
         h("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
     );
-    assert_eq!(sha256(b"").to_vec(), h("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    assert_eq!(sha256(b"", Tracked::assume_new()).to_vec(), h("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
 }
 
 // floor(root(x)) by binary search on u128
@@ -55,7 +56,7 @@ fn rustcrypto(m: &[u8]) -> [u8; 32] {
 fn sha256_matches_rustcrypto() {
     for len in 0..=300 {
         let m = pattern(len);
-        assert_eq!(sha256(&m), rustcrypto(&m), "len {len}");
+        assert_eq!(sha256(&m, Tracked::assume_new()), rustcrypto(&m), "len {len}");
     }
 }
 
@@ -90,7 +91,7 @@ fn sha256_1mib() {
     let m = pattern(1 << 20);
     assert!(CALLS.with(|c| c.get()) > c0, "counting allocator not installed");
     let k0 = CALLS.with(|c| c.get());
-    let d = sha256(&m);
+    let d = sha256(&m, Tracked::assume_new());
     let k = CALLS.with(|c| c.get()) - k0;
     assert_eq!(d, rustcrypto(&m));
     assert_eq!(k, 0, "allocator calls");

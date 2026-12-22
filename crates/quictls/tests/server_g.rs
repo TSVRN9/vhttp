@@ -13,7 +13,7 @@ use quic::frame::Frame;
 use quic::header::{parse_long_header, Header, LongType};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::{open_datagram, protect};
+use quic::protect::{open_datagram_b, protect};
 use quic::tp::parse_transport_params;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
@@ -47,7 +47,7 @@ fn cr(offset: usize, data: &[u8]) -> Frame {
 /// A client Initial to `dcid` from `scid`, pn length 4, padded to exactly `len` bytes, under the
 /// Initial keys of `dcid`.
 fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: usize) -> Vec<u8> {
-    let k = initial_keys(dcid).rx;
+    let k = initial_keys(dcid, Tracked::assume_new()).rx;
     let mut padding = 0;
     loop {
         let p = OutPacket {
@@ -61,7 +61,7 @@ fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: 
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &k, &mut v);
+        protect(&p, &k, &mut v, Tracked::assume_new());
         if v.len() == len {
             return v;
         }
@@ -102,8 +102,8 @@ fn id(_: &mut Vec<(u16, Vec<u8>)>) {}
 /// The server's Initial packets in `out`, under S1's Initial keys (a Handshake packet is dropped
 /// for lack of keys).
 fn open_pkts(out: &[u8]) -> Vec<PlainPacket> {
-    let ik = initial_keys(&qc::S1);
-    let rx = open_datagram(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3]);
+    let ik = initial_keys(&qc::S1, Tracked::assume_new());
+    let rx = open_datagram_b(out, &[Some(KeyPair { rx: ik.tx, tx: ik.rx }), None, None], &[None; 3], Tracked::assume_new());
     assert!(rx.error.is_none(), "error {:?}", rx.error);
     for p in &rx.packets {
         assert_eq!(p.kind, PacketKind::Initial);

@@ -484,30 +484,68 @@ pub proof fn lemma_protect_keeps(d: quic::datagram::SpecOutDatagram, keys: Seq<O
 
 // ---- forgetting (RFC 8446 §6, tr-43) ----------------------------------------------------------------------------------
 
+/// The octets of a key pair: two of key, IV and header protection key.
+pub const PAIR_LEN: u64 = 88;
+
+/// The octets of the two 1-RTT secrets.
+pub const SEC_LEN: u64 = 64;
+
+/// What forgetting every key slot and the 1-RTT secrets wipes.
+pub open spec fn x_forget() -> nat {
+    3 * PAIR_LEN as nat + SEC_LEN as nat
+}
+
+/// `KeyPair::wipe` on the budget, one unit an octet.
+pub(super) fn wipe_pair(p: &mut KeyPair, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= PAIR_LEN,
+    ensures
+        final(p)@.rx.key == zeroed(16) && final(p)@.rx.iv == zeroed(12) && final(p)@.rx.hp == zeroed(16),
+        final(p)@.tx.key == zeroed(16) && final(p)@.tx.iv == zeroed(12) && final(p)@.tx.hp == zeroed(16),
+        old(b).n() - final(b).n() == PAIR_LEN,
+{
+    tick(Tracked(b), PAIR_LEN);
+    p.wipe();
+}
+
+/// Two secrets zeroed on the budget, one unit an octet.
+pub(super) fn wipe_sec(p: &mut ([u8; 32], [u8; 32]), Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= SEC_LEN,
+    ensures
+        final(p).0@ == zeroed(32) && final(p).1@ == zeroed(32),
+        old(b).n() - final(b).n() == SEC_LEN,
+{
+    tick(Tracked(b), SEC_LEN);
+    wipe32(&mut p.0);
+    wipe32(&mut p.1);
+}
+
 /// A key slot emptied, its keys zeroed first.
-pub(super) fn forget_pair(k: &mut Option<KeyPair>)
+pub(super) fn forget_pair(k: &mut Option<KeyPair>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= PAIR_LEN,
     ensures
         *final(k) is None,
-    opens_invariants none
-    no_unwind
+        old(b).n() - final(b).n() <= PAIR_LEN,
 {
     if let Some(p) = k {
-        p.wipe();
+        wipe_pair(p, Tracked(b));
         assert(p@.rx.key == zeroed(16) && p@.tx.key == zeroed(16));
     }
     *k = None;
 }
 
 /// The 1-RTT secrets forgotten, zeroed first.
-pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>)
+pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>, Tracked(b): Tracked<&mut Budget>)
+    requires
+        old(b).n() >= SEC_LEN,
     ensures
         *final(k) is None,
-    opens_invariants none
-    no_unwind
+        old(b).n() - final(b).n() <= SEC_LEN,
 {
     if let Some(p) = k {
-        wipe32(&mut p.0);
-        wipe32(&mut p.1);
+        wipe_sec(p, Tracked(b));
         assert(p.0@ == zeroed(32) && p.1@ == zeroed(32));
     }
     *k = None;
@@ -515,9 +553,19 @@ pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>)
 
 // ---- exec ------------------------------------------------------------------------------------------------------------
 
-/// `next_pair`'s and `install_kp`'s key derivations.
-pub open spec fn x_kp_keys() -> nat {
+/// `derive_next`'s charge.
+pub open spec fn x_kp_derive() -> nat {
     2 * x_next_secret() + 2 * x_packet_keys()
+}
+
+/// `next_pair`'s key derivations, and the wipes of its secrets and, once used, of the pair it returns.
+pub open spec fn x_kp_keys() -> nat {
+    x_kp_derive() + SEC_LEN as nat + PAIR_LEN as nat
+}
+
+/// `advance_sec`'s charge: the next secrets and the wipe of the copies they are made in.
+pub open spec fn x_adv() -> nat {
+    2 * x_next_secret() + SEC_LEN as nat
 }
 
 /// The next phase's secrets and keys from `client`'s and `server`'s, the header protection keys `cur`'s (§6.1).
@@ -526,12 +574,12 @@ pub(super) fn derive_next(client: &[u8; 32], server: &[u8; 32], cur: &KeyPair, T
     KeyPair,
 ))
     requires
-        old(b).n() >= x_kp_keys(),
+        old(b).n() >= x_kp_derive(),
     ensures
         (r.0.0@, r.0.1@) == sec_next((client@, server@)),
         r.1@ == keys_of_sec((r.0.0@, r.0.1@), cur@),
         hp_same(cur@, r.1@),
-        old(b).n() - final(b).n() <= x_kp_keys(),
+        old(b).n() - final(b).n() <= x_kp_derive(),
 {
     proof {
         reveal(sec_next);
@@ -550,10 +598,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             kp_ok(self.view()),
             opt_kp_wf(self.kp),
-            old(b).n() >= x_kp_keys(),
+            old(b).n() >= x_kp_derive() + SEC_LEN,
         ensures
             self.view().kp matches Some(k) ==> nn@ == qs_nn(self.view()) && hp_same(k.next, nn@),
-            old(b).n() - final(b).n() <= x_kp_keys(),
+            old(b).n() - final(b).n() <= x_kp_derive() + SEC_LEN,
     {
         match (&self.sec, &self.keys[2]) {
             (Some((c, s)), Some(k)) => {
@@ -568,8 +616,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     }
                     assert(sec_next(self.view().sec->Some_0) == (sn.0@, sn.1@));
                 }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
+                wipe_sec(&mut sn, Tracked(b));
                 assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32));
                 nn
             },
@@ -610,14 +657,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 Some(k) => Some(k.phase),
                 None => None::<bool>,
             },
-            old(b).n() >= 2 * x_next_secret(),
+            old(b).n() >= x_adv(),
         ensures
             *final(self) == (QuicServerG { sec: final(self).sec, ..*old(self) }),
             final(self).view() == (SpecQuicServer {
                 sec: sec_after(k0, old(self).view().kp, old(self).view().sec),
                 ..old(self).view()
             }),
-            old(b).n() - final(b).n() <= 2 * x_next_secret(),
+            old(b).n() - final(b).n() <= x_adv(),
     {
         let flipped = match (&self.kp, p0) {
             (Some(k), Some(p)) => k.phase() != p,
@@ -633,6 +680,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 let mut sn = next_secret(&p.1, Tracked(b));
                 p.0 = cn;
                 p.1 = sn;
+                tick(Tracked(b), SEC_LEN);
                 wipe32(&mut cn);
                 wipe32(&mut sn);
                 assert(cn@ == zeroed(32) && sn@ == zeroed(32));

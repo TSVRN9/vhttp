@@ -1,6 +1,7 @@
 //! The Version Negotiation builder (RFC 9000 §6.1, §17.2.1). It is stateless; the shell
 //! calls it at most once per datagram, which keeps §17.2.1's "no more than one Version
 //! Negotiation packet" true. We never send a Stateless Reset (§10.3).
+use byteq::budget::Budget;
 use vstd::prelude::*;
 
 use crate::codes::*;
@@ -79,10 +80,13 @@ pub open spec fn rfc_version_negotiation(d: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// The Version Negotiation packet answering `datagram`, if it warrants one.
-pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
+pub fn version_negotiation(datagram: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        old(bud).n() >= 510,
     ensures
         r.deep_view() == rfc_version_negotiation(datagram@),
         r matches Some(v) ==> v@.len() <= 521,
+        old(bud).n() - final(bud).n() <= 510,
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
         return None;
@@ -101,9 +105,9 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
             let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
             out.set(0, 0xc0);
             out.set(5, sl as u8);
-            copy_at(&mut out, 6, scid.as_slice());
+            copy_at(&mut out, 6, scid.as_slice(), Tracked(bud));
             out.set(6 + sl, dl as u8);
-            copy_at(&mut out, 7 + sl, dcid.as_slice());
+            copy_at(&mut out, 7 + sl, dcid.as_slice(), Tracked(bud));
             out.set(10 + sl + dl, 1);
             proof {
                 assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0)

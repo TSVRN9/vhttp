@@ -1,5 +1,6 @@
 use crypto::hkdf::{hkdf_expand, hkdf_extract};
 use crypto::hmac::hmac_sha256;
+use vstd::prelude::Tracked;
 
 fn h(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -8,15 +9,15 @@ fn h(s: &str) -> Vec<u8> {
 #[test]
 fn rfc4231_hmac() {
     assert_eq!(
-        hmac_sha256(&[0x0b; 20], b"Hi There").to_vec(),
+        hmac_sha256(&[0x0b; 20], b"Hi There", Tracked::assume_new()).to_vec(),
         h("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
     );
     assert_eq!(
-        hmac_sha256(b"Jefe", b"what do ya want for nothing?").to_vec(),
+        hmac_sha256(b"Jefe", b"what do ya want for nothing?", Tracked::assume_new()).to_vec(),
         h("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
     );
     assert_eq!(
-        hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First").to_vec(),
+        hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First", Tracked::assume_new()).to_vec(),
         h("60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
     );
 }
@@ -24,26 +25,26 @@ fn rfc4231_hmac() {
 #[test]
 fn rfc5869_hkdf() {
     let ikm = [0x0b; 22];
-    let prk = hkdf_extract(&h("000102030405060708090a0b0c"), &ikm);
+    let prk = hkdf_extract(&h("000102030405060708090a0b0c"), &ikm, Tracked::assume_new());
     assert_eq!(prk.to_vec(), h("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"));
     assert_eq!(
-        hkdf_expand(&prk, &h("f0f1f2f3f4f5f6f7f8f9"), 42),
+        hkdf_expand(&prk, &h("f0f1f2f3f4f5f6f7f8f9"), 42, Tracked::assume_new()),
         h("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865")
     );
-    let prk = hkdf_extract(&[], &ikm);
+    let prk = hkdf_extract(&[], &ikm, Tracked::assume_new());
     assert_eq!(prk.to_vec(), h("19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"));
     assert_eq!(
-        hkdf_expand(&prk, &[], 42),
+        hkdf_expand(&prk, &[], 42, Tracked::assume_new()),
         h("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
     );
-    assert_eq!(hkdf_extract(&[0u8; 32], &ikm), prk);
+    assert_eq!(hkdf_extract(&[0u8; 32], &ikm, Tracked::assume_new()), prk);
 }
 
 #[test]
 fn hkdf_expand_lengths() {
     let prk = h("19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04");
-    assert!(hkdf_expand(&prk, &[], 0).is_empty());
-    let big = hkdf_expand(&prk, &[], 8160);
+    assert!(hkdf_expand(&prk, &[], 0, Tracked::assume_new()).is_empty());
+    let big = hkdf_expand(&prk, &[], 8160, Tracked::assume_new());
     assert_eq!(big.len(), 8160);
     assert_eq!(
         big[..42],
@@ -65,7 +66,7 @@ fn hmac_matches_rustcrypto() {
             let mut m = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(&key).unwrap();
             m.update(&msg);
             let want: [u8; 32] = m.finalize().into_bytes().into();
-            assert_eq!(hmac_sha256(&key, &msg), want, "key {klen} msg {mlen}");
+            assert_eq!(hmac_sha256(&key, &msg, Tracked::assume_new()), want, "key {klen} msg {mlen}");
         }
     }
 }
@@ -76,16 +77,16 @@ fn hkdf_matches_rustcrypto() {
     for slen in 0..=130 {
         let salt = pattern(slen, 5);
         let want: [u8; 32] = hkdf::Hkdf::<sha2::Sha256>::extract(Some(&salt), &ikm).0.into();
-        assert_eq!(hkdf_extract(&salt, &ikm), want, "salt {slen}");
+        assert_eq!(hkdf_extract(&salt, &ikm, Tracked::assume_new()), want, "salt {slen}");
     }
-    let prk = hkdf_extract(b"salt", &ikm);
+    let prk = hkdf_extract(b"salt", &ikm, Tracked::assume_new());
     let k = hkdf::Hkdf::<sha2::Sha256>::from_prk(&prk).unwrap();
     for len in [0, 1, 31, 32, 33, 64, 65, 8159, 8160] {
         for ilen in [0, 1, 300] {
             let info = pattern(ilen, 13);
             let mut want = vec![0u8; len];
             k.expand(&info, &mut want).unwrap();
-            assert_eq!(hkdf_expand(&prk, &info, len), want, "len {len} info {ilen}");
+            assert_eq!(hkdf_expand(&prk, &info, len, Tracked::assume_new()), want, "len {len} info {ilen}");
         }
     }
 }

@@ -366,13 +366,15 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], e: u64, m: &[u8; 32]) -
 }
 
 /// The Retry Integrity Tag of pseudo-packet `w` (RFC 9001 §5.8), with its work.
-pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn integrity_tag(w: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(bud).n() >= 0x7_0000,
         8 <= w@.len() <= 131,
     ensures
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
         r.0@.len() == 16,
         r.1@ <= 0x7_0000,
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_gcm_seal);
     let key: [u8; 16] = [
@@ -386,7 +388,9 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         assert(w@.take(n as int) =~= w@);
         assert(w@.skip(n as int) =~= Seq::<u8>::empty());
     }
-    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3);
+    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3, Tracked(bud));
+    // the tag's buffer and copy
+    tick(Tracked(bud), 32);
     let mut tag: Vec<u8> = Vec::with_capacity(16);
     put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
     assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));
@@ -404,21 +408,23 @@ impl RetryKey {
     }
 
     /// The HMAC a token for `odcid` from `addr` expiring at `e` carries.
-    fn mac(&self, e: u64, addr: &[u8], odcid: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+    fn mac(&self, e: u64, addr: &[u8], odcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
         requires
+            old(b).n() >= 1679,
             addr@.len() <= 32,
             odcid@.len() <= 20,
         ensures
             r.0@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
             // 3 * (32 + 61) + 1400: the key and an input of at most 8 + 21 + 32 bytes
             r.1@ <= 1679,
+            final(b).n() == old(b).n() - r.1@,
     {
         let mut m: Vec<u8> = Vec::with_capacity(9 + odcid.len() + addr.len());
         put_be64(e, &mut m);
         put_lv(odcid, &mut m);
         put_slice(addr, &mut m);
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
-        hmac_sha256_work(self.key.as_slice(), m.as_slice())
+        hmac_sha256_work(self.key.as_slice(), m.as_slice(), Tracked(b))
     }
 
     /// `token_valid`: the original DCID `token` carries, if it is ours for `addr` and unexpired.
@@ -452,10 +458,9 @@ impl RetryKey {
         if now >= e {
             return None;
         }
-        let (m, Ghost(w)) = self.mac(e, addr, o.as_slice());
-        // the HMAC, the copies (its input's 61 bytes and the DCID's 20 at most) and the compare's 32
-        assert(w + 113 <= 2048);
-        tick(Tracked(b), 2048);
+        let (m, _) = self.mac(e, addr, o.as_slice(), Tracked(b));
+        // the copies (the MAC's input's 61 bytes and the DCID's 20 at most) and the compare's 32
+        tick(Tracked(b), 113);
         if mac_eq(&m, vstd::slice::slice_subrange(token, 9 + ol, n)) {
             Some(o)
         } else {
@@ -516,14 +521,13 @@ impl AdmissionApi for RetryKey {
             lemma_conn_cost_values();
         }
         let e = now + 10_000_000;
-        let (m, Ghost(wm)) = self.mac(e, addr, odcid);
+        let (m, _) = self.mac(e, addr, odcid, Tracked(b));
         let w = pseudo_packet(dcid, scid, odcid, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
-        let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
-        // the MAC, the seal, and the copies: the MAC's input (61 bytes at most), `w` (131) and the tag (16); the two into
+        let (tag, _) = integrity_tag(w.as_slice(), Tracked(b));
+        // the copies, besides the MAC and the seal: the MAC's input (61 bytes at most), `w` (131) and the tag (16); the two into
         // `out` pay their own
-        assert(wm + ws + 1024 <= 0x8_0000);
-        tick(Tracked(b), 0x8_0000);
+        tick(Tracked(b), 1024);
         proof {
             assert(w@.skip(1 + odcid@.len() as int) =~= h);
             assert(be64(e).len() == 8);

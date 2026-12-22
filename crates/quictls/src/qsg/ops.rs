@@ -161,8 +161,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn initiate_kp(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_call(old(self).s.mem_len()) + x_kp_keys() + quic::api::cost::x_conn(0) + 2
-                * crate::keys::x_next_secret(),
+            old(b).n() >= x_h3s_call(old(self).s.mem_len()) + x_kp_keys() + quic::api::cost::x_conn(0) + x_adv(),
         ensures
             final(self).s == old(self).s,
             final(self).tls == old(self).tls,
@@ -172,7 +171,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(final(self).view()),
             final(self).view() == qs_initiate(old(self).view(), now),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).s.mem_len()) + x_kp_keys() + quic::api::cost::x_conn(0)
-                + 2 * crate::keys::x_next_secret(),
+                + x_adv(),
     {
         let ghost v0 = self.view();
         proof {
@@ -197,7 +196,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             None => {},
         }
-        nn.wipe();
+        wipe_pair(&mut nn, Tracked(b));
         assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         proof {
@@ -780,10 +779,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         // The packet keys and 1-RTT secrets go zeroed (RFC 8446 §6, tr-43); the key phase zeroes its own (`KeyPhase`'s Drop).
         let mut g = self;
-        forget_pair(&mut g.keys[0]);
-        forget_pair(&mut g.keys[1]);
-        forget_pair(&mut g.keys[2]);
-        forget_sec(&mut g.sec);
+        forget_pair(&mut g.keys[0], Tracked(b));
+        forget_pair(&mut g.keys[1], Tracked(b));
+        forget_pair(&mut g.keys[2], Tracked(b));
+        forget_sec(&mut g.sec, Tracked(b));
         let QuicServerG { s, tls, .. } = g;
         s.drop_empty(Tracked(b));
         tls.drop_empty(Tracked(b));

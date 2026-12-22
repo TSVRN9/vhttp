@@ -400,7 +400,7 @@ pub fn refeed_one_rtt_b(
     }
 }
 
-/// `transmit` on the budget: one `poll_transmit_b` (`c_tx()`).
+/// `transmit` on the budget: one `poll_transmit_b` (`c_tx()`) and the datagram's protection.
 #[verifier::spinoff_prover]
 pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(bud): Tracked<
     &mut Budget,
@@ -409,7 +409,7 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
         old(c).wf(),
         old(c).settled(),
-        old(bud).n() >= c_tx(),
+        old(bud).n() >= c_tx() + crate::protect_b::c_protect_byte() * MAX_DATAGRAM,
     ensures
         final(c).wf(),
         final(c).settled(),
@@ -428,7 +428,7 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         drained_kept(*final(c), *old(c)),
         // The caller's loop until None ends.
         r is Some ==> final(c).poll_left() < old(c).poll_left(),
-        old(bud).n() - final(bud).n() <= c_tx(),
+        old(bud).n() - final(bud).n() <= c_tx() + crate::protect_b::c_protect_byte() * MAX_DATAGRAM,
 {
     out.clear();  // std's `Vec::clear` (cost-charge's NOT_COSTS), not `RangeSet::clear`
     let d = match c.poll_transmit_b(now, Tracked(bud)) {
@@ -440,7 +440,12 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
             lemma_wf_protect_ok(d@.packets[i], c.sent(d@.packets[i].kind).largest_acked_spec());
         }
     }
-    protect_datagram(&d, keys, out);
+    assert(crate::protect_b::c_protect_byte() * out_datagram_len(d@) <= crate::protect_b::c_protect_byte() * MAX_DATAGRAM)
+        by (nonlinear_arith)
+        requires
+            out_datagram_len(d@) <= MAX_DATAGRAM,
+    ;
+    protect_datagram(&d, keys, out, Tracked(bud));
     assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));
     Some(d.path)
 }

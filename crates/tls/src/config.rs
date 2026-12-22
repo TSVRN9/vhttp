@@ -2,6 +2,7 @@
 //!
 //! The key half of `ServerConfig::wf()` is established by the trusted PKCS#8 loader in the shell
 //! (TRUSTED.md); the chain-size half is checked here by `build_config`.
+use byteq::budget::Budget;
 use crate::codes::*;
 use crate::server_msgs::*;
 #[allow(unused_imports)] // spec-only under plain cargo
@@ -336,14 +337,17 @@ pub(crate) fn key_scheme_of(k: &SigningKey) -> (r: u16)
 
 /// The signing key for the P-256 scalar `d` and its public point, or `None` unless
 /// `1 <= d <= n - 1` (the range `ServerConfig::wf` needs; `p256_public_key` checks it).
-pub fn p256_signing_key(d: [u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
+pub fn p256_signing_key(d: [u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
+    requires
+        old(bud).n() >= c_p256_public_key(),
     ensures
         r.0 is Some <==> scalar_valid(d@),
         r.0 matches Some((k, q)) ==> k@ == SpecSigningKey::EcdsaP256(d@) && key_wf(k@)
             && spec_p256_public_key(d@) == Some(q@),
         r.1@ == (if r.0 is Some { c_p256_public_key() } else { 0 }),
+        final(bud).n() == old(bud).n() - r.1@,
 {
-    let (q, w) = p256_public_key(&d);
+    let (q, w) = p256_public_key(&d, Tracked(bud));
     match q {
         None => (None, w),
         Some(q) => (Some((SigningKey::EcdsaP256(d), q)), w),

@@ -98,17 +98,19 @@ proof fn lemma_pt_pos(p: crate::datagram::SpecOutPacket)
 }
 
 /// The unprotected first byte's Key Phase bit and the decoded packet number (`kp_bit`, `kp_pn`).
-fn peek(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>) -> (r: (bool, u64))
+fn peek(pkt: &[u8], o: usize, hp: &[u8; 16], largest: Option<u64>, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, u64))
     requires
+        old(b).n() >= 36290 + pkt@.len(),
         o >= 1,
         o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
         !pn_exhausted(largest),
     ensures
         r.0 == kp_bit(pkt@, o as nat, hp@),
         r.1 == kp_pn(pkt@, o as nat, hp@, largest),
+        old(b).n() - final(b).n() <= 36290 + pkt@.len(),
 {
     hide(rfc_decode_pn);
-    let (u, _) = remove_hp(pkt, o, hp);
+    let (u, _) = remove_hp(pkt, o, hp, Tracked(b));
     let ghost uv = u@;
     assert(uv == unmasked(pkt@, o as nat, hp@));
     let b0 = u[0];
@@ -319,13 +321,42 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
         ;
     }
     let (r, _) = protect_bytes_b(p, k, kp, Tracked(b));
-    let tl = r.len();
-    // the CT root's work, `c_seal_ct(t)`
-    tick(Tracked(b), 1301 * (tl as u64) + 240000);
     let _ = out.push_slice_b(r.as_slice(), Tracked(b));
 }
 
 impl KeyPhase {
+    /// `open_1rtt`'s first half: the packet opened with the keys its Key Phase bit and packet number select.
+    fn open_sel(&self, pkt: &[u8], o: usize, largest: Option<u64>, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Option<(u64, Result<List<Frame>, u64>)>,
+        KeySel,
+    ))
+        requires
+            self.wf(),
+            o >= 1,
+            o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
+            !pn_exhausted(largest),
+            old(b).n() >= x_open_datagram(pkt.len() as nat),
+        ensures
+            r.1 == key_sel(
+                self.v(),
+                kp_bit(pkt@, o as nat, self.v().cur.rx.hp),
+                kp_pn(pkt@, o as nat, self.v().cur.rx.hp, largest),
+            ),
+            open_view(r.0) == rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(self.v(), r.1), largest),
+            // the rest frees the frames (`free_opened`)
+            old(b).n() - final(b).n() + crate::protect::opened_frames(r.0) + 1 <= x_open_datagram(pkt.len() as nat),
+    {
+        hide(rfc_open);
+        hide(kp_bit);
+        hide(kp_pn);
+        let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest, Tracked(b));
+        let (sel, mut k) = self.select(bit, pn0);
+        let res = open_one(pkt, PacketKind::OneRtt, o, &k, largest, Tracked(b));
+        k.wipe();
+        assert(k@ == keys_zero());
+        (res, sel)
+    }
+
     /// The receive keys `key_sel` names for (`bit`, `pn`).
     fn select(&self, bit: bool, pn: u64) -> (r: (KeySel, PacketKeys))
         requires
@@ -574,12 +605,11 @@ impl KeyPhaseApi for KeyPhase {
         pto: u64,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<Option<(u64, List<Frame>)>, (u64, u64)>, KeySel)) {
+        hide(rfc_open);
+        hide(kp_bit);
+        hide(kp_pn);
         let ghost v = self.v();
-        let (bit, pn0) = peek(pkt, o, &self.cur.rx.hp, largest);
-        let (sel, mut k) = self.select(bit, pn0);
-        let res = open_one(pkt, PacketKind::OneRtt, o, &k, largest, Tracked(b));
-        k.wipe();
-        assert(k@ == keys_zero());
+        let (res, sel) = self.open_sel(pkt, o, largest, Tracked(b));
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
         assert(s == match rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(v, sel), largest) {
             None => None,

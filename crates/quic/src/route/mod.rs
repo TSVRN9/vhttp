@@ -1,6 +1,7 @@
 //! Datagram routing (RFC 9000 §5.2.2): the table from our connection IDs and the peers'
 //! stateless reset tokens to connections, and the decision for an incoming datagram: an
 //! existing connection, a new one, Version Negotiation, a Stateless Reset, or drop. Sans-IO.
+use byteq::budget::Budget;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -1248,7 +1249,9 @@ proof fn lemma_find_none_len(s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
 
 /// Where `datagram` goes. 3e calls `version_negotiation` only through here, so at most one
 /// Version Negotiation packet answers a datagram (§17.2.1).
-pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
+pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
+    requires
+        old(bud).n() >= 510,
     ensures
         r@ == rfc_route(datagram@, table@),
 {
@@ -1276,7 +1279,7 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        if let Some(v) = version_negotiation(datagram) {
+        if let Some(v) = version_negotiation(datagram, Tracked(bud)) {
             return Route::VersionNegotiation(v);
         }
     }

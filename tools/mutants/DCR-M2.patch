@@ -1,12 +1,12 @@
 diff --git a/crates/crypto/src/gcm.rs b/crates/crypto/src/gcm.rs
-index bc70eab5..abd4decc 100644
+index 28a0d3fa..2a728559 100644
 --- a/crates/crypto/src/gcm.rs
 +++ b/crates/crypto/src/gcm.rs
-@@ -1063,7 +1063,6 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
+@@ -1149,7 +1149,6 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], Tracked(
      assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
      // SP 800-38D §7.2 step 8: compare T with T'.
      proof {
 -        crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
      }
-     let (ne, _) = tag_ne(&t, ct, n);
+     let (ne, _) = tag_ne(&t, ct, n, Tracked(bud));
      if ne {

@@ -2,6 +2,7 @@ use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
 use crypto::sha256::sha256;
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 use rsa::BoxedUint;
+use vstd::prelude::Tracked;
 
 mod vecdata;
 
@@ -34,7 +35,7 @@ fn mgf1(seed: &[u8], len: usize) -> Vec<u8> {
     while out.len() < len {
         let mut m = seed.to_vec();
         m.extend_from_slice(&c.to_be_bytes());
-        out.extend_from_slice(&sha256(&m));
+        out.extend_from_slice(&sha256(&m, Tracked::assume_new()));
         c += 1;
     }
     out.truncate(len);
@@ -46,14 +47,14 @@ fn check(p: &str, q: &str, bits: u32) -> Vec<u8> {
     assert_eq!(k.n().bits(), bits);
     let salt: Vec<u8> = (0..32).collect();
     let msg = b"TLS 1.3, server CertificateVerify";
-    let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+    let s = rsa_pss_sha256_sign(&ours, msg, &salt, Tracked::assume_new()).0;
     assert_eq!(s.len(), ((bits + 7) / 8) as usize);
-    assert_eq!(rsa_pss_sha256_sign(&ours, msg, &salt).0, s);
+    assert_eq!(rsa_pss_sha256_sign(&ours, msg, &salt, Tracked::assume_new()).0, s);
     let mut salt2 = salt.clone();
     salt2[0] ^= 1;
-    assert_ne!(rsa_pss_sha256_sign(&ours, msg, &salt2).0, s);
+    assert_ne!(rsa_pss_sha256_sign(&ours, msg, &salt2, Tracked::assume_new()).0, s);
     let pubk = k.to_public_key();
-    pubk.verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
+    pubk.verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg, Tracked::assume_new()), &s).unwrap();
     // salt recovery from s^e mod n
     let m = rsa::hazmat::rsa_encrypt(&pubk, &BoxedUint::from_be_slice(&s, k.n_bits_precision()).unwrap()).unwrap();
     let be = m.to_be_bytes();
@@ -126,8 +127,8 @@ fn pss_zero_padded_fields() {
     let pad = |v: &Vec<u8>| [vec![0u8; 5], v.clone()].concat();
     let padded = RsaPrivateKey { n: pad(&ours.n), e: pad(&ours.e), d: pad(&ours.d), p: pad(&ours.p), q: pad(&ours.q) };
     let salt: Vec<u8> = (0..32).collect();
-    let s = rsa_pss_sha256_sign(&ours, b"m", &salt).0;
-    assert_eq!(rsa_pss_sha256_sign(&padded, b"m", &salt).0, s);
+    let s = rsa_pss_sha256_sign(&ours, b"m", &salt, Tracked::assume_new()).0;
+    assert_eq!(rsa_pss_sha256_sign(&padded, b"m", &salt, Tracked::assume_new()).0, s);
 }
 
 #[test]
@@ -158,7 +159,7 @@ fn cavp_pss_3072() {
             p: min(&k.primes()[0].to_be_bytes()),
             q: min(&k.primes()[1].to_be_bytes()),
         };
-        let s = rsa_pss_sha256_sign(&ours, &vecdata::hex(&r["Msg"]), &salt).0;
+        let s = rsa_pss_sha256_sign(&ours, &vecdata::hex(&r["Msg"]), &salt, Tracked::assume_new()).0;
         assert_eq!(s, vecdata::hex(&r["S"]), "vector {count}");
         count += 1;
     }
@@ -182,7 +183,7 @@ fn pss_4096_verifies() {
     };
     let salt = [0x5au8; 32];
     let msg = b"TLS 1.3, server CertificateVerify";
-    let s = rsa_pss_sha256_sign(&ours, msg, &salt).0;
+    let s = rsa_pss_sha256_sign(&ours, msg, &salt, Tracked::assume_new()).0;
     assert_eq!(s.len(), 512);
-    k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg), &s).unwrap();
+    k.to_public_key().verify(rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha256(msg, Tracked::assume_new()), &s).unwrap();
 }

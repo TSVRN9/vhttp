@@ -2,6 +2,7 @@
 //! multiple of four characters); `=` only at the end of the last group, one or two of them (§3.2); the pad bits of the
 //! last group zero (§3.5, the canonical form). The empty input decodes to the empty string. Total and O(d).
 use crate::load::dershape::sel64;
+use byteq::budget::Budget;
 use vstd::prelude::*;
 
 verus! {
@@ -478,7 +479,9 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
 
 /// `spec_b64` (RFC 4648 §4), of cost at most one unit per input octet. Its two CT roots read the characters, which may
 /// be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on `b64_dec`'s bit is the accept bit.
-pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn b64(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    requires
+        old(bud).n() >= s@.len(),
     ensures
         match r.0 {
             None => spec_b64(s@) is None,
@@ -489,6 +492,7 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
             Some(v) => v@.len() <= s@.len(),
         },
         r.1@ <= s@.len(),
+        old(bud).n() - final(bud).n() <= r.1@,
 {
     let ghost mut work: nat = 0;
     if s.len() % 4 != 0 {
@@ -506,7 +510,7 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     } else {
         // what was decoded before the refusal may be a key's (tr-43)
         let n = out.len();
-        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n);
+        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n, Tracked(bud));
         assert(out@ == byteq::wipe::zeroed(n as nat));
         (None, Ghost(work + wz))
     }

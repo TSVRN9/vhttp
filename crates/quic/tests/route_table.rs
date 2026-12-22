@@ -58,7 +58,7 @@ fn agrees_with_cid_table() {
         }
         ds.push(with_tail([0xee; 16]));
         for d in &ds {
-            assert_eq!(route(d, old), new.lookup(d, Tracked::assume_new()));
+            assert_eq!(route(d, old, Tracked::assume_new()), new.lookup(d, Tracked::assume_new()));
         }
         assert_eq!(old.has_room(), new.has_room(Tracked::assume_new()));
     };

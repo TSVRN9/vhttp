@@ -4,12 +4,12 @@
 use vstd::prelude::*;
 
 use byteq::budget::Budget;
+use byteq::list::{copied, List};
 use h3::head::SecRequest;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use h3::conn::lit_head_method;
 use h3::message::Response;
 use h3::qpack::field_section::FieldLine;
-use vstd::slice::slice_to_vec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::spec_responses::{fields_size, resp_fields};
 
@@ -62,7 +62,7 @@ pub const CT_NAME: &'static [u8; 12] = b"content-type";
 pub const CT_VALUE: &'static [u8; 10] = b"text/plain";
 
 /// The verified default handler (§9.2): the fixed response, whatever the request, without its content for a HEAD
-/// request (RFC 9110 §9.3.2); it ticks nothing, so costs at most `c_resp()`.
+/// request (RFC 9110 §9.3.2); its copies cost at most `c_resp()`.
 pub struct StaticHandler;
 
 impl Handler for StaticHandler {
@@ -164,9 +164,11 @@ impl Handler for StaticHandler {
             // ruling REJ-R1: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
             r.body@ == (if req@.method == lit_head_method() { Seq::<u8>::empty() } else { RESPONSE_BODY@ }),
     {
-        let mut headers = Vec::new();
-        headers.push(FieldLine { name: slice_to_vec(CT_NAME.as_slice()), value: slice_to_vec(CT_VALUE.as_slice()) });
-        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
+        let mut headers = List::with_capacity(1);
+        headers.push(
+            FieldLine { name: copied(CT_NAME.as_slice(), Tracked(b)), value: copied(CT_VALUE.as_slice(), Tracked(b)) },
+        );
+        let body = if req.is_head_method() { Vec::new() } else { copied(RESPONSE_BODY.as_slice(), Tracked(b)) };
         let r = Response { status: 200, headers, body };
         proof {
             let f = resp_fields(r@);

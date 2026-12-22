@@ -17,6 +17,7 @@ use crypto::hkdf::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
 use crypto::sha256::*;
+use byteq::budget::{tick, Budget};
 use byteq::wipe::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -37,6 +38,16 @@ spec fn pad_block(m: Seq<u8>) -> Seq<u8> {
 /// `words_be`, the inner digest's 32 octets, and the wipes: the two pads, the two hash states, the inner digest and its block.
 pub open spec fn c_label_1() -> nat {
     64 + 64 + 4 * c_compress() + 2 * 8 + 32 + (64 + 64 + 8 + 8 + 32 + 64)
+}
+
+/// `hmac_pad`'s part of `c_label_1`: all but the label block's 64.
+spec fn c_hmac_pad() -> nat {
+    (c_label_1() - 64) as nat
+}
+
+/// `sha256_empty`'s work: one `sha256_block` and one `words_be`.
+pub open spec fn c_sha256_empty() -> nat {
+    c_compress() + 8
 }
 
 /// `hmac_1`'s work: `c_label_1`'s, its message block in the label block's place, and that block's wipe.
@@ -92,12 +103,14 @@ proof fn lemma_label_msg(label: Seq<u8>, ctx: Seq<u8>, len: nat)
 
 /// The padded block of `label_msg`.
 #[ct::secret(ctx)] #[ct::public(label, len)]
-fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
+fn label_block(label: &[u8], ctx: &[u8], len: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 64])
     requires
+        old(bud).n() >= 56,
         label@.len() + ctx@.len() <= 44,
         len <= 32,
     ensures
         r@ == pad_block(label_msg(label@, ctx@, len as nat)),
+        final(bud).n() == old(bud).n() - 56,
 {
     let mut b = [0u8; 64];
     let ll = label.len();
@@ -112,6 +125,8 @@ fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
     while i < 56
         invariant
             i <= 56,
+            old(bud).n() >= 56,
+            bud.n() + i == old(bud).n(),
             ll == label@.len(),
             cl == ctx@.len(),
             ll + cl <= 44,
@@ -121,6 +136,7 @@ fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
             forall|j: int| 0 <= j < i ==> b@[j] == #[trigger] q[j],
         decreases 56 - i,
     {
+        tick(Tracked(bud), 1);
         b[i] = if i == 1 {
             len
         } else if i == 2 {
@@ -150,11 +166,13 @@ fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
 
 /// The padded block of a message of at most 55 octets.
 #[ct::secret(d)]
-fn msg_block(d: &[u8]) -> (r: [u8; 64])
+fn msg_block(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 64])
     requires
+        old(bud).n() >= 56,
         d@.len() <= 55,
     ensures
         r@ == pad_block(d@),
+        final(bud).n() == old(bud).n() - 56,
 {
     let mut b = [0u8; 64];
     let n = d.len();
@@ -162,6 +180,8 @@ fn msg_block(d: &[u8]) -> (r: [u8; 64])
     while i < 56
         invariant
             i <= 56,
+            old(bud).n() >= 56,
+            bud.n() + i == old(bud).n(),
             n == d@.len(),
             n <= 55,
             forall|j: int| 0 <= j < i ==> b@[j] == if j < n {
@@ -173,6 +193,7 @@ fn msg_block(d: &[u8]) -> (r: [u8; 64])
             },
         decreases 56 - i,
     {
+        tick(Tracked(bud), 1);
         b[i] = if i < n {
             d[i]
         } else if i == n {
@@ -192,13 +213,15 @@ fn msg_block(d: &[u8]) -> (r: [u8; 64])
 
 /// HMAC-SHA256 under a key of at most 64 octets, `mb` the padded block of the message `m`.
 #[ct::secret(key, mb)]
-fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>) -> (r: [u8; 32])
+fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>, Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
     requires
+        old(bud).n() >= c_hmac_pad(),
         key@.len() <= 64,
         m.len() <= 55,
         mb@ == pad_block(m),
     ensures
         r@ == spec_hmac_sha256(key@, m),
+        final(bud).n() == old(bud).n() - c_hmac_pad(),
 {
     hide(sha256_compress);
     hide(spec_sha256);
@@ -210,6 +233,8 @@ fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>) -> (r: [u8; 32]
     while i < 64
         invariant
             i <= 64,
+            old(bud).n() >= c_hmac_pad(),
+            bud.n() + i == old(bud).n(),
             n == key@.len(),
             n <= 64,
             k0 == hmac_k0(key@),
@@ -217,6 +242,7 @@ fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>) -> (r: [u8; 32]
             forall|j: int| 0 <= j < i ==> op@[j] == k0[j] ^ 0x5cu8,
         decreases 64 - i,
     {
+        tick(Tracked(bud), 1);
         let k: u8 = if i < n {
             key[i]
         } else {
@@ -231,18 +257,20 @@ fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>) -> (r: [u8; 32]
     assert(ip@ =~= ps);
     assert(op@ =~= qs);
     let mut h = SHA256_H0;
-    sha256_block(&mut h, &ip);
-    sha256_block(&mut h, mb);
-    let mut d = words_be(&h);
-    let mut db = msg_block(d.as_slice());
+    sha256_block(&mut h, &ip, Tracked(bud));
+    sha256_block(&mut h, mb, Tracked(bud));
+    let mut d = words_be(&h, Tracked(bud));
+    let mut db = msg_block(d.as_slice(), Tracked(bud));
     let mut g = SHA256_H0;
-    sha256_block(&mut g, &op);
-    sha256_block(&mut g, &db);
-    let r = words_be(&g);
+    sha256_block(&mut g, &op, Tracked(bud));
+    sha256_block(&mut g, &db, Tracked(bud));
+    let r = words_be(&g, Tracked(bud));
     proof {
         lemma_sha_two(ps, m, mb@);
         lemma_sha_two(qs, d@, db@);
     }
+    // the wipes make no loop: the rest of what `c_label_1` counts for them
+    tick(Tracked(bud), 216);
     // HMAC's pads, the hash states and the inner digest with its block are forgotten (tr-43); the message block is the
     // caller's.
     wipe64(&mut ip);
@@ -258,13 +286,15 @@ fn hmac_pad(key: &[u8], mb: &[u8; 64], Ghost(m): Ghost<Seq<u8>>) -> (r: [u8; 32]
 
 /// HKDF-Expand-Label(secret, label, ctx, len) is the first `len` octets of the result, with its work.
 #[ct::secret(secret, ctx)] #[ct::public(label, len)]
-pub fn label_ctx_1(secret: &[u8; 32], label: &[u8], ctx: &[u8], len: u8) -> (r: ([u8; 32], Ghost<nat>))
+pub fn label_ctx_1(secret: &[u8; 32], label: &[u8], ctx: &[u8], len: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_label_1(),
         label@.len() + ctx@.len() <= 44,
         1 <= len <= 32,
     ensures
         r.0@.take(len as int) == spec_hkdf_expand_label(secret@, label@, ctx@, len as nat),
         r.1@ == c_label_1(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_hmac_sha256);
     hide(spec_hkdf_label);
@@ -274,40 +304,48 @@ pub fn label_ctx_1(secret: &[u8; 32], label: &[u8], ctx: &[u8], len: u8) -> (r: 
         lemma_label_1(secret@, label@, ctx@, len as nat);
     }
     // The label block stays: its label and its context (a transcript hash) are public.
-    let lb = label_block(label, ctx, len);
-    (hmac_pad(secret.as_slice(), &lb, Ghost(m)), Ghost(c_label_1()))
+    let lb = label_block(label, ctx, len, Tracked(bud));
+    // the label block's 8 length octets, made without a loop
+    tick(Tracked(bud), 8);
+    (hmac_pad(secret.as_slice(), &lb, Ghost(m), Tracked(bud)), Ghost(c_label_1()))
 }
 
 /// `label_ctx_1` with an empty context.
 #[ct::secret(secret)] #[ct::public(label, len)]
-pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8) -> (r: ([u8; 32], Ghost<nat>))
+pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8, Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_label_1(),
         label@.len() <= 44,
         1 <= len <= 32,
     ensures
         r.0@.take(len as int) == spec_hkdf_expand_label(secret@, label@, seq![], len as nat),
         r.1@ == c_label_1(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_hkdf_expand_label);
     // no `[u8; 0]`: ctmir refuses unit-like arrays
     let e = slice_subrange(label, 0, 0);
     assert(e@ =~= Seq::<u8>::empty());
-    label_ctx_1(secret, label, e, len)
+    label_ctx_1(secret, label, e, len, Tracked(bud))
 }
 
 /// HMAC-SHA256 of at most 55 octets under a key of at most 64, with its work.
 #[ct::secret(key, msg)]
-pub fn hmac_1(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn hmac_1(key: &[u8], msg: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_hmac_1(),
         key@.len() <= 64,
         msg@.len() <= 55,
     ensures
         r.0@ == spec_hmac_sha256(key@, msg@),
         r.1@ == c_hmac_1(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
     hide(spec_hmac_sha256);
-    let mut mb = msg_block(msg);
-    let r = hmac_pad(key, &mb, Ghost(msg@));
+    let mut mb = msg_block(msg, Tracked(bud));
+    let r = hmac_pad(key, &mb, Ghost(msg@), Tracked(bud));
+    // the message block's 8 length octets and its wipe, made without a loop
+    tick(Tracked(bud), 8 + 64);
     wipe64(&mut mb);
     assert(mb@ == zeroed(64));
     (r, Ghost(c_hmac_1()))
@@ -315,34 +353,39 @@ pub fn hmac_1(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
 
 /// HKDF-Extract (RFC 5869 §2.2) of at most 55 octets under a salt of at most 64, with its work: one HMAC.
 #[ct::secret(salt, ikm)]
-pub fn extract_1(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn extract_1(salt: &[u8], ikm: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_hmac_1(),
         salt@.len() <= 64,
         ikm@.len() <= 55,
     ensures
         r.0@ == spec_hkdf_extract(salt@, ikm@),
         r.1@ == c_hmac_1(),
+        final(bud).n() == old(bud).n() - r.1@,
 {
-    hmac_1(salt, ikm)
+    hmac_1(salt, ikm, Tracked(bud))
 }
 
 /// SHA-256 of the empty string (Derive-Secret's "" transcript): one block.
-pub fn sha256_empty() -> (r: [u8; 32])
+pub fn sha256_empty(Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
+    requires
+        old(bud).n() >= c_sha256_empty(),
     ensures
         r@ == spec_sha256(seq![]),
+        final(bud).n() == old(bud).n() - c_sha256_empty(),
 {
     hide(sha256_compress);
     let mut b = [0u8; 64];
     b[0] = 0x80;
     put_len(&mut b, 0);
     let mut h = SHA256_H0;
-    sha256_block(&mut h, &b);
+    sha256_block(&mut h, &b, Tracked(bud));
     proof {
         lemma_i2osp_len(0, 8);
         assert(sha256_pad(seq![]) =~= b@);
         lemma_blocks_one(SHA256_H0@, b@);
     }
-    words_be(&h)
+    words_be(&h, Tracked(bud))
 }
 
 } // verus!
