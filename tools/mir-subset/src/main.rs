@@ -8,9 +8,11 @@
 //! panic reaches, or none. One with none needs a contract on its instructions (`x86::asm`), so each is printed.
 use ctmir::eval_tab::{ix_allocs, ix_calls, t_adt_row, t_drop_row, t_inst_idx, t_rigid, tabs, Tabs};
 use ctmir::mir::*;
+use ctmir::sem_eff_idem::x_fit;
 use ctmir::sem_eff_ok::Wit;
 use ctmir::sem_eff_okx::*;
 use ctmir::sem_eff_search::{largest, walk};
+use ctmir::sem_eff_xm::XEnv;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::process::exit;
@@ -150,6 +152,34 @@ fn main() {
         }
         println!("mir-subset: the executable's {} symbols: {own} have a body in the set, {panic} one that only a panic reaches, {} none: {}", own + panic + none.len(), none.len(), none.join(" "));
         println!("mir-subset: {} functions of the set have no symbol: LLVM inlined them", f.fns.len() - seen.len());
+    }
+    // what `sem_eff_idem` needs of the dump, and how often it saves the refinement proof a second copy of a value
+    let c = ctmir::sem_eff_xt::x_cx(&m, XEnv { globs: Vec::new(), base: 0, lim: 0, script: Vec::new(), strict: false, num: false }).unwrap_or_else(|| die("too many types"));
+    println!("mir-subset: a typed copy of a typed copy {}", if x_fit(&c) { "is the same (x_fit)" } else { "MAY DIFFER: x_fit refuses the layouts" });
+    let (mut same, mut diff, mut asg, mut asgd) = (0, BTreeMap::<String, usize>::new(), 0, BTreeMap::<String, usize>::new());
+    for &j in &f.fns {
+        let Some(b) = m.insts[j].body.as_ref() else { continue };
+        for k in (0..b.blocks.len()).filter(|&k| w.rs[j][k]) {
+            for s in &b.blocks[k].statements {
+                let StatementKind::Assign(p, Rvalue::Use(x, ..)) = &s.kind else { continue };
+                let (Ok(q), Ok(t)) = (x_place(&cx, b, p), x_oper(&cx, b, x)) else { continue };
+                if q.ty == t { asg += 1 } else { *asgd.entry(format!("{} to {}", ty_name(&cx, t), ty_name(&cx, q.ty))).or_default() += 1 }
+            }
+            let TerminatorKind::Call { func, args, .. } = &b.blocks[k].terminator.kind else { continue };
+            let Some(r) = x_oper(&cx, b, func).ok().and_then(|t| ix_calls(&m, &tb, t)) else { continue };
+            let Some(g) = m.calls[r].resolved.and_then(|i| t_inst_idx(&m, &tb, i)).and_then(|i| m.insts[i].body.as_ref()) else { continue };
+            if g.spread_arg.is_some() || g.arg_count != args.len() { continue }
+            for (i, a) in args.iter().enumerate() {
+                let (Ok(t), u) = (x_oper(&cx, b, a), g.locals[i + 1].ty) else { continue };
+                if t == u { same += 1 } else { *diff.entry(format!("{} to {}", ty_name(&cx, t), ty_name(&cx, u))).or_default() += 1 }
+            }
+        }
+    }
+    for (what, n, d) in [("arguments", same, diff), ("assignments", asg, asgd)] {
+        println!("mir-subset: {n} {what} have the type of what they go to, {} another", d.values().sum::<usize>());
+        let mut d: Vec<_> = d.into_iter().collect();
+        d.sort_by_key(|r| std::cmp::Reverse(r.1));
+        for (t, n) in d.iter().take(10) { println!("       {n:6} {t}"); }
     }
     // what the program's own functions call in the standard library: Verus has a contract of each, and no proof of it
     let std = |j: usize| matches!(&text(&m.insts[j].krate)[..], "core" | "alloc" | "std");
