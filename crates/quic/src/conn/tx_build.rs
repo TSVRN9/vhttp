@@ -1543,12 +1543,6 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The steps' relations are composed unopened (rlimit).
-        hide(Connection::streams_tx);
-        hide(Connection::built_ok);
-        hide(polled_placed);
-        hide(n_elic);
-        hide(out_packet_sized);
-        hide(packets_len);
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
