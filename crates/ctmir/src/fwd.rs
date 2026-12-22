@@ -9,24 +9,21 @@
 //! - Values are symbolic (`Term`): a parameter, the result of call k, a constant, what is built from them, a part of one,
 //!   a reference to one. A callee is a name (its full instance, generic arguments included) and never opened, not even
 //!   another adapter fn, which has a section of its own.
-//! - What a call returns is arbitrary. A `World` fixes it: the integer behind every term a body branches on, and which
-//!   calls come back. `run` executes the MIR in one world. `behaves` says that in EVERY world the run makes the calls and
-//!   ends as the tree says (`play`), so the printed tree is all the body can do. A call that does not come back (a panic,
-//!   an abort, a hang) ends the run there; `quiet` says that after a panic the body only drops its locals.
-//! - The reference rules `run` adds are unproved, and no premise covers them: it is separate from `sem`, whose values are
-//!   concrete, and that a run of `sem` makes the calls the tree says is open (carryover ct-fwd-rules):
-//!   1. `&x` is x's value at that moment (`Ref`): safe Rust does not change x while it is borrowed. A raw pointer that a call
-//!      makes from `&x` (`as_ptr`) is a result like any other: that it is not used once x is written or gone is the reader's.
-//!   2. `&mut x`, `&raw const x` and `&raw mut x` of a local lend it: they are the address of the run's q-th lent local (`q` from 0),
-//!      shown with x's value at that moment, and every call from then on may write there, so after call k the local holds
-//!      `Kept(q, k)`, unknown and new each time.
-//!   3. Memory behind any other reference is never read or written, only its parts' addresses are taken (`Star`), so the
-//!      model has no heap. A read or write there is refused, not guessed.
-//!   4. A local whose raw address was taken is never written again by the body (`raws`), and once it is out of scope there is no
-//!      further call or drop (`over`).
-//!   5. A cast is of a reference to an array into one to a slice, or pointer to pointer, or between integers, and is shown, the
-//!      last with both types. `Meta` is the length half of a slice reference.
-//!   6. A handle (a socket, a lock) is named, not opened: that the same name still acts on the same thing is std's.
+//! - The claim (`behaves`) is about `sem`'s own steps, on values. `crun` runs the body with `sem`'s statements, places, constants,
+//!   operands and switches; what is outside the body is an `Env`, any at all: the arguments, what each call returns or that it never
+//!   does (a panic, an abort, a hang), and what a call leaves in memory it may reach. The calls made, with their values, are
+//!   the run's `Did`s, and `told` says that the tree tells them: each value `fits` the term printed for it. The tree itself comes from
+//!   a symbolic run (`fwd_sym`), which is proved to tell every `crun`, and which the claim does not name.
+//! - `sem` gives calls bodies and has no raw pointers, so `crun` adds four rules, which are trusted:
+//!   1. A call that comes back returns any value, leaves any value in every local lent to it or to a call before it, and behind the
+//!      arguments' references, and changes no other local. Lent is a local whose `&mut`, `&raw const` or `&raw mut` was taken; under
+//!      `&` a local keeps its value, as in `sem`.
+//!   2. A raw address of a local is its location, as `&mut` of it is, and a cast from pointer to pointer keeps it.
+//!   3. After a panic the body only drops (`quiet`); what those drops do is not told.
+//!   4. A run that `sem` has no step for says nothing. `known` leaves only a value without its type's shape as the reason: every
+//!      constant, operator, cast and terminator of the body, reached or not, has a rule.
+//! - What the reader must see: that a raw pointer which a call makes from `&x` (`as_ptr`) is not used once x is written or gone (one the
+//!   body makes itself is checked: `over`), and that a handle's name (a socket, a lock) still stands for the same thing.
 //! - Refused, so that nothing passes unread: loops, closures, arithmetic, dyn, statics, unions made here, writes to a part of a
 //!   local, constants with padding, and any statement or terminator not named in `stmt` and `block`.
 //! - Coverage (`covered`): every fn item of the adapters' crates, and every instance their dumps hold, has a section. An
@@ -41,10 +38,18 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::policy::{split, starts};
 #[cfg(verus_keep_ghost)]
-use crate::sem::{alloc_mem, find, inst_body, inst_idx, int_ty, op_ty, rigid};
+use crate::sem::{
+    adt_row, alloc_mem, callee_of, const_val, eval_op, eval_ops, exec_stmt, extend, inst_body, int_ty, op_ty, place_ty, read_place, rigid, switch_step, Step,
+};
+use crate::sem::PRes;
 #[cfg(verus_keep_ghost)]
 use crate::taint::dumps_are;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::{binop, cast, get, with_locals, with_slots, Loc, Root, PE};
+use ctcore::sem::{Frame, Val};
 use ctcore::syntax::IntTy as CTy;
+#[cfg(verus_keep_ghost)]
+use ctcore::syntax::BinOp as COp;
 use vstd::prelude::*;
 
 verus! {
@@ -130,46 +135,35 @@ pub enum Tree {
 
 pub enum Cases { Else(Box<Tree>), Case(u64, Box<Tree>, Box<Cases>) }
 
-/// One behaviour of everything outside the body: the integer behind a term, and whether call `k` comes back.
-pub ghost struct World { pub int: spec_fn(Term) -> u128, pub back: spec_fn(nat) -> bool }
+// ------------------------------------------------------------------ a run
 
-pub ghost enum End { Returned(Option<Term>), /** The last call did not come back. */ Stopped, Never }
-
-pub ghost struct Out { pub acts: Seq<Act>, pub end: End }
-
-pub open spec fn then(a: Act, o: Out) -> Out { Out { acts: seq![a] + o.acts, end: o.end } }
-
-/// What tree `t` says happens in world `w`, `n` calls having been made.
-pub open spec fn play(w: World, t: Tree, n: nat) -> Out
-    decreases t,
-{
-    match t {
-        Tree::Do(a, t2) => if (w.back)(n) { then(a, play(w, *t2, n + 1)) } else { Out { acts: seq![a], end: End::Stopped } },
-        Tree::Stop(a) => Out { acts: seq![a], end: End::Stopped },
-        Tree::Match(x, cs) => play_at(w, (w.int)(*x), *cs, n),
-        Tree::Return(r) => Out { acts: seq![], end: End::Returned(r) },
-        Tree::Never => Out { acts: seq![], end: End::Never },
-    }
+/// Everything outside the body, any at all: what each local holds at the start (the arguments; the others are unset), what call
+/// `n` returns (`None`: it does not come back), and what it leaves in local `l`, if that is lent, and behind the arguments'
+/// references.
+pub ghost struct Env {
+    pub start: spec_fn(int) -> Val,
+    pub ret: spec_fn(nat) -> Option<Val>,
+    pub left: spec_fn(int, nat) -> Val,
+    pub slots: spec_fn(nat) -> Seq<Val>,
 }
 
-pub open spec fn play_at(w: World, v: u128, cs: Cases, n: nat) -> Out
-    decreases cs,
-{
-    match cs { Cases::Else(t) => play(w, *t, n), Cases::Case(x, t, r) => if v == x { play(w, *t, n) } else { play_at(w, v, *r, n) } }
+/// The state: `sem`'s frame, how many calls were made, the lent locals in the order of their first loan, each loan (the local and
+/// what it held), the locals whose raw address was taken, and whether one of these was written or went out of scope since.
+pub ghost struct Con {
+    pub fr: Frame,
+    pub n: nat,
+    pub lent: Seq<usize>,
+    pub loans: Seq<(usize, Val)>,
+    pub raws: Seq<usize>,
+    pub over: bool,
 }
 
-// ------------------------------------------------------------------ the MIR model
+/// What a call or a drop was given, and whether a raw-addressed local was written or gone by then.
+pub ghost enum Did { Call(nat, Seq<Val>, bool), Drop(Val, bool) }
 
-/// The state: each local's value, how many calls were made, the lent locals, in the order of their first loan, those whose raw
-/// address was taken, and whether one of these is out of scope.
-pub ghost struct St { pub l: Seq<Option<Term>>, pub n: nat, pub lent: Seq<usize>, pub raws: Seq<usize>, pub over: bool }
+pub ghost enum End { Returned(Val), /** The last call did not come back. */ Stopped }
 
-/// The locals after call `n`, which may have written each of the first `k` lent.
-pub open spec fn after(l: Seq<Option<Term>>, lent: Seq<usize>, k: nat, n: nat) -> Seq<Option<Term>>
-    decreases k,
-{
-    if k == 0 || k > lent.len() { l } else { after(l, lent, (k - 1) as nat, n).update(lent[k - 1] as int, Some(Term::Kept((k - 1) as usize, n as usize))) }
-}
+pub ghost struct Out { pub did: Seq<Did>, pub end: End, pub lent: Seq<usize>, pub loans: Seq<(usize, Val)> }
 
 /// The number of `l` among the lent, from `k` on.
 pub open spec fn lent_at(lent: Seq<usize>, l: usize, k: nat) -> Option<usize>
@@ -178,165 +172,253 @@ pub open spec fn lent_at(lent: Seq<usize>, l: usize, k: nat) -> Option<usize>
     if k >= lent.len() { None } else if lent[k as int] == l { Some(k as usize) } else { lent_at(lent, l, k + 1) }
 }
 
-/// Local `l` lent: its number among the lent, and the state.
-pub open spec fn lend(s: St, l: usize) -> (usize, St) {
-    match lent_at(s.lent, l, 0) {
-        Some(q) => (q, s),
-        None => (s.lent.len() as usize, St { lent: s.lent.push(l), ..s }),
-    }
+/// The lent, `l` among them.
+pub open spec fn with_lent(lent: Seq<usize>, l: usize) -> Seq<usize> { if lent_at(lent, l, 0) is Some { lent } else { lent.push(l) } }
+
+/// The address of a local.
+pub open spec fn addr(l: usize) -> Val { Val::Mut(Loc { root: Root::Local(l as nat), path: seq![] }) }
+
+/// Whole local `q` lent.
+pub open spec fn loan(c: Con, q: usize) -> Con {
+    if q < c.fr.locals.len() { Con { lent: with_lent(c.lent, q), loans: c.loans.push((q, c.fr.locals[q as int])), ..c } } else { c }
 }
 
-/// The little-endian number of `bs`, all of whose bytes are set.
-pub open spec fn le(bs: Seq<Option<u8>>) -> nat
-    decreases bs.len(),
-{
-    if bs.len() == 0 { 0 } else { bs[0]->Some_0 as nat + 256 * le(bs.drop_first()) }
-}
+pub open spec fn is_raw_kind(k: Json) -> bool { k matches Json::Str(w) && (w@ == b"Const"@ || w@ == b"Mut"@) }
 
-pub open spec fn all_set(bs: Seq<Option<u8>>) -> bool { forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i]) is Some }
-
-/// `a` is a reference to all of allocation `id`: plain bytes, whose number a slice reference holds as its length.
-pub open spec fn lit(m: MirCrate, a: Allocation) -> Option<Term> {
-    let bs = a.bytes@;
-    if a.provenance.ptrs@.len() == 1 && a.provenance.ptrs@[0].0 == 0 && (bs.len() == 8 || bs.len() == 16) && all_set(bs)
-        && le(bs.subrange(0, 8)) == 0 {
-        match alloc_mem(m, a.provenance.ptrs@[0].1) {
-            Some(x) => if x.provenance.ptrs@.len() == 0 && all_set(x.bytes@) && (bs.len() == 16 ==> le(bs.subrange(8, 16)) == x.bytes@.len()) {
-                Some(Term::Lit(a.provenance.ptrs@[0].1))
+/// A statement: `sem`'s step, which has no raw pointers. Added here: a raw address of a local is its location, a cast of one
+/// pointer to another keeps it, and what is lent is written down.
+pub open spec fn cstep(m: MirCrate, b: Body, c: Con, s: Statement) -> Option<Con> {
+    match s.kind {
+        StatementKind::Assign(p, Rvalue::AddressOf(k, q)) =>
+            if is_raw_kind(k) && p.projection@.len() == 0 && q.projection@.len() == 0 && p.local < c.fr.locals.len() && q.local < c.fr.locals.len() {
+                let d = loan(c, q.local);
+                Some(Con { fr: with_locals(d.fr, d.fr.locals.update(p.local as int, addr(q.local))), raws: d.raws.push(q.local), ..d })
             } else { None },
+        StatementKind::Assign(p, Rvalue::Cast(CastKind::PtrToPtr, x, _)) =>
+            match eval_op(m, c.fr, x) {
+                Some((v, _, _)) => if p.projection@.len() == 0 && p.local < c.fr.locals.len() {
+                    Some(Con { fr: with_locals(c.fr, c.fr.locals.update(p.local as int, v)), ..c })
+                } else { None },
+                None => None,
+            },
+        _ => match exec_stmt(m, b, c.fr, s) {
+            Some((fr, _, _)) => match s.kind {
+                // a loan of part of a local is outside
+                StatementKind::Assign(_, Rvalue::Ref(_, BorrowKind::Mut { .. }, q)) =>
+                    if q.projection@.len() == 0 { Some(Con { fr, ..loan(c, q.local) }) }
+                    else if exists|i: int| 0 <= i < q.projection@.len() && #[trigger] q.projection@[i] is Deref { Some(Con { fr, ..c }) } else { None },
+                _ => Some(Con { fr, ..c }),
+            },
             None => None,
-        }
-    } else { None }
-}
-
-/// The instance a fn item's type names.
-pub open spec fn item(m: MirCrate, t: Ty) -> Option<nat> {
-    match rigid(m, t) {
-        Some(RigidTy::FnDef(_, _)) => match find(m.calls@, |r: Call| r.fn_ty == t) {
-            Some(k) => match m.calls@[k as int].resolved { Some(i) => inst_idx(m, i), None => None },
-            None => None,
         },
-        _ => None,
     }
 }
 
-pub open spec fn adt_idx(m: MirCrate, t: Ty) -> Option<nat> { find(m.adts@, |r: Adt| r.ty == t) }
-
-pub open spec fn konst(m: MirCrate, c: MirConst) -> Option<Term> {
-    match c.kind {
-        ConstantKind::ZeroSized => match rigid(m, c.ty) {
-            Some(RigidTy::FnDef(_, _)) => match item(m, c.ty) { Some(i) => Some(Term::Fn(i as usize)), None => None },
-            Some(RigidTy::Adt(_, _)) => match adt_idx(m, c.ty) { Some(a) => Some(Term::Unit(a as usize)), None => None },
-            _ => None,
-        },
-        ConstantKind::Allocated(a) => if a.provenance.ptrs@.len() > 0 { lit(m, a) }
-            else if 1 <= a.bytes@.len() <= 8 && all_set(a.bytes@) { Some(Term::Num(a.bytes@.len() as usize, le(a.bytes@) as u64)) }
-            else if a.bytes@.len() == 16 && all_set(a.bytes@) { Some(Term::Two(le(a.bytes@.subrange(0, 8)) as u64, le(a.bytes@.subrange(8, 16)) as u64)) }
-            else { None },
-        _ => None,
-    }
+/// The local a statement writes, begins or ends.
+pub open spec fn touches(s: Statement) -> Option<usize> {
+    match s.kind { StatementKind::Assign(p, _) => Some(p.local), StatementKind::StorageLive(l) => Some(l), StatementKind::StorageDead(l) => Some(l), _ => None }
 }
 
-/// One step into `t`. `addr`: only the place's address is wanted, so an unknown reference may be followed, once.
-pub open spec fn proj(t: Term, e: ProjectionElem, addr: bool) -> Option<Term> {
-    match e {
-        ProjectionElem::Deref => if far(t) { None } else {
-            match t { Term::Ref(x) => Some(*x), _ => if addr { Some(Term::Star(Box::new(t))) } else { None } }
-        },
-        ProjectionElem::Field(i, _) => match t {
-            Term::Tuple(ts) => nth(*ts, i as nat),
-            Term::Adt(_, _, ts) => nth(*ts, i as nat),
-            _ => Some(Term::Fld(Box::new(t), i)),
-        },
-        ProjectionElem::Downcast(v) => match t {
-            Term::Adt(_, x, _) => if x == v { Some(t) } else { None },
-            _ => Some(Term::As(Box::new(t), v)),
-        },
-        ProjectionElem::ConstantIndex { offset, from_end, .. } => if from_end { None } else {
-            match t { Term::Array(ts) => nth(*ts, offset as usize as nat), _ => Some(Term::Elem(Box::new(t), offset as usize)) }
-        },
-        _ => None,
-    }
-}
-
-pub open spec fn along(t: Term, ps: Seq<ProjectionElem>, k: nat, addr: bool) -> Option<Term>
-    decreases ps.len() - k,
-{
-    if k >= ps.len() { Some(t) } else { match proj(t, ps[k as int], addr) { Some(u) => along(u, ps, k + 1, addr), None => None } }
-}
-
-pub open spec fn place(s: St, p: Place, addr: bool) -> Option<Term> {
-    if p.local < s.l.len() { match s.l[p.local as int] { Some(t) => along(t, p.projection@, 0, addr), None => None } } else { None }
-}
-
-/// The value at `p`.
-pub open spec fn read(s: St, p: Place) -> Option<Term> {
-    match place(s, p, false) { Some(t) => if far(t) { None } else { Some(t) }, None => None }
-}
-
-pub open spec fn operand(m: MirCrate, s: St, o: Operand) -> Option<Term> {
-    match o { Operand::Copy(p) => read(s, p), Operand::Move(p) => read(s, p), Operand::Constant(c) => konst(m, c.const_), _ => None }
-}
-
-/// The operands from `k` on.
-pub open spec fn operands(m: MirCrate, s: St, os: Seq<Operand>, k: nat) -> Option<Terms>
-    decreases os.len() - k,
-{
-    if k >= os.len() { Some(Terms::Nil) } else {
-        match (operand(m, s, os[k as int]), operands(m, s, os, k + 1)) {
-            (Some(t), Some(r)) => Some(Terms::Cons(Box::new(t), Box::new(r))),
-            _ => None,
-        }
-    }
-}
-
-pub open spec fn write(s: St, l: usize, t: Term) -> Option<St> {
-    if l < s.l.len() && !s.raws.contains(l) { Some(St { l: s.l.update(l as int, Some(t)), ..s }) } else { None }
-}
-
-/// What an aggregate of type `t` with fields `ts` is.
-pub open spec fn gather(m: MirCrate, k: AggregateKind, ts: Terms, t: Ty) -> Option<Term> {
-    match k {
-        AggregateKind::Tuple => Some(Term::Tuple(Box::new(ts))),
-        AggregateKind::Array(_) => Some(Term::Array(Box::new(ts))),
-        AggregateKind::Adt(_, v, _, _, None) => match adt_idx(m, t) { Some(a) => Some(Term::Adt(a as usize, v, Box::new(ts))), None => None },
-        _ => None,
-    }
-}
-
-pub open spec fn binary(op: BinOp, x: Term, y: Term) -> Option<Term> {
-    match op {
-        BinOp::Eq => Some(Term::Eq(Box::new(x), Box::new(y))),
-        BinOp::BitAnd => Some(Term::And(Box::new(x), Box::new(y))),
-        _ => None,
-    }
-}
-
-/// A borrow of `p`: `&` of any place; `&mut` of a whole local, which it lends, or of a place behind an unknown reference.
-pub open spec fn borrow(s: St, k: BorrowKind, p: Place) -> Option<(St, Term)> {
-    match place(s, p, true) {
-        Some(x) => match k {
-            BorrowKind::Shared => Some((s, Term::Ref(Box::new(x)))),
-            BorrowKind::Mut { .. } => if p.projection@.len() == 0 { Some((lend(s, p.local).1, Term::MutAt(lend(s, p.local).0, Box::new(x)))) }
-                else if far(x) { Some((s, Term::Mut(Box::new(x)))) } else { None },
-            _ => None,
-        },
+/// `cstep`, and whether a raw-addressed local is touched.
+pub open spec fn cstmt(m: MirCrate, b: Body, c: Con, s: Statement) -> Option<Con> {
+    match cstep(m, b, c, s) {
+        Some(d) => Some(Con { over: c.over || (touches(s) matches Some(l) && c.raws.contains(l)), ..d }),
         None => None,
     }
 }
 
-/// A raw address of `p`, a whole local.
-pub open spec fn raw(s: St, k: Json, p: Place) -> Option<(St, Term)> {
-    let (q, s2) = lend(s, p.local);
-    let s3 = St { raws: s.raws.push(p.local), ..s2 };
-    match (read(s, p), k) {
-        (Some(x), Json::Str(w)) => if p.projection@.len() != 0 { None }
-            else if w@ == b"Const"@ { Some((s3, Term::RawAt(q, Box::new(x)))) }
-            else if w@ == b"Mut"@ { Some((s3, Term::RawMutAt(q, Box::new(x)))) }
-            else { None },
-        _ => None,
+pub open spec fn cstmts(m: MirCrate, b: Body, c: Con, ss: Seq<Statement>, k: nat) -> Option<Con>
+    decreases ss.len() - k,
+{
+    if k >= ss.len() { Some(c) } else { match cstmt(m, b, c, ss[k as int]) { Some(d) => cstmts(m, b, d, ss, k + 1), None => None } }
+}
+
+/// After call `n` came back: whatever is lent, and whatever the arguments' references point to, is anything.
+pub open spec fn shaken(w: Env, c: Con) -> Con {
+    Con {
+        fr: with_slots(
+            with_locals(c.fr, Seq::new(c.fr.locals.len(), |i: int| if lent_at(c.lent, i as usize, 0) is Some { (w.left)(i, c.n) } else { c.fr.locals[i] })),
+            (w.slots)(c.n),
+        ),
+        n: c.n + 1,
+        ..c
     }
 }
+
+pub open spec fn over(c: Con, did: Seq<Did>, end: End) -> Out { Out { did, end, lent: c.lent, loans: c.loans } }
+
+pub open spec fn first(a: Did, o: Out) -> Out { Out { did: seq![a] + o.did, ..o } }
+
+/// The run from block `bb`. `None`: `sem` has no step (undefined behaviour, or outside the model), or more than `fuel` blocks.
+pub open spec fn crun(m: MirCrate, b: Body, w: Env, c: Con, bb: nat, fuel: nat) -> Option<Out>
+    decreases fuel,
+{
+    if fuel == 0 || bb >= b.blocks@.len() { None } else {
+        let f = (fuel - 1) as nat;
+        match cstmts(m, b, c, b.blocks@[bb as int].statements@, 0) {
+            None => None,
+            Some(c) => match b.blocks@[bb as int].terminator.kind {
+                TerminatorKind::Goto { target } => crun(m, b, w, c, target as nat, f),
+                TerminatorKind::SwitchInt { discr, targets } => match switch_step(m, c.fr, discr, targets) {
+                    Step::Jump(t, _, _, _) => crun(m, b, w, c, t, f),
+                    _ => None,
+                },
+                TerminatorKind::Return => if c.fr.locals.len() > 0 { Some(over(c, seq![], End::Returned(c.fr.locals[0]))) } else { None },
+                TerminatorKind::Drop { place, target, .. } => match read_place(c.fr, place) {
+                    Some((v, _)) => {
+                        let a = Did::Drop(v, c.over);
+                        if (w.ret)(c.n) is None { Some(over(c, seq![a], End::Stopped)) } else {
+                            match crun(m, b, w, shaken(w, c), target as nat, f) { Some(o) => Some(first(a, o)), None => None }
+                        }
+                    },
+                    None => None,
+                },
+                TerminatorKind::Call { func, args, destination, target, .. } =>
+                    match (callee_of(m, func), eval_ops(m, c.fr, args@, args@.len())) {
+                        (Some((i, _)), Some((vs, _, _))) => {
+                            let a = Did::Call(i, vs, c.over);
+                            match ((w.ret)(c.n), target) {
+                                (Some(r), Some(t)) => if destination.projection@.len() == 0 && destination.local < c.fr.locals.len() {
+                                    let d = shaken(w, c);
+                                    let d = Con {
+                                        fr: with_locals(d.fr, d.fr.locals.update(destination.local as int, r)),
+                                        over: d.over || d.raws.contains(destination.local),
+                                        ..d
+                                    };
+                                    match crun(m, b, w, d, t as nat, f) { Some(o) => Some(first(a, o)), None => None }
+                                } else { None },
+                                _ => Some(over(c, seq![a], End::Stopped)),
+                            }
+                        },
+                        _ => None,
+                    },
+                _ => None,
+            },
+        }
+    }
+}
+
+/// A body's start.
+pub open spec fn start(b: Body, w: Env) -> Con {
+    Con {
+        fr: Frame { locals: Seq::new(b.locals@.len(), w.start), slots: (w.slots)(0) },
+        n: 0, lent: seq![], loans: seq![], raws: seq![], over: false,
+    }
+}
+
+// ------------------------------------------------------------------ what a tree says of a run
+
+/// What terms are read in: the outside, and the run's loans.
+pub ghost struct Cx { pub w: Env, pub lent: Seq<usize>, pub loans: Seq<(usize, Val)> }
+
+/// Names the value an `exists` is about: always true.
+pub open spec fn pick<A>(a: A) -> bool { true }
+
+/// `v` is the discriminant of `x`, in one of the dump's types.
+pub open spec fn discr_of(m: MirCrate, x: Val, v: Val) -> bool {
+    exists|a: int| 0 <= a < m.adts@.len() && {
+        let r = #[trigger] m.adts@[a];
+        match r.kind {
+            AdtKind::Enum => match x {
+                Val::Adt(k, _) => k < r.variants@.len() && r.variants@[k as int].discr is Some && v == Val::Int(r.variants@[k as int].discr->Some_0),
+                _ => r.variants@.len() == 1 && r.variants@[0].discr is Some && v == Val::Int(r.variants@[0].discr->Some_0),
+            },
+            _ => v == Val::Int(0),
+        }
+    }
+}
+
+/// `v` is a value of the name `t`. A name that only stands for something (a literal's bytes, a fn, a unit, a constant of two
+/// halves) says nothing of `v`: what it is, is read off the text.
+pub open spec fn fits(m: MirCrate, x: Cx, t: Term, v: Val) -> bool
+    decreases t,
+{
+    match t {
+        Term::Par(j) => v == (x.w.start)(j as int),
+        Term::Res(k) => (x.w.ret)(k as nat) == Some(v),
+        Term::Kept(q, k) => q < x.lent.len() && v == (x.w.left)(x.lent[q as int] as int, k as nat),
+        Term::Num(_, n) => v == Val::Int(n as u128),
+        Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => true,
+        Term::Tuple(ts) => v matches Val::Tup(vs) && fit(m, x, *ts, vs),
+        Term::Array(ts) => v matches Val::Arr(vs) && fit(m, x, *ts, vs),
+        Term::Adt(_, k, ts) => v matches Val::Adt(j, vs) && j == k && fit(m, x, *ts, vs),
+        Term::Fld(b, i) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && v == get(u, PE::Field(i as nat)),
+        Term::As(b, k) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && v == get(u, PE::Variant(k as nat)),
+        Term::Elem(b, i) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && v == get(u, PE::Index(i as nat)),
+        // only ever under `Ref` and `Mut`
+        Term::Star(_) => false,
+        // what a reference into a place behind an unknown one holds is not told, but which place it is
+        Term::Ref(b) => v matches Val::Shr(u) && if far(*b) { exists|r: PRes| #[trigger] pick(r) && at(m, x, *b, r) && (r matches PRes::Snap(z) ==> z == *u) }
+            else { fits(m, x, *b, *u) },
+        Term::Mut(b) => v matches Val::Mut(l) && at(m, x, *b, PRes::At(l)),
+        Term::MutAt(q, b) | Term::RawAt(q, b) | Term::RawMutAt(q, b) => q < x.lent.len() && v == addr(x.lent[q as int])
+            && exists|j: int| 0 <= j < x.loans.len() && (#[trigger] x.loans[j]).0 == x.lent[q as int] && fits(m, x, *b, x.loans[j].1),
+        Term::Cast(b) => fits(m, x, *b, v),
+        Term::Conv(b, f, g) => exists|n: u128| #[trigger] pick(n) && fits(m, x, *b, Val::Int(n)) && v == Val::Int(cast(f, g, n)),
+        Term::Tag(b) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, u, v),
+        // behind a `&mut` the length is not told
+        Term::Meta(b) => v is Int && exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u)
+            && (u matches Val::Shr(p) ==> *p matches Val::Arr(vs) && v == Val::Int(vs.len() as u128)),
+        Term::Eq(a, b) => exists|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k))
+            && v == Val::Int(#[trigger] binop(COp::Eq, it, n, k)),
+        Term::And(a, b) => exists|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k))
+            && v == Val::Int(#[trigger] binop(COp::BitAnd, it, n, k)),
+    }
+}
+
+pub open spec fn fit(m: MirCrate, x: Cx, ts: Terms, vs: Seq<Val>) -> bool
+    decreases ts,
+{
+    match ts { Terms::Nil => vs.len() == 0, Terms::Cons(t, r) => vs.len() > 0 && fits(m, x, *t, vs[0]) && fit(m, x, *r, vs.drop_first()) }
+}
+
+/// `r` is the place the `far` name `t` is of: a part of what an unknown reference points to.
+pub open spec fn at(m: MirCrate, x: Cx, t: Term, r: PRes) -> bool
+    decreases t,
+{
+    match t {
+        Term::Star(b) => exists|v: Val| #[trigger] pick(v) && fits(m, x, *b, v) && match v { Val::Mut(l) => r == PRes::At(l), Val::Shr(u) => r == PRes::Snap(*u), _ => false },
+        Term::Fld(b, i) => exists|q: PRes| #[trigger] pick(q) && at(m, x, *b, q) && r == extend(q, PE::Field(i as nat)),
+        Term::As(b, k) => exists|q: PRes| #[trigger] pick(q) && at(m, x, *b, q) && r == extend(q, PE::Variant(k as nat)),
+        Term::Elem(b, i) => exists|q: PRes| #[trigger] pick(q) && at(m, x, *b, q) && r == extend(q, PE::Index(i as nat)),
+        _ => false,
+    }
+}
+
+/// Step `d` is the one `a` tells, and every raw-addressed local is still there, unwritten by the body.
+pub open spec fn act_fits(m: MirCrate, x: Cx, a: Act, d: Did) -> bool {
+    match (a, d) {
+        (Act::Call(i, ts), Did::Call(j, vs, late)) => j == i && fit(m, x, *ts, vs) && !late,
+        (Act::Drop(t), Did::Drop(v, late)) => fits(m, x, *t, v) && !late,
+        _ => false,
+    }
+}
+
+/// The steps `did`, and the end after them, are a way through tree `t`, `n` calls having been made.
+pub open spec fn path(m: MirCrate, x: Cx, t: Tree, n: nat, did: Seq<Did>, end: End) -> bool
+    decreases t,
+{
+    match t {
+        Tree::Do(a, t2) => did.len() > 0 && act_fits(m, x, a, did[0]) && if (x.w.ret)(n) is None { did.len() == 1 && end is Stopped }
+            else { path(m, x, *t2, n + 1, did.drop_first(), end) },
+        Tree::Stop(a) => did.len() == 1 && act_fits(m, x, a, did[0]) && end is Stopped,
+        Tree::Match(b, cs) => exists|v: u128| #[trigger] pick(v) && fits(m, x, *b, Val::Int(v)) && path_at(m, x, v, *cs, n, did, end),
+        Tree::Return(None) => did.len() == 0 && end is Returned,
+        Tree::Return(Some(b)) => did.len() == 0 && (end matches End::Returned(v) && fits(m, x, b, v)),
+        Tree::Never => false,
+    }
+}
+
+/// The first case that names `v`, else the rest.
+pub open spec fn path_at(m: MirCrate, x: Cx, v: u128, cs: Cases, n: nat, did: Seq<Did>, end: End) -> bool
+    decreases cs,
+{
+    match cs { Cases::Else(t) => path(m, x, *t, n, did, end), Cases::Case(k, t, r) => if v == k { path(m, x, *t, n, did, end) } else { path_at(m, x, v, *r, n, did, end) } }
+}
+
+pub open spec fn told(m: MirCrate, w: Env, t: Tree, n: nat, o: Out) -> bool { path(m, Cx { w, lent: o.lent, loans: o.loans }, t, n, o.did, o.end) }
+
+// ------------------------------------------------------------------ no step is missing
 
 /// An `Unsize` of a reference to an array into one to a slice, as `sem::rv_cast` has it.
 pub open spec fn to_slice(m: MirCrate, from: Option<Ty>, to: Ty) -> bool {
@@ -344,140 +426,72 @@ pub open spec fn to_slice(m: MirCrate, from: Option<Ty>, to: Ty) -> bool {
         && rigid(m, p) matches Some(RigidTy::Array(_, _)) && rigid(m, q) matches Some(RigidTy::Slice(_))
 }
 
-/// The value of `rv`, assigned to a local of type `t`, and the state its borrows leave.
-pub open spec fn rvalue(m: MirCrate, b: Body, s: St, rv: Rvalue, t: Ty) -> Option<(St, Term)> {
+pub open spec fn known_op(m: MirCrate, o: Operand) -> bool {
+    match o { Operand::Copy(_) | Operand::Move(_) => true, Operand::Constant(c) => const_val(m, c) is Some, _ => false }
+}
+
+pub open spec fn known_ops(m: MirCrate, os: Seq<Operand>) -> bool { forall|k: int| 0 <= k < os.len() ==> known_op(m, #[trigger] os[k]) }
+
+pub open spec fn int_op(m: MirCrate, b: Body, o: Operand) -> bool { op_ty(m, b, o) matches Some(t) && int_ty(m, t) is Some }
+
+pub open spec fn slice_ref(m: MirCrate, t: Option<Ty>) -> bool {
+    t matches Some(t) && rigid(m, t) matches Some(RigidTy::Ref(_, p, _)) && rigid(m, p) matches Some(RigidTy::Slice(_))
+}
+
+/// An enum each of whose variants has a discriminant, or a struct.
+pub open spec fn known_adt(a: Adt) -> bool {
+    a.kind is Struct || (a.kind is Enum && forall|k: int| 0 <= k < a.variants@.len() ==> (#[trigger] a.variants@[k]).discr is Some)
+}
+
+pub open spec fn known_rv(m: MirCrate, b: Body, rv: Rvalue) -> bool {
     match rv {
-        Rvalue::Use(o, _) => match operand(m, s, o) { Some(x) => Some((s, x)), None => None },
-        Rvalue::CopyForDeref(p) => match read(s, p) { Some(x) => Some((s, x)), None => None },
-        Rvalue::Cast(k, o, to) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize && to_slice(m, op_ty(m, b, o), to)) {
-            match operand(m, s, o) { Some(x) => Some((s, Term::Cast(Box::new(x)))), None => None }
-        } else if k is IntToInt {
-            match (operand(m, s, o), op_ty(m, b, o)) {
-                (Some(x), Some(f)) => match (int_ty(m, f), int_ty(m, to)) {
-                    (Some(f), Some(t)) => Some((s, Term::Conv(Box::new(x), f, t))),
-                    _ => None,
-                },
-                _ => None,
-            }
-        } else { None },
-        Rvalue::Aggregate(k, os) => match operands(m, s, os@, 0) {
-            Some(ts) => match gather(m, k, ts, t) { Some(x) => Some((s, x)), None => None },
-            None => None,
+        Rvalue::Use(o, _) => known_op(m, o),
+        Rvalue::CopyForDeref(_) => true,
+        Rvalue::Aggregate(k, os) => known_ops(m, os@) && (k is Array || k is Tuple || k matches AggregateKind::Adt(_, _, _, _, None)),
+        Rvalue::Ref(_, k, _) => k is Shared || k is Mut,
+        Rvalue::AddressOf(k, _) => is_raw_kind(k),
+        Rvalue::Discriminant(p) => place_ty(m, b, p) matches Some(t) && adt_row(m, t) matches Some(a) && known_adt(a),
+        Rvalue::Cast(k, o, to) => known_op(m, o) && match k {
+            CastKind::PtrToPtr => true,
+            CastKind::IntToInt => int_op(m, b, o) && int_ty(m, to) is Some,
+            CastKind::PointerCoercion(PointerCoercion::Unsize) => to_slice(m, op_ty(m, b, o), to),
+            _ => false,
         },
-        Rvalue::BinaryOp(op, a, b) => match (operand(m, s, a), operand(m, s, b)) {
-            (Some(x), Some(y)) => match binary(op, x, y) { Some(z) => Some((s, z)), None => None },
-            _ => None,
-        },
-        Rvalue::UnaryOp(op, a) => if op is PtrMetadata {
-            match operand(m, s, a) { Some(x) => Some((s, Term::Meta(Box::new(x)))), None => None }
-        } else { None },
-        Rvalue::Discriminant(p) => match read(s, p) { Some(x) => Some((s, Term::Tag(Box::new(x)))), None => None },
-        Rvalue::Ref(_, k, p) => borrow(s, k, p),
-        Rvalue::AddressOf(k, p) => raw(s, k, p),
-        _ => None,
+        Rvalue::BinaryOp(op, x, y) => (op is Eq || op is BitAnd) && known_op(m, x) && known_op(m, y) && int_op(m, b, x) && int_op(m, b, y),
+        Rvalue::UnaryOp(op, x) => op is PtrMetadata && known_op(m, x) && slice_ref(m, op_ty(m, b, x)),
+        _ => false,
     }
 }
 
-pub open spec fn stmt(m: MirCrate, b: Body, s: St, k: StatementKind) -> Option<St> {
-    match k {
-        StatementKind::Assign(p, rv) => if p.projection@.len() == 0 && p.local < b.locals@.len() {
-            match rvalue(m, b, s, rv, b.locals@[p.local as int].ty) { Some((s2, x)) => write(s2, p.local, x), None => None }
-        } else { None },
-        StatementKind::StorageLive(l) => if s.raws.contains(l) { None } else { Some(s) },
-        StatementKind::StorageDead(l) => if s.raws.contains(l) { Some(St { over: true, ..s }) } else { Some(s) },
-        StatementKind::Nop => Some(s),
-        _ => None,
+pub open spec fn known_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => p.projection@.len() == 0 && p.local < b.locals@.len() && known_rv(m, b, rv),
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
+        _ => false,
     }
 }
 
-pub open spec fn stmts(m: MirCrate, b: Body, s: St, ss: Seq<Statement>, k: nat) -> Option<St>
-    decreases ss.len() - k,
-{
-    if k >= ss.len() { Some(s) } else { match stmt(m, b, s, ss[k as int].kind) { Some(s2) => stmts(m, b, s2, ss, k + 1), None => None } }
-}
-
-/// Where a block goes. `Do`: a step whose result, if it has one, goes to a local, and the block after it.
-pub ghost enum Next {
-    Go(usize),
-    Do(Act, Option<usize>, Option<usize>),
-    Switch(Term, Seq<(u128, usize)>, usize),
-    Return(Option<Term>),
-    Never,
-}
-
-/// The target of value `v`: the first branch from `k` on that names it, else `d`.
-pub open spec fn target(bs: Seq<(u128, usize)>, k: nat, v: u128, d: usize) -> usize
-    decreases bs.len() - k,
-{
-    if k >= bs.len() { d } else if bs[k as int].0 == v { bs[k as int].1 } else { target(bs, k + 1, v, d) }
-}
-
-/// Block `bb` run from `s`.
-pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Next)> {
-    if bb >= b.blocks@.len() { None } else {
-        match stmts(m, b, s, b.blocks@[bb as int].statements@, 0) {
-            None => None,
-            Some(s) => match b.blocks@[bb as int].terminator.kind {
-                TerminatorKind::Goto { target } => Some((s, Next::Go(target))),
-                TerminatorKind::SwitchInt { discr, targets } => match operand(m, s, discr) {
-                    Some(Term::Num(_, v)) => Some((s, Next::Go(target(targets.branches@, 0, v as u128, targets.otherwise)))),
-                    Some(t) => Some((s, Next::Switch(t, targets.branches@, targets.otherwise))),
-                    None => None,
-                },
-                TerminatorKind::Return => Some((s, Next::Return(if s.l.len() > 0 { s.l[0] } else { None }))),
-                TerminatorKind::Unreachable => Some((s, Next::Never)),
-                TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match read(s, place) {
-                    Some(x) => Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))),
-                    None => None,
-                } },
-                TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } =>
-                    if !s.over && c.const_.kind is ZeroSized && destination.projection@.len() == 0 {
-                        match (item(m, c.const_.ty), operands(m, s, args@, 0)) {
-                            (Some(i), Some(ts)) => Some((s, Next::Do(Act::Call(i as usize, Box::new(ts)), Some(destination.local), target))),
-                            _ => None,
-                        }
-                    } else { None },
-                _ => None,
-            },
-        }
+pub open spec fn known_term(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Drop { .. } | TerminatorKind::Unreachable | TerminatorKind::Resume
+        | TerminatorKind::Abort => true,
+        TerminatorKind::SwitchInt { discr, .. } => known_op(m, discr),
+        TerminatorKind::Call { func, args, destination, .. } => callee_of(m, func) is Some && known_ops(m, args@)
+            && destination.projection@.len() == 0 && destination.local < b.locals@.len(),
+        _ => false,
     }
 }
 
-/// The state after a call that came back.
-pub open spec fn came_back(s: St, d: Option<usize>) -> Option<St> {
-    let s2 = St { n: s.n + 1, l: after(s.l, s.lent, s.lent.len(), s.n), ..s };
-    match d { Some(l) => write(s2, l, Term::Res(s.n as usize)), None => Some(s2) }
+pub open spec fn known_block(m: MirCrate, b: Body, k: BasicBlock) -> bool {
+    known_term(m, b, k.terminator.kind) && forall|i: int| 0 <= i < k.statements@.len() ==> known_stmt(m, b, #[trigger] k.statements@[i])
 }
 
-/// The run from block `bb` in world `w`. `None`: something the model does not read, or more than `fuel` blocks.
-pub open spec fn run(m: MirCrate, b: Body, w: World, s: St, bb: usize, fuel: nat) -> Option<Out>
-    decreases fuel,
-{
-    if fuel == 0 { None } else {
-        let f = (fuel - 1) as nat;
-        match block(m, b, s, bb) {
-            None => None,
-            Some((s, Next::Go(t))) => run(m, b, w, s, t, f),
-            Some((s, Next::Switch(x, bs, d))) => run(m, b, w, s, target(bs, 0, (w.int)(x), d), f),
-            Some((_, Next::Return(r))) => Some(Out { acts: seq![], end: End::Returned(r) }),
-            Some((_, Next::Never)) => Some(Out { acts: seq![], end: End::Never }),
-            Some((s, Next::Do(a, d, t))) => if t is None || !(w.back)(s.n) { Some(Out { acts: seq![a], end: End::Stopped }) } else {
-                match came_back(s, d) {
-                    Some(s2) => match run(m, b, w, s2, t->Some_0, f) { Some(o) => Some(then(a, o)), None => None },
-                    None => None,
-                }
-            },
-        }
-    }
-}
+/// **`crun` has a rule for all `b` holds**: each constant has a value, each operator and cast is one of `sem`'s at `sem`'s types, or one
+/// `cstmt` adds. So where `crun` has no step, an operand's value does not have the shape its type gives it: undefined behaviour
+/// (that a well-typed run of `sem` never gets there is no theorem here: it is what `sem` is trusted to be, P-MIR).
+pub open spec fn known(m: MirCrate, b: Body) -> bool { forall|k: int| 0 <= k < b.blocks@.len() ==> known_block(m, b, #[trigger] b.blocks@[k]) }
 
-/// A body's start: its parameters, and nothing else.
-pub open spec fn entry(b: Body) -> St {
-    St {
-        l: Seq::new(b.locals@.len(), |j: int| if 1 <= j <= b.arg_count { Some(Term::Par(j as usize)) } else { None }),
-        n: 0, lent: seq![], raws: seq![], over: false,
-    }
-}
+// ------------------------------------------------------------------ after a panic
 
 /// After a panic goes to `u`, a block of `q` or out of the fn (or the process aborts).
 pub open spec fn unwinds(u: Json, q: Seq<bool>) -> bool {
@@ -510,10 +524,11 @@ pub open spec fn closed(b: Body, q: Seq<bool>) -> bool {
 /// **After a panic the body makes no call but drops.**
 pub open spec fn quiet(b: Body) -> bool { exists|q: Seq<bool>| closed(b, q) }
 
-/// **`t` is what `insts[i]` does**: in every world its run is the one `t` tells, and after a panic it only drops.
+/// **`t` is what `insts[i]` does**: whatever is outside, every run `sem` has a step for all the way is one `t` tells, and after
+/// a panic the body only drops.
 pub open spec fn behaves(m: MirCrate, i: nat, t: Tree) -> bool {
-    inst_body(m, i) matches Some(b) && b.spread_arg is None && quiet(b)
-        && forall|w: World| #[trigger] run(m, b, w, entry(b), 0, b.blocks@.len() + 1) == Some(play(w, t, 0))
+    inst_body(m, i) matches Some(b) && b.spread_arg is None && quiet(b) && known(m, b)
+        && forall|w: Env, fuel: nat| (#[trigger] crun(m, b, w, start(b, w), 0, fuel)) matches Some(o) ==> told(m, w, t, 0, o)
 }
 
 // ------------------------------------------------------------------ the text

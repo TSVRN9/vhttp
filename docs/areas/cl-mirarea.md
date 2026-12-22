@@ -39,7 +39,8 @@ docs/rca/2026-12-22-box-two-names.md).
 6. Done: the forwarder check (`ctmir::fwd`): every fn of `crates/os` and `tools/ct-front` makes exactly the calls, with the
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
    the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
-   Left: a premise for what std's file calls do for ct-front (ct-front-os-forward).
+   The claim is about runs of `sem`'s own steps; the symbolic run that prints the text is proved against them (`fwd_sym`).
+   Left: ct-front's file reads and writes should rest on the premises there are, or go away (ct-front-os-forward); no premise is added.
 7. tr-42's fns that still touch a secret outside a constant-time root; the guards on constant-time roots, not only bounded ones.
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 

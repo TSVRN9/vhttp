@@ -178,32 +178,40 @@ fn put_adt_term(m: &MirCrate, a: usize, v: usize, ts: &Terms, out: &mut Vec<u8>)
     proof { assert(out@ =~= o + (adt_name(*m, a) + b"#"@ + digits(v as nat) + b"("@ + terms_text(*m, *ts) + b")"@)); }
 }
 
-/// The terms with text on both sides of a term.
-fn put_two(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
-    requires t is Conv || t is Eq || t is And,
+/// A conversion.
+fn put_conv(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
+    requires t is Conv,
     ensures final(out)@ == old(out)@ + term_text(*m, *t),
     decreases t, 0nat,
 {
     let ghost o = out@;
-    let ghost tt = term_text(*m, *t);
+    if let Term::Conv(b, f, it) = t {
+        put_in(m, b"(", b, b": ", out);
+        put(out, ity(f));
+        put(out, b" as ");
+        put(out, ity(it));
+        put(out, b")");
+        proof { assert(out@ =~= o + term_text(*m, *t)); }
+    }
+}
+
+/// The terms of two terms.
+fn put_pair(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
+    requires t is Eq || t is And,
+    ensures final(out)@ == old(out)@ + term_text(*m, *t),
+    decreases t, 0nat,
+{
+    let ghost o = out@;
     match t {
-        Term::Conv(b, f, it) => {
-            put_in(m, b"(", b, b": ", out);
-            put(out, ity(f));
-            put(out, b" as ");
-            put(out, ity(it));
-            put(out, b")");
-            proof { assert(out@ =~= o + tt); }
-        },
         Term::Eq(a, b) => {
             put_in(m, b"eq(", a, b", ", out);
             put_in(m, b"", b, b")", out);
-            proof { assert(out@ =~= o + tt); }
+            proof { assert(out@ =~= o + term_text(*m, *t)); }
         },
         Term::And(a, b) => {
             put_in(m, b"and(", a, b", ", out);
             put_in(m, b"", b, b")", out);
-            proof { assert(out@ =~= o + tt); }
+            proof { assert(out@ =~= o + term_text(*m, *t)); }
         },
         _ => {},
     }
@@ -232,7 +240,8 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
         Term::Tag(b) => put_in(m, b"tag(", b, b")", out),
         Term::Meta(b) => put_in(m, b"len(", b, b")", out),
-        Term::Conv(_, _, _) | Term::Eq(_, _) | Term::And(_, _) => put_two(m, t, out),
+        Term::Conv(_, _, _) => put_conv(m, t, out),
+        Term::Eq(_, _) | Term::And(_, _) => put_pair(m, t, out),
     }
 }
 
