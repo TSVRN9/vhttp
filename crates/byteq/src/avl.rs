@@ -2387,10 +2387,13 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
 }
 
 /// `free_b` at one unit a node: the units are the nodes the drop visits, so a tree of at most `n` keys costs at most `n`.
-pub fn free_nodes_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
+/// Returns how many, for a caller whose own charge is a constant.
+pub fn free_nodes_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
     requires
         old(bud).n() >= seq(t).len(),
+        seq(t).len() <= u64::MAX,
     ensures
+        c == seq(t).len(),
         old(bud).n() - final(bud).n() == seq(t).len(),
     decreases t,
 {
@@ -2401,8 +2404,11 @@ pub fn free_nodes_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
         proof {
             assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
         }
-        free_nodes_b(l, Tracked(bud));
-        free_nodes_b(r, Tracked(bud));
+        let a = free_nodes_b(l, Tracked(bud));
+        let b = free_nodes_b(r, Tracked(bud));
+        a + 1 + b
+    } else {
+        0
     }
 }
 
