@@ -1294,11 +1294,16 @@ cp "$tmp/rs-base.json" "$tmp/rs-0.json"; rs1
 expect_pass "rlimit-seeds" rs
 # the `near` report: a fn above 5,000,000, and one whose cost swings with the seed; a cheap one is not named
 rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 3000001, "success": true/' "$tmp/rs-1.json"
-near() { rs > "$tmp/rs-near" && grep -q '^rlimit-seeds: near: h3::conn::poll_max_data takes 7630000 ' "$tmp/rs-near" && "$@" "$tmp/rs-near"; }
-expect_pass "rlimit-seeds: near names a dear fn and a loose one" near grep -q '^rlimit-seeds: near: h3::conn::small takes 3000001 under seed 1, 120000 '
+near() { rs > "$tmp/rs-near"; }
+near_has() { awk -v p="rlimit-seeds: near: h3::conn::$1" 'index($0, p) == 1 { f = 1 } END { exit !f }' "$tmp/rs-near"; }
+near_not() { awk -v p="near: h3::conn::$1" 'index($0, p) { print "near names a cheap fn"; f = 1 } END { exit f }' "$tmp/rs-near"; }
+near
+expect_pass "rlimit-seeds: near names a dear fn" near_has 'poll_max_data takes 7630000 '
+expect_pass "rlimit-seeds: near names a loose fn" near_has 'small takes 3000001 under seed 1, 120000 '
 rs1
-not_near() { if grep -q 'near: h3::conn::small' "$1"; then echo "near names a cheap fn"; return 1; fi; }
-expect_pass "rlimit-seeds: near leaves a cheap fn out" near not_near
+near
+expect_pass "rlimit-seeds: near names the dear fn alone" near_has 'poll_max_data takes 7630000 '
+expect_pass "rlimit-seeds: near leaves a cheap fn out" near_not small
 cp "$tmp/rs-base.json" "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: identical runs (the seed had no effect)" "the seed option had no effect" rs
 rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": false/' "$tmp/rs-1.json"
