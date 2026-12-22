@@ -311,6 +311,7 @@ pub(super) proof fn lemma_ok_drop(f: Seq<(nat, Seq<u8>)>)
 }
 
 /// The last chunk adds its range to the others' positions, all below its start.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_pos_last(f: Seq<(nat, Seq<u8>)>)
     requires
         ok(f),

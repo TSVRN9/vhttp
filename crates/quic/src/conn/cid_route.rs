@@ -393,6 +393,7 @@ pub proof fn lemma_route_retire(r: Set<Seq<u8>>, clean: bool, l: Seq<CidUpdate>,
 }
 
 /// `routed_seq` with the active CID at `i` removed (the original DCID, when live, sits in front).
+#[verifier::spinoff_prover]
 proof fn lemma_routed_seq_remove(live: bool, od: Seq<u8>, a0: Seq<LocalEntry>, i: int)
     requires
         0 <= i < a0.len(),

@@ -684,6 +684,7 @@ impl Reassembly {
 // `bud`; the old fns above stay for the callers that have not converted.
 
 impl Reassembly {
+    #[verifier::spinoff_prover]
     fn count_new_b(&self, lo: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),

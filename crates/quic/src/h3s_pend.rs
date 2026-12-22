@@ -1036,6 +1036,7 @@ pub proof fn lemma_batch_head(es: Option<Streams>, rest: Seq<SpecStreamEvent>, i
 }
 
 /// One entry, on stream `s`, through `on_stream_data(id, data, fin)`.
+#[verifier::spinoff_prover]
 proof fn lemma_feed_data_one(
     c: SpecConn,
     h0: SpecH3,

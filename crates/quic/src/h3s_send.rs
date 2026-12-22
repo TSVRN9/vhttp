@@ -1081,6 +1081,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
     /// h3's GOAWAY (at most twice, H34-R4), on our control stream: appended to its queued bytes if they are still
     /// there (ruling H34F5-R4: RFC 9114 §6.2.1, the SETTINGS frame first), else queued.
+    #[verifier::spinoff_prover]
     fn goaway(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

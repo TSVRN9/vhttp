@@ -529,6 +529,7 @@ proof fn lemma_token_field(b: Seq<u8>, ty: LongType, p: int, after: Seq<u8>)
 
 /// Parsing what `serialize_long_header` wrote, followed by the payload and anything after
 /// it, recovers every field; the packet ends exactly after the payload.
+#[verifier::spinoff_prover]
 pub proof fn theorem_long_header_roundtrip(
     ty: LongType,
     dcid: Seq<u8>,

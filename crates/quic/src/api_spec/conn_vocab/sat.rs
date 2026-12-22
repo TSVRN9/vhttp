@@ -1181,6 +1181,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
 
 /// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a
 /// STOP_SENDING.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
