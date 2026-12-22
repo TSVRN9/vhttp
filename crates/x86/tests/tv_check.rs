@@ -187,6 +187,50 @@ fn varint_len_cut() {
     }
 }
 
+/// `varint_len` as code that calls the body it calls in MIR, `push rax; call SYM; pop rcx; ret`: accepted by the callee's claim, with a
+/// leakage function if the callee has one. Refused with another target, result, argument, stack or return address, or when the callee is no row.
+#[test]
+fn varint_len_by_call() {
+    let Some(x) = load() else { return };
+    let outer = x.m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
+    let one_int = |i: usize| t_inst_body(&x.m, &x.tb, i).is_some_and(|b| b.arg_count == 1 && b.blocks.len() > 4
+        && t_int_ty(&x.m, &x.tb, b.locals[1].ty).is_some() && t_int_ty(&x.m, &x.tb, b.locals[0].ty).is_some());
+    let inst = (0..x.m.insts.len()).find(|&i| i != outer && one_int(i) && check(&x, i, &VARINT_LEN).is_some()).expect("callee");
+    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: RK { n: 8, max: u64::MAX, slots: 1 }, ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
+    let at = SYM + 0x100;
+    let run = |code: &[u8], stk: u64, need: u64, row: bool, pb: bool| -> Option<bool> {
+        let mut code = code.to_vec();
+        code.extend([0xcc; 15]);
+        let (rows, sigs, pbs) = (if row { vec![inst] } else { vec![] }, sigs(need), vec![pb]);
+        let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &rows };
+        let stops = vec![0];
+        let mut cx = cx_of(&mx, outer, &stops, code, at, 1, vec![]);
+        (cx.stk, cx.sigs, cx.pbs) = (stk, &sigs, &pbs);
+        let mut c = cut0(&x, outer);
+        c.m.pc = at;
+        let (a, t) = segment(&cx, &vec![c], 0)?;
+        let fl: Vec<bool> = (0..20).map(|k| k < 4).collect();
+        Some(pt_pub_x(1, &a, &vec![fl.clone()], &fl, &mut vec![], false, &t))
+    };
+    // e8's operand counts from the CALL's end, six bytes in
+    let good = [0x50, 0xe8, 0xfa, 0xfe, 0xff, 0xff, 0x59, 0xc3];
+    assert_eq!(run(&good, 64, 0, true, true), Some(true));
+    assert_eq!(run(&good, 64, 0, true, false), Some(false));
+    assert_eq!(run(&good, 16, 0, true, true), Some(true));
+    assert_eq!(run(&good, 64, 48, true, true), Some(true));
+    assert_eq!(run(&good, 64, 49, true, true), None, "a callee that needs more stack than is left");
+    assert_eq!(run(&good, 15, 0, true, true), None, "no room for the return address");
+    assert_eq!(run(&good, 64, 0, false, true), None, "a callee that is no row");
+    let bad = |what: &str, c: &[u8]| assert_eq!(run(c, 64, 0, true, true), None, "{what}");
+    bad("another target", &[0x50, 0xe8, 0xfb, 0xfe, 0xff, 0xff, 0x59, 0xc3]);
+    bad("the result lost", &[0x50, 0xe8, 0xfa, 0xfe, 0xff, 0xff, 0x58, 0xc3]);
+    bad("a word left on the stack", &[0x50, 0xe8, 0xfa, 0xfe, 0xff, 0xff, 0x90, 0xc3]);
+    bad("another argument", &[0x57, 0xff, 0xc7, 0xe8, 0xf8, 0xfe, 0xff, 0xff, 0x59, 0xc3]);
+    bad("a jump, with no return address pushed", &[0x50, 0xe9, 0xfa, 0xfe, 0xff, 0xff, 0x59, 0xc3]);
+    // rdi is the callee's to change: the argument is gone after the call, rbx (saved here) would not be
+    bad("a register the callee may have changed", &[0x50, 0xe8, 0xfa, 0xfe, 0xff, 0xff, 0x48, 0x89, 0xf9, 0x59, 0x48, 0x89, 0xfb, 0xc3]);
+}
+
 /// `crypto::mont::load_be64(b: &[u8], off: usize) -> u64` as shipped (`TV_OS`, and `TV_MIR_CRYPTO` for the dump): eight bounds checks, eight
 /// reads from the caller's slice, and panic calls that no path of a completed MIR run reaches.
 #[test]

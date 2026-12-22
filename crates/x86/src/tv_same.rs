@@ -139,7 +139,7 @@ pub proof fn lemma_same_valn(ns: Seq<Node>, q: Rho, q2: Rho, ids: Seq<usize>)
     assert(valn(ns, q2, ids) =~= valn(ns, q, ids));
 }
 
-proof fn lemma_same_lmem(ns: Seq<Node>, q: Rho, q2: Rho, log: Seq<Wr>)
+pub proof fn lemma_same_lmem(ns: Seq<Node>, q: Rho, q2: Rho, log: Seq<Wr>)
     requires same(ns, q, q2),
     ensures lmem(ns, q2, log) == lmem(ns, q, log),
     decreases log.len(),

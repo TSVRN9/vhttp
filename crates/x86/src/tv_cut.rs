@@ -48,7 +48,7 @@ pub open spec fn inst_is(bs: Seq<Node>, i: usize, ids: Seq<usize>, n0: Seq<Node>
         #[trigger] val(ns, q, r) == #[trigger] val(bs, q2, i)
 }
 
-proof fn lemma_inst_ext(a: Arena, b: Arena, ids: Seq<usize>)
+pub proof fn lemma_inst_ext(a: Arena, b: Arena, ids: Seq<usize>)
     requires ext(a, b), ids_in(a.ns@, ids),
     ensures ids_in(b.ns@, ids), forall|q: Rho| #[trigger] next_vars(b.ns@, q, ids) == next_vars(a.ns@, q, ids),
 {
@@ -251,7 +251,7 @@ proof fn lemma_agg_is(bs: Seq<Node>, t: SV, us: Seq<SV>, ids: Seq<usize>, ns: Se
     }
 }
 
-fn svs_same(b: &Arena, us: &Vec<SV>, ids: &Vec<usize>, a: &mut Arena, vs: &Vec<SV>) -> (r: bool)
+pub fn svs_same(b: &Arena, us: &Vec<SV>, ids: &Vec<usize>, a: &mut Arena, vs: &Vec<SV>) -> (r: bool)
     requires old(a).wf(), ids_in(old(a).ns@, ids@), svs_in(old(a).ns@, vs@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -312,7 +312,7 @@ fn read_src(c: &Cut, Ghost(ns): Ghost<Seq<Node>>, Ghost(stk): Ghost<u64>, m: &MS
     Some(ids)
 }
 
-fn slot_at(m: &MS, off: u64, n: u8) -> (r: Option<usize>)
+pub fn slot_at(m: &MS, off: u64, n: u8) -> (r: Option<usize>)
     ensures r matches Some(j) ==> j < m.stk@.len() && m.stk@[j as int].off == off && m.stk@[j as int].n == n,
 {
     let mut j: usize = 0;
@@ -489,7 +489,7 @@ fn no_flags(f: &SFl) -> (r: bool)
     f.cf.is_none() && f.zf.is_none() && f.sf.is_none() && f.of.is_none() && f.lt.is_none()
 }
 
-fn all_unit(v: &Vec<SV>) -> (r: bool)
+pub fn all_unit(v: &Vec<SV>) -> (r: bool)
     ensures r ==> forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, v@) == Seq::new(v@.len(), |i: int| ctcore::sem::Val::Unit),
 {
     let mut k: usize = 0;

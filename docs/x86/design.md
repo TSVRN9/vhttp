@@ -220,7 +220,7 @@ one environment, that agree on public arguments, with MIR traces `t1` and `t2`.
   MIR trace does not hold, also in functions that declassify (ECDSA, P-256, GCM). Equal MIR traces give equal machine traces.
 - **If `t1` and `t2` part, it is at two different declassified values** (`ct_mir`). Both machine traces then begin with `g` of the
   common part, because `g` must be prefix-monotone (`leak_mono`).
-- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_of` is to emit at each
+- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_o` is to emit at each
   cut everything up to that cut, so the order is exact to within one cut. The first point does not depend on this.
 
 A function that allocates has no `LeakFn`: its trace holds addresses the allocator chose, which depend on all earlier
@@ -306,6 +306,13 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   callers that wait, `KF`); `todo` says what the MIR run still does from there, `resume` goes on after the callee's return. Weights
   (`pw`, three to the fuel) make a call and what follows it smaller than the run they are part of. A call gives values that no term names:
   the path goes on under a valuation with more variables (`tv_same::same`), and `Rho::cs` keeps the call's events and leaks.
+- **The CALL rule** (`tv_step_call`, `tv_callee`, `tv_call`). The CALL is one step: it pushes the return address and goes to an address in the image,
+  its own or one the path's facts fix (a GOT slot, `tv_rom`). At the callee's address, if the MIR path has come to a call of the same instance,
+  `enter_row` checks that the state is one the callee's row starts from, at a layout of its own (`lay_of`): return address and `rsp` as
+  pushed, the callee's stack bound within the caller's, every region the callee reads one of the caller's, arguments and entry facts equal as
+  terms. After the return the volatile registers are 16 new variables, rax's low bytes are the MIR result, slots above the callee's stack keep
+  their terms, flags and XMM registers are not known. Refused so far: a callee that writes through a reference or returns more than a scalar, a
+  region on the caller's own stack or that is a part of the caller's, a tail jump, `mem`'s routines, a system call.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.

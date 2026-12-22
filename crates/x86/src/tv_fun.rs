@@ -661,7 +661,7 @@ fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
 /// The cuts past the entry's, and the length of the code (15 bytes past the last instruction's start at least).
 pub struct Cert { pub cuts: Vec<Cut>, pub len: u64 }
 
-fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
+pub fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
     ensures r@ == v@,
 {
     let mut r: Vec<bool> = Vec::new();
