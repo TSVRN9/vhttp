@@ -326,6 +326,37 @@ pub proof fn lemma_rx_post(
     }
 }
 
+/// `lemma_refeed_end`'s memory bounds: from a connection back within its loads, a 1-RTT feed leaves every level within
+/// `MAX_CRYPTO_BUFFER` or drained.
+proof fn lemma_refeed_held(cb: SpecConn, c: SpecConn, max: nat)
+    requires
+        conn_inv(c),
+        v_fed_kept(c, cb),
+        cb.v_live(PacketKind::OneRtt),
+        v_loads_ok(cb),
+        cb.v_phase_spec() is Open ==> cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max,
+        c.v_phase_spec() is Open && cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max
+            ==> c.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER,
+    ensures
+        c.v_phase_spec() is Open ==> v_crypto_held_ok(c),
+        v_loads_ok(c),
+{
+    assert(v_loads_ok(c)) by {
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+            assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+        }
+    }
+    if c.v_phase_spec() is Open {
+        assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
+            if !(k is OneRtt) {
+                assert(!c.v_live(k));
+            }
+        }
+        lemma_held_ok_of(c);
+    }
+}
+
 /// `refeed`'s outcome from the pipeline's step and the feed's (split out of `refeed` for rlimit).
 proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
     now: u64, r: SpecRand, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>)
@@ -360,6 +391,8 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
     ensures
         refeed_post(v0, v, d, path, now, r, max, s2b),
 {
+    // carried in `qs_ensures_feed`, never unfolded here
+    hide(allowed_qs_feed_err);
     let c0 = v0.h3s.conn;
     let cb = s2b.h3s.conn;
     let g = dgram_g(d);
@@ -371,20 +404,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
     reveal(qs_ensures_feed);
     let c = v.h3s.conn;
     lemma_ev_fed(c, cb);
-    if c.v_phase_spec() is Open {
-        assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
-        assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
-            if !(k is OneRtt) {
-                assert(!c.v_live(k));
-            }
-        }
-        lemma_held_ok_of(c);
-    }
-    assert(v_loads_ok(c)) by {
-        assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
-            assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
-        }
-    }
+    lemma_refeed_held(cb, c, max);
     reveal(refeed_post);
 }
 
