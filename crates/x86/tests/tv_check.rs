@@ -33,7 +33,7 @@ const VARINT_LEN: [u8; 46] = [
 struct In { m: MirCrate, tb: Tabs, pol: Policy }
 
 fn load() -> Option<In> {
-    let bytes = std::fs::read(std::env::var("TV_MIR_DUMP").ok()?).ok()?;
+    let bytes = std::fs::read(std::env::var("TV_MIR_DUMP").ok()?).expect("TV_MIR_DUMP");
     let man = std::env::var("TV_MIR_MANIFEST").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt").into());
     let m = decode(parse(&bytes).expect("parse")).expect("decode");
     let tb = tabs(&m).expect("tabs");
@@ -99,7 +99,9 @@ fn varint_len_table() {
     let (Some(x), Ok(os)) = (load(), std::env::var("TV_OS")) else { return };
     let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
     let inst = x.m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
-    let r = Row { inst, sym: SYM, stk: 0, eff: false };
+    let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
+    let sym = img.syms.iter().find(|s| has(&s.name, b"6varint10varint_len")).expect("symbol").value;
+    let r = Row { inst, sym, stk: 0, eff: false };
     // as linked it imports from glibc, so no state is `loaded` and no row can be accepted (`mem_img::img_ok`); task cl-x86-rt
     if img.rels.iter().any(|r| r.kind != RelKind::Relative) {
         assert!(check_cert(&img, &x.m, &x.tb, &x.pol, &r, Cert { cuts: vec![], len: 61 }).is_none());
@@ -107,7 +109,7 @@ fn varint_len_table() {
     }
     let go = |r: Row, len: u64, cuts: Vec<Cut>| check_cert(&img, &x.m, &x.tb, &x.pol, &r, Cert { cuts, len }).map(|g| g.0);
     assert_eq!(go(r, 61, vec![]), Some(true));
-    assert_eq!(go(Row { sym: SYM + 5, ..r }, 61, vec![]), None);
+    assert_eq!(go(Row { sym: sym + 5, ..r }, 61, vec![]), None);
     assert_eq!(go(Row { eff: true, ..r }, 61, vec![]), None);
     assert_eq!(go(r, 46, vec![]), None);
     // a cut that no segment can prove anything about spoils the certificate, reached or not
