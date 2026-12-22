@@ -1658,6 +1658,19 @@ sed -i 's/^verus! {$/verus! {\npub open spec fn other_allowed_err(c: u64) -> boo
 sed -i 's/^\(D-kill.*\)$/\1 other_allowed_err/' "$tmp/m2/tools/mutants.tsv"
 expect_fail "mutants check: an allowed_*err predicate named only in a row's origin" "allowed predicate with no mutant row (name it in a row's fn or regex column): other_allowed_err" mut m2 check
 
+# sc-mutant-compile (docs/rca/2026-12-22-mutant-compile.md): a patch that applies but does not compile, beside one that
+# does (the batch is halved to name it); run's own verdict for it, which is no kill.
+mrepo m2
+printf 'pub fn two() -> u64 { 2 }\npub fn three() -> u64 { 3 }\npub fn four() -> u64 { 4 }\npub fn five() -> u64 { 5 }\n' > "$tmp/m2/crates/demo/src/lib.rs.new"
+cat "$tmp/m2/crates/demo/src/lib.rs" >> "$tmp/m2/crates/demo/src/lib.rs.new"; mv "$tmp/m2/crates/demo/src/lib.rs.new" "$tmp/m2/crates/demo/src/lib.rs"
+gitc m2 commit -qam two; sed -i 's/{ 2 }/{ nosuch }/' "$tmp/m2/crates/demo/src/lib.rs"
+git -C "$tmp/m2" diff > "$tmp/m2/tools/mutants/D-stale.patch"; git -C "$tmp/m2" checkout -q -- crates
+mchg m2 D-stale; sed -n 's/^D-kill/D-stale/p' "$tmp/m2/tools/mutants.tsv" >> "$tmp/m2/tools/mutants.tsv"
+expect_pass "mutants registry: the stale patch applies" mut m2 registry
+expect_fail "mutants check: a patch that applies but does not compile" "D-stale.patch applies but does not compile" mut m2 check
+gitc m2 add -A; gitc m2 commit -qm stale
+expect_fail "mutants run: a patch that does not compile is no kill" "D-stale: DOES NOT COMPILE" mut m2 run D-stale
+
 # run, for real: the fixture's mutant is killed (and the run file written); a mutant that still verifies; a dirty tree.
 mrepo m3
 expect_pass "mutants run: killed mutant" mut m3 run
@@ -1683,7 +1696,7 @@ echo "gate-demos: mutants run: two workers: both rows in tsv order, no worktree 
 # mutants.py assemble (the workers' result lines): a row with no line (a worker stopped early), two lines, a line for no row.
 printf 'A\tc\nB\tc\n' > "$tmp/as.rows"
 printf 'A pass a1\n' > "$tmp/as.0"
-printf 'B fail b1\n' > "$tmp/as.1"
+printf 'B nocompile b1\n' > "$tmp/as.1"
 printf 'C pass c1\n' > "$tmp/as.2"
 expect_pass "mutants.py assemble" python3 -I "$root/tools/mutants.py" assemble "$tmp/as.rows" "$tmp/as.1" "$tmp/as.0"
 expect_fail "mutants.py assemble: a row with no line" "no result line for B" python3 -I "$root/tools/mutants.py" assemble "$tmp/as.rows" "$tmp/as.0"
@@ -1861,8 +1874,10 @@ printf 'error: function body check: Resource limit (rlimit) exceeded\n' >> "$v.l
 expect_fail "mutants verdict: rlimit is not a kill" "rlimit text" killed
 vlog "possible arithmetic underflow/overflow"
 expect_fail "mutants verdict: another error kind" "no postcondition/precondition/assertion/invariant block matches" killed
+vlog "postcondition not satisfied"; printf 'error[E0425]: cannot find value `m` in this scope\n' >> "$v.log"
+expect_fail "mutants verdict: a compile error beside a matching block" "does not compile, which is no kill" killed
 vlog "postcondition not satisfied"; : > "$v.json"
-expect_fail "mutants verdict: no JSON (cached build or compile error)" "0 Verus result objects" killed
+expect_fail "mutants verdict: no JSON (cached build or compile error)" "does not compile, which is no kill" killed
 vj 1 false; cat "$v.json" "$v.json" > "$v.2"; mv "$v.2" "$v.json"
 expect_fail "mutants verdict: two JSON objects" "2 Verus result objects" killed
 vj 1 false demo::acc::other

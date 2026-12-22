@@ -1,9 +1,11 @@
 #!/bin/bash --posix
 set -eu
 set -o pipefail
-# mutants.sh check|run [--out FILE] [id..]|verify: the mutant registry (C6 MUST ONLY TEST-PINNED). tools/mutants.tsv rows are
+# mutants.sh check|registry|run [--out FILE] [id..]|verify: the mutant registry (C6 MUST ONLY TEST-PINNED). tools/mutants.tsv rows are
 # `id crate module fn tests regex origin` (tab-separated); tools/mutants/<id>.patch is one deliberate bug.
-#   check   every row is well formed and has a patch touching only crates/<crate>/ and its path dependencies, no orphan
+#   check   registry, then types (tools/mutants.py types): every patch, applied to this tree, passes `cargo check`; no Verus.
+#           A few cargo runs, none when nothing they read has changed since the last pass.
+#   registry  every row is well formed and has a patch touching only crates/<crate>/ and its path dependencies, no orphan
 #           patch, no duplicate id,
 #           the tsv is non-empty, and every patch `git apply --check`s against this tree.
 #   run     in throwaway `git worktree`s of HEAD (never the caller's tree; MUTANTS_JOBS of them, default 4, each taking
@@ -38,7 +40,7 @@ out=${MUTANTS_OUT:-$root/target/mutants}
 mpy() { python3 -I "$root/tools/mutants.py" "$@"; }
 fail() { echo "mutants: $*" >&2; exit 1; }
 
-check() {
+registry() {
     [ -f "$tsv" ] || fail "no $tsv"
     [ -d "$pdir" ] || fail "no $pdir"
     rows=$(mpy rows "$root" "$tsv" "$pdir") || exit 1
@@ -51,7 +53,12 @@ check() {
         n=$((n + 1))
     done
     [ "$n" -gt 0 ] || fail "no rows"
-    echo "mutants: check ok ($n mutants, every patch applies exactly with its recorded changed lines, every allowed_*err predicate has a row)"
+    echo "mutants: registry ok ($n mutants, every patch applies exactly with its recorded changed lines, every allowed_*err predicate has a row)"
+}
+
+check() {
+    registry
+    mpy types "$root" "$tsv" "$pdir" "$out/types" "${MUTANTS_TARGET_DIR:-$out/types}/check-target" || exit 1
 }
 
 # one BASE CRATE MODULE FN: run Verus on FN alone in the worktree; its JSON goes to BASE.json, its stderr to BASE.log.
@@ -92,7 +99,7 @@ tests() {
     done
 }
 
-# worker WT ROWS RES: each row of file ROWS in worktree WT (one, deps and tests read $wt), one `<id> pass|fail <patch blob>`
+# worker WT ROWS RES: each row of file ROWS in worktree WT (one, deps and tests read $wt), one `<id> pass|fail|nocompile <patch blob>`
 # line per row appended to RES. run starts each as `mutants.sh worker ..` in its own session (setsid), as its direct child
 # (MUTANTS_RUN is run's pid): a setsid that forked would leave run waiting on the wrong pid and killing the wrong group.
 worker() {
@@ -103,7 +110,7 @@ worker() {
     while IFS=$tab read -r id crate mod fn tst dep rx; do
         t0=$(date +%s)
         { git -C "$wt" reset -q --hard HEAD && git -C "$wt" clean -fdq -- crates; } || fail "cannot reset the worktree $wt"
-        why=
+        why='' verdict=fail
         one "$out/$id.clean" "$crate" "$mod" "$fn"
         if ! why=$(mpy clean "$out/$id.clean" "$crate" "$mod" "$fn" 2>&1); then :
         elif ! why=$(tests "$out/$id.clean" "$crate" "$tst" ok); then why="unmutated: $why"
@@ -111,7 +118,10 @@ worker() {
         elif ! why=$(deps "$out/$id" "$dep"); then why="dependency: $why"
         else
             one "$out/$id" "$crate" "$mod" "$fn"
-            if ! why=$(mpy killed "$out/$id" "$crate" "$mod" "$fn" "$rx" 2>&1); then :
+            krc=0
+            why=$(mpy killed "$out/$id" "$crate" "$mod" "$fn" "$rx" 2>&1) || krc=$?
+            if [ "$krc" -eq 3 ]; then verdict=nocompile
+            elif [ "$krc" -ne 0 ]; then :
             elif ! why=$(tests "$out/$id" "$crate" "$tst" FAILED); then why="mutant: $why"
             else why=; fi
         fi
@@ -120,8 +130,8 @@ worker() {
             echo "mutants: $id: killed ($crate $mod::$fn, $(($(date +%s) - t0))s)"
             echo "$id pass $blob" >> "$3"
         else
-            echo "mutants: $id: FAILED: $why" >&2
-            echo "$id fail $blob" >> "$3"
+            echo "mutants: $id: $([ "$verdict" = fail ] && echo FAILED || echo 'DOES NOT COMPILE'): $why" >&2
+            echo "$id $verdict $blob" >> "$3"
         fi
     done < "$2"
 }
@@ -165,7 +175,7 @@ run() {
         dest=$2
         shift 2
     fi
-    check > /dev/null
+    registry > /dev/null
     st=$(git -C "$root" status --porcelain -- crates tools/mutants tools/mutants.tsv tools/mutants.py tools/verus-pin.txt scripts/mutants.sh) || fail "git status failed"
     [ -z "$st" ] || fail "crates/, the registry or the mutants tools have uncommitted changes; the run uses HEAD, so commit first"
     # VERUS_HOME is env-overridable and a missing one falls back to PATH; tools/mutants.py checks each JSON's verus object too
@@ -310,11 +320,12 @@ rekey() {
 {
     case ${1:-} in
     check) check ;;
+    registry) registry ;;
     run) shift; run "$@" ;;
     worker) [ $# -eq 4 ] || fail "usage: mutants.sh worker WT ROWS RES (run's own)"; shift; worker "$@" ;;
     verify) verify ;;
     rekey) rekey ;;
-    *) fail "usage: mutants.sh check | rekey | run [--out FILE] [id..] | verify" ;;
+    *) fail "usage: mutants.sh check | registry | rekey | run [--out FILE] [id..] | verify" ;;
     esac
     exit
 }
