@@ -640,6 +640,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
+    &&& new.v_pto_timed(old, now)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).

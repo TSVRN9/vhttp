@@ -2157,6 +2157,7 @@ impl Connection {
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.burst_timed(old, now)
+        &&& new.pto_timed(old, now)
     }
 
     /// `close`'s postcondition as a relation (design §8.1): its ensures, text unchanged.

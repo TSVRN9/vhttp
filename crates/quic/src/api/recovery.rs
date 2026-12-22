@@ -673,7 +673,12 @@ pub open spec fn rec_step_sent(
 /// each other space with records in flight (`others`) owes one too. No record changes (§6.2: a PTO declares nothing
 /// lost). A discarded space owes no probe (§6.4: its recovery state is gone).
 pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: PacketKind, others: Seq<bool>) -> bool {
-    new == SpecRecovery {
+    new == rec_pto_fired(old, k, others)
+}
+
+/// The recovery after space `k`'s PTO fired (`rec_step_pto_fired`).
+pub open spec fn rec_pto_fired(old: SpecRecovery, k: PacketKind, others: Seq<bool>) -> SpecRecovery {
+    SpecRecovery {
         pto_count: if old.pto_count < MAX_PTO_SHIFT {
             (old.pto_count + 1) as u32
         } else {
