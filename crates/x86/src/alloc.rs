@@ -4,15 +4,30 @@
 //! start-up and of the requests and frees so far, with their sizes, alignments and addresses. No byte of a block enters it,
 //! nor the trace.
 #[cfg(verus_keep_ghost)]
-use crate::abi::sysv_ret;
+use crate::abi::{ctx_of, sysv_ret, Layout};
 #[cfg(verus_keep_ghost)]
 use crate::alloc_rep::*;
+#[cfg(verus_keep_ghost)]
+use crate::alloc_run::{leak_alloc, leak_free, lemma_alloc, lemma_free};
+use crate::alloc_wit::low_x;
+#[cfg(verus_keep_ghost)]
+use crate::alloc_wit::{lemma_wit, low, wit};
 use crate::asm::Contract;
 #[cfg(verus_keep_ghost)]
-use crate::asm::asm_row;
+use crate::asm::{asm_entry, asm_returns, asm_row};
 use crate::elf::Image;
+use crate::mem_img::{holds_x, img_ok_x};
+#[cfg(verus_keep_ghost)]
+use crate::mem_img::{holds, img_ok, lemma_holds, lemma_returned};
+#[cfg(verus_keep_ghost)]
+use crate::mem_run::*;
+use crate::rt_code::{alloc_code_x, free_code_x};
+#[cfg(verus_keep_ghost)]
+use crate::rt_code::{alloc_code, free_code};
 #[cfg(verus_keep_ghost)]
 use crate::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::step::{env_ok, run, Env};
 #[cfg(verus_keep_ghost)]
 use heap::model::*;
 use vstd::prelude::*;
@@ -84,8 +99,13 @@ pub open spec fn alloc_pubs(f: AllocFn, s: MState) -> Seq<u64> {
     }
 }
 
-// SC-STUB: cl-x86-rt
-pub open spec fn alloc_leak(f: AllocFn, at: u64, rsp: u64, v: Seq<u64>) -> Seq<Leak> { seq![] }
+/// The trace, from the load address, `rsp` and `alloc_pubs`.
+pub open spec fn alloc_leak(f: AllocFn, at: u64, rsp: u64, v: Seq<u64>) -> Seq<Leak> {
+    match f {
+        AllocFn::Alloc => leak_alloc(at, rsp, v[0], v[1], v[2], v[3], v[4], v[5], v[6]),
+        AllocFn::Free => leak_free(at, rsp, v[0], v[1], v[2], v[3]),
+    }
+}
 
 /// `f`'s row: it makes no system call.
 pub open spec fn alloc_contract(f: AllocFn) -> Contract {
@@ -97,16 +117,100 @@ pub open spec fn alloc_contract(f: AllocFn) -> Contract {
     }
 }
 
-pub open spec fn alloc_ok(img: Image, t: AllocTab) -> bool {
-    forall|f: AllocFn| asm_row(img, #[trigger] alloc_sym(t, f), alloc_contract(f))
+/// Every entry returns within 25 steps, whatever the heap holds: O(1) per call, not amortized.
+pub open spec fn prompt(img: Image, sym: u64, c: Contract) -> bool {
+    forall|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, c, e, lay, s) ==>
+        exists|n: nat| n <= 25 && #[trigger] asm_returns(img, c, e, lay, s, n)
 }
 
-/// The image can be loaded and holds the two routines at their symbols.
-// SC-STUB: cl-x86-rt
+pub open spec fn alloc_ok(img: Image, t: AllocTab) -> bool {
+    forall|f: AllocFn| asm_row(img, #[trigger] alloc_sym(t, f), alloc_contract(f)) && prompt(img, alloc_sym(t, f), alloc_contract(f))
+}
+
+pub open spec fn alloc_code_of(f: AllocFn) -> Seq<u8> { match f { AllocFn::Alloc => alloc_code(), AllocFn::Free => free_code() } }
+
+/// The run half of the row.
+#[verifier::spinoff_prover]
+proof fn lemma_alloc_returns(img: Image, sym: u64, f: AllocFn, e: Env, lay: Layout, s: MState)
+    requires holds(img, sym, alloc_code_of(f)), asm_entry(img, sym, alloc_contract(f), e, lay, s),
+    ensures exists|n: nat| n <= 25 && #[trigger] asm_returns(img, alloc_contract(f), e, lay, s, n),
+{
+    hide(alloc_code);
+    hide(free_code);
+    hide(run);
+    hide(holds);
+    hide(code_in);
+    hide(leak_alloc);
+    hide(leak_free);
+    hide(heap_ok);
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: s.rip, bs: alloc_code_of(f) };
+    lemma_holds(img, sym, z, lay.base, s);
+    let (m, r) = match f { AllocFn::Alloc => lemma_alloc(z, s), AllocFn::Free => lemma_free(z, s) };
+    let tr = alloc_leak(f, s.rip, s.gpr[4], alloc_pubs(f, s));
+    assert(goes(z, s, r, tr, m));
+    lemma_returned(z, s, r, tr, m);
+    assert(asm_returns(img, alloc_contract(f), e, lay, s, m));
+}
+
+/// The other half: an entry state exists.
+#[verifier::spinoff_prover]
+proof fn lemma_alloc_entry(img: Image, sym: u64, f: AllocFn)
+    requires img_ok(img), low(img),
+    ensures exists|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, alloc_contract(f), e, lay, s),
+{
+    hide(crate::elf::loaded);
+    hide(env_ok);
+    hide(le_bytes);
+    hide(alloc_pre);
+    hide(wit);
+    lemma_wit(img, sym, f);
+    crate::sys::lemma_env_sat();
+    let e = choose|e: Env| env_ok(e);
+    let s = wit(img, sym, f);
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![] };
+    lemma_le_max(s.mem, s.gpr[4]);
+    assert(asm_entry(img, sym, alloc_contract(f), e, lay, s));
+}
+
+proof fn lemma_alloc_row(img: Image, sym: u64, f: AllocFn)
+    requires img_ok(img), low(img), holds(img, sym, alloc_code_of(f)),
+    ensures asm_row(img, sym, alloc_contract(f)), prompt(img, sym, alloc_contract(f)),
+{
+    hide(holds);
+    hide(asm_entry);
+    hide(asm_returns);
+    hide(alloc_code_of);
+    hide(alloc_contract);
+    let c = alloc_contract(f);
+    lemma_alloc_entry(img, sym, f);
+    assert forall|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, c, e, lay, s) implies
+        exists|n: nat| n <= 25 && #[trigger] asm_returns(img, c, e, lay, s, n) by {
+        lemma_alloc_returns(img, sym, f, e, lay, s);
+    }
+}
+
+/// The image can be loaded, ends below 2^46, and holds the two routines at their symbols.
 pub fn check_alloc(img: &Image, t: &AllocTab) -> (r: bool)
     ensures r ==> alloc_ok(*img, *t),
 {
-    false
+    hide(asm_row);
+    hide(prompt);
+    hide(alloc_contract);
+    hide(img_ok);
+    hide(low);
+    hide(holds);
+    hide(alloc_code);
+    hide(free_code);
+    let (a, f) = (alloc_code_x(), free_code_x());
+    let ok = img_ok_x(img) && low_x(img) && holds_x(img, t.alloc, &a) && holds_x(img, t.free, &f);
+    proof {
+        if ok {
+            assert forall|f: AllocFn| asm_row(*img, #[trigger] alloc_sym(*t, f), alloc_contract(f)) && prompt(*img, alloc_sym(*t, f), alloc_contract(f)) by {
+                lemma_alloc_row(*img, alloc_sym(*t, f), f);
+            }
+        }
+    }
+    ok
 }
 
 } // verus!

@@ -145,12 +145,14 @@ pub open spec fn pc1(s: MState) -> Seq<Leak> { seq![Leak::Pc(s.rip)] }
 
 /// The group of each form used here, and whether it is on Intel's list.
 #[verifier::spinoff_prover]
-proof fn lemma_disp(fs: u64, i: Instr, s: MState)
+pub proof fn lemma_disp(fs: u64, i: Instr, s: MState)
     ensures
         i is Mov || i is Movx ==> exec_instr(fs, i, s) == exec_mov(fs, i, s) && doit(i),
         i is Alu ==> exec_instr(fs, i, s) == exec_alu(fs, i, s) && doit(i),
         i is Setcc ==> exec_instr(fs, i, s) == exec_flag(fs, i, s) && doit(i),
         i is Jcc || i is Jmp || i is Ret ==> exec_instr(fs, i, s) == exec_ctl(fs, i, s) && !doit(i),
+        i is Scan ==> exec_instr(fs, i, s) == exec_flag(fs, i, s) && !doit(i),
+        i is Sh ==> exec_instr(fs, i, s) == crate::grp_shift::exec_shift(fs, i, s),
         i is Sse ==> exec_instr(fs, i, s) == exec_sse(fs, i, s),
         i matches Instr::Sse { op, .. } ==> op is Movups ==> doit(i),
 {
@@ -167,7 +169,7 @@ proof fn lemma_disp(fs: u64, i: Instr, s: MState)
 
 /// A form off the list: `Pc`, its data operands `d`, then the group's events.
 #[verifier::spinoff_prover]
-proof fn lemma_vt(fs: u64, i: Instr, l: nat, s: MState, s2: MState, d: Seq<u64>, ev: Seq<Leak>)
+pub proof fn lemma_vt(fs: u64, i: Instr, l: nat, s: MState, s2: MState, d: Seq<u64>, ev: Seq<Leak>)
     requires
         !doit(i), exec_instr(fs, i, at_rip(s, wrap(s.rip + l))) == Some((s2, ev)),
         data_operands(i, at_rip(s, wrap(s.rip + l))) == d,
@@ -180,7 +182,7 @@ proof fn lemma_vt(fs: u64, i: Instr, l: nat, s: MState, s2: MState, d: Seq<u64>,
 
 /// A form on Intel's list: `Pc`, then the group's events.
 #[verifier::spinoff_prover]
-proof fn lemma_doit(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
+pub proof fn lemma_doit(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
     requires doit(i), exec_instr(fs, i, at_rip(s, wrap(s.rip + l))) == Some((s2, ev)),
     ensures step_instr(fs, i, l, s) == Some((s2, pc1(s) + ev)),
 {
@@ -193,7 +195,7 @@ proof fn lemma_doit(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Le
 
 /// The same without events.
 #[verifier::spinoff_prover]
-proof fn lemma_doit0(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
+pub proof fn lemma_doit0(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<Leak>)
     requires doit(i), exec_instr(fs, i, at_rip(s, wrap(s.rip + l))) == Some((s2, ev)), ev.len() == 0,
     ensures step_instr(fs, i, l, s) == Some((s2, pc1(s))),
 {
@@ -205,7 +207,7 @@ proof fn lemma_doit0(fs: u64, i: Instr, l: nat, s: MState, s2: MState, ev: Seq<L
 
 /// A 64-bit register or non-negative immediate operand, read and written.
 #[verifier::spinoff_prover]
-proof fn lemma_opnds(s: MState, r: Gpr, v: u64, o: Opnd, next: u64)
+pub proof fn lemma_opnds(s: MState, r: Gpr, v: u64, o: Opnd, next: u64)
     requires o is Reg || (o matches Opnd::Imm(k) && 0 <= k),
     ensures
         read_opnd(s, o, Width::W8, next) == Some((src_val(s, o), Seq::<Leak>::empty())),
@@ -534,7 +536,7 @@ pub proof fn f_st(fs: u64, s: MState, w: Width, q: Gpr, r: Gpr, l: nat)
 
 /// A 32-bit register write of a value below 2^32: the upper half is zeroed.
 #[verifier::spinoff_prover]
-proof fn lemma_w4(s: MState, r: Gpr, v: u64, next: u64)
+pub proof fn lemma_w4(s: MState, r: Gpr, v: u64, next: u64)
     requires v < 0x1_0000_0000,
     ensures write_opnd(s, rg(r), Width::W4, v, next)
         == Some((MState { gpr: s.gpr.update(gpr_index(r) as int, v), ..s }, Seq::<Leak>::empty())),

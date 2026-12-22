@@ -55,7 +55,7 @@ pub open spec fn next_is(t: Tr, o: int, i0: Instr, l: nat) -> bool {
 /// `t` and one more instruction, now in state `s`.
 pub open spec fn more(t: Tr, s: MState, tr: Seq<Leak>) -> Tr { Tr { z: t.z, s0: t.s0, s, tr, m: t.m + 1 } }
 
-proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
+pub proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
     requires
         ok(t), next_is(t, o, i0, l), inside(t.z, b), !(i0 is Syscall),
         step_instr(t.z.ctx.fs, abs_target(i0, pc(t.z, o + l)), l, t.s) == Some((b, ev)),
@@ -67,7 +67,7 @@ proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
     lemma_next(t.z, t.s0, t.s, t.tr, t.m, o, i0, l, b, ev);
 }
 
-proof fn lemma_push(a: Seq<Leak>, x: Leak, y: Leak)
+pub proof fn lemma_push(a: Seq<Leak>, x: Leak, y: Leak)
     ensures a + seq![x] == a.push(x), a + (seq![x] + seq![y]) == a.push(x).push(y),
 {
     assert(a + seq![x] =~= a.push(x));
