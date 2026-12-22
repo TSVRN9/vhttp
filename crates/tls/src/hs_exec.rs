@@ -2080,11 +2080,6 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_step(),
     {
-        hide(rfc_negotiate);
-        hide(spec_step);
-        hide(rfc_client_hello);
-        hide(spec_hello_retry_request_bytes);
-        hide(spec_message_hash);
         let ghost tab = self.tab();
         let ghost body = m.skip(4);
         let ghost b1 = self.b1@;

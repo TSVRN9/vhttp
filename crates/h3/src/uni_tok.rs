@@ -2447,17 +2447,6 @@ impl UniTok {
             final(self).sets == old(self).sets,
             final(self).buf.cap() == old(self).buf.cap(),
     {
-        hide(rfc_control);
-        hide(rfc_tail);
-        hide(rfc_frame_payload);
-        hide(rfc_frame_header);
-        hide(rfc_varint_decode);
-        hide(skipping);
-        hide(wf_live);
-        hide(ready);
-        hide(live_s);
-        hide(live);
-        hide(split_ok);
         let ghost e0 = events@;
         let ghost b2 = s0.buf@.push(c);
         proof {

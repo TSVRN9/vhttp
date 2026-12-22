@@ -2386,6 +2386,86 @@ proof fn lemma_payload_cost_b(ty: u64, len: nat, wp: int)
     }
 }
 
+/// `control_frame_b`'s step on a parsed frame: its event pushed and the state moved, or a wrong ID (true), nothing changed.
+#[verifier::spinoff_prover]
+fn control_apply(frame: Frame, st: &mut CtrlState, events: &mut CapVec<UniEvent>) -> (r: bool)
+    requires
+        old(events).wf(),
+        frame@ is Settings || frame@ is Goaway || frame@ is MaxPushId ==> old(events)@.len() < old(events).cap(),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        r ==> rfc_control_frame(*old(st), frame@) == Err::<(Seq<SpecUniEvent>, CtrlState), u64>(H3_ID_ERROR) && final(events)@
+            == old(events)@ && *final(st) == *old(st),
+        !r ==> {
+            let mine = views(final(events)@.skip(old(events)@.len() as int));
+            &&& rfc_control_frame(*old(st), frame@) == Ok::<(Seq<SpecUniEvent>, CtrlState), u64>((mine, *final(st)))
+            &&& final(events)@.take(old(events)@.len() as int) == old(events)@
+            &&& ev_pairs(mine) == (match frame@ {
+                SpecFrame::Settings(p) => p.len(),
+                _ => 0,
+            })
+            &&& final(events)@.len() == old(events)@.len() + (if frame@ is Settings || frame@ is Goaway || frame@ is MaxPushId {
+                1nat
+            } else {
+                0nat
+            })
+        },
+{
+    let ghost st1 = *st;
+    let ghost ev0 = events@;
+    let ghost fv = frame@;
+    proof {
+        assert(events@.take(ev0.len() as int) =~= ev0);
+        lemma_pairs_none(ev0);
+    }
+    let id_err = match frame {
+        Frame::Settings(v) => {
+            st.settings = true;
+            events.push(UniEvent::PeerSettings(v));
+            false
+        },
+        Frame::Goaway(id) => if st.goaway.is_some() && id > st.goaway.unwrap() {
+            true
+        } else {
+            st.goaway = Some(id);
+            events.push(UniEvent::PeerGoaway(id));
+            false
+        },
+        Frame::MaxPushId(id) => if st.max_push_id.is_some() && id < st.max_push_id.unwrap() {
+            true
+        } else {
+            st.max_push_id = Some(id);
+            events.push(UniEvent::PeerMaxPushId(id));
+            false
+        },
+        // We promised no push, so its push ID was never mentioned (RFC 9114 §7.2.3).
+        Frame::CancelPush(_) => true,
+        // A dropped HEADERS or PUSH_PROMISE frame frees its buffer: one unit of the 20 charged below.
+        _ => false,
+    };
+    proof {
+        if !id_err {
+        let (evs, st2) = rfc_control_frame(st1, fv)->Ok_0;
+        assert(*st == st2);
+        let mine = views(events@.skip(ev0.len() as int));
+        if events@.len() > ev0.len() {
+            let x = events@.last();
+            assert(events@ == ev0.push(x));
+            lemma_pairs_push(ev0, x);
+            lemma_views_push(ev0, ev0.len() as int, x);
+            assert(ev0.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+            assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+            assert(mine =~= evs);
+        } else {
+            assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+            assert(mine =~= evs);
+        }
+        }
+    }
+    id_err
+}
+
 /// The budget a payload parse needs, from the budget `control_frame` holds when the payload has `len` bytes.
 proof fn lemma_payload_room(ty: u64, len: nat, avail: int)
     requires
@@ -2550,31 +2630,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     proof {
         lemma_event_frame_len(ty, payload@, fv);
     }
-    let id_err = match frame {
-        Frame::Settings(v) => {
-            st.settings = true;
-            events.push(UniEvent::PeerSettings(v));
-            false
-        },
-        Frame::Goaway(id) => if st.goaway.is_some() && id > st.goaway.unwrap() {
-            true
-        } else {
-            st.goaway = Some(id);
-            events.push(UniEvent::PeerGoaway(id));
-            false
-        },
-        Frame::MaxPushId(id) => if st.max_push_id.is_some() && id < st.max_push_id.unwrap() {
-            true
-        } else {
-            st.max_push_id = Some(id);
-            events.push(UniEvent::PeerMaxPushId(id));
-            false
-        },
-        // We promised no push, so its push ID was never mentioned (RFC 9114 §7.2.3).
-        Frame::CancelPush(_) => true,
-        // A dropped HEADERS or PUSH_PROMISE frame frees its buffer: one unit of the 20 charged below.
-        _ => false,
-    };
+    let id_err = control_apply(frame, st, events);
     if id_err {
         proof {
             lemma_cf_hdr_err(b@, st1, hdr_len as nat, ty, len as u64, H3_ID_ERROR);
@@ -2584,20 +2640,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     }
     proof {
         let (evs, st2) = rfc_control_frame(st1, fv)->Ok_0;
-        assert(*st == st2);
         let mine = views(events@.skip(ev0.len() as int));
-        if events@.len() > ev0.len() {
-            let x = events@.last();
-            assert(events@ == ev0.push(x));
-            lemma_pairs_push(ev0, x);
-            lemma_views_push(ev0, ev0.len() as int, x);
-            assert(ev0.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
-            assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
-            assert(mine =~= evs);
-        } else {
-            assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
-            assert(mine =~= evs);
-        }
         lemma_cf_prepend(b@, st1, st2, hdr_len as nat, ty, len as u64, k as nat, mine);
     }
     tick(Tracked(bud), 2);
@@ -2875,18 +2918,6 @@ impl UniStream {
             r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 16) + c_uni_frame() * old(self).buffered(),
     {
-        hide(fed);
-        hide(rfc_uni_stream);
-        hide(tail_of);
-        hide(ready);
-        hide(live_s);
-        hide(split_ok);
-        hide(one_frame);
-        hide(rfc_varint_decode);
-        hide(kind_of_bytes);
-        hide(consumed);
-        hide(wf_live);
-        hide(allowed_uni_err);
         let ghost bs0 = bud.n();
         let ghost s0 = *self;
         let ghost seen0 = *seen;

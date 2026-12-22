@@ -2800,7 +2800,6 @@ impl RequestStream {
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
-        hide(rfc_req);
         hide(rfc_skip);
         hide(rfc_data);
         hide(rfc_headers);
