@@ -272,6 +272,71 @@ fn rcl_x(w: Width, x: u64, cf: bool, t: u32) -> (r: u128)
     join_x(e, e, n + 1, t)
 }
 
+/// SAR's result: the signed `x` divided by `2^t`, rounded down, modulo the width.
+fn sar_x(w: Width, x: u64, t: u32) -> (r: u128)
+    requires !(w is W16), x < wmod(w), t < 64,
+    ensures r == (sx(w, x as nat) / pow2(t as nat) as int) % wmod(w) as int, r < wmod(w),
+{
+    let m = wmod_x(w);
+    let p = pow2_x(t);
+    let s = sx_x(w, x);
+    proof { vstd::arithmetic::div_mod::lemma_small_mod(x as nat, m as nat); }
+    if s >= 0 {
+        assert(s as int / p as int <= s as int && s as int / p as int >= 0) by (nonlinear_arith)
+            requires s >= 0, p >= 1;
+        proof { vstd::arithmetic::div_mod::lemma_small_mod((s as int / p as int) as nat, m as nat); }
+        s as u128 / p
+    } else {
+        // floor(s / p) is -1 - floor((-1 - s) / p)
+        let u = (-1 - s) as u128;
+        let q = u / p;
+        assert(q <= u) by (nonlinear_arith) requires q == u as int / p as int, u >= 0, p >= 1;
+        proof {
+            lemma_floor_neg(u as int, p as int);
+            vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(-1 - q as int, m as int);
+            vstd::arithmetic::div_mod::lemma_small_mod((m - 1 - q) as nat, m as nat);
+        }
+        m - 1 - q
+    }
+}
+
+proof fn lemma_floor_neg(u: int, p: int)
+    requires u >= 0, p > 0,
+    ensures (-1 - u) / p == -1 - u / p,
+{
+    let q = u / p;
+    let r = u % p;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(u, p);
+    vstd::arithmetic::div_mod::lemma_mod_bound(u, p);
+    assert((-1 - q) * p + (p - 1 - r) == -1 - u) by (nonlinear_arith) requires u == p * q + r;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(-1 - u, p, -1 - q, p - 1 - r);
+}
+
+/// ROR's result by `c < n`: the low `c` bits of the `n`-bit `x` above the rest.
+fn ror_x(x: u64, n: u32, c: u32) -> (r: u128)
+    requires 8 <= n <= 64, c < n, x < pow2(n as nat),
+    ensures
+        r == x as nat / pow2(c as nat) + (x as nat * pow2((n - c) as nat)) % pow2(n as nat),
+        r < pow2(n as nat),
+{
+    let k = n - c;
+    let lo = x as u128 / pow2_x(c);
+    proof {
+        lemma_split(x as nat, x as nat, n as nat, k as nat);
+        assert((n - k) as nat == c as nat);
+    }
+    let hi = join_x(x as u128, 0, n, k);
+    proof {
+        assert(0nat / pow2((n - k) as nat) == 0) by {
+            vstd::arithmetic::power2::lemma_pow2_pos((n - k) as nat);
+            vstd::arithmetic::div_mod::lemma_basic_div(0, pow2((n - k) as nat) as int);
+        }
+    }
+    let pn = pow2_x(n);
+    assert(lo + hi < pn);
+    lo + hi
+}
+
 pub fn shift_val_x(op: Shift, w: Width, v: u64, cnt: u64, cf: bool) -> (r: u64)
     requires !(w is W16),
     ensures r == shift_val(op, w, v, cnt as nat, cf), r < wmod(w),
@@ -292,46 +357,9 @@ pub fn shift_val_x(op: Shift, w: Width, v: u64, cnt: u64, cf: bool) -> (r: u64)
             assert(x as int / p as int <= x as int) by (nonlinear_arith) requires x >= 0, p >= 1;
             x as u128 / p
         },
-        Shift::Sar => {
-            let p = pow2_x(t);
-            let s = sx_x(w, x);
-            proof { vstd::arithmetic::div_mod::lemma_small_mod(x as nat, m as nat); }
-            if s >= 0 {
-                assert(s as int / p as int <= s as int && s as int / p as int >= 0) by (nonlinear_arith)
-                    requires s >= 0, p >= 1;
-                proof { vstd::arithmetic::div_mod::lemma_small_mod((s as int / p as int) as nat, m as nat); }
-                s as u128 / p
-            } else {
-                // floor(s / p) is -1 - floor((-1 - s) / p)
-                let u = (-1 - s) as u128;
-                let q = u / p;
-                assert(q <= u) by (nonlinear_arith) requires q == u as int / p as int, u >= 0, p >= 1;
-                proof {
-                    let pi = p as int;
-                    let ui = u as int;
-                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(ui, pi);
-                    vstd::arithmetic::div_mod::lemma_mod_bound(ui, pi);
-                    assert((-1 - q as int) * pi + (pi - 1 - ui % pi) == s as int) by (nonlinear_arith)
-                        requires ui == pi * (q as int) + ui % pi, s as int == -1 - ui;
-                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(s as int, pi, -1 - q as int, pi - 1 - ui % pi);
-                    vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(-1 - q as int, m as int);
-                    vstd::arithmetic::div_mod::lemma_small_mod((m - 1 - q) as nat, m as nat);
-                }
-                m - 1 - q
-            }
-        },
+        Shift::Sar => sar_x(w, x, t),
         Shift::Rol => join_x(x as u128, x as u128, n, t % n),
-        Shift::Ror => {
-            let k = n - t % n;
-            let lo = x as u128 / pow2_x(t % n);
-            proof { lemma_split(x as nat, x as nat, n as nat, k as nat); }
-            let hi = join_x(x as u128, 0, n, k);
-            proof { assert(0nat / pow2((n - k) as nat) == 0) by {
-                vstd::arithmetic::power2::lemma_pow2_pos((n - k) as nat);
-                vstd::arithmetic::div_mod::lemma_basic_div(0, pow2((n - k) as nat) as int);
-            } }
-            lo + hi
-        },
+        Shift::Ror => ror_x(x, n, t % n),
         Shift::Rcl => rcl_x(w, x, cf, rc_count_x(w, cnt)) % m,
         Shift::Rcr => rcl_x(w, x, cf, n + 1 - rc_count_x(w, cnt)) % m,
     };
@@ -342,6 +370,9 @@ pub fn flags_shift_x(op: Shift, w: Width, v: u64, cnt: u64, f: Flags) -> (g: Fla
     requires !(w is W16),
     ensures g == flags_shift(op, w, v, cnt as nat, f),
 {
+    hide(shift_val);
+    hide(rcl_ext);
+    hide(flags_res);
     let x = trunc_x(w, v);
     let n = wbits_x(w);
     let t = shift_count_x(w, cnt);
@@ -366,15 +397,33 @@ pub fn flags_shift_x(op: Shift, w: Width, v: u64, cnt: u64, f: Flags) -> (g: Fla
         },
         Shift::Ror => set_cf_of_x(f, Some(msb_x(w, r)),
             if t == 1 { Some(msb_x(w, r) != bit_x(r, n - 2)) } else { None }),
-        Shift::Rcl | Shift::Rcr => match f.cf {
-            None => set_cf_of_x(f, None, None),
+        Shift::Rcl | Shift::Rcr => flags_rc_x(matches!(op, Shift::Rcl), w, x, cnt, t, r, f),
+    }
+}
+
+/// RCL's (`left`) and RCR's CF and OF, `r` the result and `t` the masked count.
+fn flags_rc_x(left: bool, w: Width, x: u64, cnt: u64, t: u32, r: u64, f: Flags) -> (g: Flags)
+    requires !(w is W16), x < wmod(w),
+    ensures
+        g == (match f.cf {
+            None => set_cf_of(f, None, None),
             Some(c0) => {
-                let tc = rc_count_x(w, cnt);
-                let e = rcl_x(w, x, c0, if matches!(op, Shift::Rcl) { tc } else { n + 1 - tc });
-                let c = e >= wmod_x(w);
-                set_cf_of_x(f, Some(c), if t != 1 { None } else if matches!(op, Shift::Rcl) { Some(msb_x(w, r) != c) }
-                    else { Some(msb_x(w, x) != c0) })
+                let tc = rc_count(w, cnt as nat);
+                let e = rcl_ext(w, rc_ext(w, x as nat, c0), if left { tc } else { (wbits(w) + 1 - tc) as nat });
+                let c = e >= wmod(w);
+                set_cf_of(f, Some(c), if t != 1 { None } else if left { Some(msb(w, r as nat) != c) }
+                    else { Some(msb(w, x as nat) != c0) })
             },
+        }),
+{
+    match f.cf {
+        None => set_cf_of_x(f, None, None),
+        Some(c0) => {
+            let n = wbits_x(w);
+            let tc = rc_count_x(w, cnt);
+            let e = rcl_x(w, x, c0, if left { tc } else { n + 1 - tc });
+            let c = e >= wmod_x(w);
+            set_cf_of_x(f, Some(c), if t != 1 { None } else if left { Some(msb_x(w, r) != c) } else { Some(msb_x(w, x) != c0) })
         },
     }
 }
