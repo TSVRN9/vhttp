@@ -110,7 +110,7 @@ proof fn lemma_er_drop(rel: Rel, m: MirCrate, pol: Policy, b: Body, place: Place
     ensures ser(ndrop(rel, m, pol, b, place, tb, fr, u), ndrop(bare(), m, pol, b, place, tb, fr, u)),
     decreases u, 1nat,
 {
-    hide(eval_place); hide(place_dead); hide(place_ub); hide(place_ty); hide(vec_int);
+    hide(eval_place); hide(place_dead); hide(place_ub); hide(place_ty); hide(vec_flat);
     if let (Some(ty), Some((PRes::At(l), e))) = (place_ty(m, b, place), eval_place(fr, place)) { if let Some(d) = drop_row(m, ty) { if let Some((j, gb)) = glue_of(m, d.glue) {
         let vs = seq![Val::Mut(l)];
         lemma_er_body(rel, m, pol, j, gb, vs, fr, u);

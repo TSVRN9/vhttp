@@ -441,6 +441,7 @@ proof fn lemma_stmt(m: MirCrate, b: Body, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Fr
                 lemma_set_discr(t, g, f1, f2, place, variant_index as nat);
                 lemma_assign(t, g, f1, f2, place, Val::Adt(variant_index as nat, read_place(f1, place)->Some_0.0->Adt_1), Val::Adt(variant_index as nat, read_place(f2, place)->Some_0.0->Adt_1));
             },
+            StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => lemma_op(m, t, g, f1, f2, x),
             _ => {},
         } }
     }
@@ -599,6 +600,7 @@ proof fn lemma_std(m: MirCrate, t: Lt, s: Sr, g: Sg, f1: Frame, f2: Frame, f: St
             lemma_ptv_free(t, g, a, r);
         },
         StdFn::Wrapping(_, _) => if vs.len() == 2 { let _ = (vs[0], vs[1]); },
+        StdFn::BoxNew | StdFn::BoxDrop => {},
         _ => lemma_std_read(m, t, s, g, f1, f2, f, dty, xs, vs, ws, a),
     }
 }
@@ -931,7 +933,7 @@ proof fn lemma_drop(m: MirCrate, pol: Policy, rel: Rel, ct: Cert, li: Li, c: u32
         let (l, e) = (eval_place(f1, p)->Some_0.0->At_0, eval_place(f1, p)->Some_0.1);
         let ty = place_ty(m, b, p)->Some_0;
         let d = drop_row(m, ty)->Some_0;
-        if !(d.empty || vec_int(m, ty)) {
+        if !(d.empty || vec_flat(m, ty)) {
             let (j, gb) = glue_of(m, d.glue)->Some_0;
             let x = lat(ct.insts@[c as int].lab@, 1);
             let vs = seq![Val::Mut(l)];
