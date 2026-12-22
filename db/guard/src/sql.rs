@@ -56,8 +56,8 @@ struct State {
     lazy: u64,
     /// It has flushed and brings the device back: before anybody else who wants to be alone.
     landing: Option<ThreadId>,
-    /// A thread is at a flush, or on the way to one.
-    leading: bool,
+    /// The thread that is at a flush, or on the way to one.
+    leader: Option<ThreadId>,
     /// A call panicked, which leaves the lock behind the door taken for ever.
     stuck: bool,
 }
@@ -159,6 +159,16 @@ impl Gate for Way {
         s.landed += 1;
         s.failed |= !ok;
     }
+
+    /// If nobody else is on the way to a flush, nor waits to make a commit that could share it.
+    fn lead(&self) -> bool {
+        let mut s = self.0.state();
+        let ok = s.leader.is_none() && s.served == s.drawn;
+        if ok {
+            s.leader = Some(thread::current().id());
+        }
+        ok
+    }
 }
 
 struct Inner<D: Disk> {
@@ -186,7 +196,7 @@ struct Held<D: Disk> {
 impl<D: Disk> Drop for Held<D> {
     fn drop(&mut self) {
         if let Some(it) = self.it.take() {
-            guarded(&self.door, || it.end());
+            guarded(&self.door, || it.shed());
         }
     }
 }
@@ -244,32 +254,44 @@ impl<D: Disk> Inner<D> {
             if s.landed > since {
                 return Ok(());
             }
-            if !s.leading {
+            if s.leader.is_none() {
                 break;
             }
             s = self.door.wait(s);
         }
-        s.leading = true;
+        s.leader = Some(thread::current().id());
         drop(s);
-        let look = std::mem::take(&mut self.fresh().wanted);
-        let r = self.call(|db| match db.depart()? {
-            Departed::Done(_) => Ok(()),
-            Departed::Out(f) => {
-                let f = f.flush();
-                let (landed, lazy) = {
-                    let mut s = self.door.state();
-                    s.landing = Some(thread::current().id());
-                    s.age()
-                };
-                let (_, view) = f.land_with(look)?;
-                // nobody else lands while this thread leads
-                self.renew(view.map(|v| ((landed + 1, lazy), self.held(v))));
-                Ok(())
-            },
-        });
-        self.door.state().leading = false;
-        self.door.news.notify_all();
+        let r = self.call(|db| db.depart()).and_then(|d| self.fly(d));
+        self.resign();
         r
+    }
+
+    /// Brings home what departed. This thread leads.
+    fn fly(&self, d: Departed<D, Way>) -> Result<(), Fail> {
+        let Departed::Out(f) = d else { return Ok(()) };
+        let look = std::mem::take(&mut self.fresh().wanted);
+        self.call(|_| {
+            let f = f.flush();
+            let (landed, lazy) = {
+                let mut s = self.door.state();
+                s.landing = Some(thread::current().id());
+                s.age()
+            };
+            let (_, view) = f.land_with(look)?;
+            // nobody else lands while this thread leads
+            self.renew(view.map(|v| ((landed + 1, lazy), self.held(v))));
+            Ok(())
+        })
+    }
+
+    /// Another may lead, if it was this thread.
+    fn resign(&self) {
+        let mut s = self.door.state();
+        if s.leader == Some(thread::current().id()) {
+            s.leader = None;
+            drop(s);
+            self.door.news.notify_all();
+        }
     }
 }
 
@@ -385,8 +407,14 @@ impl<D: Disk> Session<D> {
     /// commit at the same time share a flush.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
         let it = self.it.as_mut().ok_or(Fail::Closed)?;
-        let (r, late) = self.of.call(|_| it.run_lazy(sql, params));
-        if late {
+        let ((r, late), off) = self.of.call(|_| it.run_off(sql, params));
+        if let Some(d) = off {
+            let home = self.of.fly(d);
+            self.of.resign();
+            home?;
+        } else if late {
+            // it may have been told to lead, and could not depart
+            self.of.resign();
             self.of.settle()?;
         }
         r
