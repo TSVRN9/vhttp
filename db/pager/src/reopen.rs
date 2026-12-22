@@ -494,6 +494,7 @@ pub proof fn lemma_last_turn<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Recor
     lemma_each(img, n, ok);
 }
 
+/// What the log reads as then: the records before the turn, or the new ones.
 proof fn lemma_last_one<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a: Maps, rs2: Records, b: Maps, img: Image, q: Records) -> (c: Maps)
     requires
         begun(o, m, true),
@@ -524,41 +525,92 @@ proof fn lemma_last_one<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a
     hide(shown);
     hide(rests);
     hide(widened);
-    reveal(log_reads);
+    hide(reopening);
+    hide(either_reads);
     let n = o.n();
     let f = file_of(n, img);
+    let em = e.dev().media;
+    let lm = log_part(n).of(em);
+    lemma_begun(o, m, true);
+    e.lemma_quiet();
+    if either_could(e.flushes(), lm, q) {
+        let l = choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(e.flushes(), l, q);
+        let j = e.lemma_joined(l, f);
+        assert(log_reads(n, j, q)) by {
+            reveal(log_reads);
+        }
+        assert(reopening(n, rs1, a, o.dev().media)(j));
+        lemma_reopening_tame(o, m, rs1, a, j);
+        lemma_reopening_reads(n, rs1, a, o.dev().media, j, q);
+        a
+    } else {
+        assert(q == rs2) by {
+            reveal(log_reads);
+        }
+        lemma_last_new(o, m, e, rs1, a, rs2, b, img);
+        b
+    }
+}
+
+/// While the tables are written the log reads as one thing.
+proof fn lemma_reopening_reads(n: u64, rs: Records, a: Maps, m: Media, img: Image, q: Records)
+    requires
+        reopening(n, rs, a, m)(img),
+        log_reads(n, img, q),
+    ensures
+        q == rs,
+        rooted(rs, a, blocks_in(n, img), n as int, img.len() as int),
+{
+    hide(rooted);
+}
+
+/// The new root leads to the new tables, which show the same.
+proof fn lemma_last_new<D: Disk>(o: Duo<D>, m: Media, e: Duo<D>, rs1: Records, a: Maps, rs2: Records, b: Maps, img: Image)
+    requires
+        begun(o, m, true),
+        rooted(o.log()@.synced, a, o.file().pages, o.n() as int, m.may.len() as int),
+        alike(rs1, o.log()@.synced),
+        e.inv(),
+        !e.dead(),
+        e.n() == o.n(),
+        e.dev().blocks() == m.may.len(),
+        e.log().settled(),
+        e.log()@.synced == rs1,
+        all_sat(e.dev().media, reopening(o.n(), rs1, a, o.dev().media)),
+        rs2.len() > 0,
+        rs2[0].len() == ROOT,
+        rs2.skip(1) == rs1.skip(1),
+        root_size(rs2[0]) == m.may.len(),
+        root_top(rs2[0]) == b.top,
+        rests(b, e.file(), root_pages(rs2[0], o.n() as int)),
+        widened(a, b, root_pages(rs1[0], o.n() as int), root_pages(rs2[0], o.n() as int)),
+        turned(o.n(), e.dev().media, rs2)(img),
+    ensures
+        rooted(rs2, b, blocks_in(o.n(), img), o.n() as int, img.len() as int),
+        after_crash(m, Some(shown(b, blocks_in(o.n(), img), rs2, o.n()))),
+{
+    hide(begun);
+    hide(rooted);
+    hide(shown);
+    hide(rests);
+    hide(widened);
+    let n = o.n();
     let t = blocks_in(n, img);
     lemma_begun(o, m, true);
     e.lemma_quiet();
     let em = e.dev().media;
-    let lm = log_part(n).of(em);
     lemma_cur_image(em);
     log_part(n).lemma_cut(em, em.cur);
-    let l = if either_could(e.flushes(), lm, q) {
-        choose|l: Image| #[trigger] lm.crash_image(l) && either_reads(e.flushes(), l, q)
-    } else {
-        log_of(n, em.cur)
-    };
-    assert(lm.crash_image(l));
-    let j = e.lemma_joined(l, f);
+    let j = e.lemma_joined(log_of(n, em.cur), file_of(n, img));
     assert(reopening(n, rs1, a, o.dev().media)(j));
     lemma_reopening_tame(o, m, rs1, a, j);
-    if either_could(e.flushes(), lm, q) {
-        assert(either_reads(e.flushes(), log_of(n, j), q));
-        assert(log_reads(n, j, q));
-        assert(q == rs1);
-        a
-    } else {
-        assert(q == rs2);
-        assert(both(n, rs1, rs1, e.file(), -1)(j));
-        lemma_both_held(n, rs1, b, e.file(), root_pages(rs2[0], n as int), j);
-        assert(t.len() == e.file().pages.len());
-        lemma_rooted_pages(rs1, a, t, n as int, m.may.len() as int);
-        lemma_same_shown(a, b, t, t, rs1, rs2, n);
-        assert(rooted(q, b, t, n as int, img.len() as int)) by {
-            reveal(rooted);
-        }
-        b
+    assert(both(n, rs1, rs1, e.file(), -1)(j));
+    lemma_both_held(n, rs1, b, e.file(), root_pages(rs2[0], n as int), j);
+    assert(t.len() == e.file().pages.len());
+    lemma_rooted_pages(rs1, a, t, n as int, m.may.len() as int);
+    lemma_same_shown(a, b, t, t, rs1, rs2, n);
+    assert(rooted(rs2, b, t, n as int, img.len() as int)) by {
+        reveal(rooted);
     }
 }
 
@@ -814,6 +866,7 @@ pub open spec fn retakes<D: Disk>(o: Duo<D>, e: Duo<D>, rs1: Records, was: Tree,
     &&& !e.dead()
     &&& e.n() == o.n()
     &&& e.flushes() == o.flushes()
+    &&& e.since() == o.since()
     &&& e.count() == o.count()
     &&& e.faulty() == o.faulty()
     &&& e.log().settled()

@@ -5,6 +5,8 @@ use crate::refused::*;
 use crate::redo::*;
 #[allow(unused_imports)]
 use crate::duo::Content;
+#[cfg(verus_only)]
+use crate::duo::{always, kind_found, kind_kept, lemma_found_kept};
 use crate::store::*;
 #[allow(unused_imports)]
 use crate::vol::*;
@@ -277,6 +279,12 @@ fn cause<D: Disk>(p: &Pager<D>, e: DbError) -> (r: DbError)
 
 // --- the map ---
 
+/// What a database keeps from when it was made or opened: how often a commit flushes, and since when block 0 of the file says so (`TreeKv::since`).
+pub ghost struct Made {
+    pub flushes: Flushes,
+    pub since: nat,
+}
+
 pub struct TreeKv<D: Disk> {
     p: Pager<D>,
     t: BigTree,
@@ -316,6 +324,23 @@ impl<D: Disk> TreeKv<D> {
     /// How often a commit flushes: what the file was created with.
     pub open spec fn flushes(&self) -> Flushes {
         self.room().flushes
+    }
+
+    /// The state of the trace from which on block 0 has said that, whenever a crash comes: when the file was made or opened, or before the opening if
+    /// recovery was sure (`dbpager::duo::Duo::since`).
+    pub open spec fn since(&self) -> nat {
+        self.room().since
+    }
+
+    /// A crash now, or in any call since the file was made or opened, leaves a file with the same kind of log.
+    pub proof fn lemma_kind(&self)
+        requires
+            self.wf(),
+        ensures
+            self.since() < self.dev().trace.len(),
+            always(self.dev().trace, self.since() as int, self.flushes()),
+    {
+        self.p.lemma_kind();
     }
 
     pub fn flushes_exec(&self) -> (f: Flushes)
@@ -446,6 +471,8 @@ impl<D: Disk> TreeKv<D> {
             },
             calls(o.dev(), final(self).dev()) <= o.room().append_calls(old(self).p.pending()),
             r matches Ok(flushed) ==> o.room().appended(final(self).room(), old(self).p.pending(), flushed),
+            final(self).flushes() == o.flushes(),
+            final(self).since() == o.since(),
             atomic(o.hist(), final(self).hist(), o.s@, o.t@),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
@@ -726,12 +753,13 @@ impl<D: Disk> TreeKv<D> {
                 &&& steps(dev@, k.dev(), any())
                 &&& calls(dev@, k.dev()) <= checked_calls(k.room().flushes, k.room().log as int, dev@.blocks() as int)
                 &&& !s.contains(None) ==> harmless(dev@, k.dev())
+                &&& kind_found(dev@, !s.contains(None), k.flushes(), k.since())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up_checked(dev@, e.dev@)
-                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@) && kind_kept(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty
                     ||| recovers_to(dev@.media).contains(None)
@@ -780,8 +808,18 @@ impl<D: Disk> TreeKv<D> {
         }
         let t = match find_tree(&p, av) {
             Ok(Ok(t)) => t,
-            Ok(Err(at)) => return Err(NotOpened { why: Refused::Broken(at), dev: p.into_dev() }),
-            Err(e) => return Err(NotOpened { why: unread(e), dev: p.into_dev() }),
+            Ok(Err(at)) => {
+                proof {
+                    Self::lemma_kept_kind(&p, d0);
+                }
+                return Err(NotOpened { why: Refused::Broken(at), dev: p.into_dev() });
+            },
+            Err(e) => {
+                proof {
+                    Self::lemma_kept_kind(&p, d0);
+                }
+                return Err(NotOpened { why: unread(e), dev: p.into_dev() });
+            },
         };
         let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
@@ -807,12 +845,14 @@ impl<D: Disk> TreeKv<D> {
                 &&& steps(dev@, k.dev(), any())
                 &&& calls(dev@, k.dev()) <= open_calls(k.room().flushes, k.room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, k.dev())
+                &&& kind_found(dev@, true, k.flushes(), k.since())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
+                &&& kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
@@ -851,6 +891,20 @@ impl<D: Disk> TreeKv<D> {
             k.lemma_opened(m0);
         }
         Ok(k)
+    }
+
+    /// The kind of log stays through an opening that finds no tree.
+    proof fn lemma_kept_kind(p: &Pager<D>, d0: DiskState)
+        requires
+            p.inv(),
+            kind_found(d0, !recovers_to(d0.media).contains(None), p.room().flushes, p.room().since),
+        ensures
+            !recovers_to(d0.media).contains(None) ==> kind_kept(d0, p.dev()),
+    {
+        p.lemma_kind();
+        if !recovers_to(d0.media).contains(None) {
+            lemma_found_kept(d0, p.dev(), p.room().flushes, p.room().since);
+        }
     }
 
     /// What a crash could leave is a database, so these pages are one, and this is where its map lies.
@@ -1293,6 +1347,12 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.p.faulty()
     }
 
+    type Made = Made;
+
+    open spec fn made(&self) -> Made {
+        Made { flushes: self.flushes(), since: self.since() }
+    }
+
     type Loan = Loan<D>;
 
     closed spec fn lent(&self) -> Option<Loan<D>> {
@@ -1346,6 +1406,8 @@ impl<D: Disk> Kv for TreeKv<D> {
         ensures
             calls(old(self).dev(), final(self).dev()) <= old(self).room().flush_calls(from@.tidies()),
             r is Ok ==> old(self).room().landed(final(self).room(), from@.tidies()),
+            final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
     {
         hide(trim);
         hide(map_of);
@@ -1412,6 +1474,8 @@ impl<D: Disk> Kv for TreeKv<D> {
         ensures
             calls(old(self).dev(), final(self).dev()) <= old(self).room().append_calls(work(old(self).view(), writes_view(ws@))),
             r matches Ok(a) ==> old(self).room().appended(final(self).room(), work(old(self).view(), writes_view(ws@)), a.flushed),
+            final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
     {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
@@ -1446,6 +1510,8 @@ impl<D: Disk> Kv for TreeKv<D> {
         ensures
             calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
             r is Ok ==> old(self).room().synced(final(self).room()),
+            final(self).flushes() == old(self).flushes(),
+            final(self).since() == old(self).since(),
     {
         hide(trim);
         hide(map_of);

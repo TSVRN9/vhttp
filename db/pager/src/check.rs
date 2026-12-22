@@ -249,6 +249,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         steps(old(vol).dev(), final(vol).dev(), any()),
         final(vol).cap() == old(vol).cap(),
         final(vol).flushes() == old(vol).flushes(),
+        final(vol).since() == old(vol).since(),
         calls(old(vol).dev(), final(vol).dev()) <= settle_calls(old(vol).flushes(), old(vol).cap(), 1) + settle_calls(old(vol).flushes(), old(vol).cap(), old(vol).pgs().len()),
         r matches Ok((m, fl, av)) ==> {
             &&& !final(vol).dead()

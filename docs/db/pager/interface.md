@@ -39,7 +39,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 
 ## One flush a commit, or two
 
-A database is created with one of two logs (`db_disk::either::Flushes`), for ever. `Two`, the default, is `Journal`: a commit is two flushes. `One` is `Ring`: a commit is one. Byte 17 of block 0 says which: 0
+A database is created with one of two logs (`db_disk::either::Flushes`), for ever: `dbkv::kind::theorem_kind`. `Two`, the default, is `Journal`: a commit is two flushes. `One` is `Ring`: a commit is one. Byte 17 of block 0 says which: 0
 or 1. It was zero before there was a choice, so such files are `Two`, byte for byte (`duo::lemma_head_two`), and the format keeps its name. A program from before there was a choice calls a file of `One` damaged in block 0 (it wants zeros there) and leaves it alone. Any other value is refused by name (`Refused::Flushes`).
 
 `db_disk::either::Either` is one log or the other, with the calls and names both have, and `duo::Duo` holds one. What recovery makes of a log is said of a kind and an image (`either_good`, `either_reads`); the kind of an image is

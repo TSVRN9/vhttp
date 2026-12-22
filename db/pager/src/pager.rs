@@ -5,6 +5,8 @@ use crate::redo::*;
 use crate::refused::*;
 #[allow(unused_imports)]
 use crate::duo::Content;
+#[cfg(verus_only)]
+use crate::duo::{always, kind_found, kind_kept, lemma_found_kept, lemma_less_sure};
 use crate::store::*;
 use crate::table::*;
 use crate::vol::*;
@@ -335,11 +337,13 @@ pub struct Pager<D: Disk> {
 }
 
 /// What a transaction has to go with, the same all through it: the pages no one used when it began, what `ghost_writes` was
-/// then, and the blocks of the log and how often it flushes.
+/// then, and the blocks of the log and how often it flushes, and since when block 0 says that.
 pub ghost struct Room {
     pub spare: int,
     pub writes: nat,
     pub flushes: Flushes,
+    /// `dbpager::duo::Duo::since`.
+    pub since: nat,
     pub log: nat,
     /// Of these, those not in use, and the bytes for them that wait for a `sync`.
     pub free: int,
@@ -361,6 +365,7 @@ impl Room {
     pub open spec fn appended(self, r: Room, n: nat, flushed: bool) -> bool {
         &&& r.log == self.log
         &&& r.flushes == self.flushes
+        &&& r.since == self.since
         &&& r.queue <= queued(n + 1, if flushed { 0 } else { self.queue })
         &&& r.free == if flushed { self.log as int } else { self.free }
     }
@@ -369,6 +374,7 @@ impl Room {
     pub open spec fn synced(self, r: Room) -> bool {
         &&& r.log == self.log
         &&& r.flushes == self.flushes
+        &&& r.since == self.since
         &&& r.queue == 0
         &&& r.free == self.free - sync_blocks(self.flushes, self.queue)
     }
@@ -381,7 +387,7 @@ impl Room {
     /// `r` after that.
     pub open spec fn landed(self, r: Room, tidies: bool) -> bool {
         ||| self.synced(r)
-        ||| tidies && r.log == self.log && r.flushes == self.flushes && r.queue == 0 && r.free == self.log
+        ||| tidies && r.log == self.log && r.flushes == self.flushes && r.since == self.since && r.queue == 0 && r.free == self.log
     }
 
     /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
@@ -571,7 +577,7 @@ impl<D: Disk> Pager<D> {
     }
 
     pub closed spec fn room(&self) -> Room {
-        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, flushes: self.vol.flushes(), log: self.vol.cap(), free: self.vol.free(), queue: self.vol.queue() }
+        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, flushes: self.vol.flushes(), since: self.vol.since(), log: self.vol.cap(), free: self.vol.free(), queue: self.vol.queue() }
     }
 
     /// Pages this transaction has changed.
@@ -614,6 +620,17 @@ impl<D: Disk> Pager<D> {
     /// The device. Its `trace` is the past: every state it was in.
     pub closed spec fn dev(&self) -> DiskState {
         self.vol.dev()
+    }
+
+    /// A crash now, or in any call since the file was made or opened, leaves a file with the same kind of log.
+    pub proof fn lemma_kind(&self)
+        requires
+            self.inv(),
+        ensures
+            self.room().since < self.dev().trace.len(),
+            always(self.dev().trace, self.room().since as int, self.room().flushes),
+    {
+        self.vol.lemma_kind();
     }
 
     /// How often a commit flushes.
@@ -850,6 +867,50 @@ impl<D: Disk> Pager<D> {
         self.now().update(0, Some(meta(self.meta())))
     }
 
+    /// The pages that a commit writes, page 0 with the head of the store among them. The transaction is empty then, but for what it did to that.
+    fn batch(&mut self) -> (ws: Vec<(u64, Arc<Vec<u8>>)>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            *final(self) == (Pager { dirty: final(self).dirty, w0: old(self).w, ..*old(self) }),
+            final(self).dirty.inv(),
+            final(self).dirty@.len() == 0,
+            once(ws@),
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).vol.pgs().len() && ws@[j].1@.len() == PAGE,
+            ws@.len() <= old(self).pending() + 1,
+            put_all(old(self).pgs(), ws@) == old(self).target(),
+            alloc_ok(old(self).target(), old(self).m, old(self).fl@),
+            formed(old(self).target(), old(self).m, old(self).fl@),
+            whole(old(self).target()),
+            whole(old(self).pgs()),
+    {
+        let ghost o = *self;
+        let ghost t = o.target();
+        self.put(0, meta_of(&self.m));
+        proof {
+            lemma_meta(o.m);
+            lemma_formed(o.now(), o.m, o.fl@);
+        }
+        let ghost d1 = self.dirty@;
+        let ws = self.dirty.drain();
+        proof {
+            lemma_formed_whole(t, o.m, o.fl@);
+            lemma_formed_whole(o.pgs(), o.m0, o.fl0@);
+            assert(working(o.pgs(), d1) == t);
+            assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
+                lemma_drained(ws@, d1, b);
+                assert(working(o.pgs(), d1)[b] == or(at(d1, b), o.pgs()[b]));
+            }
+            assert(put_all(o.pgs(), ws@) =~= t);
+        }
+        self.w0 = Ghost(self.w@);
+        proof {
+            lemma_no_dirty(self.dirty@);
+        }
+        ws
+    }
+
     /// Commits the transaction: all of it or none. A crash still returns to `safe` until the next `sync`; if the log has no room,
     /// what was committed before is made durable first, and `Ok` says so. An `Err` but `Io` drops the transaction.
     pub fn commit(&mut self) -> (r: Result<bool, DbError>)
@@ -864,6 +925,8 @@ impl<D: Disk> Pager<D> {
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= old(self).room().append_calls(old(self).pending()),
+            final(self).room().flushes == old(self).room().flushes,
+            final(self).room().since == old(self).room().since,
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
                 &&& old(self).room().appended(final(self).room(), old(self).pending(), flushed)
@@ -893,25 +956,7 @@ impl<D: Disk> Pager<D> {
             },
     {
         let ghost o = *self;
-        let ghost t = o.target();
-        self.put(0, meta_of(&self.m));
-        proof {
-            lemma_meta(o.m);
-            lemma_formed(o.now(), o.m, o.fl@);
-        }
-        let ghost d1 = self.dirty@;
-        let ws = self.dirty.drain();
-        proof {
-            lemma_formed_whole(t, o.m, o.fl@);
-            lemma_formed_whole(o.pgs(), o.m0, o.fl0@);
-            assert(working(o.pgs(), d1) == t);
-            assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
-                lemma_drained(ws@, d1, b);
-                assert(working(o.pgs(), d1)[b] == or(at(d1, b), o.pgs()[b]));
-            }
-            assert(put_all(o.pgs(), ws@) =~= t);
-        }
-        self.w0 = Ghost(self.w@);
+        let ws = self.batch();
         proof {
             lemma_no_dirty(self.dirty@);
             lemma_takes(o.vol.flushes(), ws@.len(), o.pending() + 1);
@@ -949,6 +994,7 @@ impl<D: Disk> Pager<D> {
             final(self).room().spare == old(self).room().spare,
             final(self).room().log == old(self).room().log,
             final(self).room().flushes == old(self).room().flushes,
+            final(self).room().since == old(self).room().since,
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
@@ -990,6 +1036,7 @@ impl<D: Disk> Pager<D> {
             final(self).room().spare == old(self).room().spare,
             final(self).room().log == old(self).room().log,
             final(self).room().flushes == old(self).room().flushes,
+            final(self).room().since == old(self).room().since,
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
@@ -1031,7 +1078,7 @@ impl<D: Disk> Pager<D> {
             p.safe() == trim(vol.pgs()),
             p.dev() == vol.dev(),
             p.faulty() == vol.faulty(),
-            p.room() == (Room { spare: vol.pgs().len() - 1 - in_use(m, fl), writes: 0, flushes: vol.flushes(), log: vol.cap(), free: vol.free(), queue: vol.queue() }),
+            p.room() == (Room { spare: vol.pgs().len() - 1 - in_use(m, fl), writes: 0, flushes: vol.flushes(), since: vol.since(), log: vol.cap(), free: vol.free(), queue: vol.queue() }),
     {
         let n = vol.len();
         let p = Pager {
@@ -1118,12 +1165,14 @@ impl<D: Disk> Pager<D> {
                 &&& steps(dev@, p.dev(), any())
                 &&& calls(dev@, p.dev()) <= open_calls(p.room().flushes, p.room().log as int, dev@.blocks() as int)
                 &&& unhurt(dev@, p.dev())
+                &&& kind_found(dev@, true, p.room().flushes, p.room().since)
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& gave_up(dev@, e.dev@)
                 &&& fair(e.why, dev@)
                 &&& unhurt(dev@, e.dev@)
+                &&& kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
@@ -1131,6 +1180,9 @@ impl<D: Disk> Pager<D> {
         hide(unhurt);
         hide(atomic);
         hide(after_crash);
+        hide(kind_found);
+        hide(kind_kept);
+        hide(file_sure);
         let ghost m0 = dev@.media;
         proof {
             lemma_readable(m0);
@@ -1151,6 +1203,8 @@ impl<D: Disk> Pager<D> {
                 proof {
                     let cap = vol.cap() as int;
                     assert(calls(dev@, vol.dev()) <= open_calls(vol.flushes(), cap, dev@.blocks() as int));
+                    vol.lemma_kind();
+                    lemma_found_kept(dev@, vol.dev(), vol.flushes(), vol.since());
                 }
                 return Err(NotOpened { why: unread(e), dev: vol.into_dev() });
             },
@@ -1184,12 +1238,13 @@ impl<D: Disk> Pager<D> {
                 &&& steps(dev@, p.dev(), any())
                 &&& calls(dev@, p.dev()) <= checked_calls(p.room().flushes, p.room().log as int, dev@.blocks() as int)
                 &&& gave_up_checked(dev@, p.dev())
+                &&& kind_found(dev@, all_formed(dev@.media), p.room().flushes, p.room().since)
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
                 &&& gave_up_checked(dev@, e.dev@)
-                &&& all_formed(dev@.media) ==> unhurt(dev@, e.dev@)
+                &&& all_formed(dev@.media) ==> unhurt(dev@, e.dev@) && kind_kept(dev@, e.dev@)
                 &&& dev@.faulty || !all_formed(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
@@ -1199,6 +1254,9 @@ impl<D: Disk> Pager<D> {
         hide(unhurt);
         hide(atomic);
         hide(after_crash);
+        hide(kind_found);
+        hide(kind_kept);
+        hide(file_sure);
         let ghost d0 = dev@;
         proof {
             if all_formed(d0.media) {
@@ -1217,6 +1275,7 @@ impl<D: Disk> Pager<D> {
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {
+            lemma_less_sure(d0, file_sure(d0.media), all_formed(d0.media), v.flushes(), v.since());
             if all_formed(d0.media) {
                 v.lemma_came_from(d0.media);
                 assert(is_formed(trim(s)));
@@ -1235,6 +1294,8 @@ impl<D: Disk> Pager<D> {
             lemma_steps_trans(d0, v.dev(), vol.dev(), any());
             if all_formed(d0.media) {
                 lemma_unhurt(d0, v.dev(), vol.dev(), trim(s));
+                vol.lemma_kind();
+                lemma_found_kept(d0, vol.dev(), vol.flushes(), vol.since());
             }
         }
         let (m, fl, av) = match r {

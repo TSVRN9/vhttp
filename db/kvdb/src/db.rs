@@ -13,6 +13,8 @@ use db_txn::mvcc::Mvcc;
 use db_txn::store::VersionedStore;
 use db_disk::either::Flushes;
 use dbpager::duo::Content;
+#[cfg(verus_only)]
+use dbpager::duo::{kind_found, kind_kept};
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
@@ -39,9 +41,15 @@ pub open spec fn device<D: Disk>(d: &Db<D>) -> DiskState {
     d.store().kv().dev()
 }
 
-/// How often a commit flushes: twice, or once if the database was created so. What it is once it is for ever, and the file says it.
+/// How often a commit flushes: twice, or once if the database was created so. What it is once it is for ever, and the file says it (`kind::theorem_kind`).
 pub open spec fn flushes<D: Disk>(d: &Db<D>) -> Flushes {
     d.store().kv().flushes()
+}
+
+/// The state of `past` from which on block 0 of the file has said that: when the database was made or opened, or before the opening if every crash there
+/// left a database (`kind::lemma_in_use`).
+pub open spec fn since<D: Disk>(d: &Db<D>) -> nat {
+    d.store().kv().since()
 }
 
 pub fn flushes_exec<D: Disk>(d: &Db<D>) -> (k: Flushes)
@@ -152,12 +160,13 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& steps(dev@, device(&d), any())
             &&& db_disk::disk::calls(dev@, device(&d)) <= checked_calls(flushes(&d), d.store().kv().room().log as int, dev@.blocks() as int)
             &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d))
+            &&& kind_found(dev@, !recovers_to(m).contains(None), flushes(&d), since(&d))
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
             &&& fair(e.why, dev@)
             &&& gave_up_checked(dev@, e.dev@)
-            &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+            &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@) && kind_kept(dev@, e.dev@)
             &&& {
                 ||| dev@.faulty
                 ||| recovers_to(dev@.media).contains(None)
@@ -189,12 +198,14 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& steps(dev@, device(&d), any())
             &&& db_disk::disk::calls(dev@, device(&d)) <= open_calls(flushes(&d), d.store().kv().room().log as int, dev@.blocks() as int)
             &&& harmless(dev@, device(&d))
+            &&& kind_found(dev@, true, flushes(&d), since(&d))
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
             &&& fair(e.why, dev@)
             &&& gave_up(dev@, e.dev@)
             &&& harmless(dev@, e.dev@)
+            &&& kind_kept(dev@, e.dev@)
             &&& dev@.faulty || dev@.blocks() > usize::MAX
         },
 {

@@ -352,6 +352,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
         final(d).inv(),
         final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
+        final(d).made() == old(d).made(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> {
             &&& e is Io <==> final(d).dead()
@@ -384,6 +385,7 @@ fn store<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, i: usize, j: us
             d.active(t as nat),
             d.newest(t as nat),
             d.faulty() == old(d).faulty(),
+            d.made() == old(d).made(),
             d.hist() == old(d).hist(),
             same_risk(old(d), d),
             d.state() == s0,
@@ -507,6 +509,7 @@ fn pour1<D: Disk>(
         final(d).inv(),
         final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
+        final(d).made() == old(d).made(),
         r is Ok ==> !final(d).dead(),
         r matches Err(e) ==> (e is Io <==> final(d).dead()) && (e is Full || e is TooBig || old(d).faulty()),
         so_far(&o, old(d), pairs_view(rows@), m, hi, i as int) ==> {
@@ -567,6 +570,7 @@ fn turn<D: Disk>(
         final(d).inv(),
         final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
+        final(d).made() == old(d).made(),
         r matches Ok(x) ==> {
             &&& !final(d).dead()
             &&& i < x.0 <= rows@.len() && x.1 == size || x.0 == i && 0 < x.1 < size
@@ -615,6 +619,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
         final(d).inv(),
         final(d).lent() is None,
         final(d).faulty() == old(d).faulty(),
+        final(d).made() == old(d).made(),
         r.1 is Ok ==> r.0 == rows@.len() && !final(d).dead(),
         r.1 matches Err(e) ==> {
             &&& r.0 < rows@.len()
@@ -649,6 +654,7 @@ fn pour<D: Disk>(d: &mut Db<D>, rows: &Vec<(Vec<u8>, Vec<u8>)>, Ghost(m): Ghost<
             !d.dead(),
             d.lent() is None,
             d.faulty() == old(d).faulty(),
+            d.made() == old(d).made(),
             so_far(old(d), d, s, m, hi, i as int),
         decreases n - i, size,
     {
@@ -862,6 +868,7 @@ impl<E: Disk> Copier<E> {
             !old(self).closed() ==> {
                 &&& final(self).whole()
                 &&& final(self).db().faulty() == old(self).db().faulty()
+                &&& final(self).db().made() == old(self).db().made()
                 &&& r is Ok ==> !final(self).closed() && final(self).next() == ends(c.next, None)
                 &&& r matches Err(e) ==> (e is Io <==> final(self).closed()) && (e is Full || e is TooBig || old(self).db().faulty())
             },
