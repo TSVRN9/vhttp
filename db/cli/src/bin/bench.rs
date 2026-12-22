@@ -278,7 +278,7 @@ fn opening(dir: &Path) {
         let q = p.with_extension("copy");
         copy(&p, &q);
         let start = Instant::now();
-        let mut e = Ours::over(files::open(&q).unwrap());
+        let mut e = Ours::over(files::open(&q, false).unwrap());
         assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
         show("ours", rows, commits, start, e.io());
 

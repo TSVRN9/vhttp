@@ -14,7 +14,8 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
-  --grow-mib N             first make an existing database's file longer by this";
+  --grow-mib N             first make an existing database's file longer by this
+  --check                  read every page of an existing database before anything else";
 
 const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .conn N        use connection N, each with a transaction of its own
@@ -25,6 +26,8 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
 
 struct App {
     path: PathBuf,
+    /// Every page is read at an open.
+    check: bool,
     /// `None` when the last `.open` failed.
     sh: Option<(Shell<Dev>, Tallies)>,
     mode: Mode,
@@ -84,7 +87,7 @@ impl App {
             [".open"] => {
                 // the old handle holds the file's lock
                 self.sh = None;
-                match open(&self.path) {
+                match open(&self.path, self.check) {
                     Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
                     Err(e) => self.error(&e),
                 }
@@ -146,7 +149,7 @@ fn main() -> ExitCode {
         ExitCode::from(2)
     };
     let mut args = std::env::args_os().skip(1).peekable();
-    let (mut size, mut mode, mut bail, mut stats) = (Size::default(), None, false, false);
+    let (mut size, mut mode, mut bail, mut stats, mut check) = (Size::default(), None, false, false, false);
     let mut longer = 0;
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
@@ -157,6 +160,7 @@ fn main() -> ExitCode {
             "--" => break,
             "--bail" => bail = true,
             "--stats" => stats = true,
+            "--check" => check = true,
             "--help" => {
                 println!("{USAGE}\n\n{HELP}");
                 return ExitCode::SUCCESS;
@@ -177,7 +181,7 @@ fn main() -> ExitCode {
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
-    let sh = match ready.and_then(|()| open_or_create(&path, size)) {
+    let sh = match ready.and_then(|()| open_or_create(&path, size, check)) {
         Ok((db, t)) => Some((Shell::new(db), t)),
         Err(e) => {
             eprintln!("dbsh: {e}");
@@ -185,7 +189,7 @@ fn main() -> ExitCode {
         }
     };
     let mode = mode.unwrap_or(if io::stdout().is_terminal() { Mode::Table } else { Mode::List });
-    let mut app = App { path, sh, mode, stats, failed: false };
+    let mut app = App { path, check, sh, mode, stats, failed: false };
     let r = if args.peek().is_some() {
         args.try_for_each(|sql| {
             let rest = app.text(sql.as_encoded_bytes(), bail)?;
