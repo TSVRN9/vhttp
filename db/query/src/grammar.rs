@@ -313,6 +313,10 @@ pub open spec fn y_kind(j: JoinKind) -> Seq<STok> {
         JoinKind::Inner => seq![Tok::K(K::Inner), Tok::K(K::Join)],
         JoinKind::Left => seq![Tok::K(K::Left), Tok::K(K::Join)],
         JoinKind::LeftOuter => seq![Tok::K(K::Left), Tok::K(K::Outer), Tok::K(K::Join)],
+        JoinKind::Right => seq![Tok::K(K::Right), Tok::K(K::Join)],
+        JoinKind::RightOuter => seq![Tok::K(K::Right), Tok::K(K::Outer), Tok::K(K::Join)],
+        JoinKind::Full => seq![Tok::K(K::Full), Tok::K(K::Join)],
+        JoinKind::FullOuter => seq![Tok::K(K::Full), Tok::K(K::Outer), Tok::K(K::Join)],
     }
 }
 
@@ -388,7 +392,7 @@ pub open spec fn y_distinct(d: bool) -> Seq<STok> {
     }
 }
 
-/// `SELECT [DISTINCT] items [FROM t {, t | CROSS JOIN t | [INNER | LEFT [OUTER]] JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
+/// `SELECT [DISTINCT] items [FROM t {, t | CROSS JOIN t | [INNER | {LEFT | RIGHT | FULL} [OUTER]] JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
 pub open spec fn y_select(s: SSelect) -> Seq<STok> {
     k(K::Select) + (y_distinct(s.distinct) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
         s.joins,

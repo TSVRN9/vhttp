@@ -306,7 +306,7 @@ pub proof fn lemma_lg(n: nat)
     }
 }
 
-proof fn lemma_lg_up(a: nat, b: nat)
+pub proof fn lemma_lg_up(a: nat, b: nat)
     requires
         a <= b,
     ensures
@@ -397,6 +397,18 @@ impl Tally {
         order_cmp_exec(a, b, desc)
     }
 
+    /// Compares `a` with `b` by the columns `pk`.
+    pub fn key_cmp(&mut self, a: &Row, b: &Row, pk: &Vec<usize>) -> (r: Ordering)
+        requires
+            forall|i: int| 0 <= i < pk@.len() ==> #[trigger] pk@[i] < a@.len() && pk@[i] < b@.len(),
+        ensures
+            r == row_cmp(pk@.map_values(|i: usize| vals(a@)[i as int]), pk@.map_values(|i: usize| vals(b@)[i as int])),
+            final(self).n() == old(self).n() + 1,
+    {
+        self.n = Ghost(self.n@ + 1);
+        key_cmp_exec(a, b, pk)
+    }
+
     pub fn same_key(&mut self, a: &Row, b: &Row, ng: usize) -> (r: bool)
         requires
             ng <= a@.len(),
@@ -411,6 +423,40 @@ impl Tally {
 }
 
 // ---- code ----
+
+fn key_cmp_exec(a: &Row, b: &Row, pk: &Vec<usize>) -> (r: Ordering)
+    requires
+        forall|i: int| 0 <= i < pk@.len() ==> #[trigger] pk@[i] < a@.len() && pk@[i] < b@.len(),
+    ensures
+        r == row_cmp(pk@.map_values(|i: usize| vals(a@)[i as int]), pk@.map_values(|i: usize| vals(b@)[i as int])),
+{
+    let ghost x = pk@.map_values(|i: usize| vals(a@)[i as int]);
+    let ghost y = pk@.map_values(|i: usize| vals(b@)[i as int]);
+    let mut i = 0;
+    assert(x.skip(0) =~= x);
+    assert(y.skip(0) =~= y);
+    while i < pk.len()
+        invariant
+            i <= pk@.len(),
+            forall|i: int| 0 <= i < pk@.len() ==> #[trigger] pk@[i] < a@.len() && pk@[i] < b@.len(),
+            x == pk@.map_values(|i: usize| vals(a@)[i as int]),
+            y == pk@.map_values(|i: usize| vals(b@)[i as int]),
+            row_cmp(x, y) == row_cmp(x.skip(i as int), y.skip(i as int)),
+        decreases pk@.len() - i,
+    {
+        let c = val_cmp_exec(&a[pk[i]], &b[pk[i]]);
+        assert(x.skip(i as int)[0] == a@[pk@[i as int] as int]@);
+        assert(y.skip(i as int)[0] == b@[pk@[i as int] as int]@);
+        assert(x.skip(i as int).skip(1) =~= x.skip(i + 1));
+        assert(y.skip(i as int).skip(1) =~= y.skip(i + 1));
+        match c {
+            Ordering::Equal => {},
+            _ => return c,
+        }
+        i += 1;
+    }
+    Ordering::Equal
+}
 
 fn order_cmp_exec(a: &Row, b: &Row, desc: &Vec<bool>) -> (r: Ordering)
     requires

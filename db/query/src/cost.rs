@@ -104,13 +104,38 @@ pub open spec fn mates_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost
 }
 
 /// A step has the rows from before it in memory, and those that it makes.
-pub open spec fn step_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost {
+pub open spec fn partners_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost {
     let c = mates_cost(ws, s, db);
     let made = match join_rows(ws, s, db) {
         Ok(r) => r.len(),
         Err(_) => ws.len() + c.reads,
     };
     Cost { peak: ws.len() + made + c.peak, ..c }
+}
+
+/// The scan that gives a table whole.
+pub open spec fn whole_stage(t: STable) -> SStage {
+    SStage { pred: always(), out: own_cols(t.schema.cols.len()), cap: None }
+}
+
+/// What a RIGHT JOIN adds when `k` rows were joined: the table is read once more, each of the `k` rows finds its partner among the `n`
+/// rows by halving, and the `n` rows, a mark for each, and those that are added are in memory with the `k`.
+pub open spec fn alone_cost(k: nat, t: STable) -> Cost {
+    let c = collect_cost(whole_stage(t), seq![t]);
+    let n = t.rows.len();
+    Cost { cmps: c.cmps + k * (1 + lg(n)), peak: k + 3 * n + c.peak, ..c }
+}
+
+pub open spec fn step_cost(ws: Seq<SRow>, s: SStep, db: SDb) -> Cost {
+    let c = partners_cost(ws, s, db);
+    match join_rows(ws, s, db) {
+        Ok(a) => if s.right {
+            then(c, alone_cost(a.len(), db[s.table]))
+        } else {
+            c
+        },
+        Err(_) => c,
+    }
 }
 
 pub open spec fn steps_cost(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Cost
@@ -120,7 +145,7 @@ pub open spec fn steps_cost(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Cost
         Cost { peak: ws.len(), ..free_of_charge() }
     } else {
         let c = step_cost(ws, steps[0], db);
-        match join_rows(ws, steps[0], db) {
+        match join_step(ws, steps[0], db) {
             Err(_) => c,
             Ok(r) => then(c, steps_cost(r, steps.skip(1), db)),
         }
@@ -133,7 +158,7 @@ pub open spec fn pass_cost(q: SStage, ts: Seq<STable>) -> Cost {
     Cost { peak: c.peak + kept_of(q, ts), ..c }
 }
 
-/// Everything up to the first pass. With a LEFT JOIN the source rows are made in memory before.
+/// Everything up to the first pass. With a LEFT, RIGHT or FULL JOIN the source rows are made in memory before.
 pub open spec fn first_cost(q: SQuery, db: SDb) -> Cost {
     let ts = tables_of(q.tables, db);
     if q.steps.len() == 0 {
@@ -161,7 +186,7 @@ pub open spec fn first_count(q: SQuery, db: SDb) -> nat {
     }
 }
 
-/// A SELECT without LEFT JOIN reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless
+/// A SELECT without LEFT, RIGHT or FULL JOIN reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless
 /// it sorts or groups. Grouping sorts those rows and compares neighbours, and so does DISTINCT; ORDER BY sorts what is left. Each
 /// sort of `n` rows takes at most `n * lg(n)` comparisons.
 pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
@@ -677,7 +702,8 @@ proof fn lemma_steps_write_nothing(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb)
 {
     if steps.len() > 0 {
         lemma_mates_most(ws, steps[0], db);
-        if let Ok(r) = join_rows(ws, steps[0], db) {
+        lemma_scan_most(whole_stage(db[steps[0].table]), Ok(Seq::empty()), Seq::empty(), seq![db[steps[0].table]]);
+        if let Ok(r) = join_step(ws, steps[0], db) {
             lemma_steps_write_nothing(r, steps.skip(1), db);
         }
     }

@@ -1496,9 +1496,11 @@ pub ghost struct SStep {
     pub on: SRExpr,
     /// LEFT JOIN: a row without a partner stays, with NULLs for the columns of this table.
     pub left: bool,
+    /// RIGHT JOIN: a row of this table without a partner stays, with NULLs for the columns before. FULL JOIN is both.
+    pub right: bool,
 }
 
-/// FROM: the tables before the first LEFT JOIN, their `base` columns and ON conditions; the tables from there on, one step for
+/// FROM: the tables before the first LEFT, RIGHT or FULL JOIN, their `base` columns and ON conditions; the tables from there on, one step for
 /// each; and all the names and columns in scope.
 pub ghost struct SFrom {
     pub tables: Seq<Name>,
@@ -1514,7 +1516,7 @@ pub open spec fn from0() -> SFrom {
 }
 
 /// Adds a table; its ON sees it and the tables before it.
-pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, db: SDb) -> Res<SFrom> {
+pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, kind: JoinKind, args: SArgs, db: SDb) -> Res<SFrom> {
     let n = known_as(t);
     if !db.dom().contains(t.table) {
         Err(SqlErr::NoSuchTable)
@@ -1529,13 +1531,14 @@ pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool
             Ok(b) => {
                 let g = SFrom { known: f.known.push(n), scope, ..f };
                 Ok(
-                    if left || f.steps.len() > 0 {
+                    if is_left(kind) || is_right(kind) || f.steps.len() > 0 {
                         let s = SStep {
                             table: t.table,
                             width: db[t.table].schema.cols.len() as usize,
                             to: scope.len() as usize,
                             on: b.e,
-                            left,
+                            left: is_left(kind),
+                            right: is_right(kind),
                         };
                         SFrom { steps: f.steps.push(s), ..g }
                     } else {
@@ -1553,7 +1556,11 @@ pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool
 }
 
 pub open spec fn is_left(j: JoinKind) -> bool {
-    j is Left || j is LeftOuter
+    j is Left || j is LeftOuter || j is Full || j is FullOuter
+}
+
+pub open spec fn is_right(j: JoinKind) -> bool {
+    j is Right || j is RightOuter || j is Full || j is FullOuter
 }
 
 pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, db: SDb) -> Res<SFrom>
@@ -1562,7 +1569,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, db: SDb) -
     if js.len() == 0 {
         Ok(f)
     } else {
-        match add_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, db) {
+        match add_table(f, js[0].t, js[0].on, js[0].kind, args, db) {
             Err(e) => Err(e),
             Ok(g) => add_joins(g, js.skip(1), args, db),
         }
@@ -1572,7 +1579,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, db: SDb) -
 pub open spec fn bind_from(q: SSelect, args: SArgs, db: SDb) -> Res<SFrom> {
     match q.from {
         None => Ok(from0()),
-        Some(t) => match add_table(from0(), t, None, false, args, db) {
+        Some(t) => match add_table(from0(), t, None, JoinKind::Comma, args, db) {
             Err(e) => Err(e),
             Ok(f) => add_joins(f, q.joins, args, db),
         },
@@ -1847,12 +1854,22 @@ pub open spec fn cols_below(e: SRExpr, n: int) -> bool
 }
 
 /// A row that WHERE takes out in the end need not be joined first: an inner join also tests the conjuncts of WHERE that it can. A
-/// LEFT JOIN does not, because there a condition decides who is a partner, not which rows stay.
+/// LEFT or RIGHT JOIN does not, because there a condition decides who is a partner, not which rows stay.
 pub open spec fn step_with(s: SStep, w: SRExpr) -> SStep {
-    if s.left {
+    if s.left || s.right {
         s
     } else {
         SStep { on: RExpr::Bin(BinOp::And, Box::new(s.on), Box::new(early(w, s.to))), ..s }
+    }
+}
+
+/// What may be tested early of the condition `w` of WHERE: nothing if there is a RIGHT JOIN, where a row that went early would leave
+/// its partner without one, and so add a row.
+pub open spec fn early_where(steps: Seq<SStep>, w: SRExpr) -> SRExpr {
+    if exists|i: int| 0 <= i < steps.len() && (#[trigger] steps[i]).right {
+        always()
+    } else {
+        w
     }
 }
 
@@ -1926,8 +1943,8 @@ pub open spec fn bind_select(q: SSelect, args: SArgs, cols: Seq<Hidden>, db: SDb
                                         SQuery {
                                             tables: f.tables,
                                             base: f.base,
-                                            on: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(early(w.e, f.base))),
-                                            steps: f.steps.map_values(|s: SStep| step_with(s, w.e)),
+                                            on: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(early(early_where(f.steps, w.e), f.base))),
+                                            steps: f.steps.map_values(|s: SStep| step_with(s, early_where(f.steps, w.e))),
                                             pred: if f.steps.len() == 0 {
                                                 RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e))
                                             } else {
@@ -2071,13 +2088,56 @@ pub open spec fn join_rows(ws: Seq<SRow>, s: SStep, db: SDb) -> Acc
     }
 }
 
+/// The number of columns of the tables before the step.
+pub open spec fn cols_before(s: SStep) -> nat {
+    if s.to >= s.width {
+        (s.to - s.width) as nat
+    } else {
+        0
+    }
+}
+
+/// The joined row `x` has the table's row `r` behind the first `k` columns.
+pub open spec fn has_behind(x: SRow, k: nat, r: SRow) -> bool {
+    x.len() == k + r.len() && x.skip(k as int) == r
+}
+
+/// The rows of `rs` that are in none of the joined rows `a`, with NULLs for the `k` columns before. (No two rows of a table are
+/// equal, and none is all NULL, so this is: that have no partner.)
+pub open spec fn alone(a: Seq<SRow>, k: nat, rs: Seq<SRow>) -> Seq<SRow>
+    decreases rs.len(),
+{
+    if rs.len() == 0 {
+        Seq::empty()
+    } else {
+        let l = alone(a, k, rs.drop_last());
+        if exists|i: int| 0 <= i < a.len() && has_behind(#[trigger] a[i], k, rs.last()) {
+            l
+        } else {
+            l.push(nulls(k) + rs.last())
+        }
+    }
+}
+
+/// The rows after a step: those before it with their partners, then in a RIGHT JOIN the table's rows that are nobody's partner.
+pub open spec fn join_step(ws: Seq<SRow>, s: SStep, db: SDb) -> Acc {
+    match join_rows(ws, s, db) {
+        Err(e) => Err(e),
+        Ok(a) => if s.right {
+            Ok(a + alone(a, cols_before(s), db[s.table].rows))
+        } else {
+            Ok(a)
+        },
+    }
+}
+
 pub open spec fn join_steps(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Acc
     decreases steps.len(),
 {
     if steps.len() == 0 {
         Ok(ws)
     } else {
-        match join_rows(ws, steps[0], db) {
+        match join_step(ws, steps[0], db) {
             Err(e) => Err(e),
             Ok(r) => join_steps(r, steps.skip(1), db),
         }
@@ -2092,7 +2152,7 @@ pub open spec fn product(q: SQuery, db: SDb) -> Seq<SRow> {
     cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows))
 }
 
-/// The rows that FROM gives. Without a LEFT JOIN it is the cross product, and ON is a part of WHERE.
+/// The rows that FROM gives. Without a LEFT, RIGHT or FULL JOIN it is the cross product, and ON is a part of WHERE.
 pub open spec fn source(q: SQuery, db: SDb) -> Acc {
     if q.steps.len() == 0 {
         Ok(product(q, db))

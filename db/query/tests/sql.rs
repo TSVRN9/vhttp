@@ -378,6 +378,36 @@ fn left_join() {
 }
 
 #[test]
+fn right_and_full_join() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");
+    db.rows("INSERT INTO u VALUES (1, 1, 'a'), (2, 1, 'b'), (3, 7, 'c'), (4, NULL, 'd')");
+    // the rows that are nobody's partner come last
+    assert_eq!(db.rows("SELECT t.id, s FROM t RIGHT JOIN u ON u.t = t.id"), "1,a;1,b;null,c;null,d");
+    assert_eq!(db.rows("SELECT t.id, s FROM t FULL OUTER JOIN u ON u.t = t.id"), "1,a;1,b;2,null;3,null;null,c;null,d");
+    assert_eq!(db.rows("SELECT * FROM t RIGHT OUTER JOIN u ON FALSE WHERE k < 2"), "null,null,1,1,a");
+    // WHERE sees the added rows, and tests nothing of it before
+    assert_eq!(db.rows("SELECT s FROM t RIGHT JOIN u ON u.t = t.id WHERE t.id IS NULL"), "c;d");
+    assert_eq!(db.rows("SELECT s FROM t RIGHT JOIN u ON u.t = t.id WHERE t.id = 2"), "");
+    assert_eq!(db.rows("SELECT s FROM t FULL JOIN u ON u.t = t.id WHERE COALESCE(t.id, 5) = 5"), "c;d");
+    // tables after it, and before
+    assert_eq!(db.rows("SELECT t.id, s, x.id FROM t RIGHT JOIN u ON u.t = t.id JOIN t x ON x.id = u.k"), "1,a,1;1,b,2;null,c,3");
+    assert_eq!(db.rows("SELECT t.id, k, x.id FROM t LEFT JOIN u ON u.t = t.id RIGHT JOIN t x ON x.id = t.id + 1"), "1,1,2;1,2,2;2,null,3;null,null,1");
+    assert_eq!(db.rows("SELECT COUNT(*), COUNT(t.id), COUNT(k) FROM t FULL JOIN u ON u.t = t.id"), "6,4,4");
+    // an empty side
+    db.rows("CREATE TABLE e (i INT PRIMARY KEY)");
+    assert_eq!(db.rows("SELECT i, t.id FROM e RIGHT JOIN t ON i = id"), "null,1;null,2;null,3");
+    assert_eq!(db.rows("SELECT t.id, i FROM t RIGHT JOIN e ON i = id"), "");
+    assert_eq!(db.rows("SELECT t.id, i FROM t FULL JOIN e ON i = id"), "1,null;2,null;3,null");
+    // a key of two columns, not in front
+    db.rows("CREATE TABLE p (a TEXT, b INT, c INT, PRIMARY KEY (c, a))");
+    db.rows("INSERT INTO p VALUES ('x', 1, 2), ('y', 1, 2), ('x', 2, 1), ('z', 9, 0)");
+    assert_eq!(db.rows("SELECT id, a, c FROM t RIGHT JOIN p ON b = id AND a = 'x'"), "1,x,2;2,x,1;null,z,0;null,y,2");
+    assert_eq!(db.err("SELECT 1 FROM t RIGHT JOIN u"), "syntax");
+    assert_eq!(db.err("SELECT 1 FROM t FULL u ON 1 = 1"), "syntax");
+}
+
+#[test]
 fn distinct() {
     let mut db = Db::new(T);
     db.rows("INSERT INTO t VALUES (4, 10), (5, NULL)");

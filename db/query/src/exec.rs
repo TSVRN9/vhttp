@@ -1110,7 +1110,7 @@ fn exec_table<'a, M: OrderedMap>(
     more: &mut Vec<Vec<Tab>>,
     t: &TableRef,
     on: &Option<PExpr>,
-    left: bool,
+    kind: JoinKind,
     args: Args<'a>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<From<'a>, DbErr<M::Error>>)
@@ -1125,13 +1125,13 @@ fn exec_table<'a, M: OrderedMap>(
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
                 &&& tabs_for(final(tabs)@, final(more)@, g@, db)
-                &&& add_table(f@, t@, oev(*on), left, args@, db) == Ok::<SFrom, SqlErr>(g@)
+                &&& add_table(f@, t@, oev(*on), kind, args@, db) == Ok::<SFrom, SqlErr>(g@)
             },
             Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && add_table(
                 f@,
                 t@,
                 oev(*on),
-                left,
+                kind,
                 args@,
                 db,
             ) == Err::<SFrom, SqlErr>(e),
@@ -1143,14 +1143,14 @@ fn exec_table<'a, M: OrderedMap>(
     hide(db_wf);
     hide(add_table);
     proof {
-        lemma_no_table(f@, t@, oev(*on), left, args@, db);
+        lemma_no_table(f@, t@, oev(*on), kind, args@, db);
     }
     let sc = match need_schema(m, &t.table, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
     let ghost f0 = f;
-    let g = match add_table_exec(f, t, on, left, args, &sc, Ghost(db)) {
+    let g = match add_table_exec(f, t, on, kind, args, &sc, Ghost(db)) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(g) => g,
     };
@@ -1187,7 +1187,7 @@ proof fn lemma_from(q: SSelect, args: SArgs, db: SDb)
     ensures
         bind_from(q, args, db) == match q.from {
             None => Ok(from0()),
-            Some(t) => match add_table(from0(), t, None, false, args, db) {
+            Some(t) => match add_table(from0(), t, None, JoinKind::Comma, args, db) {
                 Err(e) => Err(e),
                 Ok(f) => add_joins(f, q.joins, args, db),
             },
@@ -1237,7 +1237,7 @@ pub fn exec_from<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>
     let ghost view0 = m.view();
     let ghost b0 = m.work();
     let none: Option<PExpr> = None;
-    f = match exec_table(m, f, &mut tabs, &mut more, first, &none, false, args, Ghost(db)) {
+    f = match exec_table(m, f, &mut tabs, &mut more, first, &none, JoinKind::Comma, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
@@ -1266,8 +1266,7 @@ pub fn exec_from<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>
         let j = &q.joins[i];
         assert(js.skip(i as int)[0] == j@);
         assert(js.skip(i as int).skip(1) =~= js.skip(i + 1));
-        let left = matches!(j.kind, JoinKind::Left | JoinKind::LeftOuter);
-        f = match exec_table(m, f, &mut tabs, &mut more, &j.t, &j.on, left, args, Ghost(db)) {
+        f = match exec_table(m, f, &mut tabs, &mut more, &j.t, &j.on, j.kind, args, Ghost(db)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };

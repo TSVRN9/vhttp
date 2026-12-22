@@ -58,7 +58,7 @@ def per_row():
     """A SELECT with subqueries that are run for each row."""
     k = rnd.randrange(4)
     if k == 3:
-        cols, src = ["x.a", "x.b", "y.d"], f"t x {rnd.choice(['JOIN', 'LEFT JOIN'])} u y ON y.a = x.b"
+        cols, src = ["x.a", "x.b", "y.d"], f"t x {rnd.choice(['JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'FULL JOIN'])} u y ON y.a = x.b"
     else:
         n = rnd.choice("tuv")
         cols, src = [f"x.{c}" for c in COLS[n] if c != "c"], f"{n} x"
@@ -211,12 +211,12 @@ def select():
     if k > 5:
         c = ["x.a", "x.b", "y.a", "d"]
         on = rnd.choice(["y.a = x.b", "y.a = x.a", cond(c, ["x.c"], 1)])
-        kind = rnd.choice(["LEFT", "LEFT OUTER"])
+        kind = rnd.choice(["LEFT", "LEFT OUTER", "RIGHT", "RIGHT OUTER", "FULL", "FULL OUTER"])
         w = where(c + ["y.a", "d"], ["c"])
         if k == 6:
             return f"SELECT x.a, b, c, y.a, d FROM t x {kind} JOIN u y ON {on}{w}", False
         d = c + ["z.a", "z.b"]
-        j = rnd.choice(["JOIN", "INNER JOIN", kind + " JOIN"])
+        j = rnd.choice(["JOIN", "INNER JOIN", kind + " JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN"])
         if rnd.random() < 0.3:
             return f"SELECT x.a, COUNT(y.a), COUNT(*), SUM(d) FROM t x {kind} JOIN u y ON {on}{w} GROUP BY x.a ORDER BY x.a{lim}", True
         return f"SELECT x.a, y.a, d, z.a FROM t x {kind} JOIN u y ON {on} {j} t z ON {rnd.choice(['z.a = d', 'z.b = y.a', cond(d, ['x.c', 'z.c'], 1)])}{where(d, ['x.c'])}", False
@@ -241,6 +241,12 @@ def index():
     return f"CREATE {rnd.choice(['', '', 'UNIQUE '])}INDEX {n} ON {t} ({', '.join(cols)})"
 
 
+def small(cols):
+    """What is stored does not grow from statement to statement: past 64 bits SQLite goes on with floats, and we do not."""
+    e = num(cols, 1)
+    return e if rnd.random() < 0.5 and "*" not in e and "+" not in e and "-" not in e else f"({e}) % 9973"
+
+
 def upsert():
     t = rnd.choice("ttuv")
     n = [c for c in COLS[t] if c != "c"]
@@ -248,14 +254,14 @@ def upsert():
     if k == 0:
         s = rnd.choice("tuv")
         m = [c for c in COLS[s] if c != "c"]
-        src = f"({', '.join(n)}) SELECT {num(m, 1)}, {num(m, 1)} FROM {s} WHERE {cond(m, [], 1)} ORDER BY a"
+        src = f"({', '.join(n)}) SELECT {small(m)}, {small(m)} FROM {s} WHERE {cond(m, [], 1)} ORDER BY a"
     else:
         src = "VALUES " + ", ".join(f"({value()}, {value()}{'' if t == 'u' else ', ' + repr(text())})" for _ in range(rnd.randrange(1, 5)))
     at = "(d, c)" if t == "v" and rnd.random() < 0.4 else "(c, d)" if t == "v" and rnd.random() < 0.2 else "(a)"
     if rnd.random() < 0.3:
         return f"INSERT INTO {t} {src} ON CONFLICT {rnd.choice(['', at])} DO NOTHING"
     e = n + [f"{t}.{n[0]}", f"excluded.{n[0]}", f"excluded.{n[1]}"]
-    sets = [f"{n[1]} = {num(e, 1)}"] + ([f"a = {rnd.choice(e)}"] if rnd.random() < 0.15 else []) + (["c = excluded.c"] if t != "u" and rnd.random() < 0.5 else [])
+    sets = [f"{n[1]} = {small(e)}"] + ([f"a = {rnd.choice(e)}"] if rnd.random() < 0.15 else []) + (["c = excluded.c"] if t != "u" and rnd.random() < 0.5 else [])
     w = f" WHERE {cond(e, [], 1)}" if rnd.random() < 0.4 else ""
     return f"INSERT INTO {t} {src} ON CONFLICT {at} DO UPDATE SET {', '.join(sets)}{w}"
 
@@ -270,11 +276,11 @@ def change():
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 3)))
         return f"INSERT INTO v VALUES {rows}"
     if k == 7:
-        return f"UPDATE v SET d = {num(['a', 'd'], 1)}, c = '{text()}'{where(['a', 'd'], ['c'])}"
+        return f"UPDATE v SET d = {small(['a', 'd'])}, c = '{text()}'{where(['a', 'd'], ['c'])}"
     if k < 3 and rnd.random() < 0.3:
         s = rnd.choice(["t", "t", "u", "v"])
         n = [c for c in COLS[s] if c != "c"]
-        e = [num(n, 1), num(n, 1), "'" + text() + "'" if s == "u" else "c"]
+        e = [small(n), small(n), "'" + text() + "'" if s == "u" else "c"]
         w = where(n, [] if s == "u" else ["c"])
         if rnd.random() < 0.2:
             return f"INSERT INTO t (a, c) {union(True, True)} ORDER BY 1, 2 LIMIT {rnd.randrange(1, 4)}"
@@ -291,7 +297,7 @@ def change():
         return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"
     if k == 4:
         return f"DELETE FROM {rnd.choice('tuv')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
-    return f"UPDATE t SET b = {num(['a', 'b'], 1)}{where(['a', 'b'], ['c'])}"
+    return f"UPDATE t SET b = {small(['a', 'b'])}{where(['a', 'b'], ['c'])}"
 
 
 setup = [

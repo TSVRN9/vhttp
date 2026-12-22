@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -28,7 +28,9 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `x BETWEEN a AND b` is `x >= a AND x <= b`, `x IN (a, b)` is `x = a OR x = b`, `CASE x WHEN a` is `CASE WHEN x = a`, also in the result of binding | the standard's definitions; so BETWEEN bounds a scan of an index with nothing more to prove. IN does not: it reads the table, or what another conjunct leaves |
 | The operand `x` of these three cannot hold one of them (`SqlErr::TooMany`) | it is copied for each `a`, and copies of copies would let a short text ask for exponential work (`sem::repeats`) |
 | DISTINCT groups the result rows by all they have (`sem::unrepeated`), so without ORDER BY they come sorted; an ORDER BY key must be one of the selected expressions (`SqlErr::NotGrouped`) | nothing new to trust or to run; the standard's rule, as in PostgreSQL. SQLite takes the key of some row |
-| Without a LEFT JOIN, FROM is the cross product and ON a part of WHERE. From the first LEFT JOIN on, tables are joined one by one, in the order written (`sem::join_steps`) | the first form leaves the most freedom to the scan; the second says plainly which row is without a partner |
+| Without a LEFT, RIGHT or FULL JOIN, FROM is the cross product and ON a part of WHERE. From the first of them on, tables are joined one by one, in the order written (`sem::join_steps`) | the first form leaves the most freedom to the scan; the second says plainly which row is without a partner |
+| A RIGHT JOIN adds at the end, in key order, the rows of its table that are behind none of the joined rows (`sem::alone`), a FULL JOIN is both | "has no partner" said of the joined rows and not of ON, so ON is evaluated once for a pair. It is the same, as no two rows of a table are equal and none is all NULL |
+| With a RIGHT or FULL JOIN nothing of WHERE is tested early (`sem::early_where`) | a row taken out before would leave its partner alone, and that adds a row. So `WHERE` then narrows no scan; written as a LEFT JOIN from the other table it does |
 | With a LEFT JOIN, the conjuncts of WHERE that need only the tables so far are also tested before it and in the inner joins after it (`sem::early`) | such a row would go anyway, so `WHERE a.id = 5` reads one row of `a`. It shows only in errors: ON is not evaluated for a row that WHERE has taken out, and an error in such a conjunct counts before joining. Standard SQL leaves that open |
 | SELECTs joined by `UNION` and `UNION ALL` are taken from the left (`sub::united`); without ALL the rows so far are grouped by all they have, as by DISTINCT, so they come sorted. Behind the last SELECT, ORDER BY and LIMIT are of the whole; an ORDER BY key is a number or an expression of the result's columns, which are called as in the first SELECT (`sem::bind_ending`) | the standard's order, and its rule for names. The end of a UNION is the end of a query over rows in memory, so there is nothing new to sort or to cut |
 | The SELECTs of a UNION have equally many columns (`WrongCount`), of the same types (`WrongType`); a column that is NULL alone fits any type. All are bound before the first is run | PostgreSQL's rule, without its conversions |
@@ -176,9 +178,11 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
   merge join.
-- **From the first LEFT JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
-  the rows so far and those the step makes are both in memory (`cost::steps_cost`); without a LEFT JOIN no product is ever held.
+- **From the first LEFT, RIGHT or FULL JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
+  the rows so far and those the step makes are both in memory (`cost::steps_cost`); without one no product is ever held.
   `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
+  A RIGHT or FULL JOIN that joined `k` rows then reads the table once more, whole, compares `k (1 + lg m)` times, and holds `3 m` rows and marks more
+  (`cost::alone_cost`).
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
   compares neighbours (`n` more), each `COUNT`, `SUM` or `AVG(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
@@ -205,7 +209,7 @@ The most used first:
 2. **`INTERSECT` and `EXCEPT`**.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
-4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `JOIN .. USING`, `NATURAL JOIN`.
 5. Decimals, floating point, dates and other functions: there is no type for their results.
 
 Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the

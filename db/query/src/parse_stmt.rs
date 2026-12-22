@@ -642,6 +642,14 @@ pub open spec fn p_kind(s: Seq<STok>) -> Option<(JoinKind, int)> {
         Some((JoinKind::Left, 2))
     } else if starts(s, K::Left) && starts(s.skip(1), K::Outer) && starts(s.skip(2), K::Join) {
         Some((JoinKind::LeftOuter, 3))
+    } else if starts(s, K::Right) && starts(s.skip(1), K::Join) {
+        Some((JoinKind::Right, 2))
+    } else if starts(s, K::Right) && starts(s.skip(1), K::Outer) && starts(s.skip(2), K::Join) {
+        Some((JoinKind::RightOuter, 3))
+    } else if starts(s, K::Full) && starts(s.skip(1), K::Join) {
+        Some((JoinKind::Full, 2))
+    } else if starts(s, K::Full) && starts(s.skip(1), K::Outer) && starts(s.skip(2), K::Join) {
+        Some((JoinKind::FullOuter, 3))
     } else {
         None
     }
@@ -701,6 +709,14 @@ fn parse_kind(t: &Vec<Token>, i: usize) -> (r: Option<(JoinKind, usize)>)
         Some((JoinKind::Left, i + 2))
     } else if at(t, i, K::Left) && at(t, i + 1, K::Outer) && at(t, i + 2, K::Join) {
         Some((JoinKind::LeftOuter, i + 3))
+    } else if at(t, i, K::Right) && at(t, i + 1, K::Join) {
+        Some((JoinKind::Right, i + 2))
+    } else if at(t, i, K::Right) && at(t, i + 1, K::Outer) && at(t, i + 2, K::Join) {
+        Some((JoinKind::RightOuter, i + 3))
+    } else if at(t, i, K::Full) && at(t, i + 1, K::Join) {
+        Some((JoinKind::Full, i + 2))
+    } else if at(t, i, K::Full) && at(t, i + 1, K::Outer) && at(t, i + 2, K::Join) {
+        Some((JoinKind::FullOuter, i + 3))
     } else {
         None
     }
@@ -831,7 +847,7 @@ impl CatSyn for JoinItem {
 
     fn begins_exec(t: &Token) -> (r: bool) {
         match t {
-            Tok::K(K::Comma) | Tok::K(K::Join) | Tok::K(K::Cross) | Tok::K(K::Inner) | Tok::K(K::Left) => true,
+            Tok::K(K::Comma) | Tok::K(K::Join) | Tok::K(K::Cross) | Tok::K(K::Inner) | Tok::K(K::Left) | Tok::K(K::Right) | Tok::K(K::Full) => true,
             _ => false,
         }
     }
@@ -1371,7 +1387,7 @@ impl CatSyn for TabCon {
 pub open spec fn cl(t: STok) -> int {
     match t {
         Tok::K(K::From) => 1,
-        Tok::K(K::Comma) | Tok::K(K::Join) | Tok::K(K::Cross) | Tok::K(K::Inner) | Tok::K(K::Left) => 2,
+        Tok::K(K::Comma) | Tok::K(K::Join) | Tok::K(K::Cross) | Tok::K(K::Inner) | Tok::K(K::Left) | Tok::K(K::Right) | Tok::K(K::Full) => 2,
         Tok::K(K::Where) => 3,
         Tok::K(K::Group) => 4,
         Tok::K(K::Having) => 5,
