@@ -63,3 +63,8 @@ tick. Drops in general are carryover sc-budget-drops.
   with quic's undercharges (`poll_stream_events` was charged 85,120 for up to 5.1M; `stream_stop_sending` had no tick);
   carryovers `sc-budget-drops` and `sc-budget-unticked`; a fresh reviewer; `scripts/prepush.sh` on every changed crate.
 - Verified whole by `quick.sh`: ctmir, and quic before its drops. The rest of this state only by `dev.sh`, which is no check.
+- Merges ahead. cl-mirarea: keep its `ByteQueue::with_slots_b` over our `new_b`; `paid_drops` must read the raw dump, not the
+  unboxed one; pay `RouteTable::lookup`, `RetryKey::{check, decide, retry}`, `initial_keys_b`, `flight_kx_b` and
+  `flight_tail_b` where the merged tree still shows them unpaid, then add `translate-crate core`, `alloc` and `vstd`.
+  cl-costcid: it owns the loops of crypto, tls and `byteq::wipe`, and lowers `x_conn_tx`, `c_open_byte` and `c_protect_*`;
+  then lower `c_qs_tx`, `c_qs_pump` and `c_turn_dgram` here. Its `byteq::list::List` may close many of quic's lines.
