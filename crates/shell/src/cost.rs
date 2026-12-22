@@ -68,7 +68,9 @@ pub proof fn lemma_mem_values()
 
 /// The memory clause of the server's top API (`Server::boot`, `Server::turn`), in bytes and with no hidden constant: at
 /// most 102 connections, each at most 14,311,424, and `mem`, the server's whole, at most 1,476,542,464. The area
-/// document on memory (docs/areas) lists the parts of each number.
+/// document on memory (docs/areas) lists the parts of each number. Not in it: the loaded configuration (chains and keys,
+/// which nothing changes after boot), and what one turn allocates and frees. A buffer counts what it is asked for, by its
+/// length or its reserved capacity, not what the allocator rounds that up to.
 pub open spec fn mem_shipped(s: SpecServer, mem: nat) -> bool {
     &&& s.slots.dom().finite()
     &&& s.slots.dom().len() <= 102

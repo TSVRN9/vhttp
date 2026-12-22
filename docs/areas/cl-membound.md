@@ -32,7 +32,7 @@ about 360,000 of it, so the next table needs a smaller names bound first.
 | Change | Before | After | Seen by a peer |
 |---|---|---|---|
 | Peer uni streams bounded by the 8 we offer, not 100 | h3 +1.9 MB, stream map +0.3 MB | | no |
-| CID rings (`SmallQ`) counted at the capacity they are made with, 16 bytes a slot, not 8 a queued entry | 1,664 | 2,224 | no |
+| CID rings (`SmallQ`) counted at the capacity they are made with, 16 bytes a slot, not 8 a queued entry | 1,696 | 2,256 | no |
 | A section's bytes and its line records share the 32 KiB budget (`sec_fits`: a line counts 32 bytes more than its name and value, RFC 9114 section 4.2.2, and its record takes 20) | 62,496 a head | 38,663 | no |
 | A received byte is in a ring or in a queued event, never both (`lemma_heap_ev_bytes`, `dead_ev_ok`) | 3,196,424 | 2,147,848 | no |
 | The CRYPTO send cap follows `TLS_SEND_MAX` | 2 x 303,424 | 2 x 156,608 | no |
