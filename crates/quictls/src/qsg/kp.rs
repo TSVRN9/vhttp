@@ -433,6 +433,38 @@ proof fn lemma_moved_step(
 {
 }
 
+/// One packet's key phase from `a`: `rfc_unprotect_at_kp` opens at most once.
+#[verifier::spinoff_prover]
+proof fn lemma_unprotect_at_moved(
+    pkt: Seq<u8>,
+    kind: PacketKind,
+    dcid: Seq<u8>,
+    scid: Seq<u8>,
+    token: Seq<u8>,
+    o: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    a: Option<SpecKeyPhase>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    requires
+        kp_moved(a, kp, nn),
+    ensures
+        kp_moved(a, rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_unprotect_at_kp(pkt, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+{
+    hide(quic::protect::rfc_open);
+    hide(rfc_open_1rtt);
+    hide(kp_rx_next);
+    if kp is Some && a is Some {
+        lemma_moved_step(a->Some_0, kp->Some_0, rfc_open_1rtt(pkt, o, kp->Some_0, largest[quic::conn::space_idx(kind)]), nn, now, pto);
+    }
+}
+
 proof fn lemma_unprotect_moved(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -450,19 +482,19 @@ proof fn lemma_unprotect_moved(
         kp_moved(a, rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, nn),
         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
-    hide(quic::header::rfc_long_header);
-    hide(quic::header::rfc_header);
-    hide(quic::protect::rfc_open);
-    hide(rfc_open_1rtt);
-    hide(kp_rx_next);
-    if kp is Some && a is Some {
-        assert forall|r: Option<(u64, Result<Seq<quic::frame::SpecFrame>, u64>, KeySel)>| true implies kp_moved(
-            a,
-            Some(#[trigger] kp_rx_next(kp->Some_0, r, nn, now, pto)),
-            nn,
-        ) by {
-            lemma_moved_step(a->Some_0, kp->Some_0, r, nn, now, pto);
-        }
+    match quic::header::rfc_header(b, quic::cid::LOCAL_CID_LEN as nat) {
+        Some(quic::header::SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
+            let kind = if ty is Initial {
+                PacketKind::Initial
+            } else {
+                PacketKind::Handshake
+            };
+            lemma_unprotect_at_moved(b.take(packet_end as int), kind, dcid, scid, token, pn_offset, keys, a, kp, f,
+                largest, nn, now, pto);
+        },
+        Some(quic::header::SpecHeader::Short { dcid, pn_offset }) => lemma_unprotect_at_moved(b, PacketKind::OneRtt, dcid, Seq::empty(),
+            Seq::empty(), pn_offset, keys, a, kp, f, largest, nn, now, pto),
+        _ => {},
     }
 }
 
@@ -489,8 +521,6 @@ proof fn lemma_walk_moved(
         }),
     decreases d.len() - off,
 {
-    hide(rfc_unprotect_kp);
-    hide(kp_moved);
     if off < d.len() && !rx_over(kp, f) {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
@@ -518,8 +548,6 @@ pub proof fn lemma_rx_moved(
         kp_moved(kp, rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).1, nn),
         rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).2 <= f + d.len(),
 {
-    hide(open_from_kp);
-    hide(rfc_unprotect_kp);
     assert(kp_moved(kp, kp, nn));
     lemma_walk_moved(d, 0, keys, kp, kp, f, largest, nn, now, pto);
 }

@@ -121,6 +121,54 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_kept_elim(c, o);
 }
 
+/// The packet keys of TLS's secrets.
+fn pair_b(client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: KeyPair)
+    requires
+        old(b).n() >= 2 * x_packet_keys(),
+    ensures
+        r@ == pair_of_sec((client@, server@)),
+        old(b).n() - final(b).n() <= 2 * x_packet_keys(),
+{
+    proof {
+        reveal(pair_of_sec);
+    }
+    key_pair_b(client, server, Tracked(b))
+}
+
+/// `on_secrets` on the key phase: level `l`'s keys are those of TLS's secrets `x`.
+#[verifier::spinoff_prover]
+proof fn lemma_secrets_ok(v0: SpecQuicServer, v: SpecQuicServer, l: Level, x: (Seq<u8>, Seq<u8>))
+    requires
+        kp_ok(v0),
+        v0.h3s.conn.v_phase_spec() is Open,
+        v.tls == v0.tls,
+        v.h3s == v0.h3s,
+        v.failed_lh == v0.failed_lh,
+        match l {
+            Level::Initial => false,
+            Level::Handshake => v.tls.wire.hs == Some(x) && v.keys[1] == Some(pair_of_sec(x)) && v.keys[2] == v0.keys[2]
+                && v.kp == v0.kp && v.sec == v0.sec,
+            Level::OneRtt => v.tls.wire.ap == Some(x) && v.keys[1] == v0.keys[1] && if v0.kp is None {
+                &&& v.keys[2] == Some(pair_of_sec(x))
+                &&& v.sec == Some(sec_next(x))
+                &&& v.kp == Some(kp_at_install(pair_of_sec(x), sec_next(x)))
+            } else {
+                v.keys[2] == v0.keys[2] && v.kp == v0.kp && v.sec == v0.sec
+            },
+        },
+    ensures
+        kp_step(v0, v),
+{
+    if l is Handshake {
+        lemma_slots_hs(v0, v, x);
+    } else if v0.kp is None {
+        reveal(keys_of_sec);
+        lemma_slots_ap(v0, v, x);
+    } else {
+        lemma_kp_same(v0, v);
+    }
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The glue's transport close: `code`, no reason (RFC 9000 §10.2).
     #[verifier::spinoff_prover]
@@ -290,6 +338,51 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// The 1-RTT keys `kp` and the key phase installed with them, which stay the installed pair (RFC 9001 §6).
+    #[verifier::spinoff_prover]
+    fn install_ap(&mut self, kp: &KeyPair, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= x_kp_keys(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                kp: final(self).view().kp,
+                sec: final(self).view().sec,
+                ..old(self).view()
+            }),
+            final(self).view().keys[0] == old(self).view().keys[0],
+            final(self).view().keys[1] == old(self).view().keys[1],
+            old(self).view().kp is Some ==> final(self).view() == old(self).view(),
+            old(self).view().kp is None ==> {
+                &&& final(self).view().keys[2] == Some(kp@)
+                &&& final(self).view().sec == Some(sec_next((client@, server@)))
+                &&& final(self).view().kp == Some(kp_at_install(kp@, sec_next((client@, server@))))
+            },
+            old(b).n() - final(b).n() <= x_kp_keys(),
+    {
+        if self.kp.is_none() {
+            let (mut sn, mut next) = derive_next(client, server, kp, Tracked(b));
+            self.keys[2] = Some(*kp);
+            self.sec = Some(sn);
+            self.kp = Some(<KeyPhase as KeyPhaseApi>::new(*kp, next));
+            wipe32(&mut sn.0);
+            wipe32(&mut sn.1);
+            next.wipe();
+            assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
+        }
+        proof {
+            assert(self.keys.deep_view()[0] == self.keys@[0].deep_view());
+            assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+            assert(old(self).view().keys[0] == old(self).keys@[0].deep_view());
+            assert(old(self).view().keys[1] == old(self).keys@[1].deep_view());
+        }
+    }
+
     /// `Secrets`: the packet keys of level `l`; at Handshake, TLS now receives there.
     #[verifier::spinoff_prover]
     pub(super) fn on_secrets(&mut self, l: Level, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
@@ -332,27 +425,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
-        let mut kp = key_pair_b(client, server, Tracked(b));
+        let mut kp = pair_b(client, server, Tracked(b));
         match l {
             Level::Initial => self.keys[0] = Some(kp),
             Level::Handshake => {
                 self.to_handshake(Tracked(b));
                 self.keys[1] = Some(kp);
             },
-            // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
-            Level::OneRtt => if self.kp.is_none() {
-                let (mut sn, mut next) = derive_next(client, server, &kp, Tracked(b));
-                self.keys[2] = Some(kp);
-                self.sec = Some(sn);
-                self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
-                proof {
-                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-                }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
-                next.wipe();
-                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
-            },
+            Level::OneRtt => self.install_ap(&kp, client, server, Tracked(b)),
         }
         // the slots hold the keys now
         kp.wipe();
@@ -364,18 +444,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if kp_ok(v0) {
                 assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
                 assert(v0.keys[1] == old(self).keys@[1].deep_view());
-                reveal(pair_of_sec);
-                if l is Handshake {
-                    lemma_slots_hs(v0, v, (client@, server@));
-                } else if v0.kp is None {
-                    lemma_slots_ap(v0, v, (client@, server@));
-                }
-                if l is OneRtt && v0.kp is None {
-                    assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
-                }
-                assert(v.failed_lh == v0.failed_lh);
-                assert(v.h3s == v0.h3s);
-                assert(kp_ok(v));
+                lemma_secrets_ok(v0, v, l, (client@, server@));
             }
         }
     }

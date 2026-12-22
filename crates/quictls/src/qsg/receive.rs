@@ -347,7 +347,6 @@ proof fn lemma_refeed_bounds(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQui
         qs_ensures_refeed(v0, v, d, path, now, r, max),
         v_fed_kept(v.h3s.conn, s2b.h3s.conn),
 {
-    hide(allowed_qs_feed_err);
     let c0 = v0.h3s.conn;
     let cb = s2b.h3s.conn;
     let g = dgram_g(d);
@@ -409,7 +408,6 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
     ensures
         refeed_post(v0, v, d, path, now, r, max, s2b),
 {
-    hide(allowed_qs_feed_err);
     lemma_refeed_bounds(v0, s2b, v, d, path, now, r, max, ok, w, wb);
     lemma_kp_step_glue(s2b, v);
     lemma_ev_fed(v.h3s.conn, s2b.h3s.conn);
@@ -443,7 +441,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_refeed(d@.len() as nat, max as nat),
     {
-        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         let ghost g = dgram_g(d@);
