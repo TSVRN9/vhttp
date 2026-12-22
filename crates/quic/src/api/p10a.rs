@@ -1,6 +1,4 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
-//! - `PollMeasureApi` (transmit termination): a measure every datagram `poll_transmit` returns decreases, so
-//!   the shell's poll loop ends without its cap (filled: `ConnApi::poll_transmit` states the decrease too);
 //! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
 //! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
@@ -9,57 +7,14 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use super::conn::ConnApi;
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn::conn_inv;
 use super::cost::*;
-#[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::conn_step_poll_transmit;
-use crate::api_spec::conn_view::SpecConn;
 use crate::api_spec::p10a::*;
-use crate::datagram::{PathId, SpecOutDatagram};
+use crate::datagram::PathId;
 use crate::path::Paths;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 
 verus! {
-
-/// `poll_transmit` with a measure that every datagram it returns decreases, so the shell's loop of polls ends
-/// (`conn_step_poll_transmit` carries the same clause, which the shell's loop reads through `transmit_step`). A
-/// strict decrease of a `nat` proves termination whatever the measure is, so the fill's choice of measure cannot make
-/// the guarantee vacuous (unlike `mem_len`, RCA C31).
-///
-/// Not a subtrait of `ConnApi` (a `ConnApi` subtrait put `route::table::RouteTable::add_cid_commit` over the rlimit:
-/// CONN-IF-2 roadblock); the implementation for `Connection` gives `view` and `wf` as its `ConnApi` impl does.
-pub trait PollMeasureApi: Sized {
-    spec fn view(&self) -> SpecConn;
-
-    spec fn wf(&self) -> bool;
-
-    spec fn poll_measure(&self) -> nat;
-
-    fn poll_transmit_measured(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
-        crate::datagram::OutDatagram,
-    >)
-        requires
-            old(self).wf(),
-            old(b).n() >= x_conn(crate::datagram::MAX_DATAGRAM as nat),
-        ensures
-            final(self).wf(),
-            conn_step_poll_transmit(
-                old(self).view(),
-                final(self).view(),
-                now,
-                match r {
-                    Some(d) => Some(d@),
-                    None => None,
-                },
-            ),
-            r is Some ==> final(self).poll_measure() < old(self).poll_measure(),
-            old(self).poll_measure() <= crate::conn::MAX_POLL_DGRAMS,
-            old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
-    ;
-}
 
 /// The server's admission state: its Retry token key (32 random bytes drawn at start).
 pub trait AdmissionApi: Sized {

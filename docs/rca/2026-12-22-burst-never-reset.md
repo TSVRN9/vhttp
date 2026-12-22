@@ -33,7 +33,7 @@ the fix it also printed `quic::RecoveryApi::burst_reset`.
 |---|---|---|
 | `RecoveryApi::set_app_limited` | crates/quic/src/api/recovery.rs:1212 | yes, by quic::conn: the window grows while underutilized (RFC 9002 §7.8). Row `owed-app-limited` |
 | `PathEvictApi::evict_for_new` | crates/quic/src/api/p10a.rs:148 | yes, by quic::conn. Row `sc-cf-path-evict` |
-| `PollMeasureApi::poll_transmit_measured` | crates/quic/src/api/p10a.rs:40 | yes, by the poll loop. Row `sc-cf-poll-termination` |
+| `PollMeasureApi::poll_transmit_measured` | deleted (was crates/quic/src/api/p10a.rs) | no: `ConnApi::poll_transmit` states the measure's decrease (`conn_step_poll_transmit`) and `lemma_poll_bound` its bound, and the shell's loop reads both |
 | `AdmissionApi::retry` | crates/quic/src/api/p10a.rs:111 | yes, by the shell. Row `bind-retry` |
 | `Io::log` | crates/shell/src/io.rs:36 | yes, by the shell. Row `aud-prod` |
 | `KeyPhaseApi::on_auth_failures` | crates/quic/src/api/p4d.rs:164 | no: quictls counts long-header failures in `failed_lh`, which outlives the key phase, and adds it to the limit (`rx_over`, RFC 9001 §6.6) |

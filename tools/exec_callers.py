@@ -23,9 +23,9 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from proof_callers import blank  # noqa: E402
+from rust_names import blank  # noqa: E402
 
-MAX_UNCALLED = 18  # lower this in the commit that deletes lines
+MAX_UNCALLED = 17  # lower this in the commit that deletes lines
 FAMILY = ('', '_b', '_core', '_body', '_body_b', '_core_b')
 
 TRAIT = re.compile(r'\btrait\s+(\w+)')
