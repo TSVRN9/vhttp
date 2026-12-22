@@ -1076,6 +1076,7 @@ impl<D: Disk> Log<D> {
             r is Err ==> old(self).disk().faulty,
             steps(old(self).disk(), final(self).disk(), |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
     {
+        hide(Media::some_image);
         let ghost d0 = self.dev@;
         let ghost a = self.pages@;
         let ghost b = a + chunks(data@);
