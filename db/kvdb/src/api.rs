@@ -70,7 +70,7 @@ pub open spec fn error_of(e: DbError) -> Error {
     }
 }
 
-fn error(e: DbError) -> (r: Error)
+pub(crate) fn error(e: DbError) -> (r: Error)
     ensures
         r == error_of(e),
 {
@@ -85,7 +85,7 @@ fn error(e: DbError) -> (r: Error)
 }
 
 /// The two ways a read fails.
-fn read_error(e: DbError) -> (r: Error)
+pub(crate) fn read_error(e: DbError) -> (r: Error)
     ensures
         r is Read || r is Corrupt,
 {
