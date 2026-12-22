@@ -260,11 +260,7 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     let ok = scalar_in_range(d);
     let d1 = scalar_or_one(ok, d);
     let (q, Ghost(w)) = scalar_mult_ct(&d1, &pt);
-    let (okb, fin) = (ok as u64, 1 - q.inf);
-    let good = okb & fin;
-    proof {
-        bv_and01(okb, fin);
-    }
+    let good = ecdh_good(ok as u64, q.inf);
     // the declassified bit is a function of the return: `is Some`
     assert((good == 1) == (spec_p256_ecdh(d@, peer@) is Some));
     // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
@@ -282,8 +278,29 @@ pub open spec fn c_p256_ecdh() -> nat {
     c_scalar_mult()
 }
 
+// 1 iff the key is valid and the result is not O.
+// Not inlined: seen at its caller's branch, LLVM splits the one bit into a branch on each half; `ok` is a u64, since a bool here became a cmov.
+#[inline(never)]
+#[ct::secret(ok, inf)]
+fn ecdh_good(ok: u64, inf: u64) -> (r: u64)
+    requires
+        ok <= 1,
+        inf <= 1,
+    ensures
+        r <= 1,
+        (r == 1) == (ok == 1 && inf == 0),
+{
+    let fin = 1 - inf;
+    proof {
+        bv_and01(ok, fin);
+    }
+    ok & fin
+}
+
 // d itself when valid, else the scalar 1, by a masked select: the callers run an invalid key like a valid one and reveal
 // its rejection only in their own None.
+// Not inlined, its mask from ct_mask: from a mask it can see is 0/1 LLVM makes a cmov on `ok`.
+#[inline(never)]
 #[ct::secret(ok, d)]
 pub(crate) fn scalar_or_one(ok: bool, d: &[u8]) -> (r: [u8; 32])
     requires
@@ -293,10 +310,26 @@ pub(crate) fn scalar_or_one(ok: bool, d: &[u8]) -> (r: [u8; 32])
         scalar_valid(r@),
         ok ==> r@ == d@,
 {
+    let m = crate::bignum::ct_mask(ok as u64);
+    let x = limbs_from_be(d, 0);
     let one: [u64; 4] = [1, 0, 0, 0];
-    let l = select4(ok as u64, &limbs_from_be(d, 0), &one);
+    let l = [
+        (x[0] & m) | (one[0] & !m),
+        (x[1] & m) | (one[1] & !m),
+        (x[2] & m) | (one[2] & !m),
+        (x[3] & m) | (one[3] & !m),
+    ];
     let r = limbs_to_be(&l);
     proof {
+        bv_sel(x[0], one[0], ok as u64);
+        bv_sel(x[1], one[1], ok as u64);
+        bv_sel(x[2], one[2], ok as u64);
+        bv_sel(x[3], one[3], ok as u64);
+        if ok {
+            assert(l =~= x);
+        } else {
+            assert(l =~= one);
+        }
         assert(d@.subrange(0, 32) =~= d@);
         lemma_i2osp_os2ip(d@);
         lemma_p256_consts();
