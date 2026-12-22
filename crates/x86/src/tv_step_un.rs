@@ -548,6 +548,23 @@ fn sym_factors(a: &mut Arena, stk: u64, m: &MS, w: Width, dst: Gpr, b: usize, im
     }
 }
 
+/// The product and its flags, given what is read and what is written.
+#[verifier::spinoff_prover]
+proof fn lemma_exec_imul(fs: u64, base: u64, w: Width, dst: Gpr, src: Opnd, imm: Option<i64>, s1: MState, p: u64, rl: Seq<Leak>, f: u64, g: u64, s2: MState, wl: Seq<Leak>)
+    requires
+        w is W4 || w is W8, read_opnd(s1, src, w, s1.rip) == Some((p, rl)), f == (match imm { None => (s1.gpr[gpr_index(dst) as int] as nat % wmod(w)) as u64, Some(_) => p }),
+        g == (match imm { None => p, Some(k) => (k as int % wmod(w) as int) as u64 }), write_opnd(s1, Opnd::Reg(dst), w, imul_val(w, f, g).0, s1.rip) == Some((s2, wl)),
+    ensures exec_instr(fs, rebased(base, Instr::Imul { w, dst, src, imm }), s1) == Some((MState { flags: mul_flags(imul_val(w, f, g).1), ..s2 }, rl + wl)),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(imul_val);
+    hide(mul_flags);
+    hide(gpr_index);
+    hide(wmod);
+    assert(exec_imul(w, dst, src, imm, s1) == Some((MState { flags: mul_flags(imul_val(w, f, g).1), ..s2 }, rl + wl)));
+}
+
 #[verifier::spinoff_prover]
 pub fn sym_imul(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, src: Opnd, imm: Option<i64>, l: u64)
     -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
@@ -564,6 +581,8 @@ pub fn sym_imul(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, src: Op
     hide(sl_vals);
     hide(rd_ev);
     hide(wr_ev);
+    hide(mul_flags);
+    hide(exec_instr);
     if !(matches!(w, Width::W4) || matches!(w, Width::W8)) {
         return None;
     }
@@ -636,8 +655,7 @@ pub fn sym_imul(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, src: Op
             lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, c);
             let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x, hs: m1.hs };
             lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x, hs: m1.hs }, stk, s3, m.pc);
-            assert(exec_imul(w, dst, src, imm, s1) == Some((s3, rl + wl)));
-            assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s3, rl + wl)));
+            lemma_exec_imul(lay.fs, lay.base, w, dst, src, imm, s1, p, rl, f, g, s2, wl);
             assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {
                 reveal(rd_ev);
                 reveal(wr_ev);

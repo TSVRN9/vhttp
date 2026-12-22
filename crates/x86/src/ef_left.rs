@@ -16,7 +16,9 @@ use crate::ef_leaf::{ptrs_kept, whole_objs};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
-use crate::ef_past::*;
+use crate::ef_older::*;
+#[cfg(verus_keep_ghost)]
+use crate::ef_past::lemma_new;
 use crate::ef_seg::*;
 use crate::ef_sim::{Ch, Pt, Side};
 use crate::ef_state::*;
@@ -110,7 +112,7 @@ pub open spec fn b_left(t: Tab, c0: Stop, b: Bk, v: Vw, l1: Lie, p1: Pt) -> Bk {
     Bk { k: p1.k, io: p1.c.io, ..b_next(b, t.funs[c0.f as int].hs@, b.q.vars + words(p1.s), v_left(v, l1, p1), p1) }
 }
 
-/// The piece begins at the pair `p`. Not so at every cut (`ef_cut::at`): before a leaf the walk takes a new one.
+/// The piece begins at the pair `p`, as after `ef_cut::thm_arrive`.
 pub open spec fn fresh(b: Bk, v: Vw, p: Pt) -> bool { b.mem0 == p.c.mem && b.l0 == v.l && b.s0.mem == p.s.mem && b.s0.wr == p.s.wr }
 
 /// Everything known.
@@ -118,19 +120,10 @@ pub open spec fn turned(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
     at(t, we, w, c0, b, v, p) && fresh(b, v, p) && comes_back(t, c0, c1, k, need) && left(we, need, v.l, p, l1, p1)
 }
 
-/// `ef_cut::stands` of the activation, unfolded.
-pub open spec fn stands_so(t: Tab, we: We, f: nat, b: Bk) -> bool {
-    let u = t.funs[f as int];
-    &&& b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && b.lay.rsp + 8 <= we.top && we.top == b.z.rsp0 + 8 && b.since >= we.f
-    &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> b.lay.rsp + 8 <= x < we.top
-    &&& u.area matches Some(n) ==> b.q.vars[V_GPR + 7] + n <= u64::MAX
-    &&& forall|x: u64| #[trigger] b.lent.contains(x) <==> (u.area matches Some(n) && b.q.vars[V_GPR + 7] <= x < b.q.vars[V_GPR + 7] + n)
-}
-
 /// The same, unfolded.
 pub open spec fn known(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt) -> bool {
     let u = t.funs[c0.f as int];
-    &&& shapes(u, c0, c1, k, need) && turns(u, c0, c1, k, b.q, q_after(b.q, words(p1.s))) && footing(t, we, c0.f as nat, b) && stands_so(t, we, c0.f as nat, b) && fresh(b, v, p)
+    &&& shapes(u, c0, c1, k, need) && turns(u, c0, c1, k, b.q, q_after(b.q, words(p1.s))) && footing(t, we, c0.f as nat, b) && fresh(b, v, p)
     &&& v.mem == b.mem0 && v.l == b.l0 && v.kn == b.kn && p.s.gpr[4] == b.lay.rsp - k && b.q.vars.len() == V_CUT + c0.nv && pinv(b.q, b.lay, b.s0)
     &&& stirs(b.kn.recs, true, may_stir((b.lay.rsp - k) as u64, need, b.mem0, b.l0), b.s0, b_left(t, c0, b, v, l1, p1).s0) && stays(b.mem0, b.l0, p1.c.mem, l1) && b.l0.heap
     &&& reach(b, v) && calm(b, v) && may_ok(b.q.may, b.lay, b.s0) && holes_ok(u.hs@, b.q.may, b.lay) && le_bytes(p.s.mem, b.lay.rsp, 8) == b.lay.ret
@@ -146,14 +139,6 @@ proof fn lemma_turns(t: Tab, c0: Stop, c1: Stop, k: u64, need: u64, q: Rho, ws: 
     let _ = q_after(q, ws);
 }
 
-proof fn lemma_stands_so(t: Tab, we: We, f: nat, b: Bk)
-    requires footing(t, we, f, b),
-    ensures stands_so(t, we, f, b),
-{
-    hide(mem_rep);
-    reveal(stands);
-}
-
 proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
     requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
     ensures known(t, we, c0, c1, k, need, b, v, p, l1, p1),
@@ -161,14 +146,13 @@ proof fn lemma_known(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: 
     hide(mem_rep);
     hide(obs_ok);
     hide(mark_ok);
-    hide(stands_so);
     hide(stays);
     hide(turns);
     hide(shapes);
     hide(crate::alloc_rep::heap_ok);
+    reveal(stands);
     reveal(left);
     assert(footing(t, we, c0.f as nat, b)) by { reveal(begun); }
-    lemma_stands_so(t, we, c0.f as nat, b);
     lemma_turns(t, c0, c1, k, need, b.q, words(p1.s));
     assert(b.q.vars[V_RSP as int] == b.lay.rsp && k <= b.lay.stk <= b.lay.rsp && c0.m.hs@ == t.funs[c0.f as int].hs@) by { reveal(shapes); }
     assert(p.s.gpr[4] == val(c0.a.ns@, b.q, c0.m.g@[4]));
@@ -218,11 +202,15 @@ proof fn lemma_stay(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk
 {
     hide(shapes);
     hide(turns);
+    reveal(stands);
     assert(we.floor + k <= b.lay.rsp && b.z.rsp0 + 8 <= u64::MAX) by { reveal(shapes); }
     assert forall|i: int| 0 <= i < n implies p1.s.mem[#[trigger] wrap(a + i)] == p.s.mem[wrap(a + i)] by {
         let x = wrap(a + i);
         assert(x == a + i);
-        assert(b.s0.wr.contains(x) && b.s0.mem.dom().contains(x));
+        assert(we.floor <= x < we.top);
+        assert(footing(t, we, c0.f as nat, b));
+        assert(b.s0.wr.contains(x));
+        assert(b.s0.mem.dom().contains(x));
         assert(!b.q.may.contains((x, true)));
         if p1.s.mem[x] != b.s0.mem[x] { lemma_changed(t, we, c0, c1, k, need, b, v, p, l1, p1, x); }
     }
@@ -281,10 +269,11 @@ proof fn lemma_quiet(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: B
 {
     hide(turns);
     hide(mem_rep);
+    reveal(stands);
     let (m0, m1) = (b.mem0, p1.c.mem);
     assert(wrote(b, p1.s.mem)) by {
         assert forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) implies #[trigger] p1.s.mem[x] == b.s0.mem[x] by {
-            assert(we.floor <= x < b.z.rsp0 + 8);
+            assert(we.floor <= x < we.top);
             assert(footing(t, we, c0.f as nat, b));
             assert(b.s0.wr.contains(x));
             assert(b.s0.mem.dom().contains(x));
@@ -313,6 +302,7 @@ proof fn lemma_reach_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
     hide(shapes);
     hide(turns);
     hide(mem_rep);
+    reveal(stands);
     let (b1, v1) = (b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1));
     assert forall|j: nat, x: u64| #[trigger] on_obj(v1.mem, v1.l, j, x) implies
         b1.q.may.contains((x, false)) && (v1.mem.objs[j as int].wr ==> b1.q.may.contains((x, true))) && (b1.lent.contains(x) ==> j >= b1.since && b1.sees) by {
@@ -329,6 +319,7 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
 {
     hide(turns);
     hide(mem_rep);
+    reveal(stands);
     let b1 = b_left(t, c0, b, v, l1, p1);
     lemma_text(t, we, c0, c1, k, need, b, v, p, l1, p1);
     assert(deep(we, b1)) by {
@@ -337,13 +328,12 @@ proof fn lemma_foot_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
         }
     }
     crate::ef_sys::lemma_more(b.kn, p1.c.mem, l1, p1.s, b1.s0);
-    assert forall|x: u64| we.floor <= x < b1.z.rsp0 + 8 implies #[trigger] b1.s0.wr.contains(x) && b1.s0.mem.dom().contains(x) by { reveal(stirs); assert(b.s0.wr.contains(x)); }
+    assert forall|x: u64| we.floor <= x < we.top implies #[trigger] b1.s0.wr.contains(x) && b1.s0.mem.dom().contains(x) by { reveal(stirs); assert(b.s0.wr.contains(x)); }
     assert(b1.l0.heap ==> forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int)) by {
         reveal(stirs);
         assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::alloc_rep::own(b1.s0, b1.kn.recs, x as int) && !areas(b1.s0, b1.kn.recs, x as int) by { assert(on_stack(we, x)); }
     }
     assert(may_has(b1, t.funs[c0.f as int].hs@));
-    assert(stands(t, we, c0.f as nat, b1.lay, b1.q.vars, b1.lent, b1.since)) by { reveal(stands); assert(b1.q.vars[V_GPR + 7] == b.q.vars[V_GPR + 7]); }
 }
 
 // ---- the machine ----
@@ -360,6 +350,7 @@ proof fn lemma_slots_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
 {
     hide(mem_rep);
     hide(st_same);
+    reveal(stands);
     lemma_stay(t, we, c0, c1, k, need, b, v, p, l1, p1, b.lay.rsp, 8);
     assert forall|i: int| 0 <= i < c1.m.stk@.len() implies
         le_bytes(p1.s.mem, (b.lay.rsp - (#[trigger] c1.m.stk@[i]).off) as u64, c1.m.stk@[i].n as nat) == val(c1.a.ns@, q_after(b.q, words(p1.s)), c1.m.stk@[i].t) by {
@@ -399,6 +390,7 @@ proof fn lemma_may_one(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b:
 {
     hide(turns);
     hide(mem_rep);
+    reveal(stands);
     let (m1, hs) = (p1.c.mem, t.funs[c0.f as int].hs@);
     assert(b.s0.mem.dom().contains(x) ==> p1.s.mem.dom().contains(x)) by { reveal(stirs); }
     assert(b.s0.wr.contains(x) ==> p1.s.wr.contains(x)) by { reveal(stirs); }
@@ -528,7 +520,8 @@ proof fn lemma_told_left(we: We, need: u64, l: Lie, p: Pt, l1: Lie, p1: Pt, v: V
 {
     hide(mem_rep);
     reveal(left);
-    lemma_new(p.ch.nu, v.mem, v1.mem);
+    lemma_older_new(v.mem, v1.mem);
+    if v1.mem != v.mem { lemma_new(p.ch.nu, v.mem, v1.mem); }
     if v1.mem == v.mem {
         assert forall|x: ctmir::sem_eff::PV| #[trigger] p1.ch.nu.contains_key((v1.mem, x)) implies (ctmir::sem_eff::target(v1.mem, x, 0) matches Some((id, d)) && seen(v1.mem, v1.l, id)
             && p1.ch.nu[(v1.mem, x)] == bytes_at(p1.s.mem, (v1.l.at)(id)->Some_0 + d, (v1.mem.objs[id as int].size - d) as nat)) by {
@@ -592,7 +585,7 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
 /// **Where the check holds, the pair after a leaf is at the cut `c1`.**
 pub proof fn thm_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
     requires turned(t, we, w, c0, c1, k, need, b, v, p, l1, p1),
-    ensures at(t, we, w, c1, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1),
+    ensures at(t, we, w, c1, b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1), fresh(b_left(t, c0, b, v, l1, p1), v_left(v, l1, p1), p1),
 {
     hide(mem_rep);
     hide(mir_ok);

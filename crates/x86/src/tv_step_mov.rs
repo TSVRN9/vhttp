@@ -24,6 +24,7 @@ use vstd::prelude::*;
 verus! {
 
 #[verifier::spinoff_prover]
+#[verifier::spinoff_prover]
 pub fn sym_mov(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Opnd, src: Opnd, l: u64) -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
     ensures
@@ -33,6 +34,11 @@ pub fn sym_mov(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Opnd, src: Op
     hide(op_val);
     hide(exec_instr);
     hide(doit);
+    hide(mrel);
+    hide(sl_vals);
+    hide(write_opnd);
+    hide(read_opnd);
+    hide(ea);
     if matches!(w, Width::W16) {
         return None;
     }
@@ -52,29 +58,26 @@ pub fn sym_mov(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Opnd, src: Op
     let ev = evs(rd, wr, n, Ghost(a.ns@));
     proof {
         let i = Instr::Mov { w, dst, src };
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies ({
-            let s1 = at_rip(s, wrap(s.rip + l));
-            &&& exec_instr(lay.fs, rebased(lay.base, i), s1) matches Some((s2, tr)) && tr == sl_vals(a.ns@, q, ev@)
-                && stepped(a.ns@, q, lay, s0, *m, Go::On, s2)
-            &&& doit(rebased(lay.base, i))
-        }) by {
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));
             crate::mem_run::lemma_disp(lay.fs, i, s1);
+            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
             let (x, rl) = (val(a1.ns@, q, t), rd_ev(a1.ns@, q, rd, n));
             assert(read_opnd(s1, src, w, s1.rip) == Some((x, rl)));
+            assert(!(src is MemFs)) by { reveal(read_opnd); }
             assert(mov_src(lay.fs, s1, src, w) == Some((x, rl)));
             let out = write_opnd(s1, dst, w, x, s1.rip);
             assert(out is Some);
             let (s2, wl) = out->Some_0;
             assert(rel(a.ns@, q, lay, s0, m1, stk, s2));
-            assert(rel(a.ns@, q, lay, s0, *m, stk, s2));
-            lemma_next(lay.base, m0.pc, l as nat);
             assert(rd_ev(a.ns@, q, rd, n) == rl) by {
                 if let Some(ad) = rd { assert(a1.has(ad)); }
             }
             assert(sl_vals(a.ns@, q, ev@) == rl + wl);
+            assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s2, rl + wl)));
+            crate::tv_step_cc::lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s2);
         }
     }
     Some((Go::On, None, ev))

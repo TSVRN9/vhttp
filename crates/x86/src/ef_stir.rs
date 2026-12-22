@@ -5,7 +5,7 @@ use crate::ef_cut::areas;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{heap_call, lie_with, with_obj};
 #[cfg(verus_keep_ghost)]
-use crate::ef_past::*;
+use crate::ef_older::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_realloc::{aside, got_block, moved_block};
 #[cfg(verus_keep_ghost)]
