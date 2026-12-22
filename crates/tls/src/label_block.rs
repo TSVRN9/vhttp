@@ -59,8 +59,10 @@ proof fn lemma_label_msg(label: Seq<u8>, ctx: Seq<u8>, len: nat)
     assert(len_width(255) == 1);
 }
 
-/// The padded block of `label_msg`.
+/// The padded block of `label_msg`. Out of line, so that its loop counts from 0 in one place whatever the labels are
+/// (docs/design/ct-asm.md, octets out of line).
 #[ct::public(label, ctx, len)]
+#[inline(never)]
 fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
     requires
         label@.len() + ctx@.len() <= 44,
@@ -97,11 +99,11 @@ fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
         } else if 3 <= i && i < 9 {
             LABEL_PREFIX[i - 3]
         } else if 9 <= i && i < 9 + ll {
-            label[i - 9]
+            byte_at(label, i - 9)
         } else if i == 9 + ll {
             cl as u8
         } else if 10 + ll <= i && i < 10 + ll + cl {
-            ctx[i - 10 - ll]
+            byte_at(ctx, i - 10 - ll)
         } else if i == 10 + ll + cl {
             1
         } else if i == 11 + ll + cl {

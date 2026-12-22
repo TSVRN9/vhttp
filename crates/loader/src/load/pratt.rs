@@ -2552,7 +2552,6 @@ pub fn check_nodes(
     hide(node_ok);
     hide(nodes_ok);
     hide(c_check_node);
-    hide(shape);
     hide(nodes_view);
     let ghost mut work: nat = 0;
     let ghost sh = kshape(oct@, es@, nq@, na@, fr@, fc@, nf@);
