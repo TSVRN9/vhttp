@@ -14,7 +14,7 @@
   tls's key schedule returns its work as a ghost count, asserted against the tick, as the other crypto entries did.
 - **Peers**: quiche, quinn and ngtcp2 have no such claim to compare with.
 - **Catch**: `ctmir::cost_ctl`, proved (`ct-front ctl`, the cost stage of `scripts/ct-check.sh`): over the shipped binary's MIR, from
-  what the program calls on the server each turn, steps <= 1000000 * ticks + K0. A loop, a recursion or a callee whose steps no
+  what the program calls on the server each turn, steps <= 30000 * ticks + K0. A loop, a recursion or a callee whose steps no
   tick pays is refused by name in every body reached, whether or not it takes the Budget and whatever its `cost_rel_mir` verdict.
   A first check, `paid_loops`, read each budgeted fn alone and needed a policy file of excused callees; `cost_ctl` covers what it
   covered without that file, so it is gone.

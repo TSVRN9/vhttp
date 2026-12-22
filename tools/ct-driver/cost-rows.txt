@@ -6,7 +6,7 @@
 #   bulk NAME    one fill or copy, of a length it ticks itself
 #   open NAME    NOT SHOWN: its time grows with a length nobody checks against a tick (a debt; the list only shrinks)
 # A body that no line names is read; one the dump does not have is refused. `#` lines are not read.
-bound 1000000 100000000
+bound 30000 100000000
 # What `shell::run` calls after start-up: a turn, a connection's last words, the stop.
 root shell::server::Server::turn
 root shell::server::Server::part

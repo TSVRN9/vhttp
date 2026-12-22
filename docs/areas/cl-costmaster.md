@@ -34,7 +34,7 @@ The bound counts ticks, so it says nothing about work no tick pays. Three parts 
 
 1. Verus: a callee that costs takes the Budget, and a loop decreases it. A loop that spends nothing does not terminate.
 2. ctmir's `cost_ctl` (cl-costcid's): over the shipped binary's MIR, from what the program calls on the server each turn,
-   steps <= 1000000 * ticks + K0. A loop, a recursion or a drop no tick pays is refused in every body reached.
+   steps <= 30000 * ticks + K0. A loop, a recursion or a drop no tick pays is refused in every body reached.
 3. ctmir's `cost_rel_mir`: a budgeted fn's MIR steps are at most `k1 * ticks + k0`. `budget_cover` refuses a dump with a
    budgeted body that is no root, the binary's included. A `none` line in `tools/ct-driver/expected-budget.txt` or
    `expected-budget-inst.txt` is a fn this part does not reach; the top one is `Server::turn` in `os-bin`.
