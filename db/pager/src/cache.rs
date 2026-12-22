@@ -296,6 +296,25 @@ impl Cache {
         Cache { parts, c: Ghost(c) }
     }
 
+    /// Keeps at least `pages` pages from now on, and forgets those it has.
+    pub fn resize(&self, pages: usize) {
+        proof {
+            use_type_invariant(self);
+        }
+        let n = pages / (SHARDS * WAYS) + 1;
+        for s in 0..self.parts.len()
+            invariant
+                n > 0,
+        {
+            proof {
+                use_type_invariant(self);
+            }
+            let new = Shard::new(n, Ghost(self.parts@[s as int].pred()));
+            let (_, h) = self.parts[s].acquire_write();
+            h.release_write(new);
+        }
+    }
+
     pub fn get(&self, k: u64) -> (r: Option<Vec<u8>>)
         ensures
             r matches Some(d) ==> self.clean().ok(k, d@),

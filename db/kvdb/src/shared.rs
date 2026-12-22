@@ -613,6 +613,13 @@ impl<D: Disk> Shared<D> {
         Ok(Shared { lock: Arc::new(lock), start: Tracked(p) })
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        let h = self.lock.acquire_read();
+        h.borrow().db.set_cache(pages);
+        h.release_read();
+    }
+
     /// Whether the device failed. It stays so.
     pub fn is_closed(&self) -> bool {
         let (c, h) = self.lock.acquire_write();

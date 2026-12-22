@@ -1156,6 +1156,10 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         r
     }
 
+    fn keep(&self, pages: usize) {
+        self.kv.keep(pages)
+    }
+
     fn is_lent(&self) -> (r: bool) {
         self.kv.is_lent()
     }

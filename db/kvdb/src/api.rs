@@ -482,6 +482,13 @@ impl<D: Disk> Database<D> {
         self.enter_txn(t)
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        if let Some(d) = &self.db {
+            d.keep(pages)
+        }
+    }
+
     /// Whether the device is out for a flush.
     pub(crate) fn is_lent(&self) -> (r: bool)
         requires

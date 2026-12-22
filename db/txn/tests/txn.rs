@@ -101,6 +101,7 @@ impl Kv for Failing {
         self.0.sync()
     }
     type Loan = ();
+    fn keep(&self, _: usize) {}
     fn is_lent(&self) -> bool {
         false
     }

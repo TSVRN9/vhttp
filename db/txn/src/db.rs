@@ -2535,6 +2535,11 @@ impl<S: VersionedStore> TxnDb<S> {
         r
     }
 
+    /// `Kv::keep`.
+    pub fn keep(&self, pages: usize) {
+        self.store.keep(pages)
+    }
+
     pub fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

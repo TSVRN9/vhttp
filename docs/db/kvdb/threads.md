@@ -76,7 +76,9 @@ read before `commit` returned, may have seen a commit that a crash then takes ba
 
 Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
-Left: a checkpoint runs inside a commit, under the lock. The cache holds 2048 pages; a larger database reads the device more, and those reads wait for a flush.
+The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.
+
+Left: a checkpoint runs inside a commit, under the lock.
 
 ## Decisions
 

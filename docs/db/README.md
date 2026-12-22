@@ -100,6 +100,7 @@ fn main() -> Result<(), String> {
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
   flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).

@@ -402,6 +402,9 @@ pub trait Kv: Sized {
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     ;
 
+    /// Keeps about `pages` pages in memory from now on, if it keeps any.
+    fn keep(&self, pages: usize);
+
     fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

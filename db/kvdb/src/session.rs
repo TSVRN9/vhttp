@@ -1451,6 +1451,11 @@ impl<D: Disk> Sql<D> {
         assert(conn_ok(&self.db, self.log@, self.conns@[c]));
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        self.db.keep(pages)
+    }
+
     /// Sets how much a transaction on connection `c` may keep (`kept`), from now on. `false`, and nothing changed: there is no such
     /// connection, or its open transaction keeps more already, or was over the limit and would be under it now. With 0, a transaction
     /// keeps nothing and can only read.

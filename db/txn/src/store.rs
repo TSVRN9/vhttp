@@ -333,6 +333,9 @@ pub trait VersionedStore: Sized {
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
+    /// `Kv::keep`.
+    fn keep(&self, pages: usize);
+
     fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

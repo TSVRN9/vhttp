@@ -369,6 +369,11 @@ impl<D: Disk> Pager<D> {
         self.vol.lent()
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn keep(&self, pages: usize) {
+        self.vol.keep(pages)
+    }
+
     pub fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

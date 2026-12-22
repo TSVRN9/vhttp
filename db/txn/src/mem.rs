@@ -78,6 +78,9 @@ impl Kv for MemKv {
         false
     }
 
+    fn keep(&self, pages: usize) {
+    }
+
     fn is_lent(&self) -> (r: bool) {
         false
     }

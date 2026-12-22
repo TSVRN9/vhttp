@@ -235,6 +235,14 @@ impl<D: Disk> Db<D> {
         Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), air: Mutex::new(Air { commits: 1, ..Air::default() }), news: Condvar::new(), stuck: AtomicBool::new(false) })))
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        let _ = self.0.pass_read(|| {
+            self.0.db.set_cache(pages);
+            Ok(())
+        });
+    }
+
     pub fn begin(&self) -> Result<Txn<D>, Error> {
         let t = self.0.pass(|db| db.begin().map_err(|f| f.why))?;
         Ok(Txn { txn: Some(t), wrote: false, db: self.0.clone() })

@@ -1206,6 +1206,10 @@ impl<D: Disk> Kv for TreeKv<D> {
         a.flushed(&b, ok)
     }
 
+    fn keep(&self, pages: usize) {
+        self.p.keep(pages)
+    }
+
     fn is_lent(&self) -> (r: bool) {
         self.p.is_lent()
     }
