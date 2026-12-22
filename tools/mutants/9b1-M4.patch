@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
 index f975f420..b366f132 100644
 --- a/crates/quic/src/frags/insert.rs
 +++ b/crates/quic/src/frags/insert.rs
-@@ -64,7 +64,7 @@ pub(super) open spec fn zs(z: Option<(u64, CapVec<u8>)>) -> Seq<(nat, Seq<u8>)>
+@@ -66,7 +66,7 @@ pub(super) open spec fn zs(z: Option<(u64, CapVec<u8>)>) -> Seq<(nat, Seq<u8>)>
  /// The length of the next piece with `rem` merged bytes left: `CAP`, but the last two split evenly if the last would
  /// hold fewer than `K`.
  pub(super) open spec fn plen(rem: nat) -> nat {
@@ -11,7 +11,7 @@ index f975f420..b366f132 100644
          rem
      } else if rem < CAP + K {
          rem / 2
-@@ -372,7 +372,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
+@@ -374,7 +374,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
          decreases me2 - q,
      {
          let rem = me2 - q;

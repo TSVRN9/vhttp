@@ -2,7 +2,7 @@ diff --git a/crates/quic/src/frags/take.rs b/crates/quic/src/frags/take.rs
 index ba41bc26..6173f16e 100644
 --- a/crates/quic/src/frags/take.rs
 +++ b/crates/quic/src/frags/take.rs
-@@ -1053,7 +1053,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
+@@ -1065,7 +1065,7 @@ pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVe
              assert(c_pop() == 6);
          }
          // One for the turn, one for `v`, freed at its end.

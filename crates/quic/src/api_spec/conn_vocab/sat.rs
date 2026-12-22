@@ -732,6 +732,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_inv(w),
 {
+    reveal(conn_sat_open_inv);
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
     lemma_sat_open_limits(w, p);
@@ -792,6 +793,7 @@ proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_evidence(w),
 {
+    reveal(conn_sat_open_evidence);
     assert(p.s2.is_released(0));
 }
 
@@ -997,6 +999,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    reveal(conn_sat_open_at);
     reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
@@ -1229,7 +1232,24 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
+/// The trace's steps, each from its own lemma.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_sat_open_trace(w),
+{
+    lemma_sat_open_hs(w, p);
+    lemma_sat_open_dgram(w, p);
+    lemma_sat_open_send(w, p);
+    lemma_sat_open_app(w, p);
+    lemma_sat_open_close(w, p);
+    reveal(conn_sat_open_trace);
+}
+
 /// Every conjunct of `conn_sat_open`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1237,12 +1257,10 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
         conn_sat_open(w),
 {
     lemma_sat_open_evidence(w, p);
-    lemma_sat_open_inv(w, p);
-    lemma_sat_open_hs(w, p);
-    lemma_sat_open_dgram(w, p);
-    lemma_sat_open_send(w, p);
-    lemma_sat_open_app(w, p);
-    lemma_sat_open_close(w, p);
+    assert(conn_sat_open_inv(w)) by {
+        lemma_sat_open_inv(w, p);
+    }
+    lemma_sat_open_trace(w, p);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));
     lemma_sat_open_at(w.zu, w.tp_peer);
