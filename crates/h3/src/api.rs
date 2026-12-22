@@ -512,6 +512,14 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-3.2
+            //# After the QUIC connection is
+            //# established, a SETTINGS frame MUST be sent by each endpoint as the
+            //# initial frame of their respective HTTP control stream.
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+            //# Each side MUST initiate a single control stream at the beginning of
+            //# the connection and send its SETTINGS frame as the first frame on this
+            //# stream.
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
