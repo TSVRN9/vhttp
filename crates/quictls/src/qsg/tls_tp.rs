@@ -179,16 +179,18 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             },
             old(b).n() - final(b).n() <= 0x20,
     {
-        tick(Tracked(b), 0x20);
         let mut i: usize = 0;
         while i < ev.len()
             invariant
                 ev.wf(),
-                old(b).n() - b.n() <= 0x20,
+                ev@.len() <= EV_CAP,
+                old(b).n() >= 0x20,
+                old(b).n() - b.n() == i,
                 i <= ev@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] tls_events(ev@)[j]) is PeerParams),
             decreases ev@.len() - i,
         {
+            tick(Tracked(b), 1);
             assert(tls_events(ev@)[i as int] == ev@[i as int].deep_view());
             if let TlsEvent::PeerParams(_) = ev.index(i) {
                 return Some(i);
