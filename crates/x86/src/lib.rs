@@ -71,6 +71,7 @@ pub mod contract_int;
 pub mod refined_table;
 pub mod ef_act;
 pub mod ef_begin;
+pub mod ef_branch;
 pub mod ef_call;
 pub mod ef_callee;
 pub mod ef_cut;
