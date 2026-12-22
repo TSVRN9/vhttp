@@ -99,7 +99,7 @@ pub proof fn lemma_lies(kn: Known, mem: Mem, l: Lie, s: MState, a: nat, m: u64, 
     let d = a - o.addr;
     assert forall|i: int| 0 <= i < n implies s.mem.dom().contains(#[trigger] wrap(m + i)) by { assert(s.mem.dom().contains(wrap(c as u64 + (d + i)))); }
     if o.wr && !frozen(mem, id) { assert forall|i: int| 0 <= i < n implies s.wr.contains(#[trigger] wrap(m + i)) by { assert(s.wr.contains(wrap(c as u64 + (d + i)))); } }
-    assert forall|i: int| 0 <= i < n implies (o.bytes[d + i] matches AB::By(v, None) ==> #[trigger] s.mem[wrap(m + i)] == v) by { assert(byte_rep(kn, mem, l, o.bytes, d + i, mem_rd(s.mem, c as int))); }
+    assert forall|i: int| 0 <= i < n implies (o.bytes[d + i] matches AB::By(v, None) ==> #[trigger] s.mem[wrap(m + i)] == v) by { assert(byte_rep(kn, mem, l, o.bytes, o.addr, d + i, mem_rd(s.mem, c as int))); }
 }
 
 // ---- reads ----
@@ -291,7 +291,7 @@ proof fn lemma_outs_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, outs:
     let (hit, mem2) = (hit_of(mem, outs), write_outs(mem, outs, ns, got, ns.len()));
     let (o, o2, a) = (mem.objs[j as int], mem2.objs[j as int], (l.at)(j)->Some_0 as int);
     assert(there(s, a, o.size as int)) by { reveal(mem_rep); assert(obj_rep(kn, mem, l, o, a as nat, s)); }
-    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] } by {
+    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, o.addr, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] } by {
         let x = o.addr + i;
         assert(o2.bytes[i] == byte_after(o.bytes[i], outs, ns, got, ns.len(), x));
         if hit(j, i) {
