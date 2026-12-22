@@ -60,6 +60,7 @@ pub fn sv_clone(v: &SV) -> (r: SV)
             r
         },
         SV::Free(k) => SV::Free(*k),
+        SV::Wide(l, h) => SV::Wide(*l, *h),
         SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
         SV::Upd(b, i, t) => {
             let x = sv_clone(&**b);

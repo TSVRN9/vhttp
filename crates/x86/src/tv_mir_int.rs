@@ -579,7 +579,7 @@ pub fn t_binop(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize)
 }
 
 /// The overflow flag of a checked `+`, `-` or `*` on an unsigned type, from the narrowed operands and the narrowed
-/// result `r`; `*` at 64 bits has none.
+/// result `r`.
 pub fn t_overflow(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize, r: usize) -> (f: Option<usize>)
     requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(r), w_ok(w), bits(*it) == w, !signed(*it),
     ensures
@@ -625,7 +625,7 @@ pub fn t_overflow(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usi
             t
         },
         BinOp::Mul => if w == 64 {
-            return None;
+            return Some(crate::tv_mir_wide::t_mul_over(a, Ghost(*it), x, y));
         } else {
             let k = konst(a, m);
             let ghost a1 = *a;
@@ -1050,17 +1050,21 @@ proof fn lemma_narrow(f: IntTy, wf: u8, wt: u8, a: u128, p: u64)
 {
     lemma_ival_md(f, wf, a);
     if signed(f) && ival(f, a) != p {
-        let mf = md(wf) as int;
         let mt = md(wt) as int;
         lemma_md(wf);
         lemma_md(wt);
-        assert(mf % mt == 0);
-        let k = mf / mt;
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(mf, mt);
-        assert(mt * k == mf);
+        let k = lemma_div_md(wf, wt);
         vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, p as int, mt);
-        assert(mt * -k == -mf) by (nonlinear_arith) requires mt * k == mf;
+        assert(mt * -k == -(mt * k)) by (nonlinear_arith);
     }
+}
+
+/// A wider modulus is a multiple of a narrower one.
+pub proof fn lemma_div_md(wf: u8, wt: u8) -> (k: int)
+    requires w_ok(wf), w_ok(wt), wt <= wf,
+    ensures md(wt) * k == md(wf),
+{
+    md(wf) as int / md(wt) as int
 }
 
 } // verus!

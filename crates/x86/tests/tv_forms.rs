@@ -1,5 +1,5 @@
 //! Which instruction forms of a whole executable `sym_step` transfers, whatever the function around them: every function of `TV_SYMS`
-//! (lines "addr size demangled::name", from `nm -S --demangle`) in `TV_OS` is read instruction by instruction, each from a state that knows
+//! (lines "addr size t demangled::name", as for `tv_survey`) in `TV_OS` is read instruction by instruction, each from a state that knows
 //! every register, flag and stack slot, its memory operands moved to a stack slot. So a refusal here is of the form, not of an address
 //! (`tv_survey` runs the checker itself). `cargo test --release -p x86 --test tv_forms -- --nocapture`; skipped when unset. It prints, for
 //! the nine verified crates and for all, the refused forms by count and how many functions hold none.
@@ -95,8 +95,9 @@ fn forms() {
     let mut seen = std::collections::BTreeSet::new();
     let (mut ours, mut all) = (Tally::default(), Tally::default());
     for l in std::fs::read_to_string(sy).unwrap().lines() {
-        let mut p = l.splitn(3, ' ');
-        let (a, s, n) = (p.next().unwrap(), p.next().unwrap(), p.next().unwrap());
+        let p: Vec<&str> = l.splitn(4, ' ').collect();
+        if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
+        let (a, s, n) = (p[0], p[1], p[3]);
         let (at, size) = (u64::from_str_radix(a, 16).unwrap(), u64::from_str_radix(s, 16).unwrap());
         let Some(g) = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64) else { continue };
         if size == 0 || !seen.insert(at) { continue; }

@@ -408,6 +408,7 @@ fn sv_ok(n: usize, v: &SV, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     match v {
         SV::Int(i) => *i < n,
         SV::Tup(vs) | SV::Adt(_, vs) => svs_ok(n, vs, Ghost(ns)),
+        SV::Wide(l, h) => *l < n && *h < n,
         SV::Shr(b) => sv_ok(n, b, Ghost(ns)),
         SV::Arr { p, n: k, .. } => *p < n && *k < n,
         _ => false,

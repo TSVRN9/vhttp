@@ -63,6 +63,7 @@ pub mod tv_fun;
 pub mod tv_mt;
 pub mod tv_mx;
 pub mod tv_mir_val;
+pub mod tv_mir_wide;
 pub mod tv_wide;
 pub mod tv_rule_carry;
 pub mod tv_rule_mulh;
