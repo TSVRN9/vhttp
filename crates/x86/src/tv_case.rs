@@ -172,6 +172,7 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
         r matches Some(v) ==> forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(old(a).ns@, q, c) == v,
 {
     if let Some(v) = known(a, fs, c) { return Some(v); }
+    if let Some(v) = crate::tv_eqc::cond(a, fs, c) { return Some(v); }
     let ghost a0 = *a;
     let n = a.ns.len();
     let u = simp(a, fs, c, 32);
