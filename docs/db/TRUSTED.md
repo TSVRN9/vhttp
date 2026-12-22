@@ -13,7 +13,8 @@ Besides Verus, rustc and the hardware running the code. The formal statement is 
    GoTxn and most databases assume, imply both. A drive that can lose a whole sector while rewriting it breaks 2.
 4. **A read returns the block's bytes, or an error, except for damage to at most 4 consecutive bytes per 4096-byte block.**
    Nothing is assumed about how often that happens. CRC-32C provably notices all such damage (`crc::lemma_burst`), so nothing is
-   assumed about checksums: it is not claimed that a torn or otherwise damaged block always fails its checksum.
+   assumed about checksums: it is not claimed that a torn or otherwise damaged block always fails its checksum, nor that damage
+   beyond this is noticed.
 5. **Only the database writes the device**, and it has a fixed size.
 
 Not assumed: that sectors or blocks are written atomically, that writes are ordered, that a failed flush can be retried (the
@@ -40,11 +41,13 @@ which the theorem covers.
 ## The specifications as the claim
 
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
-`dbspec::seams::{History, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
-`dbspec::serial` and `db_txn::history` (serializability), and the SQL semantics in `db-query`. The traits between layers are not
+`dbspec::seams::{History, possible, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
+`dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and `dbkv::lives` (the theorem, between calls, inside one, and over many lives), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
 ## Files this database did not write
 
-`open` requires that every crash image of the devices it is given recovers, which holds of any file this database wrote
-and nothing else wrote since. On another file it may return `Err`, panic or answer wrongly, but cannot touch memory unsafely.
+`open` requires that every crash image of the devices it is given recovers. That is proved of the devices of a database on which
+`create` or `open` returned, however often it was used, crashed and opened since (`dbkv::lives`), as long as nothing else wrote to them. It does
+not hold of the devices of a `create` that did not return, nor of any other pair of files: there `open` may return `Err`,
+panic or answer wrongly, but cannot touch memory unsafely.

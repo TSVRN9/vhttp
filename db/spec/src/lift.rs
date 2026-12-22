@@ -22,6 +22,16 @@ pub open spec fn lift<S, T>(h: History<S>, f: spec_fn(S) -> Option<T>) -> Histor
     Seq::new(h.len(), |k: int| lift_set(h[k], f))
 }
 
+pub proof fn lemma_lift_possible<S, T>(a: ISet<Option<S>>, f: spec_fn(S) -> Option<T>)
+    requires
+        possible(a),
+    ensures
+        possible(lift_set(a, f)),
+{
+    let r = choose|r: Option<S>| #[trigger] a.contains(r);
+    assert(lift_set(a, f).contains(then(r, f)));
+}
+
 pub proof fn lemma_lift_durable<S, T>(h: History<S>, f: spec_fn(S) -> Option<T>, s: S, t: T)
     requires
         durable(h, s),
@@ -30,6 +40,7 @@ pub proof fn lemma_lift_durable<S, T>(h: History<S>, f: spec_fn(S) -> Option<T>,
         durable(lift(h, f), t),
 {
     assert(lift(h, f).last() == lift_set(h.last(), f));
+    assert(then(Some(s), f) == Some(t));
 }
 
 pub proof fn lemma_lift_atomic<S, T>(h0: History<S>, h1: History<S>, f: spec_fn(S) -> Option<T>, s0: S, s1: S, t0: T, t1: T)
@@ -43,6 +54,9 @@ pub proof fn lemma_lift_atomic<S, T>(h0: History<S>, h1: History<S>, f: spec_fn(
     let (l0, l1) = (lift(h0, f), lift(h1, f));
     assert forall|k: int| 0 <= k < l0.len() implies #[trigger] l1[k] == l0[k] by {
         assert(h1[k] == h0[k]);
+    }
+    assert forall|k: int| l0.len() <= k < l1.len() implies possible(#[trigger] l1[k]) by {
+        lemma_lift_possible(h1[k], f);
     }
     assert forall|k: int, r: Option<T>| l0.len() <= k < l1.len() && #[trigger] l1[k].contains(r) implies r == Some(t0) || r
         == Some(t1) by {
@@ -62,6 +76,11 @@ pub proof fn lemma_atomic_trans<S>(h0: History<S>, h1: History<S>, h2: History<S
 {
     assert forall|k: int| 0 <= k < h0.len() implies #[trigger] h2[k] == h0[k] by {
         assert(h1[k] == h0[k]);
+    }
+    assert forall|k: int| h0.len() <= k < h2.len() implies possible(#[trigger] h2[k]) by {
+        if k < h1.len() {
+            assert(h2[k] == h1[k]);
+        }
     }
     assert forall|k: int, r: Option<S>| h0.len() <= k < h2.len() && #[trigger] h2[k].contains(r) implies r == Some(a) || r
         == Some(c) by {

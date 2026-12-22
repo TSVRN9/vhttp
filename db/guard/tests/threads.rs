@@ -104,6 +104,13 @@ fn a_dropped_transaction_is_gone() {
         t.put(b"k", b"v").unwrap();
         assert_eq!(t.put(&[0; 600], b""), Err(Error::TooBig));
     }
+    // also by a panic of the program's own, which leaves the database open
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let mut t = db.begin().unwrap();
+        t.put(b"k", b"v").unwrap();
+        panic!("not the device");
+    }));
+    assert!(r.is_err() && !db.is_closed());
     let mut t = db.begin().unwrap();
     assert_eq!(t.scan(b"", None), Ok(vec![]));
     assert_eq!(t.seek(b""), Ok(None));

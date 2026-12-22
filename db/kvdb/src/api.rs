@@ -18,7 +18,10 @@ use db_txn::key::copy;
 #[allow(unused_imports)]
 use dbpager::duo::Moment;
 #[cfg(verus_only)]
-use dbpager::kv::recovers_to;
+use dbpager::duo::open_past;
+use dbpager::duo::NotOpened;
+#[cfg(verus_only)]
+use dbpager::kv::{no_worse, recovers_to};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::DbError;
@@ -233,6 +236,8 @@ impl<L: Disk, P: Disk> Database<L, P> {
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
+            !self.db().dead() ==> forall|n: Moment| #[trigger]
+                crashes_to(past(&self.db()).last(), n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);
         crate::db::theorem(&self.db());
@@ -282,8 +287,9 @@ impl<L: Disk, P: Disk> Database<L, P> {
         }
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the two devices (`db::open`).
-    pub fn open(log: L, file: P) -> (r: Result<Self, Error>)
+    /// Opens the database that a crash, or an orderly end, left on the two devices. When it cannot, it gives them back with the
+    /// reason (`db::open`).
+    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
         requires
             log@.ready(),
             file@.ready(),
@@ -295,14 +301,17 @@ impl<L: Disk, P: Disk> Database<L, P> {
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& recovers_to(m).contains(Some(d.db().init()))
                 &&& d.db().state() == d.db().init()
-                &&& forall|k: int, n: Moment|
-                    0 <= k < past(&d.db()).len() && #[trigger] crashes_to(#[trigger] past(&d.db())[k], n)
-                        ==> crate::db::no_worse(m, n)
+                &&& forall|k: int| 0 <= k < past(&d.db()).len() ==> no_worse(m, #[trigger] past(&d.db())[k])
+            },
+            r matches Err(e) ==> {
+                let m = Moment { log: log@.media, file: file@.media };
+                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
+                &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
             },
     {
         match crate::db::open(log, file) {
             Ok(d) => Ok(Self::of(Box::new(d))),
-            Err(e) => Err(error(e)),
+            Err(e) => Err(e),
         }
     }
 

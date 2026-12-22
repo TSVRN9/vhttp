@@ -15,7 +15,9 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 | `Io` | `commit`, `commit_lazy`, `sync` | exactly when the database is closed from here on; `t` survives whole or not at all |
 | `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. *Which* of them it is, is not proved: `Kv::apply` does not say |
 
-`abort` also works after the device failed. `create` and `open` keep `db::create`'s and `db::open`'s preconditions on the devices.
+`abort` also works after the device failed. `create` and `open` keep `db::create`'s and `db::open`'s preconditions on the devices, so these
+two calls a plain program must get right itself (`TRUSTED.md`, "Files this database did not write"; task `open-any-file`). `open` gives
+the devices back on failure.
 `Database::theorem` is `db::theorem` without a precondition to check: any handle that is `whole()` has it.
 
 Decisions:

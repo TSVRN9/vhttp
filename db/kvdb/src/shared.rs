@@ -7,6 +7,8 @@
 //!
 //! Dropping a `Txn` without `commit` or `abort` leaves the transaction open in the database, which then keeps old versions
 //! for it. Verus allows no lock in `Drop`; the crate `db-guard` has the wrapper that aborts on drop.
+// much of what is imported or bound here is ghost, which a plain build erases
+#![allow(unused_imports, unused_variables)]
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
@@ -24,9 +26,9 @@ use db_txn::serial::lemma_push;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 #[allow(unused_imports)]
-use dbspec::seams::History;
-#[cfg(verus_only)]
-use dbspec::seams::{opt_view, pair_view, pairs_view};
+use dbpager::kv::*;
+#[allow(unused_imports)]
+use dbspec::seams::*;
 #[allow(unused_imports)]
 use dbspec::serial::*;
 use std::sync::Arc;
@@ -174,10 +176,17 @@ proof fn witness<L: Disk, P: Disk>(tracked bk: &Books, n: Names, d: Db<L, P>) ->
         r.history() == d.history(),
         r.state() == d.state(),
         r.moments() == past(&d),
+        r.live() == !d.dead(),
 {
     d.theorem();
     lemma_past(&d);
-    bk.past(n, d.history(), d.state(), past(&d))
+    if !d.dead() {
+        d.lemma_store();
+        d.lemma_state();
+        d.store().lemma_kv();
+        d.store().kv().lemma_wf();
+    }
+    bk.past(n, d.history(), d.state(), past(&d), !d.dead())
 }
 
 /// Books what a call did, but for the handles.
@@ -219,6 +228,7 @@ proof fn booked<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>,
         r.history() == b.history(),
         r.state() == b.state(),
         r.moments() == past(&b),
+        r.live() == !b.dead(),
 {
     book(bk, n, a, b, es);
     assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
@@ -365,6 +375,7 @@ proof fn booked_end<L: Disk, P: Disk>(
         r.names() == n,
         r.log() == final(bk).j,
         r.history() == b.history(),
+        r.live() == !b.dead(),
         calls(r.history(), p.key()) == p.value().calls,
 {
     let t = p.key();
@@ -601,6 +612,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
                 &&& q@.names() == self.names()
                 &&& q@.history().len() > 0
                 &&& q@.history().last() is Sync
+                &&& q@.live()
             },
             r matches Err(e) ==> e is Closed || e is Io,
     {
@@ -1046,7 +1058,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
         ensures
             !self.whole() ==> r is Err && r->Err_0.why is Closed,
             self.whole() ==> match r {
-                Ok(p) => self.ended(p@) && {
+                Ok(p) => self.ended(p@) && p@.live() && {
                     let h = p@.history();
                     &&& h.last() is Sync
                     &&& h.len() >= 2
@@ -1117,7 +1129,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
         ensures
             !self.whole() ==> r is Err && r->Err_0.why is Closed,
             self.whole() ==> match r {
-                Ok(p) => self.ended(p@) && p@.history().last() == (Event::Commit { t: self.id() }),
+                Ok(p) => self.ended(p@) && p@.live() && p@.history().last() == (Event::Commit { t: self.id() }),
                 Err(f) => {
                     &&& !(f.why is NoTxn)
                     &&& f.why is Closed <==> f.past is None

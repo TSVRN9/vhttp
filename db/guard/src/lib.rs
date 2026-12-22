@@ -1,6 +1,7 @@
 //! `dbkv::shared` with what Verus has no way to write: a transaction that aborts when it is dropped, a database that closes
-//! when it is, threads that sleep while they wait, and an answer, not a hang, after a panic. Plain Rust, and nothing proved rests on it: it calls only
-//! functions without preconditions, so a mistake here can leave a transaction open or a thread waiting, not break the database.
+//! when it is, threads that sleep while they wait, and an answer, not a hang, after a panic. Plain Rust, and nothing proved
+//! rests on it: it calls only functions without preconditions, so a mistake here can leave a transaction open or a thread
+//! waiting, not break the database.
 #![forbid(unsafe_code)]
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};

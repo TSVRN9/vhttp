@@ -13,7 +13,8 @@ the handle owns a ghost token for it (`GhostPointsTo` of `vstd::resource`), and 
 **All threads together.** `past::Past` is ghost evidence that part of the database's history has happened. Every handle carries one, commits
 and `sync` return one, and it can be copied and compared.
 
-- `Past::theorem`: its history is well formed and strictly serializable, and the devices then recover to a state `crash_consistent` with it.
+- `Past::theorem`: its history is well formed and strictly serializable, and the devices then recover to a state `crash_consistent` with it,
+  exactly the committed one if no call had failed with `Io` (`live()`).
 - `Past::lemma_one`: of two of one database, one is the beginning of the other. So whatever any set of threads was told stands in
   one history, and `theorem` of the longest covers them all. This is what "the history is in the order the calls took the lock" means as a theorem.
 - Real time: a call's `Past` follows the handle's earlier ones; `begin_after(p)` begins after all in `p`, so `lemma_begun_after` puts it after
@@ -35,8 +36,8 @@ after a panic of a device under the lock (never released, so all others wait for
 - **One log of events and device states**, ghost, in the order they happened (`past::Step`). Two logs would not say which commit came before
   which write, and `lemma_power` needs that.
 - **A log step holds what a device state recovers to, not the state**: a call's contract (`TxnDb`, `Kv`) keeps `hist()`, not `past()`.
-  A `Past` ties the two again for its own moment (`moments()`). For the lead: "`past` only grows" cannot be had from any contract above `TreeKv`; if it
-  were an `ensures` of `Kv::apply`, `db::lemma_power_in_call` would not have to take `past(b)`'s length on its own word either.
+  A `Past` ties the two again for its own moment (`moments()`). For the lead: no contract says that `db::past` after a call begins with
+  `db::past` before it, only that what those states recover to is kept. Nothing proved is wrong, but a reader may expect the stronger.
 - **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). The crate calls only
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test

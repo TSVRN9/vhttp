@@ -1,7 +1,7 @@
 //! One transaction at a time over the volume: a write buffer and a page allocator, as the tree's `PageStore`. Page 0 holds the
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 #[allow(unused_imports)]
-use crate::duo::Moment;
+use crate::duo::*;
 use crate::redo::*;
 use crate::vol::*;
 use db_disk::crc::*;
@@ -281,8 +281,10 @@ pub struct Pager<L: Disk, P: Disk> {
     m0: Meta,
     fl: Ghost<Seq<u64>>,
     fl0: Ghost<Seq<u64>>,
+    /// Calls of `read`; calls of `write`, `alloc` and `free`; those of the latter made before this transaction.
     r: Ghost<nat>,
     w: Ghost<nat>,
+    w0: Ghost<nat>,
 }
 
 pub open spec fn working(s: Pgs, dirty: Seq<Option<Vec<u8>>>) -> Pgs {
@@ -302,6 +304,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         &&& self.vol.pgs().len() <= u64::MAX
         &&& self.dirty@.len() == self.vol.pgs().len()
         &&& listed(self.dirty@, self.ids@)
+        &&& self.ids@.len() + self.w0@ <= self.w@
         &&& !self.dead() ==> {
             &&& alloc_ok(self.now(), self.m, self.fl@)
             &&& formed(self.vol.pgs(), self.m0, self.fl0@)
@@ -346,6 +349,26 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         self.w@
     }
 
+    /// `ghost_writes` when the transaction began.
+    pub closed spec fn writes_before(&self) -> nat {
+        self.w0@
+    }
+
+    /// Pages this transaction has changed.
+    pub closed spec fn pending(&self) -> nat {
+        self.ids@.len()
+    }
+
+    /// Each call changes at most one page.
+    pub proof fn lemma_pending(&self)
+        requires
+            self.inv(),
+        ensures
+            self.writes_before() + self.pending() <= self.ghost_writes(),
+            self.clean() ==> self.pending() == 0,
+    {
+    }
+
     /// The past of the two devices, moment by moment.
     pub closed spec fn past(&self) -> Seq<Moment> {
         self.vol.past()
@@ -354,6 +377,11 @@ impl<L: Disk, P: Disk> Pager<L, P> {
     /// What the two devices are now.
     pub closed spec fn devices(&self) -> Moment {
         self.vol.devices()
+    }
+
+    /// The log's device and the pages'.
+    pub closed spec fn disks(&self) -> (DiskState, DiskState) {
+        self.vol.disks()
     }
 
     pub proof fn lemma_devices(&self)
@@ -478,6 +506,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             listed(final(self).dirty@, final(self).ids@),
             final(self).dirty@.len() == old(self).dirty@.len(),
             final(self).now() == old(self).now().update(id as int, Some(d@)),
+            final(self).ids@.len() <= old(self).ids@.len() + 1,
             *final(self) == (Pager { dirty: final(self).dirty, ids: final(self).ids, ..*old(self) }),
     {
         let ghost (d0, i0) = (self.dirty@, self.ids@);
@@ -515,6 +544,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             final(self).clean(),
             final(self).pgs() == old(self).pgs(),
             final(self).hist() == old(self).hist(),
+            final(self).ghost_writes() == old(self).ghost_writes(),
     {
         let ghost v = self.vol;
         while self.ids.len() > 0
@@ -543,6 +573,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
         }
         self.m = self.m0;
         self.fl = Ghost(self.fl0@);
+        self.w0 = Ghost(self.w@);
         proof {
             lemma_none_listed(self.dirty@, self.ids@);
         }
@@ -633,6 +664,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
                 }
             }
         }
+        self.w0 = Ghost(self.w@);
         match self.vol.commit(ws) {
             Ok(_) => {
                 self.m0 = self.m;
@@ -682,6 +714,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             fl0: Ghost(Seq::empty()),
             r: Ghost(0),
             w: Ghost(0),
+            w0: Ghost(0),
         };
         proof {
             assert(w.last().0 == 0);
@@ -693,7 +726,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
     }
 
     /// Opens a store as a crash left it, provided every outcome of that crash is a committed state.
-    pub fn open(log: L, file: P) -> (r: Result<Self, DbError>)
+    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
         requires
             log@.ready(),
             file@.ready(),
@@ -705,8 +738,13 @@ impl<L: Disk, P: Disk> Pager<L, P> {
                 &&& !p.dead()
                 &&& p.clean()
                 &&& after_crash(m, Some(p.pgs()))
-                &&& forall|k: int, x: Option<Pgs>| 0 <= k < p.hist().len() && #[trigger] p.hist()[k].contains(x) ==> after_crash(m, x)
+                &&& p.past() == open_past(log@, p.disks().0, file@, p.disks().1)
+                &&& none_worse(p.past(), m)
             },
+            r matches Err(e) ==> e.past@ == open_past(log@, e.log@, file@, e.file@) && none_worse(
+                e.past@,
+                Moment { log: log@.media, file: file@.media },
+            ),
     {
         let vol = Vol::open(log, file)?;
         let n = vol.len();
@@ -716,7 +754,13 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             assert(is_formed(s));
             lemma_meta(m);
         }
-        let d = vol.read(0)?;
+        let d = match vol.read(0) {
+            Ok(d) => d,
+            Err(err) => {
+                let (log, file, past) = vol.close();
+                return Err(NotOpened { err, log, file, past });
+            },
+        };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),
             hwm: read_le64(&d, 8, Ghost(m.hwm)),
@@ -732,6 +776,7 @@ impl<L: Disk, P: Disk> Pager<L, P> {
             fl0: Ghost(fl),
             r: Ghost(0),
             w: Ghost(0),
+            w0: Ghost(0),
         };
         proof {
             lemma_none_listed(p.dirty@, p.ids@);
@@ -837,11 +882,11 @@ proof fn lemma_pop_distinct(fl: Seq<u64>, x: u64)
 impl<L: Disk, P: Disk> PageStore for Pager<L, P> {
     type Err = DbError;
 
-    /// The committed pages, the past and the root.
-    type Base = (Pgs, History<Pgs>, u64);
+    /// The committed pages, the past, the root and the count of page changes when the transaction began.
+    type Base = (Pgs, History<Pgs>, u64, nat);
 
-    open spec fn base(&self) -> (Pgs, History<Pgs>, u64) {
-        (self.pgs(), self.hist(), self.meta().root)
+    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, nat) {
+        (self.pgs(), self.hist(), self.meta().root, self.writes_before())
     }
 
     open spec fn wf(&self) -> bool {
@@ -985,7 +1030,8 @@ impl<L: Disk, P: Disk> PageStore for Pager<L, P> {
     }
 }
 
-/// The committed pages, to be read only: every mutating call fails and changes nothing.
+/// The committed pages, to be read only: every mutating call fails and changes nothing. `reads()` counts pages read, each at
+/// most one read of the device.
 pub struct Reader<'a, L: Disk, P: Disk> {
     p: &'a Pager<L, P>,
     r: Ghost<nat>,
@@ -1000,6 +1046,7 @@ impl<'a, L: Disk, P: Disk> Reader<'a, L, P> {
         ensures
             r.wf(),
             r.pages() == p.live(),
+            r.reads() == 0,
     {
         Reader { p, r: Ghost(0), w: Ghost(0) }
     }

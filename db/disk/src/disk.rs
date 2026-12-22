@@ -33,6 +33,12 @@ impl Media {
         &&& forall|b: int| 0 <= b < img.len() ==> block_image(self.may[b], #[trigger] img[b])
     }
 
+    /// A crash at this moment leaves something. True of every state a device enters; said, so that what is promised of all
+    /// images is not a promise about none.
+    pub open spec fn some_image(self) -> bool {
+        exists|img: Image| #[trigger] self.crash_image(img)
+    }
+
     /// Block `b` is durable: a crash leaves it as it is.
     pub open spec fn solid(self, b: int) -> bool {
         forall|i: int| 0 <= i < BLOCK ==> #[trigger] self.may[b][i] == set![self.cur[b][i]]
@@ -116,6 +122,7 @@ pub open spec fn steps(pre: DiskState, post: DiskState, p: spec_fn(Image) -> boo
     } else {
         post.trace.last()
     })
+    &&& forall|t: int| pre.trace.len() <= t < post.trace.len() ==> (#[trigger] post.trace[t]).some_image()
     &&& forall|t: int, img: Image|
         pre.trace.len() <= t < post.trace.len() && #[trigger] post.trace[t].crash_image(img) ==> #[trigger] p(img)
 }
@@ -252,6 +259,38 @@ pub proof fn lemma_cur_image(m: Media)
     }
 }
 
+/// A write, done or failed, leaves a state a crash can strike in.
+pub proof fn lemma_image_write(m: Media, b: int, data: Seq<u8>, post: Media)
+    requires
+        m.wf(),
+        0 <= b < m.cur.len(),
+        data.len() == BLOCK,
+        post.may == m.write(b, data).may,
+    ensures
+        post.some_image(),
+{
+    lemma_write_wf(m, b, data);
+    lemma_cur_image(m.write(b, data));
+    assert(post.crash_image(m.write(b, data).cur));
+}
+
+/// So does a flush.
+pub proof fn lemma_image_flush(m: Media, post: Media)
+    requires
+        m.wf(),
+        post.may == m.may || post == m.flushed(),
+    ensures
+        post.some_image(),
+{
+    lemma_cur_image(m);
+    if post.may == m.may {
+        assert(post.crash_image(m.cur));
+    } else {
+        lemma_flushed(m);
+        lemma_cur_image(m.flushed());
+    }
+}
+
 /// What a second crash can leave, the first could: a proof about the images of `m` covers any number of crashes before
 /// the next write.
 pub proof fn lemma_crash_again(m: Media, post: Media, img: Image)
@@ -285,6 +324,12 @@ pub proof fn lemma_steps_trans(a: DiskState, b: DiskState, c: DiskState, p: spec
         steps(a, c, p),
 {
     assert(c.trace.take(a.trace.len() as int) =~= b.trace.take(a.trace.len() as int));
+    assert forall|t: int| a.trace.len() <= t < c.trace.len() implies (#[trigger] c.trace[t]).some_image() by {
+        if t < b.trace.len() {
+            assert(c.trace.take(b.trace.len() as int)[t] == c.trace[t]);
+            assert(b.trace[t].some_image());
+        }
+    }
     assert forall|t: int, img: Image|
         a.trace.len() <= t < c.trace.len() && #[trigger] c.trace[t].crash_image(img) implies #[trigger] p(img) by {
         if t < b.trace.len() {
@@ -300,11 +345,58 @@ pub proof fn lemma_steps_one(a: DiskState, b: DiskState, p: spec_fn(Image) -> bo
         b.trace == a.trace.push(b.media),
         b.blocks() == a.blocks(),
         b.faulty == a.faulty,
+        b.media.some_image(),
         forall|img: Image| #[trigger] b.media.crash_image(img) ==> p(img),
     ensures
         steps(a, b, p),
 {
     assert(b.trace.take(a.trace.len() as int) =~= a.trace);
+}
+
+/// One more device call at the end: the write of `data` to block `b`, done or failed.
+pub proof fn lemma_steps_write(a: DiskState, b: DiskState, c: DiskState, at: int, data: Seq<u8>, p: spec_fn(Image) -> bool)
+    requires
+        steps(a, b, p),
+        b.media.wf(),
+        0 <= at < b.blocks(),
+        data.len() == BLOCK,
+        c.media.may == b.media.write(at, data).may,
+        c.trace == b.trace.push(c.media),
+        c.blocks() == b.blocks(),
+        c.faulty == b.faulty,
+        forall|img: Image| #[trigger] c.media.crash_image(img) ==> p(img),
+    ensures
+        steps(a, c, p),
+{
+    lemma_image_write(b.media, at, data, c.media);
+    lemma_steps_one(b, c, p);
+    lemma_steps_trans(a, b, c, p);
+}
+
+/// The same for a flush. `p` need only hold of what a crash before it could leave.
+pub proof fn lemma_steps_flush(a: DiskState, b: DiskState, c: DiskState, p: spec_fn(Image) -> bool)
+    requires
+        steps(a, b, p),
+        b.media.wf(),
+        c.media.may == b.media.may || c.media == b.media.flushed(),
+        c.trace == b.trace.push(c.media),
+        c.blocks() == b.blocks(),
+        c.faulty == b.faulty,
+        forall|img: Image| #[trigger] b.media.crash_image(img) ==> p(img),
+    ensures
+        steps(a, c, p),
+{
+    lemma_image_flush(b.media, c.media);
+    assert forall|img: Image| #[trigger] c.media.crash_image(img) implies p(img) by {
+        if c.media.may == b.media.may {
+            assert(b.media.crash_image(img));
+        } else {
+            lemma_flushed_image(b.media, img);
+            lemma_cur_image(b.media);
+        }
+    }
+    lemma_steps_one(b, c, p);
+    lemma_steps_trans(a, b, c, p);
 }
 
 /// A weaker property of the same steps.

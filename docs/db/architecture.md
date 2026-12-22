@@ -38,9 +38,12 @@ other crate depends only on the ones above it in this table.
 `db-disk` states what a crash inside an operation does with `steps(pre, post, p)`. From the pager up, the same fact is a
 `dbspec::seams::History<S>`: for each moment, the set of abstract states a crash then recovers to (`None`: unreadable).
 
-- `durable(h, s)`: a crash now recovers `s`. The invariant of every layer between calls.
-- `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` recovers `old` or `new`. The postcondition of every
+- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls.
+- `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` has an outcome, and each is `old` or `new`. The postcondition of every
   mutating call.
+
+That there is an outcome keeps a record of empty sets, which no device gives, from meeting the contract. It is proved from the
+devices' states: `disk::Media::some_image`, part of `steps`.
 
 A layer that reads its state out of the one below by a function `f` has `hist() == lift(lower.hist(), f)` and gets both
 predicates from `dbspec::lift`. Only `db-disk` and the pager reason about crash images.
@@ -80,26 +83,32 @@ Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working i
 
 For every two devices that satisfy `Disk`, with `kv` the committed map:
 
-- **T1 Durability and atomicity.** Between calls, whatever a crash leaves reopens to a state that holds every synced transaction
-  and each transaction whole or not at all. During a call the same holds of the history before or after it.
-  *Proved:* `dbkv::db::theorem`, `lemma_power_in_call`, `lemma_power_in_commit`.
+- **T1 Durability and atomicity.** Between calls, whatever a crash leaves can be opened, and holds what the first transactions of the
+  serial order, all synced ones among them, lead to: each whole, in the order that explains every answer. While no call has failed with
+  `Io` it is exactly the committed state, since `Mvcc` syncs every commit; a store that defers the flush would leave a state no older than
+  the last sync. During a call the same holds of the history before or after it. Over any number of lives, crashes while opening and
+  failed `open`s included, the state found is what the transactions kept from each life lead to, life after life, from the first state.
+  *Proved:* `dbkv::db::theorem`, `lemma_power_in_call`, `lemma_power_in_commit`; `dbkv::lives::theorem_lives`, and `lives::lemma_in_open`,
+  `lemma_at_rest`, `lemma_in_call`, `lemma_in_commit`, which say that real runs are such lives; `example::three_lives` uses them on one.
 - **T2 Strict serializability.** `db_txn::history::strictly_serializable(h, s0, s1)` for the history `h` of everything clients
   asked and were answered: some order of exactly the committed transactions, run one by one, gives every answer and the
   current state, and respects real time; transactions that did not commit also saw one state of that order. `Conflict` is
   returned only when something the transaction read was written since it began. *Proved:* `theorem`.
-- **T3 Recovery.** `open` on devices whose every crash outcome is a database returns, if `Ok`, one of those outcomes, and a
-  crash while it runs is no worse than the one before, so it can be repeated. `theorem` gives `open`'s precondition for devices
-  this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+- **T3 Recovery.** `open` on devices whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash while it
+  runs, or after it returned `Err`, is no worse than the one before, so it can be repeated; on `Err` the devices come back, with every state
+  they were in as a function of their traces (`duo::open_past`). `theorem` gives `open`'s precondition for devices this database
+  wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
   (`sql-executor`, `sql-session`).
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
 Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
-healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen).
+healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen). Limits that a write
+meets only at commit: a key over 511 bytes or an entry over 1018 is `TooBig`, and so is a batch larger than the log.
 
 ## Premises
 
-`TRUSTED.md`.
+`TRUSTED.md`. `open-questions.md` has what the proofs use and it does not say; the owner decides.
 
 ## Work plan
 

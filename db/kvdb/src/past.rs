@@ -173,9 +173,10 @@ pub open spec fn steps_of(j: Seq<Step>, m: Map<int, Step>) -> bool {
     &&& forall|i: int| 0 <= i < j.len() ==> #[trigger] m[i] == j[i]
 }
 
-/// A crash with no call running leaves what `h` allows, `now` being the committed state.
-pub open spec fn rests(hist: History<KvMap>, h: Seq<Event>, init: KvMap, now: KvMap) -> bool {
+/// A crash with no call running leaves what `h` allows, `now` being the committed state; if `live`, just `now`.
+pub open spec fn rests(hist: History<KvMap>, h: Seq<Event>, init: KvMap, now: KvMap, live: bool) -> bool {
     &&& hist.len() > 0
+    &&& live ==> forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r == Some(now)
     &&& forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r is Some && crash_consistent(h, init, now, r->0)
 }
 
@@ -185,6 +186,7 @@ pub tracked struct Past {
     ghost log: Seq<Step>,
     ghost state: KvMap,
     ghost moments: Seq<Moment>,
+    ghost live: bool,
     tracked held: GhostPersistentSubmap<int, Step>,
 }
 
@@ -197,7 +199,7 @@ impl Past {
         &&& well_formed(self.history())
         &&& strictly_serializable(self.history(), self.names.init, self.state)
         &&& self.moments.map_values(|m: Moment| recovers_to(m)) == self.hist()
-        &&& rests(self.hist(), self.history(), self.names.init, self.state)
+        &&& rests(self.hist(), self.history(), self.names.init, self.state, self.live)
     }
 
     pub closed spec fn names(self) -> Names {
@@ -217,6 +219,11 @@ impl Past {
     /// Every state the two devices had been in then, oldest first (`db::past`).
     pub closed spec fn moments(self) -> Seq<Moment> {
         self.moments
+    }
+
+    /// No call had failed with `Io` then.
+    pub closed spec fn live(self) -> bool {
+        self.live
     }
 
     /// What all clients had asked and been answered.
@@ -239,7 +246,7 @@ impl Past {
     }
 
     /// The claim: the history is strictly serializable, and if the machine had stopped then, the devices would have been
-    /// found to hold every synced transaction, each transaction whole or not at all.
+    /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live`.
     pub proof fn theorem(tracked &self)
         ensures
             well_formed(self.history()),
@@ -250,6 +257,8 @@ impl Past {
                     n,
                     |s: KvMap| crash_consistent(self.history(), self.init(), self.state(), s),
                 ),
+            self.live() ==> forall|n: Moment| #[trigger]
+                crashes_to(self.moments().last(), n) ==> reopens(n, |s: KvMap| s == self.state()),
     {
         use_type_invariant(self);
         let f = |m: Moment| recovers_to(m);
@@ -268,6 +277,15 @@ impl Past {
             ) by {
                 assert(ms.map_values(f).last() == recovers_to(ms.last()));
                 assert(self.hist().last().contains(r));
+            }
+        }
+        if self.live {
+            assert forall|n: Moment| #[trigger] crashes_to(ms.last(), n) implies reopens(n, |s: KvMap| s == self.state()) by {
+                lemma_restart(ms.last(), n);
+                assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && r->0 == self.state() by {
+                    assert(ms.map_values(f).last() == recovers_to(ms.last()));
+                    assert(self.hist().last().contains(r));
+                }
             }
         }
     }
@@ -343,6 +361,7 @@ impl Past {
         &&& r.log() == self.log()
         &&& r.state() == self.state()
         &&& r.moments() == self.moments()
+        &&& r.live() == self.live()
     }
 
     pub proof fn dup(tracked &self) -> (tracked r: Past)
@@ -351,7 +370,7 @@ impl Past {
     {
         use_type_invariant(self);
         let tracked held = self.held.duplicate();
-        let tracked r = Past { names: self.names, log: self.log, state: self.state, moments: self.moments, held };
+        let tracked r = Past { names: self.names, log: self.log, state: self.state, moments: self.moments, live: self.live, held };
         r
     }
 }
@@ -549,21 +568,22 @@ impl Books {
     }
 
     /// The evidence of all there is.
-    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Moment>) -> (tracked r: Past)
+    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Moment>, live: bool) -> (tracked r: Past)
         requires
             self.say(n, h, ms.map_values(|m: Moment| recovers_to(m))),
             well_formed(h),
             strictly_serializable(h, n.init, state),
-            rests(ms.map_values(|m: Moment| recovers_to(m)), h, n.init, state),
+            rests(ms.map_values(|m: Moment| recovers_to(m)), h, n.init, state, live),
         ensures
             r.names() == n,
             r.log() == self.j,
             r.history() == h,
             r.state() == state,
             r.moments() == ms,
+            r.live() == live,
     {
         let tracked held = self.known.duplicate();
-        let tracked r = Past { names: n, log: self.j, state, moments: ms, held };
+        let tracked r = Past { names: n, log: self.j, state, moments: ms, live, held };
         r
     }
 }

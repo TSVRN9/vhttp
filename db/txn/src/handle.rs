@@ -49,6 +49,10 @@ impl<'a, S: VersionedStore> KvTxn for Handle<'a, S> {
         self.db.scan(self.t, lo, hi)
     }
 
+    fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
+        self.db.seek(self.t, from)
+    }
+
     fn write(&mut self, k: Vec<u8>, v: Option<Vec<u8>>) -> (r: Result<(), DbError>) {
         self.db.write(self.t, k, v);
         Ok(())

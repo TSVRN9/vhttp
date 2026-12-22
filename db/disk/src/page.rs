@@ -87,8 +87,10 @@ impl<D: Disk> PageStore<D> {
             self.inv(),
             !self.disk().dead,
         ensures
+            self.disk().media.some_image(),
             forall|img: Image| #[trigger] self.disk().media.crash_image(img) ==> keeps(self@, -1, img),
     {
+        lemma_cur_image(self.disk().media);
         assert forall|img: Image| #[trigger] self.disk().media.crash_image(img) implies keeps(self@, -1, img) by {
             lemma_keeps(self.disk().media, img);
         }
@@ -120,6 +122,7 @@ impl<D: Disk> PageStore<D> {
                     lemma_cur_image(d0.media);
                 }
             }
+            lemma_image_flush(d0.media, dev@.media);
             lemma_steps_one(d0, dev@, p);
             lemma_flushed(d0.media);
         }
@@ -211,6 +214,7 @@ impl<D: Disk> PageStore<D> {
                     lemma_solid(w, b, img);
                 }
             }
+            lemma_image_write(d0.media, p as int, x@, self.dev@.media);
             lemma_steps_one(d0, self.dev@, q);
             if r is Ok {
                 assert(self@.pages =~= v0.pages.update(p as int, Some(data)));
@@ -252,6 +256,7 @@ impl<D: Disk> PageStore<D> {
                     lemma_keeps(d0.media, img);
                 }
             }
+            lemma_image_flush(d0.media, self.dev@.media);
             lemma_steps_one(d0, self.dev@, q);
         }
         r
