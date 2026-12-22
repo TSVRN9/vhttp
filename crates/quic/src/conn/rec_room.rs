@@ -349,6 +349,7 @@ impl Connection {
             o.wf(),
             m.events == o.events,
             m.phase_spec() == o.phase_spec(),
+            m.close_spec() == o.close_spec(),
             Connection::streams_quiet(o, m),
         ensures
             Connection::streams_tx(o, m),
