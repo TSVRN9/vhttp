@@ -164,7 +164,7 @@ pub proof fn lemma_store_to(m: MirCrate, e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Me
 // ------------------------------------------------------------------ the rule
 
 /// What two calls give, if the second is as the first.
-pub open spec fn lnext(lm: Lm, l: Seq<Cb>, r: LRes) -> Lm { match r { LRes::Val(mem, _, _) => if mem.objs.len() == lm.len() { lm } else { lm.push(l) }, _ => lm } }
+pub open spec fn lnext(lm: Lm, l: Seq<Cb>, r: LRes) -> Lm { match r { LRes::Val(mem, _, _) => if mem.objs.len() == lm.len() { lm } else { lm.push(born(l, mem)) }, _ => lm } }
 
 /// `swap`: both values go to where the other was.
 pub open spec fn swap_to(m: MirCrate, lm: Lm, mem: Mem, t: Ty, p: PV, q: PV) -> bool {

@@ -123,10 +123,13 @@ pub proof fn lemma_cmp_mem(e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, p: EV, q: E
 
 // ------------------------------------------------------------------ the allocator
 
+/// The classes of the object made last: `l`, or none for a request that was refused.
+pub open spec fn born(l: Seq<Cb>, a: Mem) -> Seq<Cb> { if a.objs.last().bytes.len() == 0 { seq![] } else { l } }
+
 /// What an allocation gives the two runs: one pointer, and memories where a new block, if there is one, has classes `l`.
 pub open spec fn ra(lm: Lm, l: Seq<Cb>, r: Result<(Mem, PV), Er>, s: Result<(Mem, PV), Er>) -> bool {
     ub(r) || ub(s) || match (r, s) {
-        (Ok((a, p)), Ok((c, q))) => p == q && (ml(lm, a, c) && a.objs.len() == lm.len() || ml(lm.push(l), a, c) && p == obj_pv(p.addr, lm.len())),
+        (Ok((a, p)), Ok((c, q))) => p == q && a.objs.len() == lm.len() + 1 && ml(lm.push(born(l, a)), a, c) && (p == word(0) || p == obj_pv(p.addr, lm.len())),
         (Err(x), Err(y)) => x == y,
         _ => false,
     }
@@ -139,10 +142,20 @@ pub proof fn lemma_heap_alloc(e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, n: nat, 
         lo(l, x, y),
     ensures
         ra(lm, l, heap_alloc(e, a, n, al, x), heap_alloc(f, c, n, al, y)),
-        heap_alloc(e, a, n, al, x) matches Ok((m1, p)) ==> (p.addr == 0 ==> ml(lm, a, c)),
 {
     lemma_mshape(lm, a, c);
     if n > 0 && al > 0 { lemma_new_obj(lm, a, c, (e.heap)(mshape(a), n, al), n, al, OKind::Heap, l, x, y); }
+    lemma_refused(lm, a, c);
+}
+
+proof fn lemma_refused(lm: Lm, a: Mem, c: Mem)
+    requires
+        ml(lm, a, c),
+    ensures
+        ml(lm.push(seq![]), refused(a), refused(c)),
+{
+    let (l2, x, y) = (lm.push(seq![]), refused(a), refused(c));
+    assert forall|k: int| 0 <= k < l2.len() implies ob(#[trigger] l2[k], x.objs[k], y.objs[k]) by { if k < lm.len() { assert(ob(lm[k], a.objs[k], c.objs[k])); } }
 }
 
 pub proof fn lemma_block_of(e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, p: PV, n: nat, al: nat)
@@ -188,6 +201,7 @@ pub proof fn lemma_realloc(e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, p: PV, n: n
             assert forall|i: int| 0 <= i < n2 implies bg(#[trigger] l[i], x[i], y[i]) by { if i < n { assert(cle(lm[id as int][i], l[i]) && bg(lm[id as int][i], o[i], q[i])); } }
         }
         lemma_heap_alloc(e, f, lm, kill(a, id), kill(c, id), n2, al, l, x, y);
+        lemma_refused(lm, a, c);
     }
 }
 

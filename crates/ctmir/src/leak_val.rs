@@ -64,10 +64,12 @@ pub open spec fn int_to(l: Seq<Cb>, k: Seq<Cb>) -> bool { pb(l) || alls(k) }
 
 pub open spec fn alln(l: Seq<Cb>) -> bool { forall|i: int| 0 <= i < l.len() ==> (#[trigger] l[i]) is N }
 
-/// The word at `w` of a pointer, copied: a pointer's, or a number (a slice's length) to a number.
-pub open spec fn word_to(l: Seq<Cb>, k: Seq<Cb>, w: nat) -> bool {
-    w + 8 <= k.len() && w + 8 <= l.len() ==> alld(cpart(k, w, 8)) || alln(cpart(k, w, 8)) && alln(cpart(l, w, 8))
-}
+pub open spec fn non(l: Seq<Cb>) -> bool { forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is N) }
+
+/// A word that may be a pointer's, copied: a number to anywhere, a public word to classes that allow a pointer, any to a secret.
+pub open spec fn word_le(l: Seq<Cb>, k: Seq<Cb>) -> bool { alln(l) || pb(l) && non(k) || alls(k) }
+
+pub open spec fn word_to(l: Seq<Cb>, k: Seq<Cb>, w: nat) -> bool { w + 8 <= k.len() && w + 8 <= l.len() ==> word_le(cpart(l, w, 8), cpart(k, w, 8)) }
 
 // ------------------------------------------------------------------ strings of bytes
 
@@ -164,8 +166,8 @@ pub proof fn lemma_lo_dec(l: Seq<Cb>, x: Seq<AB>, y: Seq<AB>)
 /// The integer types and the ones that hold a pointer, as `norm` tells them apart.
 pub open spec fn is_ptr(r: RigidTy) -> bool { r is Ref || r is RawPtr || r is FnPtr }
 
-/// **A typed copy** of a `t` from classes `l` to classes `k`: an integer's bytes are public or go to secret ones, a pointer
-/// and an enum's tag are not secret, a union keeps its bytes, and an enum's payload is good at every variant.
+/// **A typed copy** of a `t` from classes `l` to classes `k`: an integer's or a pointer's bytes are public or go to secret ones,
+/// an enum's tag is not secret, a union keeps its bytes, and an enum's payload is good at every variant.
 pub open spec fn nl(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, fuel: nat) -> bool
     decreases fuel, 0nat, 0nat,
 {
@@ -174,7 +176,7 @@ pub open spec fn nl(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, fuel: nat) -> bo
             let f = (fuel - 1) as nat;
             if prim(m, t) is Some { int_to(l, k) } else {
                 match r {
-                    RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) => pb(l) && word_to(l, k, 0) && (n == 16 ==> word_to(l, k, 8)),
+                    RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) => word_to(l, k, 0) && (n == 16 ==> word_to(l, k, 8)),
                     RigidTy::Pat(base, _) => nl(m, base, l, k, f),
                     RigidTy::Array(_, _) => match (elem(m, t), arr_len(m, t)) { (Some((e, z)), Some(c)) => nl_elems(m, e, z, l, k, f, c), _ => true },
                     RigidTy::Tuple(_) | RigidTy::Closure(_, _) => match (fld_tys(m, t, 0), offs_of(layout(m, t)->Some_0.fields)) {
@@ -254,45 +256,56 @@ pub proof fn lemma_set_tag(m: MirCrate, t: Ty, k: Seq<Cb>, v: nat, x: Seq<AB>, y
     }
 }
 
-/// A word decoded from public bytes and encoded again.
-proof fn lemma_word(l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>)
+/// A word decoded and encoded again. If the two runs' words differ, no byte of either has provenance where they do, so none has one.
+proof fn lemma_word(l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>, y: Seq<AB>)
     requires
-        lo(l, x, x),
+        lo(l, x, y),
         l.len() == 8,
         k.len() == 8,
-        alld(k) || alln(k) && alln(l),
+        word_le(l, k),
         dec_pv(x) is Some,
+        dec_pv(y) is Some,
     ensures
-        lo(k, enc_pv(dec_pv(x)->Some_0), enc_pv(dec_pv(x)->Some_0)),
+        lo(k, enc_pv(dec_pv(x)->Some_0), enc_pv(dec_pv(y)->Some_0)),
 {
-    let p = dec_pv(x)->Some_0;
+    let (p, q) = (dec_pv(x)->Some_0, dec_pv(y)->Some_0);
     lemma_enc(p.addr, 8, p.prov);
-    if !alld(k) {
-        assert(bg(l[0], x[0], x[0]));
-        assert(p.prov is None);
+    lemma_enc(q.addr, 8, q.prov);
+    if x =~= y {
+        if alln(l) { assert(bg(l[0], x[0], x[0])); assert(p.prov is None); }
+    } else {
+        if pb(l) { lemma_lo_pub(l, x, y); }
+        let i = choose|i: int| 0 <= i < 8 && x[i] != y[i];
+        assert(bg(l[i], x[i], y[i]));
+        assert(p.prov is None && q.prov is None);
     }
 }
 
-/// A pointer's bytes: the same in both runs, each word a pointer's or a number.
-proof fn lemma_norm_ptr(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>)
+/// A pointer's bytes, in each word a pointer's or a number's.
+proof fn lemma_norm_ptr(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>, y: Seq<AB>)
     requires
-        lo(l, x, x),
+        lo(l, x, y),
         l.len() == k.len(),
         word_to(l, k, 0),
         l.len() == 16 ==> word_to(l, k, 8),
     ensures
-        rb(k, norm_ptr(m, t, x), norm_ptr(m, t, x)),
+        rb(k, norm_ptr(m, t, x), norm_ptr(m, t, y)),
 {
-    if norm_ptr(m, t, x) is Ok {
-        lemma_lo_part(l, x, x, 0, 8);
-        lemma_word(cpart(l, 0, 8), cpart(k, 0, 8), part(x, 0, 8));
-        let a = enc_pv(dec_pv(part(x, 0, 8))->Some_0);
-        lemma_enc(dec_pv(part(x, 0, 8))->Some_0.addr, 8, dec_pv(part(x, 0, 8))->Some_0.prov);
+    if l.len() == 8 || l.len() == 16 {
+        lemma_lo_part(l, x, y, 0, 8);
+        lemma_lo_dec(cpart(l, 0, 8), part(x, 0, 8), part(y, 0, 8));
+        if l.len() == 16 {
+            lemma_lo_part(l, x, y, 8, 8);
+            lemma_lo_dec(cpart(l, 8, 8), part(x, 8, 8), part(y, 8, 8));
+        }
+    }
+    if norm_ptr(m, t, x) is Ok && norm_ptr(m, t, y) is Ok {
+        lemma_word(cpart(l, 0, 8), cpart(k, 0, 8), part(x, 0, 8), part(y, 0, 8));
+        let (a, c) = (enc_pv(dec_pv(part(x, 0, 8))->Some_0), enc_pv(dec_pv(part(y, 0, 8))->Some_0));
         if x.len() == 16 {
-            lemma_lo_part(l, x, x, 8, 8);
-            lemma_word(cpart(l, 8, 8), cpart(k, 8, 8), part(x, 8, 8));
-            let b = enc_pv(dec_pv(part(x, 8, 8))->Some_0);
-            lemma_lo_cat(cpart(k, 0, 8), cpart(k, 8, 8), a, a, b, b);
+            lemma_word(cpart(l, 8, 8), cpart(k, 8, 8), part(x, 8, 8), part(y, 8, 8));
+            let (b, d) = (enc_pv(dec_pv(part(x, 8, 8))->Some_0), enc_pv(dec_pv(part(y, 8, 8))->Some_0));
+            lemma_lo_cat(cpart(k, 0, 8), cpart(k, 8, 8), a, c, b, d);
             assert(cpart(k, 0, 8) + cpart(k, 8, 8) =~= k);
         } else { assert(cpart(k, 0, 8) =~= k); }
     }
@@ -328,13 +341,13 @@ pub proof fn lemma_norm(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>, 
         } else {
             match r {
                 RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) => {
-                    lemma_lo_pub(l, x, y);
                     if r is FnPtr {
-                        if dec_pv(x) is Some {
-                            lemma_word(cpart(l, 0, 8), cpart(k, 0, 8), x);
-                            assert(cpart(l, 0, 8) =~= l && cpart(k, 0, 8) =~= k);
+                        if dec_pv(x) is Some && dec_pv(y) is Some {
+                            assert(cpart(l, 0, 8) =~= l);
+                            lemma_word(cpart(l, 0, 8), cpart(k, 0, 8), x, y);
+                            assert(cpart(k, 0, 8) =~= k);
                         }
-                    } else { lemma_norm_ptr(m, t, l, k, x); }
+                    } else { lemma_norm_ptr(m, t, l, k, x, y); }
                 },
                 RigidTy::FnDef(_, _) => if n == 0 { lemma_lo_le(l, k, x, y); },
                 RigidTy::Pat(base, _) => lemma_norm(m, base, l, k, x, y, f),

@@ -23,7 +23,7 @@ pub type Lm = Seq<Seq<Cb>>;
 pub open spec fn ob(l: Seq<Cb>, a: Obj, b: Obj) -> bool { b == (Obj { bytes: b.bytes, ..a }) && lo(l, a.bytes, b.bytes) }
 
 pub open spec fn ml(lm: Lm, a: Mem, b: Mem) -> bool {
-    a.log == b.log && a.objs.len() == lm.len() && b.objs.len() == lm.len() && forall|k: int| 0 <= k < lm.len() ==> ob(#[trigger] lm[k], a.objs[k], b.objs[k])
+    a.log == b.log && a.maps == b.maps && a.objs.len() == lm.len() && b.objs.len() == lm.len() && forall|k: int| 0 <= k < lm.len() ==> ob(#[trigger] lm[k], a.objs[k], b.objs[k])
 }
 
 /// The classes of the `n` bytes at `p`.

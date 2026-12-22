@@ -253,10 +253,10 @@ proof fn lemma_openat(lm: Lm, a: Mem, c: Mem, p: nat)
 pub open spec fn args_of(vs: Seq<EV>) -> Seq<nat> { Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0) }
 
 /// **The rule of a system call**: its arguments are the same in both runs, what it hands over is public, and a call at a position
-/// of `se` is a `read` or a `getrandom` into secret bytes.
+/// of `se` is a `read` or a `getrandom` into secret bytes. An `mmap` is no exchange.
 pub open spec fn sys_to(se: Set<nat>, lm: Lm, mem: Mem, io: Io, vs: Seq<EV>) -> bool {
     let (nr, a) = (num_arg(vs[0])->Ok_0, args_of(vs));
-    vs.len() == 7 && call_pub(lm, mem, nr, a) && (se.contains(io.len()) ==> (nr == nr_read() || nr == nr_random()) && (scall(mem, nr, a) matches Some(c) ==> outs_sec(lm, mem, c.outs)))
+    vs.len() == 7 && call_pub(lm, mem, nr, a) && (se.contains(io.len()) && nr != nr_mmap() ==> (nr == nr_read() || nr == nr_random()) && (scall(mem, nr, a) matches Some(c) ==> outs_sec(lm, mem, c.outs)))
 }
 
 /// A leaf's results in the two runs: the value has classes `k`, the objects classes `lm`.
@@ -282,6 +282,10 @@ pub proof fn lemma_sys(se: Set<nat>, e: EEnv, f: EEnv, lm: Lm, a: Mem, c: Mem, i
     hide(scall);
     hide(call_pub);
     let (nr, v) = (num_arg(vs[0])->Ok_0, args_of(vs));
+    if nr == nr_mmap() {
+        lemma_lo_enc(k, (e.map)(a.maps, v[1]), (e.map)(a.maps, v[1]), 8);
+        return;
+    }
     lemma_scall(lm, a, c, nr, v);
     if let Some(q0) = scall(a, nr, v) {
         let q = IoCall { nr: nr as u64, args: q0.args, sent: q0.sent };
