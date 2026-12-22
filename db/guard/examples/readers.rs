@@ -1,9 +1,34 @@
-//! How reads grow with threads, alone and beside a writer, and commits with writers: `cargo run --release -p db-guard --example readers -- DIR [SECONDS]`.
+//! How reads grow with threads, alone and beside a writer, and commits with writers: `cargo run --release -p db-guard --example readers -- DIR [SECONDS [FLUSH_US]]`.
+//! `FLUSH_US`: each flush takes this much longer, as on a slower drive.
+use db_disk::disk::{Disk, IoError};
 use db_disk_file::FileDisk;
 use db_guard::Db;
 use dbkv::api::Database;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+struct Slow(FileDisk, Duration);
+
+impl Disk for Slow {
+    fn blocks(&self) -> u64 {
+        self.0.blocks()
+    }
+
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
+        self.0.read(b)
+    }
+
+    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        self.0.write(b, data)
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        if !self.1.is_zero() {
+            std::thread::sleep(self.1);
+        }
+        self.0.flush()
+    }
+}
 
 const ROWS: u64 = 20_000;
 
@@ -15,8 +40,9 @@ fn main() {
     let mut a = std::env::args().skip(1);
     let dir = std::path::PathBuf::from(a.next().expect("DIR"));
     let secs: f64 = a.next().map_or(0.5, |s| s.parse().expect("SECONDS"));
+    let slow = Duration::from_micros(a.next().map_or(0, |s| s.parse().expect("FLUSH_US")));
     let path = dir.join(format!("readers-{}", std::process::id()));
-    let db = Db::new(Database::create(FileDisk::create(&path, 20_000).unwrap(), 2000).ok().unwrap()).unwrap();
+    let db = Db::new(Database::create(Slow(FileDisk::create(&path, 20_000).unwrap(), slow), 2000).ok().unwrap()).unwrap();
     for from in (0..ROWS).step_by(1000) {
         let mut t = db.begin().unwrap();
         for i in from..from + 1000 {

@@ -43,16 +43,6 @@ after a panic of a device under the lock (never released, so all others wait for
 - `abort` on a database whose device failed answers `Closed` if there are reads that were not told: there is no evidence of them.
 - `db-guard` uses them for all its reads. Its gate is a `std::sync::RwLock`.
 
-Measured (`db/guard/examples/readers.rs`, 20000 rows, 4 virtual CPUs shared with other work, so read it as proportions), reads a second:
-
-| readers | before, alone | now, alone | before, beside a writer that commits without a pause | now, the same |
-|---|---|---|---|---|
-| 1 | 631000 | 627000 | 800 | 400 |
-| 2 | 168000 | 859000 | 1800 | 20000 |
-| 4 | 357000 | 980000 | 1000 | 14000 |
-
-These were taken before a flush left the lock (next section).
-
 ## A flush beside everything else
 
 `Shared::depart` takes the device out of the database, `Flight::flush` writes and flushes without any lock, `Flight::land` gives it back. `sync` is the three in one.
@@ -79,6 +69,25 @@ Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flu
 The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.
 
 Left: a checkpoint runs inside a commit, under the lock.
+
+**Measured** (`db/guard/examples/readers.rs`, 20000 rows, all in the cache, 4 virtual CPUs that other work used too; two runs each, so read it as proportions). "Before": one lock for every call, a commit's
+flush included. Each flush was made 1 ms longer than this machine's 40 us, as on a consumer SSD; a commit has two.
+
+| | before | now |
+|---|---|---|
+| reads/s, 1 thread, beside a writer that commits without a pause | 131000 to 157000 | 479000 to 490000 |
+| the same, 2 threads | 165000 to 270000 | 488000 to 501000 |
+| the same, 4 threads | 280000 to 336000 | 436000 to 460000 |
+| commits/s, 1 writer | 384 to 389 | 389 to 397 |
+| commits/s, 2 writers | 358 to 376 | 424 to 434 |
+| commits/s, 4 writers | 353 to 360 | 880 to 967 |
+| commits/s, 16 writers | 369 to 375 | 2757 to 2794 |
+
+- Two writers gain little: each commits while the other's flush is out, so they take turns.
+- With the drive's own 40 us a flush is no longer than the work around it: reads beside a writer are as fast as before (250000 to 550000, from run to run), commits of 16 writers twice as many.
+- Without a writer, reads were 540000 to 640000 a second with any number of threads: on this busy machine they do not grow with them. An earlier run on it, with less beside, gave 627000 for one thread and 980000 for four, and
+  357000 for four before.
+
 
 ## Decisions
 
