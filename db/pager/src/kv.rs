@@ -390,12 +390,14 @@ impl<D: Disk> TreeKv<D> {
         requires
             o.wf(),
             !o.dead(),
+            o.lent() is None,
             old_t == o.t,
             old(self).p.wf(),
             old(self).seated(),
             old(self).p.base() == o.p.base(),
             old(self).s == o.s,
         ensures
+            final(self).lent() is None,
             final(self).wf(),
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
@@ -541,6 +543,7 @@ impl<D: Disk> TreeKv<D> {
             old(self).p.base() == o.p.base(),
             old(self).s == o.s,
         ensures
+            final(self).lent() is None,
             final(self).back(&o),
     {
         self.p.rollback();
@@ -586,6 +589,7 @@ impl<D: Disk> TreeKv<D> {
             r matches Ok(k) ==> {
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.lent() is None
                 &&& k.view() == KvMap::empty()
                 &&& k.synced() == k.view()
                 &&& steps(dev@, k.dev(), any())
@@ -652,6 +656,7 @@ impl<D: Disk> TreeKv<D> {
                 let s = recovers_to(dev@.media);
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.lent() is None
                 &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
@@ -727,14 +732,17 @@ impl<D: Disk> TreeKv<D> {
             r matches Ok(k) ==> {
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.lent() is None
                 &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
+                &&& calls(dev@, k.dev()) <= open_calls(k.room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
@@ -810,7 +818,7 @@ impl<D: Disk> TreeKv<D> {
         ensures
             r.0 matches Ok(None) ==> !self.view().contains_key(k@),
             r.0 matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
-            r.0 is Err ==> self.faulty(),
+            r.0 is Err ==> self.faulty() || self.lent() is Some,
             r.1@ <= lg(self.view().len()) + 1 + pages_for(len_at(self.view(), k@)),
     {
         let mut s = Reader::new(&self.p);
@@ -829,7 +837,7 @@ impl<D: Disk> TreeKv<D> {
                 &&& is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi))
                 &&& r.1@ <= descents(self.view().len(), s@.len() + 1) + heavy(pairs_view(s@))
             },
-            r.0 is Err ==> self.faulty(),
+            r.0 is Err ==> self.faulty() || self.lent() is Some,
     {
         let mut s = Reader::new(&self.p);
         let ghost n = self.t@.len();
@@ -847,7 +855,7 @@ impl<D: Disk> TreeKv<D> {
             invariant
                 s.wf(),
                 s.pages() == self.p.live(),
-                s.base() == self.p.faulty(),
+                s.base() == (self.p.faulty() || self.p.lent() is Some),
                 self.t.inv(self.p.live()),
                 is_scan(pairs_view(all@), self.t@, lo@, upto(next, opt_view(hi))),
                 all@.len() <= self.t@.len() == n,
@@ -948,6 +956,7 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
     requires
         p.inv(),
         !p.dead(),
+        p.lent() is None,
         p.clean(),
         av@.len() <= p.pgs().len(),
         forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x),
@@ -1019,6 +1028,7 @@ proof fn lemma_the_tree<D: Disk>(p: &Pager<D>) -> (r: (KvMap, Set<u64>))
     requires
         p.inv(),
         !p.dead(),
+        p.lent() is None,
         p.clean(),
     ensures
         map_of()(p.pgs()) is Some ==> {
@@ -1184,6 +1194,66 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.p.faulty()
     }
 
+    type Loan = Loan<D>;
+
+    closed spec fn lent(&self) -> Option<Loan<D>> {
+        self.p.lent()
+    }
+
+    open spec fn ready(l: Loan<D>) -> bool {
+        l.inv()
+    }
+
+    open spec fn flushed(a: Loan<D>, b: Loan<D>, ok: bool) -> bool {
+        a.flushed(&b, ok)
+    }
+
+    fn keep(&self, pages: usize) {
+        self.p.keep(pages)
+    }
+
+    fn is_lent(&self) -> (r: bool) {
+        self.p.is_lent()
+    }
+
+    fn lend(&mut self) -> (r: Option<Loan<D>>)
+        ensures
+            final(self).dev() == old(self).dev(),
+            final(self).room() == old(self).room(),
+    {
+        hide(trim);
+        hide(map_of);
+        let ghost o = *self;
+        let r = self.p.lend();
+        proof {
+            o.lemma_view();
+        }
+        r
+    }
+
+    fn flush(l: &mut Loan<D>) -> (r: Result<(), DbError>) {
+        l.flush()
+    }
+
+    fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, from: Ghost<Loan<D>>)
+        ensures
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
+            r is Ok ==> old(self).room().synced(final(self).room()),
+    {
+        hide(trim);
+        hide(map_of);
+        let ghost o = *self;
+        proof {
+            self.p.lemma_lent();
+        }
+        self.p.land(l, r, from);
+        proof {
+            o.lemma_view();
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), trim(o.p.pgs()), o.s@, o.t@);
+        }
+        self.s = Ghost(o.t@);
+    }
+
     /// Keys and values are not too long, and there are pages and log enough for the most the batch can change.
     open spec fn fits(&self, ws: Seq<Write>) -> bool {
         sizes_ok(ws) && self.room().takes(work(self.view(), ws))
@@ -1204,14 +1274,14 @@ impl<D: Disk> Kv for TreeKv<D> {
 
     fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
         ensures
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     {
         self.get_counted(k).0
     }
 
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>)
         ensures
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     {
         self.scan_counted(lo, hi).0
     }

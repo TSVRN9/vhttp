@@ -242,8 +242,10 @@ pub open spec fn on_table(db: SDb, n: Name, c: spec_fn(STable) -> Cost) -> Cost 
     after(1, if db.dom().contains(n) { c(db[n]) } else { free_of_charge() })
 }
 
-/// The cost of a statement on the database `db`.
-pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
+/// The cost of a statement without subqueries, or once they have been run.
+/// (Opaque, as `sem::sem_one` is not: `lemma_cost_*` say it one kind at a time.)
+#[verifier::opaque]
+pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
     match s {
         SStmt::Create { name, cols, cons } => Cost { reads: 1, writes: 1, cmps: 0, peak: 0 },
         SStmt::Drop { name } => on_table(db, name, |t: STable| drop_cost(t)),
@@ -257,7 +259,7 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
         ),
         SStmt::Select(q) => after(
             from_len(q),
-            match bind_select(q, params, db) {
+            match bind_select(q, args, db) {
                 Ok(b) => query_cost(b, db),
                 Err(_) => free_of_charge(),
             },
@@ -266,7 +268,7 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
             db,
             table,
             |t: STable|
-                match bind_update(t, table, sets, wher, params) {
+                match bind_update(t, table, sets, wher, args) {
                     Ok((pred, out)) => update_cost(t, pred, out),
                     Err(_) => free_of_charge(),
                 },
@@ -275,55 +277,136 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
             db,
             table,
             |t: STable|
-                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), params, group: None }, Seq::empty()) {
+                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), args, group: None }, Seq::empty()) {
                     Ok(w) => delete_cost(t, w.e),
                     Err(_) => free_of_charge(),
                 },
         ),
-        SStmt::Begin | SStmt::Commit | SStmt::Rollback => free_of_charge(),
+        SStmt::Begin | SStmt::Commit | SStmt::Rollback | SStmt::With { .. } => free_of_charge(),
+    }
+}
+
+/// The rows that a subquery gives; 0 on an error.
+pub open spec fn sub_rows(q: SQuery, db: SDb) -> nat {
+    match run_query(q, db) {
+        Ok(rs) => rs.len(),
+        Err(_) => 0,
+    }
+}
+
+/// A subquery is a query, and its values are sorted.
+pub open spec fn sub_cost(s: SSubQ, args: SArgs, db: SDb) -> Cost {
+    after(
+        from_len(s.q),
+        match bind_select(s.q, args, db) {
+            Ok(b) => {
+                let c = query_cost(limited(b, s.of), db);
+                Cost { cmps: c.cmps + sort_cost(sub_rows(limited(b, s.of), db)), ..c }
+            },
+            Err(_) => free_of_charge(),
+        },
+    )
+}
+
+/// The values that are held for the statement.
+pub open spec fn vals_held(v: Seq<SSub>) -> nat
+    decreases v.len(),
+{
+    if v.len() == 0 {
+        0
+    } else {
+        vals_held(v.drop_last()) + v.last().vals.len()
+    }
+}
+
+/// The subqueries, one after the other, each run once. `peak` counts the values of those before.
+pub open spec fn subs_cost(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Cost
+    decreases subs.len(),
+{
+    if subs.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = subs_cost(subs.drop_last(), params, db);
+        match subs_sem(subs.drop_last(), params, db) {
+            Err(_) => c,
+            Ok(v) => {
+                let args = SArgs { params, subs: v };
+                let d = sub_cost(subs.last(), args, db);
+                let n = match sub_sem(subs.last(), args, db) {
+                    Ok(s) => s.vals.len(),
+                    Err(_) => 0,
+                };
+                then(c, Cost { peak: vals_held(v) + n + d.peak, ..d })
+            },
+        }
+    }
+}
+
+/// Its subqueries, and then the rest, while their values are held.
+#[verifier::opaque]
+pub open spec fn cost_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
+    let c = subs_cost(subs, params, db);
+    match subs_sem(subs, params, db) {
+        Err(_) => c,
+        Ok(v) => {
+            let d = cost_one(main, SArgs { params, subs: v }, db);
+            then(c, Cost { peak: vals_held(v) + d.peak, ..d })
+        },
+    }
+}
+
+/// The cost of a statement with the parameters `params` on the database `db`: its subqueries, and then the rest, while their
+/// values are held.
+pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
+    match s {
+        SStmt::With { subs, main } => cost_with(subs, *main, params, db),
+        _ => cost_one(s, no_subs(params), db),
     }
 }
 
 // `cost`, one statement at a time, for proofs that need only the case at hand.
 
-pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, ics: Seq<Name>, uniq: bool, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, ics: Seq<Name>, uniq: bool, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Create { name, cols, cons }, params, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
-        cost(SStmt::Drop { name }, params, db) == after(1, if db.dom().contains(name) { drop_cost(db[name]) } else { free_of_charge() }),
-        cost(SStmt::CreateIndex { name, table, cols: ics, uniq }, params, db) == after(
+        cost_one(SStmt::Create { name, cols, cons }, args, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
+        cost_one(SStmt::Drop { name }, args, db) == after(1, if db.dom().contains(name) { drop_cost(db[name]) } else { free_of_charge() }),
+        cost_one(SStmt::CreateIndex { name, table, cols: ics, uniq }, args, db) == after(
             1,
             if db.dom().contains(table) { new_index_cost(db[table], uniq) } else { free_of_charge() },
         ),
-        cost(SStmt::DropIndex { name, table }, params, db) == after(
+        cost_one(SStmt::DropIndex { name, table }, args, db) == after(
             1,
             if db.dom().contains(table) { index_cost(db[table]) } else { free_of_charge() },
         ),
 {
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_alter(table: Name, word: bool, col: SColDef, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_alter(table: Name, word: bool, col: SColDef, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::AddColumn { table, word, col }, params, db) == after(
+        cost_one(SStmt::AddColumn { table, word, col }, args, db) == after(
             1,
             if db.dom().contains(table) { alter_cost(db[table]) } else { free_of_charge() },
         ),
 {
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Insert { table, cols, rows }, params, db) == after(
+        cost_one(SStmt::Insert { table, cols, rows }, args, db) == after(
             1,
             if db.dom().contains(table) { Cost { peak: rows.len(), ..insert_cost(db[table].schema, rows.len()) } } else { free_of_charge() },
         ),
 {
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_select(q: SSelect, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_select(q: SSelect, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Select(q), params, db) == after(
+        cost_one(SStmt::Select(q), args, db) == after(
             from_len(q),
-            match bind_select(q, params, db) {
+            match bind_select(q, args, db) {
                 Ok(b) => query_cost(b, db),
                 Err(_) => free_of_charge(),
             },
@@ -331,14 +414,15 @@ pub proof fn lemma_cost_select(q: SSelect, params: Seq<SVal>, db: SDb)
 {
     hide(bind_select);
     hide(query_cost);
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Update { table, sets, wher }, params, db) == after(
+        cost_one(SStmt::Update { table, sets, wher }, args, db) == after(
             1,
             if db.dom().contains(table) {
-                match bind_update(db[table], table, sets, wher, params) {
+                match bind_update(db[table], table, sets, wher, args) {
                     Ok((pred, out)) => update_cost(db[table], pred, out),
                     Err(_) => free_of_charge(),
                 }
@@ -349,14 +433,15 @@ pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SE
 {
     hide(bind_update);
     hide(update_cost);
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Delete { table, wher }, params, db) == after(
+        cost_one(SStmt::Delete { table, wher }, args, db) == after(
             1,
             if db.dom().contains(table) {
-                match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), params, group: None }, Seq::empty()) {
+                match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), args, group: None }, Seq::empty()) {
                     Ok(w) => delete_cost(db[table], w.e),
                     Err(_) => free_of_charge(),
                 }
@@ -367,14 +452,16 @@ pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, params: Seq<SVa
 {
     hide(bind_cond);
     hide(delete_cost);
+    reveal(cost_one);
 }
 
-pub proof fn lemma_cost_txn(params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_txn(args: SArgs, db: SDb)
     ensures
-        cost(SStmt::Begin, params, db) == free_of_charge(),
-        cost(SStmt::Commit, params, db) == free_of_charge(),
-        cost(SStmt::Rollback, params, db) == free_of_charge(),
+        cost_one(SStmt::Begin, args, db) == free_of_charge(),
+        cost_one(SStmt::Commit, args, db) == free_of_charge(),
+        cost_one(SStmt::Rollback, args, db) == free_of_charge(),
 {
+    reveal(cost_one);
 }
 
 /// What an UPDATE has spent when it read its schema (`b1`), picked its rows (`b2`), and replaced them (`b3`).

@@ -1,4 +1,5 @@
 //! Runs the engine. The proofs are the guarantee; these check that the specification describes the thing one wants.
+use vstd::prelude::Ghost;
 use db_txn::{db::TxnDb, mem::MemKv, mvcc::Mvcc};
 use dbspec::seams::{Appended, DbError, Kv, Outline, WriteV};
 use std::collections::BTreeMap;
@@ -99,6 +100,18 @@ impl Kv for Failing {
     fn sync(&mut self) -> Result<(), DbError> {
         self.0.sync()
     }
+    type Loan = ();
+    fn keep(&self, _: usize) {}
+    fn is_lent(&self) -> bool {
+        false
+    }
+    fn lend(&mut self) -> Option<()> {
+        None
+    }
+    fn flush(_: &mut ()) -> Result<(), DbError> {
+        Ok(())
+    }
+    fn land(&mut self, _: (), _: Result<(), DbError>, _: Ghost<()>) {}
 }
 
 #[test]

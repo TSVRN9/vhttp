@@ -22,6 +22,7 @@ use crate::slots::*;
 use crate::sort::*;
 use crate::store::*;
 use crate::val::*;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
@@ -382,7 +383,7 @@ proof fn lemma_half_end(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb, n: 
 
 /// All rows of the table.
 fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSchema>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Vec<Row>,
+    Pile<Row>,
     M::Error,
 >)
     requires
@@ -403,7 +404,7 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
     let ghost view0 = m.view();
     let ghost b0 = m.work();
     let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
     proof {
         lemma_scan_all(db, n);
     }
@@ -442,8 +443,8 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
             Err(e) => return Err(e),
             Ok(None) => break,
             Ok(Some((_, r))) => {
-                out.push(r);
-                m.hold(Ghost(1));
+                let Tracked(mut place) = m.take(Ghost(1));
+                out.push(r, Tracked(&mut place));
             },
         }
     }
@@ -485,7 +486,7 @@ pub fn add_column<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, c
     };
     assert(rs@.len() == rows(rs@).len());
     if rs.len() > 0 && c.not_null && matches!(c.default, Val::Null) {
-        m.free(Ghost(rs@.len()));
+        m.give(rs.free());
         return Ok(false);
     }
     let default = c.default.copy();
@@ -539,7 +540,7 @@ pub fn add_column<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, c
             b0.peak <= m.work().peak <= most(b0.peak, b0.held + rs@.len()),
         decreases rs@.len() - i,
     {
-        let r = &rs[i];
+        let r = rs.at(i);
         let ghost x = db[n].rows[i as int];
         assert(vals(r@) == x);
         assert(r@.len() == sc@.cols.len());
@@ -564,7 +565,7 @@ pub fn add_column<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, c
     proof {
         lemma_half_end(view0, m.view(), db, n, d, c@);
     }
-    m.free(Ghost(rs@.len()));
+    m.give(rs.free());
     Ok(true)
 }
 

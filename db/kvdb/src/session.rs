@@ -21,7 +21,7 @@ pub mod copy;
 use crate::again::*;
 #[cfg(verus_only)]
 use crate::db::*;
-use crate::db::{create, open, Db};
+use crate::db::{create, open, open_known, Db};
 #[cfg(verus_only)]
 use crate::rel::*;
 #[allow(unused_imports)]
@@ -35,6 +35,8 @@ use crate::weight::*;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
 use db_disk::disk::{steps, Media};
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls};
 #[cfg(verus_only)]
 use db_disk::part::*;
 use db_query::ast::*;
@@ -284,6 +286,7 @@ impl<D: Disk> Sql<D> {
         &&& self.maybe@ is Some ==> self.db.dead()
         &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
         &&& !self.db.dead() ==> self.db.waiting() == 0
+        &&& self.db.lent() is None
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
@@ -403,6 +406,7 @@ impl<D: Disk> Sql<D> {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
+        &&& b.db.lent() == a.db.lent()
         &&& b.db.waiting() == a.db.waiting()
         &&& b.db.faulty() == a.db.faulty()
         &&& same_room(&a.db, &b.db)
@@ -639,6 +643,7 @@ impl<D: Disk> Sql<D> {
             old(self).maybe@ is Some ==> old(self).db.dead(),
             old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
             old(self).db.inv(),
+            old(self).db.lent() is None,
             old(self).db.state() == a.db.state(),
             !old(self).db.dead() ==> old(self).db.waiting() == 0,
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
@@ -1448,6 +1453,11 @@ impl<D: Disk> Sql<D> {
         assert(conn_ok(&self.db, self.log@, self.conns@[c]));
     }
 
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        self.db.keep(pages)
+    }
+
     /// Sets how much a transaction on connection `c` may keep (`kept`), from now on. `false`, and nothing changed: there is no such
     /// connection, or its open transaction keeps more already, or was over the limit and would be under it now. With 0, a transaction
     /// keeps nothing and can only read.
@@ -1572,9 +1582,47 @@ impl<D: Disk> Sql<D> {
         Ok(Self::over(db))
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`; the
-    /// key-value layer under it checks every page all the same (`db::open`).
+    /// Opens the database that a crash, or an orderly end, left on the device. What it requires the caller
+    /// vouches for: `Sql::create` made the file, and only this program changed it since (`theorem`). So its time does not grow with the file
+    /// (`db::open_known`); each page is checked when it is read, and one that rotted or was lost gives `Read` or `Corrupt` then.
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
+        requires
+            dev@.ready(),
+            reopens(dev@.media, |s: KvMap| is_rel(s)),
+        ensures
+            r matches Ok(d) ==> {
+                &&& d.inv()
+                &&& !d.dead()
+                &&& d.conns() == 0
+                &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
+                &&& exists|s: KvMap| #[trigger] recovers_to(dev@.media).contains(Some(s)) && d.tables() == rel(s)
+                &&& steps(dev@, device(&d.db()), any())
+                &&& db_disk::disk::calls(dev@, device(&d.db())) <= open_calls(d.db().store().kv().room().log as int, dev@.blocks() as int)
+                &&& harmless(dev@, device(&d.db()))
+            },
+            r matches Err(e) ==> {
+                &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
+                &&& harmless(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
+            },
+    {
+        let ghost m = dev@.media;
+        proof {
+            lemma_reopened(m, |s: KvMap| is_rel(s));
+        }
+        match open_known(dev) {
+            Ok(db) => {
+                assert(recovers_to(m).contains(Some(db.init())));
+                Ok(Self::over(db))
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `open` that first reads every page in use, writes it anew, and refuses the file if one is damaged (`db::open`). That the
+    /// pages are tables it cannot check: it requires what `open` does.
+    pub fn open_checked(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
             reopens(dev@.media, |s: KvMap| is_rel(s)),
@@ -1612,6 +1660,7 @@ impl<D: Disk> Sql<D> {
         requires
             db.inv(),
             !db.dead(),
+            db.lent() is None,
             db.waiting() == 0,
             is_rel(db.state()),
         ensures

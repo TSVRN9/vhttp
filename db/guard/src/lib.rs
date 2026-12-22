@@ -6,26 +6,204 @@
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
 use dbkv::shared;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 
 /// One database and the gate before it.
 struct Inner<D: Disk> {
     db: shared::Shared<D>,
-    /// Taken around every call. The lock in `shared` spins, and a commit holds it while the drive flushes; behind the gate
-    /// nobody else ever tries it. `true` while a call runs: a panic inside one leaves that lock taken for ever, and this set.
-    /// The mutex's own poison does not say so when the thread was unwinding already.
-    gate: Mutex<bool>,
+    /// Taken around every call, by any number of reads at once or by one other call. The lock in `shared` spins; behind the gate nobody waits
+    /// there.
+    gate: RwLock<()>,
+    /// Who may have the device. Taken before the gate, never after it.
+    air: Mutex<Air>,
+    /// `air` changed.
+    news: Condvar,
+    /// A call panicked, which leaves the lock in `shared` taken for ever: nobody may go there again.
+    stuck: AtomicBool,
+}
+
+/// One thread flushes for all whose commits wait for it, and holds no lock meanwhile: then others read, write and begin, and those that commit
+/// or read what is not in memory wait until the device is back.
+#[derive(Default)]
+struct Air {
+    /// The device is out for a flush.
+    out: bool,
+    /// How many wait for the device, or have it and are not done.
+    waiting: u64,
+    /// How many of them have waited since before the last flush ended. The next one lets them by: so a commit that slept goes with it and needs
+    /// none of its own, and a read is not put off twice.
+    old: u64,
+    /// Flushes that ended.
+    landed: u64,
+    /// Commits so far, and how many of them are durable. The first stands for what waited in the database when it came here.
+    commits: u64,
+    durable: u64,
+    /// A flush failed: what waited for it may be there or not.
+    failed: bool,
+}
+
+/// A turn in `Air::waiting`; dropped when it is over.
+struct Turn<'a, D: Disk> {
+    of: &'a Inner<D>,
+    /// `landed` when it began.
+    since: u64,
+}
+
+impl<'a, D: Disk> Turn<'a, D> {
+    /// Waits for the device.
+    fn wait(of: &'a Inner<D>) -> Self {
+        let mut a = of.air();
+        a.waiting += 1;
+        let since = a.landed;
+        while a.out && !of.is_stuck() {
+            a = of.wait(a);
+        }
+        Turn { of, since }
+    }
+}
+
+impl<D: Disk> Drop for Turn<'_, D> {
+    fn drop(&mut self) {
+        let mut a = self.of.air();
+        a.waiting -= 1;
+        if self.since < a.landed {
+            a.old -= 1;
+        }
+        let last = a.old == 0;
+        drop(a);
+        if last {
+            self.of.news.notify_all();
+        }
+    }
+}
+
+/// The one flush that is out; dropped when the device is back. A panic in it loses the device.
+struct Out<'a, D: Disk> {
+    of: &'a Inner<D>,
+    back: bool,
+}
+
+impl<D: Disk> Drop for Out<'_, D> {
+    fn drop(&mut self) {
+        if !self.back {
+            self.of.stuck.store(true, Ordering::Release);
+        }
+        let mut a = self.of.air();
+        a.out = false;
+        a.landed += 1;
+        a.old = a.waiting;
+        drop(a);
+        self.of.news.notify_all();
+    }
+}
+
+/// Sets `stuck` when it is dropped before the call is done. The gate's own poison does not say so when the thread was unwinding already.
+struct Call<'a> {
+    stuck: &'a AtomicBool,
+    done: bool,
+}
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.stuck.store(true, Ordering::Release);
+        }
+    }
 }
 
 impl<D: Disk> Inner<D> {
-    fn pass<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
-        let mut busy = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        if *busy {
+    /// Runs `f` with the gate held by the caller.
+    fn call<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
+        if self.stuck.load(Ordering::Acquire) {
             return Err(Error::Closed);
         }
-        *busy = true;
+        let mut c = Call { stuck: &self.stuck, done: false };
         let r = f(&self.db);
-        *busy = false;
+        c.done = true;
+        r
+    }
+
+    fn is_stuck(&self) -> bool {
+        self.stuck.load(Ordering::Acquire)
+    }
+
+    fn air(&self) -> MutexGuard<'_, Air> {
+        self.air.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait<'a>(&self, a: MutexGuard<'a, Air>) -> MutexGuard<'a, Air> {
+        self.news.wait(a).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A commit, not yet durable; `wrote`, unless it changes nothing. Returns how many there are with it.
+    fn append(&self, wrote: bool, f: impl FnOnce() -> Result<(), Error>) -> Result<u64, Error> {
+        let _turn = Turn::wait(self);
+        let mut a = self.air();
+        // another flush may have begun since: `air` is held from here on, so none begins now
+        while a.out && !self.is_stuck() {
+            a = self.wait(a);
+        }
+        self.pass(|_| f())?;
+        a.commits += u64::from(wrote);
+        Ok(a.commits)
+    }
+
+    /// Returns when the first `n` commits are durable; without `n`, when all are that there are now. If not this thread, another flushes.
+    fn settle(&self, n: Option<u64>) -> Result<(), Error> {
+        let mut a = self.air();
+        let n = n.unwrap_or(a.commits);
+        loop {
+            if a.durable >= n {
+                return Ok(());
+            }
+            if a.failed || self.is_stuck() {
+                return Err(Error::Io);
+            }
+            if !a.out && a.old == 0 {
+                break;
+            }
+            a = self.wait(a);
+        }
+        a.out = true;
+        let all = a.commits;
+        drop(a);
+        let mut out = Out { of: self, back: false };
+        let r = match self.pass(|db| db.depart()) {
+            Ok(shared::Departed::Done(_)) => Ok(()),
+            Ok(shared::Departed::Out(f)) => {
+                let f = f.flush();
+                self.pass(|_| f.land().map(|_| ()))
+            },
+            Err(e) => Err(e),
+        };
+        out.back = true;
+        let mut a = self.air();
+        if r.is_err() {
+            a.failed = true;
+            return Err(Error::Io);
+        }
+        a.durable = all;
+        Ok(())
+    }
+
+    /// A call that nothing else may run beside.
+    fn pass<R>(&self, f: impl FnOnce(&shared::Shared<D>) -> Result<R, Error>) -> Result<R, Error> {
+        let _g = self.gate.write().unwrap_or_else(PoisonError::into_inner);
+        self.call(f)
+    }
+
+    /// A read, beside any others. `f` must take the lock in `shared` only for reading, or it would spin until the others are done.
+    fn pass_read<R>(&self, mut f: impl FnMut() -> Result<R, Error>) -> Result<R, Error> {
+        let mut once = || {
+            let _g = self.gate.read().unwrap_or_else(PoisonError::into_inner);
+            self.call(|_| f())
+        };
+        let mut r = once();
+        while matches!(r, Err(Error::Busy)) {
+            let _turn = Turn::wait(self);
+            r = once();
+        }
         r
     }
 }
@@ -54,17 +232,28 @@ impl<D: Disk> Clone for Db<D> {
 
 impl<D: Disk> Db<D> {
     pub fn new(db: Database<D>) -> Result<Self, Error> {
-        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: Mutex::new(false) })))
+        Ok(Db(Arc::new(Inner { db: shared::Shared::new(db)?, gate: RwLock::new(()), air: Mutex::new(Air { commits: 1, ..Air::default() }), news: Condvar::new(), stuck: AtomicBool::new(false) })))
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn set_cache(&self, pages: usize) {
+        let _ = self.0.pass_read(|| {
+            self.0.db.set_cache(pages);
+            Ok(())
+        });
     }
 
     pub fn begin(&self) -> Result<Txn<D>, Error> {
         let t = self.0.pass(|db| db.begin().map_err(|f| f.why))?;
-        Ok(Txn { txn: Some(t), db: self.0.clone() })
+        Ok(Txn { txn: Some(t), wrote: false, db: self.0.clone() })
     }
 
     /// `Ok`: every commit so far survives any crash.
     pub fn sync(&self) -> Result<(), Error> {
-        self.0.pass(|db| db.sync().map(|_| ()))
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        self.0.settle(None)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -76,6 +265,7 @@ impl<D: Disk> Db<D> {
 pub struct Txn<D: Disk> {
     /// `None` once it has ended.
     txn: Option<shared::Txn<D>>,
+    wrote: bool,
     db: Arc<Inner<D>>,
 }
 
@@ -85,25 +275,33 @@ impl<D: Disk> Txn<D> {
         self.db.pass(|_| t.as_mut().map_or(Err(Error::NoTxn), f))
     }
 
+    /// A read: any number run at once, whatever their transactions. Every other call waits for them, and they for it.
+    fn read<R>(&mut self, mut f: impl FnMut(&mut shared::Txn<D>) -> Result<R, Error>) -> Result<R, Error> {
+        let t = &mut self.txn;
+        self.db.pass_read(|| t.as_mut().map_or(Err(Error::NoTxn), &mut f))
+    }
+
     pub fn get(&mut self, k: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        self.call(|t| t.get(k))
+        self.read(|t| t.read(k))
     }
 
     /// The entries of `[lo, hi)`, in key order; no upper bound when `hi` is `None`.
     pub fn scan(&mut self, lo: &[u8], hi: Option<&[u8]>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Error> {
-        self.call(|t| t.scan(lo, hi))
+        self.read(|t| t.read_scan(lo, hi))
     }
 
     /// The first entry at or after `from`.
     pub fn seek(&mut self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, Error> {
-        self.call(|t| t.seek(from))
+        self.read(|t| t.read_seek(from))
     }
 
     pub fn put(&mut self, k: &[u8], v: &[u8]) -> Result<(), Error> {
+        self.wrote = true;
         self.call(|t| t.put(k, v))
     }
 
     pub fn delete(&mut self, k: &[u8]) -> Result<(), Error> {
+        self.wrote = true;
         self.call(|t| t.delete(k))
     }
 
@@ -112,15 +310,23 @@ impl<D: Disk> Txn<D> {
         self.db.pass(|_| t.take().map_or(Err(Error::NoTxn), f))
     }
 
-    /// Commits durably. `Conflict`: run the transaction again. `Io`: open the database again to see whether it is there.
+    fn append(&mut self) -> Result<u64, Error> {
+        let t = &mut self.txn;
+        self.db.append(self.wrote, || t.take().map_or(Err(Error::NoTxn), |t| t.commit_lazy().map(|_| ()).map_err(|f| f.why)))
+    }
+
+    /// Commits durably, and with it all that it read: others see a commit while the drive still works on it, so what a transaction read is sure
+    /// to survive a crash only when its own `commit` has returned `Ok`, though it wrote nothing. `Conflict`: run the transaction again. `Io`:
+    /// open the database again to see whether it is there.
     pub fn commit(mut self) -> Result<(), Error> {
-        self.end(|t| t.commit().map(|_| ()).map_err(|f| f.why))
+        let n = self.append()?;
+        self.db.settle(Some(n))
     }
 
     /// Commits, durable from the next `sync` or `commit` that returns `Ok`. Until then it is in this process's memory: lost when
     /// that ends, however it ends, unless the last clone of the database is dropped before, which syncs.
     pub fn commit_lazy(mut self) -> Result<(), Error> {
-        self.end(|t| t.commit_lazy().map(|_| ()).map_err(|f| f.why))
+        self.append().map(|_| ())
     }
 
     pub fn abort(mut self) -> Result<(), Error> {

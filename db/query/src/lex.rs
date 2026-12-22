@@ -59,6 +59,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Else)
     } else if w == b"end"@ {
         Some(K::End)
+    } else if w == b"exists"@ {
+        Some(K::Exists)
     } else if w == b"false"@ {
         Some(K::False)
     } else if w == b"from"@ {
@@ -417,6 +419,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Else)
     } else if same(s, b"end") {
         Some(K::End)
+    } else if same(s, b"exists") {
+        Some(K::Exists)
     } else if same(s, b"false") {
         Some(K::False)
     } else if same(s, b"from") {

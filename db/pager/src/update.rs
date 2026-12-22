@@ -246,6 +246,10 @@ impl Tree {
         }
         let b = low_block_exec(t, e);
         let c = duo.read(b)?;
+        // an old block here would vouch for old pages; an open of a known file does not look at the tables
+        if get_word(&c, 1022) != e {
+            return Err(PageError::Corrupt);
+        }
         self.cache.put(t, &c);
         Ok(c)
     }
@@ -1609,7 +1613,7 @@ impl Tree {
             i += 1;
         }
         let ghost lows = Seq::new(low_count(n as int) as nat, |t: int| blank());
-        Tree { n, top: blank_exec(), mids, lows: Ghost(lows), cache: Cache::new(Ghost(clean_lows(lows, faulty))) }
+        Tree { n, top: blank_exec(), mids, lows: Ghost(lows), cache: Cache::new(PAGES, Ghost(clean_lows(lows, faulty))) }
     }
 
     /// The tables become those of `d`; `ws` are the tables of pages that differ.
@@ -1808,7 +1812,7 @@ impl Tree {
             }
             i += 1;
         }
-        Ok((Tree { n, top, mids, lows: Ghost(Seq::empty()), cache: Cache::new(Ghost(clean_lows(Seq::empty(), duo.faulty()))) }, Ghost(mr)))
+        Ok((Tree { n, top, mids, lows: Ghost(Seq::empty()), cache: Cache::new(PAGES, Ghost(clean_lows(Seq::empty(), duo.faulty()))) }, Ghost(mr)))
     }
 }
 
@@ -1938,6 +1942,7 @@ pub fn renew<D: Disk>(
         open_to(q, 1 + old(duo).n(), was.maps(), was.n as int, n as int, Map::empty()),
     ensures
         along(*old(duo), *final(duo), d0, q),
+        calls(old(duo).dev(), final(duo).dev()) <= low_count(was.n as int) + mid_count(n as int) + 1,
         r is Err ==> old(duo).faulty() || lost_low(old(duo).file(), was.maps(), was.n as int),
         r is Ok ==> !final(duo).dead(),
         r matches Ok((t, a, r1)) ==> {
@@ -1999,6 +2004,7 @@ pub fn renew<D: Disk>(
             open_to(q, 1 + o.n(), om, n0, n as int, Map::empty()),
             !duo.dead(),
             along(o, *duo, d0, q),
+            calls(o.dev(), duo.dev()) <= t,
             lens(duo.file(), o.count()),
             but(v0, duo.file(), w),
             dm.inv(),
@@ -2099,6 +2105,9 @@ pub fn renew<D: Disk>(
             assert(b.mids@[s]@ == b.maps().mids[s]);
         }
     }
+    proof {
+        lemma_fewer(dm@, mid_count(n as int) as nat);
+    }
     let r = put_mids(duo, &b, was, dm, g, Ghost(vl), Ghost(nl), Ghost(d0), Ghost(q));
     match r {
         Err(_) => Err(PageError::Io),
@@ -2108,7 +2117,7 @@ pub fn renew<D: Disk>(
                 lemma_but_trans(v0, f2, duo.file(), w);
             }
             b.take(d);
-            b.cache = Cache::new(Ghost(clean_lows(b.lows@, duo.faulty())));
+            b.cache = Cache::new(PAGES, Ghost(clean_lows(b.lows@, duo.faulty())));
             let ghost a = Maps { top: om.top, mids: om.mids, lows: al };
             proof {
                 assert forall|s: int| 0 <= s < mid_count(n0) implies is_at(r1, mid_block(s, a.mid_ver(s) as int), a.mid_ver(s), #[trigger] a.mids[s]) by {

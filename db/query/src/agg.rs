@@ -6,6 +6,8 @@ use crate::sem::*;
 use crate::sort::*;
 use crate::val::*;
 use core::cmp::Ordering;
+use crate::meter::Room;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
@@ -148,17 +150,19 @@ proof fn lemma_new_value(b: Seq<SRow>, d: Seq<bool>, i: int)
 }
 
 /// `sem::count_distinct` of the column, by a sort of a copy.
-fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>) -> (r: usize)
+fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: usize)
     requires
+        old(p).n() >= hi - lo,
         lo <= hi <= rs@.len(),
         wide(rs@, w),
         c < w,
     ensures
+        final(p).n() == old(p).n(),
         r == count_distinct(column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
         old(t).n() <= final(t).n() <= old(t).n() + sort_cost((hi - lo) as nat) + (hi - lo),
 {
     let ghost vs = column(rows(rs@).skip(lo as int).take(hi - lo), c as int);
-    let mut one: Vec<Row> = Vec::new();
+    let mut one: Pile<Row> = Pile::new();
     let mut i = lo;
     while i < hi
         invariant
@@ -167,6 +171,8 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
             c < w,
             wide(one@, 1),
             one@.len() == i - lo,
+            p.n() == old(p).n() - (i - lo),
+            old(p).n() >= hi - lo,
             vs == column(rows(rs@).skip(lo as int).take(hi - lo), c as int),
             forall|j: int| 0 <= j < i - lo ==> #[trigger] one@[j]@[0]@ == vs[j],
         decreases hi - i,
@@ -175,7 +181,7 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
         assert(vs[i - lo] == rs@[i as int]@[c as int]@);
         let mut r: Row = Vec::new();
         r.push(rs[i][c].copy());
-        one.push(r);
+        one.push(r, Tracked(p));
         i += 1;
     }
     assert(rows(one@) =~= singles(vs)) by {
@@ -226,12 +232,16 @@ fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize,
                 assert(column(b.take(0), 0) =~= Seq::empty());
             }
         }
-        if !matches!(s[i][0], Val::Null) && (i == 0 || !t.same_key(&s[i], &s[i - 1], 1)) {
+        if !matches!(s.at(i)[0], Val::Null) && (i == 0 || !t.same_key(s.at(i), s.at(i - 1), 1)) {
             n += 1;
         }
         i += 1;
     }
     assert(b.take(i as int) =~= b);
+    let Tracked(q) = s.free();
+    proof {
+        p.join(q);
+    }
     n
 }
 
@@ -298,12 +308,14 @@ fn count_out(n: usize) -> (r: Result<Value, SqlErr>)
 }
 
 /// `f` over column `c` of the rows `lo..hi`; `t` counts what `aggs_cost` says.
-fn agg_exec(t: &mut Tally, f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>) -> (r: Result<Value, SqlErr>)
+fn agg_exec(t: &mut Tally, f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Value, SqlErr>)
     requires
+        f == AggFn::CountDistinct ==> old(p).n() >= hi - lo,
         lo <= hi <= rs@.len(),
         wide(rs@, w),
         c < w,
     ensures
+        final(p).n() == old(p).n(),
         resv(r) == aggregate(f, column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
         old(t).n() <= final(t).n() <= old(t).n() + if f == AggFn::CountDistinct {
             sort_cost((hi - lo) as nat) + (hi - lo)
@@ -312,7 +324,7 @@ fn agg_exec(t: &mut Tally, f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usi
         },
 {
     match f {
-        AggFn::CountDistinct => count_out(distinct_values(t, rs, lo, hi, c, Ghost(w))),
+        AggFn::CountDistinct => count_out(distinct_values(t, rs, lo, hi, c, Ghost(w), Tracked(p))),
         _ => aggregate_exec(f, rs, lo, hi, c, Ghost(w)),
     }
 }
@@ -425,12 +437,14 @@ proof fn lemma_agg_cols_err(key: SRow, rs: Seq<SRow>, ng: int, fns: Seq<AggFn>, 
 }
 
 /// The group's row for the rows `lo..hi`; its key is the first `ng` columns of row `lo`.
-fn agg_row_exec(c: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Row, SqlErr>)
+fn agg_row_exec(c: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Row, SqlErr>)
     requires
+        old(p).n() >= aggs_held(fns@, (hi - lo) as nat),
         lo <= hi <= rs@.len(),
         ng > 0 ==> lo < hi,
         wide(rs@, ng as nat + fns@.len()),
     ensures
+        final(p).n() == old(p).n(),
         rowv(r) == agg_cols(
             if ng == 0 {
                 Seq::empty()
@@ -483,6 +497,8 @@ fn agg_row_exec(c: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, f
                 rows(rs@)[lo as int].take(ng as int)
             },
             out@.len() == ng + k,
+            p.n() == old(p).n(),
+            old(p).n() >= aggs_held(fns@, (hi - lo) as nat),
             old(c).n() <= c.n() <= old(c).n() + aggs_cost(fns@.take(k as int), (hi - lo) as nat),
             agg_cols(key, g, ng as int, fns@.take(k as int)) == Ok::<SRow, SqlErr>(vals(out@)),
         decreases fns@.len() - k,
@@ -497,7 +513,7 @@ fn agg_row_exec(c: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, f
             }
         }
         // ng + k is out.len()
-        match agg_exec(c, fns[k], rs, lo, hi, out.len(), Ghost(w)) {
+        match agg_exec(c, fns[k], rs, lo, hi, out.len(), Ghost(w), Tracked(p)) {
             Ok(v) => {
                 let ghost prev = out@;
                 out.push(v);
@@ -550,12 +566,14 @@ pub fn same_key(a: &Row, b: &Row, ng: usize) -> (r: bool)
     true
 }
 
-fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
+fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
+        old(p).n() >= rs@.len() + aggs_held(fns@, rs@.len()),
         ng > 0,
         wide(rs@, ng as nat + fns@.len()),
     ensures
         old(c).n() <= final(c).n() <= old(c).n() + rs@.len() + aggs_cost(fns@, rs@.len()),
+        final(p).n() == old(p).n() - if r is Ok { r->Ok_0@.len() } else { 0 },
         r matches Ok(v) ==> v@.len() <= rs@.len(),
         match r {
             Ok(v) => groups(Seq::empty(), rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(
@@ -567,7 +585,7 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
 {
     let ghost s = rows(rs@);
     let ghost w = ng as nat + fns@.len();
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
     let mut lo = 0;
     assert(s.skip(0) =~= s);
     assert(rows(out@) =~= Seq::empty());
@@ -580,6 +598,8 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
             wide(rs@, w),
             wide(out@, w),
             out@.len() <= lo,
+            p.n() == old(p).n() - out@.len(),
+            old(p).n() >= rs@.len() + aggs_held(fns@, rs@.len()),
             old(c).n() <= c.n() <= old(c).n() + lo + aggs_cost(fns@, lo as nat),
             groups(rows(out@), s.skip(lo as int), ng as int, fns@) == groups(Seq::empty(), s, ng as int, fns@),
         decreases rs@.len() - lo,
@@ -621,13 +641,19 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
             lemma_aggs_add(fns@, lo as nat, (hi - lo) as nat);
             lemma_aggs_add(fns@, hi as nat, (rs@.len() - hi) as nat);
         }
-        match agg_row_exec(c, rs, lo, hi, ng, fns) {
+        match agg_row_exec(c, rs, lo, hi, ng, fns, Tracked(p)) {
             Ok(x) => {
                 let ghost prev = out@;
-                out.push(x);
+                out.push(x, Tracked(p));
                 assert(rows(out@) =~= rows(prev).push(vals(x@)));
             },
-            Err(e) => return Err(e),
+            Err(e) => {
+                let Tracked(q) = out.free();
+                proof {
+                    p.join(q);
+                }
+                return Err(e);
+            },
         }
         lo = hi;
     }
@@ -661,12 +687,15 @@ pub open spec fn group_most(n: nat, ng: int) -> nat {
     }
 }
 
-pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
+/// The rows `rs` go: their places are among those that `p` has afterwards.
+pub fn group_rows_exec(c: &mut Tally, rs: Pile<Row>, ng: usize, fns: &Vec<AggFn>, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
+        old(p).n() >= group_most(rs@.len(), ng as int) + aggs_held(fns@, rs@.len()),
         wide(rs@, ng as nat + fns@.len()),
     ensures
         old(c).n() <= final(c).n() <= old(c).n() + group_cost(rs@.len(), ng as int) + aggs_cost(fns@, rs@.len()),
         r matches Ok(v) ==> v@.len() <= group_most(rs@.len(), ng as int),
+        final(p).n() == old(p).n() + rs@.len() - if r is Ok { r->Ok_0@.len() } else { 0 },
         match r {
             Ok(v) => group_rows(rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, ng as nat + fns@.len()),
             Err(e) => group_rows(rows(rs@), ng as int, fns@) == Err::<Seq<SRow>, SqlErr>(e),
@@ -675,10 +704,15 @@ pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>)
     if ng == 0 {
         let n = rs.len();
         assert(rows(rs@).skip(0).take(n as int) =~= rows(rs@));
-        match agg_row_exec(c, &rs, 0, n, 0, fns) {
+        let x = agg_row_exec(c, rs.all(), 0, n, 0, fns, Tracked(p));
+        let Tracked(q) = rs.free();
+        proof {
+            p.join(q);
+        }
+        match x {
             Ok(x) => {
-                let mut out: Vec<Row> = Vec::new();
-                out.push(x);
+                let mut out: Pile<Row> = Pile::new();
+                out.push(x, Tracked(p));
                 assert(rows(out@) =~= seq![vals(x@)]);
                 Ok(out)
             },
@@ -696,7 +730,12 @@ pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>)
         }
         assert(desc@ =~= Seq::new(ng as nat, |i: int| false));
         let s = sort_exec(c, rs, &desc, Ghost(ng as nat + fns@.len()));
-        groups_exec(c, &s, ng, fns)
+        let r = groups_exec(c, s.all(), ng, fns, Tracked(p));
+        let Tracked(q) = s.free();
+        proof {
+            p.join(q);
+        }
+        r
     }
 }
 

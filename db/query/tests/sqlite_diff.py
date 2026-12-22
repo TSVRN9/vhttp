@@ -23,7 +23,33 @@ def text():
     return rnd.choice(TEXTS if rnd.random() < 0.8 else LONG)
 
 
+def source(depth):
+    """FROM and WHERE of a subquery, and its INT and TEXT columns."""
+    t = rnd.choice("tuv")
+    ints, texts = [c for c in COLS[t] if c != "c"], [c for c in COLS[t] if c == "c"]
+    return f"FROM {t}{f' WHERE {cond(ints, texts, max(depth - 1, 0))}' if rnd.random() < 0.7 else ''}", ints, texts
+
+
+def one_value(depth):
+    """A subquery of one row: SQLite takes the first of several, which is an error here."""
+    f, ints, _ = source(depth)
+    if rnd.random() < 0.5:
+        return f"(SELECT {rnd.choice(['MAX', 'MIN', 'SUM', 'COUNT'])}({rnd.choice(ints)}) {f})"
+    return f"(SELECT {num(ints, 1)} {f} ORDER BY a LIMIT 1)"
+
+
+def many(depth, text=False):
+    f, ints, texts = source(depth)
+    while text and not texts:
+        f, ints, texts = source(depth)
+    e = "c" if text else num(ints, 1)
+    d = rnd.choice(["", "", "DISTINCT "])
+    return f"(SELECT {d}{e} {f}{rnd.choice(['', '' if d else ' ORDER BY a LIMIT 3'])})"
+
+
 def num(cols, depth=2):
+    if depth > 1 and rnd.random() < 0.06:
+        return one_value(depth - 1)
     k = rnd.randrange(8 if depth else 3)
     if k == 0:
         return str(rnd.randrange(-3, 7))
@@ -60,6 +86,13 @@ def pattern():
 
 
 def cond(cols, texts, depth=3):
+    if depth > 0 and rnd.random() < 0.12:
+        no = rnd.choice(["", "NOT "])
+        if rnd.random() < 0.3:
+            return f"{no}EXISTS (SELECT {rnd.choice(['*', '1', 'a'])} {source(depth - 1)[0]})"
+        if texts and rnd.random() < 0.4:
+            return f"{rnd.choice(texts)} {no}IN {many(depth - 1, True)}"
+        return f"{operand(cols)} {no}IN {many(depth - 1)}"
     k = rnd.randrange(9 if depth else 4)
     if k == 8:
         no = rnd.choice(["", "NOT "])

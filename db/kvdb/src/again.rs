@@ -242,12 +242,14 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
     requires
         old(db).inv(),
         !old(db).dead(),
+        old(db).lent() is None,
         old(db).active(t as nat),
         is_rel(old(db).seen(t as nat)),
         is_script(l@, s),
     ensures
         final(db).inv(),
         !final(db).dead(),
+        final(db).lent() is None,
         final(db).active(t as nat),
         rest(final(db), t as nat) == rest(old(db), t as nat),
         within(old(toll)@, final(toll)@, s.len(), run_cost(rel(old(db).seen(t as nat)), s)),
@@ -271,6 +273,7 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
             i <= l@.len(),
             db.inv(),
             !db.dead(),
+            db.lent() is None,
             db.active(t as nat),
             rest(db, t as nat) == rest(old(db), t as nat),
             is_rel(db.seen(t as nat)),

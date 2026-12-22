@@ -820,7 +820,7 @@ pub open spec fn writing<D: Disk>(o: Duo<D>, rs1: Records, a0: Maps, sure: bool)
 }
 
 /// Tables read from blocks that read otherwise only where nothing was are the same.
-proof fn lemma_loaded(a: Maps, v: PagesView, mr: Pgs, was: Tree, n: int, faulty: bool)
+pub proof fn lemma_loaded(a: Maps, v: PagesView, mr: Pgs, was: Tree, n: int, faulty: bool)
     requires
         a.held(v.pages, n),
         0 <= n <= page_count(v.pages.len() as int),
@@ -905,6 +905,32 @@ proof fn lemma_lost_same(v: PagesView, a: Maps, b: Maps, n: int)
         let t = choose|t: int| 0 <= t < low_count(n) && #[trigger] lost(v, low_block(t, b.low_ver(t) as int), b.low_ver(t));
         assert(a.low_ver(t) == b.low_ver(t));
         assert(lost(v, low_block(t, a.low_ver(t) as int), a.low_ver(t)));
+    }
+}
+
+/// The tables the root led to are durable once everything found is.
+pub proof fn lemma_still_rests<D: Disk>(o: Duo<D>, e: Duo<D>, m: Media, a0: Maps)
+    requires
+        begun(o, m, true),
+        rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int),
+        e.inv(),
+        !e.dead(),
+        e.count() == o.count(),
+        e.file().pages == o.file().pages,
+        forall|p: int| 0 <= p < o.count() && o.file().settled[p] ==> #[trigger] e.file().settled[p],
+    ensures
+        rests(a0, e.file(), root_pages(o.log()@.synced[0], o.n() as int)),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    let c = root_pages(o.log()@.synced[0], o.n() as int);
+    o.lemma_quiet();
+    e.lemma_quiet();
+    lemma_rooted_pages(o.log()@.synced, a0, o.file().pages, o.n() as int, m.may.len() as int);
+    lemma_inside(o.count() as int, c);
+    assert forall|b: int| #[trigger] a0.uses(c, b) implies e.file().settled[b] by {
+        lemma_used_some(a0, o.file().pages, c, b);
+        assert(o.file().settled[b]);
     }
 }
 

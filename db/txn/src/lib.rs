@@ -5,6 +5,7 @@
 pub mod batch;
 pub mod db;
 pub mod handle;
+pub mod heard;
 pub mod history;
 pub mod key;
 pub mod mem;

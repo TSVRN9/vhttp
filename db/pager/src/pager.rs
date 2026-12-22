@@ -364,6 +364,70 @@ impl<D: Disk> Pager<D> {
         self.vol.dead()
     }
 
+    /// The device, while it is lent (`Vol::lent`).
+    pub closed spec fn lent(&self) -> Option<Loan<D>> {
+        self.vol.lent()
+    }
+
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
+    pub fn keep(&self, pages: usize) {
+        self.vol.keep(pages)
+    }
+
+    pub fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    {
+        self.vol.is_lent()
+    }
+
+    /// All that is said of a store but whether its device is lent.
+    pub open spec fn like(&self, o: &Self) -> bool {
+        &&& self.pgs() == o.pgs()
+        &&& self.safe() == o.safe()
+        &&& self.hist() == o.hist()
+        &&& self.dev() == o.dev()
+        &&& self.dead() == o.dead()
+        &&& self.faulty() == o.faulty()
+        &&& self.meta() == o.meta()
+        &&& self.free_list() == o.free_list()
+        &&& self.now() == o.now()
+        &&& self.clean() == o.clean()
+        &&& self.room() == o.room()
+        &&& self.pending() == o.pending()
+        &&& self.held() == o.held()
+        &&& self.log_blocks() == o.log_blocks()
+    }
+
+    /// Lets go of the device for a flush, if any commit waits for one (`Vol::lend`).
+    pub fn lend(&mut self) -> (r: Option<Loan<D>>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).lent() is None,
+        ensures
+            final(self).inv(),
+            final(self).like(old(self)),
+            r is None ==> *final(self) == *old(self) && final(self).safe() == trim(final(self).pgs()),
+            r matches Some(l) ==> l.inv() && final(self).lent() == Some(l) && l.dev() == final(self).dev(),
+    {
+        let r = self.vol.lend();
+        proof {
+            self.vol.lemma_idle();
+        }
+        r
+    }
+
+    pub proof fn lemma_lent(&self)
+        requires
+            self.inv(),
+            self.lent() is Some,
+        ensures
+            !self.dead(),
+    {
+        self.vol.lemma_lent();
+    }
+
     /// The device may fail. The same over a store's whole life.
     pub closed spec fn faulty(&self) -> bool {
         self.vol.faulty()
@@ -514,6 +578,8 @@ impl<D: Disk> Pager<D> {
 
     /// The device, given back.
     pub fn into_dev(self) -> (r: D)
+        requires
+            self.lent() is None,
         ensures
             r@ == self.dev(),
     {
@@ -532,6 +598,7 @@ impl<D: Disk> Pager<D> {
             old(self).inv(),
             !old(self).dead(),
         ensures
+            final(self).lent() == old(self).lent(),
             final(self).inv(),
             !final(self).dead(),
             final(self).pgs() == old(self).pgs(),
@@ -568,8 +635,9 @@ impl<D: Disk> Pager<D> {
             id < self.pgs().len(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.now()[id as int] matches Some(x) ==> d@ == x),
-            r matches Err(e) ==> e is Read || e is Corrupt,
-            self.now()[id as int] is Some && r is Err ==> self.faulty(),
+            r matches Err(e) ==> e is Read || e is Corrupt || e is Busy,
+            r matches Err(e) ==> e is Busy ==> self.lent() is Some,
+            self.now()[id as int] is Some && r is Err ==> self.faulty() || self.lent() is Some,
     {
         assert(self.now()[id as int] == or(at(self.dirty@, id as int), self.pgs()[id as int]));
         if let Some(d) = self.dirty.get(id) {
@@ -621,6 +689,7 @@ impl<D: Disk> Pager<D> {
             old(self).inv(),
             !old(self).dead(),
         ensures
+            final(self).lent() == old(self).lent(),
             final(self).inv(),
             !final(self).dead(),
             final(self).clean(),
@@ -652,7 +721,9 @@ impl<D: Disk> Pager<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
@@ -731,7 +802,9 @@ impl<D: Disk> Pager<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
+            final(self).lent() is None,
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
@@ -763,6 +836,44 @@ impl<D: Disk> Pager<D> {
         r
     }
 
+    /// The device is back, and every commit durable if the flush worked.
+    pub fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, Ghost(from): Ghost<Loan<D>>)
+        requires
+            old(self).inv(),
+            old(self).lent() == Some(from),
+            from.flushed(&l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            final(self).lent() is None,
+            final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
+            steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
+            r is Ok ==> old(self).room().synced(final(self).room()),
+            final(self).room().spare == old(self).room().spare,
+            final(self).room().log == old(self).room().log,
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).clean() == old(self).clean()
+                &&& final(self).pgs() == old(self).pgs()
+                &&& final(self).safe() == trim(old(self).pgs())
+                &&& final(self).meta() == old(self).meta()
+                &&& final(self).free_list() == old(self).free_list()
+                &&& final(self).live() == old(self).live()
+            },
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    {
+        proof {
+            self.vol.lemma_lent();
+            lemma_formed_whole(self.vol.pgs(), self.m0, self.fl0@);
+        }
+        self.vol.land(l, r, Ghost(from));
+        proof {
+            self.vol.lemma_idle();
+        }
+    }
+
     /// With no transaction under way on a volume in the committed state `m`, `fl`.
     fn fresh(vol: Vol<D>, m: Meta, Ghost(fl): Ghost<Seq<u64>>) -> (p: Self)
         requires
@@ -770,7 +881,9 @@ impl<D: Disk> Pager<D> {
             !vol.dead(),
             vol.idle(),
             formed(vol.pgs(), m, fl),
+            vol.lent() is None,
         ensures
+            p.lent() is None,
             p.inv(),
             !p.dead(),
             p.clean(),
@@ -811,6 +924,7 @@ impl<D: Disk> Pager<D> {
             r matches Ok(p) ==> {
                 &&& p.inv()
                 &&& !p.dead()
+                &&& p.lent() is None
                 &&& p.live() == Map::<u64, Seq<u8>>::empty()
                 &&& steps(dev@, p.dev(), any())
                 &&& p.clean()
@@ -858,15 +972,18 @@ impl<D: Disk> Pager<D> {
             r matches Ok(p) ==> {
                 &&& p.inv()
                 &&& !p.dead()
+                &&& p.lent() is None
                 &&& p.clean()
                 &&& p.safe() == trim(p.pgs())
                 &&& after_crash(dev@.media, Some(trim(p.pgs())))
                 &&& p.faulty() == dev@.faulty
                 &&& steps(dev@, p.dev(), any())
+                &&& calls(dev@, p.dev()) <= open_calls(p.room().log as int, dev@.blocks() as int)
                 &&& unhurt(dev@, p.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& unhurt(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
@@ -879,7 +996,7 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_readable(m0);
         }
-        let vol = Vol::open(dev)?;
+        let vol = Vol::open(dev, true)?;
         let n = vol.len();
         let ghost s = vol.pgs();
         let ghost (m, fl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl);
@@ -891,7 +1008,13 @@ impl<D: Disk> Pager<D> {
         }
         let d = match vol.read(0) {
             Ok(d) => d,
-            Err(why) => return Err(NotOpened { why, dev: vol.into_dev() }),
+            Err(why) => {
+                proof {
+                    let cap = vol.cap() as int;
+                    assert(calls(dev@, vol.dev()) <= open_calls(cap, dev@.blocks() as int));
+                }
+                return Err(NotOpened { why, dev: vol.into_dev() });
+            },
         };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),
@@ -911,6 +1034,7 @@ impl<D: Disk> Pager<D> {
             r matches Ok((p, av)) ==> {
                 &&& p.inv()
                 &&& !p.dead()
+                &&& p.lent() is None
                 &&& p.clean()
                 &&& p.safe() == trim(p.pgs())
                 &&& p.faulty() == dev@.faulty
@@ -936,7 +1060,7 @@ impl<D: Disk> Pager<D> {
                 lemma_readable(d0.media);
             }
         }
-        let mut vol = Vol::open(dev)?;
+        let mut vol = Vol::open(dev, false)?;
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {
@@ -1144,7 +1268,7 @@ impl<D: Disk> PageStore for Pager<D> {
     }
 
     open spec fn wf(&self) -> bool {
-        self.inv() && !self.dead()
+        self.inv() && !self.dead() && self.lent() is None
     }
 
     open spec fn pages(&self) -> Map<u64, Seq<u8>> {
@@ -1280,7 +1404,7 @@ impl<'a, D: Disk> Reader<'a, D> {
             r.wf(),
             r.pages() == p.live(),
             r.reads() == 0,
-            r.base() == p.faulty(),
+            r.base() == (p.faulty() || p.lent() is Some),
     {
         Reader { p, r: Ghost(0), w: Ghost(0) }
     }
@@ -1289,11 +1413,11 @@ impl<'a, D: Disk> Reader<'a, D> {
 impl<'a, D: Disk> PageStore for Reader<'a, D> {
     type Err = DbError;
 
-    /// Whether the device may fail.
+    /// Whether the device may fail, or is lent.
     type Base = bool;
 
     closed spec fn base(&self) -> bool {
-        self.p.faulty()
+        self.p.faulty() || self.p.lent() is Some
     }
 
     open spec fn faulty(b: bool) -> bool {

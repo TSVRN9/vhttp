@@ -107,6 +107,7 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
         Expr::Null => k(K::Null),
         Expr::Bool(b) => k(if b { K::True } else { K::False }),
         Expr::Param(n) => seq![Tok::Param(n)],
+        Expr::Sub(u, k) => seq![Tok::Sub(u, k)],
         Expr::Col(q, c) => y_col(q, c),
         Expr::Paren(x) => k(K::LParen) + y_expr(*x) + k(K::RParen),
         Expr::Not(x) => k(K::Not) + y_expr(*x),
@@ -449,6 +450,8 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
         SStmt::Begin => k(K::Begin),
         SStmt::Commit => k(K::Commit),
         SStmt::Rollback => k(K::Rollback),
+        // `parse_stmt::is_text`: it is said by more than one sequence of tokens
+        SStmt::With { .. } => Seq::empty(),
     }
 }
 
@@ -463,6 +466,7 @@ pub open spec fn wf_stmt(s: SStmt) -> bool {
         SStmt::Update { table, sets, wher } => sets.len() > 0 && wf_opt(wher) && forall|i: int|
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),
         SStmt::Delete { table, wher } => wf_opt(wher),
+        SStmt::With { .. } => false,
         _ => true,
     }
 }

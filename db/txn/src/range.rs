@@ -275,6 +275,73 @@ impl ReadSet {
             }
         }
     }
+
+    /// Adds what `o` holds.
+    pub fn join(&mut self, o: ReadSet)
+        requires
+            old(self).inv(),
+            o.inv(),
+        ensures
+            final(self).inv(),
+            final(self).view() == old(self).view().union(o.view()),
+    {
+        let ghost a = self.view();
+        let ghost s = o.spans@;
+        if self.spans.len() == 0 {
+            proof {
+                assert(a.union(o.view()) =~= o.view());
+            }
+            *self = o;
+            return;
+        }
+        let n = o.spans.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                o.inv(),
+                o.spans@ == s,
+                n == s.len(),
+                i <= n,
+                self.inv(),
+                forall|k: Bytes| #[trigger] self.view().contains(k) <==> a.contains(k) || held(s.take(i as int), k),
+            decreases n - i,
+        {
+            let r = o.spans.at(i);
+            self.add(KeyRange { lo: copy(&r.lo), hi: copy_opt(&r.hi) });
+            proof {
+                assert forall|k: Bytes| #[trigger] self.view().contains(k) <==> a.contains(k) || held(s.take(i + 1), k) by {
+                    lemma_held_next(s, i as int, k);
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert(s.take(s.len() as int) =~= s);
+            assert(self.view() =~= a.union(o.view()));
+        }
+    }
+}
+
+proof fn lemma_held_next(s: Seq<KeyRange>, j: int, k: Bytes)
+    requires
+        0 <= j < s.len(),
+    ensures
+        held(s.take(j + 1), k) <==> held(s.take(j), k) || s[j].has(k),
+{
+    let (p, q) = (s.take(j), s.take(j + 1));
+    if held(p, k) {
+        let i = choose|i: int| 0 <= i < p.len() && #[trigger] p[i].has(k);
+        assert(q[i].has(k));
+    }
+    if held(q, k) {
+        let i = choose|i: int| 0 <= i < q.len() && #[trigger] q[i].has(k);
+        if i < j {
+            assert(p[i].has(k));
+        }
+    }
+    if s[j].has(k) {
+        assert(q[j].has(k));
+    }
 }
 
 /// Upper ends climb.

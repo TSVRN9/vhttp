@@ -154,18 +154,19 @@ pub fn device(path: &Path) -> Result<(Dev, Tallies), String> {
     Ok(Counted::new(disk, log.min(u64::MAX - 1)))
 }
 
-/// The database a crash or an orderly end left. It must have been made by `create`, for tables: `Sql::open` relies on it.
-pub fn open(path: &Path) -> Result<(FileSql, Tallies), String> {
+/// The database a crash or an orderly end left. It must have been made by `create`, for tables: `Sql::open` relies on it. `check` reads
+/// every page in use first.
+pub fn open(path: &Path, check: bool) -> Result<(FileSql, Tallies), String> {
     let (dev, t) = device(path)?;
-    match Sql::open(dev) {
+    match if check { Sql::open_checked(dev) } else { Sql::open(dev) } {
         Ok(db) => Ok((db, t)),
         Err(_) => Err(at(path, "cannot be opened: the file is damaged or could not be read")),
     }
 }
 
-pub fn open_or_create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
+pub fn open_or_create(path: &Path, size: Size, check: bool) -> Result<(FileSql, Tallies), String> {
     if path.exists() {
-        open(path)
+        open(path, check)
     } else {
         create(path, size)
     }
