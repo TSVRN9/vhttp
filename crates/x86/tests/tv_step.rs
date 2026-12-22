@@ -24,7 +24,7 @@ fn steps_varint_len() {
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3; // rsp is `V_RSP`
-    let mut m = MS { g, fl, stk: Vec::new(), pc: 0xd1500 };
+    let mut m = MS { g, fl, stk: Vec::new(), pc: 0xd1500, log: vec![], x: vec![] };
     let (mut at, mut steps) = (0, 0);
     let mut refused = Vec::new();
     while at < VARINT_LEN.len() {
@@ -103,11 +103,11 @@ fn load_be64(ks: &[u64]) -> Vec<u64> {
         let t = bin(&mut a, Op::Lt, e, len, 8);
         fs.push(Fact { t, v: 1 });
     }
-    let gs = vec![Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1 }];
+    let gs = vec![Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1, x: false }];
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
     let mut g: Vec<usize> = (4..20).collect();
     g[4] = 3;
-    let mut m = MS { g, fl, stk: Vec::new(), pc: 0xb8b00 };
+    let mut m = MS { g, fl, stk: Vec::new(), pc: 0xb8b00, log: vec![], x: vec![] };
     let (mut at, mut refused, mut ret) = (0, Vec::new(), false);
     while at < LOAD_BE64.len() {
         let (i, l) = decode(&LOAD_BE64[at..], 0xb8b00 + at as u64).expect("decodes");
@@ -143,11 +143,11 @@ fn steps_a_compare_with_a_region_byte() {
         let mut a = Arena { ns: (0..20).map(Node::Var).collect() };
         let t = bin(&mut a, Op::Lt, 4 + 2, 4 + 6, 8);
         let fs = if bound { vec![Fact { t, v: 1 }] } else { Vec::new() };
-        let gs = vec![Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1 }];
+        let gs = vec![Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1, x: false }];
         let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
         let mut g: Vec<usize> = (4..20).collect();
         g[4] = 3;
-        let mut m = MS { g, fl, stk: Vec::new(), pc: 0x1000 };
+        let mut m = MS { g, fl, stk: Vec::new(), pc: 0x1000, log: vec![], x: vec![] };
         let (i, l) = decode(&[0x3a, 0x04, 0x17], 0x1000).expect("decodes");
         sym_step(&mut a, 64, &gs, &fs, &mut m, &i, l as u64).is_some()
     };

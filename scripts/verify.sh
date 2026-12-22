@@ -99,14 +99,22 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 # Gate demos: each cheap gate rejects its canned bad input.
 "$root/scripts/gate-demos.sh" || exit 1
 # Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.
-"$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
+# crates/x86's tests read the build ct-binary.sh made above: decode_all decodes its whole .text and the tv tests check rows of
+# it; diff runs the model against this CPU. Without objdump decode_all would skip, so it must be here.
+command -v objdump >/dev/null || { echo "verify.sh: missing tool: objdump" >&2; exit 1; }
+b=$root/target/ct-binary
+for f in release/os mir/mir-wire.json mir/mir-crypto.json; do
+    [ -s "$b/$f" ] || { echo "verify.sh: no $b/$f for crates/x86's tests" >&2; exit 1; }
+done
+X86_ELF="$b/release/os" TV_OS="$b/release/os" TV_MIR_DUMP="$b/mir/mir-wire.json" TV_MIR_CRYPTO="$b/mir/mir-crypto.json" \
+    "$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
 # Every present external client fetches (F13). (The test-floor history ratchet is retired, owner 2026-12-13: tests carry
 # no guarantee, rule 10; test-gate.sh still holds each crate to tools/test-floor.txt's current counts.)
 "$root/scripts/interop.sh" "$root" || exit 1
 # The static executable without libc (docs/x86/runtime.md) builds and imports nothing. The std build stays the shipped one.
 "$root/scripts/static-build.sh" || exit 1
 # Its byte routines, allocator, system-call wrappers and start-up code are the ones proved in crates/x86.
-X86_STATIC="$root/target/static/x86_64-unknown-linux-gnu/release/os-static" cargo test -q --release --locked --manifest-path "$root/Cargo.toml" -p x86 --test image || exit 1
+X86_STATIC="$root/target/static/x86_64-unknown-linux-gnu/release/os-static" cargo test -q --release --locked --manifest-path "$root/Cargo.toml" -p x86 --test image --test stack || exit 1
 # The tree must still be the one the run started on: an edit or a commit made mid-run leaves the clean line unearned.
 "$root/scripts/clean-tree.sh" "$root" "$head" || {
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1

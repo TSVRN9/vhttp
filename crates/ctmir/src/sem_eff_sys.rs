@@ -5,7 +5,7 @@
 //! The exchange (`IoCall`, `IoRet`) has only what the program hands over and what is delivered. A buffer past the
 //! delivered bytes may hold anything afterwards (`sys::sys_post`), so it becomes uninitialised.
 //!
-//! `mmap` has no exchange (`sys::io_abs`) and none here: only the allocator's set-up makes it, before `main`'s MIR.
+//! `mmap` has no exchange (`sys::io_abs`) and none here (`map_leaf`): what comes back is an address, which says nothing of the world outside.
 #[allow(unused_imports)]
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
@@ -24,6 +24,7 @@ pub open spec fn nr_fstat() -> nat { 5 }
 pub open spec fn nr_socket() -> nat { 41 }
 pub open spec fn nr_sendto() -> nat { 44 }
 pub open spec fn nr_recvfrom() -> nat { 45 }
+pub open spec fn nr_mmap() -> nat { 9 }
 pub open spec fn nr_bind() -> nat { 49 }
 pub open spec fn nr_setsockopt() -> nat { 54 }
 pub open spec fn nr_clock() -> nat { 228 }
@@ -187,13 +188,36 @@ pub open spec fn write_outs(mem: Mem, outs: Seq<(nat, nat)>, ns: Seq<nat>, got: 
     }
 }
 
+/// `sys::page_up`.
+pub open spec fn page_up(n: nat) -> nat { ((n + 4095) / 4096 * 4096) as nat }
+
+/// Two areas have no byte in common.
+pub open spec fn clear_of(a: nat, n: nat, b: nat, k: nat) -> bool { n == 0 || k == 0 || apart(a, n, b, k) }
+
+/// The kernel may answer `r` to an `mmap` of `n` bytes (`sys::mmap_ok`): an error, or whole pages of no area granted before. It is a number of
+/// the machine. Where the objects of the run lie is not (`EEnv`), so nothing is asked of the two together.
+pub open spec fn map_ok(mem: Mem, n: nat, r: nat) -> bool {
+    r <= u64::MAX && (is_err(r) || {
+        &&& n > 0 && r % 4096 == 0 && r + page_up(n) <= 0x1_0000_0000_0000_0000
+        &&& forall|k: int| 0 <= k < mem.maps.len() && !is_err((#[trigger] mem.maps[k]).1) ==> clear_of(r, page_up(n), mem.maps[k].1, page_up(mem.maps[k].0))
+    })
+}
+
+/// `mmap`, in the one shape `sys::pre_mmap` allows: anonymous, private, readable and writable, where the kernel likes.
+pub open spec fn map_leaf(e: EEnv, mem: Mem, io: Io, a: Seq<nat>) -> LRes {
+    if a[0] != 0 || a[2] != 3 || a[3] != 0x22 || low32(a[4]) != 0xffff_ffff || a[5] != 0 { LRes::Err(Er::Ub(Uk::Sys)) } else {
+        let r = (e.map)(mem.maps, a[1]);
+        if map_ok(mem, a[1], r) { LRes::Val(Mem { maps: mem.maps.push((a[1], r)), ..mem }, io, enc(r, 8, None)) } else { LRes::Err(Er::Env) }
+    }
+}
+
 /// **One system call**: `vs` is the number and the six arguments. An answer the row does not allow breaks the
 /// environment's contract.
 pub open spec fn sys_leaf(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>) -> LRes {
     if exists|i: int| 0 <= i < 7 && num_arg(#[trigger] vs[i]) is Err { LRes::Err(Er::Ub(Uk::Invalid)) } else {
         let nr = num_arg(vs[0])->Ok_0;
         let a = Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0);
-        match scall(mem, nr, a) {
+        if nr == nr_mmap() { map_leaf(e, mem, io, a) } else { match scall(mem, nr, a) {
             None => LRes::Err(Er::Ub(Uk::Sys)),
             Some(c) => {
                 let q = IoCall { nr: nr as u64, args: c.args, sent: c.sent };
@@ -208,7 +232,7 @@ pub open spec fn sys_leaf(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>) -> LRes {
                     }
                 }
             },
-        }
+        } }
     }
 }
 

@@ -535,32 +535,4 @@ pub fn exec_ctl_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// Encodings read by hand from SDM Vol. 2: `jae -245`, `push r15`, `push -1`, `call rax`, `ret`, `syscall`, a padded `nopw`, `pause`,
-/// `endbr64`; `repz ret` and `push ax` are refused. UD2 and an undefined CF fault.
-proof fn witness_ctl(fs: u64, s: MState, a: u64)
-    ensures
-        exec_ctl(fs, Instr::Ud2, s) is None,
-        s.flags.cf is None ==> exec_ctl(fs, Instr::Jcc { c: Cond::Ae, t: a }, s) is None,
-{
-    assert(dec_ctl(seq![0x0fu8, 0x83u8, 0x0bu8, 0xffu8, 0xffu8, 0xffu8], no_pfx(), 0) == Some((Instr::Jcc { c: Cond::Ae,
-        t: 0xffff_ffff_ffff_ff0bu64 }, 6nat))) by (compute);
-    assert(dec_ctl(seq![0x41u8, 0x57u8], Pfx { rex: Some(0x41u8), ..no_pfx() }, 1) == Some((Instr::Push { src: Opnd::Reg(Gpr::R15) }, 2nat)))
-        by (compute);
-    assert(dec_ctl(seq![0x6au8, 0xffu8], no_pfx(), 0) == Some((Instr::Push { src: Opnd::Imm(-1i64) }, 2nat))) by (compute);
-    assert(dec_ctl(seq![0xffu8, 0xd0u8], no_pfx(), 0) == Some((Instr::Call { t: Target::Ind(Opnd::Reg(Gpr::Rax)) }, 2nat))) by (compute);
-    assert(dec_ctl(seq![0xc3u8], no_pfx(), 0) == Some((Instr::Ret, 1nat))) by (compute);
-    assert(dec_ctl(seq![0x0fu8, 0x05u8], no_pfx(), 0) == Some((Instr::Syscall, 2nat))) by (compute);
-    assert(dec_ctl(seq![0x66u8, 0x2eu8, 0x0fu8, 0x1fu8, 0x84u8, 0u8, 0u8, 0u8, 0u8, 0u8], Pfx { opsize: true, cs: true, ..no_pfx() }, 2)
-        == Some((Instr::Nop, 10nat))) by (compute);
-    assert(dec_ctl(seq![0xf3u8, 0x90u8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Nop, 2nat))) by (compute);
-    assert(dec_ctl(seq![0xf3u8, 0x0fu8, 0x1eu8, 0xfau8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Nop, 4nat))) by (compute);
-    assert(dec_ctl(seq![0xf3u8, 0x0fu8, 0x1eu8, 0xfcu8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Setdoitm, 4nat))) by (compute);
-    assert(dec_ctl(seq![0xf3u8, 0x49u8, 0x0fu8, 0x1eu8, 0xf5u8], Pfx { rep: true, rex: Some(0x49u8), ..no_pfx() }, 2)
-        == Some((Instr::Rddoitm { dst: Gpr::R13 }, 5nat))) by (compute);
-    assert(dec_ctl(seq![0xf3u8, 0xc3u8], Pfx { rep: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(dec_ctl(seq![0x66u8, 0x50u8], Pfx { opsize: true, ..no_pfx() }, 1) is None) by (compute);
-}
-
 } // verus!

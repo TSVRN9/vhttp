@@ -130,15 +130,6 @@ pub fn exec_instr_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         final(s).wf(),
         match exec_instr(fs, *i, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
 {
-    hide(exec_alu);
-    hide(exec_mov);
-    hide(exec_ctl);
-    hide(exec_shift);
-    hide(exec_arith);
-    hide(exec_flag);
-    hide(exec_sse);
-    hide(exec_str);
-    hide(exec_atomic);
     match i {
         Instr::Alu { .. } => exec_alu_x(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov_x(fs, i, s),

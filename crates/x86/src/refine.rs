@@ -1,6 +1,6 @@
 //! The statement for functions that allocate nothing and make no system call (docs/x86/design.md §7): each refines its MIR
 //! body, its leakage, where a `LeakFn` is given, a function of the MIR trace and of public addresses. `theorem_carry_ct`
-//! takes `ctmir`'s constant-time theorem to the machine code. `eff` states the other functions.
+//! takes `ctmir`'s constant-time theorem to the machine code. `whole` states the program's exchanges with the kernel.
 #[cfg(verus_keep_ghost)]
 use crate::abi::{ctx_of, entry_rel, exit_rel};
 use crate::abi::{Layout, World};
@@ -35,7 +35,7 @@ pub open spec fn leak_mono(g: LeakFn) -> bool {
 
 /// A function of the executable: `insts[inst]`'s code is at symbol value `sym` and uses at most `stk` stack bytes below
 /// its return address, its callees' included. The check of `main`'s row compares its `stk` with the stack P-OS 2 gives.
-/// `eff` marks a function that may allocate or make system calls: `eff::eff_refines` is its claim.
+/// `eff` marks a function that may allocate or make system calls; no row with it is accepted yet.
 #[derive(Clone, Copy)]
 pub struct Row { pub inst: usize, pub sym: u64, pub stk: u64, pub eff: bool }
 

@@ -284,7 +284,7 @@ proof fn lemma_stk_ok(lay: Layout, s0: MState, s: MState, off: u64, n: u8)
 }
 
 /// `rsp0 + c` is `rsp0 - off` for the offset `off == 0 - c`.
-proof fn lemma_neg(rsp: u64, c: u64, off: u64)
+pub proof fn lemma_neg(rsp: u64, c: u64, off: u64)
     requires off == wrap(-(c as int)), off <= rsp,
     ensures wrap(rsp + c) == rsp - off, c != 0 ==> wrap(-(off as int)) == c,
 {
@@ -428,7 +428,7 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     n: u8, t: usize, x: nat, kept: Seq<Slot>)
     requires
         rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), n_ok(n), n <= off <= stk, off == wrap(-(c as int)),
-        m1.g == m.g, m1.fl == m.fl, m1.stk@ == kept.push(Slot { off, n, t }),
+        m1.g == m.g, m1.fl == m.fl, m1.log == m.log, m1.x == m.x, m1.stk@ == kept.push(Slot { off, n, t }),
         forall|j: int| 0 <= j < kept.len() ==> m.stk@.contains(#[trigger] kept[j]) && disjoint(off, n as int, kept[j]),
         x % bmod(n) == val(ns, q, t),
     ensures
@@ -444,11 +444,10 @@ proof fn lemma_store_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
     lemma_le_put(s.mem, ad, n as nat, x);
     lemma_pows();
     assert(pow2((8 * n) as nat) == bmod(n));
-    assert(mem_rel(lay, s0, s2)) by {
-        assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == s0.mem[b] by {
-            assert(!(ad <= b < ad + n));
-        }
+    assert forall|b: u64| !own(lay, b) implies #[trigger] s2.mem[b] == s.mem[b] by {
+        assert(!(ad <= b < ad + n));
     }
+    assert(s2.mem.dom() =~= s.mem.dom()) by { crate::mem_run::lemma_put_frame(s.mem, ad, n as nat, x); }
     assert forall|j: int| 0 <= j < m1.stk@.len() implies
         le_bytes(s2.mem, (lay.rsp - (#[trigger] m1.stk@[j]).off) as u64, m1.stk@[j].n as nat) == val(ns, q, m1.stk@[j].t) by {
         if j < kept.len() {
@@ -674,21 +673,42 @@ proof fn lemma_merge_term(o: u64, u: u64, w: Width, high: bool, xv: u64, yv: u64
     }
 }
 
-/// The merges as masks.
+/// The merges as masks, one lemma for each.
+#[verifier::spinoff_prover]
+proof fn lemma_merge1(o: u64, u: u64)
+    ensures merge_gpr(o, Width::W1, u) == (o & 0xffff_ffff_ffff_ff00) | (u % 0x100) as u64,
+{
+    assert((o & 0xffff_ffff_ffff_ff00) | (u % 0x100) == add(sub(o, o % 0x100), u % 0x100)) by (bit_vector);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_merge2(o: u64, u: u64)
+    ensures merge_gpr(o, Width::W2, u) == (o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) as u64,
+{
+    assert((o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) == add(sub(o, o % 0x1_0000), u % 0x1_0000)) by (bit_vector);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_mergeh(o: u64, u: u64)
+    ensures merge_gprh(o, u) == (o & 0xffff_ffff_ffff_00ff) | ((u % 0x100) * 0x100) as u64,
+{
+    let (b, x) = (o % 0x1_0000, u % 0x100);
+    assert(b <= o && o % 0x100 <= b && x * 0x100 <= 0xff00) by (nonlinear_arith) requires b == o % 0x1_0000, x == u % 0x100;
+    assert((o & 0xffff_ffff_ffff_00ff) | mul(u % 0x100, 0x100) == add(add(sub(o, o % 0x1_0000), mul(u % 0x100, 0x100)), o % 0x100))
+        by (bit_vector);
+}
+
 proof fn lemma_merge(o: u64, u: u64)
     ensures
         merge_gpr(o, Width::W1, u) == (o & 0xffff_ffff_ffff_ff00) | (u % 0x100) as u64,
         merge_gpr(o, Width::W2, u) == (o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) as u64,
         merge_gprh(o, u) == (o & 0xffff_ffff_ffff_00ff) | ((u % 0x100) * 0x100) as u64,
 {
-    let a = o % 0x100;
-    let b = o % 0x1_0000;
-    let x = u % 0x100;
-    let y = u % 0x1_0000;
-    assert((o & 0xffff_ffff_ffff_ff00) | (u % 0x100) == add(sub(o, o % 0x100), u % 0x100)) by (bit_vector);
-    assert((o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) == add(sub(o, o % 0x1_0000), u % 0x1_0000)) by (bit_vector);
-    assert((o & 0xffff_ffff_ffff_00ff) | mul(u % 0x100, 0x100) == add(add(sub(o, o % 0x1_0000), mul(u % 0x100, 0x100)), o % 0x100))
-        by (bit_vector);
+    hide(merge_gpr);
+    hide(merge_gprh);
+    lemma_merge1(o, u);
+    lemma_merge2(o, u);
+    lemma_mergeh(o, u);
 }
 
 /// Write `v` to register `r` (to its high byte if `high`).

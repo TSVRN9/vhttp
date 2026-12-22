@@ -37,15 +37,19 @@ impl<'a> A<'a> {
     pub open spec fn fin(self) -> Seq<u8> { match self { A::W(b) => final(b)@, _ => seq![] } }
 }
 
-/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing.
+/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing, and there
+/// is an answer to every call made with it: what `Wrap` promises is not empty.
 pub tracked struct Kern<W> { ghost v: KernV, w: core::marker::PhantomData<W> }
 
 impl<W> Kern<W> {
     pub closed spec fn view(self) -> KernV { self.v }
 
     pub proof fn new() -> (tracked k: Kern<W>)
-        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }),
-    { Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData } }
+        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }), x86::rt_call_wit::answers(k@),
+    {
+        x86::rt_call_wit::lemma_answers(KernV { own: Set::empty(), log: Seq::empty() });
+        Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData }
+    }
 }
 
 pub open spec fn argv(nr: u64, a: Val, b: Val, c: Val, d: Val, e: Val, f: Val) -> Seq<Val> { seq![Val::Num(nr), a, b, c, d, e, f] }
@@ -84,9 +88,18 @@ fn sys<W: Wrap>(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<
     r
 }
 
+/// **The errors a call may come back with**: the kernel's error numbers, 1 to 4095 (`x86::sys::is_err`).
+pub open spec fn allowed_sys_err(e: u64) -> bool { 1 <= e <= 4095 }
+
+/// 0 is none, so a failure always names one.
+pub proof fn lemma_allowed_sys_err_rejects()
+    ensures !allowed_sys_err(0), !allowed_sys_err(4096),
+{
+}
+
 /// The result, or the error number.
 fn res(r: u64) -> (x: Result<u64, u64>)
-    ensures x == if is_err(r) { Err::<u64, u64>((u64::MAX - r + 1) as u64) } else { Ok::<u64, u64>(r) },
+    ensures x == if is_err(r) { Err::<u64, u64>((u64::MAX - r + 1) as u64) } else { Ok::<u64, u64>(r) }, x matches Err(e) ==> allowed_sys_err(e),
 {
     if r >= 0xffff_ffff_ffff_f001 { Err(u64::MAX - r + 1) } else { Ok(r) }
 }
@@ -129,7 +142,13 @@ pub fn log<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>)
     }
 }
 
-/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit.
+/// `b` to stderr in one call; what the kernel leaves over is lost. For `die`: no slicing, so nothing in it can panic, also as compiled.
+fn say<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>) {
+    let _ = write::<W>(2, b, Tracked(k));
+}
+
+/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit. The panic handler ends here, and the checked stack bound
+/// (`x86::stk`) refuses a panic inside a panic, so the machine code of this function must have no call that panics.
 pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
     let tracked mut k = Kern::<W>::new();
     let mut d = [0u8; 20];
@@ -146,12 +165,17 @@ pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
         n /= 10;
         if n == 0 { break; }
     }
-    let d: &[u8] = &d;
-    log::<W>(b"server stopped: ", Tracked(&mut k));
-    log::<W>(what, Tracked(&mut k));
-    log::<W>(b":", Tracked(&mut k));
-    log::<W>(vstd::slice::slice_subrange(d, i, 20), Tracked(&mut k));
-    log::<W>(b"\n", Tracked(&mut k));
+    say::<W>(b"server stopped: ", Tracked(&mut k));
+    say::<W>(what, Tracked(&mut k));
+    say::<W>(b":", Tracked(&mut k));
+    while i < 20
+        invariant i <= 20,
+        decreases 20 - i,
+    {
+        say::<W>(&[d[i]], Tracked(&mut k));
+        i += 1;
+    }
+    say::<W>(b"\n", Tracked(&mut k));
     W::exit(code)
 }
 
@@ -160,6 +184,7 @@ pub fn mmap<W: Wrap>(len: u64, Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<
     ensures
         final(k)@.log == old(k)@.log,
         match r { Ok(p) => granted(old(k)@, final(k)@, p, len), Err(_) => final(k)@.own == old(k)@.own },
+        r matches Err(e) ==> allowed_sys_err(e),
 {
     let ghost a = argv(9, Val::Num(0), Val::Num(len), Val::Num(3), Val::Num(0x22), Val::Num(u64::MAX), Val::Num(0));
     assert(num(a[2]) == len);
@@ -333,7 +358,7 @@ pub fn read_file<W: Wrap>(path: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r:
 /// socket(2) with SOCK_DGRAM | SOCK_CLOEXEC, then bind(2). `sa` starts with the family, one byte.
 pub fn udp<W: Wrap>(sa: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<u64, u64>)
     requires 0 < sa@.len() <= MAX,
-    ensures final(k)@.own == old(k)@.own,
+    ensures final(k)@.own == old(k)@.own, r matches Err(e) ==> allowed_sys_err(e),
 {
     let fd = match res(sys::<W>(41, A::N(sa[0] as u64), A::N(0x8_0002), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k))) {
         Ok(fd) => fd,

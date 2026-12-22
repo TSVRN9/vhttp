@@ -82,7 +82,7 @@ pub open spec fn sys6_contract() -> Contract {
 }
 
 /// The bytes a call hands to the kernel to write are writable.
-proof fn lemma_outputs_wr(s: MState, a: u64)
+pub proof fn lemma_outputs_wr(s: MState, a: u64)
     requires sys_pre(s), in_outputs(s, a),
     ensures s.wr.contains(a),
 {
@@ -114,8 +114,6 @@ pub proof fn lemma_code_answer(z: Fix, s: MState, s2: MState)
     requires code_in(z, s.mem, s.wr), sys_pre(s), sys_post(s, s2),
     ensures code_in(z, s2.mem, s2.wr),
 {
-    hide(sys_pre);
-    hide(sys_post);
     assert forall|o: int| 0 <= o < z.bs.len() implies {
         let a = #[trigger] pc(z, o);
         s2.mem.dom().contains(a) && z.ctx.code.contains(a) && !s2.wr.contains(a) && s2.mem[a] == z.bs[o]
@@ -169,16 +167,16 @@ proof fn sys6_head(z: Fix, s: MState) -> (t: Tr)
     t7
 }
 
-/// **`rt_sys6`**, from its entry to its return, 9 steps.
+/// **`rt_sys6`**, from its entry to its return, 9 steps, as part of any run `z` that does not end inside it.
 #[verifier::spinoff_prover]
-proof fn lemma_sys6(z: Fix, s: MState, k: nat) -> (r: MState)
+pub proof fn lemma_sys6(z: Fix, s: MState, k: nat) -> (r: MState)
     requires
-        inside(z, s), s.rip == z.at, z.bs == sys6_code(), sys6_pre(s), env_ok(z.e), z.ret == le_bytes(s.mem, s.gpr[4], 8), z.rsp0 == s.gpr[4],
+        inside(z, s), s.rip == z.at, z.bs == sys6_code(), sys6_pre(s), env_ok(z.e),
     ensures ({
         let c = sys6_call(s);
         let cs = seq![(c, (z.e.ans)(k, c))];
         &&& leads(z, s, k, r, sys6_leak(z.at, s.gpr[4], sys_args(c)), cs, 9)
-        &&& r.rip == z.ret && r.gpr[4] == wrap(z.rsp0 + 8)
+        &&& r.rip == le_bytes(s.mem, s.gpr[4], 8) && r.gpr[4] == wrap(s.gpr[4] + 8)
         &&& sys6_post(s, r, cs)
     }),
 {
@@ -236,8 +234,9 @@ pub open spec fn exit_ok(img: Image, sym: u64) -> bool {
         }
 }
 
+/// `rt_exit`, as part of any run `z`.
 #[verifier::spinoff_prover]
-proof fn lemma_exit(z: Fix, s: MState, n: nat)
+pub proof fn lemma_exit(z: Fix, s: MState, n: nat)
     requires inside(z, s), s.rip == z.at, z.bs == exit_code(), env_ok(z.e), n >= 3,
     ensures ({
         let o = run(z.ctx, z.e, s, z.ret, z.rsp0, 0, n);
@@ -285,13 +284,6 @@ proof fn lemma_sys6_returns(img: Image, sym: u64, e: Env, lay: Layout, s: MState
     requires holds(img, sym, sys6_code()), asm_entry(img, sym, sys6_contract(), e, lay, s),
     ensures asm_returns(img, sys6_contract(), e, lay, s, 9),
 {
-    hide(sys6_code);
-    hide(run);
-    hide(holds);
-    hide(code_in);
-    hide(sys6_call);
-    hide(sys6_post);
-    hide(sys_args);
     let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: sys6_code() };
     lemma_holds(img, sym, z, lay.base, s);
     let r = lemma_sys6(z, s, 0);
@@ -331,25 +323,42 @@ proof fn lemma_sys6_entry(img: Image, sym: u64)
     assert(asm_entry(img, sym, sys6_contract(), e, lay, s));
 }
 
+/// `rt_exit` entered at `s`: the call is made and the UD2 after it faults.
+#[verifier::spinoff_prover]
+proof fn lemma_exit_at(img: Image, sym: u64, e: Env, lay: Layout, s: MState, n: nat)
+    requires holds(img, sym, exit_code()), env_ok(e), loaded(img, lay.base, s), s.rip == wrap(lay.base + sym), lay.rsp == s.gpr[4], state_ok(s), n >= 3,
+    ensures ({
+        let o = run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
+        o.end is Faulted && o.calls.len() == 1 && o.calls[0].0.gpr[0] == SYS_EXIT_GROUP && o.calls[0].0.gpr[7] == s.gpr[7]
+    }),
+{
+    hide(loaded);
+    hide(env_ok);
+    hide(state_ok);
+    hide(holds);
+    hide(run);
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: exit_code() };
+    lemma_holds(img, sym, z, lay.base, s);
+    lemma_exit(z, s, n);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_exit_ok(img: Image, sym: u64)
     requires holds(img, sym, exit_code()),
     ensures exit_ok(img, sym),
 {
     hide(loaded);
     hide(env_ok);
-    hide(run);
+    hide(state_ok);
     hide(holds);
-    hide(code_in);
-    hide(exit_code);
+    hide(run);
     assert forall|e: Env, lay: Layout, s: MState, n: nat|
         env_ok(e) && #[trigger] loaded(img, lay.base, s) && s.rip == wrap(lay.base + sym) && lay.rsp == s.gpr[4] && state_ok(s) && n >= 3 implies {
             let o = #[trigger] run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
             &&& o.end is Faulted
             &&& o.calls.len() == 1 && o.calls[0].0.gpr[0] == SYS_EXIT_GROUP && o.calls[0].0.gpr[7] == s.gpr[7]
         } by {
-        let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: exit_code() };
-        lemma_holds(img, sym, z, lay.base, s);
-        lemma_exit(z, s, n);
+        lemma_exit_at(img, sym, e, lay, s, n);
     }
 }
 
@@ -357,14 +366,6 @@ proof fn lemma_exit_ok(img: Image, sym: u64)
 pub fn check_sys(img: &Image, sys6: u64, exit: u64) -> (r: bool)
     ensures r ==> sys_ok(*img, sys6, exit),
 {
-    hide(asm_entry);
-    hide(asm_returns);
-    hide(sys6_contract);
-    hide(img_ok);
-    hide(holds);
-    hide(sys6_code);
-    hide(exit_code);
-    hide(exit_ok);
     let (a, b) = (sys6_code_x(), exit_code_x());
     let ok = img_ok_x(img) && holds_x(img, sys6, &a) && holds_x(img, exit, &b);
     proof {

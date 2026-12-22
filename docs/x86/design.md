@@ -15,7 +15,7 @@ and the linker are no longer trusted for the program's behaviour or its constant
 - **Size of the job**: 202,035 instructions, 105,876 of them in our nine verified crates (§10). The instruction
   semantics are the small part. The checker and the MIR semantics of the whole program are the large ones.
 - **The server itself needs more than this**: `main` allocates, talks to the kernel and never returns. Its claim is
-  `eff::eff_refines` (§7.4), which compares system calls. It waits for a MIR semantics with an environment and a heap.
+  `whole::main_refines` (§7.4), which compares system calls.
 
 ## 2. Machine state and memory (`state`, `xstate`)
 
@@ -178,7 +178,7 @@ A row of the table is one function. There are three kinds, because no single sta
 | Kind | For | Claim |
 |---|---|---|
 | pure (`Row`, `eff` false) | no allocation, no system call, writes only through its `&mut` arguments: the crypto roots, codecs | `refine::fn_refines`, with or without a `LeakFn` |
-| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server, `main` | `eff::eff_refines` |
+| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server | none yet; the program's is `whole::main_refines` |
 | instructions (`asm::Contract`) | no MIR body: the byte routines, start-up, system-call wrappers, the allocator's entry | `asm::asm_row` |
 
 ### 7.1 Pure functions
@@ -210,7 +210,7 @@ a type it cannot place is refused. The Rust ABI is not stable, and it need not b
   conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
   normally not meet it, since it reads its arguments elsewhere.
 - **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
-  CALL, by the same `pass_mode`. This is an obligation of `cert_ok`, which is not written yet. LLVM changes the convention
+  CALL, by the same `pass_mode`. `tv_callee::enter_row` checks it, register by register. LLVM changes the convention
   of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
 - **No caller is checked for a root.** Exported roots called from C (`main`) follow the psABI itself.
 
@@ -223,7 +223,7 @@ one environment, that agree on public arguments, with MIR traces `t1` and `t2`.
   MIR trace does not hold, also in functions that declassify (ECDSA, P-256, GCM). Equal MIR traces give equal machine traces.
 - **If `t1` and `t2` part, it is at two different declassified values** (`ct_mir`). Both machine traces then begin with `g` of the
   common part, because `g` must be prefix-monotone (`leak_mono`).
-- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_of` is to emit at each
+- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_o` is to emit at each
   cut everything up to that cut, so the order is exact to within one cut. The first point does not depend on this.
 
 A function that allocates has no `LeakFn`: its trace holds addresses the allocator chose, which depend on all earlier
@@ -233,19 +233,36 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 ### 7.4 Functions with effects
 
 `fn_refines` cannot be proved for most of the server. `mir_run` has no environment to answer system calls and no heap, and
-`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
+`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. The program as a whole is stated in `whole`:
 
-- **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
-  given those before it. It is `ctmir::sem_eff` (`mir.md`).
+- **The MIR side** is `ctmir::sem_eff` (`mir.md`): byte memory, a heap, and an environment that answers each exchange given those before it.
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
-- **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
-  allocator's data, dead blocks and the stack below `rsp` may change.
-- **The claim**, for any `MirEnv` that answers as the kernel did: a completed MIR run returns with the same result and
-  exchanges; the machine makes every exchange that MIR makes for some fuel; and it makes no others.
-- **Runs that do not return are included**, since the last two parts need no return. This is `main`'s claim. Proving it for a
-  loop is task `cl-x86-live`.
-- **Not claimed**: leakage, and anything after a MIR panic.
+- **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever. After a panic of the MIR run
+  the machine may only write to stderr and exit with 101 (`dying`).
+- **The placement is chosen for the proof**, after the machine's run. What it may not do is excuse the machine. An earlier version let it: a function at
+  address 0 made the MIR run undefined before its first exchange, and a made-up failed allocation ended it in a panic, after which everything was allowed.
+  `honest` and `dying` close the two.
+- **Not claimed**: leakage, what a panic writes, and anything after undefined behaviour unless `defined` holds (`theorem_exact`).
+
+**A row for a single function with effects** is `eff_abi::eff_refines`, on `sem_eff::Mem`; `Val` holds no raw pointer, `Box` or `Vec`, so `abi`'s relations do not do.
+`eff_whole::theorem_main` derives the claim about the program from the row of `rt_start`, so there is one kind of row. No row is proved yet.
+
+- **An object has a place in the machine that is not its MIR address** (`Lie::at`), or none. One number for both fails on ordinary code: rustc passes a moved
+  value by the address of the caller's variable and builds a result where the caller wants it, while MIR has both objects alive and apart; and a constant may
+  have several copies, or be merged with another. Addresses agree modulo 4096, for code that tests alignment.
+- **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
+  lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
+- **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
+- **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
+  ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
+  `lemma_local_room`). A bound on the bytes in use would not give that: the free ones may be in pieces.
+- **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
+  grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
+- **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
+- **Refused, and a finding when it happens**: a pointer to an object the machine does not have, a part of a pointer copied by itself, an argument that LLVM
+  removed from the signature.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
@@ -259,7 +276,7 @@ first four. `check_table` accepts nothing unless they pass, because any row may 
 
 ## 8. Translation validation (`tv`)
 
-As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
+As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Terms** (`tv_term`). Both sides are run over one arena of 64-bit terms: variables, constants, bit-vector operations,
   truncation, and loads from the memory at entry. The first 20 variables are the load base, FS base, return address, `rsp`
@@ -268,11 +285,29 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   the value, so equal terms get the same index. There is no SMT solver in the trusted base. A missing rule rejects a
   function; it never accepts one.
 - **States** (`tv_sym`). The MIR frame is a function of the valuation (`sframe`). The machine state is a relation (`msim`):
-  registers, flags, the stack slots written; memory off the call's own stack is that at entry. `Rg` describes the integers a
-  shared parameter points to, by entry registers only, so it holds at every point of the call (`rgs_ok`).
+  registers, flags, the stack slots written, the XMM registers known as pairs of terms, and the writes outside the call's stack.
+- **Memory** (`tv_mem`). `Rho::mem` is the memory at the last cut, not at entry: a `Load` term reads it, so a segment never has to
+  relate two memories, and a cut after a store or a CALL starts from the new one. `MS::log` lists the writes since, as address and value
+  terms; off the call's own stack the machine's bytes are `Rho::mem` with them (`mem_now`). `Rg` describes the integers a reference
+  parameter points to, by entry registers only, so it holds at every point of the call; one marked `x` is exclusive (a `&mut`, the
+  result area): writable, off the stack and the return address, and it meets no other region (`rgs_ok`, `Rho::gs`). Every byte that is
+  neither the call's stack nor in an exclusive region is the entry's at every point (`same_off`), which is what keeps the code, the
+  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms: a read that
+  the writes since the cut do not settle is refused.
+- **What a return leaves** (`tv_shape`). `Sh` says which bytes make which part of a MIR value. `Ends` gives the result's shape, in
+  rax:rdx or in the area behind the hidden pointer, and the shape of each `&mut` slot; `at_ret` promises them (`ends_ok`). `tv_entry` derives
+  shapes from layouts and proves that `ends_ok` is the ABI's `repr`; the explorer checks the machine's bytes against the MIR frame.
 - **Transfer contract** (`tv_step::transfers`). From every state the symbolic one describes, `step_instr` succeeds, leaks
   exactly the leaks given as terms, and ends in a state the new symbolic one describes. It may use the regions and the path's
   facts. One file per instruction group; `None` refuses and claims nothing.
+- **The image's constants** (`tv_rom`). A read-only word of the image is one more entry of the region list, `RLen::Rom`: its offset and value,
+  or the load base plus one where a RELATIVE relocation fills it (a GOT slot). `check_fn` picks the words by looking at the code; `rom_x`
+  reads each from the image and refuses one that may be written after start-up (RELRO counts as read-only) or that a relocation meets in part;
+  `lemma_rom` gives it in every state the image is `loaded` in. A load whose address is the base plus a constant under the path's
+  facts is then a constant (`tv_step_ro`), also after writes, and an indirect JMP to such an address is a jump.
+- **Case splits** (`tv_case`). A read through a table of the image at an index the facts do not fix is split over the values they
+  leave the term under the index (at most 1024; those a fact refutes are dropped). So is, once per path, a byte the facts compare, at a return
+  that does not match otherwise. Branches whose condition the facts decide after simplification (`decide`, `tv_lows`) are not split.
 - **MIR side** (`tv_mir*`, `tv_mt`). A tree of paths with their events; calls to loop-free bodies are unfolded in place. A path
   on which MIR panics is `Dead`: the machine code there is not looked at.
 - **Certificate** (`tv_fun::Cert`): the code length and a list of cuts. A cut (`tv_cut`) is a MIR block of the row's own body, an
@@ -283,27 +318,46 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   completes (`sat_row`), so that no claim is vacuous.
 - **Leakage** (`tv_leak`). The trees, read as a program over the public words and the MIR trace, are the row's `LeakFn`. If a
   leaked term is not a function of those, the row still refines but has no leakage function.
-- **Table** (`tv.rs`). `cert_ok` says that a row's claim at MIR fuel `n + 1` follows from every row's claim at `n`;
-  `lemma_table_sound` closes the circle by induction on the fuel. The rows' own machine CALLs are refused so far, so nothing
-  uses the other rows' claims yet.
+- **Rows by each other** (`tv_run`). A row's head, its `Sig`, is made for all rows before any is checked: instance, address, stack bound, cuts, the
+  regions, the result. `claim` says of row `k` at MIR fuel `n`: from every state at its cut 0 (`ent`) whose MIR call completes, the machine returns
+  with the result (`at_ret`) and leaks what the trees of the rows say (`leaks_as`). `Cx` gives the explorer the heads, and `rows_ok` the claims
+  for all calls of less weight. The run is stated without its end (`gos`: whatever return address and `rsp` above), so a callee's run is a piece of its caller's.
+- **MIR runs that stop at a call** (`tv_kont`, `tv_mt`). A MIR path ends at a return, a cut, or a call that is a machine CALL too (`ML::Call`, with the
+  callers that wait, `KF`); `todo` says what the MIR run still does from there, `resume` goes on after the callee's return. Weights
+  (`pw`, three to the fuel) make a call and what follows it smaller than the run they are part of. A call gives values that no term names:
+  the path goes on under a valuation with more variables (`tv_same::same`), and `Rho::cs` keeps the call's events and leaks.
+- **The CALL rule** (`tv_step_call`, `tv_callee`, `tv_call`). The CALL is one step: it pushes the return address and goes to an address in the image,
+  its own or one the path's facts fix (a GOT slot, `tv_rom`). At the callee's address, if the MIR path has come to a call of the same instance,
+  `enter_row` checks that the state is one the callee's row starts from, at a layout of its own (`lay_of`): return address and `rsp` as
+  pushed, the callee's stack bound within the caller's, every region the callee reads one of the caller's, arguments and entry facts equal as
+  terms. After the return the volatile registers are 16 new variables, rax's low bytes are the MIR result, slots above the callee's stack keep
+  their terms, flags and XMM registers are not known. Refused so far: a callee that writes through a reference or returns more than a scalar, a
+  region on the caller's own stack or that is a part of the caller's, a tail jump, `mem`'s routines, a system call.
+- **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
+  `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
+  the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
 - **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
-- **Taming LLVM.** Vectorised loops are the hardest case to relate. Spike: build with `-C no-vectorize-loops
-  -C no-vectorize-slp` and, separately, at `opt-level=1`; measure throughput and how many functions each leaves simple.
-  The flags change the shipped build, so the choice needs the numbers.
+- **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
+  (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.
+- **LLVM's vectorisers are to be off** in the shipped build (`-Cno-vectorize-loops -Cno-vectorize-slp`), and the checker refuses every lane
+  narrower than 8 bytes. The decision and the numbers are in §8.3.
 - **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
   reachable from the entry point lies in an accepted row or a byte routine.
 
 **Accepted so far**, on the bytes of the shipped binary: `wire::varint::varint_len`, `crypto::bignum::ct_mask`,
-`crypto::siphash::siphash24_16` and `crypto::mont::load_be64`, the read under every P-256 conversion, each with a leakage function of public words and the MIR trace.
+`crypto::siphash::siphash24_16`, `crypto::mont::load_be64`, the read under every P-256 conversion, `loader::load::big::mask8`,
+`h3::message::tchar_lc` (a jump table) and `h3::qpack::huffman_table::huff_sorted` (a 256-entry constant table).
 
 ### 8.1 What the checker refuses
 
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Types with no layout row.** `tests/tv_survey.rs` looks at the functions of `wire`, `crypto`, `h3`, `quic`, `tls` and `os` that are symbols of
-  their own: 253 have a signature that is not integers only, and 210 of those have a type whose layout is in none of the dumps.
-- **CALL**, direct and through the GOT, unless only panicking paths reach it; jump tables; SSE; ADC, SBB, DIV; reads of the image's constants.
-- **MIR**: 128-bit integers, DIV and REM, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
+- **Census** (`tests/tv_survey.rs`, over the 851 function symbols of the static executable, each with the MIR body the build itself names; without cuts):
+  13 are accepted, with all they call. 651 stop at a signature: owners of heap memory (`Option<Box<_>>`, `Vec`, trees) and `&mut` to a struct lead. 104 stop on the MIR
+  side, 51 loop and need the producer's cuts, 21 stop at an instruction, a return or a callee without a row. 11 have no MIR body: the assembly and the allocator's shims.
+- **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
+- **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
   references to slices and arrays of integers.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
@@ -324,6 +378,72 @@ The three trial functions of `tasks.md`:
 | `crypto::bignum::select_n` | result tuple `([u64; n], Vec)` without a layout, returned indirectly; CALL to `ct_mask`, `memset`, `memcpy`; a vectorised loop |
 | `wire::varint::parse_varint` | result enum without a layout, returned indirectly; a jump table; a CALL on the panic paths only |
 | `crypto::p256::scalar_in_range` | eight CALLs of `mont::load_be64`; `sbb` chains. `load_be64` itself needs no layout and no CALL |
+
+### 8.3 LLVM's vectorisers: off
+
+The choice was between a build without them and a checker of their output. Measured on the shipped profile, before the flags:
+
+| | before | `-Cno-vectorize-loops` | both off |
+|---|---|---|---|
+| lane instructions in our nine crates | 769, of 35 opcodes, in 35 functions | 226 in 24 functions | 0 |
+| instructions of our crates | 114,969 | | 113,552 |
+| bytes of `os` | 1,556,912 | | 1,546,960 |
+
+| Instructions executed (callgrind), the build of `ct-binary.sh` with the flags as the only difference | vectorised | both off | |
+|---|---|---|---|
+| a connection with two requests, start-up not counted, two runs | 308,567,905; 314,284,946 | 315,420,442; 315,419,757 | +0.4% to +2.2% |
+| AES-GCM seal, 1,200 bytes | 9,818,393 | 10,521,726 | +7.2% |
+| AES-GCM open, 1,200 bytes | 9,818,455 | 10,521,851 | +7.2% |
+| SHA-256, 1,200 bytes | 87,537 | 90,934 | +3.9% |
+| ECDSA signature | 69,459,370 | 69,503,919 | +0.06% |
+
+The executable of the std build goes from 1,557,032 to 1,547,112 bytes, the static one from 587,104 to 574,848.
+
+Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are turned off, for these reasons:
+
+- **Least trust.** A checker of lanes relies on the model's meaning of 35 more opcodes, for code we need not have. Without them our crates use
+  SSE to copy 16 bytes and to zero them, and nothing else.
+- **Maintenance.** A loop taken four at a time needs a cut that relates it to four MIR iterations, with a scalar tail, and reductions
+  reordered; which shape comes out changes with each LLVM. The flags are two words.
+- **Constant time.** No secret passes through a shuffle or a horizontal mask.
+
+What is left: the precompiled `core`, `alloc` and `std` keep their lanes (545 instructions) until `rt` builds them from source with the same
+flags. **The flags are set**, in every flag list of `.cargo/shipped.toml` (the profile's and each package's; `shipped_check` in `scripts/ct-lib.sh`
+requires them). They change the object code of `crypto`, and `scripts/ct-binary.sh` asks for each changed symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
+binutils 2.47; `landing.md` §6 lists them. `scripts/ct-check.sh` gives the verdicts it gave before.
+
+### 8.4 What each step file accepts
+
+An operand "m" is the stack frame or a region, if not said otherwise; a store goes to the stack frame. A form not listed is refused.
+Flags not listed become unknown, and an instruction that reads an unknown one is refused.
+
+| File | Forms | Flags known after |
+|---|---|---|
+| `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
+| `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
+| `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
+| `tv_step_div` | DIV at 2, 4, 8 bytes, the high half (`rdx`) the constant 0, the divisor not 0 by the facts: its range, an odd value, or a branch's fact on it. Results `x / y`, `x % y` | none; `Vt` is `rax`, `rdx`, the divisor |
+| `tv_div_term` | The terms of `/` and `%` for both sides, and at 4 bytes `Low(4, x)` for `x` when the facts put `x` below 2^32 (LLVM's branch on `(x \| y) >> 32`) | |
+| `tv_rule_div` | Rules of `Div(x, c)`, `c` no power of two: `Mulh(x, m) >> s`, `x * m >> k` that cannot wrap, `(((x - q) >> 1) + q) >> s`, a shift or quotient of either, a quotient masked by `-2^k`. `magic` checks the bound for every `x` the shape allows | |
+| `tv_rule_lin` | `c * z ± d * z`, `x + (-c) * z`, 0 shifted, a mask of a truncation that keeps the mask's bits | |
+| `tv_step_shcl` | SHLD, SHRD, ROL, ROR at 8 bytes by CL, any count (mod 64); `rol -2, cl` is `!(1 << cl)` | double shift: none; rotate: ZF, SF stay; `Vt` is CL |
+| `tv_dshv`, `tv_select` | The double shift by a count not known, right at 0 too; `if t { v } else { o }` as one term for CMOVE and CMOVNE | |
+| `tv_mir_div` | MIR: `/` and `%` of unsigned integers to 64 bits by a constant or a variable; event `DivOps`. A divisor of 0 has no value in MIR | |
+| `tv_wide_sh` | MIR: `u128` `<<`, `>>` by a word not known, mod 128; event `Shamt` | |
+| `tv_wide_mul` | MIR: the overflow flag of a `u128` `*`, any operands, in LLVM's shape | |
+| `tv_step_mul` | MUL at 4, 8 bytes | CF, OF |
+| `tv_step_shd` | SHLD, SHRD at 8 bytes by 1 to 63 | none |
+| `tv_step_bt` | BT, BTS of a register at 4, 8 bytes, the bit a register or an immediate | CF; ZF stays |
+| `tv_step_bsw` | BSWAP at 4, 8 bytes | all stay |
+| `tv_step_sse` | MOVAPS, MOVDQA, MOVUPS, MOVDQU; PXOR, XORPS, PAND, POR; MOVD, MOVQ with a general register or memory | all stay |
+
+- A 16-byte load may also come from the image's constants (`tv_rom`, two words). MOVAPS and MOVDQA need an address that is a multiple of 16:
+  accepted when the offset in the image is one and the image is linked for fixed addresses, whose load base `elf::loaded` puts at 0 (`RLen::Rom`'s `al`).
+- An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
+  `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
+- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
+- The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
+  (`r_chain`), so LLVM's choice of operand does not show.
 
 ## 9. Translation validation or verified compilation
 

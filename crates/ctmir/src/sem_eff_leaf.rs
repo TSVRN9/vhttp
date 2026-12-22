@@ -289,6 +289,12 @@ pub open spec fn cxchg(m: MirCrate, e: EEnv, mem: Mem, t: Ty, p: PV, old: EV, ne
 
 // ------------------------------------------------------------------ the allocator
 
+/// A request refused, recorded as a dead object of no bytes: so no two questions to `EEnv::heap` in a run are the same, and a refusal says
+/// nothing of the next request.
+pub open spec fn refused(mem: Mem) -> Mem {
+    Mem { objs: mem.objs.push(Obj { addr: 0, size: 0, align: 1, live: false, kind: OKind::Heap, wr: false, bytes: seq![] }), ..mem }
+}
+
 /// `alloc::alloc(n, al)`, whose bytes are `fill`: null when the environment has no block to give. A request of no bytes is
 /// undefined (`GlobalAlloc::alloc`, "Safety").
 pub open spec fn heap_alloc(e: EEnv, mem: Mem, n: nat, al: nat, fill: Seq<AB>) -> Result<(Mem, PV), Er> {
@@ -298,7 +304,7 @@ pub open spec fn heap_alloc(e: EEnv, mem: Mem, n: nat, al: nat, fill: Seq<AB>) -
                 Ok((id, m1)) => Ok((m1, obj_pv(a, id))),
                 Err(r) => Err(r),
             },
-            None => Ok((mem, word(0))),
+            None => Ok((refused(mem), word(0))),
         }
     }
 }
@@ -326,7 +332,7 @@ pub open spec fn realloc(e: EEnv, mem: Mem, p: PV, n: nat, al: nat, n2: nat) -> 
         Ok(id) => {
             let old = mem.objs[id as int].bytes;
             match heap_alloc(e, kill(mem, id), n2, al, Seq::new(n2, |i: int| if i < n { old[i] } else { AB::Un })) {
-                Ok((m1, q)) => if q.addr == 0 { Ok((mem, q)) } else { Ok((m1, q)) },
+                Ok((m1, q)) => if q.addr == 0 { Ok((refused(mem), q)) } else { Ok((m1, q)) },
                 Err(r) => Err(r),
             }
         },

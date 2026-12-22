@@ -16,17 +16,7 @@ use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
 use x86::tv_sym::{RLen, SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
 
-fn dup(v: &SV) -> SV {
-    match v {
-        SV::Int(i) => SV::Int(*i),
-        SV::C(c) => SV::C(ctmir::interp_val::cclone(c)),
-        SV::Tup(vs) => SV::Tup(vs.iter().map(dup).collect()),
-        SV::Adt(k, vs) => SV::Adt(*k, vs.iter().map(dup).collect()),
-        SV::Shr(b) => SV::Shr(Box::new(dup(b))),
-        SV::Free(k) => SV::Free(*k),
-        SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
-    }
-}
+fn dup(v: &SV) -> SV { x86::tv_mir_val::sv_clone(v) }
 
 fn dup_f(f: &SF) -> SF { SF { locals: f.locals.iter().map(dup).collect(), slots: f.slots.iter().map(dup).collect() } }
 
@@ -135,7 +125,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
 
 fn opn(op: x86::tv_term::Op) -> &'static str {
     use x86::tv_term::Op::*;
-    match op { Add => "add", Sub => "sub", Mul => "mul", And => "and", Or => "or", Xor => "xor", Shl => "shl", Shr => "shr", Lt => "lt", Slt => "slt", Eq => "eq" }
+    match op { Add => "add", Sub => "sub", Mul => "mul", Mulh => "mulh", Div => "div", And => "and", Or => "or", Xor => "xor", Shl => "shl", Shr => "shr", Lt => "lt", Slt => "slt", Eq => "eq" }
 }
 
 #[test]
@@ -149,7 +139,8 @@ fn varint_len_entry() {
     let tb = tabs(&m).expect("tabs");
     let i = m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
     let en = entry_of(&m, &tb, i).expect("entry_of");
-    assert_eq!((en.args.len(), en.facts.len(), en.rk.n, en.rk.max, en.rk.slots), (1, 0, 8, u64::MAX, 1));
+    assert_eq!((en.args.len(), en.facts.len(), en.rk.slots), (1, 0, 1));
+    assert!(matches!((&en.rk.sh, en.rk.at), (x86::tv_layout::Sh::Int(8, u64::MAX), x86::tv_mode::RM::One(8))));
     let mut img = read_image(&elf).expect("image");
     let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
     let sym = img.syms.iter().find(|s| has(&s.name, b"6varint10varint_len")).expect("symbol").value;
@@ -186,7 +177,7 @@ fn load_be64_paths() {
     println!("return term {t}: {}", show(&run.a, t, 40));
     // the entry: the slice in rdi and rsi (one region), `off` in rdx; and some call of it completes
     let en = entry_of(&m, &run.tb, i).expect("entry_of");
-    assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.n, en.rk.slots), (2, 0, 1, 8, 2));
+    assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.slots), (2, 0, 1, 2));
     let g = en.gs[0];
     assert!((g.arg, g.p, g.w) == (0, 7, 1) && matches!(g.len, RLen::Reg(6)));
     let Ok(bin) = std::env::var("TV_OS") else { return };

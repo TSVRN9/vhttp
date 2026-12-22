@@ -409,11 +409,18 @@ pub open spec fn lr(m: MirCrate, w: Wit, mem: Mem, dt: Ty, r: LRes) -> bool {
     match r { LRes::Val(m1, _, bs) => minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && bg(m, w, dt, bs), LRes::Exit(_) => true, LRes::Err(x) => !(x is Unsup) }
 }
 
+proof fn lemma_refused(m: MirCrate, w: Wit, mem: Mem)
+    requires minv(m, w, mem),
+    ensures minv(m, w, refused(mem)), refused(mem).objs.len() == mem.objs.len() + 1,
+{
+}
+
 proof fn lemma_heap_alloc(m: MirCrate, w: Wit, e: EEnv, mem: Mem, n: nat, al: nat, fill: Seq<AB>)
     requires minv(m, w, mem), cl(m, w, fill),
     ensures nu(heap_alloc(e, mem, n, al, fill)),
         heap_alloc(e, mem, n, al, fill) matches Ok((m1, p)) ==> minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && pok(m, w, p.prov),
 {
+    lemma_refused(m, w, mem);
     if let Some(a) = (e.heap)(mshape(mem), n, al) { lemma_new_obj(m, w, mem, Some(a), n, al, OKind::Heap, fill); }
 }
 
@@ -438,6 +445,7 @@ proof fn lemma_heap_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, l: Leaf
                     assert(pok(m, w, p.prov) && known(m, w, id));
                     assert(cl(m, w, old));
                     lemma_kill(m, w, mem, id);
+                    lemma_refused(m, w, mem);
                     let fill = Seq::new(n2, |i: int| if i < n { old[i] } else { AB::Un });
                     assert(old.len() == n);
                     lemma_heap_alloc(m, w, e, kill(mem, id), n2, al, fill);
@@ -485,7 +493,7 @@ proof fn lemma_sys_leaf(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, vs: Seq<
 {
     let nr = num_arg(vs[0])->Ok_0;
     let a = Seq::new(6, |i: int| num_arg(vs[i + 1])->Ok_0);
-    if let Some(c) = scall(mem, nr, a) {
+    if nr == nr_mmap() { lemma_cl_enc(m, w, (e.map)(mem.maps, a[1]), 8, None); } else if let Some(c) = scall(mem, nr, a) {
         let r = (e.io)(io, IoCall { nr: nr as u64, args: c.args, sent: c.sent });
         lemma_cl_enc(m, w, r.ret as nat, 8, None);
         if let Some(ns) = delivered(nr, c.outs, r) { lemma_write_outs(m, w, mem, c.outs, ns, r.got, ns.len()); }

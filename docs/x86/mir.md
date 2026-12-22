@@ -62,6 +62,11 @@ the run without it, or stops as `Ub` or `Unsup`.
 precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buffer past what was delivered becomes uninitialised, since
 `sys_post` lets the kernel change it.
 
+`mmap` is no exchange: what comes back is an address and says nothing of the world outside. The environment chooses it (`EEnv::map`) from the
+lengths asked so far and their results, refusals included. An address in an earlier area is `Env` (`map_ok`, as
+`sys::mmap_ok`). The area is no object: MIR only stores its address in the allocator's records, whose blocks are the heap's objects, and an access
+through the number is `Ub(Pointer)`. The twin gives up at an `mmap`, so no test covers this row.
+
 ## 4. What the driver adds under `CT_LAYOUTS=all`
 
 - a layout row for the type of each local and each constant, for each type argument of an intrinsic, and for what these hold: fields,
@@ -113,16 +118,11 @@ This is a test, of the semantics against rustc and the CPU. It takes over two mi
 
 ## 7. For the sessions that use this
 
-- **`eff_refines` does not tie `MirEnv`'s addresses to the machine's.** `eff_run` takes the addresses of blocks from `me`'s answer to a call
-  with number `SYS_MMAP`, which `io_abs` never reports, so `env_sim` leaves it open. A program that survives a failed allocation then
-  has MIR runs that the machine does not make. `env_sim` needs a clause: these answers are the machine's own (`heap::model::answer`,
-  the frame addresses of the code, the symbols of the image). The same holds for the number of `compare_bytes`, which on
-  the machine is what the routine it calls returns.
-- **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `eff_run` is `Unsup` for a function that takes or returns one. `main`
-  takes and returns nothing. For other rows, state entry and exit on `sem_eff::Mem` and `EV`, and use `sem_eff_run::eff_run`.
-- **The static executable enters Rust at `rt_start(recs, mode)`**, which has arguments. `prog_run` passes none, so use `eff_run` with a
-  memory that holds the allocator's records and a pointer to them. Before it only `_start` runs, so the dump's statics have their
-  initial values.
+- **`x86::whole` states the program's claim** on `sem_eff_run::eff_run`: `rt_start`, from the globals and the allocator's records, with a pointer to them. Before it only
+  `_start` runs, so the dump's statics have their initial values. The addresses of objects and the number of `compare_bytes` are chosen after the machine's run
+  (`Places`), so a proof may take the machine's own.
+- **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `val_run` is `Unsup` for a function that takes or returns one. State other
+  rows with effects on `sem_eff::Mem` and `EV` too.
 - **A leaf is found by its path.** `os_static::glue::rt_sys6` and `rt_exit` are named in `sem_eff_leaf`, `sem_eff_xl` and `sem_eff_okx`. If they
   move, `x86-mir.sh` reports their callers as outside; it does not give a wrong meaning.
 - `sys::io_got` gives the delivered prefix only. Code that reads a buffer past it has no MIR meaning.
@@ -177,3 +177,13 @@ Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that
 
 The other 13587 functions of the closed set are inlined and have no symbol. `image.txt` is a table of names, not a proof: a wrong line makes `tv` refuse a
 row or compare the wrong bodies, and `fn_refines` then speaks of the instance that the row names.
+
+## 9. A run and what is around it
+
+For a caller of a function, whose claim is about that function's run alone:
+
+- `sem_eff_same::thm_same`: **a call that returned is the same run under any environment that agrees with its own on the shapes of memory below the last
+  one** (`agree`). Memory only grows, and a request for a block that is refused leaves a dead, empty object, so no question is asked twice. The places that
+  the claims about successive calls choose therefore join into one environment (`joined`, `lemma_joined`).
+- `sem_eff_nest::thm_nested`: a call above other frames runs as `eff_run` of the function, step for step until it returns. `thm_no_return`: a function whose
+  body has no return ends no run with `Ret`.

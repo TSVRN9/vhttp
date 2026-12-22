@@ -85,6 +85,44 @@ pub open spec fn ret_mode(m: MirCrate, t: Ty) -> Option<Mode> {
     if size_of(m, t, tfuel(m)) matches Some(z) && z > 16 && !is_vector(m, t) { Some(Mode::Indirect) } else { pass_mode(m, t) }
 }
 
+// ---- what the caller extends ----
+
+/// rustc's `Scalar::is_bool` (rustc_abi/src/lib.rs), read off the dump: an unsigned byte whose valid values are 0 and 1, so a
+/// `bool`, a struct around one, or the tag of an enum with two variants.
+pub open spec fn flag_scalar(s: Json) -> bool {
+    jget(s, b"Initialized"@) matches Some(x) && jget(x, b"valid_range"@) matches Some(r) && jget(x, b"value"@) matches Some(v)
+        && jget(v, b"Int"@) matches Some(i) && (jget(i, b"length"@) matches Some(Json::Str(l)) && l@ == b"I8"@)
+        && jget(i, b"signed"@) == Some(Json::Bool(false))
+        && jget(r, b"start"@) == Some(Json::Num(false, 0)) && jget(r, b"end"@) == Some(Json::Num(false, 1))
+}
+
+/// Which of a parameter's two words rustc marks `zeroext` (`arg_attrs_for_rust_scalar`, rustc_ty_utils/src/abi.rs). No other Rust-ABI
+/// argument is extended on x86-64: a `u8` or `u16` leaves the bits above it open.
+pub open spec fn ext_words(m: MirCrate, t: Ty) -> (bool, bool) {
+    let t = strip_pat(m, t);
+    match rigid(m, t) {
+        Some(RigidTy::Bool) => (true, false),
+        Some(RigidTy::Tuple(_)) | Some(RigidTy::Adt(_, _)) => match layout(m, t) {
+            Some(l) => match (jget(l.abi, b"Scalar"@), jget(l.abi, b"ScalarPair"@)) {
+                (Some(s), _) => (flag_scalar(s), false),
+                (None, Some(Json::Arr(v))) => if v@.len() == 2 { (flag_scalar(v@[0]), flag_scalar(v@[1])) } else { (false, false) },
+                _ => (false, false),
+            },
+            None => (false, false),
+        },
+        _ => (false, false),
+    }
+}
+
+/// Bits 8 to 31 of the word are clear. LLVM's callee may read them of a `zeroext` argument; bits 32 to 63 stay open.
+pub open spec fn zext8(w: u64) -> bool { w as nat % 0x1_0000_0000 < 0x100 }
+
+/// **The caller's side of `zeroext`.** The psABI does not promise it. It is a clause of `abi::entry_rel`, so a CALL row has to prove it of
+/// the words it passes (a caller that does not extend is refused), and only then may the callee's row use it.
+pub open spec fn extended(m: MirCrate, t: Ty, w0: u64, w1: u64) -> bool {
+    (ext_words(m, t).0 ==> zext8(w0)) && (ext_words(m, t).1 ==> zext8(w1))
+}
+
 // ---- registers and stack ----
 
 /// A general register, or 8 bytes at `rsp + 8 + o` of the entry.

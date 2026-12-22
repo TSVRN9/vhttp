@@ -91,7 +91,7 @@ pub open spec fn glob_obj(m: MirCrate, e: EEnv, k: nat) -> Obj {
 }
 
 /// The globals in memory, before a run.
-pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.allocs@.len(), |k: int| glob_obj(m, e, k as nat)), log: seq![] } }
+pub open spec fn glob_mem(m: MirCrate, e: EEnv) -> Mem { Mem { objs: Seq::new(m.allocs@.len(), |k: int| glob_obj(m, e, k as nat)), log: seq![], maps: seq![] } }
 
 // ------------------------------------------------------------------ typed access
 

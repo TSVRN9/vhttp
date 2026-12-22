@@ -166,7 +166,7 @@ pub open spec fn slice_at(m: MirCrate, s: At, v: EV, mu: Mutability, n: nat) -> 
     match (rigid(m, v.ty), split_ptr(v.bs)) {
         (Some(RigidTy::Ref(_, q, k)), Ok((p, Some(d)))) => match (elem(m, q), al_of(m, q)) {
             (Some((_, z)), Some(al)) => if k == mu && rigid(m, q)->Some_0 is Slice && v.bs == enc_pv(p) + enc(n, 8, None) && d.addr == n && n * z <= isize::MAX
-                && there(s.mem, p, n * z, al) && fresh(m, s.mem, p, n * z, mu) { Some((q, p, n * z)) } else { None },
+                && there(s.mem, p, n * z, al) && fresh(s.mem, p, n * z, mu) { Some((q, p, n * z)) } else { None },
             _ => None,
         },
         _ => None,
@@ -198,7 +198,7 @@ impl<T: Repr> Repr for &mut [T] {
         slice_holds(self@, m, s, v, Mutability::Mut) && {
             let (q, p, n) = slice_at(m, s, v, Mutability::Mut, self@.len())->Some_0;
             let (own, f) = (span(p, s.mem, n), join_all(self@.len(), elem_foot(self@, m, s, q, bytes_at(s.mem, p, n))));
-            (target(s.mem, p, n) matches Some((id, _)) ==> s.mem.objs[id as int].wr) && own.disjoint(f.ex) && own.disjoint(f.sh)
+            may_write(s.mem, p, n) && own.disjoint(f.ex) && own.disjoint(f.sh)
         }
     }
 
@@ -213,8 +213,8 @@ impl<T: Repr> Repr for &mut [T] {
 // ------------------------------------------------------------------ the heap
 
 /// `v` points to the start of a live heap object of `n` bytes aligned to `al`, its own; or `n` is 0 and there is none.
-pub open spec fn owns(m: MirCrate, mem: Mem, v: EV, n: nat, al: nat) -> bool {
-    dec_pv(v.bs) matches Some(p) && v.bs == enc_pv(p) && p.addr > 0 && al > 0 && p.addr % al == 0 && fresh(m, mem, p, n, Mutability::Mut)
+pub open spec fn owns(mem: Mem, v: EV, n: nat, al: nat) -> bool {
+    dec_pv(v.bs) matches Some(p) && v.bs == enc_pv(p) && p.addr > 0 && al > 0 && p.addr % al == 0 && fresh(mem, p, n, Mutability::Mut)
         && (n > 0 ==> (target(mem, p, n) matches Some((id, off)) && off == 0 && {
             let o = mem.objs[id as int];
             o.kind is Heap && o.size == n && o.align == al && o.wr
@@ -234,7 +234,7 @@ impl<T: Repr> Repr for Box<T> {
     open spec fn holds(self, m: MirCrate, s: At, v: EV) -> bool {
         &&& whole(m, v) && box_ptr(m, v) is Some && arg0(m, v.ty) is Some && szal(m, arg0(m, v.ty)->Some_0) is Some
         &&& { let (n, al) = szal(m, arg0(m, v.ty)->Some_0)->Some_0; let f = (*self).foot(m, s, box_cell(m, s.mem, v)); let own = span(dec_pv(box_ptr(m, v)->Some_0.bs)->Some_0, s.mem, n);
-            owns(m, s.mem, box_ptr(m, v)->Some_0, n, al) && (*self).holds(m, s, box_cell(m, s.mem, v)) && own.disjoint(f.ex) && own.disjoint(f.sh) }
+            owns(s.mem, box_ptr(m, v)->Some_0, n, al) && (*self).holds(m, s, box_cell(m, s.mem, v)) && own.disjoint(f.ex) && own.disjoint(f.sh) }
     }
 
     open spec fn now(self, o: Self) -> bool { (*self).now(*o) }
@@ -272,7 +272,7 @@ impl<T: Repr> Repr for Vec<T> {
             let ((z, al), p) = (szal(m, q)->Some_0, dec_pv(pv.bs)->Some_0);
             let (own, f) = (span(p, s.mem, c * z), join_all(l, vec_foot(self@, m, s, q, p)));
             &&& l == self@.len() && c <= isize::MAX && c * z <= isize::MAX && (z > 0 ==> l <= c)
-            &&& owns(m, s.mem, pv, c * z, al)
+            &&& owns(s.mem, pv, c * z, al)
             &&& forall|i: int| 0 <= i < l ==> (#[trigger] self@[i]).holds(m, s, vec_nth(m, s.mem, q, p, i))
             &&& apart_all(l, vec_foot(self@, m, s, q, p)) && own.disjoint(f.ex) && own.disjoint(f.sh)
         }

@@ -10,6 +10,7 @@ use x86::isa::Instr;
 use x86::mem::{check_mem, MemTab};
 use x86::rt_boot::Boot;
 use x86::rt_boot_x::check_boot;
+use x86::whole::check_start;
 use x86::rt_sys::check_sys;
 
 fn image() -> Option<(Image, BTreeMap<String, u64>)> {
@@ -37,7 +38,8 @@ fn the_static_executable_passes_the_proved_checks() {
     assert!(check_mem(&img, &MemTab { memcpy: s["memcpy"], memmove: s["memmove"], memset: s["memset"], bcmp: s["bcmp"] }), "byte routines");
     assert!(check_alloc(&img, &AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] }), "allocator");
     assert!(check_sys(&img, s["rt_sys6"], s["rt_exit"]), "system-call wrappers");
-    assert!(check_boot(&img, &boot(&s)), "start-up");
+    // start-up, and so the whole program once `rt_start` has its row
+    assert!(check_start(&img, &boot(&s)), "start-up");
     // linked for fixed addresses, one segment per permission: code, constants (those that hold addresses too), and data
     assert!(img.fixed && img.segs.iter().map(|g| (g.r, g.w, g.x)).eq([(true, false, false), (true, false, true), (true, true, false)]));
 }

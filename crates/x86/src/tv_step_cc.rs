@@ -28,7 +28,7 @@ verus! {
 pub proof fn lemma_on(n1: Seq<Node>, m1: MS, m: MS, stk: u64, pc0: u64, l: u64, i: Instr, vt: Option<Vec<usize>>, ev: Seq<SL>,
     q: Rho, lay: Layout, s0: MState, s: MState, s3: MState)
     requires
-        1 <= l <= 15, pc0 + l <= u64::MAX, m.pc == pc0 + l, m.g == m1.g, m.fl == m1.fl, m.stk == m1.stk,
+        1 <= l <= 15, pc0 + l <= u64::MAX, m.pc == pc0 + l, m.g == m1.g, m.fl == m1.fl, m.stk == m1.stk, m.log == m1.log, m.x == m1.x,
         s.rip == wrap(lay.base + pc0), rel(n1, q, lay, s0, m1, stk, s3), s3.rip == wrap(s.rip + l),
         exec_instr(lay.fs, rebased(lay.base, i), at_rip(s, wrap(s.rip + l))) == Some((s3, sl_vals(n1, q, ev))),
         doit(rebased(lay.base, i)) <==> vt is None,
@@ -107,7 +107,7 @@ proof fn lemma_select(old: u64, v: u64, b: bool)
 
 /// The term of `if t { v } else { old }` for a 0/1 term `t`.
 #[verifier::spinoff_prover]
-fn sym_select(a: &mut Arena, t: usize, v: usize, o: usize) -> (r: usize)
+pub fn sym_select(a: &mut Arena, t: usize, v: usize, o: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(t), old(a).has(v), old(a).has(o),
     ensures
         grew(*old(a), *final(a), r),
@@ -187,7 +187,7 @@ pub fn sym_cmov(a: &mut Arena, stk: u64, m: &mut MS, c: Cond, w: Width, dst: Gpr
         lemma_ext(a1, a3);
         lemma_ext(a2, a3);
     }
-    let v = sym_select(a, k, y, o);
+    let v = crate::tv_select::select(a, k, y, o);
     let ghost a4 = *a;
     proof {
         lemma_rel_ext(a3, a4, stk, m0);

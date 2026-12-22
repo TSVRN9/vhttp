@@ -40,8 +40,8 @@ pub open spec fn rv_done(m: MirCrate, b: Body, rv: Rvalue, a0: Arena, f: SF, a1:
     &&& r matches Some((v, e)) ==> sv_in(a1.ns@, v) && opt_in(a1.ns@, e) && rv_sim(m, b, rv, a0, f, a1, v, e)
 }
 
-/// `BinOp` as `ctcore`'s: the ops `ctmir::sem::core_bin` maps (division included, refused later).
-fn x_core_bin(op: &mir::BinOp) -> (r: Option<BinOp>)
+/// `BinOp` as `ctcore`'s: the ops `ctmir::sem::core_bin` maps.
+pub fn x_core_bin(op: &mir::BinOp) -> (r: Option<BinOp>)
     ensures r == core_bin(*op),
 {
     match op {
@@ -76,7 +76,7 @@ pub open spec fn int_op(m: MirCrate, b: Body, x: Operand, a0: Arena, f: SF, a1: 
             && val(a1.ns@, q, o.low) == val(a1.ns@, q, o.raw) as nat % md(o.w)
 }
 
-fn x_int_op(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Operand) -> (r: Option<IntOp>)
+pub fn x_int_op(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Operand) -> (r: Option<IntOp>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures final(a).wf() && ext(*old(a), *final(a)), r matches Some(o) ==> int_op(*m, *b, *x, *old(a), *f, *final(a), o),
 {
@@ -126,7 +126,7 @@ fn x_int_ops(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, x: &Opera
 }
 
 /// What `rv_bin` gave, in terms of the operands' values.
-proof fn lemma_rv_bin(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
+pub proof fn lemma_rv_bin(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
     requires core_bin(op) == Some(cop), op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it),
     ensures
         eval_rv(m, b, fr, Rvalue::BinaryOp(op, x, y)) matches Some((w, ev, k)) ==>
@@ -164,14 +164,14 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
     let ghost a0 = *a;
     let cop = match x_core_bin(op) { Some(c) => c, None => return None };
     let (o, p) = match x_int_ops(m, tb, b, a, f, x, y) { Some(v) => v, None => return None };
-    if matches!(cop, BinOp::Div | BinOp::Rem) { return None; }
+    let div = matches!(cop, BinOp::Div | BinOp::Rem);
     let shift = matches!(cop, BinOp::Shl | BinOp::Shr);
     let ghost a1 = *a;
     let y1 = tr(a, o.w, p.raw);
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); }
-    let t = match t_binop(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
-    let ev = if shift { Some(SE { k: EK::Shamt, a: p.raw, b: p.raw }) } else { None };
+    let t = match crate::tv_mir_div::t_bin_nz(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
+    let ev = if shift { Some(SE { k: EK::Shamt, a: p.raw, b: p.raw }) } else if div { Some(SE { k: EK::Div, a: o.raw, b: p.raw }) } else { None };
     proof {
         lemma_ext(a1, *a);
         lemma_ext(a2, *a);
@@ -184,6 +184,7 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
             lemma_rv_bin(*m, *b, fr, *op, *x, *y, cop, o.it);
             assert(eval_op(*m, fr, *x) is Some && eval_op(*m, fr, *y) is Some);
             assert(val(a2.ns@, q, o.low) == u as nat % md(o.w) && val(a2.ns@, q, y1) == v as nat % md(o.w));
+            if div { crate::tv_mir_div::lemma_rv_nz(*m, *b, fr, *op, *x, *y, o.it, o.w, v); }
             lemma_bin_case(*m, *b, sframe(a0.ns@, q, *f), *op, *x, *y, cop, o.it, u, v, val(a.ns@, q, t));
             assert(bin_ev(*op, u as u128, v as u128) =~= opt_ev(a.ns@, q, ev));
         }
@@ -191,7 +192,7 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
     Some((SV::Int(t), ev))
 }
 
-proof fn lemma_rv_checked(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
+pub proof fn lemma_rv_checked(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: Operand, y: Operand, cop: BinOp, it: IntTy)
     requires
         (op is Add && cop is Add) || (op is Sub && cop is Sub) || (op is Mul && cop is Mul),
         op_ty(m, b, x) matches Some(t) && int_ty(m, t) == Some(it),
@@ -225,6 +226,7 @@ proof fn lemma_checked_case(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: 
     assert(Seq::<Event>::empty() + Seq::<Event>::empty() =~= Seq::<Event>::empty());
 }
 
+#[verifier::spinoff_prover]
 fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<Rvalue>, op: &mir::BinOp, x: &Operand, y: &Operand)
     -> (r: Option<(SV, Option<SE>)>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f), rv == Rvalue::CheckedBinaryOp(*op, *x, *y),
@@ -233,6 +235,10 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
     hide(val);
     hide(eval_op);
     hide(eval_rv);
+    hide(sflag_val);
+    hide(in_w);
+    hide(in_range);
+    hide(exact);
     let ghost a0 = *a;
     let cop = match op { mir::BinOp::Add => BinOp::Add, mir::BinOp::Sub => BinOp::Sub, mir::BinOp::Mul => BinOp::Mul, _ => return None };
     let (o, p) = match x_int_ops(m, tb, b, a, f, x, y) { Some(v) => v, None => return None };
@@ -268,20 +274,33 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
             let (rt, rf) = (val(a.ns@, q, t), val(a.ns@, q, fl));
             assert(binop(cop, o.it, u as u128, c as u128) == rt);
             let (lu, lc) = (val(a3.ns@, q, o.low), val(a3.ns@, q, y1));
-            if sg {
-                assert(rf == sflag_val(cop, o.w, lu, lc, rt));
-                lemma_sflag(cop, o.it, o.w, u, c, lu, lc, rt);
-                lemma_half(o.w);
-            } else {
-                assert(rf == b2u(!in_w(cop, o.it, o.w, u, c)));
-                lemma_in_range(cop, o.it, o.w, u, c);
-            }
+            assert(rf == if sg { sflag_val(cop, o.w, lu, lc, rt) } else { b2u(!in_w(cop, o.it, o.w, u, c)) });
+            lemma_over(cop, o.it, o.w, u, c, lu, lc, rt);
             lemma_checked_case(*m, *b, sframe(a0.ns@, q, *f), *op, *x, *y, cop, o.it, o.w, u, c, rt, rf);
             lemma_sval_agg(a.ns@, q, v);
             assert(svals(a.ns@, q, vs@) =~= seq![Val::Int(rt as u128), Val::Int(rf as u128)]);
         }
     }
     Some((v, None))
+}
+
+/// Either flag is "the exact result is out of range".
+#[verifier::spinoff_prover]
+proof fn lemma_over(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
+    requires
+        w_ok(w), ctcore::sem::bits(it) == w, binop(op, it, u as u128, v as u128) == r,
+        ctcore::sem::signed(it) ==> w != 1 && (op is Add || op is Sub) && p == u as nat % md(w) && s == v as nat % md(w),
+    ensures
+        (if ctcore::sem::signed(it) { sflag_val(op, w, p, s, r) } else { b2u(!in_w(op, it, w, u, v)) }) == b2u(!in_range(it, exact(op, it, u, v))),
+{
+    hide(sflag_val);
+    hide(ctcore::sem::ival);
+    if ctcore::sem::signed(it) {
+        lemma_sflag(op, it, w, u, v, p, s, r);
+        lemma_half(w);
+    } else {
+        lemma_in_range(op, it, w, u, v);
+    }
 }
 
 proof fn lemma_half(w: u8)
@@ -321,19 +340,18 @@ fn e_meta(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): G
 {
     let ghost a0 = *a;
     let v = match e_op(m, tb, a, f, x) { Some(v) => v, None => return None };
-    let n = match &v {
-        SV::Shr(bx) => match &**bx { SV::Arr { n, .. } => *n, _ => return None },
-        _ => return None,
-    };
+    let ghost a1 = *a;
+    let n = match crate::tv_mir_agg::shr_n(a, &v) { Some(n) => n, None => return None };
     proof {
-        assert(sv_in(a.ns@, *v->Shr_0));
-        assert(n < a.ns@.len());
+        lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv)) is Some implies
             (eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv) matches Some((w, evs, k))
                 ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
             let fr = sframe(a0.ns@, q, *f);
             let cur = sval(a.ns@, q, v);
-            assert(cur == Val::Shr(Box::new(sval(a.ns@, q, *v->Shr_0))));
+            lemma_sval_ext(a1, *a, q, v);
+            assert(cur is Shr);
+            assert(cur == Val::Shr(Box::new(Val::Arr(cur->Shr_0->Arr_0))));
             lemma_meta(*m, *b, fr, *x, cur->Shr_0->Arr_0);
         }
     }
@@ -568,10 +586,12 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
         },
         Rvalue::Len(p) => {
             let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };
-            let n = match v { SV::Arr { n, .. } => n, _ => return None };
+            let n = match crate::tv_mir_agg::arr_n(a, &v) { Some(n) => n, None => return None };
             proof {
+                assert forall|q: Rho| #[trigger] sval(a.ns@, q, v) == sval(a0.ns@, q, v) by { lemma_sval_ext(a0, *a, q, v); }
                 assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, k)) ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
                     assert(eval_place(sframe(a0.ns@, q, *f), *p) is Some);
+                    assert(sval(a.ns@, q, v) is Arr);
                 }
             }
             Some((SV::Int(n), None))
@@ -593,11 +613,15 @@ pub fn e_rv(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalu
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures rv_done(*m, *b, *rv, *old(a), *f, *final(a), r),
 {
+    if crate::tv_mir_wide::is_wide(m, tb, b, rv) { return crate::tv_mir_wide::w_rv(m, tb, b, a, f, rv); }
     match rv {
         Rvalue::BinaryOp(op, x, y) => e_bin(m, tb, b, a, f, Ghost(*rv), op, x, y),
         Rvalue::CheckedBinaryOp(op, x, y) => e_checked(m, tb, b, a, f, Ghost(*rv), op, x, y),
         Rvalue::UnaryOp(op, x) => e_un(m, tb, b, a, f, Ghost(*rv), op, x),
         Rvalue::Cast(CastKind::IntToInt, x, to) => e_cast(m, tb, b, a, f, Ghost(*rv), x, *to),
+        Rvalue::Aggregate(AggregateKind::Array(_), ops) => crate::tv_mir_agg::e_arr(m, tb, b, a, f, Ghost(*rv), ops),
+        Rvalue::Repeat(x, c) => crate::tv_mir_agg::e_repeat(m, tb, b, a, f, Ghost(*rv), x, c),
+        Rvalue::Cast(ck, x, _) => crate::tv_mir_agg::e_keep(m, tb, b, a, f, Ghost(*rv), ck, x),
         Rvalue::Aggregate(ak, ops) => e_agg(m, tb, b, a, f, Ghost(*rv), ak, ops),
         Rvalue::Discriminant(p) => e_discr(m, tb, b, a, f, Ghost(*rv), p),
         _ => e_copy(m, tb, b, a, f, rv),
@@ -627,6 +651,23 @@ fn e_assign(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &mut SF, Ghost(
     let (v, e) = match e_rv(m, tb, b, a, f, rv) { Some(x) => x, None => return None };
     let ghost a1 = *a;
     proof { lemma_sframe_ext(a0, a1, f0); }
+    if x_indexed(p) {
+        // one event a statement: the rvalue's or the index's
+        if e.is_some() { return None; }
+        let ev = match crate::tv_mir_agg::e_write_index(a, f, p, v) { Some(ev) => ev, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|q: Rho| (#[trigger] exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s)) is Some implies (exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s) matches Some((f2, es, k)) ==> (f2 == sframe(a.ns@, q, *f) && es == opt_ev(a.ns@, q, ev))) by {
+                reveal(exec_stmt);
+                let fr = sframe(a0.ns@, q, f0);
+                assert(sframe(a1.ns@, q, f0) == fr);
+                assert(eval_rv(*m, *b, fr, *rv) is Some);
+                assert(eval_place(fr, *p) is Some);
+                assert(Seq::<Event>::empty() + opt_ev(a.ns@, q, ev) =~= opt_ev(a.ns@, q, ev));
+            }
+        }
+        return Some(ev);
+    }
     if !e_write(Ghost(a.ns@), f, p, v) { return None; }
     proof {
         assert forall|q: Rho| (#[trigger] exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s)) is Some implies (exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s) matches Some((f2, ev, k)) ==> (f2 == sframe(a.ns@, q, *f) && ev == opt_ev(a.ns@, q, e))) by {

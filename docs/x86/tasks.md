@@ -30,13 +30,25 @@ The std build is still the default.
 Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14348 functions that `rt_start`
 reaches in the static executable have a meaning.
 
-Open: `eff_entry` and `eff_exit` of `eff.rs` (`abi`), `tv`.
+Done on `phase-x86-lead`: the stack bound (`stk`, `runtime.md` §7), the statement of the whole executable (`whole`, `landing.md` §1), the shipped flags.
+
+Open: `tv`; rows for functions that allocate or make system calls (`landing.md` §2).
+
+**Verus: `hide` costs.** Each `hide(f)` in a fn adds a disjunct to a quantifier that Z3 instantiates for every definition in scope, about 2,000 in this crate: up to
+11,000,000 of rlimit for a fn whose proof needs none of it. Hide what makes a proof diverge, and nothing in a short lemma.
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
-- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. It has one, and `rt_sys::check_sys` checks for it.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. `tv_exit::check_exits` now finds every SYSCALL
+  of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`tv_exit::over`). The gate
+  (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
+  be shown never to pass 231: that is the `eff` rows' part.
 - `sys` has no row for mprotect, without which a position-independent image cannot become `loaded` (RELRO). The static image
   is therefore linked for fixed addresses and needs none (`docs/x86/runtime.md` §4).
+
+- `zeroext`: rustc's callees read bits 8 to 31 of a `bool` argument, which the psABI leaves open. `abi_pass::extended` now makes clear bits the caller's
+  obligation, as a clause of `entry_rel`, and so a fact at the callee's entry. `tv_zext::extended_x` is the caller's check: a CALL row that does not pass it is refused.
+  rustc marks only `bool`-like scalars (`Scalar::is_bool`), on x86-64 no `u8`, `u16`, `i8` or `i16`.
 
 ## Order
 
@@ -81,8 +93,8 @@ Notes:
 |---|---|---|---|
 | cl-x86-mem | `mem.rs` | our own `memcpy`, `memmove`, `memset`, `bcmp`: `mem_code`, `mem_leak`, `check_mem`; the contracts `mem_pre`, `mem_post`, `mem_row` are written | groups `mov`, `alu`, `ctl`, `loaded` |
 | cl-x86-sys | `sys.rs` | `sys_pre`, `sys_post`, `sys_args`, `io_abs` for each system call of design §6; each `sys_post` satisfiable from `sys_pre` | |
-| cl-x86-abi | `abi.rs`, `eff.rs` | `entry_rel`, `exit_rel`, and with a heap `eff_entry`, `eff_exit`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
-| cl-x86-tv | `tv.rs` | `cert_ok`, `leak_of`, `check_cert`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
+| cl-x86-abi | `abi.rs` | `entry_rel`, `exit_rel`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
+| cl-x86-tv | `tv.rs` | `check_table`, `check_cert`, `leak_o`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
 
 **`mem`**: the code goes into the image by `global_asm!`; its source is not trusted, since `check_mem` reads the image. No
 REP STOS, no early exit in `bcmp`, no stack use. Copy 16 bytes at a time with MOVUPS and the rest by bytes, or simpler; a
@@ -92,30 +104,42 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
 | Work | Files | Needs |
 |---|---|---|
-| CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
+| CALL to another row, direct and through a GOT slot: done for callees with a scalar result that write through no reference | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
+| CALL: regions that are a part of the caller's or lie on its stack, exclusive regions, aggregate results, tail jumps, `mem`'s routines | the same | the shapes of phase-x86-tvtypes |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
-| jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
-| ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
-| SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
-| `&mut` parameters and stores outside the stack | `tv_sym.rs` (`mem_rel` changes), `tv_mir*.rs` | |
+| jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
+| ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
+| SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
+| Done (design §8.4): DIV, `/` and `%`, LLVM's multiplications for them, shifts of `u128` by a variable and by CL, checked `u128` `*` | `tv_step_div.rs`, `tv_rule_div.rs`, `tv_mir_div.rs`, `tv_step_shcl.rs`, `tv_wide_sh.rs`, `tv_wide_mul.rs` | |
+| `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |
+
+**What the checker takes of the static executable** (`tests/tv_forms.rs` by instruction, every state known, so a refusal is of the form;
+`tests/tv_survey.rs` runs the checker). All 584 functions of our nine crates have accepted forms only, but for CALL, UD2 and indirect jumps; 474 have none of
+those three either. Of all 798 functions of `.text` it is 793 and 642: the others have BSR (2), SYSCALL (2) and the two DOITM forms, all in proved assembly or in
+`core`. Before ADC, SSE moves, DIV and the build without LLVM's vectorisers it was 318 of 640.
+
+**The interface of `tv`'s ends**, for `tv_entry.rs`: a `&mut` parameter or the result area is a region `Rg` with `x: true` (`arg` the parameter's
+number, for the result area the parameter count) and `len` `One` for a single int. `en_ok` must give `rgs_ok`, so also that an exclusive region is
+writable, off the return address and apart from every other. Initial slots are terms over `Rho::mem`, the entry's memory there. `En::ends` names
+the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok` to derive `exit_rel` from. `SV::Sel` is a value that depends on a term
+(an enum parameter's variant), `SV::Upd` an array with one element replaced. `tv_entry` sets neither regions with `x` nor `ends` yet, and
+`tv_mx::ret_ok` refuses non-empty `ends`.
 
 ## Around the model
 
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | done (`mir.md`); then the source side, `source.md` |
+| cl-x86-mir | `ctmir::sem_eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | done (`mir.md`); then the source side, `source.md` |
 | cl-x86-rt (done beside the std build: `runtime.md`; its boundary is §6 there) | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os`'s part without std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
 | cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
-| cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
+| cl-x86-live | checking and proving `whole::main_refines`, for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 
-**`scripts/verify.sh`** needs `docs/x86/verify-wiring.patch` (`git apply` it at the root): `cl-x86-diff` could not touch files outside this crate.
-It gives the tests the shipped build (`decode_all` its whole `.text`, the `tv` tests their rows; `diff` runs with them already) and adds this
-crate's lines to `test-floor.txt`, `proof-uncalled.txt` and `wallclock-allow.txt`, without which `verify.sh` fails. It was tested gate by gate, not by a
-whole `verify.sh`. The SC-STUBs in `eff.rs` still stop `verify.sh` until `cl-x86-abi` fills them.
+**`scripts/verify.sh`** runs `tests/image.rs` and `tests/stack.rs` on the static executable, and gives the other tests the build `ct-binary.sh` made. The SC-STUBs in
+`crates/quic/src/api/p10a.rs` still stop it. What the landing changes, and in which order its gates run, is `landing.md`.
 
 ## Imports still in the binary
 

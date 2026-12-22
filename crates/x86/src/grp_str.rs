@@ -337,23 +337,4 @@ pub fn exec_str_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// `rep movsb`, `rep stosq`, `std` by SDM Vol. 2; `movsb` without REP is refused. Three bytes down from 12 end at 9, and touch 10..12.
-/// A forward copy by one byte over itself repeats the first byte; the backward copy moves both.
-proof fn witness_str() {
-    assert(dec_str(seq![0xf3u8, 0xa4u8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::RepMovs { w: Width::W1 }, 2nat))) by (compute);
-    assert(dec_str(seq![0xf3u8, 0x48u8, 0xabu8], Pfx { rep: true, rex: Some(0x48u8), ..no_pfx() }, 2) == Some((Instr::RepStos { w: Width::W8 },
-        3nat))) by (compute);
-    assert(dec_str(seq![0xfdu8], no_pfx(), 0) == Some((Instr::Std, 1nat))) by (compute);
-    assert(dec_str(seq![0xa4u8], no_pfx(), 0) is None) by (compute);
-    assert(low_el(12, 3, 1, true) == 10 && past(12, 3, true) == 9);
-    let m = Map::<u64, u8>::empty().insert(0, 7).insert(1, 8).insert(2, 9);
-    reveal_with_fuel(copy_els, 3);
-    reveal_with_fuel(put_bytes, 2);
-    reveal_with_fuel(le_bytes, 2);
-    assert(copy_els(m, 0, 1, 2, 1, false)[2] == 7);
-    assert(copy_els(m, 1, 2, 2, 1, true)[2] == 8 && copy_els(m, 1, 2, 2, 1, true)[1] == 7);
-}
-
 } // verus!

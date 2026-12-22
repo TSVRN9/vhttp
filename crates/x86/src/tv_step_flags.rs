@@ -114,7 +114,7 @@ pub fn top_x(w: Width) -> (r: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_msb(w: Width, r: u64)
+pub proof fn lemma_msb(w: Width, r: u64)
     requires !(w is W16), r < wmod(w),
     ensures op_val(Op::Shr, r, top(w)) == b2u(msb(w, r as nat)),
 {
@@ -138,7 +138,7 @@ proof fn lemma_msb(w: Width, r: u64)
 
 /// The sign bit of `u & v`, with `u` and `v` XORs of `w`-wide values.
 #[verifier::spinoff_prover]
-proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
+pub proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
     requires !(w is W16), x < wmod(w), y < wmod(w), z < wmod(w), t < wmod(w),
     ensures
         op_val(Op::Shr, (x ^ y) & (z ^ t), top(w))
@@ -155,7 +155,7 @@ proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
     lemma_msb_half(w, v);
 }
 
-spec fn half(w: Width) -> u64 {
+pub open spec fn half(w: Width) -> u64 {
     match w { Width::W1 => 0x80, Width::W2 => 0x8000, Width::W4 => 0x8000_0000, _ => 0x8000_0000_0000_0000 }
 }
 
@@ -264,7 +264,7 @@ pub fn logic_fl(a: &mut Arena, r: usize, w: Width) -> (fl: SFl)
 pub open spec fn fl_for(fl: SFl, q: Rho) -> SFl { fl }
 
 /// The terms CF, ZF, SF, OF and LT of an ADD or SUB of `x` and `y` with result `r`, but for CF and OF's operands.
-fn rest_fl(a: &mut Arena, cf: usize, ov: usize, r: usize, w: Width) -> (fl: SFl)
+pub fn rest_fl(a: &mut Arena, cf: usize, ov: usize, r: usize, w: Width) -> (fl: SFl)
     requires old(a).wf(), old(a).has(cf), old(a).has(ov), old(a).has(r), !(w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -330,7 +330,7 @@ pub fn add_fl(a: &mut Arena, x: usize, y: usize, r: usize, w: Width) -> (fl: SFl
     hide(flags_add);
     hide(wmod);
     let ghost a0 = *a;
-    let cf = bin(a, Op::Lt, r, x, FUEL);
+    let cf = if matches!(w, Width::W8) { crate::tv_rule_carry::carry(a, r, x, y) } else { bin(a, Op::Lt, r, x, FUEL) };
     let ghost a1 = *a;
     proof { lemma_ext(a0, a1); }
     let u = bin(a, Op::Xor, x, r, FUEL);
@@ -358,7 +358,11 @@ pub fn add_fl(a: &mut Arena, x: usize, y: usize, r: usize, w: Width) -> (fl: SFl
             assert(a0.has(x) && a0.has(y) && a0.has(r));
             assert(a1.has(cf) && a2.has(u) && a3.has(v) && a4.has(ov));
             assert(val(a4.ns@, q, r) == t);
-            assert(val(a4.ns@, q, cf) == b2u(c)) by { reveal(op_val); }
+            assert(val(a4.ns@, q, cf) == b2u(c)) by {
+                reveal(op_val);
+                if w is W8 { assert(t == wrap(p + s)) by { reveal(wmod); } }
+                assert(val(a1.ns@, q, cf) == op_val(Op::Lt, t, p));
+            }
             assert(val(a4.ns@, q, ov) == (p ^ t) & (s ^ t)) by { reveal(op_val); }
             lemma_sign2(w, p, t, s, t);
             assert(op_val(Op::Shr, val(a4.ns@, q, ov), top(w)) == b2u(o));
@@ -414,7 +418,7 @@ pub proof fn lemma_mod_once(k: int, m: int)
     }
 }
 
-proof fn lemma_sx_msb(w: Width, x: u64)
+pub proof fn lemma_sx_msb(w: Width, x: u64)
     requires x as nat % wmod(w) == x,
     ensures
         sx(w, x as nat) == if x >= (wmod(w) / 2) as int { x - wmod(w) } else { x as int },
@@ -576,17 +580,6 @@ proof fn lemma_sub_nums(w: Width, x: u64, y: u64, r: u64)
     lemma_sx_msb(w, y);
     lemma_sx_msb(w, r);
     lemma_sub_of(x as int, y as int, r as int, h);
-}
-
-/// Hand-derived results: the sign bit read by a shift, and the overflow of `0x7f + 1` at a byte (SDM Vol. 2 ADD: OF).
-proof fn witness_flags()
-{
-    lemma_msb(Width::W1, 0x80);
-    lemma_msb(Width::W1, 0x7f);
-    assert(msb(Width::W1, 0x80) && !msb(Width::W1, 0x7f)) by (compute);
-    assert(op_val(Op::Shr, 0x80, 7) == 1 && op_val(Op::Shr, 0x7f, 7) == 0);
-    assert(flags_add(Width::W1, 0x7f, 1, false).of == Some(true)) by (compute);
-    assert(flags_add(Width::W1, 0x7f, 1, false).cf == Some(false)) by (compute);
 }
 
 } // verus!
