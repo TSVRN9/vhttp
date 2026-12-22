@@ -373,7 +373,7 @@ pub fn sym_un(a: &mut Arena, stk: u64, m: &mut MS, op: Unary, w: Width, dst: Opn
 
 /// The term of the masked count, and CL's low byte for the leak.
 #[verifier::spinoff_prover]
-fn sym_count(a: &mut Arena, stk: u64, m: &MS, w: Width, count: Count) -> (r: (usize, Option<usize>))
+pub fn sym_count(a: &mut Arena, stk: u64, m: &MS, w: Width, count: Count) -> (r: (usize, Option<usize>))
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m), !(w is W16),
     ensures
         grew(*old(a), *final(a), r.0),
@@ -424,7 +424,7 @@ pub open spec fn shop(left: bool) -> Shift { if left { Shift::Shl } else { Shift
 
 /// The result term of SHL or SHR by the masked count `t`.
 #[verifier::spinoff_prover]
-fn sym_shval(a: &mut Arena, left: bool, w: Width, x: usize, t: usize) -> (r: usize)
+pub fn sym_shval(a: &mut Arena, left: bool, w: Width, x: usize, t: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(x), old(a).has(t), !(w is W16),
     ensures
         grew(*old(a), *final(a), r),
@@ -476,129 +476,6 @@ proof fn lemma_shift_num(left: bool, w: Width, v: u64, c: nat, cnt: nat, cf: boo
         assert(v as nat / p < wmod(w));
         vstd::arithmetic::div_mod::lemma_small_mod(v as nat / p, wmod(w));
     }
-}
-
-/// SHL and SHR; the flags are not tracked. A count in CL leaks.
-#[verifier::spinoff_prover]
-pub fn sym_sh(a: &mut Arena, stk: u64, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
-    -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
-    ensures
-        r matches Some((go, vt, ev)) ==> kept(*old(a), *final(a), stk, *final(m), go, vt, ev@)
-            && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Sh { op, w, dst, count }, l as nat, go, vt, ev@),
-{
-    hide(op_val);
-    hide(mrel);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(shift_val);
-    hide(flags_shift);
-    hide(sl_vals);
-    hide(rd_ev);
-    hide(wr_ev);
-    if matches!(w, Width::W16) || !(matches!(op, Shift::Shl) || matches!(op, Shift::Shr)) {
-        return None;
-    }
-    let left = matches!(op, Shift::Shl);
-    let ghost a0 = *a;
-    let ghost m0 = *m;
-    let (x, rd) = sym_read(a, stk, m, dst, w)?;
-    let ghost a1 = *a;
-    proof { lemma_rel_ext(a0, a1, stk, m0); }
-    let (t, data) = sym_count(a, stk, m, w, count);
-    let ghost a2 = *a;
-    proof {
-        lemma_rel_ext(a1, a2, stk, m0);
-        lemma_ext_trans(a0, a1, a2);
-        lemma_ext(a1, a2);
-    }
-    let v = sym_shval(a, left, w, x, t);
-    let ghost a3 = *a;
-    proof {
-        lemma_rel_ext(a2, a3, stk, m0);
-        lemma_ext_trans(a0, a2, a3);
-        lemma_ext_trans(a1, a2, a3);
-    }
-    let wr = sym_write(a, stk, m, dst, w, v)?;
-    let ghost m1 = *m;
-    let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
-    m.fl = fl;
-    m.pc = m.pc + l;
-    let n = wn_x(w);
-    proof {
-        lemma_ext_trans(a0, a3, *a);
-        lemma_ext_trans(a1, a3, *a);
-        lemma_ext_trans(a2, a3, *a);
-        lemma_ext(a1, *a);
-        lemma_ext(a2, *a);
-        assert(a1.has(x) && a2.has(t) && a3.has(v));
-    }
-    let vt = match data {
-        Some(d) => {
-            let mut s = Vec::new();
-            s.push(d);
-            Some(s)
-        },
-        None => None,
-    };
-    let ev = evs(rd, wr, n, Ghost(a.ns@));
-    proof {
-        let i = Instr::Sh { op, w, dst, count };
-        assert(ms_in(a.ns@, stk, *m)) by {
-            assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len());
-        }
-        assert(vt matches Some(s) ==> ids_in(a.ns@, s@)) by {
-            if let Some(d) = data { assert(a2.has(d)); }
-        }
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
-            implies eff_at(a.ns@, *m, i, l as nat, Go::On, vt, ev@, q, lay, s0, s) by {
-            let s1 = at_rip(s, wrap(s.rip + l));
-            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
-            lemma_rel_ext(a0, a1, stk, m0);
-            lemma_rel_ext(a1, a2, stk, m0);
-            lemma_rel_ext(a2, a3, stk, m0);
-            assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
-            assert(rel(a2.ns@, q, lay, s0, m0, stk, s1));
-            assert(rel(a3.ns@, q, lay, s0, m0, stk, s1));
-            let (p, rl) = (val(a1.ns@, q, x), rd_ev(a1.ns@, q, rd, n));
-            assert(read_opnd(s1, dst, w, s1.rip) == Some((p, rl)));
-            lemma_read_bound(s1, dst, w, s1.rip);
-            lemma_ext_val(a1, a2, q, x);
-            let cnt = count_val(s1, count);
-            assert(val(a2.ns@, q, t) == shift_count(w, cnt));
-            let z = shift_val(op, w, p, cnt, s1.flags.cf == Some(true));
-            assert(op == shop(left));
-            assert(val(a3.ns@, q, v) == z);
-            let out = write_opnd(s1, dst, w, z, s1.rip);
-            assert(out is Some && rel(a.ns@, q, lay, s0, m1, stk, out->Some_0.0) && out->Some_0.0.rip == s1.rip
-                && out->Some_0.1 == wr_ev(a.ns@, q, wr, n));
-            let (s2, wl) = out->Some_0;
-            let g = flags_shift(op, w, p, cnt, s1.flags);
-            let s3 = MState { flags: g, ..s2 };
-            assert(fl_ok(a.ns@, q, fl, g));
-            lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, g);
-            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc };
-            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc }, stk, s3, m.pc);
-            assert(exec_sh(op, w, dst, count, s1) == Some((s3, rl + wl)));
-            assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s3, rl + wl)));
-            assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {
-                reveal(rd_ev);
-                reveal(wr_ev);
-                if let Some(ad) = rd { assert(a1.has(ad)); lemma_ext_val(a1, *a, q, ad); }
-            }
-            assert(doit(rebased(lay.base, i)) <==> vt is None);
-            assert(vt matches Some(sv) ==> data_operands(rebased(lay.base, i), s1) == vals(a.ns@, q, sv@)) by {
-                if let Some(d) = data {
-                    assert(a2.has(d));
-                    lemma_ext_val(a2, *a, q, d);
-                    assert(data_operands(i, s1) =~= seq![cnt as u64]);
-                    assert(vals(a.ns@, q, vt->Some_0@) =~= seq![cnt as u64]);
-                }
-            }
-            lemma_on(a.ns@, m3, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
-        }
-    }
-    Some((Go::On, vt, ev))
 }
 
 // ---- IMUL ----

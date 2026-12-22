@@ -83,7 +83,6 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
         Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, m, op, w, dst, count, l),
-        Instr::Sh { op, w, dst, count } => sym_sh(a, stk, m, op, w, dst, count, l),
         Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }

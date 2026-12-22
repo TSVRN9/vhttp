@@ -14,6 +14,8 @@ use crate::tv_step::Go;
 use crate::tv_step::{rebased, stepped, transfers};
 use crate::tv_step_base::*;
 #[cfg(verus_keep_ghost)]
+use crate::tv_step_cc::lemma_on;
+#[cfg(verus_keep_ghost)]
 use crate::tv_step_ctl::eff_at;
 use crate::tv_step_opnd::*;
 use crate::tv_step_rg::{off_stack, sym_rg_read};
@@ -91,6 +93,110 @@ pub fn sym_src(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, o:
         }
     }
     r
+}
+
+/// The state after `l` bytes at `s`, before the effect.
+pub open spec fn next_of(s: MState, l: u64) -> MState { at_rip(s, wrap(s.rip + l)) }
+
+/// What `finish` promises of one state: writing `v`'s value succeeds, and if that write with the flags `f` that `fl` describes, after
+/// the reads `rd` and `rd2`, is what `i` does, then the step holds.
+pub open spec fn finished(n0: Seq<Node>, m0: MS, n1: Seq<Node>, n2: Seq<Node>, m2: MS, stk: u64, i: Instr, l: u64, dst: Opnd, w: Width,
+    v: usize, fl: SFl, rd: Option<usize>, rd2: Option<usize>, vt: Option<Vec<usize>>, ev: Seq<SL>, q: Rho, lay: Layout, s0: MState, s: MState) -> bool {
+    pre(n0, q, lay, s0, m0, stk, s) ==> {
+        let s1 = next_of(s, l);
+        &&& rel(n1, q, lay, s0, m0, stk, s1)
+        &&& write_opnd(s1, dst, w, val(n1, q, v), s1.rip) matches Some((s2, wl))
+        &&& forall|f: Flags| {
+                &&& #[trigger] fl_ok(n1, q, fl, f)
+                &&& exec_instr(lay.fs, i, s1) == Some((MState { flags: f, ..s2 }, rd_ev(n1, q, rd, wn(w)) + rd_ev(n1, q, rd2, wn(w)) + wl))
+                &&& doit(i) <==> vt is None
+                &&& vt matches Some(t) ==> data_operands(i, s1) == vals(n1, q, t@)
+            } ==> eff_at(n2, m2, i, l as nat, Go::On, vt, ev, q, lay, s0, s)
+    }
+}
+
+proof fn lemma_vals_ext(a: Arena, b: Arena, q: Rho, xs: Seq<usize>)
+    requires ext(a, b), ids_in(a.ns@, xs),
+    ensures ids_in(b.ns@, xs), vals(b.ns@, q, xs) == vals(a.ns@, q, xs),
+{
+    lemma_ext(a, b);
+    assert forall|i: int| 0 <= i < xs.len() implies val(b.ns@, q, #[trigger] xs[i]) == val(a.ns@, q, xs[i]) by { assert(a.has(xs[i])); }
+    assert(vals(b.ns@, q, xs) =~= vals(a.ns@, q, xs));
+}
+
+/// The end of a step that writes `v` to `dst`, sets the flags to `fl` and goes on. `a0`: the arena at the step's start.
+#[verifier::spinoff_prover]
+pub fn finish(a: &mut Arena, stk: u64, m: &mut MS, dst: Opnd, w: Width, v: usize, fl: SFl, rd: Option<usize>, rd2: Option<usize>, l: u64,
+    Ghost(a0): Ghost<Arena>, Ghost(i): Ghost<Instr>, Ghost(vt): Ghost<Option<Vec<usize>>>) -> (r: Option<Vec<SL>>)
+    requires
+        old(a).wf(), ext(a0, *old(a)), ms_in(a0.ns@, stk, *old(m)), old(a).has(v), !(w is W16), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+        ad_in(old(a).ns@, rd), ad_in(old(a).ns@, rd2), vt matches Some(t) ==> ids_in(old(a).ns@, t@),
+        forall|b: u64| #[trigger] rebased(b, i) == i,
+    ensures
+        r matches Some(ev) ==> kept(a0, *final(a), stk, *final(m), Go::On, vt, ev@)
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(a0.ns@, *old(m), old(a).ns@, final(a).ns@, *final(m), stk,
+                i, l, dst, w, v, fl, rd, rd2, vt, ev@, q, lay, s0, s),
+{
+    hide(mrel);
+    hide(write_opnd);
+    hide(sl_vals);
+    hide(rd_ev);
+    hide(wr_ev);
+    hide(exec_instr);
+    hide(doit);
+    hide(data_operands);
+    hide(rebased);
+    hide(fl_ok);
+    let ghost a1 = *a;
+    let ghost m0 = *m;
+    proof { lemma_rel_ext(a0, a1, stk, m0); }
+    let wr = sym_write(a, stk, m, dst, w, v)?;
+    let ghost m1 = *m;
+    m.fl = fl;
+    m.pc = m.pc + l;
+    let n = wn_x(w);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_ext(a1, *a);
+        assert(ms_in(a.ns@, stk, *m)) by { assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len()); }
+        if let Some(t) = vt { lemma_vals_ext(a1, *a, arbitrary(), t@); }
+    }
+    let ev = evs2(rd, rd2, wr, n, Ghost(a.ns@));
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(a0.ns@, m0, a1.ns@, a.ns@, *m, stk,
+            i, l, dst, w, v, fl, rd, rd2, vt, ev@, q, lay, s0, s) by {
+            if pre(a0.ns@, q, lay, s0, m0, stk, s) {
+                let s1 = next_of(s, l);
+                lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
+                assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
+                assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
+                let z = val(a1.ns@, q, v);
+                let out = write_opnd(s1, dst, w, z, s1.rip);
+                assert(out is Some && rel(a.ns@, q, lay, s0, m1, stk, out->Some_0.0) && out->Some_0.0.rip == s1.rip
+                    && out->Some_0.1 == wr_ev(a.ns@, q, wr, n));
+                let (s2, wl) = out->Some_0;
+                let (r1, r2) = (rd_ev(a1.ns@, q, rd, n), rd_ev(a1.ns@, q, rd2, n));
+                assert(rd_ev(a.ns@, q, rd, n) == r1 && rd_ev(a.ns@, q, rd2, n) == r2) by {
+                    reveal(rd_ev);
+                    if let Some(ad) = rd { assert(a1.has(ad)); }
+                    if let Some(ad) = rd2 { assert(a1.has(ad)); }
+                }
+                if let Some(t) = vt { lemma_vals_ext(a1, *a, q, t@); }
+                assert forall|f: Flags| {
+                    &&& #[trigger] fl_ok(a1.ns@, q, fl, f)
+                    &&& exec_instr(lay.fs, i, s1) == Some((MState { flags: f, ..s2 }, r1 + r2 + wl))
+                    &&& doit(i) <==> vt is None
+                    &&& vt matches Some(t) ==> data_operands(i, s1) == vals(a1.ns@, q, t@)
+                } implies eff_at(a.ns@, *m, i, l as nat, Go::On, vt, ev@, q, lay, s0, s) by {
+                    let s3 = MState { flags: f, ..s2 };
+                    crate::tv_step_alu::lemma_fl_ext(a1, *a, q, fl, f);
+                    lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, f);
+                    lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
+                }
+            }
+        }
+    }
+    Some(ev)
 }
 
 /// A step's effect, with `Pc` and the data operands before its events, is the transfer contract.

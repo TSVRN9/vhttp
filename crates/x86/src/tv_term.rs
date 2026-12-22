@@ -13,7 +13,7 @@ use vstd::prelude::*;
 verus! {
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Op { Add, Sub, Mul, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
+pub enum Op { Add, Sub, Mul, Mulh, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
 
 /// `Var` is a variable of the valuation; `Low(n, x)` the low `n` bytes of `x`; `Load(n, a)` the `n` bytes at `a` of the
 /// memory at entry.
@@ -29,12 +29,13 @@ pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_00
 
 pub open spec fn b2u(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-/// Comparisons give 0 or 1; `Shl` and `Shr` take the count modulo 64.
+/// `Mulh` is the high word of the product; comparisons give 0 or 1; `Shl` and `Shr` take the count modulo 64.
 pub open spec fn op_val(op: Op, a: u64, b: u64) -> u64 {
     match op {
         Op::Add => wrap(a + b),
         Op::Sub => wrap(a - b),
         Op::Mul => wrap(a * b),
+        Op::Mulh => ((a * b) / 0x1_0000_0000_0000_0000) as u64,
         Op::And => a & b,
         Op::Or => a | b,
         Op::Xor => a ^ b,
@@ -126,7 +127,7 @@ pub fn op_eq(a: Op, b: Op) -> (r: bool)
     ensures r == (a == b),
 {
     match (a, b) {
-        (Op::Add, Op::Add) | (Op::Sub, Op::Sub) | (Op::Mul, Op::Mul) | (Op::And, Op::And) | (Op::Or, Op::Or) | (Op::Xor, Op::Xor)
+        (Op::Add, Op::Add) | (Op::Sub, Op::Sub) | (Op::Mul, Op::Mul) | (Op::Mulh, Op::Mulh) | (Op::And, Op::And) | (Op::Or, Op::Or) | (Op::Xor, Op::Xor)
         | (Op::Shl, Op::Shl) | (Op::Shr, Op::Shr) | (Op::Lt, Op::Lt) | (Op::Slt, Op::Slt) | (Op::Eq, Op::Eq) => true,
         _ => false,
     }
@@ -191,6 +192,7 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
         Op::Add => a.wrapping_add(b),
         Op::Sub => a.wrapping_sub(b),
         Op::Mul => crate::tv_bits::mul_x(a, b),
+        Op::Mulh => crate::tv_rule_mulh::mulh_x(a, b),
         Op::And => a & b,
         Op::Or => a | b,
         Op::Xor => a ^ b,
@@ -346,7 +348,7 @@ pub fn r_swap(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
 {
-    let comm = match op { Op::Add | Op::Mul | Op::And | Op::Or | Op::Xor | Op::Eq => true, _ => false };
+    let comm = match op { Op::Add | Op::Mul | Op::Mulh | Op::And | Op::Or | Op::Xor | Op::Eq => true, _ => false };
     if !comm || as_const(a, y).is_some() || (y >= x && as_const(a, x).is_none()) {
         return None;
     }
@@ -770,6 +772,8 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = r_le(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_bytes(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_mulh::r_mulh(a, op, x, y);
     if r.is_some() { return r; }
     r_float(a, op, x, y)
 }

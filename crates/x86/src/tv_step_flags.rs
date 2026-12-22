@@ -114,7 +114,7 @@ pub fn top_x(w: Width) -> (r: u64)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_msb(w: Width, r: u64)
+pub proof fn lemma_msb(w: Width, r: u64)
     requires !(w is W16), r < wmod(w),
     ensures op_val(Op::Shr, r, top(w)) == b2u(msb(w, r as nat)),
 {
@@ -155,7 +155,7 @@ pub proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
     lemma_msb_half(w, v);
 }
 
-spec fn half(w: Width) -> u64 {
+pub open spec fn half(w: Width) -> u64 {
     match w { Width::W1 => 0x80, Width::W2 => 0x8000, Width::W4 => 0x8000_0000, _ => 0x8000_0000_0000_0000 }
 }
 
