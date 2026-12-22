@@ -304,6 +304,7 @@ pub open spec fn not_served(l: Seq<Call>) -> bool {
 
 /// `path` was not read, and `calls` say why: it did not open (`Some`, the result of open), a read failed (`Some`, that
 /// read's result), or the reads got more than `MAX_FILE` bytes (`None`).
+/// POSIX.1 open: a file is read by open, read and close; the result of the one that failed is the reason.
 pub open spec fn allowed_file_err(path: Seq<u8>, calls: Seq<Call>, r: Option<i64>) -> bool {
     match r {
         Some(e) => calls == seq![Call::Open { path, fd: e }] && !(0 <= e <= i32::MAX) || exists|fd: i32, c: Strs|  // rfc-quantity: seq!: POSIX.1 open: the one call made, an open that failed
@@ -321,6 +322,7 @@ pub open spec fn cut_calls(path: Seq<u8>, fd: i32, c: Strs) -> Seq<Call> {
 }
 
 /// The socket was not made: `e` is the call that failed, with its result, and `last` that call.
+/// POSIX.1 socket: the result of the socket, setsockopt or bind that failed is the reason.
 pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
     match e {
         Refusal::Socket(r) => !(0 <= r <= i32::MAX) && (last matches Call::Socket { fd, .. } && fd == r),
@@ -331,6 +333,7 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
 }
 
 /// The stop signals were not made readable: `e` is the call that failed, and `last` that call.
+/// POSIX.1 sigaction: the result of the sigaction, sigprocmask or signalfd that failed is the reason.
 pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
     e matches Refusal::Signals(r) && match last {
         Call::SigAction { r: got, .. } => got.0 == r && r != 0,
@@ -342,6 +345,7 @@ pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
 
 /// Start-up refused for `e`: the arguments miss their grammar, one of the two files was not read, or the socket was not
 /// made; `calls` are the calls it made.
+/// POSIX.1 open: the call that failed is the reason, or arguments that give no file to open or address to bind.
 pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> bool {
     match e {
         Refusal::Load(LoadErr::Usage) => spec_args(argv) is None,
@@ -486,7 +490,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
     {
         let n = h.read(fd, &mut buf);
         if n < 0 || n > CHUNK as i64 {
-            h.close(fd);
+            h.close_fd(fd);
             proof {
                 let w = cut_calls(path@, fd, c).push(Call::ReadErr { fd, r: n }).push(Call::Close { fd });
                 assert(h.log().take(l0.len() as int) =~= l0);
@@ -496,7 +500,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
         }
         let n = n as usize;
         if n == 0 {
-            h.close(fd);
+            h.close_fd(fd);
             proof {
                 assert(buf@.take(0) =~= Seq::<u8>::empty());
                 assert(h.log() =~= l0 + file_calls(path@, fd, c));
@@ -509,7 +513,7 @@ fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Opt
             return (Ok(out), Ghost((fd, c)));
         }
         if n > MAX_FILE - out.len() {
-            h.close(fd);
+            h.close_fd(fd);
             proof {
                 let c1 = c.push(buf@.take(n as int));
                 assert(c1.drop_last() =~= c);

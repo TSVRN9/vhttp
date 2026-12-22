@@ -507,6 +507,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         ev
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+    //# An endpoint that completes a
+    //# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
+    //# the connection.
     /// The server's own end of the connection: CONNECTION_CLOSE with H3_NO_ERROR (RFC 9114 §5.2, §8.1).
     #[verifier::spinoff_prover]
     pub fn end(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
