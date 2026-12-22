@@ -14,7 +14,9 @@ secrets, the random draw and the outcome. `QuicServerApi::lemma_wf` ensures it o
 
 What the invariant does not say, because it speaks of a moment and not of progress: that a CRYPTO byte that has arrived is given to TLS, or
 that a byte QUIC holds leaves in a datagram. The first is in the steps (`receive_step`, `pump_step`: a feed reads what is there, and
-`v_has_backlog_spec` stays true until nothing is left); the second is row `dq-tls-flight-sent` of docs/carryovers.tsv.
+`v_has_backlog_spec` stays true until nothing is left); the second in `transmit_step`: a transmit that sends nothing leaves no
+CRYPTO byte lost or never sent that a packet may carry (`v_crypto_out`: §8.1's budget, the congestion window, §14.1's padding and the
+cap on ranges are what may hold one back, the last only behind another byte in flight).
 
 So "the statement" below speaks of the bytes on the connection, not of a state machine. This file lists every sentence of RFC 8446
 (sections 1 to 11 and the appendices) and of RFC 9001 §4 and §8 with MUST, MUST NOT, SHALL or REQUIRED that could bind a server. A

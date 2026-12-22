@@ -545,6 +545,17 @@ pub(super) proof fn lemma_bridge_crypto_drained()
     }
 }
 
+/// `v_crypto_due` is `crypto_due` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_due()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_due(k)] #![trigger cn.crypto_due(k)] cn.view_spec().v_crypto_due(k) == cn.crypto_due(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_due(k)] #![trigger cn.crypto_due(k)] cn.view_spec().v_crypto_due(k) == cn.crypto_due(k) by {
+        lemma_unfold_v_crypto_due(cn.view_spec(), k);
+    }
+}
+
 /// `v_crypto_end_spec` is `crypto_end_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crypto_end_spec()
@@ -553,6 +564,32 @@ pub(super) proof fn lemma_bridge_crypto_end_spec()
 {
     assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_end_spec(k)] #![trigger cn.crypto_end_spec(k)] cn.view_spec().v_crypto_end_spec(k) == cn.crypto_end_spec(k) by {
         lemma_unfold_v_crypto_end_spec(cn.view_spec(), k);
+    }
+}
+
+/// `v_rec_room_ok` is `rec_room_ok` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_room_ok()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k) by {
+        lemma_unfold_v_rec_room_ok(cn.view_spec(), k);
+    }
+}
+
+/// `v_crypto_fits` is `crypto_fits` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_fits()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_fits(k)] #![trigger cn.crypto_fits(k)] cn.view_spec().v_crypto_fits(k) == cn.crypto_fits(k),
+{
+    lemma_bridge_live();
+    lemma_bridge_rec_room_ok();
+    lemma_bridge_room_spec();
+    lemma_bridge_left_for_ack();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_fits(k)] #![trigger cn.crypto_fits(k)] cn.view_spec().v_crypto_fits(k) == cn.crypto_fits(k) by {
+        lemma_unfold_v_crypto_fits(cn.view_spec(), k);
     }
 }
 
@@ -714,6 +751,19 @@ pub(super) proof fn lemma_bridge_crypto_kept_sent()
     lemma_bridge_tp_same();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_crypto_kept_sent(o.view_spec())] #![trigger cn.crypto_kept_sent(o)] cn.view_spec().v_crypto_kept_sent(o.view_spec()) == cn.crypto_kept_sent(o) by {
         lemma_unfold_v_crypto_kept_sent(cn.view_spec(), o.view_spec());
+    }
+}
+
+/// `v_crypto_out` is `crypto_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_crypto_out()] #![trigger cn.crypto_out()] cn.view_spec().v_crypto_out() == cn.crypto_out(),
+{
+    lemma_bridge_crypto_fits();
+    lemma_bridge_crypto_due();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_crypto_out()] #![trigger cn.crypto_out()] cn.view_spec().v_crypto_out() == cn.crypto_out() by {
+        lemma_unfold_v_crypto_out(cn.view_spec());
     }
 }
 
@@ -1243,17 +1293,6 @@ pub(super) proof fn lemma_bridge_rec_armed()
     lemma_bridge_rec_waits();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_rec_armed(r)] #![trigger cn.rec_armed(r)] cn.view_spec().v_rec_armed(r) == cn.rec_armed(r) by {
         lemma_unfold_v_rec_armed(cn.view_spec(), r);
-    }
-}
-
-/// `v_rec_room_ok` is `rec_room_ok` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_rec_room_ok()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k),
-{
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_room_ok(k)] #![trigger cn.rec_room_ok(k)] cn.view_spec().v_rec_room_ok(k) == cn.rec_room_ok(k) by {
-        lemma_unfold_v_rec_room_ok(cn.view_spec(), k);
     }
 }
 
@@ -1867,6 +1906,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_crypto_out();
     lemma_bridge_done_state();
     lemma_bridge_poll_left();
     lemma_bridge_burst_live();

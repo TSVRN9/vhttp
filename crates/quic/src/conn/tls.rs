@@ -252,6 +252,8 @@ impl Connection {
             c1.ctx_h.all_written() == c0.ctx_h.all_written(),
             c1.ctx_i.reset_spec() == c0.ctx_i.reset_spec() && c1.ctx_i.fin_written_spec() == c0.ctx_i.fin_written_spec(),
             c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
+            c1.ctx_i.flush_point() == c0.ctx_i.flush_point() && c1.ctx_i.max_spec() == c0.ctx_i.max_spec(),
+            c1.ctx_h.flush_point() == c0.ctx_h.flush_point() && c1.ctx_h.max_spec() == c0.ctx_h.max_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
             Connection::dead_kept(c0, c1),
@@ -1875,6 +1877,9 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.max_spec() == old(self).ctx_i.max_spec() && final(self).ctx_h.max_spec() == old(self).ctx_h.max_spec(),
+            ctx_free(old(self).ctx_i) ==> ctx_free(final(self).ctx_i),
+            ctx_free(old(self).ctx_h) ==> ctx_free(final(self).ctx_h),
             old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
                 ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
@@ -1938,6 +1943,9 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.max_spec() == old(self).ctx_i.max_spec() && final(self).ctx_h.max_spec() == old(self).ctx_h.max_spec(),
+            !(level is Initial) ==> final(self).ctx_i == old(self).ctx_i,
+            !(level is Handshake) ==> final(self).ctx_h == old(self).ctx_h,
             final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),

@@ -1153,6 +1153,10 @@ impl Connection {
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
+            // An empty datagram at the active path's budget leaves no CRYPTO byte due that fits (`crypto_out`).
+            final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).ctxs_same(*old(self)),
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) && old(self).crypto_fits(k) ==> !final(self).crypto_due(k),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1331,6 +1335,8 @@ impl Connection {
                 && (k is Initial ==> can_pad)),
             self.phase_spec() is Open && k is OneRtt && c.room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
                 + crate::streams::POLL_MIN ==> self.owed_clear(),
+            self.phase_spec() is Open && !(k is OneRtt) && c.room_after(k, n as nat) && (k is Initial ==> can_pad) && room
+                >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN ==> !self.crypto_due(k),
         ensures
             self.rs_view() == c.rs_view(),
             self.unrec(d.packets),
@@ -1342,6 +1348,8 @@ impl Connection {
                 ==> !c.probe_ready(k),
             self.phase_spec() is Open && k is OneRtt && d.packets.len() == 0 && budget == c.left_for_ack() && c.stream_fits()
                 ==> self.owed_clear(),
+            self.phase_spec() is Open && d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad)
+                && c.crypto_fits(k) ==> !self.crypto_due(k),
             self.phase_spec() is Open ==> forall|j: PacketKind| #[trigger] self.sent(j).next_pn_spec()
                 == c.sent(j).next_pn_spec(),
     {
@@ -1456,6 +1464,10 @@ impl Connection {
             // ruling POLLC-R1: an empty datagram at the active path's budget leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && k is OneRtt && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
+            // An empty datagram at the active path's budget leaves no CRYPTO byte due that fits (`crypto_out`).
+            final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).ctxs_same(*old(self)),
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) && old(self).crypto_fits(k) ==> !final(self).crypto_due(k),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1479,6 +1491,8 @@ impl Connection {
         hide(Connection::built_ok);
         hide(Connection::probe_ready);
         hide(Connection::stream_fits);
+        hide(Connection::crypto_fits);
+        hide(Connection::crypto_due);
         hide(Connection::room_after);
         hide(n_elic);
         hide(out_packet_sized);
@@ -1574,6 +1588,9 @@ impl Connection {
                 ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
             // ruling POLLC-R1: an empty datagram leaves no owed stream frame that fits.
             final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && old(self).stream_fits() ==> final(self).owed_clear(),
+            // An empty datagram leaves no CRYPTO byte due that fits (`crypto_out`).
+            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
+                ==> can_pad) ==> forall|k: PacketKind| #[trigger] old(self).crypto_fits(k) ==> !final(self).crypto_due(k),
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1653,6 +1670,17 @@ impl Connection {
                 Connection::lemma_tx_kept_trans(s00, s01, s02);
                 Connection::lemma_tx_kept_trans(s00, s02, *self);
                 s02.lemma_stream_fits_kept(s00);
+                s01.lemma_crypto_fits_kept(s00);
+                s02.lemma_crypto_fits_kept(s00);
+                if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
+                    assert forall|k: PacketKind| #[trigger] s00.crypto_fits(k) implies !self.crypto_due(k) by {
+                        match k {
+                            PacketKind::Initial => {},
+                            PacketKind::Handshake => assert(s01.crypto_fits(k)),
+                            PacketKind::OneRtt => {},
+                        }
+                    }
+                }
                 s02.lemma_probe_kept(s00);
                 if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
                     assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
@@ -1706,6 +1734,8 @@ impl Connection {
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            // Every CRYPTO byte due that fits went out.
+            r is None ==> final(self).crypto_out(),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1735,6 +1765,7 @@ impl Connection {
                 assert forall|k: PacketKind| !#[trigger] self.probe_fits(k) by {}
                 Connection::lemma_stx_cut(*old(self), *self);
                 assert(!self.stream_fits());
+                assert forall|k: PacketKind| !#[trigger] self.crypto_fits(k) by {}
             }
             return None;
         }
@@ -1781,6 +1812,7 @@ impl Connection {
                     Connection::lemma_probes_out(*self, s00);
                 }
                 self.lemma_stream_fits_kept(s00);
+                self.lemma_crypto_fits_kept(s00);
             }
             return None;
         }
@@ -1871,6 +1903,8 @@ impl Connection {
             r is None && !o.room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            // Every CRYPTO byte due that fits went out.
+            r is None ==> final(self).crypto_out(),
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
@@ -2107,6 +2141,8 @@ impl Connection {
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            // Every CRYPTO byte due that fits went out.
+            r is None ==> final(self).crypto_out(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.

@@ -249,6 +249,20 @@ pub proof fn lemma_unfold_v_crypto_contiguous_spec(this: SpecConn, k: PacketKind
 {
 }
 
+/// `v_crypto_due`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_due(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_due(k) == ({
+            match k {
+                PacketKind::Initial => ctx_due(this.crypto.ctx_i),
+                PacketKind::Handshake => ctx_due(this.crypto.ctx_h),
+                PacketKind::OneRtt => false,
+            }
+        }),
+{
+}
+
 /// `v_crypto_end_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
@@ -260,6 +274,20 @@ pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
                 PacketKind::OneRtt => this.crypto.crx_1,
             };
             (s.base_spec() + s.buf_len_spec()) as nat
+        }),
+{
+}
+
+/// `v_crypto_fits`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_fits(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_fits(k) == ({
+            &&& this.v_live(k)
+            &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
+            &&& this.v_rec_room_ok(k)
+            &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+            &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
         }),
 {
 }
@@ -360,6 +388,16 @@ pub proof fn lemma_unfold_v_crypto_load(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_load(k) == ({
             this.v_crx_spec(k).load()
+        }),
+{
+}
+
+/// `v_crypto_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_out(this: SpecConn)
+    ensures
+        this.v_crypto_out() == ({
+            this.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] this.v_crypto_fits(k) ==> !this.v_crypto_due(k)
         }),
 {
 }

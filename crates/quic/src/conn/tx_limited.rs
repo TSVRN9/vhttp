@@ -117,6 +117,11 @@ impl Connection {
         }
         assert(n.stream_fits() == m.stream_fits());
         assert(n.streams_out());
+        assert(n.crypto_out()) by {
+            assert forall|k: PacketKind| #[trigger] n.crypto_fits(k) && n.lc.phase_spec() is Open implies !n.crypto_due(k) by {
+                assert(m.crypto_fits(k));
+            }
+        }
         assert(n.done_state() == m.done_state());
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));

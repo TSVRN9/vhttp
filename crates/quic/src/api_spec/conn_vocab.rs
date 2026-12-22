@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_done, acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_done, acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, ctx_due, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -236,6 +236,16 @@ impl SpecConn {
         }
     }
 
+    /// Level `k` owes the peer handshake bytes a packet may carry now: a lost range, bytes never sent (`dat_due_spec`: the cap
+    /// on ranges and the slots for short pieces let them go), or any of the two while nothing of the level is in flight.
+    pub closed spec fn v_crypto_due(&self, k: PacketKind) -> bool {
+        match k {
+            PacketKind::Initial => ctx_due(self.crypto.ctx_i),
+            PacketKind::Handshake => ctx_due(self.crypto.ctx_h),
+            PacketKind::OneRtt => false,
+        }
+    }
+
     /// The end of the received CRYPTO data at level `k` (RFC 9001 §4.1.3), kept for Initial
     /// across its discard.
     pub closed spec fn v_crypto_end_spec(&self, k: PacketKind) -> nat {
@@ -245,6 +255,16 @@ impl SpecConn {
             PacketKind::OneRtt => self.crypto.crx_1,
         };
         (s.base_spec() + s.buf_len_spec()) as nat
+    }
+
+    /// A CRYPTO frame of level `k` fits the datagram the next `poll_transmit` builds: `stream_fits`'s conditions, and for an
+    /// Initial §14.1's 1200 bytes.
+    pub closed spec fn v_crypto_fits(&self, k: PacketKind) -> bool {
+        &&& self.v_live(k)
+        &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
+        &&& self.v_rec_room_ok(k)
+        &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+        &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
     }
 
     /// Level `k`'s CRYPTO context is flushed: every byte written may go as a short piece (D10 (c)).
@@ -309,6 +329,15 @@ impl SpecConn {
     /// Level `k`'s positions held plus its slot's nodes.
     pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
         self.v_crx_spec(k).load()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    /// A `poll_transmit` that sends nothing leaves no CRYPTO byte that is lost or was never sent and could go: the flight TLS
+    /// handed over leaves as fast as §8.1's budget, the window and the padding rule let it (RFC 9000 §13.3).
+    pub closed spec fn v_crypto_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_crypto_fits(k) ==> !self.v_crypto_due(k)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3

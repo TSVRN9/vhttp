@@ -1216,7 +1216,44 @@ impl SendStream {
             self.wf(),
         ensures
             (self.data_owed_spec() || self.dat_due_spec()) ==> self.next_off_spec() is Some && !no_data(self.state()),
+            self.next_off_spec() is Some ==> !no_data(self.state()),
     {
+    }
+
+    /// A flushed part with credit for all it holds and nothing in flight has what it owes ready to go: neither the cap on
+    /// ranges nor the short pieces' slots hold a byte back but behind another in flight.
+    pub proof fn lemma_idle_due(&self)
+        requires
+            self.wf(),
+            self.flush_point() == self.all_written().len(),
+            self.max_spec() >= self.all_written().len(),
+            self.flight_spec() =~= Set::<(u64, u64)>::empty(),
+            self.next_off_spec() is Some,
+        ensures
+            self.data_owed_spec() || self.dat_due_spec(),
+    {
+        let (a, l, f, sp) = (self.acked@, self.lost@, self.flight@, self.open_slots());
+        let (ab, se) = (self.acked_base, self.sent_end);
+        if f.len() > 0 {
+            f.to_set_ensures();
+            assert(self.flight_spec().contains(f[0]));
+        }
+        if l.len() == 0 && se < self.written {
+            reveal(parts);
+            if ab < se {
+                assert(covers(a, ab as nat) || covers(l, ab as nat) || covers(f, ab as nat));
+                assert(!covers(l, ab as nat) && !covers(f, ab as nat));
+                let i = choose|i: int| 0 <= i < a.len() && #[trigger] inr(a[i], ab as nat);
+                assert(a[i].0 > ab);
+            }
+            if a.len() > 0 {
+                assert(ab <= a[0].0 && a[0].0 < a[0].1 && a[0].1 <= se);
+            }
+            if sp.len() > 0 {
+                assert(ab < sp[0].1 && sp[0].1 <= se);
+            }
+            self.credit.lemma_wf();
+        }
     }
 
     /// `wf` but the sets and the clauses `on_data_acked` restores only at its end.
