@@ -34,6 +34,6 @@ for r in $roots; do
     { grep -v '^root' tools/ct-driver/manifest-parsers.txt; grep -x "root $r" tools/ct-driver/manifest-parsers.txt || true; } > "$o/pm-$n.txt"
     rm -f "$o/r-$n.txt"
     (cd "$o/dumps" && ulimit -v 6291456 && GLIBC_TUNABLES=glibc.malloc.tcache_count=65000 "$front" "asm=$bin,$o/cm-$n.txt,$o/pm-$n.txt" mir-crypto.json "$o/r-$n.txt" \
-        mir-tls.json mir-quictls.json mir-quic.json mir-loader.json) 2> "$o/e-$n.txt" || true
+        mir-tls.json mir-quictls.json mir-quic.json mir-loader.json mir-byteq.json) 2> "$o/e-$n.txt" || true
     if [ -s "$o/r-$n.txt" ]; then sed 's/rule fails at pc 0x0*/@/g' "$o/r-$n.txt"; else echo "error $r: $(tail -n 1 "$o/e-$n.txt")"; fi
 done

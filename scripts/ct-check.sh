@@ -479,7 +479,7 @@ asm_one() { # EXE ROOT OUT: infer allocates many small vectors, and a deep threa
     { cat "$a/m/cm"; grep -Fx "root $2" "$cm" || true; } > "$3.cm"
     { cat "$a/m/pm"; grep -Fx "root $2" "$pm" || true; } > "$3.pm"
     GLIBC_TUNABLES=glibc.malloc.tcache_count=65000 fhang $ta "$front_bin" "asm=$1,$3.cm,$3.pm" "$shp/mir-crypto.json" "$3.txt" "$shp/mir-tls.json" \
-        "$shp/mir-quictls.json" "$shp/mir-quic.json" "$shp/mir-loader.json" 2> "$3.err" || arc=$?
+        "$shp/mir-quictls.json" "$shp/mir-quic.json" "$shp/mir-loader.json" "$shp/mir-byteq.json" 2> "$3.err" || arc=$?
     { [ "$arc" -eq 0 ] || [ "$arc" -eq 3 ]; } && [ -f "$3.txt" ] || { cat "$3.err" >&2; echo "asm $1 $2: ct-front exited $arc and wrote no report (above)" >&2; return 1; }
 }
 nx=0
@@ -517,6 +517,13 @@ fhang $t "$front_bin" "reach=$a/absent.txt" "$shp/mir-os-bin.json" "$a/reach.txt
 awk '$1 == "reach" && $3 == "unreached" && NF == 3 { print $2 }' "$a/reach.txt" | LC_ALL=C sort -u > "$a/unreached.txt"
 x=$(LC_ALL=C comm -23 "$a/absent.txt" "$a/unreached.txt")
 [ -z "$x" ] || fail "asm: roots with no symbol in the image that code of the shipped build can run (the symbol matching missed them): $x"
+# The roots cover the labels: the verified ctmir::reach_cover::cover_pipeline (ensures cover_report_sound) walks the same
+# edges stopped at the roots and prints `open <path>` for every fn with a `#[ct::secret(..)]` label that code of the
+# shipped build runs outside them. So a labelled fn is a root, below one, or never run, and no hand-written list says so.
+# shellcheck disable=SC2046 # the dump paths have no spaces
+fhang $t "$front_bin" "cover=$a/roots.txt" "$shp/mir-os-bin.json" "$a/cover.txt" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    printf '%s ' "$shp/mir-$c.json"; done) || fail "asm: cover: ct-front exited non-zero (above)"
+[ ! -s "$a/cover.txt" ] || { cat "$a/cover.txt" >&2; fail "asm: secret-labelled fns the shipped build runs outside the roots (above): name the outermost a root in tools/ct-driver/manifest*.txt"; }
 ok=$(cat "$a"/report-*.txt | awk '$1 == "asm-root" && $3 == "ok" { print $2 }' | LC_ALL=C sort -u | wc -l | tr -d ' ')
 ab=$(wc -l < "$a/absent.txt" | tr -d ' ')
 pn=$(wc -l < "$a/pending.txt" | tr -d ' ')
