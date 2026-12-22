@@ -117,8 +117,8 @@ own that could be torn.
 ### Costs
 
 - **A checkpoint of `k` pages makes at most `3 k + 11 + (l + 5) / 1360` writes and flushes** (`store::checkpoint_calls`, in the `ensures` of `Store::checkpoint` and, with the log's length for `k`, of every call above it that can
-  cause one): each page, at most one table for it and one table above that, and what the two logs take, `l` being the log's blocks. The file's size is not in it. It reads at most one table for each page; the tables of
-  tables are in memory. (Reads leave no trace in the model, so this bound is the code's, not an `ensures`.)
+  cause one): each page, at most one table for it and one table above that, and what the two logs take, `l` being the log's blocks. The file's size is not in it. It reads at most one table for each page, all of them
+  before it writes anything, so that a read that fails is an error that changes nothing (`Store::gather`); the tables of tables are in memory. (Reads leave no trace in the model, so this bound is the code's, not an `ensures`.)
 - A `sync` writes one block more than before, the mirror. It cannot be had for nothing: if the last flush of a commit covers a single write and that is lost, the device is exactly
   as if the power had failed before it, and such a device must open. No flush is added to a `sync`.
 - The file has two logs of the size asked for, each with four blocks more and one for each 1360 for the mirrors.
@@ -130,7 +130,6 @@ own that could be torn.
 - Pages, tables and root that are *all* old and fit together: then the device as a whole is one it once was. Only something outside it could tell.
 - A block that is exactly 2^31 - 1 generations old.
 - An old block of the log that is also in the wrong place: each is refused by proof, both at once only by the checksum's odds.
-- A table that cannot be read when a checkpoint must write it ends the store's life, as a failed write does; `open` then finds what is there.
 
 ### Alternatives not taken
 
