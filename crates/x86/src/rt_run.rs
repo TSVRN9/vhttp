@@ -87,6 +87,54 @@ pub proof fn x_ldd(t: Tr, o: int, r: Gpr, q: Gpr, d: i64, l: nat) -> (u: Tr)
     more(t, s2, t.tr + (pc1(s) + ev))
 }
 
+/// The write of `x_std`.
+#[verifier::spinoff_prover]
+proof fn f_std_w(s: MState, q: Gpr, d: i64, v: u64)
+    requires ad(s, q, d) + 8 <= u64::MAX, writable(s, ad(s, q, d), 8),
+    ensures
+        write_opnd(s, mdd(q, d), Width::W8, v, s.rip)
+            == Some((MState { mem: put_bytes(s.mem, ad(s, q, d), 8, v as nat), ..s }, seq![Leak::Wr(ad(s, q, d), 8)])),
+{
+    hide(gpr_index);
+    hide(put_bytes);
+    hide(writable);
+    hide(ea);
+    lemma_ead(s, q, d, s.rip);
+}
+
+/// The group's part of `x_std`.
+#[verifier::spinoff_prover]
+proof fn f_std(fs: u64, s: MState, q: Gpr, d: i64, r: Gpr, l: nat)
+    requires ad(s, q, d) + 8 <= u64::MAX, writable(s, ad(s, q, d), 8),
+    ensures
+        step_instr(fs, Instr::Mov { w: Width::W8, dst: mdd(q, d), src: rg(r) }, l, s)
+            == Some((put_m(s, l, ad(s, q, d), 8, gv(s, r) as nat), pc1(s) + seq![Leak::Wr(ad(s, q, d), 8)])),
+{
+    hide(step_instr);
+    hide(exec_instr);
+    hide(doit);
+    hide(gpr_index);
+    hide(put_bytes);
+    hide(writable);
+    hide(ea);
+    hide(read_opnd);
+    hide(write_opnd);
+    let i = Instr::Mov { w: Width::W8, dst: mdd(q, d), src: rg(r) };
+    let s1 = at_rip(s, wrap(s.rip + l));
+    let a = ad(s, q, d);
+    let v = gv(s, r);
+    let e = Seq::<Leak>::empty();
+    let ev = seq![Leak::Wr(a, 8)];
+    let s2 = put_m(s, l, a, 8, v as nat);
+    assert(writable(s1, a, 8)) by { reveal(writable); }
+    lemma_opnds(s1, r, v, rg(r), s1.rip);
+    f_std_w(s1, q, d, v);
+    assert(e + ev =~= ev);
+    assert(exec_mov(fs, i, s1) == Some((s2, ev)));
+    lemma_disp(fs, i, s1);
+    lemma_doit(fs, i, l, s, s2, ev);
+}
+
 /// MOV [q + d], r64.
 #[verifier::spinoff_prover]
 pub proof fn x_std(t: Tr, o: int, q: Gpr, d: i64, r: Gpr, l: nat) -> (u: Tr)
@@ -99,35 +147,21 @@ pub proof fn x_std(t: Tr, o: int, q: Gpr, d: i64, r: Gpr, l: nat) -> (u: Tr)
         u.s == set_m(t, o + l, ad(t.s, q, d), 8, gv(t.s, r) as nat),
 {
     hide(step_instr);
-    hide(exec_instr);
-    hide(doit);
     hide(gpr_index);
     hide(le_bytes);
     hide(put_bytes);
     hide(mapped);
     hide(writable);
-    hide(ea);
-    hide(read_opnd);
-    hide(write_opnd);
     hide(dec0);
     let (z, s, fs) = (t.z, t.s, t.z.ctx.fs);
     let i = Instr::Mov { w: Width::W8, dst: mdd(q, d), src: rg(r) };
-    let s1 = at_rip(s, wrap(s.rip + l));
     let a = ad(s, q, d);
     let v = gv(s, r);
-    let e = Seq::<Leak>::empty();
     let ev = seq![Leak::Wr(a, 8)];
     let s2 = put_m(s, l, a, 8, v as nat);
     assert(inside(z, s)) by { reveal(ok); }
     lemma_rip(z, o, l, 0, o + l);
-    assert(writable(s1, a, 8)) by { reveal(writable); }
-    lemma_ead(s1, q, d, s1.rip);
-    assert(read_opnd(s1, rg(r), Width::W8, s1.rip) == Some((v, e))) by { reveal(read_opnd); }
-    assert(write_opnd(s1, mdd(q, d), Width::W8, v, s1.rip) == Some((s2, ev))) by { reveal(write_opnd); }
-    assert(e + ev =~= ev);
-    assert(exec_mov(fs, i, s1) == Some((s2, ev)));
-    lemma_disp(fs, i, s1);
-    lemma_doit(fs, i, l, s, s2, ev);
+    f_std(fs, s, q, d, r, l);
     lemma_code_store(z, s, a, 8, v as nat);
     x_one(t, o, i, l, s2, pc1(s) + ev);
     lemma_push(t.tr, p(z.at, o), Leak::Wr(a, 8));

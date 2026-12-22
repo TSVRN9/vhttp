@@ -392,6 +392,9 @@ pub fn exec_mov_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         final(s).wf(),
         match exec_mov(fs, *i, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
 {
+    hide(ea);
+    hide(write_opnd);
+    hide(mov_src);
     let next = s.rip;
     match i {
         Instr::Mov { w, dst, src } => match mov_src_x(fs, s, *src, *w) {

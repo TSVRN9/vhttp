@@ -304,6 +304,10 @@ proof fn lemma_push_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a: Arena, m
         val(a2.ns@, q, t) == val(a1.ns@, q, t),
         rd_ev(a.ns@, q, rd, 8) == rd_ev(a1.ns@, q, rd, 8),
 {
+    hide(val);
+    hide(op_val);
+    hide(ext);
+    assert(op_val(Op::Add, rsp, 0xffff_ffff_ffff_fff8) == wrap(rsp - 8)) by { reveal(op_val); }
     lemma_ext_val(a0, a1, q, m0.g@[4]);
     lemma_ext_val(a1, a2, q, t);
     lemma_ext_val(a2, a3, q, down);

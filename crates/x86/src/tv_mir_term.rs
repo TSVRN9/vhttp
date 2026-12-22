@@ -433,6 +433,20 @@ proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, a
     }
 }
 
+/// A call's step is `call_step`.
+#[verifier::spinoff_prover]
+proof fn lemma_term_call(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize,
+    fr: Frame, fuel: nat)
+    requires
+        t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. } && g == func && x@ == args && d == dest && k == to,
+    ensures step_term(m, pol, b, t, fr, fuel) == call_step(m, pol, b, func, args, dest, to as nat, fr, fuel),
+{
+    hide(eval_ops);
+    hide(eval_place);
+    hide(store);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize,
     j: usize, gargs: GenericArgs, vs: Seq<Val>, cf: SF, n0: Seq<Node>, n1: Seq<Node>, f: SF, es: Seq<SE>, q: Rho, fuel: nat)
     requires
@@ -447,7 +461,16 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
         sframe(n1, q, f) == sframe(n0, q, f), sevs(n1, q, es) == sevs(n0, q, es),
     ensures term_at(m, pol, b, t, ST::Call { j, cf, to }, n0, f, es, n1, f, es, q, fuel),
 {
+    hide(step_term);
+    hide(call_step);
+    hide(eval_ops);
+    hide(eval_place);
+    hide(mir_entry);
+    hide(sevs);
+    hide(no_mut);
+    hide(store);
     let fr = sframe(n0, q, f);
+    lemma_term_call(m, cpol(pol), b, t, func, args, dest, to, fr, fuel);
     lemma_body_call(m, cpol(pol), b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, sframe(n1, q, cf));
     assert forall|x: Seq<Event>, y: Seq<Event>| #[trigger] (sevs(n1, q, es) + x + y) == sevs(n0, q, es) + (x + y) by {
         assert(sevs(n1, q, es) + x + y =~= sevs(n0, q, es) + (x + y));

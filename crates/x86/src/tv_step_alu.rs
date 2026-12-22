@@ -65,6 +65,17 @@ fn sym_val(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize) -> (r: usize)
     r
 }
 
+/// Reducing to 64 bits first does not change a residue.
+#[verifier::spinoff_prover]
+proof fn lemma_red(k: int, w: Width)
+    requires !(w is W16),
+    ensures (k % (wmod(w) as int)) as u64 == wrap(k) as nat % wmod(w), 0 <= k % (wmod(w) as int) < wmod(w), 0 < wmod(w) <= 0x1_0000_0000_0000_0000,
+{
+    lemma_mod_narrow(k, w);
+    vstd::arithmetic::div_mod::lemma_mod_bound(k, wmod(w) as int);
+    if w is W8 { vstd::arithmetic::div_mod::lemma_small_mod(wrap(k) as nat, wmod(w)); }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_alu_val(op: Alu, w: Width, x: u64, y: u64)
     requires alu_ok(op), !(w is W16), x < wmod(w), y < wmod(w),
@@ -81,12 +92,15 @@ proof fn lemma_alu_val(op: Alu, w: Width, x: u64, y: u64)
         }),
         alu_val(op, w, x, y, false) < wmod(w),
 {
-    assert(x as nat % wmod(w) == x && y as nat % wmod(w) == y);
-    match op {
-        Alu::Add => { lemma_mod_narrow(x + y, w); },
-        Alu::Sub | Alu::Cmp => { lemma_mod_narrow(x - y, w); },
-        _ => {},
-    }
+    hide(wmod);
+    lemma_red(x + y, w);
+    lemma_red(x - y, w);
+    let m = wmod(w);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, m);
+    vstd::arithmetic::div_mod::lemma_mod_bound((x & y) as int, m as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound((x | y) as int, m as int);
+    vstd::arithmetic::div_mod::lemma_mod_bound((x ^ y) as int, m as int);
 }
 
 /// What ADD and SUB compute, and that every result fits.
@@ -97,8 +111,12 @@ proof fn lemma_alu_bound(op: Alu, w: Width, x: u64, y: u64)
         op is Add ==> alu_val(op, w, x, y, false) == (x + y) % (wmod(w) as int),
         (op is Sub || op is Cmp) ==> alu_val(op, w, x, y, false) == (x - y) % (wmod(w) as int),
 {
+    hide(wmod);
     lemma_alu_val(op, w, x, y);
-    assert(x as nat % wmod(w) == x && y as nat % wmod(w) == y);
+    lemma_red(x + y, w);
+    lemma_red(x - y, w);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
+    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, wmod(w));
 }
 
 /// The flag terms of `op`.

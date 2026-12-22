@@ -73,11 +73,14 @@ pub open spec fn un_post(ns: Seq<Node>, q: Rho, op: Unary, w: Width, x: u64, f: 
     &&& un_val(op, w, x, f, false) == un_val(op, w, x, f, true)
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_unval_not(w: Width, x: u64, f: Flags, reg: bool)
     requires !(w is W16), x < wmod(w),
     ensures un_val(Unary::Not, w, x, f, reg) == Some(((wmod(w) - 1 - x) as u64, f)),
 {
-    assert(x as nat % wmod(w) == x);
+    hide(flags_sub);
+    hide(flags_add);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
 }
 
 #[verifier::spinoff_prover]

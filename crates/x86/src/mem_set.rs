@@ -80,6 +80,7 @@ pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
     hide(alu_val);
     hide(alu_flags);
     hide(cond);
+    hide(gpr_index);
     room(z, s);
     let (a, b) = (gv(s, r), src_val(s, src));
     f_alu(z.ctx.fs, s, Alu::Cmp, r, src, l);

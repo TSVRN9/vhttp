@@ -374,6 +374,59 @@ proof fn lemma_protect(img: Image, t: Boot, base: u64, s: MState, c: MState)
     }
 }
 
+/// A successful mprotect at one address.
+proof fn lemma_prot(c: MState, a: MState, x: u64)
+    requires mprotect_ok(c, a), !is_err(a.gpr[0]),
+    ensures a.wr.contains(x) <==> c.wr.contains(x) && !in_range(arg(c, 0), page_up(arg(c, 1)), x),
+{
+    let (p, n) = (arg(c, 0), page_up(arg(c, 1)));
+    if in_range(p, n, x) {
+        assert(!is_err(a.gpr[0]) ==> forall|y: u64| #[trigger] in_range(p, n, y) ==> !a.wr.contains(y));
+        assert(!a.wr.contains(x));
+    }
+}
+
+/// `loaded`'s clause for one address of segment `k`, from what the successful mprotect at `c` did.
+#[verifier::spinoff_prover]
+proof fn lemma_loaded_at(img: Image, t: Boot, base: u64, s: MState, c: MState, a: MState, u: MState, k: int, x: u64)
+    requires
+        handed(img, base, s), relro_ok(img, t), mid(img, base, s, u, img.rels@.len()), c.wr == s.wr,
+        c.gpr[7] == base + prot_lo(t), page_up(c.gpr[6]) == prot_hi(t) - prot_lo(t), base + prot_hi(t) <= two64(), mprotect_ok(c, a), !is_err(a.gpr[0]),
+        u.wr == a.wr, 0 <= k < img.segs@.len(), seg_hit(img.segs@[k], base, x as int),
+    ensures
+        u.mem.dom().contains(x), u.wr.contains(x) <==> stays_w(img, base, img.segs@[k], x as int),
+        u.mem[x] == rel_byte(img.rels@, base, x as int, file_byte(img.segs@[k], base, x as int), img.rels@.len()),
+{
+    hide(rel_byte);
+    hide(file_byte);
+    hide(floor);
+    hide(page_up);
+    hide(ceil);
+    hide(state_ok);
+    let g = img.segs@[k];
+    assert(on_pages(g, base, x as int)) by { reveal(floor); reveal(ceil); lemma_pages(g, base, x as int); }
+    assert(s.wr.contains(x) <==> g.w);
+    let inr = in_range(c.gpr[7], page_up(c.gpr[6]), x);
+    assert(arg(c, 0) == c.gpr[7] && arg(c, 1) == c.gpr[6]);
+    assert(inr == in_range(arg(c, 0), page_up(arg(c, 1)), x));
+    lemma_prot(c, a, x);
+    assert(a.wr.contains(x) <==> s.wr.contains(x) && !inr);
+    if g.w {
+        assert(clear(g, prot_lo(t), img.relro_lo as int) && clear(g, img.relro_hi as int, prot_hi(t)));
+        assert(inr <==> base + img.relro_lo <= x < base + img.relro_hi);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_loadable(img: Image, base: u64, s: MState)
+    requires handed(img, base, s), img_ok(img),
+    ensures forall|k: int| 0 <= k < img.segs@.len() ==> seg_loadable(#[trigger] img.segs@[k], base),
+{
+    assert forall|k: int| 0 <= k < img.segs@.len() implies seg_loadable(#[trigger] img.segs@[k], base) by {
+        assert(seg_loadable(img.segs@[k], 0));
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_loaded(img: Image, t: Boot, base: u64, s: MState, c: MState, a: MState, u: MState)
     requires
@@ -384,12 +437,16 @@ proof fn lemma_loaded(img: Image, t: Boot, base: u64, s: MState, c: MState, a: M
 {
     hide(rel_byte);
     hide(file_byte);
-    hide(floor);
+    hide(handed);
+    hide(mid);
+    hide(relro_ok);
+    hide(mprotect_ok);
+    hide(prot_lo);
+    hide(prot_hi);
     hide(page_up);
-    hide(ceil);
-    assert forall|k: int| 0 <= k < img.segs@.len() implies seg_loadable(#[trigger] img.segs@[k], base) by {
-        assert(seg_loadable(img.segs@[k], 0));
-    }
+    hide(stays_w);
+    hide(seg_loadable);
+    lemma_loadable(img, base, s);
     assert forall|j: int, k: int| 0 <= j < k < img.segs@.len() implies {
         let (g, h) = (#[trigger] img.segs@[j], #[trigger] img.segs@[k]);
         g.vaddr + g.memsz <= h.vaddr || h.vaddr + h.memsz <= g.vaddr
@@ -403,16 +460,7 @@ proof fn lemma_loaded(img: Image, t: Boot, base: u64, s: MState, c: MState, a: M
         &&& !stays_w(img, base, g, x as int) ==>
             u.mem[x] == rel_byte(img.rels@, base, x as int, file_byte(g, base, x as int), img.rels@.len())
     } by {
-        let g = img.segs@[k];
-        assert(on_pages(g, base, x as int)) by { reveal(floor); reveal(ceil); lemma_pages(g, base, x as int); }
-        assert(s.wr.contains(x) <==> g.w);
-        let inr = in_range(c.gpr[7], page_up(c.gpr[6]), x);
-        assert(arg(c, 0) == c.gpr[7] && arg(c, 1) == c.gpr[6]);
-        assert(a.wr.contains(x) <==> c.wr.contains(x) && !in_range(arg(c, 0), page_up(arg(c, 1)), x));
-        if g.w {
-            assert(clear(g, prot_lo(t), img.relro_lo as int) && clear(g, img.relro_hi as int, prot_hi(t)));
-            assert(inr <==> base + img.relro_lo <= x < base + img.relro_hi);
-        }
+        lemma_loaded_at(img, t, base, s, c, a, u, k, x);
     }
 }
 
@@ -602,12 +650,47 @@ proof fn lemma_asks(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: 
     (u, tr1, m1)
 }
 
+/// `_start` through its system call: the run.
+#[verifier::spinoff_prover]
+proof fn lemma_called(z1: Fix, t: Boot, bs: Seq<u8>, s: MState, u: MState, tr1: Seq<Leak>, m1: nat) -> (r: (Seq<Leak>, nat))
+    requires
+        leads(z1, s, 0, u, tr1, seq![], m1), inside(z1, u), u.rip == pc(z1, 0x44), z1.bs == head_of(bs), start_code(t, bs), env_ok(z1.e),
+        state_ok(at_sys(z1, u, 0x44)), sys_pre(at_sys(z1, u, 0x44)),
+    ensures leads(z1, s, 0, (z1.e.ans)(0, at_sys(z1, u, 0x44)), r.0, seq![(at_sys(z1, u, 0x44), (z1.e.ans)(0, at_sys(z1, u, 0x44)))], r.1),
+{
+    hide(dec0);
+    hide(sys_args);
+    hide(start_i);
+    hide(start_code);
+    hide(sys_pre);
+    hide(env_ok);
+    hide(state_ok);
+    hide(inside);
+    let c = at_sys(z1, u, 0x44);
+    let a = (z1.e.ans)(0, c);
+    assert(start_i(t, 0x44) == (Instr::Syscall, 2nat)) by { reveal(start_i); }
+    lemma_dec_head(t, bs, 0x44);
+    assert(z1.bs.len() == 0x6b) by { reveal(start_code); }
+    lemma_sys_step(z1, u, 0, 0x44);
+    let cs = seq![(c, a)];
+    let e1 = seq![p(z1.at, 0x44), Leak::Vt(sys_args(c))];
+    let c0 = Seq::<(MState, MState)>::empty();
+    assert(c0 + cs =~= cs && 0 + c0.len() == 0);
+    lemma_leads_trans(z1, s, 0, u, tr1, c0, m1, a, e1, cs, 1);
+    (tr1 + e1, m1 + 1)
+}
+
 /// `_start` through its system call.
 #[verifier::spinoff_prover]
 proof fn lemma_back(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: Fix, zf: Fix) -> (r: (MState, Seq<Leak>, nat))
     requires fixes(img, t, bs, base, s, z1, zf),
     ensures back(img, t, bs, base, s, r.0, (z1.e.ans)(0, r.0), z1, zf, r.1, r.2),
 {
+    hide(handed);
+    hide(boots);
+    hide(inside);
+    hide(env_ok);
+    hide(mprotect_ok);
     hide(code_in);
     hide(start_code);
     hide(holds);
@@ -622,70 +705,92 @@ proof fn lemma_back(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: 
     hide(sys_pre);
     hide(page_up);
     hide(relro_ok);
-    lemma_room(img, t, base, s);
     let len = img.rels@.len();
     let (u, tr1, m1) = lemma_asks(img, t, bs, base, s, z1, zf);
     let c = at_sys(z1, u, 0x44);
-    lemma_dec_head(t, bs, 0x44);
-    assert(z1.bs.len() == 0x6b) by { reveal(start_code); }
-    lemma_sys_step(z1, u, 0, 0x44);
     let a = (z1.e.ans)(0, c);
+    let (tr, m) = lemma_called(z1, t, bs, s, u, tr1, m1);
     lemma_answered(z1.e, c);
-    let cs = seq![(c, a)];
-    let e1 = seq![p(z1.at, 0x44), Leak::Vt(sys_args(c))];
-    let c0 = Seq::<(MState, MState)>::empty();
-    assert(c0 + cs =~= cs && 0 + c0.len() == 0);
-    lemma_leads_trans(z1, s, 0, u, tr1, c0, m1, a, e1, cs, 1);
     lemma_mid_mem(img, base, s, c, a, len);
+    assert(img_ok(img) && rels_ok(img)) by { reveal(boots); }
     lemma_boot_code(img, t, bs, base, s, a, len, z1, zf);
-    (c, tr1 + e1, m1 + 1)
+    assert(z1.at + 0x100 <= u64::MAX && u.gpr[4] == z1.sp) by { reveal(inside); }
+    assert(inside(z1, a)) by { reveal(inside); }
+    (c, tr, m)
 }
 
-/// The call failed: TEST, JNE, UD2.
+/// The call failed: TEST, JNE to the UD2.
 #[verifier::spinoff_prover]
-proof fn lemma_boot_fail(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, c: MState, a: MState, z1: Fix, zf: Fix, tr: Seq<Leak>, m: nat)
-    requires fixes(img, t, bs, base, s, z1, zf), back(img, t, bs, base, s, c, a, z1, zf, tr, m), is_err(a.gpr[0]),
-    ensures forall|n: nat| n >= m + 3 ==> (#[trigger] run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, n)).end is Faulted,
+proof fn lemma_to_ud2(z1: Fix, t: Boot, bs: Seq<u8>, a: MState) -> (r: Tr)
+    requires inside(z1, a), a.rip == pc(z1, 0x46), z1.bs == head_of(bs), start_code(t, bs), a.gpr[0] != 0,
+    ensures goes(z1, a, r.s, r.tr, 2), r.s.rip == pc(z1, 0x63), r.s.mem == a.mem, r.s.wr == a.wr, r.s.gpr == a.gpr, state_ok(r.s),
 {
     hide(dec0);
     hide(code_in);
     hide(start_code);
-    hide(holds);
-    hide(mid);
-    hide(reloc_code);
-    hide(le_bytes);
-    hide(rels_ok);
-    hide(img_ok);
-    hide(tab_ok);
-    hide(prot_lo);
-    hide(prot_hi);
-    hide(sys_pre);
-    hide(page_up);
-    hide(run);
-    hide(relro_ok);
-    assert(z1.bs.len() == 0x6b && zf.bs.len() == 15) by { reveal(start_code); }
-    let cs = seq![(c, a)];
-    let c0 = Seq::<(MState, MState)>::empty();
-    assert(cs.len() == 1);
+    assert(z1.bs.len() == 0x6b) by { reveal(start_code); }
     lemma_dec_head(t, bs, 0x46);
     lemma_dec_head(t, bs, 0x49);
     let q0 = x_start(z1, a);
     let q = x_branch(q0, 0x46, Alu::Test, Gpr::Rax, rg(Gpr::Rax), 3, Cond::Ne, 0x18, 2, true, 0x63);
     x_done(q);
-    lemma_leads_goes(z1, z1, a, 1, q.s, q.tr, 2);
-    lemma_leads_trans(z1, s, 0, a, tr, cs, m, q.s, q.tr, c0, 2);
-    assert(z1.at + 0x100 <= u64::MAX);
-    assert(q.s.rip == pc(zf, 0));
-    assert(inside(zf, q.s));
+    assert(inside(z1, q.s)) by { reveal(ok); }
+    q
+}
+
+/// A run that comes to `_start`'s UD2 at `m` ends there.
+#[verifier::spinoff_prover]
+proof fn lemma_at_ud2(t: Boot, bs: Seq<u8>, s: MState, q: MState, z1: Fix, zf: Fix, tr: Seq<Leak>, cs: Seq<(MState, MState)>, m: nat)
+    requires
+        start_code(t, bs), leads(z1, s, 0, q, tr, cs, m), cs.len() == 1, inside(zf, q), q.rip == pc(zf, 0), same_run(z1, zf),
+        zf.bs == bs.subrange(0x63, 0x72),
+    ensures forall|n: nat| n >= m + 1 ==> (#[trigger] run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, n)).end is Faulted,
+{
+    hide(dec0);
+    hide(code_in);
+    hide(start_code);
+    hide(run);
+    hide(leads);
+    hide(inside);
+    assert(zf.bs.len() == 15) by { reveal(start_code); }
     assert(at15(zf.bs, 0) =~= at15(bs, 0x63)) by { reveal(start_code); }
     assert(dec0(at15(zf.bs, 0)) == Some((Instr::Ud2, 2nat))) by { reveal(start_code); assert(start_i(t, 0x63).1 != 0); }
-    assert forall|n: nat| n >= m + 3 implies (#[trigger] run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, n)).end is Faulted by {
-        let r = (n - (m + 2)) as nat;
-        lemma_ud2(zf, q.s, 1, 0, r);
-        reveal(leads);
-        assert((cs + c0).len() == 1);
-        assert(run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, r + (m + 2)).end is Faulted);
+    assert forall|n: nat| n >= m + 1 implies (#[trigger] run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, n)).end is Faulted by {
+        let r = (n - m) as nat;
+        lemma_ud2(zf, q, 1, 0, r);
+        assert(run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, r + m).end is Faulted) by { reveal(leads); }
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_boot_fail(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, c: MState, a: MState, z1: Fix, zf: Fix, tr: Seq<Leak>, m: nat)
+    requires fixes(img, t, bs, base, s, z1, zf), back(img, t, bs, base, s, c, a, z1, zf, tr, m), is_err(a.gpr[0]),
+    ensures forall|n: nat| n >= m + 3 ==> (#[trigger] run(z1.ctx, z1.e, s, z1.ret, z1.rsp0, 0, n)).end is Faulted,
+{
+    hide(handed);
+    hide(boot_img);
+    hide(mprotect_ok);
+    hide(on_pages);
+    hide(env_ok);
+    hide(code_in);
+    hide(start_code);
+    hide(holds);
+    hide(mid);
+    hide(run);
+    hide(prot_lo);
+    hide(prot_hi);
+    hide(page_up);
+    hide(code_of);
+    hide(start_i);
+    let cs = seq![(c, a)];
+    let c0 = Seq::<(MState, MState)>::empty();
+    let q = lemma_to_ud2(z1, t, bs, a);
+    lemma_leads_goes(z1, z1, a, 1, q.s, q.tr, 2);
+    assert(0 + cs.len() == 1 && (cs + c0).len() == 1);
+    lemma_leads_trans(z1, s, 0, a, tr, cs, m, q.s, q.tr, c0, 2);
+    assert(z1.at + 0x100 <= u64::MAX);
+    assert(inside(zf, q.s));
+    lemma_at_ud2(t, bs, s, q.s, z1, zf, tr + q.tr, cs + c0, m + 2);
 }
 
 /// It succeeded: the mode, and the CALL of `rt_start`.
@@ -748,6 +853,8 @@ pub proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MSta
     hide(booted);
     hide(boot_img);
     hide(env_ok);
+    hide(back);
+    hide(start_i);
     lemma_room(img, t, base, s);
     let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs);
     assert(start_code(t, bs) && holds(img, t.start, bs)) by { reveal(boot_img); }
@@ -756,6 +863,7 @@ pub proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MSta
     let z1 = Fix { at: (base + t.start) as u64, bs: head_of(bs), ..zb };
     let zf = Fix { at: (base + t.start + 0x63) as u64, bs: bs.subrange(0x63, 0x72), ..z1 };
     let (c, tr, m) = lemma_back(img, t, bs, base, s, z1, zf);
+    assert(c.gpr[0] == SYS_MPROTECT) by { reveal(back); }
     let a = (e.ans)(0, c);
     if is_err(a.gpr[0]) {
         lemma_boot_fail(img, t, bs, base, s, c, a, z1, zf, tr, m);
