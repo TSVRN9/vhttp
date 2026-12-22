@@ -320,11 +320,10 @@ pub proof fn lemma_own_refused(s: Streams, n: nat)
     }
 }
 
-/// A request stream that takes a write was not reset.
+/// A stream that takes a write was not reset.
 pub proof fn lemma_written_open(s: Streams, id: u64, n: nat)
     requires
         s.wf(),
-        id % 4 == 0,
         match s.tx_part(id) {
             Some(p) => write_ok(p, n),
             None => s.uni_openable(id) && n <= VARINT_MAX,
@@ -334,11 +333,17 @@ pub proof fn lemma_written_open(s: Streams, id: u64, n: nat)
 {
     reveal(wf_entries);
     let a = s.entries@;
-    assert(has_id(a, id));
-    let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
-    lemma_part_at(s, k);
-    assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
-    a[k].send->0.lemma_wf();
+    if has_id(a, id) && s.tx_part(id) is Some {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
+        lemma_part_at(s, k);
+        assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+        a[k].send->0.lemma_wf();
+    } else {
+        // Opened by this write: only a stream already created has a reset recorded.
+        reveal(wf_limits);
+        s.ids.lemma_wf();
+        assert(!created(s.ids, id));
+    }
 }
 
 /// After our reset of a request stream (`conn_reset_queued`: RESET_STREAM pending from any state that may still send),

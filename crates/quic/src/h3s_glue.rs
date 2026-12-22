@@ -216,6 +216,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3_head_ok(self.h3.view())
         // Once started, our control stream has its preamble (so `shutdown` writes only a GOAWAY on it).
         &&& self.started ==> h3_quiet(self.h3.view(), 3)
+        // And the peer lets us open it.
+        &&& self.started ==> ctrl_ready(self.es@)
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)

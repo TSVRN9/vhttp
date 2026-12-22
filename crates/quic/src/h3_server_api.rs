@@ -195,21 +195,21 @@ pub open spec fn h3s_shut_ok(v: SpecH3Server) -> bool {
 //# A server
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
-/// The bytes of every request stream: what the transport was given to send is a prefix of what h3 emitted, the rest is
-/// queued (unless the stream was reset), and a FIN goes only after all of it.
+/// The bytes of every stream: what the transport was given to send is a prefix of what h3 emitted, the rest is queued
+/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream.
 #[verifier::opaque]
 pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_bytes_on(v, x)
+    forall|x: u64| #[trigger] h3s_bytes_on(v, x)
 }
 
-/// `h3s_bytes_ok` of request stream `x`. An open connection without streams has nothing emitted.
+/// `h3s_bytes_ok` of stream `x`. An open connection without streams has nothing emitted.
 pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
     match v.conn.streams.streams {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
-            &&& s.fin_sent(x) ==> !pq_has(v.pending, x)
+            &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x)
         },
-        None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && !pq_has(v.pending, x),
+        None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && (x % 4 == 0 ==> !pq_has(v.pending, x)),
     }
 }
 
@@ -1166,15 +1166,25 @@ proof fn lemma_sat_bytes(v: SpecH3Server)
     requires
         h3s_silent(v.conn),
         forall|x: u64| (#[trigger] v.v_emitted(x)).len() == 0,
-        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3,
+        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3 && v.pending[i].data.len() == 0
+            && v.pending[i].off == 0,
     ensures
         h3s_bytes_ok(v),
 {
     reveal(h3s_bytes_ok);
-    assert forall|x: u64| x % 4 == 0 implies #[trigger] h3s_bytes_on(v, x) by {
+    assert forall|x: u64| #[trigger] h3s_bytes_on(v, x) by {
         assert(v.v_emitted(x) =~= Seq::<u8>::empty());
         if let Some(s) = v.conn.streams.streams {
             assert(s.wrote(x) =~= Seq::<u8>::empty());
+            assert forall|i: int| 0 <= i < v.pending.len() implies crate::h3s_tx::tx_entry(
+                s,
+                v.v_emitted((#[trigger] v.pending[i]).id),
+                v.pending[i],
+            ) by {
+                let e = v.pending[i];
+                assert(s.wrote(e.id) + e.data.skip(0) =~= Seq::<u8>::empty());
+                assert(v.v_emitted(e.id) =~= Seq::<u8>::empty());
+            }
         }
     }
 }
