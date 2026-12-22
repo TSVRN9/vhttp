@@ -1537,4 +1537,371 @@ proof fn lemma_cut_none<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64)
     }
 }
 
+// ---- In place: a value swapped under its key, the least key from a bound, and the root's removal.
+
+/// `i` is the first index of `s` whose key is at least `c`, and holds key `key`.
+pub open spec fn first_ge<V>(s: Seq<(u64, V)>, c: u64, i: int, key: u64) -> bool {
+    &&& 0 <= i < s.len()
+    &&& s[i].0 == key
+    &&& key >= c
+    &&& forall|j: int| 0 <= j < i ==> #[trigger] s[j].0 < c
+}
+
+/// What `Slab::ge_b` returns of `t`.
+pub open spec fn ge_ok<V>(t: Tree<V>, c: u64, r: Option<u64>) -> bool {
+    &&& r is Some ==> exists|i: int| #[trigger] first_ge(seq(t), c, i, r->0)
+    &&& r is None ==> forall|j: int| 0 <= j < seq(t).len() ==> #[trigger] seq(t)[j].0 < c
+}
+
+/// `t`'s answer from its right subtree's, the root's key being below `c`.
+proof fn lemma_ge_right<V>(t: Tree<V>, c: u64, r: Option<u64>)
+    requires
+        wf(t),
+        t is Some,
+        t->0.key < c,
+        ge_ok(t->0.right, c, r),
+    ensures
+        ge_ok(t, c, r),
+{
+    let (lt, rt) = (t->0.left, t->0.right);
+    let n = seq(lt).len() as int;
+    lemma_seq_node(t);
+    assert forall|j: int| 0 <= j <= n implies #[trigger] seq(t)[j].0 < c by {
+        if j < n {
+            assert(seq(t)[j] == seq(lt)[j]);
+        }
+    }
+    match r {
+        Some(key) => {
+            let i = choose|i: int| #[trigger] first_ge(seq(rt), c, i, key);
+            assert(seq(t)[n + 1 + i] == seq(rt)[i]);
+            assert forall|j: int| 0 <= j < n + 1 + i implies #[trigger] seq(t)[j].0 < c by {
+                if j > n {
+                    assert(seq(t)[j] == seq(rt)[j - n - 1]);
+                }
+            }
+            assert(first_ge(seq(t), c, n + 1 + i, key));
+        },
+        None => {
+            assert forall|j: int| 0 <= j < seq(t).len() implies #[trigger] seq(t)[j].0 < c by {
+                if j > n {
+                    assert(seq(t)[j] == seq(rt)[j - n - 1]);
+                }
+            }
+        },
+    }
+}
+
+/// `t`'s answer from its left subtree's, the root's key being at least `c`: the root if the left has none.
+proof fn lemma_ge_left<V>(t: Tree<V>, c: u64, r: Option<u64>)
+    requires
+        wf(t),
+        t is Some,
+        t->0.key >= c,
+        ge_ok(t->0.left, c, r),
+    ensures
+        ge_ok(t, c, if r is Some { r } else { Some(t->0.key) }),
+{
+    let lt = t->0.left;
+    let n = seq(lt).len() as int;
+    lemma_seq_node(t);
+    let i = if r is Some { choose|i: int| #[trigger] first_ge(seq(lt), c, i, r->0) } else { n };
+    assert forall|j: int| 0 <= j < i implies #[trigger] seq(t)[j].0 < c by {
+        assert(seq(t)[j] == seq(lt)[j]);
+    }
+    let res = if r is Some { r } else { Some(t->0.key) };
+    if r is Some {
+        assert(seq(t)[i] == seq(lt)[i]);
+    }
+    assert(first_ge(seq(t), c, i, res->0));
+}
+
+/// `n` is `o` with the value of entry `i` (key `k`) now `v`: the same shape and keys.
+pub open spec fn swapped<V>(o: Tree<V>, n: Tree<V>, i: int, k: u64, v: V) -> bool {
+    &&& wf(n)
+    &&& ht(n) == ht(o)
+    &&& seq(n) == seq(o).update(i, (k, v))
+    &&& n is Some && o is Some
+    &&& seq(n->0.left).len() == seq(o->0.left).len()
+}
+
+impl<V> Slab<V> {
+    /// The least key at least `c`, if any: one descent.
+    pub fn ge_b(&self, t: &Root<V>, c: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            t.on(self.id()),
+            wf(t.tree()),
+            old(bud).n() >= ht(t.tree()) + 1,
+        ensures
+            ge_ok(t.tree(), c, r),
+            old(bud).n() - final(bud).n() <= ht(t.tree()) + 1,
+    {
+        self.ge_at(t.root, Tracked(t.own.borrow()), c, Tracked(bud))
+    }
+
+    fn ge_at(&self, root: u32, Tracked(o): Tracked<&Own<V>>, c: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            own_ok(*o, root, self.id()),
+            wf(own_tree(*o)),
+            old(bud).n() >= ht(own_tree(*o)) + 1,
+        ensures
+            ge_ok(own_tree(*o), c, r),
+            old(bud).n() - final(bud).n() <= ht(own_tree(*o)) + 1,
+        decreases old(bud).n(),
+    {
+        let ghost t = own_tree(*o);
+        tick(Tracked(bud), 1);
+        if root == NIL {
+            return None;
+        }
+        let tracked (pt, ol, or) = own_peek(o);
+        proof {
+            pt.agree(self.auth.borrow());
+            assert(self.cell_ok(root as nat));
+            assert(own_tree(*ol) == t->0.left && own_tree(*or) == t->0.right);
+            assert(wf(t->0.left) && wf(t->0.right));
+            assert(ht(t->0.left) + 1 <= ht(t) && ht(t->0.right) + 1 <= ht(t));
+        }
+        let n = &self.links[root as usize];
+        if n.key < c {
+            let r = self.ge_at(n.right, Tracked(or), c, Tracked(bud));
+            proof {
+                lemma_ge_right(t, c, r);
+            }
+            r
+        } else {
+            let r = self.ge_at(n.left, Tracked(ol), c, Tracked(bud));
+            proof {
+                lemma_ge_left(t, c, r);
+            }
+            match r {
+                Some(k) => Some(k),
+                None => Some(n.key),
+            }
+        }
+    }
+
+    /// Swaps the value under key `k` (the `i`-th entry) with `*v`: one descent, no cell taken or given back.
+    pub fn swap_b(&mut self, t: &mut Root<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(t).on(old(self).id()),
+            wf(old(t).tree()),
+            0 <= i < seq(old(t).tree()).len(),
+            seq(old(t).tree())[i].0 == k,
+            old(bud).n() >= ht(old(t).tree()),
+        ensures
+            same_cells(*old(self), *final(self)),
+            final(t).on(final(self).id()),
+            swapped(old(t).tree(), final(t).tree(), i, k, *old(v)),
+            *final(v) == seq(old(t).tree())[i].1,
+            old(bud).n() - final(bud).n() <= ht(old(t).tree()),
+    {
+        let Root { root, own: Tracked(o) } = t.take();
+        let o2 = self.swap_at(root, Tracked(o), k, v, Ghost(i), Tracked(bud));
+        *t = Root { root, own: o2 };
+    }
+
+    /// The value of the cell at `i`, whose token is `pt`, swapped with `*v`.
+    fn swap_val(&mut self, i: u32, Tracked(pt): Tracked<&mut GhostPointsTo<nat, Cell<V>>>, v: &mut V)
+        requires
+            old(self).wf(),
+            old(pt).key() == i as nat,
+            old(pt).id() == old(self).id(),
+        ensures
+            same_cells(*old(self), *final(self)),
+            final(pt).key() == i as nat,
+            final(pt).id() == old(pt).id(),
+            final(pt).value() == (Cell { val: *old(v), ..old(pt).value() }),
+            *final(v) == old(pt).value().val,
+    {
+        proof {
+            pt.agree(self.auth.borrow());
+            assert(self.cell_ok(i as nat));
+        }
+        let mut s: Slot<V> = Slot(None);
+        self.vals.set_and_swap(i as usize, &mut s);
+        let mut x = match s.0 {
+            Some(x) => x,
+            None => vstd::pervasive::unreached(),
+        };
+        core::mem::swap(&mut x, v);
+        self.vals.set(i as usize, Slot(Some(x)));
+        let ghost a0 = self.auth@@;
+        let ghost c = Cell { val: x, ..pt.value() };
+        proof {
+            pt.update(self.auth.borrow_mut(), c);
+            assert(self.auth@@ =~= a0.insert(i as nat, c));
+            assert(self.auth@@.dom() =~= a0.dom());
+            assert forall|j: nat| #[trigger] self.auth@@.contains_key(j) implies self.cell_ok(j) by {
+                assert(old(self).auth@@.contains_key(j));
+                assert(old(self).cell_ok(j));
+            }
+        }
+    }
+
+    fn swap_at(&mut self, root: u32, Tracked(o): Tracked<Own<V>>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<
+        &mut Budget,
+    >) -> (r: Tracked<Own<V>>)
+        requires
+            old(self).wf(),
+            own_ok(o, root, old(self).id()),
+            wf(own_tree(o)),
+            0 <= i < seq(own_tree(o)).len(),
+            seq(own_tree(o))[i].0 == k,
+            old(bud).n() >= ht(own_tree(o)),
+        ensures
+            same_cells(*old(self), *final(self)),
+            own_ok(r@, root, final(self).id()),
+            swapped(own_tree(o), own_tree(r@), i, k, *old(v)),
+            *final(v) == seq(own_tree(o))[i].1,
+            old(bud).n() - final(bud).n() <= ht(own_tree(o)),
+        decreases old(bud).n(),
+    {
+        let ghost t0 = own_tree(o);
+        proof {
+            lemma_wf_sorted(t0);
+            lemma_seq_node(t0);
+        }
+        tick(Tracked(bud), 1);
+        let tracked (pt, ol, or) = own_open(o);
+        let ghost (l0, r0) = (own_tree(ol), own_tree(or));
+        let ghost nl = seq(l0).len() as int;
+        proof {
+            pt.agree(self.auth.borrow());
+            assert(self.cell_ok(root as nat));
+            assert(l0 == t0->0.left && r0 == t0->0.right);
+            assert(wf(l0) && wf(r0));
+            if i < nl {
+                assert(seq(t0)[i].0 < seq(t0)[nl].0);
+            } else if i > nl {
+                assert(seq(t0)[nl].0 < seq(t0)[i].0);
+            }
+        }
+        let n = &self.links[root as usize];
+        let (key, left, right) = (n.key, n.left, n.right);
+        if k < key {
+            let Tracked(ol2) = self.swap_at(left, Tracked(ol), k, v, Ghost(i), Tracked(bud));
+            let tracked o2 = Own::Node { pt, left: Box::new(ol2), right: Box::new(or) };
+            proof {
+                lemma_swap_left(t0, own_tree(o2), i, k, *old(v));
+            }
+            Tracked(o2)
+        } else if k > key {
+            let Tracked(or2) = self.swap_at(right, Tracked(or), k, v, Ghost(i - nl - 1), Tracked(bud));
+            let tracked o2 = Own::Node { pt, left: Box::new(ol), right: Box::new(or2) };
+            proof {
+                lemma_swap_right(t0, own_tree(o2), i, k, *old(v));
+            }
+            Tracked(o2)
+        } else {
+            let tracked mut pt = pt;
+            self.swap_val(root, Tracked(&mut pt), v);
+            let tracked o2 = Own::Node { pt, left: Box::new(ol), right: Box::new(or) };
+            proof {
+                lemma_seq_node(own_tree(o2));
+                assert(seq(own_tree(o2)) =~= seq(t0).update(i, (k, *old(v))));
+            }
+            Tracked(o2)
+        }
+    }
+
+    /// The root's key. O(1).
+    pub fn root_key(&self, t: &Root<V>) -> (r: u64)
+        requires
+            self.wf(),
+            t.on(self.id()),
+            t.tree() is Some,
+        ensures
+            r == t.tree()->0.key,
+    {
+        proof {
+            let tracked (pt, _l, _r) = own_peek(t.own.borrow());
+            pt.agree(self.auth.borrow());
+            assert(self.cell_ok(t.root as nat));
+        }
+        self.links[t.root as usize].key
+    }
+
+    /// Removes the root's entry: `join2` of its subtrees.
+    pub fn pop_root_b(&mut self, t: Root<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Root<V>, u64, V))
+        requires
+            old(self).wf(),
+            t.on(old(self).id()),
+            wf(t.tree()),
+            t.tree() is Some,
+            seq(t.tree()).len() < pow2(63),
+            old(bud).n() >= c_join2() * ht(t.tree()),
+        ensures
+            final(self).wf(),
+            final(self).id() == old(self).id(),
+            final(self).cap() == old(self).cap(),
+            final(self).used() + 1 == old(self).used(),
+            r.0.on(final(self).id()),
+            wf(r.0.tree()),
+            seq(r.0.tree()) == seq(t.tree()->0.left) + seq(t.tree()->0.right),
+            r.1 == t.tree()->0.key,
+            r.2 == t.tree()->0.val,
+            old(bud).n() - final(bud).n() <= c_join2() * ht(t.tree()),
+    {
+        let ghost t0 = t.tree();
+        let (a, n, b) = self.open(t);
+        let (k, v) = self.release(n);
+        proof {
+            lemma_seq_node(t0);
+            assert forall|j: int| 0 <= j < seq(b.tree()).len() implies #[trigger] seq(b.tree())[j].0 >= k by {}
+            lemma_join2_order(a.tree(), b.tree(), k);
+            let m = vstd::math::max(ht(a.tree()) as int, ht(b.tree()) as int);
+            assert(c_join2() * (m + 1) == c_join2() * ht(t0));
+        }
+        (self.join2_b(a, b, Tracked(bud)), k, v)
+    }
+}
+
+/// `swapped` in the left subtree is `swapped` in the tree.
+proof fn lemma_swap_left<V>(t: Tree<V>, n: Tree<V>, i: int, k: u64, v: V)
+    requires
+        wf(t),
+        t is Some,
+        n is Some,
+        0 <= i < seq(t->0.left).len(),
+        seq(t->0.left)[i].0 == k,
+        swapped(t->0.left, n->0.left, i, k, v),
+        *n->0 == (Node { left: n->0.left, ..*t->0 }),
+    ensures
+        swapped(t, n, i, k, v),
+{
+    lemma_seq_node(t);
+    lemma_seq_node(n);
+    let (l0, l1) = (t->0.left, n->0.left);
+    assert forall|j: int| 0 <= j < seq(l1).len() implies #[trigger] seq(l1)[j].0 < n->0.key by {
+        assert(seq(l1)[j].0 == seq(l0)[j].0);
+    }
+    assert(seq(n) =~= seq(t).update(i, (k, v)));
+}
+
+/// `swapped` in the right subtree is `swapped` in the tree.
+proof fn lemma_swap_right<V>(t: Tree<V>, n: Tree<V>, i: int, k: u64, v: V)
+    requires
+        wf(t),
+        t is Some,
+        n is Some,
+        0 <= i - seq(t->0.left).len() - 1 < seq(t->0.right).len(),
+        seq(t->0.right)[i - seq(t->0.left).len() - 1].0 == k,
+        swapped(t->0.right, n->0.right, i - seq(t->0.left).len() - 1, k, v),
+        *n->0 == (Node { right: n->0.right, ..*t->0 }),
+    ensures
+        swapped(t, n, i, k, v),
+{
+    lemma_seq_node(t);
+    lemma_seq_node(n);
+    let (r0, r1) = (t->0.right, n->0.right);
+    assert forall|j: int| 0 <= j < seq(r1).len() implies #[trigger] seq(r1)[j].0 > n->0.key by {
+        assert(seq(r1)[j].0 == seq(r0)[j].0);
+    }
+    assert(seq(n) =~= seq(t).update(i, (k, v)));
+}
+
 } // verus!
