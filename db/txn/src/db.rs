@@ -2535,6 +2535,13 @@ impl<S: VersionedStore> TxnDb<S> {
         r
     }
 
+    pub fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    {
+        self.store.is_lent()
+    }
+
     /// Lets go of the device for a flush: others can go on meanwhile, but not commit. `None`: nothing is lent, and `sync` does it.
     pub fn lend(&mut self) -> (r: Option<S::Loan>)
         requires

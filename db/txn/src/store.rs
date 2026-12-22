@@ -333,6 +333,11 @@ pub trait VersionedStore: Sized {
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
+    fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    ;
+
     /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing is lent, and `sync` does it.
     fn lend(&mut self) -> (r: Option<Self::Loan>)
         requires

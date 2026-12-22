@@ -1156,6 +1156,10 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         r
     }
 
+    fn is_lent(&self) -> (r: bool) {
+        self.kv.is_lent()
+    }
+
     fn lend(&mut self) -> (r: Option<K::Loan>) {
         let r = self.kv.lend();
         proof {

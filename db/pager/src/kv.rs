@@ -1206,6 +1206,10 @@ impl<D: Disk> Kv for TreeKv<D> {
         a.flushed(&b, ok)
     }
 
+    fn is_lent(&self) -> (r: bool) {
+        self.p.is_lent()
+    }
+
     fn lend(&mut self) -> (r: Option<Loan<D>>)
         ensures
             final(self).dev() == old(self).dev(),

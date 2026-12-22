@@ -99,6 +99,17 @@ impl Kv for Failing {
     fn sync(&mut self) -> Result<(), DbError> {
         self.0.sync()
     }
+    type Loan = ();
+    fn is_lent(&self) -> bool {
+        false
+    }
+    fn lend(&mut self) -> Option<()> {
+        None
+    }
+    fn flush(_: &mut ()) -> Result<(), DbError> {
+        Ok(())
+    }
+    fn land(&mut self, _: (), _: Result<(), DbError>, _: Ghost<()>) {}
 }
 
 #[test]

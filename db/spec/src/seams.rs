@@ -402,6 +402,11 @@ pub trait Kv: Sized {
             r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
     ;
 
+    fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    ;
+
     /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing is lent, and `sync` does it.
     fn lend(&mut self) -> (r: Option<Self::Loan>)
         requires

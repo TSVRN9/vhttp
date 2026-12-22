@@ -78,6 +78,10 @@ impl Kv for MemKv {
         false
     }
 
+    fn is_lent(&self) -> (r: bool) {
+        false
+    }
+
     fn lend(&mut self) -> (r: Option<()>) {
         None
     }

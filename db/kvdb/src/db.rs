@@ -48,6 +48,7 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
         r matches Ok(d) ==> {
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& d.init() == KvMap::empty()
             &&& d.state() == d.init()
@@ -73,6 +74,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             let m = dev@.media;
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& d.state() == d.init()
             &&& d.waiting() == 0
@@ -106,6 +108,7 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
         r matches Ok(d) ==> {
             &&& d.inv()
             &&& !d.dead()
+            &&& d.lent() is None
             &&& d.history() == Seq::<Event>::empty()
             &&& recovers_to(dev@.media).contains(Some(d.init()))
             &&& d.state() == d.init()
