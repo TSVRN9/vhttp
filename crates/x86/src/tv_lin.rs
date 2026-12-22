@@ -285,7 +285,7 @@ proof fn lemma_eqs(x: u64, y: u64, u: u64, w: u64, c: int)
     }
 }
 
-proof fn lemma_zero(x: u64, y: u64)
+pub proof fn lemma_zero(x: u64, y: u64)
     requires cg(x - y, 0),
     ensures x == y,
 {
@@ -321,37 +321,6 @@ proof fn lemma_by(x: u64, y: u64, u: u64, w: u64, ld: int, le: int, dk: u64, ek:
     lemma_eqs(x, y, u, w, g);
 }
 
-/// `x == y` by the fact `f`; `d` is `x - y`.
-#[verifier::spinoff_prover]
-fn eq_by(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize, d: &Lin, i: usize) -> (r: Option<u64>)
-    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@), i < fs@.len(), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, *d), val(a.ns@, q, x) - val(a.ns@, q, y)),
-    ensures r matches Some(v) ==> cmp_is(*a, fs@, Op::Eq, x, y, v),
-{
-    hide(val);
-    let f = fs[i];
-    proof { assert(fs@[i as int].t < a.ns@.len()); assert(node_ok(a.ns@[f.t as int], f.t as int)); }
-    let (op, u, w) = match a.ns[f.t] { Node::Bin(op, u, w) => (op, u, w), _ => return None };
-    let eq = matches!(op, Op::Eq);
-    if !(eq && f.v <= 1 || matches!(op, Op::Lt) && f.v == 1) { return None; }
-    proof { lemma_node_bin(*a, f.t, op, u, w); }
-    let e = diff(a, u, w);
-    let p = sums_same(a, d, &e, false);
-    if !p && !sums_same(a, d, &e, true) { return None; }
-    let c = if p { d.k.wrapping_sub(e.k) } else { d.k.wrapping_add(e.k) };
-    // what `x == y` is if `u == w` is `f.v`, or 0
-    let r = if c == 0 { Some(if eq { f.v } else { 0 }) } else if eq && f.v == 1 { Some(0) } else { None };
-    proof {
-        if let Some(v) = r {
-            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == v by {
-                assert(val(a.ns@, q, f.t) == f.v);
-                let _ = lsum(a.ns@, q, e.ts@);
-                lemma_by(val(a.ns@, q, x), val(a.ns@, q, y), val(a.ns@, q, u), val(a.ns@, q, w), lval(a.ns@, q, *d), lval(a.ns@, q, e), d.k, e.k, p, c);
-            }
-        }
-    }
-    r
-}
-
 /// `x` and `y` are the same sum.
 fn alike(a: &Arena, x: usize, y: usize) -> (r: bool)
     requires a.wf(), a.has(x), a.has(y),
@@ -363,6 +332,91 @@ fn alike(a: &Arena, x: usize, y: usize) -> (r: bool)
         proof { assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, y) by { assert(lval(a.ns@, q, d) == 0); lemma_zero(val(a.ns@, q, x), val(a.ns@, q, y)); } }
         true
     } else { false }
+}
+
+/// On every valuation the facts allow, `u == w` is `v`.
+pub open spec fn eq_is(a: Arena, fs: Seq<Fact>, u: usize, w: usize, v: bool) -> bool {
+    forall|q: Rho| facts_ok(a.ns@, q, fs) ==> (#[trigger] val(a.ns@, q, u) == #[trigger] val(a.ns@, q, w)) == v
+}
+
+/// What the fact `i`, or two of them, says of two terms being equal: `u == w`, `u != w`; `u < w`; or `u + 1 == w` from `u < w` and `!(u + 1 < w)`.
+#[verifier::spinoff_prover]
+fn says_eq(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<(usize, usize, bool)>)
+    requires a.wf(), facts_in(a.ns@, fs@), i < fs@.len(),
+    ensures r matches Some((u, w, v)) ==> a.has(u) && a.has(w) && eq_is(*a, fs@, u, w, v),
+{
+    hide(val);
+    let f = fs[i];
+    proof { assert(fs@[i as int].t < a.ns@.len()); assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+    let (op, u, w) = match a.ns[f.t] { Node::Bin(op, u, w) => (op, u, w), _ => return None };
+    proof {
+        lemma_node_bin(*a, f.t, op, u, w);
+        assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, f.t) == f.v by { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); }
+        assert forall|q: Rho| #![trigger val(a.ns@, q, u), val(a.ns@, q, w)] val(a.ns@, q, f.t) == op_val(op, val(a.ns@, q, u), val(a.ns@, q, w)) by {}
+    }
+    match op {
+        Op::Eq if f.v <= 1 => Some((u, w, f.v == 1)),
+        Op::Lt if f.v == 1 => Some((u, w, false)),
+        Op::Lt if f.v == 0 => {
+            let mut k: usize = 0;
+            while k < fs.len()
+                invariant
+                    a.wf(), facts_in(a.ns@, fs@), a.has(u), a.has(w), k <= fs@.len(),
+                    forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> !(#[trigger] val(a.ns@, q, u) < #[trigger] val(a.ns@, q, w)),
+                decreases fs@.len() - k,
+            {
+                let g = fs[k];
+                proof { assert(fs@[k as int].t < a.ns@.len()); assert(node_ok(a.ns@[g.t as int], g.t as int)); }
+                if let Node::Bin(Op::Lt, x, y) = a.ns[g.t] {
+                    if g.v == 1 && alike(a, y, w) {
+                        let d = diff(a, u, x);
+                        if d.ts.len() == 0 && d.k == 1 {
+                            proof {
+                                lemma_node_bin(*a, g.t, Op::Lt, x, y);
+                                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies (#[trigger] val(a.ns@, q, u) == #[trigger] val(a.ns@, q, w)) == true by {
+                                    assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                                    let (vu, vx, vw) = (val(a.ns@, q, u), val(a.ns@, q, x), val(a.ns@, q, w));
+                                    assert(vx < vw) by { assert(val(a.ns@, q, y) == vw); assert(val(a.ns@, q, g.t) == op_val(Op::Lt, vx, val(a.ns@, q, y))); }
+                                    assert(lval(a.ns@, q, d) == 1);
+                                    lemma_cg_add(vu - vx, 1, -1, -1);
+                                    assert(cg(vu - (vx + 1) as u64, 0));
+                                    lemma_zero(vu, (vx + 1) as u64);
+                                }
+                            }
+                            return Some((u, w, true));
+                        }
+                    }
+                }
+                k += 1;
+            }
+            None
+        },
+        _ => None,
+    }
+}
+
+/// `x == y`, if it is decided by `u == w` being `v`; `d` is `x - y`.
+#[verifier::spinoff_prover]
+fn eq_by(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, x: usize, y: usize, d: &Lin, u: usize, w: usize, v: bool) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(y), a.has(u), a.has(w), eq_is(*a, fs, u, w, v), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, *d), val(a.ns@, q, x) - val(a.ns@, q, y)),
+    ensures r matches Some(k) ==> cmp_is(*a, fs, Op::Eq, x, y, k),
+{
+    hide(val);
+    let e = diff(a, u, w);
+    let p = sums_same(a, d, &e, false);
+    if !p && !sums_same(a, d, &e, true) { return None; }
+    let c = if p { d.k.wrapping_sub(e.k) } else { d.k.wrapping_add(e.k) };
+    let r = if c == 0 { Some(if v { 1u64 } else { 0 }) } else if v { Some(0) } else { None };
+    proof {
+        if let Some(k) = r {
+            assert forall|q: Rho| facts_ok(a.ns@, q, fs) implies #[trigger] op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == k by {
+                assert((val(a.ns@, q, u) == val(a.ns@, q, w)) == v);
+                let _ = lsum(a.ns@, q, e.ts@);
+                lemma_by(val(a.ns@, q, x), val(a.ns@, q, y), val(a.ns@, q, u), val(a.ns@, q, w), lval(a.ns@, q, *d), lval(a.ns@, q, e), d.k, e.k, p, c);
+            }
+        }
+    }
+    r
 }
 
 /// The comparison `t`, if the facts decide it as sums.
@@ -395,9 +449,11 @@ pub fn lin(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
                 forall|q: Rho| #[trigger] val(a.ns@, q, t) == op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)),
             decreases fs@.len() - i,
         {
-            if let Some(v) = eq_by(a, fs, x, y, &d, i) {
-                proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == v by { assert(op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == v); } }
-                return Some(v);
+            if let Some((u, w, b)) = says_eq(a, fs, i) {
+                if let Some(v) = eq_by(a, Ghost(fs@), x, y, &d, u, w, b) {
+                    proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == v by { assert(op_val(Op::Eq, val(a.ns@, q, x), val(a.ns@, q, y)) == v); } }
+                    return Some(v);
+                }
             }
             i += 1;
         }

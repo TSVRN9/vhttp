@@ -139,6 +139,20 @@ impl Runs<'_, '_> {
 
 // ---- the join ----
 
+/// `t` with its sums collected.
+fn sum(a: &mut Arena, t: usize) -> usize {
+    let mut l = x86::tv_lin::Lin { ts: vec![], k: 0 };
+    x86::tv_lin::add_to(a, &mut l, t, 1, 12);
+    let mut r = None;
+    for (t, c) in l.ts {
+        let c = konst(a, c);
+        let m = bin(a, Op::Mul, t, c, 8);
+        r = Some(match r { None => m, Some(r) => bin(a, Op::Add, r, m, 8) });
+    }
+    let k = konst(a, l.k);
+    match r { None => k, Some(r) => bin(a, Op::Add, r, k, 8) }
+}
+
 /// `t` holds no variable of a cut.
 fn entry_only(a: &Arena, t: usize) -> bool {
     match a.ns[t] {
@@ -189,7 +203,7 @@ impl Join<'_> {
                     let p = bin(&mut a, Op::Mul, *v, c, 8);
                     let d = bin(&mut a, Op::Sub, *t, p, 8);
                     let d = simp(&mut a, &x.facts, d, 32);
-                    ds.push(d);
+                    ds.push(sum(&mut a, d));
                     as_.push(a);
                 }
                 let mut r = None;
@@ -251,16 +265,16 @@ impl Join<'_> {
         }
     }
 
-    /// The term `t` of arrival `x`, said of the cut's variables.
-    fn said(&mut self, x: usize, t: usize) -> Option<usize> {
+    /// The term `t` of arrival `x`, said of the cut's variables. `open`: a comparison is said by its operands, though a variable holds its result.
+    fn said(&mut self, x: usize, t: usize, open: bool) -> Option<usize> {
         let ar = &self.xs[x].a;
-        if let Some((_, v)) = self.base.iter().find(|(ts, _)| ts[x] == t && !matches!(ar.ns[t], Node::Const(_))) { return Some(*v); }
+        if open && matches!(ar.ns[t], Node::Bin(Op::Lt | Op::Eq, _, _)) {} else if let Some((_, v)) = self.base.iter().find(|(ts, _)| ts[x] == t && !matches!(ar.ns[t], Node::Const(_))) { return Some(*v); }
         match ar.ns[t] {
             Node::Var(k) => (k < VC).then(|| intern(&mut self.a, Node::Var(k))),
             Node::Const(c) => Some(konst(&mut self.a, c)),
-            Node::Bin(op, u, v) => { let u = self.said(x, u)?; let v = self.said(x, v)?; Some(bin(&mut self.a, op, u, v, 8)) },
-            Node::Low(n, u) => { let u = self.said(x, u)?; Some(low(&mut self.a, n, u)) },
-            Node::Load(n, u) => { let u = self.said(x, u)?; Some(load(&mut self.a, n, u)) },
+            Node::Bin(op, u, v) => { let u = self.said(x, u, open)?; let v = self.said(x, v, open)?; Some(bin(&mut self.a, op, u, v, 8)) },
+            Node::Low(n, u) => { let u = self.said(x, u, open)?; Some(low(&mut self.a, n, u)) },
+            Node::Load(n, u) => { let u = self.said(x, u, open)?; Some(load(&mut self.a, n, u)) },
         }
     }
 }
@@ -285,14 +299,17 @@ fn join(xs: &[Arr], bb: usize, pc: u64) -> Cut {
     // facts of any arrival that all know
     let mut facts: Vec<Fact> = vec![];
     for x in 0..xs.len() {
-        for f in &xs[x].facts {
-            let Some(t) = j.said(x, f.t) else { continue };
+        for (f, open) in xs[x].facts.iter().flat_map(|f| [(f, false), (f, true)]) {
+            let Some(t) = j.said(x, f.t, open) else { if std::env::var("TV_FACTS").is_ok() { println!("    arrival {x} cannot say {}", term(&xs[x].a, f.t)); } continue };
             if matches!(j.a.ns[t], Node::Const(_)) || facts.iter().any(|g| g.t == t) { continue; }
             let c = Cut { a: Arena { ns: j.a.ns.clone() }, m: empty(pc), f: SF { locals: vec![], slots: vec![] }, bb, facts: vec![], src: vec![], fl: vec![] };
+            let show = std::env::var("TV_FACTS").is_ok();
             if xs.iter().enumerate().all(|(k, y)| {
                 let ids: Vec<usize> = j.base.iter().map(|b| b.0[k]).collect();
                 let mut a = Arena { ns: y.a.ns.clone() };
-                inst(&c.a, t, &ids, &mut a, IDEPTH).and_then(|z| known(&a, &y.facts, z).or_else(|| x86::tv_ord::ord(&a, &y.facts, z))) == Some(f.v)
+                let r = inst(&c.a, t, &ids, &mut a, IDEPTH).and_then(|z| known(&a, &y.facts, z).or_else(|| x86::tv_ord::ord(&a, &y.facts, z))) == Some(f.v);
+                if show && !r { println!("    not in arrival {k}: {}={} ({:?})", term(&c.a, t), f.v, inst(&c.a, t, &ids, &mut a, IDEPTH).map(|z| term(&a, z))); }
+                r
             }) { facts.push(Fact { t, v: f.v }); }
         }
     }
@@ -303,12 +320,15 @@ fn join(xs: &[Arr], bb: usize, pc: u64) -> Cut {
 
 fn empty(pc: u64) -> MS { MS { g: vec![], fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc, log: vec![], x: vec![] } }
 
-fn key(c: &Cut) -> String { format!("{:?} {:?} {}", c.m.g, c.facts.iter().map(|f| (f.t, f.v)).collect::<Vec<_>>(), c.src.len()) }
+fn key(c: &Cut) -> String { print(c) }
 
 fn cut_clone(c: &Cut) -> Cut {
     let src = c.src.iter().map(|s| match s { Src::Reg(k) => Src::Reg(*k), Src::Stk(o, n) => Src::Stk(*o, *n), Src::Loc(k) => Src::Loc(*k) }).collect();
     Cut { a: Arena { ns: c.a.ns.clone() }, m: ms_clone(&c.m, c.m.pc), f: sf_clone(&c.f), bb: c.bb, facts: fcl(&c.facts), src, fl: c.fl.clone() }
 }
+
+/// The function to print every try of.
+fn loud() -> Option<u64> { std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) }
 
 /// The cuts for `pairs`, `cut0` first, or how far they came and why no further.
 fn settle(cx: &Cx, cut0: &Cut, pairs: &[Pair]) -> Result<Vec<Cut>, (usize, String)> {
@@ -328,7 +348,7 @@ fn settle(cx: &Cx, cut0: &Cut, pairs: &[Pair]) -> Result<Vec<Cut>, (usize, Strin
         let Some(t) = mt(cx.x, cx.bi, cx.b, cx.stops, &mut a, &mut facts, sf_clone(&cu.f), cu.bb, true, 400) else { return Err((rounds, format!("MIR side from cut {c}"))) };
         let mut r = Runs { cx, pairs, out: vec![], steps: 20_000, why: None };
         r.leaves(&mut a, &t, &mut facts, &cu.m);
-        if let Some(w) = r.why { return Err((rounds, format!("from cut {c}: {w}"))); }
+        if let Some(w) = r.why { if loud() == Some(cx.sym) && c > 0 { println!("  FROM {}", print(cu)); } return Err((rounds, format!("from cut {c}: {w}"))); }
         let mut by: BTreeMap<usize, Vec<Arr>> = BTreeMap::new();
         for (k, x) in r.out { by.entry(k).or_default().push(x); }
         for (k, xs) in by {
@@ -355,7 +375,7 @@ fn explain(cx: &Cx, cuts: &Vec<Cut>, c: usize) {
     let Some(t) = mt(cx.x, cx.bi, cx.b, cx.stops, &mut a, &mut facts, sf_clone(&cu.f), cu.bb, true, 400) else { return println!("  WHY the MIR side") };
     crate::leaves(&mut a, &t, &mut facts, &mut |a, fs, l| {
         let mut gs = fcl(fs);
-        if x86::tv_mx::mx(cx, cuts, a, &mut gs, ms_clone(&cu.m, cu.m.pc), l, 5000).is_some() { return; }
+        if x86::tv_mx::mx(cx, cuts, a, &mut gs, ms_clone(&cu.m, cu.m.pc), l, x86::tv_seg::X_FUEL).is_some() { return; }
         let said = |a: &Arena, fs: &[Fact]| fs.iter().map(|f| format!("{}={:x}", term(a, f.t), f.v)).collect::<Vec<_>>().join(" ");
         println!("  WHY {} under {}", match l { ML::At(b, _) => format!("the way to bb{b}"), ML::Ret(_) => "a return".into(), ML::Call(_) => "a call".into(), _ => "?".into() }, said(a, fs));
         if let ML::Ret(f) = l { println!("    MIR returns {}", value(a, &f.locals[0])); }
@@ -376,7 +396,7 @@ fn explain(cx: &Cx, cuts: &Vec<Cut>, c: usize) {
 /// Cuts under which every segment checks, `cut0` first; or the best try's reason.
 pub fn find(cx: &Cx, cut0: &Cut, size: u64) -> Result<Vec<Cut>, String> {
     let hs = heads(&cx.code, cx.sym, size);
-    let loud = std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(cx.sym);
+    let loud = loud() == Some(cx.sym);
     if hs.is_empty() {
         // the compiler unrolled every loop: so does the MIR side
         let cuts = vec![cut_clone(cut0)];
@@ -424,7 +444,7 @@ pub fn find(cx: &Cx, cut0: &Cut, size: u64) -> Result<Vec<Cut>, String> {
     Err(best.1)
 }
 
-fn term(a: &Arena, t: usize) -> String { crate::show(a, t, 12) }
+fn term(a: &Arena, t: usize) -> String { crate::show(a, t, 40) }
 
 fn value(a: &Arena, v: &SV) -> String {
     match v {

@@ -173,6 +173,20 @@ fn at_least(a: &Arena, fs: &Vec<Fact>, t: usize, d: u64) -> (r: bool)
                 }
                 return true;
             }
+            // `x != y` for `x - y`
+            if f.v == 0 && d <= 1 && (is_sub(a, t, x, y) || is_sub(a, t, y, x)) {
+                proof {
+                    lemma_node_bin(*a, f.t, Op::Eq, x, y);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) >= d by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                        let (v, w) = (val(a.ns@, q, x), val(a.ns@, q, y));
+                        assert(v != w);
+                        if wrap(v - w) == 0 { crate::tv_lin::lemma_zero(v, w); }
+                        if wrap(w - v) == 0 { crate::tv_lin::lemma_zero(w, v); }
+                    }
+                }
+                return true;
+            }
         }
         if let Some((p, w, j)) = says(a, f, true) {
             if w == t && range(a, fs, p).0 as i128 - j >= d as i128 {
