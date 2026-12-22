@@ -1,0 +1,552 @@
+//! How a database lies in the ordered map: `stores(m, db)`. One entry for each table, its schema; one for each row, under the
+//! table's name and the row's primary key. Keys are order-preserving, so a table's rows lie together, in primary-key order.
+use crate::ast::*;
+use crate::codec::*;
+use crate::map::*;
+use crate::sem::*;
+use crate::val::*;
+use core::cmp::Ordering;
+use vstd::prelude::*;
+
+verus! {
+
+/// What every key starts with. `kind` is false for a schema and true for a row.
+pub open spec fn head(kind: bool, n: Name) -> Bytes {
+    enc_vals(seq![Val::Bool(kind), Val::Text(n)])
+}
+
+pub open spec fn cat_key(n: Name) -> Bytes {
+    head(false, n)
+}
+
+pub open spec fn row_key(n: Name, k: SRow) -> Bytes {
+    head(true, n) + enc_vals(k)
+}
+
+pub open spec fn ty_code(t: Ty) -> i64 {
+    match t {
+        Ty::Bool => 0,
+        Ty::Int => 1,
+        Ty::Text => 2,
+    }
+}
+
+/// A schema as a row: the number of columns; the name, type and NOT NULL of each; the primary key's column numbers.
+pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
+    let n = sc.cols.len();
+    if i == 0 {
+        Val::Int(n as i64)
+    } else if i <= 3 * n {
+        let c = sc.cols[(i - 1) / 3];
+        if (i - 1) % 3 == 0 {
+            Val::Text(c.name)
+        } else if (i - 1) % 3 == 1 {
+            Val::Int(ty_code(c.ty))
+        } else {
+            Val::Bool(c.not_null)
+        }
+    } else {
+        Val::Int(sc.pk[i - 1 - 3 * n] as i64)
+    }
+}
+
+pub open spec fn schema_row(sc: SSchema) -> SRow {
+    Seq::new(1 + 3 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
+}
+
+pub open spec fn has_entry(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes) -> bool {
+    m.dom().contains(k) && m[k] == v
+}
+
+pub open spec fn row_at(db: SDb, n: Name, i: int) -> bool {
+    db.dom().contains(n) && 0 <= i < db[n].rows.len()
+}
+
+pub open spec fn key_at(db: SDb, n: Name, i: int) -> Bytes {
+    row_key(n, key_of(db[n].schema, db[n].rows[i]))
+}
+
+pub open spec fn known_key(db: SDb, b: Bytes) -> bool {
+    ||| exists|n: Name| #[trigger] db.dom().contains(n) && b == cat_key(n)
+    ||| exists|n: Name, i: int| #[trigger] row_at(db, n, i) && b == key_at(db, n, i)
+}
+
+/// The map `m` holds the database `db`, and nothing else.
+pub open spec fn stores(m: Map<Bytes, Bytes>, db: SDb) -> bool {
+    &&& db_wf(db)
+    &&& forall|n: Name| #[trigger] db.dom().contains(n) ==> has_entry(m, cat_key(n), enc_vals(schema_row(db[n].schema)))
+    &&& forall|n: Name, i: int| #[trigger] row_at(db, n, i) ==> has_entry(m, key_at(db, n, i), enc_vals(db[n].rows[i]))
+    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) ==> known_key(db, b)
+}
+
+/// The empty map is the empty database.
+pub proof fn lemma_stores_empty()
+    ensures
+        stores(Map::empty(), Map::empty()),
+{
+}
+
+// ---- keys ----
+
+/// Different heads: every key under one comes before every key under the other.
+pub proof fn lemma_heads(a: bool, x: Name, b: bool, y: Name)
+    requires
+        a != b || x != y,
+    ensures
+        (forall|s: Bytes, t: Bytes| #![trigger head(a, x) + s, head(b, y) + t] bytes_lt(head(a, x) + s, head(b, y) + t)) || (forall|
+            s: Bytes,
+            t: Bytes,
+        |
+            #![trigger head(a, x) + s, head(b, y) + t]
+            bytes_lt(head(b, y) + t, head(a, x) + s)),
+{
+    lemma_head(a, x);
+    lemma_head(b, y);
+    let (va, vb) = (Val::<Bytes>::Bool(a), Val::<Bytes>::Bool(b));
+    let (vx, vy) = (Val::<Bytes>::Text(x), Val::<Bytes>::Text(y));
+    lemma_val_eq(vx, vy);
+    lemma_val_flip(vx, vy);
+    let less = if a != b {
+        b
+    } else {
+        val_cmp(vx, vy) == Ordering::Less
+    };
+    assert forall|s: Bytes, t: Bytes| #![trigger head(a, x) + s, head(b, y) + t] if less {
+        bytes_lt(head(a, x) + s, head(b, y) + t)
+    } else {
+        bytes_lt(head(b, y) + t, head(a, x) + s)
+    } by {
+        let (ex, ey) = (enc_val(vx), enc_val(vy));
+        assert(head(a, x) + s =~= enc_val(va) + (ex + s));
+        assert(head(b, y) + t =~= enc_val(vb) + (ey + t));
+        if a != b {
+            if b {
+                lemma_enc_val_order(va, vb, ex + s, ey + t);
+            } else {
+                lemma_enc_val_order(vb, va, ey + t, ex + s);
+            }
+        } else {
+            lemma_prefix(enc_val(va), ex + s, ey + t);
+            lemma_prefix(enc_val(va), ey + t, ex + s);
+            if less {
+                lemma_enc_val_order(vx, vy, s, t);
+            } else {
+                lemma_enc_val_order(vy, vx, t, s);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_head(k: bool, n: Name)
+    ensures
+        head(k, n) == enc_val(Val::Bool(k)) + enc_val(Val::Text(n)),
+{
+    let s = seq![Val::Bool(k), Val::Text(n)];
+    assert(s.skip(1) =~= seq![Val::Text(n)]);
+    assert(s.skip(1).skip(1) =~= Seq::<SVal>::empty());
+    reveal_with_fuel(enc_vals, 3);
+    assert(head(k, n) =~= enc_val(Val::Bool(k)) + enc_val(Val::Text(n)));
+}
+
+/// A key belongs to one head only.
+pub proof fn lemma_head_of(a: bool, x: Name, s: Bytes, b: bool, y: Name, t: Bytes)
+    requires
+        head(a, x) + s == head(b, y) + t,
+    ensures
+        a == b,
+        x == y,
+{
+    if a != b || x != y {
+        lemma_heads(a, x, b, y);
+        lemma_bytes_eq(head(a, x) + s, head(a, x) + s);
+    }
+}
+
+pub proof fn lemma_cat_key(n: Name)
+    ensures
+        cat_key(n) == head(false, n) + Seq::<u8>::empty(),
+{
+    assert(head(false, n) + Seq::<u8>::empty() =~= head(false, n));
+}
+
+pub proof fn lemma_row_key_cmp(n: Name, a: SRow, b: SRow)
+    ensures
+        bytes_cmp(row_key(n, a), row_key(n, b)) == row_cmp(a, b),
+        row_key(n, a) == row_key(n, b) <==> a == b,
+{
+    lemma_prefix(head(true, n), enc_vals(a), enc_vals(b));
+    lemma_enc_cmp(a, b);
+    lemma_bytes_eq(row_key(n, a), row_key(n, b));
+    lemma_row_eq(a, b);
+}
+
+/// `k` with a zero byte is the least string after `k`.
+pub proof fn lemma_next_key(k: Bytes, j: Bytes)
+    ensures
+        bytes_cmp(k + seq![0u8], j) != Ordering::Greater <==> bytes_lt(k, j),
+    decreases k.len(),
+{
+    let z = k + seq![0u8];
+    if k.len() == 0 {
+        assert(z.skip(1) =~= Seq::<u8>::empty());
+        reveal_with_fuel(bytes_cmp, 2);
+    } else if j.len() > 0 {
+        assert(z.skip(1) =~= k.skip(1) + seq![0u8]);
+        lemma_next_key(k.skip(1), j.skip(1));
+    }
+}
+
+/// `db` and `m` determine each other.
+pub proof fn lemma_stores_map(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb)
+    requires
+        stores(m, db),
+        stores(w, db),
+    ensures
+        m == w,
+{
+    assert forall|b: Bytes| m.dom().contains(b) implies #[trigger] w.dom().contains(b) && m[b] == w[b] by {
+        assert(known_key(db, b));
+    }
+    assert forall|b: Bytes| w.dom().contains(b) implies #[trigger] m.dom().contains(b) by {
+        assert(known_key(db, b));
+    }
+    assert(m =~= w);
+}
+
+// ---- changing one row ----
+
+pub proof fn lemma_insert_key(sc: SSchema, s: Seq<SRow>, r: SRow) -> (i: int)
+    requires
+        sorted_rows(sc, s),
+        !has_key(sc, s, key_of(sc, r)),
+    ensures
+        0 <= i <= s.len(),
+        insert_key(sc, s, r) == s.insert(i, r),
+        sorted_rows(sc, insert_key(sc, s, r)),
+    decreases s.len(),
+{
+    let k = key_of(sc, r);
+    if s.len() == 0 {
+        assert(s.insert(0, r) =~= seq![r]);
+        0
+    } else {
+        let (d, l) = (s.drop_last(), s.last());
+        let kl = key_of(sc, l);
+        assert(s[s.len() - 1] == l);
+        lemma_row_eq(kl, k);
+        lemma_row_flip(kl, k);
+        if row_lt(kl, k) {
+            let t = s.push(r);
+            assert(s.insert(s.len() as int, r) =~= t);
+            assert forall|i: int, j: int| 0 <= i < j < t.len() implies row_lt(key_of(sc, #[trigger] t[i]), key_of(sc, #[trigger] t[j])) by {
+                if j == s.len() && i < s.len() - 1 {
+                    assert(row_lt(key_of(sc, s[i]), kl));
+                    lemma_row_trans(key_of(sc, s[i]), kl, k);
+                }
+            }
+            s.len() as int
+        } else {
+            assert(row_lt(k, kl));
+            assert(!has_key(sc, d, k)) by {
+                if has_key(sc, d, k) {
+                    let i = choose|i: int| 0 <= i < d.len() && key_of(sc, #[trigger] d[i]) == k;
+                    assert(s[i] == d[i]);
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < d.len() implies row_lt(key_of(sc, #[trigger] d[i]), key_of(sc, #[trigger] d[j])) by {
+                assert(d[i] == s[i] && d[j] == s[j]);
+            }
+            let p = lemma_insert_key(sc, d, r);
+            let u = insert_key(sc, d, r);
+            let t = u.push(l);
+            assert(t =~= s.insert(p, r));
+            assert forall|i: int, j: int| 0 <= i < j < t.len() implies row_lt(key_of(sc, #[trigger] t[i]), key_of(sc, #[trigger] t[j])) by {
+                if j == u.len() {
+                    if i < p {
+                        assert(t[i] == s[i]);
+                    } else if i > p {
+                        assert(t[i] == s[i - 1]);
+                    }
+                } else {
+                    assert(t[i] == u[i] && t[j] == u[j]);
+                }
+            }
+            p
+        }
+    }
+}
+
+pub proof fn lemma_with_rows(db: SDb, n: Name, rows: Seq<SRow>)
+    requires
+        db_wf(db),
+        db.dom().contains(n),
+        table_wf(STable { schema: db[n].schema, rows }),
+    ensures
+        db_wf(with_rows(db, n, rows)),
+{
+    let d2 = with_rows(db, n, rows);
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) by {
+        if x != n {
+            assert(db.dom().contains(x));
+        }
+    }
+}
+
+pub proof fn lemma_insert_ok(t: STable, r: SRow)
+    requires
+        table_wf(t),
+        row_ok(t.schema, r),
+        !has_key(t.schema, t.rows, key_of(t.schema, r)),
+    ensures
+        table_wf(STable { schema: t.schema, rows: insert_key(t.schema, t.rows, r) }),
+{
+    let s = t.rows;
+    let p = lemma_insert_key(t.schema, s, r);
+    let u = s.insert(p, r);
+    assert forall|i: int| 0 <= i < u.len() implies row_ok(t.schema, #[trigger] u[i]) by {
+        if i < p {
+            assert(u[i] == s[i]);
+        } else if i > p {
+            assert(u[i] == s[i - 1]);
+        }
+    }
+}
+
+proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int, b: Bytes)
+    requires
+        stores(m, db),
+        db.dom().contains(n),
+        0 <= p <= db[n].rows.len(),
+        b == row_key(n, key_of(db[n].schema, r)) || m.dom().contains(b),
+    ensures
+        known_key(with_rows(db, n, db[n].rows.insert(p, r)), b),
+{
+    let sc = db[n].schema;
+    let s = db[n].rows;
+    let key = row_key(n, key_of(sc, r));
+    let t = s.insert(p, r);
+    let d2 = with_rows(db, n, t);
+    if b == key {
+        assert(row_at(d2, n, p) && b == key_at(d2, n, p));
+    } else {
+        assert(m.dom().contains(b) && known_key(db, b));
+        if exists|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x) {
+            let x = choose|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x);
+            assert(d2.dom().contains(x));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(db, x, i) && b == key_at(db, x, i);
+            if x == n {
+                let j = if i < p {
+                    i
+                } else {
+                    i + 1
+                };
+                assert(t[j] == s[i]);
+                assert(row_at(d2, n, j) && b == key_at(d2, n, j));
+            } else {
+                assert(row_at(d2, x, i) && b == key_at(d2, x, i));
+            }
+        }
+    }
+}
+
+/// `m` with the row `r` holds `db` with the row `r`.
+pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
+    requires
+        stores(m, db),
+        db.dom().contains(n),
+        row_ok(db[n].schema, r),
+        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+    ensures
+        stores(
+            m.insert(row_key(n, key_of(db[n].schema, r)), enc_vals(r)),
+            with_rows(db, n, insert_key(db[n].schema, db[n].rows, r)),
+        ),
+{
+    let sc = db[n].schema;
+    let s = db[n].rows;
+    let k = key_of(sc, r);
+    let key = row_key(n, k);
+    assert(table_wf(db[n]));
+    let p = lemma_insert_key(sc, s, r);
+    let t = s.insert(p, r);
+    let d2 = with_rows(db, n, t);
+    let m2 = m.insert(key, enc_vals(r));
+    lemma_insert_ok(db[n], r);
+    lemma_with_rows(db, n, t);
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies has_entry(m2, cat_key(x), enc_vals(schema_row(d2[x].schema))) by {
+        assert(db.dom().contains(x));
+        lemma_cat_key(x);
+        if cat_key(x) == key {
+            lemma_head_of(false, x, Seq::empty(), true, n, enc_vals(k));
+        }
+    }
+    assert forall|x: Name, i: int| #[trigger] row_at(d2, x, i) implies has_entry(m2, key_at(d2, x, i), enc_vals(d2[x].rows[i])) by {
+        if x != n {
+            assert(row_at(db, x, i));
+            if key_at(db, x, i) == key {
+                lemma_head_of(true, x, enc_vals(key_of(db[x].schema, db[x].rows[i])), true, n, enc_vals(k));
+            }
+        } else if i != p {
+            let j = if i < p {
+                i
+            } else {
+                i - 1
+            };
+            assert(t[i] == s[j]);
+            assert(row_at(db, n, j));
+            lemma_row_key_cmp(n, key_of(sc, s[j]), k);
+        }
+    }
+    assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(d2, b) by {
+        lemma_put_known(m, db, n, r, p, b);
+    }
+}
+
+/// The opposite: `db` is what `m` without `r`'s key holds, when `m` holds `db` with `r`.
+pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
+    requires
+        db_wf(db),
+        db.dom().contains(n),
+        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+        stores(m, with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
+    ensures
+        stores(m.remove(row_key(n, key_of(db[n].schema, r))), db),
+{
+    let sc = db[n].schema;
+    let s = db[n].rows;
+    let k = key_of(sc, r);
+    let key = row_key(n, k);
+    assert(table_wf(db[n]));
+    let p = lemma_insert_key(sc, s, r);
+    let t = s.insert(p, r);
+    let d2 = with_rows(db, n, t);
+    let m2 = m.remove(key);
+    assert forall|x: Name| #[trigger] db.dom().contains(x) implies has_entry(m2, cat_key(x), enc_vals(schema_row(db[x].schema))) by {
+        assert(d2.dom().contains(x));
+        lemma_cat_key(x);
+        if cat_key(x) == key {
+            lemma_head_of(false, x, Seq::empty(), true, n, enc_vals(k));
+        }
+    }
+    assert forall|x: Name, i: int| #[trigger] row_at(db, x, i) implies has_entry(m2, key_at(db, x, i), enc_vals(db[x].rows[i])) by {
+        if x != n {
+            assert(row_at(d2, x, i));
+            if key_at(db, x, i) == key {
+                lemma_head_of(true, x, enc_vals(key_of(db[x].schema, db[x].rows[i])), true, n, enc_vals(k));
+            }
+        } else {
+            let j = if i < p {
+                i
+            } else {
+                i + 1
+            };
+            assert(t[j] == s[i]);
+            assert(row_at(d2, n, j));
+            lemma_row_key_cmp(n, key_of(sc, s[i]), k);
+        }
+    }
+    assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(db, b) by {
+        assert(m.dom().contains(b) && known_key(d2, b));
+        if exists|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x) {
+            let x = choose|x: Name| #[trigger] d2.dom().contains(x) && b == cat_key(x);
+            assert(db.dom().contains(x));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(d2, x, i) && b == key_at(d2, x, i);
+            if x == n {
+                assert(i != p);
+                let j = if i < p {
+                    i
+                } else {
+                    i - 1
+                };
+                assert(t[i] == s[j]);
+                assert(row_at(db, n, j) && b == key_at(db, n, j));
+            } else {
+                assert(row_at(db, x, i) && b == key_at(db, x, i));
+            }
+        }
+    }
+}
+
+// ---- changing the catalog ----
+
+pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema)
+    requires
+        stores(m, db),
+        !db.dom().contains(n),
+        schema_wf(sc),
+    ensures
+        stores(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
+{
+    let d2 = db.insert(n, STable { schema: sc, rows: Seq::empty() });
+    let m2 = m.insert(cat_key(n), enc_vals(schema_row(sc)));
+    lemma_cat_key(n);
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies has_entry(m2, cat_key(x), enc_vals(schema_row(d2[x].schema))) by {
+        if x != n {
+            assert(db.dom().contains(x));
+            lemma_cat_key(x);
+            if cat_key(x) == cat_key(n) {
+                lemma_head_of(false, x, Seq::empty(), false, n, Seq::empty());
+            }
+        }
+    }
+    assert forall|x: Name, i: int| #[trigger] row_at(d2, x, i) implies has_entry(m2, key_at(d2, x, i), enc_vals(d2[x].rows[i])) by {
+        assert(row_at(db, x, i));
+        if key_at(db, x, i) == cat_key(n) {
+            lemma_head_of(true, x, enc_vals(key_of(db[x].schema, db[x].rows[i])), false, n, Seq::empty());
+        }
+    }
+    assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(d2, b) by {
+        if b == cat_key(n) {
+            assert(d2.dom().contains(n));
+        } else {
+            assert(m.dom().contains(b) && known_key(db, b));
+            if exists|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x) {
+                let x = choose|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x);
+                assert(d2.dom().contains(x));
+            } else {
+                let (x, i) = choose|x: Name, i: int| #[trigger] row_at(db, x, i) && b == key_at(db, x, i);
+                assert(row_at(d2, x, i) && b == key_at(d2, x, i));
+            }
+        }
+    }
+}
+
+pub proof fn lemma_del_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
+    requires
+        stores(m, db),
+        db.dom().contains(n),
+        db[n].rows.len() == 0,
+    ensures
+        stores(m.remove(cat_key(n)), db.remove(n)),
+{
+    let d2 = db.remove(n);
+    let m2 = m.remove(cat_key(n));
+    lemma_cat_key(n);
+    assert forall|x: Name| #[trigger] d2.dom().contains(x) implies has_entry(m2, cat_key(x), enc_vals(schema_row(d2[x].schema))) by {
+        assert(db.dom().contains(x));
+        lemma_cat_key(x);
+        if cat_key(x) == cat_key(n) {
+            lemma_head_of(false, x, Seq::empty(), false, n, Seq::empty());
+        }
+    }
+    assert forall|x: Name, i: int| #[trigger] row_at(d2, x, i) implies has_entry(m2, key_at(d2, x, i), enc_vals(d2[x].rows[i])) by {
+        assert(row_at(db, x, i));
+        if key_at(db, x, i) == cat_key(n) {
+            lemma_head_of(true, x, enc_vals(key_of(db[x].schema, db[x].rows[i])), false, n, Seq::empty());
+        }
+    }
+    assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(d2, b) by {
+        assert(m.dom().contains(b) && known_key(db, b));
+        if exists|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x) {
+            let x = choose|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x);
+            assert(d2.dom().contains(x));
+        } else {
+            let (x, i) = choose|x: Name, i: int| #[trigger] row_at(db, x, i) && b == key_at(db, x, i);
+            assert(row_at(d2, x, i) && b == key_at(d2, x, i));
+        }
+    }
+}
+
+} // verus!
