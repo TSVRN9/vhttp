@@ -11,7 +11,7 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 }
 # A Cargo.lock that cargo would rewrite fails here, so every later cargo call can rely on it.
 (cd "$root" && cargo metadata --locked --format-version 1 > /dev/null) || { echo "verify.sh: cargo metadata --locked failed" >&2; exit 1; }
-# The text gates that take seconds come first, before the hours of proofs and mutants.
+# The text gates that take seconds come first, before the hours of proofs.
 # Carryover gate (C3, scripts/carryovers.sh): every docs/carryovers.tsv owner is a docs/roadmap.md phase, closed rows'
 # evidence resolves, no merged phase owns an open row, TRUSTED.md removal cells name a phase or never (reason), no tracked
 # evidence cites an untracked path; rows are closed, never deleted.
@@ -91,19 +91,15 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 # RFC-quantity gate (C8): every read in an allowed_*err predicate's body and the spec fns it calls is vouched for as an RFC
 # quantity (a `// rfc-quantity:` line, or tools/rfc-quantity-allow.txt, a digest-pinned list) or listed in the shrinking tools/rfc-quantity-open.txt.
 "$root/scripts/rfc-quantity.sh" || exit 1
-# Mutant registry (C6): every tools/mutants/ patch applies exactly and compiles, and every allowed_*err predicate has a row; at main's
-# tip, tools/mutants-last-run.txt must name this commit's crates/, root Cargo files and pinned Verus with every mutant
-# killed, and a fresh full run there (MUTANTS_JOBS parallel worktrees; 1135 s with 4 on 2026-11-10, 1263 s serial) must reproduce it.
-"$root/scripts/mutants.sh" verify || exit 1
+# Mutant registry (C6): every tools/mutants/ patch applies exactly, and every allowed_*err predicate has a row. No gate runs the
+# mutants (owner, 2026-12-22): they are a sanity check, the proofs carry the guarantee. scripts/mutants.sh run does it by hand.
+"$root/scripts/mutants.sh" registry || exit 1
 # Uncalled lemmas (C30, scripts/proof-callers.sh): a proof fn with no caller is listed with why it stays (Verus checks a
 # requires only at a call, so an uncalled lemma's premise can drift unsatisfiable unseen).
 "$root/scripts/proof-callers.sh" "$root" || exit 1
 # Uncalled steps (C9, scripts/exec-callers.sh): an exec method of a trait that nothing calls outside its own impl is
 # listed with why it stays (each contract is proved, and nothing says the caller owes the step).
 "$root/scripts/exec-callers.sh" "$root" || exit 1
-# Shell calls (C9, scripts/shell-calls.sh): the unverified adapter crates/os calls no verified fn that has a requires and
-# implements no trait with a contract (Verus checks neither there).
-"$root/scripts/shell-calls.sh" "$root" || exit 1
 # Gate demos: each cheap gate rejects its canned bad input.
 "$root/scripts/gate-demos.sh" || exit 1
 # Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.

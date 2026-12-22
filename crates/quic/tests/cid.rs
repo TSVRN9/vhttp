@@ -377,3 +377,78 @@ fn reset_token_used_only() {
     u.sort();
     assert_eq!(u, vec![T(1), T(2)]);
 }
+
+/// sc-cf-path-evict: a CID retired with its path is owed a RETIRE_CONNECTION_ID and no late frame brings it back.
+#[test]
+fn evicted_cid_stays_retired() {
+    let mut p = peer();
+    assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.use_next(Tracked::assume_new()), Some(A.to_vec()));
+    // The latest CID stays: a late Retire Prior To must leave one to send with.
+    assert!(!p.evict_cid(&A, Tracked::assume_new()));
+    assert_eq!(p.on_new_cid(2, 0, &B, T(2), 8, Tracked::assume_new()), Ok(()));
+    assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
+    assert!(p.evict_cid(&A, Tracked::assume_new()));
+    assert!(!p.is_active(&A, Tracked::assume_new()));
+    assert!(!p.matches_reset(&T(1)));
+    assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
+    p.commit_retire();
+    assert_eq!(p.pending_retire(), None);
+    // Lost, owed again, then acknowledged; a repeat of its NEW_CONNECTION_ID adds nothing.
+    p.retire_lost(1, Tracked::assume_new());
+    assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
+    p.commit_retire();
+    p.retire_acked(1, Tracked::assume_new());
+    p.retire_lost(1, Tracked::assume_new());
+    assert_eq!(p.pending_retire(), None);
+    assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8, Tracked::assume_new()), Ok(()));
+    assert!(!p.is_active(&A, Tracked::assume_new()));
+    // Its increased Retire Prior To counts.
+    assert_eq!(p.on_new_cid(1, 1, &A, T(1), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.largest_rpt(), 1);
+    assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(0)));
+    assert_eq!(p.current(Tracked::assume_new()), &B);
+}
+
+/// Evictions stop at their own cap and leave the peer's Retire Prior To its whole room.
+#[test]
+fn evictions_leave_the_peers_room() {
+    let mut p = peer();
+    for s in 1..=9u8 {
+        assert_eq!(p.on_new_cid(s as u64, 0, &[s; 8], T(s), 8, Tracked::assume_new()), Ok(()));
+        if s > 1 {
+            assert_eq!(p.evict_cid(&[s - 1; 8], Tracked::assume_new()), true, "{s}");
+        }
+    }
+    // Eight owed: one more waits until the peer acknowledges one.
+    assert_eq!(p.on_new_cid(10, 0, &[10; 8], T(10), 8, Tracked::assume_new()), Ok(()));
+    assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
+    p.commit_retire();
+    p.retire_acked(1, Tracked::assume_new());
+    assert!(p.evict_cid(&[9; 8], Tracked::assume_new()));
+    // Sixteen retirements by Retire Prior To fit, as without evictions; the seventeenth is the limit error.
+    assert_eq!(p.on_new_cid(17, 16, &[17; 8], T(17), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.current(Tracked::assume_new()), &[17; 8]);
+    assert_eq!(p.on_new_cid(18, 17, &[18; 8], T(18), 8, Tracked::assume_new()), Err(CONNECTION_ID_LIMIT_ERROR));
+}
+
+/// Out-of-order evictions share ranges, so a long-lived connection does not run out of them.
+#[test]
+fn evictions_never_run_out() {
+    let mut p = peer();
+    let c = |s: u64| [s.to_be_bytes(), [0; 8]].concat()[..8].to_vec();
+    let t = |s: u64| -> [u8; 16] { [s.to_be_bytes(), [1; 8]].concat().try_into().unwrap() };
+    assert_eq!(p.on_new_cid(1, 0, &c(1), t(1), 8, Tracked::assume_new()), Ok(()));
+    for s in (2..2000u64).step_by(2) {
+        assert_eq!(p.on_new_cid(s, 0, &c(s), t(s), 8, Tracked::assume_new()), Ok(()));
+        assert_eq!(p.on_new_cid(s + 1, 0, &c(s + 1), t(s + 1), 8, Tracked::assume_new()), Ok(()));
+        for q in [s, s - 1] {
+            assert!(p.evict_cid(&c(q), Tracked::assume_new()), "{q}");
+            assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(q)));
+            p.commit_retire();
+            p.retire_acked(q, Tracked::assume_new());
+        }
+    }
+    assert_eq!(p.on_new_cid(7, 0, &c(7), t(7), 8, Tracked::assume_new()), Ok(()));
+    assert!(!p.is_active(&c(7), Tracked::assume_new()));
+}

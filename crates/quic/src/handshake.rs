@@ -509,9 +509,9 @@ impl HandshakeIds {
 //# A server MUST ensure that every NEW_TOKEN frame it sends
 //# is unique across all clients, with the exception of those sent to
 //# repair losses of previously sent NEW_TOKEN frames.
-/// Whether the Token of a client Initial validates its address. We issue no tokens (no Retry,
-/// no NEW_TOKEN), so none does: the client proceeds as unvalidated (§8.1.3 SHOULD), never
-/// INVALID_TOKEN, which is for Retry tokens.
+/// Whether the Token of a client Initial lifts the connection's anti-amplification limit: none does (§8.1.3 SHOULD: an
+/// unvalidated client). A Retry token is checked before the connection is made (`AdmissionApi::decide`), and the
+/// connection still waits for a Handshake packet to validate its first path (§8.1).
 pub fn token_validates(_token: &[u8]) -> (r: bool)
     ensures
         !r,
