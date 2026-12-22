@@ -76,7 +76,9 @@ def parse(t):
     toks, mate, _ = lex(t)
 
     def idents(i, j):
-        return {x[1] for x in toks[i:j] if x[0] == 'i'}
+        """The names in the tokens [i, j), and `.m` for each m called as `x.m(` or `X::m(`."""
+        return {x[1] for x in toks[i:j] if x[0] == 'i'} | {'.' + toks[k][1] for k in range(max(i, 1), min(j, len(toks) - 1))
+                                                           if toks[k][0] == 'i' and toks[k + 1][1] in '(:' and toks[k - 1][1] in '.:'}
 
     def starts(j, end):
         return j >= end or toks[j][1] in START or toks[j][1] == '#' or (toks[j][0] == 'i' and j + 1 < end and toks[j + 1][1] == '!')
@@ -190,7 +192,7 @@ def parse(t):
             name = toks[i][1] if kw == 'const' else toks[i + 1][1]
             kind = 'buse' if kw == 'use' and 'broadcast' in quals else kw
             spec = kw == 'fn' and ('spec' in quals or 'axiom' in quals or 'uninterp' in quals)
-            strip = kw == 'fn' and not spec and body is not None and ctx != 'trait' and 'const' not in quals \
+            strip = kw == 'fn' and not spec and body is not None and ctx != 'trait' and 'const' not in quals and not re.search('decreases_by|via_fn', attrs) \
                 and not any(toks[x][1] == '>' and toks[x + 1][1] == 'impl' for x in range(i, body))
             out.append(Item(kind=kind, name=name, a=toks[a][2], q=toks[q][2], b=toks[e][3], body=toks[body][2] if strip else None,
                             refs=idents(a, body if strip else e + 1), leaves=leaves(i, e) if kw == 'use' else None, spec=spec, method=ctx, attrs=attrs, mod=mod))
@@ -217,7 +219,7 @@ def parse(t):
         elif toks[i][0] == 'i':
             rest.add(x)
         i += 1
-    return out, rest, {x[1] for x in toks if x[0] == 'i'}
+    return out, rest, idents(0, len(toks))
 
 
 def nl(s):
@@ -245,7 +247,7 @@ def cut(files, targets, slice=True):
     todo, wait, keep, drop = [], {}, set(), set()
     asis = lambda p: p in targets and targets[p] is None
     whole = lambda p, x: p in targets and hits(x, targets[p])
-    words = lambda s: re.findall(r'[A-Za-z_]\w*', s)
+    words = lambda s: re.findall(r'[A-Za-z_]\w*', s) + ['.' + m for m in re.findall(r'[.:]\s*(\w+)\s*[(:]', s)]
 
     def ref(names):
         for n in names:
@@ -253,6 +255,11 @@ def cut(files, targets, slice=True):
                 seen.add(n)
                 todo.append(n)
 
+    own = {}  # the fns of each type's own impls
+    for _, _, ps in files.values():
+        for x in walk(ps[0]) if ps else ():
+            if x.method == 'impl' and x.of:
+                own.setdefault(x.of[0], set()).add(x.name)
     defs = set()  # the names the slice may drop
     for p, (_, t, ps) in files.items():
         for x in walk(ps[0]) if ps and slice else ():
@@ -275,19 +282,25 @@ def cut(files, targets, slice=True):
                 need.append(x.name)
             if whole(p, x) or not slice:
                 need = ['_root']
+                ref(x.of or ())  # its impl stays too
             body = whole(p, x) and x.body is not None
             refs = set(words(t[x.a:x.b])) if body else x.refs
             if x.kind == 'use':
                 refs = {n for n in x.refs if n not in defs} if x.leaves else x.refs
                 refs |= {n for n in x.refs if n not in {l[0] for l in x.leaves}}
             wait_on(x, need, refs)
+            if x.kind == 'impl' and len(x.of) == 2 and x.of[1] in defs:
+                # `v.m()` may be the trait's m with the trait never named: imported by a glob
+                for k in x.kids:
+                    if k.kind == 'fn' and k.name not in own.get(x.of[0], ()):
+                        wait_on(k, [n for n in (x.of[0],) if n in defs] + ['.' + k.name], {x.of[1]}, False)
             if x.kids is not None:
                 visit(p, x.kids, need if x.kind != 'mod' else [])
 
-    def wait_on(x, need, refs):
-        left = [set(need) - seen, x, refs]
+    def wait_on(x, need, refs, item=True):
+        left = [set(need) - seen, x if item else None, refs]
         if not left[0]:
-            keep.add(id(x))
+            keep.add(id(left[1]))
             ref(refs)
         for n in left[0]:
             wait.setdefault(n, []).append(left)
