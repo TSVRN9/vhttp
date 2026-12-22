@@ -6,7 +6,7 @@ use db_query::val::copy_bytes as copy;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
 use db_txn::db::{born, frame};
-#[cfg(verus_only)]
+#[allow(unused_imports)] // most of it is for proofs
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
@@ -14,9 +14,7 @@ use db_txn::store::VersionedStore;
 #[cfg(verus_only)]
 use dbspec::bytes::{lex_le, lex_lt};
 use dbspec::seams::DbError;
-#[cfg(verus_only)]
 use dbspec::bytes::KvMap;
-#[cfg(verus_only)]
 use dbspec::seams::History;
 #[cfg(verus_only)]
 use dbspec::serial::TxEv;
