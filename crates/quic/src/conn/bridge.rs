@@ -778,6 +778,19 @@ pub(super) proof fn lemma_bridge_deadline_passed()
     }
 }
 
+/// `v_dgram_took` is `dgram_took` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_dgram_took()
+    ensures
+        forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took),
+{
+    lemma_bridge_recv();
+    assert forall|cn: Connection, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took)] #![trigger cn.dgram_took(o, path, ps, took)] cn.view_spec().v_dgram_took(o.view_spec(), path, ps, took) == cn.dgram_took(o, path, ps, took) by {
+        reveal(Connection::dgram_took);
+        lemma_unfold_v_dgram_took(cn.view_spec(), o.view_spec(), path, ps, took);
+    }
+}
+
 /// `v_done_pumped` is `done_pumped` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_done_pumped()
@@ -1533,6 +1546,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_now_spec();
     lemma_bridge_peer_mad_spec();
     lemma_bridge_rx_rec_req();
+    lemma_bridge_dgram_took();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.

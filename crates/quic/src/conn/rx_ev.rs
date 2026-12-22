@@ -54,7 +54,7 @@ impl Connection {
     /// An rx op that is no recovery event (`rx_quiet`) and keeps the receive state and the paths (`frames_kept_g`).
     pub(super) proof fn lemma_still_quiet(a: Connection, b: Connection, path: PathId, g: nat)
         requires
-            Connection::rx_quiet(a, b),
+            Connection::rx_hush(a, b),
             b.frames_kept_g(a, g),
         ensures
             Connection::rx_still(a, b, path),
@@ -279,7 +279,7 @@ impl Connection {
     /// datagram's frame, and no event.
     pub(super) proof fn lemma_frame_quiet(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, g: nat)
         requires
-            Connection::rx_quiet(a, b),
+            Connection::rx_hush(a, b),
             b.frames_kept_g(a, g),
             !(cx.packets[i].frames[j] is Ack),
         ensures
