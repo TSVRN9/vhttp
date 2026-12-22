@@ -426,6 +426,7 @@ pub proof fn lemma_reads_part(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<
         qs_goaway_step(old, new, ev) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
         qs_end_step(old, new, now) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
 {
+    reveal(h3s_step_shutdown);
     if qs_end_step(old, new, now) {
         reveal(conn_rx_run);
     }
