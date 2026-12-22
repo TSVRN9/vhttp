@@ -93,6 +93,35 @@ pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
     ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
 }
 
+/// A backlog step declares the oldest packet waiting, by the peer's `max_ack_delay` (RFC 9002 B.4 to B.8): no step skips it.
+/// With none waiting it may do nothing.
+#[verifier::opaque]
+pub open spec fn conn_ld_pumped(old: SpecConn, new: SpecConn) -> bool {
+    ||| crate::api_spec::ld_heard::pumped(old.ld, new.ld, old.v_peer_mad_spec())
+    ||| new.ld == old.ld && (old.rs matches Some(v) ==> !crate::api::recovery::rec_has_backlog(v))
+}
+
+pub(super) proof fn lemma_ld_pumped(o: Connection, c: Connection)
+    requires
+        crate::api_spec::ld_heard::pumped(o.rs.ld(), c.rs.ld(), o.peer_mad_spec()),
+    ensures
+        conn_ld_pumped(o.view_spec(), c.view_spec()),
+{
+    reveal(conn_ld_pumped);
+    super::bridge::lemma_bridge_peer_mad_spec();
+}
+
+/// With no packet waiting a step that leaves the history alone is a pump's.
+pub proof fn lemma_ld_unpumped(o: SpecConn, n: SpecConn)
+    requires
+        n.ld == o.ld,
+        o.rs matches Some(v) ==> !crate::api::recovery::rec_has_backlog(v),
+    ensures
+        conn_ld_pumped(o, n),
+{
+    reveal(conn_ld_pumped);
+}
+
 /// `conn_ld_ok` of every well-formed connection.
 pub(super) proof fn lemma_conn_ld_ok(c: Connection)
     requires

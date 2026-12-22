@@ -100,6 +100,8 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_left_spec() ==> final(self).rec_w() < old(self).rec_w(),
             !final(self).rec_left_spec(),
+            final(self).rs.ld() == old(self).rs.ld() || crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(),
+                crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::OneRtt }),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
@@ -122,6 +124,7 @@ impl Connection {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
             if did {
+                self.rs.lemma_did_one(c0.rs, crate::api_spec::ld_run::LdAct::Discard { k });
                 Connection::lemma_retire_rs_step(c0, *self);
             } else {
                 Connection::lemma_retire_rs_kept(c0);

@@ -783,7 +783,7 @@ pub open spec fn sat_ld2() -> LdRun {
 }
 
 pub open spec fn sat_ld3() -> LdRun {
-    sat_ld2().then(LdAct::Pump { mad: 0, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
+    sat_ld2().then(LdAct::Pump { mad: 25_000, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
 }
 
 #[verifier::spinoff_prover]
@@ -857,13 +857,13 @@ pub proof fn lemma_sat_ld()
     lemma_kind_then(m, LdAct::Sent { k, r: sat_rec(), probe: false }, s1);
     lemma_sent_chain(sat_ld0(), m, sat_ld1());
     lemma_kind_then(sat_ld1(), LdAct::Discard { k }, sat_ld2().last());
-    lemma_kind_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
+    lemma_kind_then(sat_ld2(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
     let s2 = sat_ld2().last();
     assert(s1.fl.update(0, e) =~= n.fl);
     assert(rec_step_discard(sat_v1(), sat_d2(), k, 1));
     lemma_ld_then(sat_ld1(), LdAct::Discard { k }, s2);
     assert(rec_step_pump(sat_d2(), sat_d3(), 0, 0));
-    lemma_ld_then(sat_ld2(), LdAct::Pump { mad: 0, now: 0 }, sat_ld3().last());
+    lemma_ld_then(sat_ld2(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
 }
 
 } // verus!

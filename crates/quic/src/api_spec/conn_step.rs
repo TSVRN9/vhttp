@@ -177,6 +177,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
+    &&& conn_ld_pumped(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

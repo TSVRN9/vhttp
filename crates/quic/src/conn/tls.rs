@@ -634,6 +634,7 @@ impl Connection {
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
             old(self).rec_backlog_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -645,7 +646,10 @@ impl Connection {
                 Connection::lemma_rec_step_w(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::rec_view::lemma_ld_pumped(o_rk, *self);
+        }
         r_rk
     }
 
@@ -1046,6 +1050,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::api_spec::ld_heard::pumped(old(self).rs.ld(), final(self).rs.ld(), old(self).peer_mad_spec()),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
@@ -1062,6 +1067,9 @@ impl Connection {
         }
         self.pump_rec_b(Tracked(bud));
         let ghost c3 = *self;
+        proof {
+            assert(c2.rs == c0.rs && c2.peer_mad_spec() == c0.peer_mad_spec());
+        }
         // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
         self.retire_rs_one_rtt_b(Tracked(bud));
         proof {

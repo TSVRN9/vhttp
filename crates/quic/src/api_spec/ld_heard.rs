@@ -17,6 +17,11 @@ pub open spec fn did_one(o: LdRun, n: LdRun, act: LdAct) -> bool {
     n.steps.len() > 0 && n == o.then(act, n.steps.last().to)
 }
 
+/// One detected packet declared, or a discarded one freed; then, on a closed connection, the 1-RTT space may be discarded.
+pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64) -> bool {
+    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.last().clock }) && (n == m || did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }))
+}
+
 /// The ACK frame `a` of space `k` processed at `now`, the peer's `mad`, took the history from `o` to `n`: first its
 /// Largest Acknowledged, then only what the frame causes, and no packet in flight that it acknowledges is left.
 #[verifier::opaque]

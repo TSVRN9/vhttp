@@ -324,6 +324,7 @@ impl Connection {
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
             super::rec_room::pump_round(old(self).rs, final(self).rs),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().last().clock }),
             match (r, pump_report(old(self).rs.view())) {
                 (None, None) => true,
                 (Some((l, _, p)), Some((l2, rec))) => l == l2 && p.frames@ == rec.frames,
@@ -339,6 +340,8 @@ impl Connection {
         let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
             self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
+            self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
+            o.rs.lemma_fl(PacketKind::OneRtt);
             o.rs.lemma_wf();
             super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), mad, now);
             super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);
@@ -472,6 +475,7 @@ impl Connection {
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().last().clock }),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_pump_rec(),
     {
