@@ -26,6 +26,7 @@ pub mod random;
 pub mod rtt;
 pub mod runs;
 pub mod silent;
+pub mod stuck;
 pub mod timers;
 
 #[cfg(verus_keep_ghost)]

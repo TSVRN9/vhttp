@@ -606,6 +606,7 @@ mod crates/shell/src/critic/mod.rs pub random ;
 mod crates/shell/src/critic/mod.rs pub rtt ;
 mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub silent ;
+mod crates/shell/src/critic/mod.rs pub stuck ;
 mod crates/shell/src/critic/mod.rs pub timers ;
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub backlog ;
