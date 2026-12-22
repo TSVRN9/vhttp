@@ -226,10 +226,10 @@ pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacke
     in_tail(polled, p.frames, 0)
 }
 
-/// `n` is `pn_encode_len`'s answer.
+/// `n` is `pn_encode_len`'s answer: 4 bytes, when they cover the range (a constant, RFC 9001 §9.5).
 pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
-    &&& pn_len_ok(pn, la, n)
-    &&& forall|m: nat| 1 <= m < n ==> !pn_len_ok(pn, la, m)
+    &&& n == 4
+    &&& pn_len_ok(pn, la, 4)
 }
 
 /// The frames so far: sendable in space `k`, ack-eliciting from `base` on, and with `left` bytes

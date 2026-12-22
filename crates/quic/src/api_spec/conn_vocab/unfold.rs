@@ -907,10 +907,7 @@ pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: Spe
 pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
     ensures
         this.v_room_spec(k, left) == ({
-            let pn = this.v_sent(k).next_pn_spec();
-            let la = this.v_sent(k).largest_acked_spec();
-            let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
-            let need = this.v_header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
+            let need = this.v_header_bytes_spec(k) + 4 + AEAD_TAG_LEN + 3;
             if left < need { None } else { Some((left - need) as nat) }
         }),
 {

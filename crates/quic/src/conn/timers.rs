@@ -86,10 +86,7 @@ impl Connection {
 
     /// The frame room `room_for` gives a packet of space `k` in `left` bytes.
     pub(super) open(super) spec fn room_spec(&self, k: PacketKind, left: nat) -> Option<nat> {
-        let pn = self.sent(k).next_pn_spec();
-        let la = self.sent(k).largest_acked_spec();
-        let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
-        let need = self.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
+        let need = self.header_bytes_spec(k) + 4 + AEAD_TAG_LEN + 3;
         if left < need { None } else { Some((left - need) as nat) }
     }
 

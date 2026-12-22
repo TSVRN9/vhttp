@@ -277,8 +277,8 @@ pub open spec fn out_packet_sized(p: SpecOutPacket) -> bool {
 /// no Source Connection ID in a short header.
 pub open spec fn out_packet_wf(p: SpecOutPacket, largest_acked: Option<u64>) -> bool {
     &&& out_packet_sized(p)
-    &&& pn_len_ok(p.pn, largest_acked, p.pn_len as nat)
-    &&& forall|m: nat| 1 <= m < p.pn_len ==> !pn_len_ok(p.pn, largest_acked, m)
+    &&& p.pn_len == 4
+    &&& pn_len_ok(p.pn, largest_acked, 4)
     &&& p.pn_len + plaintext_len(p) >= MIN_PN_AND_PAYLOAD
     &&& p.kind is OneRtt ==> p.scid.len() == 0
 }
