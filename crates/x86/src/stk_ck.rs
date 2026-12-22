@@ -23,8 +23,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// A point at `a`; the points ascend, or some are not found.
-fn find(c: &Cert, a: u64) -> (r: Option<usize>)
+/// A point at `a`, `d` bytes deep; the points ascend by both, or some are not found.
+fn find(c: &Cert, a: u64, d: u64) -> (r: Option<usize>)
     ensures r matches Some(j) ==> j < c.pts@.len() && c.pts@[j as int].at == a,
 {
     let (mut lo, mut hi) = (0, c.pts.len());
@@ -33,9 +33,9 @@ fn find(c: &Cert, a: u64) -> (r: Option<usize>)
         decreases hi - lo,
     {
         let m = lo + (hi - lo) / 2;
-        let x = c.pts[m].at;
-        if x == a { return Some(m); }
-        if x < a { lo = m + 1; } else { hi = m; }
+        let (x, y) = (c.pts[m].at, c.pts[m].d);
+        if x == a && y == d { return Some(m); }
+        if x < a || (x == a && y < d) { lo = m + 1; } else { hi = m; }
     }
     None
 }
@@ -149,6 +149,36 @@ fn puts_x(img: &Image, k: &Vec<(u8, u64)>, i: &Instr, next: u64, r: u8, v: u64) 
     }
 }
 
+fn marks_x(p: &Pt, i: &Instr, r: u8, n: u64) -> (b: bool)
+    ensures b ==> marks(*p, *i, r, n),
+{
+    match i {
+        Instr::Mov { w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Reg(Gpr::Rsp) } => idx_x(*g) == r as usize && n == p.d,
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Imm(m) } => match p.b {
+            Some((r0, n0)) => idx_x(*g) == r as usize && *m >= 0 && r0 == r && n0 as u128 + *m as u128 == n as u128,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn keeps_x(p: &Pt, i: &Instr, q: &Pt) -> (r: bool)
+    ensures r ==> keeps_b(*p, *i, *q),
+{
+    hide(kills);
+    hide(marks);
+    let same = match (p.b, q.b) { (Some((r, n)), Some((r2, n2))) => r == r2 && n == n2, _ => false };
+    if let Some((r, n)) = q.b {
+        if r >= 16 || r == 4 || !((same && !kills_x(i, r as usize)) || marks_x(p, i, r, n)) { return false; }
+    }
+    if q.z {
+        match (i, q.b) {
+            (Instr::Alu { op: Alu::Cmp, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Reg(g) }, Some((r, _))) => same && idx_x(*g) == r as usize,
+            _ => false,
+        }
+    } else { true }
+}
+
 /// `a + m * b <= c`, without overflow.
 fn fits(a: u64, m: u64, b: u64, c: u64) -> (r: bool)
     ensures r == (a + m * b <= c),
@@ -176,11 +206,12 @@ fn to_x(img: &Image, c: &Cert, p: &Pt, i: &Instr, next: u64, d: u64, a: u64) -> 
     ensures r ==> to(*img, *c, *p, *i, next, d as int, a),
 {
     hide(on);
+    hide(keeps_b);
     hide(puts);
     hide(kills);
-    let j = match find(c, a) { Some(j) => j, None => return false };
+    let j = match find(c, a, d) { Some(j) => j, None => return false };
     let q = &c.pts[j];
-    if !on_x(c, p, q, d) { return false; }
+    if !on_x(c, p, q, d) || !keeps_x(p, i, q) { return false; }
     let mut h: usize = 0;
     while h < q.k.len()
         invariant *q == c.pts@[j as int], segs_apart(*img), h <= q.k@.len(), forall|g: int| 0 <= g < h ==> holds_v(*img, p.k@, *i, next, #[trigger] q.k@[g]),
@@ -197,7 +228,7 @@ fn to_x(img: &Image, c: &Cert, p: &Pt, i: &Instr, next: u64, d: u64, a: u64) -> 
 fn into_x(c: &Cert, p: &Pt, q: &Pt) -> (r: bool)
     ensures r ==> into(*c, *p, *q),
 {
-    if q.d != 0 { return false; }
+    if q.d != 0 || q.b.is_some() || q.z { return false; }
     let mut h: usize = 0;
     while h < q.k.len()
         invariant h <= q.k@.len(), forall|g: int| 0 <= g < h ==> p.k@.contains(#[trigger] q.k@[g]),
@@ -215,7 +246,7 @@ fn into_x(c: &Cert, p: &Pt, q: &Pt) -> (r: bool)
 fn back_x(p: &Pt, q: &Pt) -> (r: bool)
     ensures r ==> back_at(*p, *q),
 {
-    if q.d != p.d || q.left > p.left || !(q.f == 0 || q.f == p.f) || (q.ret && !p.ret) { return false; }
+    if q.b.is_some() || q.z || q.d != p.d || q.left > p.left || !(q.f == 0 || q.f == p.f) || (q.ret && !p.ret) { return false; }
     let mut h: usize = 0;
     while h < q.k.len()
         invariant h <= q.k@.len(), forall|g: int| 0 <= g < h ==> saved((#[trigger] q.k@[g]).0 as int) && p.k@.contains(q.k@[g]),
@@ -233,10 +264,10 @@ fn call_x(c: &Cert, p: &Pt, next: u64, a: u64) -> (r: bool)
 {
     hide(into);
     hide(back_at);
-    let j = match find(c, a) { Some(j) => j, None => return false };
+    let j = match find(c, a, 0) { Some(j) => j, None => return false };
     if !into_x(c, p, &c.pts[j]) { return false; }
     if c.pts[j].ret {
-        let h = match find(c, next) { Some(h) => h, None => return false };
+        let h = match find(c, next, p.d) { Some(h) => h, None => return false };
         if !back_x(p, &c.pts[h]) { return false; }
         assert(c.pts@[h as int].at == next && back_at(*p, c.pts@[h as int]));
     }
@@ -298,6 +329,7 @@ fn step_x(img: &Image, c: &Cert, p: &Pt, i: &Instr, next: u64) -> (r: bool)
                 _ => false,
             }
         },
+        Instr::Jcc { c: Cond::Ne, t } if p.z => match p.b { Some((_, n)) => to_x(img, c, p, i, next, d, if n == d { next } else { *t }), None => false },
         Instr::Jcc { t, .. } => to_x(img, c, p, i, next, d, next) && to_x(img, c, p, i, next, d, *t),
         Instr::Jmp { t: Target::Direct(a) } => to_x(img, c, p, i, next, d, *a),
         Instr::Jmp { t: Target::Ind(o) } => match val_x(img, &p.k, o, next) { Some(a) => to_x(img, c, p, i, next, d, a), None => tab_x(img, c, p, i, next) },
@@ -368,9 +400,9 @@ pub fn check_stack(img: &Image, c: &Cert, at: u64, bound: u64) -> (r: bool)
         if c.recs[j].f == 0 || c.recs[j].max == 0 { return false; }
         j += 1;
     }
-    let e = match find(c, at) { Some(e) => e, None => return false };
+    let e = match find(c, at, 0) { Some(e) => e, None => return false };
     let p = &c.pts[e];
-    if p.d != 0 || p.ret || p.f != 0 || p.k.len() != 0 || p.left > bound { return false; }
+    if p.d != 0 || p.b.is_some() || p.z || p.ret || p.f != 0 || p.k.len() != 0 || p.left > bound { return false; }
     if first_bad(img, c) != c.pts.len() { return false; }
     assert(c.pts@[e as int].at == at);
     proof { lemma_bounded(*img, *c, at, bound); }

@@ -315,7 +315,7 @@ pub proof fn lemma_pop(fs: u64, g: Gpr, s: MState)
 }
 
 /// Adding or subtracting `n` modulo 2^64.
-proof fn lemma_bump_val(sub: bool, a: u64, n: i64)
+pub proof fn lemma_bump_val(sub: bool, a: u64, n: i64)
     ensures alu_val(if sub { Alu::Sub } else { Alu::Add }, Width::W8, a, wrap(n as int), false) == wrap(if sub { a - n } else { a + n }),
 {
     let m = 0x1_0000_0000_0000_0000int;

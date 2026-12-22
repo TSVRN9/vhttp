@@ -5,7 +5,7 @@ This executable is built beside it and holds the same server.
 
 ```sh
 scripts/static-build.sh        # target/static/x86_64-unknown-linux-gnu/release/os-static; fails on any import or relocation
-X86_STATIC=$PWD/target/static/x86_64-unknown-linux-gnu/release/os-static cargo test --release -p x86 --test image
+X86_STATIC=$PWD/target/static/x86_64-unknown-linux-gnu/release/os-static cargo test --release -p x86 --test image --test stack
 scripts/static-interop.sh target/static/x86_64-unknown-linux-gnu/release/os-static target/release/os   # needs aioquic
 ```
 
@@ -18,6 +18,7 @@ scripts/static-interop.sh target/static/x86_64-unknown-linux-gnu/release/os-stat
 | `_start`, constant-time mode | `x86::rt_boot`, `x86::rt_boot_x`, bytes in `start.s` | proved on `step::run` |
 | Start-up, allocator set-up, system calls, `Io`, the message of a panic | the library `crates/rt` | proved with Verus over the wrappers' contracts (`x86::rt_call`), as is the rest of the server |
 | The calls into the assembly, the entry and the panic handler | `crates/rt/src/glue.rs`, `main.rs` | **not proved**: the boundary, §6 |
+| The stack is bounded | `x86::stk`, `x86::stk_ck`; the certificate from `crates/x86/tests/stack.rs` | proved on `step::run`, under `fair` (§7) |
 | The four checks on the built file | `crates/x86/tests/image.rs` | run by `scripts/verify.sh` |
 
 **The assembly files are not trusted.** `check_mem`, `check_alloc`, `check_sys` and `check_boot` read the linked file and compare
@@ -169,10 +170,33 @@ out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a 
 - **Compared with `crates/os`**: that adapter is 126 unverified lines of code, with std and libc below them. Here it is 45, with
   proved assembly below them.
 
-## 7. What stays open
+## 7. The stack
+
+`x86::stk::lemma_bounded`: a run of the loaded image from `_start`, entered with `rsp >= bound`, never has `rsp`, or the lowest byte a step
+touches relative to `rsp`, under `rsp - bound`. The certificate lists, for each address and depth of frame the run can be at, the stack still
+needed there; `stk_ck::check_stack` reads the bytes of the image and refuses a point whose step leads to one not listed or listed with too
+little. Who writes the certificate does not matter. For the present build, vectorisers off:
+
+| | |
+|---|---|
+| Points, jump tables, functions that call themselves | 100,030, 53, 102 |
+| Bound | 244,264 bytes, against the 8 MiB Linux gives the first thread |
+| Deepest chain | `on_datagram` → `gc` → `avl::split` 127 deep → `join` → `bal` → `handle_alloc_error` → `die` → `rt_exit` |
+
+**What `fair` assumes of the run**, step by step, because the stack's contents are not followed:
+
+1. A RET goes back behind its CALL, with rbx, rbp and r12 to r15 as they were. The rows of `tv` prove this of each function (`ret_ok`).
+2. A jump through a table lands on one of the targets the certificate lists for it. The rows prove this too (jump tables).
+3. A function that calls itself is active at most 127 times at once. `byteq::avl::wf` proves a height of at most 126 for each tree
+   these functions walk; the machine code follows the source by its row.
+
+So the bound is unconditional only once those rows are there. Until then a wrong assumption 2 or 3 would show as a stack the run overruns.
+Recursion that walks no tree is refused by the test, and a cycle through two functions by the check itself, as no finite number fits.
+The guard page is reached only if the kernel gives less than the bound; the test refuses a bound over 1 MiB.
+
+## 8. What stays open
 
 - The rows of the verified Rust above those of §6, as of any other function: `tv`.
-- The size of the stack: nothing yet shows that 8 MiB suffice (D8).
 - Making this build the default is the coordinator's decision (`cl-x86-land`). `scripts/ct-binary.sh` reads the std build until then.
 - **`docs/crypto-binary-digests.txt` has to be written again.** The features `std` and `nostd` of §1 moved crypto's crate hash, which
   the mangled names in the digested text contain. Built with one objdump (2.42), crypto at b8436aea and with the features has the

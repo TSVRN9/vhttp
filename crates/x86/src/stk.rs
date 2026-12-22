@@ -23,6 +23,10 @@ use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::state::*;
 #[cfg(verus_keep_ghost)]
+use crate::grp_alu::{alu_flags, alu_val, exec_alu};
+#[cfg(verus_keep_ghost)]
+use crate::{grp_arith::exec_arith, grp_ctl::exec_ctl, grp_flag::exec_flag, grp_mov::exec_mov, grp_shift::exec_shift, grp_sse::exec_sse};
+#[cfg(verus_keep_ghost)]
 use crate::grp_ctl::target_of;
 #[cfg(verus_keep_ghost)]
 use crate::step::*;
@@ -39,7 +43,9 @@ verus! {
 
 /// The instruction at `at`: `left` more bytes of stack at most, `d` bytes used by the activation so far, in an activation of the
 /// self-calling function `f` (0: not known to be), a return from the activation is possible (`ret`), and `(r, v)`: register `r` holds `v`.
-pub struct Pt { pub at: u64, pub left: u64, pub d: u64, pub f: u64, pub ret: bool, pub k: Vec<(u8, u64)> }
+/// `b`, `(r, n)`: register `r` holds the value `rsp` has when `n` bytes are in use, and `z`: ZF says whether that is now. LLVM's loop that
+/// touches each page of a large frame ends on that comparison; its passes are points at one address and different depths.
+pub struct Pt { pub at: u64, pub left: u64, pub d: u64, pub f: u64, pub ret: bool, pub k: Vec<(u8, u64)>, pub b: Option<(u8, u64)>, pub z: bool }
 
 /// The function at `f` calls itself, at most `max` activations deep and `per` bytes apart; the last needs `need`.
 pub struct Rec { pub f: u64, pub max: u64, pub per: u64, pub need: u64 }
@@ -171,6 +177,21 @@ pub open spec fn holds_v(img: Image, k: Seq<(u8, u64)>, i: Instr, next: u64, x: 
     (!kills(i, x.0 as int) && k.contains(x)) || puts(img, k, i, next, x.0, x.1)
 }
 
+/// `i` at `p` puts in register `r` the value of `rsp` at depth `n`.
+pub open spec fn marks(p: Pt, i: Instr, r: u8, n: u64) -> bool {
+    match i {
+        Instr::Mov { w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Reg(Gpr::Rsp) } => gpr_index(g) == r && n == p.d,
+        Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Imm(m) } => gpr_index(g) == r && m >= 0 && (p.b matches Some((r0, n0)) && r0 == r && n == n0 + m),
+        _ => false,
+    }
+}
+
+/// `q.b` and `q.z` are right after `i` at `p`.
+pub open spec fn keeps_b(p: Pt, i: Instr, q: Pt) -> bool {
+    &&& q.b matches Some((r, n)) ==> r < 16 && r != 4 && ((!kills(i, r as int) && p.b == q.b) || marks(p, i, r, n))
+    &&& q.z ==> q.b == p.b && (q.b matches Some((r, _)) && i matches Instr::Alu { op: Alu::Cmp, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Reg(g) } && gpr_index(g) == r)
+}
+
 /// The activation goes on from `p` to `q` with `d` bytes in use.
 pub open spec fn on(c: Cert, p: Pt, q: Pt, d: int) -> bool {
     &&& q.d == d && p.left >= d - p.d + q.left && (q.ret ==> p.ret)
@@ -181,13 +202,13 @@ pub open spec fn on(c: Cert, p: Pt, q: Pt, d: int) -> bool {
 }
 
 pub open spec fn to(img: Image, c: Cert, p: Pt, i: Instr, next: u64, d: int, a: u64) -> bool {
-    exists|j: int| 0 <= j < c.pts@.len() && (#[trigger] c.pts@[j]).at == a && on(c, p, c.pts@[j], d)
+    exists|j: int| 0 <= j < c.pts@.len() && (#[trigger] c.pts@[j]).at == a && on(c, p, c.pts@[j], d) && keeps_b(p, i, c.pts@[j])
         && forall|h: int| 0 <= h < c.pts@[j].k@.len() ==> holds_v(img, p.k@, i, next, #[trigger] c.pts@[j].k@[h])
 }
 
 /// `q` is the entry of a function that `p` calls.
 pub open spec fn into(c: Cert, p: Pt, q: Pt) -> bool {
-    &&& q.d == 0 && forall|h: int| 0 <= h < q.k@.len() ==> p.k@.contains(#[trigger] q.k@[h])
+    &&& q.d == 0 && q.b is None && !q.z && forall|h: int| 0 <= h < q.k@.len() ==> p.k@.contains(#[trigger] q.k@[h])
     &&& match rec_at(c.recs@, q.at) {
         Some(r) => q.f == q.at && q.left <= r.need && if p.f == q.at { p.d + 8 <= r.per } else { p.left >= 8 + r.need + (r.max - 1) * r.per },
         None => q.f == 0 && p.left >= 8 + q.left,
@@ -196,7 +217,7 @@ pub open spec fn into(c: Cert, p: Pt, q: Pt) -> bool {
 
 /// `q` is where the callee returns to.
 pub open spec fn back_at(p: Pt, q: Pt) -> bool {
-    &&& q.d == p.d && q.left <= p.left && (q.f == 0 || q.f == p.f) && (q.ret ==> p.ret)
+    &&& q.b is None && !q.z && q.d == p.d && q.left <= p.left && (q.f == 0 || q.f == p.f) && (q.ret ==> p.ret)
     &&& forall|h: int| 0 <= h < q.k@.len() ==> saved((#[trigger] q.k@[h]).0 as int) && p.k@.contains(q.k@[h])
 }
 
@@ -218,6 +239,7 @@ pub open spec fn step_ok(img: Image, c: Cert, p: Pt, i: Instr, next: u64) -> boo
         Instr::Pop { dst: Opnd::Reg(g) } => g != Gpr::Rsp && d >= 8 && to(img, c, p, i, next, d - 8, next),
         Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Imm(n) } =>
             (op is Add && 0 <= n <= d && to(img, c, p, i, next, d - n, next)) || (op is Sub && 0 <= n && to(img, c, p, i, next, d + n, next)),
+        Instr::Jcc { c: Cond::Ne, t } if p.z => to(img, c, p, i, next, d, if p.b->Some_0.1 == p.d { next } else { t }),
         Instr::Jcc { t, .. } => to(img, c, p, i, next, d, next) && to(img, c, p, i, next, d, t),
         Instr::Jmp { t: Target::Direct(a) } => to(img, c, p, i, next, d, a),
         Instr::Jmp { t: Target::Ind(o) } => (exists|a: u64| val_is(img, p.k@, o, next, a) && #[trigger] to(img, c, p, i, next, d, a)) || tab_ok(img, c, p, i, next),
@@ -244,7 +266,7 @@ pub open spec fn cert_ok(img: Image, c: Cert, at: u64, bound: u64) -> bool {
     &&& forall|j: int| 0 <= j < c.pts@.len() ==> pt_ok(img, c, #[trigger] c.pts@[j])
     &&& exists|j: int| 0 <= j < c.pts@.len() && {
         let p = #[trigger] c.pts@[j];
-        p.at == at && p.d == 0 && !p.ret && p.f == 0 && p.k@.len() == 0 && p.left <= bound
+        p.at == at && p.d == 0 && p.b is None && !p.z && !p.ret && p.f == 0 && p.k@.len() == 0 && p.left <= bound
     }
 }
 
@@ -278,9 +300,15 @@ pub open spec fn room(recs: Seq<Rec>, fr: Seq<Fr>, low: int) -> bool {
     fr.last().f != 0 ==> (rec_at(recs, fr.last().f) matches Some(r) && fr.last().sp - r.need >= low + (r.max - deep(fr)) * r.per)
 }
 
+/// What `p.b` and `p.z` say of a state of an activation that starts at `sp`.
+pub open spec fn has_b(p: Pt, s: MState, sp: u64) -> bool {
+    &&& p.b matches Some((r, n)) ==> r < 16 && r != 4 && s.gpr[r as int] == wrap(sp - n)
+    &&& p.z ==> (p.b matches Some((_, n)) && s.flags.zf == Some(p.d == n))
+}
+
 /// The state at `p` in the last activation, which can return if `m`.
 pub open spec fn at_pt(c: Cert, p: Pt, s: MState, t: Fr, m: bool, low: int) -> bool {
-    &&& p.at == s.rip && has(p.k@, s)
+    &&& p.at == s.rip && has(p.k@, s) && has_b(p, s, t.sp)
     &&& s.gpr[4] + p.d == t.sp && s.gpr[4] - p.left >= low
     &&& (p.ret ==> m) && (p.f != 0 ==> t.f == p.f)
 }
@@ -289,7 +317,7 @@ pub open spec fn at_pt(c: Cert, p: Pt, s: MState, t: Fr, m: bool, low: int) -> b
 pub open spec fn resumes(q: Pt, t: Fr, u: Fr, m: bool, low: int) -> bool {
     &&& q.at == t.ret && forall|h: int| 0 <= h < q.k@.len() ==> saved((#[trigger] q.k@[h]).0 as int) && t.g[q.k@[h].0 as int] == q.k@[h].1
     &&& t.sp + 8 + q.d == u.sp && t.sp + 8 - q.left >= low
-    &&& (q.ret ==> m) && (q.f != 0 ==> u.f == q.f)
+    &&& (q.ret ==> m) && (q.f != 0 ==> u.f == q.f) && q.b is None && !q.z
 }
 
 /// Activation `j` is placed right, and if it can return (`ms`) its caller has a point.
@@ -419,19 +447,23 @@ pub open spec fn put_ok(img: Image, k: Seq<(u8, u64)>, i: Instr, next: u64, t: M
     forall|r: u8, v: u64| r < 16 && #[trigger] puts(img, k, i, next, r, v) ==> t.gpr[r as int] == v
 }
 
+/// What the next point may say of `b` and `z` holds in `t`.
+pub open spec fn b_ok(p: Pt, i: Instr, d: int, t: MState, sp: u64) -> bool { forall|q: Pt| #[trigger] keeps_b(p, i, q) && q.d == d ==> has_b(q, t, sp) }
+
 /// **Inside an activation**: the state after `i` is at the point the check found.
 proof fn lemma_to(img: Image, c: Cert, p: Pt, i: Instr, next: u64, d: int, x: Cf, t: MState, k: nat, ms: Seq<bool>, low: int, l: nat)
     requires
         to(img, c, p, i, next, d, t.rip), inv(img, c, x, ms, low), at_pt(c, p, x.s, x.fr.last(), ms.last(), low), recs_ok(c.recs@),
         forall|j: int| 0 <= j < c.pts@.len() ==> pt_ok(img, c, #[trigger] c.pts@[j]),
         state_ok(t), loaded(img, 0, t), rest(i, x.s, t), put_ok(img, p.k@, i, next, t), t.gpr[4] == x.s.gpr[4] + p.d - d, !(i is Call), !(i is Ret),
+        b_ok(p, i, d, t, x.fr.last().sp),
     ensures inv(img, c, moved(c.recs@, i, l, x, t, k), ms, low),
 {
     hide(loaded);
     hide(puts);
     hide(kills);
     let y = moved(c.recs@, i, l, x, t, k);
-    let j = choose|j: int| 0 <= j < c.pts@.len() && (#[trigger] c.pts@[j]).at == t.rip && on(c, p, c.pts@[j], d)
+    let j = choose|j: int| 0 <= j < c.pts@.len() && (#[trigger] c.pts@[j]).at == t.rip && on(c, p, c.pts@[j], d) && keeps_b(p, i, c.pts@[j])
         && forall|h: int| 0 <= h < c.pts@[j].k@.len() ==> holds_v(img, p.k@, i, next, #[trigger] c.pts@[j].k@[h]);
     let q = c.pts@[j];
     assert(pt_ok(img, c, q));
@@ -442,6 +474,7 @@ proof fn lemma_to(img: Image, c: Cert, p: Pt, i: Instr, next: u64, d: int, x: Cf
             if !kills(i, e.0 as int) && p.k@.contains(e) { let g = choose|g: int| 0 <= g < p.k@.len() && p.k@[g] == e; assert(x.s.gpr[p.k@[g].0 as int] == p.k@[g].1); }
         }
     }
+    assert(has_b(q, t, x.fr.last().sp));
     let f = enter(c.recs@, t.rip, x.fr.last().f);
     assert(y.fr == x.fr.drop_last().push(Fr { f, ..x.fr.last() }));
     if let Some(r) = rec_at(c.recs@, q.at) {
@@ -619,6 +652,145 @@ proof fn lemma_mov_reg(fs: u64, g: Gpr, src: Opnd, s: MState)
     hide(read_opnd);
 }
 
+/// SUB of an immediate from a register.
+#[verifier::spinoff_prover]
+proof fn lemma_sub_imm(fs: u64, g: Gpr, n: i64, s: MState)
+    requires state_ok(s),
+    ensures exec_instr(fs, Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Imm(n) }, s) matches Some((t, _)) ==> t.gpr[gpr_index(g) as int] == wrap(s.gpr[gpr_index(g) as int] - n),
+{
+    hide(exec_ctl);
+    hide(exec_mov);
+    hide(exec_shift);
+    hide(exec_arith);
+    hide(exec_flag);
+    hide(exec_sse);
+    hide(crate::grp_str::exec_str);
+    hide(crate::grp_atomic::exec_atomic);
+    hide(write_mem);
+    hide(read_mem);
+    hide(alu_flags);
+    hide(alu_val);
+    let k = gpr_index(g) as int;
+    let (a, b) = (s.gpr[k], wrap(n as int));
+    lemma_bump_val(true, a, n);
+    assert(read_opnd(s, Opnd::Reg(g), Width::W8, s.rip)->Some_0.0 == a);
+    assert(read_opnd(s, Opnd::Imm(n), Width::W8, s.rip)->Some_0.0 == b);
+    let r = alu_val(Alu::Sub, Width::W8, a, b, false);
+    assert(merge_gpr(a, Width::W8, r) == r);
+    assert(exec_alu(fs, Instr::Alu { op: Alu::Sub, w: Width::W8, dst: Opnd::Reg(g), src: Opnd::Imm(n) }, s) matches Some((t, _)) ==> t.gpr == s.gpr.update(k, r));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_diff0(a: int, b: int, m: int)
+    requires 0 <= a < m, 0 <= b < m,
+    ensures (a - b) % m == 0 <==> a == b,
+{
+    if a >= b { vstd::arithmetic::div_mod::lemma_small_mod((a - b) as nat, m as nat); } else {
+        vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(a - b, m);
+        vstd::arithmetic::div_mod::lemma_small_mod((a - b + m) as nat, m as nat);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sub_zf(a: u64, b: u64)
+    ensures forall|r: u64| #[trigger] alu_flags(Alu::Cmp, Width::W8, a, b, false, r).zf == Some(a == b),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    lemma_diff0(a as int, b as int, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(a as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_small_mod(b as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_mod_twice(a as int - b as int, m);
+    let f = flags_sub(Width::W8, a, b, false);
+    let d = (a as int - b as int) % m;
+    assert(wmod(Width::W8) == m);
+    assert(f.zf == Some((d as nat) % (m as nat) == 0));
+    assert(forall|r: u64| #[trigger] alu_flags(Alu::Cmp, Width::W8, a, b, false, r) == f);
+}
+
+/// CMP, by the values it reads.
+#[verifier::spinoff_prover]
+proof fn lemma_cmp_vals(fs: u64, x: Opnd, y: Opnd, s: MState, a: u64, b: u64)
+    requires read_opnd(s, x, Width::W8, s.rip) matches Some((v, _)) && v == a, read_opnd(s, y, Width::W8, s.rip) matches Some((v, _)) && v == b,
+    ensures exec_alu(fs, Instr::Alu { op: Alu::Cmp, w: Width::W8, dst: x, src: y }, s) matches Some((t, _))
+        ==> t.gpr == s.gpr && t.flags == alu_flags(Alu::Cmp, Width::W8, a, b, false, alu_val(Alu::Cmp, Width::W8, a, b, false)),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(alu_flags);
+    hide(alu_val);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_read_reg(g: Gpr, s: MState)
+    ensures read_opnd(s, Opnd::Reg(g), Width::W8, s.rip) matches Some((v, _)) && v == s.gpr[gpr_index(g) as int],
+{
+}
+
+/// ZF after a comparison of `rsp` with a register.
+#[verifier::spinoff_prover]
+proof fn lemma_cmp0(fs: u64, g: Gpr, s: MState)
+    ensures exec_alu(fs, Instr::Alu { op: Alu::Cmp, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Reg(g) }, s) matches Some((t, _))
+        ==> t.gpr == s.gpr && t.flags.zf == Some(s.gpr[4] == s.gpr[gpr_index(g) as int]),
+{
+    hide(read_opnd);
+    hide(exec_alu);
+    hide(alu_flags);
+    hide(alu_val);
+    let (a, b) = (s.gpr[4], s.gpr[gpr_index(g) as int]);
+    lemma_read_reg(Gpr::Rsp, s);
+    lemma_read_reg(g, s);
+    lemma_cmp_vals(fs, Opnd::Reg(Gpr::Rsp), Opnd::Reg(g), s, a, b);
+    lemma_sub_zf(a, b);
+}
+
+/// The same of `exec_instr`.
+#[verifier::spinoff_prover]
+proof fn lemma_cmp(fs: u64, g: Gpr, s: MState)
+    requires state_ok(s),
+    ensures exec_instr(fs, Instr::Alu { op: Alu::Cmp, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Reg(g) }, s) matches Some((t, _))
+        ==> t.gpr == s.gpr && t.flags.zf == Some(s.gpr[4] == s.gpr[gpr_index(g) as int]),
+{
+    lemma_cmp0(fs, g, s);
+}
+
+/// JNE goes by ZF.
+#[verifier::spinoff_prover]
+proof fn lemma_jne(fs: u64, a: u64, s: MState, z: bool)
+    requires s.flags.zf == Some(z),
+    ensures exec_instr(fs, Instr::Jcc { c: Cond::Ne, t: a }, s) matches Some((t, _)) ==> t.rip == if z { s.rip } else { a },
+{
+}
+
+/// The next point's `b` and `z`, for an instruction that goes on.
+#[verifier::spinoff_prover]
+proof fn lemma_b(fs: u64, p: Pt, i: Instr, d: int, s: MState, t: MState, sp: u64)
+    requires
+        did(fs, i, s, t) || !(i is Alu || i is Mov), rest(i, s, t), state_ok(s), has_b(p, s, sp), s.gpr[4] + p.d == sp,
+        i matches Instr::Alu { op: Alu::Cmp, .. } ==> d == p.d,
+    ensures b_ok(p, i, d, t, sp),
+{
+    hide(exec_instr);
+    hide(kills);
+    assert forall|q: Pt| #[trigger] keeps_b(p, i, q) && q.d == d implies has_b(q, t, sp) by {
+        if let Some((r, n)) = q.b {
+            if !kills(i, r as int) && p.b == q.b { assert(t.gpr[r as int] == s.gpr[r as int]); } else {
+                match i {
+                    Instr::Mov { dst: Opnd::Reg(g), src, .. } => { lemma_mov_reg(fs, g, src, s); },
+                    Instr::Alu { dst: Opnd::Reg(g), src: Opnd::Imm(m), .. } => {
+                        lemma_sub_imm(fs, g, m, s);
+                        let n0 = p.b->Some_0.1;
+                        crate::tv_step_opnd::lemma_add_wrap_l(sp - n0, -m as int);
+                    },
+                    _ => {},
+                }
+            }
+        }
+        if q.z {
+            if let Instr::Alu { src: Opnd::Reg(g), .. } = i { lemma_cmp(fs, g, s); assert(!kills(i, q.b->Some_0.0 as int)) by { reveal(kills); } }
+        }
+    }
+}
+
 /// The step lemmas' common ground: `x` is right, `p` is its point, and `i` took it to `t`.
 pub open spec fn ready(img: Image, c: Cert, fs: u64, p: Pt, i: Instr, l: nat, x: Cf, t: MState, ms: Seq<bool>, low: int) -> bool {
     &&& inv(img, c, x, ms, low) && at_pt(c, p, x.s, x.fr.last(), ms.last(), low) && recs_ok(c.recs@) && low >= 0
@@ -659,6 +831,7 @@ proof fn lemma_case_plain(img: Image, c: Cert, fs: u64, p: Pt, i: Instr, l: nat,
     lemma_kept(img, s1, t);
     lemma_puts(img, p.k@, i, fs, next, s1, t);
     assert(rest(i, x.s, t));
+    lemma_b(fs, p, i, p.d as int, s1, t, x.fr.last().sp);
     lemma_to(img, c, p, i, next, p.d as int, x, t, k, ms, low, l);
 }
 
@@ -682,11 +855,13 @@ proof fn lemma_case_rsp(img: Image, c: Cert, fs: u64, p: Pt, i: Instr, l: nat, x
             lemma_push(fs, src, s1);
             lemma_kept(img, s1, t);
             lemma_to_left(img, c, p, i, next, d + 8, next);
+            lemma_b(fs, p, i, d + 8, s1, t, x.fr.last().sp);
             lemma_to(img, c, p, i, next, d + 8, x, t, k, ms, low, l);
         },
         Instr::Pop { dst: Opnd::Reg(g) } => {
             lemma_pop(fs, g, s1);
             lemma_kept(img, s1, t);
+            lemma_b(fs, p, i, d - 8, s1, t, x.fr.last().sp);
             lemma_to(img, c, p, i, next, d - 8, x, t, k, ms, low, l);
         },
         Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(Gpr::Rsp), src: Opnd::Imm(n) } => {
@@ -695,6 +870,7 @@ proof fn lemma_case_rsp(img: Image, c: Cert, fs: u64, p: Pt, i: Instr, l: nat, x
             lemma_kept(img, s1, t);
             let e = if sub { d + n } else { d - n };
             lemma_to_left(img, c, p, i, next, e, next);
+            lemma_b(fs, p, i, e, s1, t, x.fr.last().sp);
             lemma_to(img, c, p, i, next, e, x, t, k, ms, low, l);
         },
         _ => {},
@@ -732,7 +908,9 @@ proof fn lemma_case_jump(img: Image, c: Cert, fs: u64, p: Pt, i: Instr, l: nat, 
             assert(c.tabs@[j].to@.contains(t.rip));
         }
     }
+    if let Instr::Jcc { c: Cond::Ne, t: a } = i { if p.z { lemma_jne(fs, a, s1, p.b->Some_0.1 == p.d); } }
     assert(to(img, c, p, i, next, d, t.rip));
+    lemma_b(fs, p, i, d, s1, t, x.fr.last().sp);
     lemma_to(img, c, p, i, next, d, x, t, k, ms, low, l);
 }
 
@@ -805,6 +983,7 @@ proof fn lemma_case_sys(img: Image, c: Cert, p: Pt, l: nat, x: Cf, t: MState, ms
     let s1 = at_rip(x.s, next);
     lemma_at_rip(img, x.s, next);
     lemma_kept_sys(img, s1, t);
+    lemma_b(0, p, Instr::Syscall, p.d as int, s1, t, x.fr.last().sp);
     lemma_to(img, c, p, Instr::Syscall, next, p.d as int, x, t, k, ms, low, l);
 }
 
@@ -918,7 +1097,7 @@ pub proof fn lemma_bounded(img: Image, c: Cert, at: u64, bound: u64)
         let (x, ms, low) = (first(s), seq![false], s.gpr[4] - bound);
         let j = choose|j: int| 0 <= j < c.pts@.len() && {
             let p = #[trigger] c.pts@[j];
-            p.at == at && p.d == 0 && !p.ret && p.f == 0 && p.k@.len() == 0 && p.left <= bound
+            p.at == at && p.d == 0 && p.b is None && !p.z && !p.ret && p.f == 0 && p.k@.len() == 0 && p.left <= bound
         };
         assert(x.fr.take(1) =~= x.fr);
         assert(fr_ok(c, x.fr, ms, low, 0));
