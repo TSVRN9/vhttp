@@ -9,7 +9,7 @@ use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_cr
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -757,6 +757,7 @@ impl Connection {
             assert forall|k: PacketKind| #[trigger] self.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec()
                 && self.rs.store(k).largest_acked_spec() == s0.rs.store(k).largest_acked_spec() by {
                 assert(s2.rs.store(k) == self.rs.store(k));
+                assert(s2.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec());
             }
             assert(s0 == *old(self));
             assert(Connection::pns_kept(*self, s0));
@@ -1653,6 +1654,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
+        proof { reveal(parts::wf_solo); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand);

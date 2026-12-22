@@ -6,7 +6,7 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// What `poll_transmit` guarantees of a datagram it returns, `o` the connection before it and `c`
 /// after.

@@ -126,6 +126,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
     // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
     &&& crate::api_spec::p6::resp_ratio_ok(v)
+    // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
+    &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown

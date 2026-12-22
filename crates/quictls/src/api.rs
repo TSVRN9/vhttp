@@ -246,7 +246,8 @@ pub trait QuicServerApi<'a>: Sized {
             // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
             qs_events(self.view()) <= qs_events_cap(),
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
-            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads.
+            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads; it holds
+            // RFC 9000 §9.5 over every datagram sent (`quic::api_spec::cid_hist::cid_reuse_ok`).
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
     ;
 
