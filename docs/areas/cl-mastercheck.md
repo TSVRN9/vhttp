@@ -149,3 +149,9 @@ In progress: `lemma_poll_sends_other_bytes` (quic's critic) takes 9.9M of rlimit
 further before anything is offered. The 5-seed run of 0dd82794 failed on it, on `poll_transmit`'s `commit_datagram` (fixed in
 3b41c653) and on `on_frames_b` under seed 1 (split since: 2.2M there). Phase-cl-httpgapsh conflicts with this branch in 12
 files (`git merge-tree`), so MC-10's rejection waits for a merge or goes on a tree of its own.
+
+`scripts/rlimit-seeds.sh` (5 seeds) at 0c15f524, all to fix before anything is offered:
+- quic: `critic::lemma_poll_sends_other_bytes` 9.9M; `H3ServerG::goaway` (not this area's) fails its `pq_path` postcondition
+  under seed 2, at 1.5M.
+- shell: `critic::alert::lemma_alert_acts` out of rlimit (seeds 2, 4), `lemma_packet_parts` out of rlimit (3, 4),
+  `lemma_one_chunk` fails its `in_order_of` assertion (0, 4); `critic::hello::lemma_a_opens` 8.7M (3).
