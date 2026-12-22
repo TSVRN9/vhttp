@@ -54,6 +54,11 @@ pub open spec fn recovers(img: Image, rs: Records) -> bool {
     exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs)
 }
 
+/// The same, from a log that leaves `room` blocks of `img` free.
+pub open spec fn recovers_with(img: Image, rs: Records, room: int) -> bool {
+    exists|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) && stores(ps, rs) && room == img.len() - 1 - ps.len()
+}
+
 /// Recovery of `img` succeeds.
 pub open spec fn wal_good(img: Image) -> bool {
     &&& good(img)
@@ -425,6 +430,15 @@ impl<D: Disk> Wal<D> {
         self.log.room()
     }
 
+    pub fn free(&self) -> (r: u64)
+        requires
+            self.inv(),
+        ensures
+            r == self.room(),
+    {
+        self.log.room_exec()
+    }
+
     /// A record of `n` bytes can be appended.
     pub open spec fn fits(&self, n: nat) -> bool {
         &&& n <= u32::MAX
@@ -487,6 +501,8 @@ impl<D: Disk> Wal<D> {
                 &&& w@.buffered.len() == 0
                 &&& w.disk().blocks() == dev@.blocks()
                 &&& w.disk().faulty == dev@.faulty
+                &&& 0 <= w.room() < dev@.blocks()
+                &&& wal_good(dev@.media.cur) ==> recovers_with(dev@.media.cur, w@.synced, w.room())
                 &&& wal_good(dev@.media.cur) ==> recovers(dev@.media.cur, w@.synced) && steps(
                     dev@,
                     w.disk(),
@@ -519,7 +535,13 @@ impl<D: Disk> Wal<D> {
                 match decode(d.as_slice()) {
                     Some(recs) => {
                         let ghost rs = recs@.map_values(|x: Vec<u8>| x@);
-                        assert(stores(log@, rs));
+                        proof {
+                            assert(stores(log@, rs));
+                            log.lemma_quiet();
+                            if wal_good(d0.media.cur) {
+                                assert(holds(d0.media.cur, log@));
+                            }
+                        }
                         Ok((Wal { log, buf: Vec::new(), synced: Ghost(rs), buffered: Ghost(Seq::empty()) }, recs))
                     },
                     None => {

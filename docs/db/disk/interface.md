@@ -38,6 +38,7 @@ state alone, so a crash state of the pair is a crash state of the one in motion 
 - `sync(&mut self) -> Result<(), IoError>`: on `Ok` every buffered record is synced. All of a batch or none of it survives a
   crash (group commit), so one batch is also an atomic unit.
 - `reset(&mut self) -> Result<(), IoError>`: empties the log atomically, after a checkpoint. Keeps `buffered`.
+- `free()` is `room()`, the blocks no synced record uses; `open` says what it is, too.
 - `fits(n)` (spec) says when `append` accepts a record of `n` bytes; `sync` and `reset` say how `room()` changes.
 - Crash: during `sync`, recovery yields `synced` or `synced + buffered`; during `reset`, `synced` or nothing; otherwise
   `synced` (`lemma_quiet`). These are `wal_yields(img, a, b)` over `steps`.
