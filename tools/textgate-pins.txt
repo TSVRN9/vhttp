@@ -308,7 +308,6 @@ mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;
-attr crates/quic/src/cid.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/cid.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs parts ;
 mod crates/quic/src/conn/mod.rs sizes ;
