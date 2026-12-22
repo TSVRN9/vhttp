@@ -1,7 +1,8 @@
 //! Connection IDs (RFC 9000 §5.1, §19.15, §19.16): the CIDs we issue to the peer
 //! (`LocalCids`, with their stateless reset tokens, §10.3.2) and the CIDs the peer issues to
-//! us (`PeerCids`). Every CID and reset token we issue is fresh shell randomness (getrandom),
-//! never derived from a static key, and no stateless reset is ever sent (3d D9).
+//! us (`PeerCids`). Every CID we issue is fresh shell randomness (getrandom); its reset token is
+//! `rfc_reset_token` of it under the server's static key (stateless.rs), so the server can still
+//! make the token from the CID alone once the connection is gone.
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 // Used only in ghost code (VARINT_MAX), which a plain `cargo build` erases.
@@ -12,6 +13,9 @@ use crate::cid_evict::EvictedCids;
 use crate::codes::*;
 use crate::frame::*;
 use crate::smallq::SmallQ;
+use crate::stateless::{reset_token, TOKEN_WORK};
+#[cfg(verus_keep_ghost)]
+use crate::stateless::rfc_reset_token;
 use byteq::budget::{tick, Budget};
 
 verus! {
@@ -23,28 +27,6 @@ verus! {
 //# endpoint MUST NOT use the same IP address and port for multiple
 //# concurrent connections with zero-length connection IDs, unless it is
 //# certain that those protocol features are not in use.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//= type=exception
-//= reason=No static key: each token is fresh shell randomness per connection ID, and no stateless reset is ever sent.
-//# An endpoint that uses this design MUST
-//# either use the same connection ID length for all connections or
-//# encode the length of the connection ID such that it can be recovered
-//# without state.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//= type=exception
-//= reason=No static key: each token is fresh shell randomness per connection ID, and no stateless reset is ever sent.
-//# This method for
-//# choosing the stateless reset token means that the combination of
-//# connection ID and static key MUST NOT be used for another connection.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
-//= type=exception
-//= reason=No static key: each token is fresh shell randomness per connection ID, and no stateless reset is ever sent.
-//# A connection ID from a connection
-//# that is reset by revealing the stateless reset token MUST NOT be
-//# reused for new connections at nodes that share a static key.
 /// The length of every connection ID we issue.
 pub const LOCAL_CID_LEN: usize = 8;
 
@@ -66,9 +48,9 @@ pub open spec fn c_lc_find() -> nat {
     ISSUE_CAP_ACTIVE as nat
 }
 
-/// `LocalCids::issue`: the scan of every CID ever issued, and the entry's three pushes.
+/// `LocalCids::issue`: the token's MAC, the scan of every CID ever issued, and the entry's three pushes.
 pub open spec fn c_lc_issue() -> nat {
-    ISSUE_CAP_LIFETIME as nat + 3
+    TOKEN_WORK as nat + ISSUE_CAP_LIFETIME as nat + 3
 }
 
 /// `LocalCids::on_retire`: the lookup, the shift of the entries after the retired one, and the owed list's scan and removal.
@@ -124,6 +106,13 @@ pub open spec fn ever_has_cid(v: Seq<([u8; 8], [u8; 16])>, c: Seq<u8>) -> bool {
 
 pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).1@ == t
+}
+
+/// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the
+/// connection's proofs carry it whole.
+#[verifier::opaque]
+pub open spec fn tokens_of_key(key: Seq<u8>, v: Seq<([u8; 8], [u8; 16])>) -> bool {
+    forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).1@ == rfc_reset_token(key, v[i].0@)
 }
 
 /// RETIRE_CONNECTION_ID(`seq`) in a packet to `dcid` breaks RFC 9000 §19.16: a sequence number above every one sent, or
@@ -184,12 +173,14 @@ pub struct LocalCids {
     max_sent: u64,
     /// Sequence numbers whose NEW_CONNECTION_ID frame is owed, each still active.
     pending: SmallQ<u64>,
+    /// The server's static key for reset tokens (`stateless::ResetKey`), the same all the connection's life.
+    key: [u8; 16],
 }
 
 impl LocalCids {
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     pub closed spec fn drop_work(&self) -> nat {
-        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending } = *self;
+        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending, key: _ } = *self;
         // `active`: `Copy` elements.
         1
         // `ever`: `Copy` elements.
@@ -199,7 +190,7 @@ impl LocalCids {
 
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
-        let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
+        let LocalCids { active, ever, next_seq: _, max_sent: _, pending, key: _ } = *self;
         (LOCAL_ENTRY_BYTES as nat) * active@.len() + (EVER_ENTRY_BYTES as nat) * ever@.len() + (
         crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec()
     }
@@ -223,6 +214,7 @@ impl LocalCids {
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
+        &&& tokens_of_key(self.key@, self.ever@)
         &&& self.next_seq == self.ever@.len()
         &&& self.max_sent < self.next_seq
         &&& forall|i: int, j: int|
@@ -253,6 +245,11 @@ impl LocalCids {
         self.ever@
     }
 
+    /// The static key its reset tokens are made with.
+    pub closed spec fn key_spec(&self) -> Seq<u8> {
+        self.key@
+    }
+
     /// The CID issued under each sequence number in `[0, next_seq)`.
     pub open spec fn issued(&self) -> Seq<Seq<u8>> {
         self.ever_spec().map_values(|e: ([u8; 8], [u8; 16])| e.0@)
@@ -280,6 +277,13 @@ impl LocalCids {
             self.wf(),
         ensures
             self.issued().len() == self.next_seq_spec(),
+            // The token issued for a CID is the one a reset for it carries (stateless.rs).
+            tokens_of_key(self.key_spec(), self.ever_spec()),
+            forall|i: int|
+                0 <= i < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).2@ == rfc_reset_token(
+                    self.key_spec(),
+                    self.active_spec()[i].1@,
+                ),
             self.next_seq_spec() <= ISSUE_CAP_LIFETIME,
             self.max_sent_spec() < self.next_seq_spec(),
             forall|i: int, j: int|
@@ -302,6 +306,11 @@ impl LocalCids {
                 ),
             self.pending_spec().len() <= ISSUE_CAP_LIFETIME,
     {
+        reveal(tokens_of_key);
+        assert forall|i: int| 0 <= i < self.active_spec().len() implies (#[trigger] self.active_spec()[i]).2@
+            == rfc_reset_token(self.key_spec(), self.active_spec()[i].1@) by {
+            assert(self.ever@[self.active@[i].0 as int] == (self.active@[i].1, self.active@[i].2));
+        }
         assert forall|i: int, j: int| 0 <= i < j < self.issued().len() implies #[trigger] self.issued()[i]
             != #[trigger] self.issued()[j] by {
             assert(self.ever@[i].0@ != self.ever@[j].0@);
@@ -309,23 +318,35 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
-    pub fn new(cid0: [u8; 8], token0: [u8; 16]) -> (r: LocalCids)
+    /// The CID of the handshake, `cid0`, with its token under the server's static key `key`; and the token's cost.
+    pub fn new(cid0: [u8; 8], key: [u8; 16]) -> (o: (LocalCids, [u8; 16], Ghost<nat>))
         ensures
-            r.wf(),
-            r.active_spec() == seq![(0u64, cid0, token0)],
-            r.issued() == seq![cid0@],
-            r.next_seq_spec() == 1,
-            r.max_sent_spec() == 0,
-            r.pending_spec().len() == 0,
+            ({
+                let r = o.0;
+                &&& r.wf()
+                &&& r.key_spec() == key@
+                &&& r.active_spec() == seq![(0u64, cid0, o.1)]
+                &&& r.issued() == seq![cid0@]
+                &&& r.next_seq_spec() == 1
+                &&& r.max_sent_spec() == 0
+                &&& r.pending_spec().len() == 0
+            }),
+            // The `stateless_reset_token` transport parameter's.
+            o.1@ == rfc_reset_token(key@, cid0@),
+            o.2@ <= TOKEN_WORK,
     {
+        let (token0, w) = reset_token(&key, cid0.as_slice());
         let mut active = Vec::new();
         active.push((0u64, cid0, token0));
         let mut ever = Vec::new();
         ever.push((cid0, token0));
-        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1) };
+        proof {
+            reveal(tokens_of_key);
+        }
+        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1), key };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
-        r
+        (r, token0, w)
     }
 
     /// Whether `cid` or `token` was ever issued.
@@ -439,16 +460,16 @@ impl LocalCids {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
     //# An endpoint MUST NOT
     //# provide more connection IDs than the peer's limit.
-    /// Issues CID `rand[0..8]` with reset token `rand[8..24]` (fresh shell randomness, so
-    /// neither carries information about the other CIDs) under the next sequence number, and
-    /// queues its NEW_CONNECTION_ID frame. Refused when it would make more active CIDs than
+    /// Issues CID `rand[0..8]` (fresh shell randomness, so it carries no information about the
+    /// other CIDs) with its reset token (a MAC of it under the server's secret key, so nobody else
+    /// can make it) under the next sequence number, and queues its NEW_CONNECTION_ID frame. Refused when it would make more active CIDs than
     /// `min(peer_limit, ISSUE_CAP_ACTIVE)` (seq 0 included), when the lifetime cap is reached,
     /// or when the CID or the token was issued before (the caller retries with new randomness).
     pub fn issue(&mut self, rand: &[u8], peer_limit: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             old(bud).n() >= c_lc_issue(),
-            rand@.len() >= 24,
+            rand@.len() >= 8,
         ensures
             final(self).wf(),
             old(bud).n() - final(bud).n() <= c_lc_issue(),
@@ -456,14 +477,15 @@ impl LocalCids {
                 < ISSUE_CAP_ACTIVE && old(self).ever_spec().len() < ISSUE_CAP_LIFETIME
                 && !ever_has_cid(old(self).ever_spec(), rand@.subrange(0, 8)) && !ever_has_token(
                 old(self).ever_spec(),
-                rand@.subrange(8, 24),
+                rfc_reset_token(old(self).key_spec(), rand@.subrange(0, 8)),
             )),
+            final(self).key_spec() == old(self).key_spec(),
             r ==> {
                 &&& final(self).active_spec().len() == old(self).active_spec().len() + 1
                 &&& final(self).active_spec().drop_last() == old(self).active_spec()
                 &&& final(self).active_spec().last().0 == old(self).next_seq_spec()
                 &&& final(self).active_spec().last().1@ == rand@.subrange(0, 8)
-                &&& final(self).active_spec().last().2@ == rand@.subrange(8, 24)
+                &&& final(self).active_spec().last().2@ == rfc_reset_token(old(self).key_spec(), rand@.subrange(0, 8))
                 &&& final(self).issued() == old(self).issued().push(rand@.subrange(0, 8))
                 &&& final(self).next_seq_spec() == old(self).next_seq_spec() + 1
                 &&& final(self).pending_spec() == old(self).pending_spec().push(
@@ -481,10 +503,9 @@ impl LocalCids {
         }
         let mut cid = [0u8; 8];
         cid.copy_from_slice(slice_subrange(rand, 0, 8));
-        let mut token = [0u8; 16];
-        token.copy_from_slice(slice_subrange(rand, 8, 24));
         assert(cid@ == rand@.subrange(0, 8));
-        assert(token@ == rand@.subrange(8, 24));
+        let (token, _w) = reset_token(&self.key, cid.as_slice());
+        tick(Tracked(bud), TOKEN_WORK as u64);
         if self.ever_has(&cid, &token, Tracked(bud)) {
             return false;
         }
@@ -501,6 +522,7 @@ impl LocalCids {
         self.pending.push(seq);
         self.next_seq = seq + 1;
         proof {
+            reveal(tokens_of_key);
             assert forall|i: int, j: int| 0 <= i < j < self.ever@.len() implies (
             #[trigger] self.ever@[i]).0@ != (#[trigger] self.ever@[j]).0@ && self.ever@[i].1@
                 != self.ever@[j].1@ by {
@@ -619,6 +641,7 @@ impl LocalCids {
                 }
             },
             final(self).active_spec() == old(self).active_spec(),
+            final(self).key_spec() == old(self).key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
     {
@@ -666,6 +689,7 @@ impl LocalCids {
                 old(self).pending_spec()
             },
             final(self).active_spec() == old(self).active_spec(),
+            final(self).key_spec() == old(self).key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),
@@ -754,6 +778,7 @@ impl LocalCids {
             r is Ok ==> !local_has_seq(final(self).active_spec(), seq),
             r is Ok ==> forall|x: u64|
                 #[trigger] final(self).pending_spec().contains(x) <==> old(self).pending_spec().contains(x) && x != seq,
+            final(self).key_spec() == old(self).key_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),
@@ -840,6 +865,7 @@ impl LocalCids {
             final(self).pending.cap_spec() == ISSUE_CAP_LIFETIME + 1,
             final(self).active@ == old(self).active@,
             final(self).ever@ == old(self).ever@,
+            final(self).key == old(self).key,
             final(self).next_seq == old(self).next_seq,
             final(self).max_sent == old(self).max_sent,
             final(self).pending@.no_duplicates(),

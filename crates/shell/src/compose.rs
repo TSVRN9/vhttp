@@ -35,7 +35,7 @@ use quic::h3_server_api::h3s_held_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{accept_kept, hs_open};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -187,13 +187,13 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 }
 
 /// The handshake deadline of a connection moved by one of its relations is kept.
-proof fn lemma_moved_hs(a: SpecQuicServer, b: SpecQuicServer)
+proof fn lemma_moved_at(a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(a, b),
     ensures
-        hs_dl_kept(a, b),
+        accept_kept(a, b),
 {
-    quictls::api::lemma_hs_dl(a, b);
+    quictls::api::lemma_accept_kept(a, b);
 }
 
 /// The handshake deadline: one step appended to a run meeting `handshakes_ok` meets it (old slots by their relation,
@@ -207,15 +207,16 @@ proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
         handshakes_ok(run.push(new), units.push(u)),
 {
     let old = run.last();
-    if hs_slots(old) {
-        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies hs_at(new.slots[c]) by {
+    if slots_at(old) {
+        assert(new.cfg == old.cfg);
+        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies slot_at(new.cfg.reset_key, new.slots[c]) by {
             if old.slots.contains_key(c) {
                 assert(conn_moved(old.slots[c].q, new.slots[c].q));
-                lemma_moved_hs(old.slots[c].q, new.slots[c].q);
+                lemma_moved_at(old.slots[c].q, new.slots[c].q);
                 lemma_started_kept(old, u, new, c);
-                assert(hs_at(old.slots[c]));
+                assert(slot_at(old.cfg.reset_key, old.slots[c]));
             } else {
-                lemma_new_slot_hs(old, u, new, c);
+                lemma_new_slot_at(old, u, new, c);
             }
         }
         if let Unit::Timer { now, rnd } = u {
@@ -228,7 +229,7 @@ proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
                     ev,
                 ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) implies !(
             new.slots[c].q.v_conn_spec().v_phase_spec() is Open) by {
-                assert(hs_at(old.slots[c]));
+                assert(slot_at(old.cfg.reset_key, old.slots[c]));
                 quictls::api::lemma_hs_timeout(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
             }
         }
@@ -248,17 +249,20 @@ proof fn lemma_started_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
 }
 
 /// A slot a unit creates has the deadline of its accept time (`dispatch_ok`'s NewInitial).
-proof fn lemma_new_slot_hs(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+proof fn lemma_new_slot_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c),
         !old.slots.contains_key(c),
     ensures
-        hs_at(new.slots[c]),
+        slot_at(old.cfg.reset_key, new.slots[c]),
 {
-    quictls::api::lemma_hs_dl(new.slots[c].q, new.slots[c].q);
+    quictls::api::lemma_accept_kept(new.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
+            if route_spec(old.route, d) is NewInitial && old.cfg.reset_key.len() == 16 {
+                lemma_rand_keyed(rnd, old.cfg.reset_key);
+            }
             assert(dispatch_ok(old, d, from, now, rnd, new));
         },
         _ => {},
@@ -278,6 +282,47 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_t2(run, new);
     lemma_run_push_req(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+    lemma_resets_known(new.hist, cfg, run.push(new), units.push(u));
+}
+
+/// No unit moves the configuration.
+proof fn lemma_run_cfg(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < run.len(),
+    ensures
+        run[i].cfg == cfg,
+    decreases i,
+{
+    if i > 0 {
+        lemma_run_cfg(h, cfg, run, units, i - 1);
+        assert(unit_ok(run[i - 1], units[i - 1], run[i - 1 + 1]));
+        let _ = lemma_units_frame(run[i - 1], units[i - 1], run[i]);
+    }
+}
+
+/// `resets_known` of a run: every slot at every view makes its tokens with the one key (`handshakes_ok`).
+proof fn lemma_resets_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_ok(h, cfg, run, units),
+        handshakes_ok(run, units),
+    ensures
+        resets_known(run, units),
+{
+    reveal(resets_known);
+    reveal(handshakes_ok);
+    assert forall|i: int, j: int, c: ConnId, k: int|
+        #![trigger run[i].slots.contains_key(c), reset_unit(run, units, j, k)]
+        0 <= i <= j < units.len() && run[i].slots.contains_key(c) implies (reset_unit(run, units, j, k) matches Some(
+        (d, a),
+    ) ==> issued_tail(run[i].slots[c].q, d, a, k)) by {
+        lemma_run_cfg(h, cfg, run, units, i);
+        lemma_run_cfg(h, cfg, run, units, j);
+        assert(slots_at(run[i]));
+        if let Unit::Datagram { d, rnd, .. } = units[j] {
+            theorem_reset_known(run[i].slots[c].q, cfg.reset_key, d, rnd.tls, k);
+        }
+    }
 }
 
 /// `explained` after one step.
@@ -788,7 +833,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
                                 tp,
                                 old.cfg.params,
                                 token_od(old, d, from, now),
-                            ) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+                            ) && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev)
                                 && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
                                 && units_frame(old, new, Some(c));
                         Some(c)

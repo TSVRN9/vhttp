@@ -92,7 +92,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
     /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
-    /// 32 are the Retry token key (`initial_ok`). The history records both:
+    /// 32 are the Retry token key (`initial_ok`) and the 16 after those the static key of the stateless reset tokens
+    /// (`unmatched_ok`). The history records both:
     /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
     ///
     /// Without the DF bit there is no server: a failed request (`!df`) is refused here, so every history a turn extends
@@ -116,6 +117,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
+                        && s.cfg_spec().reset_key == p.subrange(48, 64)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& mem_shipped(s.view(), s.mem_len())
@@ -140,12 +142,18 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ];
         let ghost pool0 = pool@;
         let mut rkey = retry_key_of(&pool);
-        let booted = U::boot(args, files, &key, rkey, cfg);
-        // the pool and the copies of the route and Retry keys are done with (tr-43)
+        let mut skey: [u8; 16] = [
+            pool[48], pool[49], pool[50], pool[51], pool[52], pool[53], pool[54], pool[55],
+            pool[56], pool[57], pool[58], pool[59], pool[60], pool[61], pool[62], pool[63],
+        ];
+        assert(skey@ =~= pool0.subrange(48, 64));
+        let booted = U::boot(args, files, &key, rkey, skey, cfg);
+        // the pool and the copies of the route, Retry and reset keys are done with (tr-43)
         wipe579(&mut pool);
         wipe16(&mut key);
         wipe32(&mut rkey);
-        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
+        wipe16(&mut skey);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32) && skey@ == zeroed(16));
         match booted {
             None => None,
             Some(u) => {

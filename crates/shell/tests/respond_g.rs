@@ -187,7 +187,7 @@ pub struct Client {
     level: Level,
 }
 
-/// The frames a test client sends are PING, CRYPTO and STREAM.
+/// The frames a test client sends: PING, CRYPTO, STREAM, ACK, CONNECTION_CLOSE and RETIRE_CONNECTION_ID.
 fn dup(fs: &[Frame]) -> Vec<Frame> {
     fs.iter()
         .map(|f| match f {
@@ -206,6 +206,7 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
                 ranges: a.ranges.clone(),
                 ecn: a.ecn,
             }),
+            Frame::RetireConnectionId(s) => Frame::RetireConnectionId(*s),
             _ => panic!("dup"),
         })
         .collect()
@@ -1098,6 +1099,75 @@ fn small_unknown_version_dropped() {
     assert!(r.exchange(addr(1), vec![unknown_version(1199)]).is_empty());
 }
 
+/// `n` bytes of a short header packet to `dcid`.
+fn short(dcid: &[u8], n: usize) -> Vec<u8> {
+    let mut d = vec![0x4e; n];
+    d[1..1 + dcid.len()].copy_from_slice(dcid);
+    d
+}
+
+/// RFC 9000 §10.3: a short header packet for no connection gets one reset, smaller than it and at most 43 bytes, its token
+/// the one the boot draw's key gives the connection ID; one of 21 bytes, or a long header, gets nothing.
+#[test]
+fn unknown_connection_gets_a_reset() {
+    let mut r = Rig::new();
+    let mut pool = [0u8; RAND_POOL];
+    r.io.draws = 0;
+    r.io.random(&mut pool);
+    let cid = [0x77u8; 8];
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &pool[48..64]);
+    let mac = ring::hmac::sign(&key, &cid);
+    for (n, want) in [(22, 21), (43, 42), (44, 43), (1200, 43)] {
+        let out = r.exchange(addr(9), vec![short(&cid, n)]);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].len(), out[0][0] & 0xc0), (want, 0x40));
+        assert_eq!(&out[0][want - 16..], &mac.as_ref()[..16]);
+    }
+    assert!(r.exchange(addr(9), vec![short(&cid, 21)]).is_empty());
+    let mut long = short(&cid, 1200);
+    long[..15].copy_from_slice(&[0xe0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0]);
+    assert!(r.exchange(addr(9), vec![long]).is_empty());
+}
+
+/// The reset for a dropped connection carries the token the connection issued with the ID, so its client knows it; while the
+/// connection lives a packet to any ID it issued, retired ones included, gets no reset.
+#[test]
+fn dropped_connection_is_reset_with_the_issued_token() {
+    let mut r = Rig::new();
+    let (from, mut c) = (addr(50001), Client::new());
+    let mut ids = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut Vec::new());
+    for _ in 0..3 {
+        let ds = c.datagrams(Some(vec![Frame::Ping]));
+        for d in r.exchange(from.clone(), ds) {
+            for (_, fs) in c.absorb(&d) {
+                for f in fs {
+                    if let Frame::NewConnectionId { seq, cid, reset_token, .. } = f {
+                        ids.push((seq, cid, reset_token));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(ids.len(), 3);
+    let ds = c.datagrams(Some(vec![Frame::RetireConnectionId(ids[0].0)]));
+    r.exchange(from.clone(), ds);
+    for (_, cid, token) in &ids {
+        let out = r.exchange(from.clone(), vec![short(cid, 100)]);
+        assert!(out.iter().all(|d| !d.ends_with(token)));
+    }
+    for _ in 0..3 {
+        r.io.now += 60_000_000;
+        r.exchange(from.clone(), vec![]);
+    }
+    for (_, cid, token) in &ids {
+        let out = r.exchange(from.clone(), vec![short(cid, 100)]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].len(), 43);
+        assert!(out[0].ends_with(token));
+    }
+}
+
 /// Turns until the server waits with nothing due, then returns that wait's deadline.
 fn sleep_deadline(r: &mut Rig) -> Option<u64> {
     let n = r.io.waits.len();
@@ -1110,7 +1180,7 @@ fn sleep_deadline(r: &mut Rig) -> Option<u64> {
     panic!("the server never waited");
 }
 
-/// A datagram for no connection costs one turn that sends nothing and touches no connection, and a datagram
+/// A datagram for no connection costs one turn that sends one Stateless Reset and touches no connection, and a datagram
 /// for one connection leaves the other alone.
 #[test]
 fn datagram_touches_only_its_connection() {
@@ -1128,7 +1198,9 @@ fn datagram_touches_only_its_connection() {
         let waits = r.io.waits.len();
         r.io.inq.push_back((junk, a.clone()));
         r.turn();
-        assert!(r.io.inq.is_empty() && r.io.out.is_empty() && r.io.waits.len() == waits);
+        assert!(r.io.inq.is_empty() && r.io.waits.len() == waits);
+        let out = std::mem::take(&mut r.io.out);
+        assert!(out.len() == 1 && out[0].0.len() == 43 && out[0].1.b == a.b);
     }
     // no timer moved
     assert_eq!(sleep_deadline(&mut r), before);

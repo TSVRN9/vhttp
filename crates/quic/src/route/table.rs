@@ -179,24 +179,24 @@ proof fn lemma_remove_budget(n: nat, k: nat)
         k <= n,
         k <= 816,
     ensures
-        24_628 + k * c_tokdrain() <= x_route_remove(n),
+        77_716 + k * c_tokdrain() <= x_route_remove(n),
 {
     lemma_conn_cost_values();
-    assert(PER_CONN == 5);
+    assert(PER_CONN == 17);
     assert(MAX_TOKENS / MAX_CONNS == 8) by (compute);
     let l = log2(n + 1);
     assert(x_route_op(n) == 1024 * 20 * (2 * l + 2) + 65536);
-    assert(x_route_remove(n) == 14 * x_route_op(n));
+    assert(x_route_remove(n) == 26 * x_route_op(n));
     if k >= 256 {
         reveal_with_fuel(pw2, 9);
         lemma_log2_ge(n + 1, 8);
-        assert(24_628 + k * 4160 <= 14 * (1024 * 20 * (2 * l + 2) + 65536)) by (nonlinear_arith)
+        assert(77_716 + k * 4160 <= 26 * (1024 * 20 * (2 * l + 2) + 65536)) by (nonlinear_arith)
             requires
                 l >= 8,
                 k <= 816,
         ;
     } else {
-        assert(24_628 + k * 4160 <= 14 * (1024 * 20 * (2 * l + 2) + 65536)) by (nonlinear_arith)
+        assert(77_716 + k * 4160 <= 26 * (1024 * 20 * (2 * l + 2) + 65536)) by (nonlinear_arith)
             requires
                 l >= 0,
                 k < 256,
@@ -734,6 +734,7 @@ impl RouteTable {
         true
     }
 
+    #[verifier::spinoff_prover]
     fn add_tok_op(&mut self, c: ConnId, t: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
             old(self).inv(),
@@ -780,6 +781,7 @@ impl RouteTable {
         true
     }
 
+    #[verifier::spinoff_prover]
     fn rem_tok_op(&mut self, c: ConnId, t: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
             old(self).inv(),
@@ -1146,6 +1148,14 @@ impl RouteApi for RouteTable {
         lemma_nod3(self.tidx);
         lemma_nod3(self.tbc);
         lemma_conn_nodes(self.conns, v);
+        // The nodes at the caps: 3 * 1734 + 6 * 816 + 102 * 52 = 15,402, 64 bytes each.
+        let c = seq(self.conns).len();
+        assert(c * (1 + 3 * PER_CONN) <= 102 * 52) by (nonlinear_arith)
+            requires
+                c <= 102,
+                PER_CONN == 17,
+        ;
+        assert(self.mem_len() <= 64 * 15_402 + TABLE_BYTES);
     }
 
     fn new(key: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: Self) {

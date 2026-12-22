@@ -1,7 +1,8 @@
 //! The datagram unit (T1, T6; UNITS-2): the route over the table as it was decides the branch (`dispatch_ok`):
 //! delivered to its connection on its path (a new one recorded, or dropped when every path holds another address,
 //! aud-s6), a client Initial by its admission (`initial_ok`: a new connection, a Retry sent, or nothing), a Version
-//! Negotiation answer sent, a reset candidate handed to its connection, or nothing.
+//! Negotiation answer sent, a reset candidate handed to its connection, or a Stateless Reset sent
+//! or nothing (`unmatched_ok`).
 use vstd::array::array_as_slice;
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
@@ -21,7 +22,7 @@ use super::draw::*;
 #[allow(unused_imports)]
 use super::routes::*;
 #[cfg(verus_keep_ghost)]
-use super::tail_view::lemma_slot_hs;
+use super::tail_view::{lemma_slot_at, lemma_slots_at};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use quic::admission::{initial_parts, retry_params, InitialParts};
@@ -33,10 +34,12 @@ use quic::h3s_event::AppEvent;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
+use quic::conn::RAND_LEN;
 use quic::path::MAX_PATHS;
 use quic::route::{ConnId, Route, MAX_CONNS};
 use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
+use tls::codes::TLS_RAND_LEN;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_rand;
 
@@ -64,6 +67,24 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     }
 }
 
+/// What `unmatched` ticks: `quic::stateless::ResetKey::answer`'s work, and its bytes sent.
+pub const X_RESET: u64 = 0x800;
+
+/// The reset key is in no CID range of the random input (N9).
+proof fn lemma_keyed_ranges(r: SpecRand, key: Seq<u8>)
+    requires
+        r.conn.len() == RAND_LEN,
+        key.len() == 16,
+    ensures
+        rand_ranges(rand_keyed(r, key)) == rand_ranges(r),
+{
+    let k = rand_keyed(r, key);
+    assert forall|m: int| 0 <= m < 4 implies part_ranges(k.conn)[m] == part_ranges(r.conn)[m] by {
+        assert(k.conn.subrange(24 * m, 24 * m + 8) =~= r.conn.subrange(24 * m, 24 * m + 8));
+    }
+    assert(part_ranges(k.conn) =~= part_ranges(r.conn));
+}
+
 /// `finish`'s premise on the keys a new connection may route by: the pool's ranges and the client's own DCID (N9, N11).
 proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
     v0: SpecServer,
@@ -79,7 +100,8 @@ proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
         routes_ok::<S>(v0.slots, v0.route),
         !v0.slots.contains_key(c),
         route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
-        accepted_ok(d, 0, now, rand_of(pool), tp, Some(q), ev),
+        accepted_ok(d, 0, now, rand_keyed(rand_of(pool), v0.cfg.reset_key), tp, Some(q), ev),
+        v0.cfg.reset_key.len() == 16,
         pool.len() == RAND_POOL,
         fresh_pool(pool, v0.route, draw_od(v0.route, d)),
     ensures
@@ -87,8 +109,10 @@ proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
 {
     let od0 = initial_od(d)->Some_0;
     let ks = rand_ranges(rand_of(pool)).push(od0);
-    S::lemma_issues(arbitrary(), q, d, 0, now, rand_of(pool), arbitrary(), ev, arbitrary(), tp, arbitrary(), arbitrary());
-    S::lemma_routed(arbitrary(), q, arbitrary(), d, 0, now, rand_of(pool), arbitrary(), ev, arbitrary(), tp, arbitrary(),
+    let rk = rand_keyed(rand_of(pool), v0.cfg.reset_key);
+    lemma_keyed_ranges(rand_of(pool), v0.cfg.reset_key);
+    S::lemma_issues(arbitrary(), q, d, 0, now, rk, arbitrary(), ev, arbitrary(), tp, arbitrary(), arbitrary());
+    S::lemma_routed(arbitrary(), q, arbitrary(), d, 0, now, rk, arbitrary(), ev, arbitrary(), tp, arbitrary(),
         arbitrary());
     lemma_od_fresh(d, v0.route);
     lemma_ks_pool(pool, v0.route, initial_od(d), rand_ranges(rand_of(pool)));
@@ -291,7 +315,60 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     self.no_slot(Ghost(recv))
                 }
             },
-            Route::Drop => self.no_slot(Ghost(recv)),
+            Route::Drop => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+        }
+    }
+
+    /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
+    /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's TLS bytes, which this unit draws
+    /// nothing else from.
+    #[verifier::spinoff_prover]
+    fn unmatched<I: Io>(
+        &mut self,
+        d: &[u8],
+        from: Addr,
+        now: u64,
+        rnd: &[u8; RAND_POOL],
+        io: &mut I,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Drop,
+            d@.len() <= MAX_RECV,
+            old(b).n() >= X_RESET,
+        ensures
+            final(self).inv(),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            old(b).n() - final(b).n() <= X_RESET,
+    {
+        let ghost v0 = self.v@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
+        let bits = slice_subrange(array_as_slice(rnd), 3 * RAND_LEN, 3 * RAND_LEN + TLS_RAND_LEN);
+        let (a, Ghost(w)) = self.rst.answer(d, bits);
+        tick(Tracked(b), X_RESET);
+        assert(w <= X_RESET);
+        proof {
+            assert(bits@ =~= rand_of(rnd@).tls);
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            if quic::stateless::rfc_reset_dcid(d@) is Some {
+                lemma_slots_at(v0);
+                lemma_unissued::<S>(v0, d@);
+            }
+        }
+        match a {
+            None => self.no_slot(Ghost(recv)),
+            Some(p) => {
+                let ok = io.send(p.as_slice(), from);
+                let ghost h = recv.push(Ev::Sent { now, to: from, bytes: p@, ok });
+                proof {
+                    assert(h.take(v0.hist.len() as int) =~= v0.hist);
+                    assert(h.take(recv.len() as int) =~= recv);
+                }
+                self.no_slot(Ghost(h))
+            },
         }
     }
 
@@ -315,7 +392,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
-            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).rst == a.rst && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
@@ -353,8 +430,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
+            quictls::api::lemma_accept_kept(q0, g.q.view());
+            lemma_slot_at(v0, cc, g.q.view());
             assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
                 assert(q0 == v0.slots[cc].q);
                 S::lemma_routed(q0, g.q.view(), arbitrary(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@,
@@ -389,7 +466,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(a.inv() && c < MAX_CONNS);
             assert(self.slots@ == a.slots@.update(c as int, None));
-            assert(self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.route == a.route && self.timers == a.timers);
+            assert(self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.rst == a.rst && self.route == a.route && self.timers == a.timers);
             assert(self.v == a.v);
             assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
             assert(self.free.wf() && self.free.cap() == MAX_CONNS);
@@ -749,7 +826,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             return r;
         }
         let c = self.free_slot(Tracked(b));
-        let rr = pool_rand(rnd);
+        let rr = pool_rand_keyed(rnd, self.rst.bytes());
         proof {
             lemma_q_le(d@.len() as nat, d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat, 0);
         }
@@ -767,7 +844,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 drop_events(ev, QS_EV_CAP, Tracked(b));
                 self.give_back(c, Ghost(a), Tracked(b));
                 proof {
-                    assert(accepted_ok(d@, 0, now, rand_of(rnd@), tpg, None, ev@));
+                    assert(accepted_ok(d@, 0, now, rand_keyed(rand_of(rnd@), v0.cfg.reset_key), tpg, None, ev@));
                 }
                 self.no_slot(Ghost(recv))
             },
@@ -781,7 +858,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& c < MAX_CONNS
         &&& !a.v@.slots.contains_key(c)
         &&& self.slots@ == a.slots@
-        &&& self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm
+        &&& self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.rst == a.rst
         &&& self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
         &&& self.free.wf() && self.free.cap() == MAX_CONNS
@@ -873,7 +950,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             q.wf(),
             ev.wf(),
             ev.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
-            accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(q.view()), ev@),
+            accepted_ok(d@, 0, now, rand_keyed(rand_of(pool), a.v@.cfg.reset_key), tpg, Some(q.view()), ev@),
+            a.v@.cfg.reset_key.len() == 16,
             pool.len() == RAND_POOL,
             fresh_pool(pool, a.v@.route, draw_od(a.v@.route, d@)),
             old(b).n() >= x_finish(),
@@ -896,7 +974,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             S::lemma_paths(g.q.view(), g.q.view(), 0);
-            quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
+            quictls::api::lemma_accept_kept(g.q.view(), g.q.view());
+            lemma_rand_keyed(rand_of(pool), v0.cfg.reset_key);
+            assert(slot_at(v0.cfg.reset_key, sl));
             assert(addrs_ok(g.addrs, sl.addrs));
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(!handshakes(v0).contains(cc));
@@ -906,7 +986,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            assert(accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(s1.slots[cc].q), ev@));
+            assert(accepted_ok(d@, 0, now, rand_keyed(rand_of(pool), v0.cfg.reset_key), tpg, Some(s1.slots[cc].q), ev@));
             assert(accepted(v0, d@, from, now, rand_of(pool), s1));
             assert(admitted_ok(v0, s1));
         }
@@ -974,8 +1054,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::lemma_paths(q0, g.q.view(), 0);
             g.q.lemma_wf();
             assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
+            quictls::api::lemma_accept_kept(q0, g.q.view());
+            lemma_slot_at(v0, cc, g.q.view());
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             assert(slot_ok(a.slots@[c as int]->Some_0, s0));

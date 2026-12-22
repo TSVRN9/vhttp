@@ -863,7 +863,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16]);
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -943,6 +943,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lc_closed, idle }, ..z };
     proof {
+        local_cids.lemma_wf();
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();
@@ -1203,7 +1204,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16]);
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1336,6 +1337,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     };
     let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
+        local_cids.lemma_wf();
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();

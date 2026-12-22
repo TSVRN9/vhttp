@@ -22,11 +22,12 @@ verus! {
 pub type ConnId = u64;
 
 // The CID table's capacity (a `byteq::avl` trie, route/table.rs; lookups are O(log n), not a scan).
-pub const MAX_TABLE: usize = 512;
+pub const MAX_TABLE: usize = 1734;
 
-/// The entries one connection may hold: `ISSUE_CAP_ACTIVE` active CIDs plus the client's
-/// original DCID while its Initial space is live.
-pub const PER_CONN: usize = ISSUE_CAP_ACTIVE as usize + 1;
+/// The entries one connection may hold: every CID it issues, `ISSUE_CAP_LIFETIME` at most, plus the client's
+/// original DCID while its Initial space is live. A retired CID keeps its entry while the connection lives, so a
+/// packet to it is never answered with a Stateless Reset (conn/cid_route.rs).
+pub const PER_CONN: usize = ISSUE_CAP_LIFETIME + 1;
 
 /// The connections the table admits: `MAX_TABLE / PER_CONN`, so `MAX_CONNS * PER_CONN <=
 /// MAX_TABLE`.
@@ -38,7 +39,7 @@ pub const MAX_CONNS: usize = 102;
 // One token-trie entry per used peer CID (route/table.rs: a `byteq::avl` trie keyed by `crypto::siphash::token_key`).
 pub const MAX_TOKENS: usize = MAX_CONNS * PEER_CID_CAP as usize;
 
-/// A change a connection asks of the table: our CIDs it issued or retired, and the peer's
+/// A change a connection asks of the table: our CIDs it issued, the original DCID it no longer uses, and the peer's
 /// reset tokens it learned or dropped.
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum CidUpdate {
@@ -313,7 +314,8 @@ pub open spec fn reset_of(d: Seq<u8>, t: SpecTable) -> Option<ConnId> {
 ///    (§6, §5.2.2);
 /// 5. anything else is dropped: sub-1200 unsupported versions and Initials, unknown
 ///    Handshake and 0-RTT packets, unmatched short headers, and Initials when the table is
-///    full (we do not send §5.2.2's CONNECTION_REFUSED, a SHOULD).
+///    full (we do not send §5.2.2's CONNECTION_REFUSED, a SHOULD). A dropped datagram with a
+///    short header may be answered with a Stateless Reset (`stateless::rfc_reset_answer`).
 pub open spec fn rfc_route(d: Seq<u8>, t: SpecTable) -> SpecRoute {
     let h = rfc_header(d, LOCAL_CID_LEN as nat);
     if header_owner(h, t) is Some {
@@ -330,31 +332,24 @@ pub open spec fn rfc_route(d: Seq<u8>, t: SpecTable) -> SpecRoute {
     }
 }
 
-// We never send a Stateless Reset (stateless.rs), so neither a load balancer nor a shared
-// static key can turn this server into a reset oracle.
+// The static key is drawn by this process at start and never leaves it (shell's `Server::boot`), so no other instance
+// makes a token of ours, however a load balancer spreads the packets.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.3
 //= type=exception
-//= reason=We never send a Stateless Reset.
+//= reason=No instance shares our static key: each process draws its own at start (Server::boot), so a packet sent to the wrong server gets a reset with a token its client does not know.
 //# Server deployments that use this simple form of load balancing MUST
 //# avoid the creation of a stateless reset oracle; see Section 21.11.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.11
 //= type=exception
-//= reason=No static key: our reset tokens are random per CID (cid.rs issue), and we never send a Stateless Reset.
+//= reason=No endpoint shares our static key: each process draws its own at start (Server::boot).
 //# To defend
 //# against this style of denial of service, endpoints that share a
 //# static key for stateless resets (see Section 10.3.2) MUST be arranged
 //# so that packets with a given connection ID always arrive at an
 //# instance that has connection state, unless that connection is no
 //# longer active.
-//
-//= https://www.rfc-editor.org/rfc/rfc9000#section-21.11
-//= type=exception
-//= reason=We never send a Stateless Reset.
-//# More generally, servers MUST NOT generate a stateless reset if a
-//# connection with the corresponding connection ID could be active on
-//# any endpoint using the same static key.
 
 // =============================================================================
 // Table proofs

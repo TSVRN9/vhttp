@@ -515,6 +515,7 @@ impl Connection {
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
+                self.local_cids.key_spec() == old(self).local_cids.key_spec(),
                 self.wf(),
                 self.out_log() == old(self).out_log(),
                 self.frames_kept(*old(self)),
@@ -531,7 +532,7 @@ impl Connection {
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
-            let ghost a0 = self.local_cids.active_spec();
+            proof { self.local_cids.lemma_wf(); }
             if self.local_cids.issue(s, limit, Tracked(bud)) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
@@ -549,7 +550,7 @@ impl Connection {
                         =~= g0.subrange(self.add_mark@ as int, g0.len() as int).push(x));
                     // N11: the new CID put in use.
                     super::cid_route::lemma_route_issue(self.routed_g@, self.dirty_g@ == 0, l0, self.live_i,
-                        self.ids@.odcid, a0, self.local_cids.active_spec(), self.cid_updates@.last());
+                        self.ids@.odcid, g0, self.issued_g@, self.cid_updates@.last());
                 }
             }
             i += 1;
@@ -1018,6 +1019,8 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            final(self).local_cids.key_spec() == old(self).local_cids.key_spec(),
+            final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
             done_kept(old(self).hs_done, final(self).hs_done),
             final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
             final(self).wf(),

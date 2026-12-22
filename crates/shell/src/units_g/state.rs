@@ -15,6 +15,7 @@ use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
 use quic::admission::RetryKey;
+use quic::stateless::ResetKey;
 #[allow(unused_imports)]
 use quic::api::p10a::AdmissionApi;
 use loader::load::names::Names;
@@ -61,6 +62,9 @@ pub struct UnitsG<'a, S, R> {
     pub handler: StaticHandler,
     /// The Retry token key and the admission decision (`AdmissionApi`).
     pub adm: RetryKey,
+    /// The static key of the stateless reset tokens: each connection is given it at `accept`, and the resets for the
+    /// datagrams no connection owns are made with it (`unmatched_ok`).
+    pub rst: ResetKey,
     /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
     pub names: Names,
     pub v: Ghost<SpecServer>,
@@ -291,6 +295,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.tp == self.v@.cfg.params
         &&& quic::tp::tp_cids_ok(self.tp@)
         &&& self.adm.key() == self.v@.cfg.retry_key
+        &&& self.rst.key() == self.v@.cfg.reset_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
@@ -333,7 +338,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
             z.names == a.names,
-            z.tp == a.tp && z.adm == a.adm,
+            z.tp == a.tp && z.adm == a.adm && z.rst == a.rst,
             z.v@.cfg == a.v@.cfg,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),

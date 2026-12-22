@@ -24,7 +24,7 @@ use quic::api_spec::p10a::{
 #[allow(unused_imports)]
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{accept_kept, hs_open};
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server_api::SendError;
@@ -39,6 +39,8 @@ use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
 use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -55,13 +57,14 @@ use loader::load::names::{covers, spec_names};
 pub use loader::Addr;
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
-/// accepted connection gets, `tp_for`), their encoding (what TLS sends; `SpecTls::cfg`/`tp`), and the Retry token key
-/// (`Server::boot` draws it; every unit keeps it, `units_frame`).
+/// accepted connection gets, `tp_for`), their encoding (what TLS sends; `SpecTls::cfg`/`tp`), the Retry token key,
+/// and the static key of the stateless reset tokens (`Server::boot` draws both; every unit keeps them, `units_frame`).
 pub struct SpecConfig {
     pub chains: Seq<SpecCertChain>,
     pub params: quic::tp::TransportParams,
     pub tp: Seq<u8>,
     pub retry_key: Seq<u8>,
+    pub reset_key: Seq<u8>,
 }
 
 /// Every `Io` call appends exactly what it saw (§5.3).
@@ -266,20 +269,49 @@ pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     ) && bytes.len() <= d.len()
 }
 
+/// The random input `accept` is given: the draw, with the server's reset key in the bytes the connection takes its own
+/// from (`quictls::api::lemma_accept_kept`; no CID range is among them). So every connection makes its tokens with the
+/// one static key, and the token of a connection ID outlives its connection (RFC 9000 §10.3.2).
+pub open spec fn rand_keyed(rnd: SpecRand, key: Seq<u8>) -> SpecRand {
+    SpecRand {
+        conn: Seq::new(
+            RAND_LEN as nat,
+            |i: int|
+                if 8 <= i < 24 {
+                    key[i - 8]
+                } else {
+                    rnd.conn[i]
+                },
+        ),
+        ..rnd
+    }
+}
+
+/// The key the connection takes is `key`.
+pub proof fn lemma_rand_keyed(rnd: SpecRand, key: Seq<u8>)
+    requires
+        key.len() == RESET_KEY_LEN,
+    ensures
+        rand_keyed(rnd, key).conn.subrange(8, 24) == key,
+{
+    assert(rand_keyed(rnd, key).conn.subrange(8, 24) =~= key);
+}
+
 /// A new slot for client Initial `d` on path 0, its connection `accept`'s; after a Retry its transport parameters name
 /// the original DCID the token carried (`tp_for`, RFC 9000 §7.3).
 pub open spec fn accepted(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     &&& new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })
+    &&& old.cfg.reset_key.len() == RESET_KEY_LEN
     &&& exists|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
         new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
-            && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev) && new.slots[c].addrs
+            && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, Some(new.slots[c].q), ev) && new.slots[c].addrs
             == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(old, new, Some(c))
 }
 
 /// The connection refused `d` (`accept` returned none).
 pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand) -> bool {
     exists|tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accepted_ok(d, 0, now, rnd, tp, None, ev)
+        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accepted_ok(d, 0, now, rand_keyed(rnd, old.cfg.reset_key), tp, None, ev)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
@@ -306,12 +338,77 @@ pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     }
 }
 
+/// No connection of the server's has issued the connection ID `x`.
+pub open spec fn unissued(s: SpecServer, x: Seq<u8>) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> !quictls::api::qs_issued(s.slots[c].q).contains(x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# An endpoint that receives packets that it cannot process sends a
+//# packet in the following layout (see Section 1.3):
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11
+//# A stateless reset MUST NOT be used by an endpoint
+//# that has the state necessary to send a frame on the connection.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.11
+//# More generally, servers MUST NOT generate a stateless
+//# reset if a connection with the corresponding connection ID could be
+//# active on any endpoint using the same static key.
+/// `dispatch_ok`'s clause for a datagram that names no connection and opens none. A Stateless Reset goes out exactly
+/// when the datagram has a short header and at least 22 bytes (`rfc_reset_answer`; what it is, `theorem_reset_answer`):
+/// one datagram to `from`, whose token is the one the static key gives the datagram's Destination Connection ID; no
+/// connection of the server's has issued that ID, retired ones included, and no other process has the key. No state
+/// moves.
+pub open spec fn unmatched_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& match rfc_reset_answer(old.cfg.reset_key, d, rnd.tls) {
+        Some(p) => {
+            &&& unissued(old, rfc_reset_dcid(d)->Some_0)
+            &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+            &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == p
+        },
+        None => new.hist == recv,
+    }
+}
+
+/// A client knows the token of a reset it is sent: when `q`, a connection of the server's (`slot_at`), had issued the
+/// connection ID the datagram names, its `i`th, the reset's last 16 bytes are the token that ID was issued with.
+pub proof fn theorem_reset_known(q: SpecQuicServer, key: Seq<u8>, d: Seq<u8>, r: Seq<u8>, i: int)
+    requires
+        quictls::api::qs_resets_with(q, key),
+    ensures
+        issued_tail(q, d, rfc_reset_answer(key, d, r), i),
+{
+    if let Some(p) = rfc_reset_answer(key, d, r) {
+        let e = q.v_conn_spec().cids.local_cids.ever_spec();
+        if 0 <= i < e.len() {
+            quictls::api::lemma_issued_token(q, key, i);
+            quic::stateless::lemma_reset_token_len(key, rfc_reset_dcid(d)->Some_0);
+            assert(p.subrange(p.len() - 16, p.len() as int) =~= quic::stateless::rfc_reset_token(
+                key,
+                rfc_reset_dcid(d)->Some_0,
+            ));
+        }
+    }
+}
+
+/// `theorem_reset_known`'s statement for the reset `a` answering `d`.
+pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>, i: int) -> bool {
+    let e = q.v_conn_spec().cids.local_cids.ever_spec();
+    a matches Some(p) ==> 0 <= i < e.len() && e[i].0@ == rfc_reset_dcid(d)->Some_0 ==> p.subrange(
+        p.len() - 16,
+        p.len() as int,
+    ) == e[i].1@
+}
+
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
 /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
-/// - Drop: nothing.
+/// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
 pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
@@ -340,11 +437,11 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+            ) && h3s_held_ok(new.slots[c].q.h3s) && accept_kept(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
-        SpecRoute::Drop => units_frame(old, new, None) && new.slots == old.slots && new.hist == recv,
+        SpecRoute::Drop => unmatched_ok(old, d, from, now, rnd, new),
     }
 }
 
@@ -650,7 +747,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
-        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
+        && h3s_held_ok(b.h3s) && accept_kept(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
 }
@@ -689,7 +786,26 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& forall|c: ConnId| #[trigger] conn_ok(run, c)  // T2-T5
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
-    &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& handshakes_ok(run, units)  // the handshake deadline, the reset tokens
+    &&& resets_known(run, units)  // RFC 9000 §10.3
+}
+
+/// The resets over the run: whatever connection the server has had, at any earlier view, a reset for a connection ID it
+/// issued ends in the token it issued with that ID, so the client can tell it (RFC 9000 §10.3.1).
+#[verifier::opaque]
+pub open spec fn resets_known(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    forall|i: int, j: int, c: ConnId, k: int|
+        #![trigger run[i].slots.contains_key(c), reset_unit(run, units, j, k)]
+        0 <= i <= j < units.len() && run[i].slots.contains_key(c) ==> (reset_unit(run, units, j, k) matches Some((d, a))
+            ==> issued_tail(run[i].slots[c].q, d, a, k))
+}
+
+/// The `j`th unit's datagram and the reset it gets if it names no connection (`unmatched_ok`); `k` only names the entry.
+pub open spec fn reset_unit(run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int) -> Option<(Seq<u8>, Option<Seq<u8>>)> {
+    match units[j] {
+        Unit::Datagram { d, rnd, .. } => Some((d, rfc_reset_answer(run[j].cfg.reset_key, d, rnd.tls))),
+        _ => None,
+    }
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -708,9 +824,17 @@ pub open spec fn requests_ok(run: Seq<SpecServer>) -> bool {
 }
 
 /// Every slot's handshake deadline is `hs_deadline` of the time the slot was made (`started`), whatever its client sent
-/// since: no packet refreshes it.
-pub open spec fn hs_slots(s: SpecServer) -> bool {
-    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> hs_at(s.slots[c])
+/// since: no packet refreshes it. And every connection ID it has issued went out with the token the server's static key
+/// gives it.
+pub open spec fn slots_at(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> slot_at(s.cfg.reset_key, s.slots[c])
+}
+
+/// What a slot keeps from the time it was made: its handshake deadline, and the key of its reset tokens
+/// (`theorem_reset_known`).
+pub open spec fn slot_at(key: Seq<u8>, s: SpecSlot) -> bool {
+    &&& hs_at(s)
+    &&& quictls::api::qs_resets_with(s.q, key)
 }
 
 pub open spec fn hs_at(s: SpecSlot) -> bool {
@@ -732,10 +856,10 @@ pub open spec fn hs_ended(old: SpecServer, now: u64, rnd: SpecRand, new: SpecSer
 }
 
 /// The handshake deadline over the run: a client cannot hold a slot by sending packets without finishing the handshake
-/// (docs/rca/2026-12-22-handshake-no-deadline.md). That the timer is set by then is `units_inv`'s `hs_armed`.
+/// (docs/rca/2026-12-22-handshake-no-deadline.md). That the timer is set by then is `units_inv`'s `slots_inv`.
 #[verifier::opaque]
 pub open spec fn handshakes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
-    &&& forall|i: int| 0 <= i < run.len() ==> #[trigger] hs_slots(run[i])
+    &&& forall|i: int| 0 <= i < run.len() ==> #[trigger] slots_at(run[i])
     &&& forall|i: int|
         #![trigger units[i]]
         0 <= i < units.len() ==> (units[i] matches Unit::Timer { now, rnd } ==> hs_ended(
@@ -772,7 +896,8 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(requests_ok);
     assert(slots_held(s0));
     reveal(handshakes_ok);
-    assert(hs_slots(s0));
+    reveal(resets_known);
+    assert(slots_at(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
@@ -816,7 +941,8 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(requests_ok);
     assert(slots_held(s0));
     reveal(handshakes_ok);
-    assert(hs_slots(s0));
+    reveal(resets_known);
+    assert(slots_at(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
 }
 
@@ -825,8 +951,8 @@ pub proof fn lemma_handshakes_push(run: Seq<SpecServer>, units: Seq<Unit>, u: Un
     requires
         run.len() == units.len() + 1,
         handshakes_ok(run, units),
-        hs_slots(run.last()) ==> hs_slots(new),
-        hs_slots(run.last()) ==> (u matches Unit::Timer { now, rnd } ==> hs_ended(run.last(), now, rnd, new)),
+        slots_at(run.last()) ==> slots_at(new),
+        slots_at(run.last()) ==> (u matches Unit::Timer { now, rnd } ==> hs_ended(run.last(), now, rnd, new)),
     ensures
         handshakes_ok(run.push(new), units.push(u)),
 {
@@ -834,8 +960,8 @@ pub proof fn lemma_handshakes_push(run: Seq<SpecServer>, units: Seq<Unit>, u: Un
     let run2 = run.push(new);
     let units2 = units.push(u);
     let n = units.len() as int;
-    assert(hs_slots(run[n]));
-    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] hs_slots(run2[i]) by {
+    assert(slots_at(run[n]));
+    assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_at(run2[i]) by {
         if i <= n {
             assert(run2[i] == run[i]);
         }
@@ -846,6 +972,31 @@ pub proof fn lemma_handshakes_push(run: Seq<SpecServer>, units: Seq<Unit>, u: Un
     } ==> hs_ended(run2[i], now, rnd, run2[i + 1])) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+}
+
+/// `resets_known` after an observed `Io` event: no datagram is read.
+proof fn lemma_resets_observe(run: Seq<SpecServer>, units: Seq<Unit>, e: Ev, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        resets_known(run, units),
+    ensures
+        resets_known(run.push(new), units.push(Unit::Observe { e })),
+{
+    reveal(resets_known);
+    let run2 = run.push(new);
+    let units2 = units.push(Unit::Observe { e });
+    assert forall|i: int, j: int, c: ConnId, k: int|
+        #![trigger run2[i].slots.contains_key(c), reset_unit(run2, units2, j, k)]
+        0 <= i <= j < units2.len() && run2[i].slots.contains_key(c) implies (reset_unit(run2, units2, j, k) matches Some(
+        (d, a),
+    ) ==> issued_tail(run2[i].slots[c].q, d, a, k)) by {
+        assert(run2[i] == run[i] && run2[j] == run[j]);
+        if j < units.len() {
+            assert(units2[j] == units[j]);
+            assert(run[i].slots.contains_key(c));
+            assert(reset_unit(run2, units2, j, k) == reset_unit(run, units, j, k));
         }
     }
 }
@@ -901,6 +1052,7 @@ pub proof fn lemma_run_observe(
         }
     }
     assert(run_ok(new.hist, cfg, run2, units2));
+    lemma_resets_observe(run, units, e, new);
     assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
         d,
         from,
@@ -1389,6 +1541,22 @@ pub open spec fn spared(p: Seq<u8>, j: int, x: Seq<u8>) -> bool {
     exists|c: int| (c == j || N_RANGES <= c < n_cands()) && #[trigger] cand(p, c) == x
 }
 
+// The other half of the two rules below. A new connection ID is no live connection's, retired ones included (`fresh_pool`: none
+// is in the table, and every issued one is, `unissued`). That it is no dropped connection's either is not proved: the server
+// keeps no list of them, so it rests on `Io::random` not giving the same 8 bytes again (docs/carryovers.tsv sc-reset-cid-reuse).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//= type=exception
+//= reason=Proved against every live connection (fresh_pool); against a dropped one it rests on the draw of 8 random bytes.
+//# This method for
+//# choosing the stateless reset token means that the combination of
+//# connection ID and static key MUST NOT be used for another connection.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//= type=exception
+//= reason=No list of reset connection IDs is kept; a new one is 8 random bytes, so a repeat has chance 2^-64 a draw.
+//# A connection ID from a connection
+//# that is reset by revealing the stateless reset token MUST NOT be
+//# reused for new connections at nodes that share a static key.
 /// The ranges of `p` are fresh: new to the table, not `od`, and pairwise distinct.
 pub open spec fn fresh_pool(p: Seq<u8>, t: SpecTable, od: Option<Seq<u8>>) -> bool {
     forall|j: int|

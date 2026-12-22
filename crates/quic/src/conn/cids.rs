@@ -42,6 +42,11 @@ pub open spec fn c_issue_cids() -> nat {
     4 * (1 + crate::cid::c_lc_issue())
 }
 
+/// `accept`: the two CRYPTO send contexts, the first CID's reset token, the recovery.
+pub open spec fn c_accept() -> nat {
+    2 + crate::stateless::TOKEN_WORK as nat + crate::api::cost::x_rec_new()
+}
+
 /// `on_handshake_complete` when it completes: the Initial and Handshake levels' discards and the CIDs issued.
 pub open spec fn c_complete() -> nat {
     2 * c_disc() + c_issue_cids()
@@ -52,9 +57,9 @@ pub open spec fn c_new_cid() -> nat {
     crate::cid::c_pc_new() + c_rw_stale() + c_owed()
 }
 
-/// `on_cid_frame` on RETIRE_CONNECTION_ID: the CID retired, its routing update, and the CIDs issued in its place.
+/// `on_cid_frame` on RETIRE_CONNECTION_ID: the CID retired and the CIDs issued in its place.
 pub open spec fn c_retire_cid() -> nat {
-    crate::cid::c_lc_retire() + 1 + c_issue_cids()
+    crate::cid::c_lc_retire() + c_issue_cids()
 }
 
 /// `new_cid_frames`: a round per owed NEW_CONNECTION_ID, the last one finding none or no room: the entry's lookup, its
@@ -2079,6 +2084,7 @@ impl Connection {
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
+            c.local_cids.key_spec() == o.local_cids.key_spec(),
             c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
             c.local_cids.max_sent_spec() == o.local_cids.max_sent_spec(),
         ensures
@@ -2199,6 +2205,8 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
         &&& done_kept(o.hs_done, c.hs_done)
+        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

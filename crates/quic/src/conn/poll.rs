@@ -189,7 +189,7 @@ impl Connection {
                 assert(o.wf_cidq());
                 o.local_cids.lemma_wf();
                 lemma_route_poll_conn(o.routed_g@, o.dirty_g@ == 0, updates, o.live_i, o.ids@.odcid,
-                    o.local_cids.active_spec());
+                    o.issued_g@);
             }
             self.lemma_keeps_streams(o);
         }

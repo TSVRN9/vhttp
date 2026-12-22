@@ -176,6 +176,8 @@ impl Connection {
         &&& c.rs.ld().grew(o.rs.ld())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
+        &&& c.local_cids.key_spec() == o.local_cids.key_spec()
+        &&& c.local_cids.ever_spec() == o.local_cids.ever_spec()
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

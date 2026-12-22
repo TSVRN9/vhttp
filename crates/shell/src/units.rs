@@ -55,19 +55,19 @@ pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
         ==> s.backlog.contains(c)
-    &&& hs_armed(s.slots, s.timers)
+    &&& slots_inv(s.cfg.reset_key, s.slots, s.timers)
 }
 
 /// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's
 /// start, and the slot's timer is set no later while the handshake is unfinished, so the timer unit that ends it
-/// (`hs_ended`) is due by then.
+/// (`hs_ended`) is due by then. And its connection makes its reset tokens with the server's `key` (`slot_at`).
 #[verifier::opaque]
-pub open spec fn hs_armed(slots: Map<ConnId, SpecSlot>, timers: Map<ConnId, u64>) -> bool {
-    forall|c: ConnId| #[trigger] slots.contains_key(c) ==> hs_slot_ok(slots[c], c, timers)
+pub open spec fn slots_inv(key: Seq<u8>, slots: Map<ConnId, SpecSlot>, timers: Map<ConnId, u64>) -> bool {
+    forall|c: ConnId| #[trigger] slots.contains_key(c) ==> slot_inv(key, slots[c], c, timers)
 }
 
-pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) -> bool {
-    &&& hs_at(s)
+pub open spec fn slot_inv(key: Seq<u8>, s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) -> bool {
+    &&& slot_at(key, s)
     &&& hs_open(s.q) ==> timers.contains_key(c) && timers[c] <= hs_deadline(s.started)
 }
 
@@ -176,17 +176,18 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
-    /// drawn by `Server::boot` from `Io::random`.
+    /// `key` is the route table's SipHash key (`RouteApi::new`) `rkey` the Retry token key (`AdmissionApi`), and
+    /// `skey` the static key of the stateless reset tokens (RFC 9000 §10.3.2, `quic::stateless::ResetKey`), all drawn by `Server::boot` from `Io::random`.
     fn boot(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
         key: &[u8; 16],
         rkey: [u8; 32],
+        skey: [u8; 16],
         cfg: &'a mut Option<ServerConfig>,
     ) -> (r: Option<Self>)
         ensures
-            r matches Some(u) ==> u.view().cfg.retry_key == rkey@,
+            r matches Some(u) ==> u.view().cfg.retry_key == rkey@ && u.view().cfg.reset_key == skey@,
             r matches Some(u) ==> u.wf() && booted(u.view()),
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
             r matches Some(u) ==> u.view().cfg.chains == config_of(
@@ -348,9 +349,12 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 /// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
 /// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
 /// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
-/// (`sat_QuicServerApi`).
+/// (`sat_QuicServerApi`). `q` makes its reset tokens with the configuration's key, as every connection `accept` makes
+/// does (`quictls::api::lemma_accept_kept`, `rand_keyed`).
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
+    requires
+        quictls::api::qs_resets_with(q, cfg.reset_key),
     ensures
         ({
             let s0 = sat_boot_view(cfg, route);
@@ -413,8 +417,8 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(route_spec(route, Seq::empty()) == quic::route::SpecRoute::Drop) by {
         reveal_with_fuel(quic::header::rfc_header, 1);
     }
-    assert(hs_armed(s0.slots, s0.timers)) by {
-        reveal(hs_armed);
+    assert(slots_inv(s0.cfg.reset_key, s0.slots, s0.timers)) by {
+        reveal(slots_inv);
     }
     assert(units_inv(s0));
     assert(booted(s0));
@@ -430,8 +434,8 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(mem_ok(t));
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
-    assert(hs_armed(t.slots, t.timers)) by {
-        reveal(hs_armed);
+    assert(slots_inv(t.cfg.reset_key, t.slots, t.timers)) by {
+        reveal(slots_inv);
         lemma_unfold_v_hs_dl_spec(q.h3s.conn);
     }
     assert(units_inv(t));
@@ -475,15 +479,15 @@ pub open spec fn sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer) -> Spec
 
 proof fn lemma_sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer)
     requires
-        hs_armed(s.slots, s.timers),
+        slots_inv(s.cfg.reset_key, s.slots, s.timers),
         s.slots.contains_key(c),
-        quictls::api::hs_dl_kept(s.slots[c].q, q1),
+        quictls::api::accept_kept(s.slots[c].q, q1),
     ensures
-        hs_armed(sat_moved(s, c, q1).slots, sat_moved(s, c, q1).timers),
+        slots_inv(s.cfg.reset_key, sat_moved(s, c, q1).slots, sat_moved(s, c, q1).timers),
 {
-    reveal(hs_armed);
+    reveal(slots_inv);
     let t = sat_moved(s, c, q1);
-    assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies hs_slot_ok(t.slots[d], d, t.timers) by {
+    assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies slot_inv(s.cfg.reset_key, t.slots[d], d, t.timers) by {
         assert(s.slots.contains_key(d));
     }
 }
@@ -518,7 +522,7 @@ pub proof fn sat_Units_timer(
     let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
-    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
+    quictls::api::lemma_accept_kept(s.slots[c].q, q1);
     assert(timer_due(s, now));
     assert(timeout_step(s.slots[c].q, now, rand_of(rnd).conn, s2.slots[c].q, ev));
     assert(units_frame(s, s2, Some(c)));
@@ -573,7 +577,7 @@ pub proof fn sat_Units_pump(
     let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
-    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
+    quictls::api::lemma_accept_kept(s.slots[c].q, q1);
     assert(pump_step(s.slots[c].q, now, rand_of(rnd), s2.slots[c].q, ev, prog));
     assert(units_frame(s, s2, Some(c)));
     let u = Unit::Pump { now, rnd: rand_of(rnd) };
