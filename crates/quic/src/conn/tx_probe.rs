@@ -161,6 +161,7 @@ impl Connection {
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
             plain_frames(frames_view(r.0@)),
+            no_new_id(frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
@@ -242,6 +243,7 @@ impl Connection {
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
                 == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
+        hide(ids_of);
         proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.

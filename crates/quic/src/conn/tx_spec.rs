@@ -390,6 +390,47 @@ pub(super) proof fn lemma_ids_out_packet(s0: Seq<(u64, Seq<u8>)>, s: Seq<SpecOut
     lemma_ids_cat(packets_frames(s), v.frames);
 }
 
+/// Packet `p` of space `k` was built, or none: the NEW_CONNECTION_IDs sent went from `s0` to `s1` by its own, and only a
+/// 1-RTT packet has any.
+#[verifier::opaque]
+pub open spec fn ids_added(k: PacketKind, s0: Seq<(u64, Seq<u8>)>, p: Option<SpecOutPacket>, s1: Seq<(u64, Seq<u8>)>) -> bool {
+    &&& !(k is OneRtt) ==> s1 == s0
+    &&& s1 == s0 + match p {
+        Some(p) => ids_of(p.frames),
+        None => Seq::empty(),
+    }
+}
+
+/// `ids_out` over the packets `p0` and `p1`; only a 1-RTT packet of a connection left open (`may`) has any.
+#[verifier::opaque]
+pub open spec fn ids_stepped(may: bool, s0: Seq<(u64, Seq<u8>)>, p0: Seq<SpecOutPacket>, s1: Seq<(u64, Seq<u8>)>, p1: Seq<SpecOutPacket>) -> bool {
+    &&& ids_out(s0, packets_frames(p0), s1, packets_frames(p1))
+    &&& !may ==> s1 == s0
+}
+
+pub(super) proof fn lemma_added_none(k: PacketKind, s0: Seq<(u64, Seq<u8>)>, s1: Seq<(u64, Seq<u8>)>, s: Seq<SpecOutPacket>)
+    requires
+        ids_added(k, s0, None, s1),
+    ensures
+        forall|may: bool| ids_stepped(may, s0, s, s1, s),
+{
+    reveal(ids_added);
+    reveal(ids_stepped);
+    assert(s1 =~= s0);
+    lemma_ids_out_refl(s0, packets_frames(s));
+}
+
+pub(super) proof fn lemma_added_some(k: PacketKind, s0: Seq<(u64, Seq<u8>)>, s1: Seq<(u64, Seq<u8>)>, s: Seq<SpecOutPacket>, v: SpecOutPacket)
+    requires
+        ids_added(k, s0, Some(v), s1),
+    ensures
+        ids_stepped(k is OneRtt, s0, s, s1, s.push(v)),
+{
+    reveal(ids_added);
+    reveal(ids_stepped);
+    lemma_ids_out_packet(s0, s, v);
+}
+
 /// Packets with the same frames.
 pub(super) proof fn lemma_packets_frames_same(a: Seq<SpecOutPacket>, b: Seq<SpecOutPacket>)
     requires
@@ -772,6 +813,7 @@ pub(super) proof fn lemma_plain_start(sf0: Seq<SpecFrame>, sf: Seq<SpecFrame>)
         sf.len() == sf0.len() + 1 ==> sf.last() is Ping,
     ensures
         plain_frames(sf),
+        no_new_id(sf),
 {
 }
 

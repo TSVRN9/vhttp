@@ -6780,6 +6780,11 @@ proof fn lemma_release(s0: Streams, s1: Streams, i: int, ne: Entry)
     lemma_swap(s0, s1, i, ne);
 }
 
+/// The peer's streams opened and the credit given it stand.
+pub(super) open spec fn peer_side_kept(a: StreamIds, b: StreamIds) -> bool {
+    forall|x: bool| #[trigger] b.peer_opened_spec(x) == a.peer_opened_spec(x) && b.peer_credit_spec(x) == a.peer_credit_spec(x)
+}
+
 /// Opening our next unidirectional stream `e` preserves the invariant.
 #[verifier::spinoff_prover]
 proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
@@ -6791,11 +6796,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         s1.ids.local_uni_created_spec(e.id),
         s1.ids.local_uni_spec().used_spec() == e.id / 4 + 1,
         forall|x: u64| #[trigger] s0.ids.local_uni_created_spec(x) ==> s1.ids.local_uni_created_spec(x),
-        forall|b: bool|
-            {
-                &&& #[trigger] s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
-                &&& s1.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b)
-            },
+        peer_side_kept(s0.ids, s1.ids),
         e.recv is None,
         !e.queued,
         !e.released,

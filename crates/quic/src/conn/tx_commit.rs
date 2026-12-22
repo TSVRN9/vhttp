@@ -1215,11 +1215,7 @@ impl Connection {
             r is None ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
-            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
-            final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec() + match r {
-                Some((p, _, _)) => ids_of(p@.frames),
-                None => Seq::empty(),
-            },
+            ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
             r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,
@@ -1266,6 +1262,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(ids_added); }
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, n, now, Tracked(bud)) {

@@ -237,6 +237,7 @@ impl Connection {
     /// `rs_kept` is reflexive.
     pub proof fn lemma_rs_kept_refl(a: Connection)
         ensures
+            Connection::rs_left(a, a),
             Connection::rs_kept(a, a),
     {
     }

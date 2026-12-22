@@ -1163,6 +1163,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(ids_stepped); }
         // The streams' relation passes through unopened (rlimit).
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
@@ -1472,9 +1473,8 @@ impl Connection {
             k is Initial && can_pad ==> left >= MIN_INITIAL_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
-            ids_out(old(self).local_cids.sent_spec(), packets_frames(old(d)@.packets), final(self).local_cids.sent_spec(), packets_frames(final(d)@.packets)),
-            !(k is OneRtt) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
-            !(final(self).phase_spec() is Open) ==> final(self).local_cids.sent_spec() == old(self).local_cids.sent_spec(),
+            ids_stepped(k is OneRtt && final(self).phase_spec() is Open, old(self).local_cids.sent_spec(), old(d)@.packets,
+                final(self).local_cids.sent_spec(), final(d)@.packets),
             final(self).wf(),
             final(self).space_done(o, final(d)@, k, budget, *final(pad), can_pad, *final(n) as int),
             // A packet that elicits nothing is an owed ACK.
@@ -1512,7 +1512,6 @@ impl Connection {
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
         hide(Connection::space_done);
         hide(Connection::built_ok);
-        proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let ghost s = d@.packets;
         proof {
             if k is Initial && can_pad {
@@ -1527,8 +1526,7 @@ impl Connection {
             Some(x) => x,
             None => {
                 proof {
-                    assert(self.local_cids.sent_spec() =~= old(self).local_cids.sent_spec());
-                    lemma_ids_out_refl(self.local_cids.sent_spec(), packets_frames(d@.packets));
+                    lemma_added_none(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d@.packets);
                     Connection::lemma_frame_live(*old(self), *self);
                     self.lemma_none_added(*old(self), o, d@, k, budget, left, room, can_pad, *n, now, *pad);
                 }
@@ -1539,7 +1537,7 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
-            lemma_ids_out_packet(old(self).local_cids.sent_spec(), d0.packets, v);
+            lemma_added_some(k, old(self).local_cids.sent_spec(), self.local_cids.sent_spec(), d0.packets, v);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, budget, *old(pad), *pad, eliciting, can_pad, *n as int);
         }
     }

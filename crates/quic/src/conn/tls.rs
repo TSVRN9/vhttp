@@ -517,6 +517,7 @@ impl Connection {
                 self.paths == old(self).paths,
                 self.lc == old(self).lc,
                 self.clocks_kept(*old(self)),
+                self.local_cids.sent_spec() == old(self).local_cids.sent_spec(),
             decreases 4 - i,
         {
             proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }

@@ -428,6 +428,7 @@ impl Connection {
             old(self).paths.has(q),
             old(self).may_drop(q),
         ensures
+            Connection::ids_kept(*old(self), *final(self)),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
