@@ -1513,15 +1513,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
-        hide(Connection::streams_tx);
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
-        hide(Connection::built_ok);
-        hide(Connection::probe_ready);
-        hide(Connection::stream_fits);
-        hide(Connection::room_after);
-        hide(n_elic);
-        hide(out_packet_sized);
-        hide(packets_len);
         proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let ghost s = d@.packets;
         proof {
@@ -1551,6 +1543,44 @@ impl Connection {
         proof {
             Connection::lemma_tx_levels(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
+        }
+    }
+
+    /// `add_spaces_b` when no space gave a packet: each space was asked in the state `s00` still holds.
+    #[verifier::spinoff_prover]
+    proof fn lemma_spaces_none(s00: Connection, s01: Connection, s02: Connection, s03: Connection, now: u64, budget: int, can_pad: bool)
+        requires
+            s01.tx_kept(s00) && s02.tx_kept(s01) && s03.tx_kept(s02),
+            s01.now == s00.now && s02.now == s01.now && s03.now == s02.now,
+            later(s01.ack_term(PacketKind::Initial), now),
+            later(s02.ack_term(PacketKind::Handshake), now),
+            later(s03.ack_term(PacketKind::OneRtt), now),
+            can_pad ==> !s00.probe_ready(PacketKind::Initial),
+            !s01.probe_ready(PacketKind::Handshake),
+            !s02.probe_ready(PacketKind::OneRtt),
+            s02.stream_fits() ==> s03.owed_clear(),
+            budget == s00.left_for_ack(),
+        ensures
+            s03.tx_kept(s00),
+            s03.acks_later(now),
+            (budget >= MIN_INITIAL_DATAGRAM ==> can_pad) ==> forall|k: PacketKind| !#[trigger] s00.probe_ready(k),
+            s00.stream_fits() ==> s03.owed_clear(),
+    {
+        s03.lemma_no_packet_acks(s01, s02, now);
+        s01.lemma_probe_kept(s00);
+        Connection::lemma_tx_kept_trans(s00, s01, s02);
+        Connection::lemma_tx_kept_trans(s00, s02, s03);
+        s02.lemma_stream_fits_kept(s00);
+        s02.lemma_probe_kept(s00);
+        if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
+            assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
+            assert forall|k: PacketKind| !#[trigger] s00.probe_ready(k) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
         }
     }
 
@@ -1687,23 +1717,7 @@ impl Connection {
         proof {
             if d@.packets.len() == 0 {
                 assert(l0 == 0 && l1 == 0);
-                self.lemma_no_packet_acks(s01, s02, now);
-                s01.lemma_probe_kept(s00);
-                s02.lemma_probe_kept(s01);
-                Connection::lemma_tx_kept_trans(s00, s01, s02);
-                Connection::lemma_tx_kept_trans(s00, s02, *self);
-                s02.lemma_stream_fits_kept(s00);
-                s02.lemma_probe_kept(s00);
-                if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
-                    assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
-                    assert forall|k: PacketKind| !#[trigger] s00.probe_ready(k) by {
-                        match k {
-                            PacketKind::Initial => {},
-                            PacketKind::Handshake => {},
-                            PacketKind::OneRtt => {},
-                        }
-                    }
-                }
+                Connection::lemma_spaces_none(s00, s01, s02, *self, now, budget as int, can_pad);
             }
         }
     }
