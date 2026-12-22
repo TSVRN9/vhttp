@@ -6,7 +6,7 @@ use vstd::prelude::*;
 
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::recovery::{rec_step_add_path, rec_step_discard, rec_step_validated};
+use crate::api::recovery::{rec_step_discard, rec_step_validated};
 use crate::ack::SpecAck;
 use crate::frame::SpecFrame;
 use crate::api_spec::conn_api::SpecRecovery;
@@ -690,7 +690,7 @@ impl Connection {
         requires
             !a.paths.has(cx.path),
             b.paths.has(cx.path),
-            rec_step_add_path(a.rs_view()->0, b.rs_view()->0, path_slot(cx.path)),
+            rec_path_in(a.rs_view()->0, b.rs_view()->0, cx.path),
             b == (Connection { paths: b.paths, rs: b.rs, ..a }),
             forall|q: PathId| q != cx.path ==> #[trigger] b.paths.path(q) == a.paths.path(q),
             c == (Connection { paths: c.paths, ..b }),

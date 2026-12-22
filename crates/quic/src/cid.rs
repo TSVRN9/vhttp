@@ -1821,29 +1821,30 @@ impl PeerCids {
                     s,
                 ),
     {
+        // The callees' contracts and the two lemmas below carry every fact used here.
+        hide(PeerCids::wf_parts);
+        hide(peer_has_seq);
+        hide(peer_has_cid);
+        hide(peer_used);
+        hide(peer_same);
         let ghost e0 = self.active@;
-        let ghost cur0 = self.current;
-        let ghost w = choose|w: int| 0 <= w < e0.len() && same_at(#[trigger] e0[w], seq, c, t);
         self.retire_prefix(k, rpt);
         let ghost e1 = self.active@;
         proof {
             lemma_skip_membership(e0, k as int, rpt, seq, c, t);
-            assert(w >= k) by {
-                if w < k {
-                    assert(e0[w].0 < rpt);
-                }
-            }
-            assert(e1[w - k] == e0[w]);
+            lemma_same_kept(e0, k as int, rpt, seq, c, t);
         }
         self.fix_current();
         proof {
-            let e3 = self.active@;
-            assert(same_at(e3[w - k], seq, c, t));
-            assert(peer_has_seq(e3, cur0) <==> peer_has_seq(e1, cur0));
+            lemma_same_marked(e1, self.active@, seq, c, t);
             assert forall|s: u64|
-                peer_used(e0, s) && peer_has_seq(e3, s) implies peer_used(e3, s) by {
-                assert(peer_has_seq(e0, s));
+                #![trigger peer_used(e0, s)]
+                #![trigger peer_used(self.active@, s)]
+                peer_used(e0, s) && peer_has_seq(self.active@, s) implies peer_used(self.active@, s) by {
+                assert(peer_has_seq(e1, s));
+                assert(peer_used(e1, s));
             }
+            assert(peer_has_seq(self.active@, old(self).current) == peer_has_seq(e1, old(self).current));
         }
     }
 
@@ -2754,6 +2755,35 @@ proof fn lemma_skip_membership(e: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c:
     if k == 0 {
         assert(r =~= e);
     }
+}
+
+/// The exact repeat of a CID stays when the entries below `rpt` go.
+proof fn lemma_same_kept(e: Seq<PeerEntry>, k: int, rpt: u64, seq: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        0 <= k <= e.len(),
+        forall|j: int| 0 <= j < k ==> (#[trigger] e[j]).0 < rpt,
+        rpt <= seq,
+        peer_same(e, seq, c, t),
+    ensures
+        e.skip(k).len() >= 1,
+        peer_same(e.skip(k), seq, c, t),
+{
+    let w = choose|w: int| 0 <= w < e.len() && same_at(#[trigger] e[w], seq, c, t);
+    assert(w >= k);
+    assert(e.skip(k)[w - k] == e[w]);
+}
+
+/// Used marks do not change what CID an entry is.
+proof fn lemma_same_marked(a: Seq<PeerEntry>, b: Seq<PeerEntry>, seq: u64, c: Seq<u8>, t: Seq<u8>)
+    requires
+        b.len() == a.len(),
+        forall|i: int| 0 <= i < b.len() ==> (#[trigger] b[i]).0 == a[i].0 && b[i].1 == a[i].1 && b[i].2 == a[i].2,
+        peer_same(a, seq, c, t),
+    ensures
+        peer_same(b, seq, c, t),
+{
+    let w = choose|w: int| 0 <= w < a.len() && same_at(#[trigger] a[w], seq, c, t);
+    assert(same_at(b[w], seq, c, t));
 }
 
 /// The entries of `e.insert(pos, x)`, by index.

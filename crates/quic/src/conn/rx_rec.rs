@@ -29,7 +29,7 @@ use crate::ack::SpecAck;
 use crate::ack::ack_contains;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::recovery::{
-    rec_step_add_path, rec_step_discard, rec_step_loss_time, rec_step_newly, rec_step_push, rec_step_sample,
+    rec_step_discard, rec_step_loss_time, rec_step_newly, rec_step_push, rec_step_sample,
     rec_step_validated,
 };
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
@@ -40,7 +40,8 @@ verus! {
 
 /// One recovery event of a datagram's processing.
 pub enum RxRecEv {
-    /// The datagram's path `q`, new to the connection, gets its slot.
+    /// The datagram's path `q`, new to the connection, gets its slot: a free one, or an evicted path's
+    /// (`api_spec::evict::rec_path_in`).
     AddPath(PathId),
     /// The Initial space is discarded (RFC 9001 §4.9.1), once Handshake packet `i` is recorded.
     DiscardInitial(nat),
@@ -225,7 +226,7 @@ pub open spec fn rx_rec_ev_ok(
     mad: u64,
 ) -> bool {
     match e {
-        RxRecEv::AddPath(q) => q == path && rec_step_add_path(o, n, crate::api_spec::evict::path_slot(q)),
+        RxRecEv::AddPath(q) => q == path && crate::api_spec::evict::rec_path_in(o, n, q),
         // `nodes`: the Initial store's records. Tie: `RecSpaces::discard_b`'s `rec_step_discard(.., store(k).ents().len())`.
         RxRecEv::DiscardInitial(i) => i < packets.len() && packets[i as int].kind is Handshake
             && exists|nodes: nat| #[trigger] rec_step_discard(o, n, PacketKind::Initial, nodes),

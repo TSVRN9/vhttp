@@ -10,7 +10,7 @@ use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::evict::{path_id_max, path_slot, slot_free};
+use crate::api_spec::evict::{path_id_max, path_slot, paths_replace, slot_free};
 use crate::amp::*;
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -460,10 +460,15 @@ impl Paths {
     }
 
     /// `insert` takes `id`: its slot is free and was never used under `id` or a larger ID.
-    pub closed spec fn fresh_id(&self, id: PathId) -> bool {
+    pub open spec fn fresh_id(&self, id: PathId) -> bool {
         &&& id <= path_id_max()
         &&& slot_free(*self, path_slot(id))
-        &&& self.next@[path_slot(id) as int] <= id
+        &&& self.next_id(path_slot(id)) <= id
+    }
+
+    /// Slot `s` (below `MAX_PATHS`) takes no ID below this: one past the last it had, 0 before any.
+    pub closed spec fn next_id(&self, s: PathId) -> PathId {
+        self.next@[s as int]
     }
 
     pub open spec fn amp_trace(&self, id: PathId) -> Seq<AmpEv> {
@@ -537,6 +542,8 @@ impl Paths {
         &&& forall|q: PathId| #[trigger] self.retired@.contains_key(q) ==> !self.has(q) && path_ok(self.retired@[q])
             && self.retired@[q].id == q
         &&& forall|q: PathId| #[trigger] self.ever(q) ==> q < self.next@[path_slot(q) as int] || q == u64::MAX
+        // A live path's ID is its slot's latest, so the next one is free once it leaves (`replace_path`).
+        &&& forall|q: PathId| #[trigger] self.has(q) ==> self.next@[path_slot(q) as int] <= q + 1
         &&& forall|p: PathId, q: PathId| #[trigger] self.has(p) && #[trigger] self.has(q) && path_slot(p) == path_slot(q) ==> p == q
     }
 
@@ -605,6 +612,7 @@ impl Paths {
             self.wf(),
         ensures
             self.ids().len() <= MAX_PATHS,
+            self.ids().no_duplicates(),
             self.has(self.active_spec()),
             self.last_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p)),
             self.prev_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p))
@@ -926,6 +934,7 @@ impl Paths {
             r.last_validated_spec() is None,
             r.hist_spec() == Seq::<PathId>::empty(),
             r.path(first) == fresh_path(first),
+            forall|s: PathId| s < MAX_PATHS && s != path_slot(first) ==> #[trigger] r.next_id(s) == 0,
     {
         let mut paths = Vec::new();
         paths.push(Paths::fresh(first));
@@ -1032,6 +1041,11 @@ impl Paths {
                 &&& forall|q: PathId| q != id ==> #[trigger] final(self).path(q) == old(self).path(
                     q,
                 )
+                &&& forall|s: PathId| s < MAX_PATHS ==> #[trigger] final(self).next_id(s) == if s == path_slot(id) {
+                    (id + 1) as u64
+                } else {
+                    old(self).next_id(s)
+                }
             },
             !ok ==> *final(self) == *old(self),
     {
@@ -1179,6 +1193,7 @@ impl Paths {
         ensures
             old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
+            final(self).next == old(self).next,
             final(self).ids() == old(self).ids().remove(i as int),
             !final(self).has(old(self).ids()[i as int]),
             final(self).active_spec() == old(self).active_spec(),
@@ -1215,6 +1230,54 @@ impl Paths {
                 }
             }
         }
+    }
+
+    /// The path of a new address, `v + MAX_PATHS`, replaces the evictable path `v` in its slot. O(MAX_PATHS).
+    #[verifier::spinoff_prover]
+    pub fn replace_path(&mut self, v: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            crate::api_spec::p10a::evict_ok(*old(self), v),
+            v + MAX_PATHS <= path_id_max(),
+            old(b).n() >= c_replace_path(),
+        ensures
+            old(b).n() - final(b).n() <= c_replace_path(),
+            final(self).wf(),
+            paths_replace(*old(self), *final(self), v),
+            final(self).retired_spec() == old(self).retired_spec().insert(v, old(self).path(v)),
+            forall|p: PathId| #[trigger] final(self).ever(p) == (old(self).ever(p) || p == v + MAX_PATHS),
+    {
+        let ghost a = *self;
+        let ghost q = (v + MAX_PATHS) as u64;
+        tick(Tracked(b), 2 * MAX_PATHS as u64);
+        let i = self.find(v);
+        proof {
+            self.lemma_wf();
+            assert(a.ids()[i as int] == v);
+            assert forall|j: int| 0 <= j < a.ids().len() && #[trigger] a.ids()[j] == v implies j == i by {
+                a.lemma_index(j);
+                a.lemma_index(i as int);
+            }
+            assert(a.ids().index_of(v) == i);
+            assert(path_slot(q) == path_slot(v)) by {
+                assert((v + 4) % 4 == v % 4) by (nonlinear_arith);
+            }
+            assert(!a.ever(q)) by {
+                assert(a.next@[path_slot(v) as int] <= v + 1);
+            }
+        }
+        self.evict_at(i, Tracked(b));
+        let ghost e = *self;
+        proof {
+            assert(!e.has(q) && !e.ever(q));
+            assert(e.fresh_id(q)) by {
+                assert forall|p: PathId| #[trigger] e.has(p) implies path_slot(p) != path_slot(q) by {
+                    assert(a.has(p) && a.has(v));
+                }
+            }
+        }
+        let ok = self.insert(v + MAX_PATHS as u64);
+        assert(ok);
     }
 
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
@@ -2188,6 +2251,11 @@ impl crate::api::p10a::PathEvictApi for Paths {
         }
         None
     }
+}
+
+/// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), and `evict_at`.
+pub open spec fn c_replace_path() -> nat {
+    2 * MAX_PATHS as nat + c_evict_at()
 }
 
 /// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and

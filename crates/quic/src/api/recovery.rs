@@ -940,8 +940,8 @@ pub trait RecoveryApi: Sized {
             old(b).n() - final(b).n() <= x_rec_new(),
     ;
 
-    /// A path slot for `q` with initial values, when `Paths` adds it (D13; paths never evict, so a slot is never
-    /// reused).
+    /// A path slot for `q` with initial values, when `Paths` adds it (D13). A path that replaces an evicted one
+    /// takes that one's slot by `on_path_validated` instead, which keeps its bytes in flight.
     fn add_path(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

@@ -386,6 +386,8 @@ impl Connection {
             old(self).paths.has(path) || !ok ==> *final(self) == *old(self),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
+                old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
@@ -430,6 +432,8 @@ impl Connection {
             !ok ==> *final(self) == *old(self),
             ok && !old(self).paths.has(path) ==> crate::api::recovery::rec_step_add_path(
                 old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
+                old(self).rs_view()->0, final(self).rs_view()->0, path),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
