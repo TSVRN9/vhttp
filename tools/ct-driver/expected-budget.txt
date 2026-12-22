@@ -65,6 +65,8 @@ cost-rel quic::codec_c::put_u8
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
+cost-rel quic::route::table::vn_part
+cost-rel quic::route::table::vn_write_b
 cost-rel quictls::keys::initial_keys_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
@@ -610,7 +612,6 @@ none quic::route::table::RouteTable::reset_part Unsupported
 none quic::route::table::RouteTable::tok_owner Unsupported
 none quic::route::table::drain_cids Unsupported
 none quic::route::table::drain_toks Unsupported
-none quic::route::table::vn_part UnpaidCycle
 none quic::send_stream::SendStream::ack_piece_b Unsupported
 none quic::send_stream::SendStream::close_slots_b Unsupported
 none quic::send_stream::SendStream::drop_prefix_b Unsupported
