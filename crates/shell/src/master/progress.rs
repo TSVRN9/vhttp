@@ -529,7 +529,7 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         )
         &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, j)
         // every request that is here has its response, unless RFC 9114 has the stream aborted
-        &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) ==> answered(h, cfg, l, a, id)
+        &&& forall|id: u64| (#[trigger] owed_reply(h, cfg, a, id)) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) ==> answered(h, cfg, l, a, id)
         &&& may_answer(h, cfg, l, a) ==> forall|k: PacketKind| !discarded(h, cfg, l, a, k) ==> !#[trigger] owes_probe(a, k)
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of

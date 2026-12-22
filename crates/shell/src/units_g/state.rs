@@ -57,6 +57,8 @@ pub struct UnitsG<'a, S, R> {
     pub adm: RetryKey,
     /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
     pub names: Names,
+    /// The server is stopping: no connection is accepted (`Ev::Stop`).
+    pub stop: bool,
     pub v: Ghost<SpecServer>,
 }
 
@@ -304,6 +306,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn names_ok(&self) -> bool {
         &&& self.names.wf()
         &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.stop == self.v@.stop
         &&& self.names.mem() <= NAMES_MEM
     }
 
@@ -335,8 +338,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
             z.names == a.names,
+            z.stop == a.stop,
             z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
+            z.v@.stop == a.v@.stop,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),
             units_inv(z.v@),

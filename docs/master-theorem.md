@@ -43,9 +43,9 @@ not), **missing**.
 
 | Clause | Spec fn | Rests on (RFC fns) | Needs, from which layer | Area | Status |
 |---|---|---|---|---|---|
-| A1 the requests are those the received bytes encode | `head_on`, `read_ok` | `rfc_request_stream` | quic: what the glue reads of a stream is `bytes_in(frames_in(..))`; h3: the events of all reads are `rfc_request_stream` of the whole | httpgaph3, cl-live | partial |
-| A2 the response is the one RFC 9110 and the configuration give | `reply` | `response_wire` | shell: the answer passed to `respond_step` is `reply(head)` | httpgapsh | missing: `reply` is `spec_answer` of the certificate's names and the request; the relation (`authority_judged`) names only the 421 so far |
-| A3 a stream's bytes are a piece of that response, and nothing else is sent | `answered`, `frame_ok` (Stream) | `response_wire`, `ctrl_preamble` | glue: bytes written = bytes emitted (a ghost the glue no longer keeps); quic: STREAM frames = bytes written | cl-live | missing |
+| A1 the requests are those the received bytes encode | `owed_reply`, `read_ok` | `rfc_request_stream` | proved over the run: `slots_answered` ties each stream's `v_heard` to its request (`h3s_ans.rs`). Left: `v_heard` is `read_bytes` of the acts | httpgaph3 (done), cl-live | partial |
+| A2 the response is the one RFC 9110 and the configuration give | `reply_to` | `response_wire` | the statement uses the run's own `reply_to`, so nothing is left but A3 | httpgapsh | proved over the run (`answers_ok`) |
+| A3 a stream's bytes are a piece of that response, and nothing else is sent | `answered`, `frame_ok` (Stream) | `response_wire`, `ctrl_preamble` | `answers_ok`: `v_emitted` is the whole response. Left: `l.out` is `v_emitted`, and each STREAM frame is a piece of it (`frame_written`, phase-cl-httpgaph3) | cl-live | partial |
 | B1 received packets are the client's, once each | `opened_ok` | `rfc_unprotect` | quictls: `receive_step`'s packets, with the keys of C | halfrtt | partial |
 | B2 sent packets are well-formed and protected with the handshake's keys | `sent_allowed`, `wire`, `packet_allowed` | `protect_ok`, `rfc_protect_g` | quictls: `qs_tx_kp`'s keys are `keys_of(..)` | halfrtt | partial |
 | B3 no packet number twice | `packet_allowed` | | quic: `log_pns` increasing over the log | cl-live | partial |
@@ -150,6 +150,9 @@ Against the statement itself (the same file, MM rows):
 Found while taking these in: a server that ran out of packet numbers or AEAD budget had no lawful end (`spent`); neither had
 one with no path left (`no_path`), nor one the client reset (`Act::Reset`); a server that reverted to the last validated
 address (RFC 9000 §9.3.2 MUST) broke `sent_allowed` (`current_path`); no key had a limit on what it seals.
+
+A server asked to stop (`Ev::Stop`, `stopped`): `received_ok` lets it refuse new connections, and `may_close` lets it end the
+others with H3_NO_ERROR. Each step of the stop (`Server::part`) is a turn: it reads the clock first, so `cost_ok` bounds it.
 
 A second review read the statement against the RFCs, for lawful servers it refused and unlawful ones it let pass:
 

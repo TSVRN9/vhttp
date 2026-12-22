@@ -20,6 +20,10 @@ pub open spec fn status_digits(s: u16) -> Seq<u8> {
 //# This pseudo-
 //# header field MUST be included in all responses; otherwise, the
 //# response is malformed (see Section 4.1.2).
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3
+//# Endpoints MUST NOT
+//# generate pseudo-header fields other than those defined in this
+//# document.
 /// The field section we encode for `r`: `:status` first, then `r.headers` (which
 /// `valid_response` keeps free of pseudo-headers).
 pub open spec fn resp_fields(r: SpecResponse) -> Fields {

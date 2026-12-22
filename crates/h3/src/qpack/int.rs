@@ -10,9 +10,6 @@ use vstd::prelude::*;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-4.1.1
-//# QPACK implementations MUST be able to decode integers up to and
-//# including 62 bits long.
 pub const PREFIX_INT_MAX: u64 = 0x3FFF_FFFF_FFFF_FFFF;
 
 /// Cap on continuation bytes (RFC 9204 §7.4 implementation limit). Nine bytes already carry
@@ -267,6 +264,9 @@ proof fn lemma_cont_roundtrip(r: u64, k: nat, acc: nat)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.1.1
+//# QPACK implementations MUST be able to decode integers up to and
+//# including 62 bits long.
 /// A serialized integer parses back to exactly its value and length.
 pub proof fn theorem_prefix_int_roundtrip(n: u8, flags: u8, v: u64)
     requires

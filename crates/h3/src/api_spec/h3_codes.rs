@@ -48,6 +48,8 @@ pub open spec fn req_err_code(e: ReqError) -> u64 {
     match e {
         ReqError::Connection(c) => c,
         ReqError::Stream(c) => c,
+        // Answered, not closed: the code of reading stopped after the answer (`answered_outs`).
+        ReqError::HeadTooLarge => H3_NO_ERROR,
     }
 }
 
@@ -171,7 +173,20 @@ proof fn lemma_req_outs_codes(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>,
     decreases evs.len(),
 {
     reveal(one_response);
-    if evs.len() > 0 {
+    if evs.len() == 0 {
+        if err == Some(ReqError::HeadTooLarge) {
+            let stop = stop_outs(id, H3_NO_ERROR, cx.fin);
+            assert forall|i: int| 0 <= i < o.len() implies (#[trigger] o[i] matches SpecOutput::CloseConnection { code } ==> h3_code(code)) by {
+                if cx.send_open && fits_peer(cx.peer, fields_size(resp_fields(empty_response(431)))) {
+                    if i == 0 {
+                        assert(o[0] == o.take(1)[0]);
+                    } else {
+                        assert(o[i] == o.skip(1)[i - 1]);
+                    }
+                }
+            }
+        }
+    } else {
         match evs[0] {
             SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => {},
             SpecReqEvent::Head(SpecRequestHead::Request(r)) => {

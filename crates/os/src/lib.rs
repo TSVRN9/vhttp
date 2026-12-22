@@ -1,188 +1,153 @@
-//! The plain-Rust adapter (design §5.2, §5.5): the syscalls, and no decision the verified shell could make. `OsIo`
-//! implements `shell::io::Io` by forwarding each method to one std call; `start` reads the operator's arguments and
-//! files, binds the socket with the DF request (the one `unsafe` item), and boots the verified `Server`, whose pub fns
-//! have no requires. The `os` binary (src/main.rs) is `start` then `shell::run` over
-//! `shell::units_g::qsg_needs::ShippedUnits`.
+//! The adapter (design §5.2, §5.5): `Os` implements `shell::sys::Sys`, one system call a method, and takes no decision:
+//! which calls are made, with what, and what their results mean is verified code (`shell::host`). Every method is
+//! memory-safe for any argument, since every pointer it passes is to a buffer it was given, with that buffer's length.
 #![deny(unsafe_code)]
 
-use shell::io::{Io, RAND_POOL};
-use shell::server::Server;
-use shell::theorem::{Addr, MAX_RECV};
-use shell::units::Units;
-use std::fs::File;
-use std::io::Read;
-use std::net::{Ipv6Addr, SocketAddr, UdpSocket};
-use std::os::fd::AsRawFd;
-use std::time::{Duration, Instant};
+use shell::sys::{self, Sys, CHUNK, CTL_MAX, RAND_CHUNK, SA_MAX};
+use shell::theorem::MAX_RECV;
+use std::os::unix::ffi::OsStrExt;
 
-pub struct OsIo {
-    sock: UdpSocket,
-    start: Instant,
-    urandom: File,
-}
+pub struct Os;
 
-/// `Addr`'s bytes (theorem.rs): family (4 or 6), the address (IPv4 as v4-mapped IPv6), the port big-endian.
-pub fn addr_of(a: SocketAddr) -> Addr {
-    let (fam, ip) = match a {
-        SocketAddr::V4(v) => (4u8, v.ip().to_ipv6_mapped()),
-        SocketAddr::V6(v) => (6u8, *v.ip()),
-    };
-    let mut b = [0u8; 19];
-    b[0] = fam;
-    b[1..17].copy_from_slice(&ip.octets());
-    b[17..19].copy_from_slice(&a.port().to_be_bytes());
-    Addr { b }
-}
-
-pub fn socket_of(a: &Addr) -> SocketAddr {
-    let port = u16::from_be_bytes([a.b[17], a.b[18]]);
-    let mut ip = [0u8; 16];
-    ip.copy_from_slice(&a.b[1..17]);
-    let ip = Ipv6Addr::from(ip);
-    match (a.b[0], ip.to_ipv4_mapped()) {
-        (4, Some(v4)) => SocketAddr::from((v4, port)),
-        _ => SocketAddr::from((ip, port)),
+// `shell::sys`'s numbers are this target's.
+const _: () = {
+    assert!(cfg!(target_os = "linux") && cfg!(target_endian = "little"));
+    assert!(sys::AF_INET == libc::AF_INET && sys::AF_INET6 == libc::AF_INET6);
+    assert!(sys::IPPROTO_IP == libc::IPPROTO_IP && sys::IPPROTO_IPV6 == libc::IPPROTO_IPV6);
+    assert!(sys::IP_MTU_DISCOVER == libc::IP_MTU_DISCOVER && sys::IPV6_MTU_DISCOVER == libc::IPV6_MTU_DISCOVER);
+    assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
+    assert!(sys::PMTUDISC_PROBE == libc::IP_PMTUDISC_PROBE && sys::PMTUDISC_PROBE == libc::IPV6_PMTUDISC_PROBE);
+    assert!(sys::SIGINT == libc::SIGINT as u64 && sys::SIGTERM == libc::SIGTERM as u64);
+    assert!(sys::SIG_IGN == libc::SIG_IGN as u64);
+    assert!(sys::IP_PKTINFO == libc::IP_PKTINFO && sys::IPV6_RECVPKTINFO == libc::IPV6_RECVPKTINFO);
+    assert!(SA_MAX == std::mem::size_of::<libc::sockaddr_in6>());
+    // SAFETY: CMSG_LEN and CMSG_SPACE only compute.
+    #[allow(unsafe_code)]
+    unsafe {
+        assert!(CTL_MAX == libc::CMSG_SPACE(std::mem::size_of::<libc::in6_pktinfo>() as u32) as usize);
+        assert!(libc::CMSG_LEN(std::mem::size_of::<libc::in6_pktinfo>() as u32) == 36 && libc::IPV6_PKTINFO == 50);
+        assert!(libc::CMSG_LEN(std::mem::size_of::<libc::in_pktinfo>() as u32) == 28);
     }
-}
+};
 
-/// Requests the DF bit (RFC 9000 §14; design §5.5 item 4), the adapter's one `unsafe` item: std has no API for it.
-/// IPv4: `IP_PMTUDISC_PROBE`. IPv6: `IPV6_PMTUDISC_PROBE` and `IPV6_DONTFRAG`, and `IP_PMTUDISC_PROBE` too, which the
-/// kernel applies to a dual-stack socket's v4-mapped peers (quinn-udp sets the same three). Every option is tried;
-/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`).
-#[allow(unsafe_code)]
-fn request_df(sock: &UdpSocket, ipv6: bool) -> bool {
-    let fd = sock.as_raw_fd();
-    let opt = |level: libc::c_int, name: libc::c_int, val: libc::c_int| {
-        let p = &val as *const libc::c_int as *const libc::c_void;
-        // SAFETY: `fd` is the open socket `sock` owns; `p` points to a live `c_int` whose size is passed.
-        unsafe { libc::setsockopt(fd, level, name, p, std::mem::size_of::<libc::c_int>() as libc::socklen_t) == 0 }
-    };
-    let v4 = opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
-    if ipv6 {
-        opt(libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER, libc::IPV6_PMTUDISC_PROBE)
-            & opt(libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)
-            & v4
+/// A call's result, or its errno negated.
+fn res(r: i64) -> i64 {
+    if r < 0 {
+        -(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO) as i64)
     } else {
-        v4
+        r
     }
 }
 
-impl OsIo {
-    /// A UDP socket on `addr` with the DF request made, and the request's result.
-    pub fn bind(addr: SocketAddr) -> std::io::Result<(OsIo, bool)> {
-        let sock = UdpSocket::bind(addr)?;
-        let df = request_df(&sock, addr.is_ipv6());
-        Ok((OsIo { sock, start: Instant::now(), urandom: File::open("/dev/urandom")? }, df))
+#[allow(unsafe_code)]
+impl Sys for Os {
+    fn args(&mut self) -> Vec<Vec<u8>> {
+        std::env::args_os().skip(1).map(|a| a.as_bytes().to_vec()).collect()
+    }
+
+    fn open(&mut self, path: &Vec<u8>) -> i64 {
+        let z = [path.as_slice(), &[0]].concat();
+        // a path with a zero byte names no file
+        let Ok(p) = std::ffi::CStr::from_bytes_with_nul(&z) else { return -(libc::ENOENT as i64) };
+        // SAFETY: `p` is a live C string.
+        res(unsafe { libc::open(p.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) } as i64)
+    }
+
+    fn read(&mut self, fd: i32, buf: &mut [u8; CHUNK]) -> i64 {
+        // SAFETY: `buf` is writable for its length.
+        res(unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } as i64)
+    }
+
+    fn close(&mut self, fd: i32) -> i64 {
+        // SAFETY: no pointer; nothing here owns a descriptor by type.
+        res(unsafe { libc::close(fd) } as i64)
+    }
+
+    fn write(&mut self, fd: i32, d: &[u8]) -> i64 {
+        // SAFETY: `d` is readable for its length.
+        res(unsafe { libc::write(fd, d.as_ptr().cast(), d.len()) } as i64)
+    }
+
+    fn socket(&mut self, domain: i32) -> i64 {
+        // SAFETY: no pointer.
+        res(unsafe { libc::socket(domain, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) } as i64)
+    }
+
+    fn setsockopt(&mut self, fd: i32, level: i32, name: i32, val: i32) -> i64 {
+        let n = std::mem::size_of_val(&val) as libc::socklen_t;
+        // SAFETY: the pointer is to a live `int`, whose size is passed.
+        res(unsafe { libc::setsockopt(fd, level, name, (&raw const val).cast(), n) } as i64)
+    }
+
+    fn bind(&mut self, fd: i32, sa: &[u8; SA_MAX], len: usize) -> i64 {
+        // SAFETY: `sa` is readable for `len` cut to its size; the kernel copies it, whatever its alignment.
+        res(unsafe { libc::bind(fd, sa.as_ptr().cast(), len.min(SA_MAX) as libc::socklen_t) } as i64)
+    }
+
+    fn sigaction(&mut self, sig: u64) -> (i64, u64) {
+        // SAFETY: a `sigaction` of zeros is one: the default handler, no flags, an empty set.
+        let mut a: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: no new action is given, and `a` is writable for the old one.
+        let r = res(unsafe { libc::sigaction(sig as i32, std::ptr::null(), &raw mut a) } as i64);
+        (r, a.sa_sigaction as u64)
+    }
+
+    fn sigblock(&mut self, mask: u64) -> i64 {
+        let (m, none) = (&raw const mask, std::ptr::null::<u64>());
+        // SAFETY: `mask` is the kernel's 8-byte signal set, whose size is passed; no old set is asked for.
+        res(unsafe { libc::syscall(libc::SYS_rt_sigprocmask, libc::SIG_BLOCK, m, none, 8usize) })
+    }
+
+    fn signalfd(&mut self, mask: u64) -> i64 {
+        // SAFETY: as above.
+        res(unsafe { libc::syscall(libc::SYS_signalfd4, -1i32, &raw const mask, 8usize, libc::SFD_CLOEXEC) })
+    }
+
+    fn wait(&mut self, fd: i32, sig: i32, timeout: Option<(i64, i64)>) -> (i64, i16, i16) {
+        let mut p = [fd, sig].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+        let t = timeout.map(|(s, ns)| libc::timespec { tv_sec: s, tv_nsec: ns });
+        let t = t.as_ref().map_or(std::ptr::null(), |t| &raw const *t);
+        // SAFETY: two live pollfds, a null or live timespec, and no signal mask.
+        let r = res(unsafe { libc::ppoll(p.as_mut_ptr(), 2, t, std::ptr::null()) } as i64);
+        (r, p[0].revents, p[1].revents)
+    }
+
+    fn recvmsg(&mut self, fd: i32, buf: &mut [u8; MAX_RECV], sa: &mut [u8; SA_MAX], ctl: &mut [u8; CTL_MAX]) -> (i64, usize, usize) {
+        let mut v = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: MAX_RECV };
+        // SAFETY: a `msghdr` of zeros is one: null pointers, no lengths.
+        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
+        (m.msg_name, m.msg_namelen) = (sa.as_mut_ptr().cast(), SA_MAX as libc::socklen_t);
+        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
+        (m.msg_control, m.msg_controllen) = (ctl.as_mut_ptr().cast(), CTL_MAX);
+        // SAFETY: `m` is live and each of its buffers is writable for the length beside it.
+        let r = res(unsafe { libc::recvmsg(fd, &raw mut m, libc::MSG_DONTWAIT) } as i64);
+        (r, m.msg_namelen as usize, m.msg_controllen)
+    }
+
+    fn sendmsg(&mut self, fd: i32, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> i64 {
+        let mut v = libc::iovec { iov_base: d.as_ptr().cast_mut().cast(), iov_len: d.len() };
+        // SAFETY: as in `recvmsg`.
+        let mut m: libc::msghdr = unsafe { std::mem::zeroed() };
+        (m.msg_name, m.msg_namelen) = (sa.as_ptr().cast_mut().cast(), sn.min(SA_MAX) as libc::socklen_t);
+        (m.msg_iov, m.msg_iovlen) = (&raw mut v, 1);
+        (m.msg_control, m.msg_controllen) = (ctl.as_ptr().cast_mut().cast(), cn.min(CTL_MAX));
+        // SAFETY: `m` is live and each of its buffers is readable for the length beside it; the call writes none.
+        res(unsafe { libc::sendmsg(fd, &raw const m, 0) } as i64)
+    }
+
+    fn clock(&mut self) -> (i64, i64) {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: a live timespec.
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut t) };
+        (t.tv_sec, t.tv_nsec)
+    }
+
+    fn getrandom(&mut self, buf: &mut [u8; RAND_CHUNK]) -> i64 {
+        // SAFETY: `buf` is writable for its length.
+        res(unsafe { libc::getrandom(buf.as_mut_ptr().cast(), buf.len(), 0) } as i64)
+    }
+
+    fn exit(&mut self, code: i32) -> ! {
+        std::process::exit(code)
     }
 }
-
-impl Io for OsIo {
-    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
-        // a zero timeout is an error for std, so the wait is at least 1 µs
-        let limit = wait_until.map(|t| Duration::from_micros(t.saturating_sub(self.clock()).max(1)));
-        self.sock.set_read_timeout(limit).ok()?;
-        let (n, from) = self.sock.recv_from(buf).ok()?;
-        Some((n, addr_of(from)))
-    }
-
-    fn send(&mut self, d: &[u8], to: Addr) -> bool {
-        matches!(self.sock.send_to(d, socket_of(&to)), Ok(n) if n == d.len())
-    }
-
-    fn clock(&mut self) -> u64 {
-        u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX)
-    }
-
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
-        // no fallback (today's `fill_random`): without fresh bytes the process stops
-        if self.urandom.read_exact(out).is_err() {
-            std::process::abort();
-        }
-    }
-
-    fn log(&mut self, line: &[u8]) {
-        use std::io::Write;
-        let mut e = std::io::stderr().lock();
-        let _ = e.write_all(line).and_then(|_| e.write_all(b"\n"));
-    }
-}
-
-/// The operator's inputs, forwarded as bytes: every argument, and for each one the contents of the regular file it
-/// names (empty when it names none). The verified loader decides what they mean (fills SH-6..8).
-pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let files = args
-        .iter()
-        .map(|a| match std::fs::metadata(a) {
-            Ok(m) if m.is_file() => std::fs::read(a).unwrap_or_default(),
-            _ => vec![],
-        })
-        .collect();
-    (args.into_iter().map(|a| a.into_encoded_bytes()).collect(), files)
-}
-
-/// The shipped server: `shell::units_g::UnitsG` over the route table, with connection `S` (UNITS-2).
-pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
-
-/// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
-/// `os` binary runs before `shell::run`. `cfg` holds the loaded configuration the connections borrow.
-pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
-    let (args, mut files) = inputs();
-    // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None
-    let addr = socket_of(&loader::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
-    let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
-    let s = Server::<U>::boot(&args, &files, df, &mut io, cfg);
-    // the key file's bytes are done with (tr-43)
-    let _ = loader::load::forget_files(&mut files);
-    let s = s.ok_or_else(|| "configuration refused".to_string())?;
-    Ok((s, io))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn addr_round_trips() {
-        for a in ["127.0.0.1:4433", "[::1]:443", "[2001:db8::7]:65535", "0.0.0.0:0"] {
-            let s: SocketAddr = a.parse().unwrap();
-            assert_eq!(socket_of(&addr_of(s)), s);
-        }
-        assert_eq!(addr_of("10.1.2.3:258".parse().unwrap()).b[0], 4);
-        assert_eq!(addr_of("[::1]:1".parse().unwrap()).b[17..19], [0, 1]);
-    }
-}
-
-// Duvet exceptions the shell carried before the cutover (crates/server/src/lib.rs), kept with the adapter that binds the
-// socket: the shipped binary sets no flow label and reads no ICMP, and the bind requests DF with PMTUDISC_PROBE.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14
-//= type=exception
-//= reason=Every datagram is at most MAX_DATAGRAM, and a path that fails the 1200-byte probe gets only probes and CONNECTION_CLOSE (3d2's P17 gate, Paths::mtu_failed in conn.rs).
-//# QUIC MUST NOT be used if the network path cannot support a
-//# maximum datagram size of at least 1200 bytes.
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.7
-//= type=exception
-//= reason=The shell never sets a flow label; any label is the kernel's (the OS UDP stack; carryover sc-cf-shell-exceptions).
-//# The flow label generation MUST be designed to minimize the chances of
-//# linkability with a previously used flow label, as a stable flow label
-//# would enable correlating activity on multiple paths; see Section 9.5.
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
-//= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
-//# An endpoint MUST ignore an ICMP message that claims the PMTU has
-//# decreased below QUIC's smallest allowed maximum datagram size.
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
-//= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
-//# ICMP message validation MUST include matching IP addresses and UDP
-//# ports [RFC8085] and, when possible, connection IDs to an active QUIC
-//# session.
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
-//= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
-//# An endpoint MUST NOT increase the PMTU based on ICMP messages; see
-//# Item 6 in Section 3 of [DPLPMTUD].

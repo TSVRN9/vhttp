@@ -14,7 +14,7 @@ verus! {
 pub const H3_CONN_BYTES: usize = 128;
 
 /// A request entry's box and its tree node, at most (checked like `H3_CONN_BYTES`).
-pub const REQ_ENTRY_BYTES: usize = 768;
+pub const REQ_ENTRY_BYTES: usize = 896;
 
 /// A uni entry's box and its tree node, at most (checked like `H3_CONN_BYTES`).
 pub const UNI_ENTRY_BYTES: usize = 256;
@@ -122,7 +122,7 @@ proof fn lemma_req_bytes(e: ReqEntry)
 {
     e.stream.lemma_wf();
     if let Some(s) = e.trailers {
-        s.lemma_wf();
+        crate::head::SecTrailers::lemma_wf(&s);
     }
 }
 
@@ -141,7 +141,7 @@ proof fn lemma_uni_bytes(e: UniEntry)
 /// The most bytes of the entry constants and the machines' (`mem_h3()` = 8,650,752).
 pub(super) proof fn lemma_mem_consts()
     ensures
-        req_bytes_max() == 768 + 62_496,
+        req_bytes_max() == 896 + 62_496,
         uni_bytes_max_e() == 256 + 20_560,
         H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_STREAMS as nat) * uni_bytes_max_e()
             <= 0x84_0000,

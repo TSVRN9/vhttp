@@ -263,6 +263,17 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         let ev = tls(h, cfg, l, a).1;
         max_streams(frames_in(h, a), false, their_tp(ev).initial_max_streams_uni) < 3
     }
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+    //# An endpoint that completes a
+    //# graceful shutdown SHOULD use the H3_NO_ERROR error code when closing
+    //# the connection.
+    // the operator asked the server to stop
+    ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
+}
+
+/// The operator asked the server to stop before `h[at]`.
+pub open spec fn stopped(h: Seq<Ev>, at: int) -> bool {
+    exists|i: int| 0 <= i < at && i < h.len() && #[trigger] h[i] is Stop
 }
 
 /// We acknowledged, in a packet of key generation `n`, a packet of that generation.

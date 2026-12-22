@@ -12,6 +12,7 @@ pub mod limits;
 pub mod message;
 pub mod qpack;
 pub mod req_fold;
+pub mod req_head;
 pub mod req_spec;
 pub mod req_steps;
 pub mod req_stream;
@@ -213,6 +214,12 @@ pub mod uni_tok;
 //= reason=Intermediary-only: we are an origin server and translate no message to or from HTTP/1.1.
 //# An intermediary transforming an HTTP/1.x message to HTTP/3 MUST remove connection-specific header fields as
 //# discussed in Section 7.6.1 of [HTTP], or their messages will be treated by other HTTP/3 endpoints as malformed.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//= type=exception
+//= reason=Intermediary-only: we are an origin server and forward no message.
+//# Intermediaries that process HTTP requests or responses (i.e., any
+//# intermediary not acting as a tunnel) MUST NOT forward a malformed
+//# request or response.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
 //= type=exception
 //= reason=Intermediary-only: we are an origin server and translate no message to or from HTTP/1.1.
@@ -224,6 +231,12 @@ pub mod uni_tok;
 //= reason=Intermediary-only: we are an origin server and translate no message to or from HTTP/1.1.
 //# An intermediary that converts an HTTP/3 request to HTTP/1.1 MUST create a Host field if one is not present in a
 //# request by copying the value of the :authority pseudo-header field.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
+//= type=exception
+//= reason=Declined (0-RTT): no 0-RTT is accepted, so its settings and replay rules have no case.
+//# If the
+//# server cannot determine that the settings remembered by a client are
+//# compatible with its current settings, it MUST NOT accept 0-RTT data.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
 //= type=exception
 //= reason=Declined (0-RTT): no 0-RTT is accepted, so its settings and replay rules have no case.

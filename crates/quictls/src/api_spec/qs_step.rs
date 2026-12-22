@@ -115,6 +115,9 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
+    // Nothing heard on any stream, nothing written.
+    &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
+    &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -215,7 +218,7 @@ pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r
 pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
-    &&& v1.h3s.h3 == old.h3s.h3
+    &&& h3s_conn_only(old.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
@@ -245,6 +248,8 @@ pub open spec fn pump_step(
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // Open never comes back.
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // RFC 9001 §6: the key phase and its secrets, once 1-RTT is complete, only forgotten with the 1-RTT keys.

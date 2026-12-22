@@ -61,6 +61,59 @@ fn malformed_cases() {
     err(with(vec![fl("host", "a"), fl("host", "a")]));
 }
 
+/// RFC 9114 §4.1.2, §4.3.1: `:method` is a token (RFC 9110 §9.1), `:path` starts with `/` or is an OPTIONS request's `*`.
+#[test]
+fn pseudo_values() {
+    let rq = |m: &str, p: &str| vec![fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)];
+    for (m, p) in [
+        ("GET", "foo"),
+        ("GET", "*"),
+        ("GET", "?q"),
+        ("GET", "https://a/"),
+        ("GET", ""),
+        ("OPTIONS", ""),
+        ("OPTIONS", "**"),
+        ("OPTIONS", "*/"),
+        ("options", "*"),
+        ("OPTION", "*"),
+        ("OPTIONSX", "*"),
+        ("G T", "/"),
+        ("G\tT", "/"),
+        ("GET,", "/"),
+        ("G(T", "/"),
+        ("G\u{e9}T", "/"),
+        ("", "/"),
+    ] {
+        err(rq(m, p));
+    }
+    for (m, p) in [("GET", "/"), ("GET", "/a b?*"), ("OPTIONS", "*"), ("OPTIONS", "/"), ("m-Search!", "//"), ("0", "/*")] {
+        assert!(validate_request(&rq(m, p)).0.is_ok(), "{m} {p}");
+    }
+}
+
+/// RFC 9110 §4.2.1, §4.2.2: an http or https URI with an empty host is invalid, with a port or without; an empty port
+/// (RFC 3986 §3.2.3) and an IP-literal are not.
+#[test]
+fn empty_host() {
+    let rq = |s: &str, n: &str, a: &str| vec![fl(":method", "GET"), fl(":scheme", s), fl(":path", "/"), fl(n, a)];
+    let au = |s: &str, a: &str| vec![fl(":method", "GET"), fl(":scheme", s), fl(":authority", a), fl(":path", "/")];
+    for a in ["", ":", ":443", ":x", "::1"] {
+        for s in ["http", "https", "HTTPS"] {
+            err(au(s, a));
+            err(rq(s, "host", a));
+            let mut both = au(s, a);
+            both.push(fl("host", a));
+            err(both);
+        }
+    }
+    for a in ["a", "a:", "a:443", "[::1]", "[::1]:443"] {
+        assert!(validate_request(&au("https", a)).0.is_ok(), "{a}");
+        assert!(validate_request(&rq("https", "host", a)).0.is_ok(), "{a}");
+    }
+    // The rule is http's and https's own.
+    assert!(validate_request(&au("ftp", ":443")).0.is_ok());
+}
+
 #[test]
 fn accepted_variants() {
     assert!(validate_request(&with(vec![fl("te", "trailers"), fl("content-length", "3"), fl("content-length", "3")])).0.is_ok());

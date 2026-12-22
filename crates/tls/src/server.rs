@@ -46,10 +46,6 @@ pub const MAX_TLS_FEED: usize = 0x1_0000;
 //# requested by the application and MUST NOT automatically resend 0-RTT
 //# data if it is rejected by the server unless instructed by the
 //# application.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-//# If the
-//# server cannot determine that the settings remembered by a client are
-//# compatible with its current settings, it MUST NOT accept 0-RTT data.
 // No 0-RTT level exists (`Level`), early_data is ignored (4a) and no client_early_traffic_secret
 // (or binder key) is derived.
 pub enum SpecPhase {
