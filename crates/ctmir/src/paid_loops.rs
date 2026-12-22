@@ -115,11 +115,27 @@ pub open spec fn body_paid(m: MirCrate, pol: Policy, b: Body) -> bool {
     &&& forall|x: int| 0 <= x < b.blocks@.len() && is_call((#[trigger] b.blocks@[x]).terminator.kind) ==> call_ok(m, pol, b, x)
 }
 
-/// **Paid where made**: every budgeted body of the dump ticks on each round of each loop, and hands the Budget to every
-/// callee that can loop, but the `counted` ones: theirs are covered by an asserted count or left to `cost_rel_mir`.
+/// Instance `i` calls instance `j`.
+pub open spec fn calls(m: MirCrate, i: int, j: int) -> bool {
+    0 <= i < m.insts@.len() && 0 <= j < m.insts@.len()
+        && (m.insts@[i].body matches Some(b) && exists|x: int| 0 <= x < b.blocks@.len() && #[trigger] callee(m, b, x) == Some(j))
+}
+
+/// Budgeted instances that call each other round.
+pub open spec fn ring(m: MirCrate, p: Seq<int>) -> bool {
+    &&& p.len() > 1 && p[0] == p.last()
+    &&& forall|k: int| 0 <= k < p.len() ==> 0 <= #[trigger] p[k] < m.insts@.len() && budget_inst(m, p[k])
+    &&& forall|k: int| 0 <= k < p.len() - 1 ==> calls(m, #[trigger] p[k], p[k + 1])
+}
+
+/// **Paid where made**: every budgeted body of the dump ticks on each round of each loop, hands the Budget to every callee
+/// that can loop, and ticks on each round of a recursion; but for the `counted` ones: theirs are covered by an asserted
+/// count or left to `cost_rel_mir`.
 pub open spec fn steps_paid(m: MirCrate, pol: Policy) -> bool {
-    forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i)
+    &&& forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i)
         ==> has(pol.counted@, m.insts@[i].key@) || body_paid(m, pol, m.insts@[i].body->Some_0)
+    &&& forall|p: Seq<int>| #[trigger] ring(m, p) ==> exists|k: int| 0 <= k < p.len()
+        && (ticks_all(m, #[trigger] p[k]) || has(pol.counted@, m.insts@[p[k]].key@))
 }
 
 // ------------------------------------------------------------------ the certificates: found unproved, then checked
@@ -795,7 +811,125 @@ fn body_err(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, lv: &Vec<us
     None
 }
 
-/// The budgeted bodies with a step no tick pays, one line each; none proves `steps_paid`.
+// ---- recursion
+
+/// `o[i]`: instance `i` is budgeted, and neither ticks on every return nor is `counted`.
+spec fn open_ok(m: MirCrate, pol: Policy, o: Seq<bool>) -> bool {
+    o.len() == m.insts@.len() && forall|i: int| 0 <= i < o.len() && !#[trigger] o[i]
+        ==> !budget_inst(m, i) || ticks_all(m, i) || has(pol.counted@, m.insts@[i].key@)
+}
+
+/// Each open instance calls only open ones of a lower rank.
+spec fn sinks(t: Seq<Calls>, o: Seq<bool>, g: Seq<usize>) -> bool {
+    g.len() == o.len() && t.len() == o.len() && forall|i: int| 0 <= i < o.len() && #[trigger] o[i] ==> sinks_at(t[i]@, o, g, g[i] as int)
+}
+
+spec fn sinks_at(c: Seq<(bool, Option<usize>)>, o: Seq<bool>, g: Seq<usize>, r: int) -> bool {
+    forall|x: int| 0 <= x < c.len() ==> ((#[trigger] c[x]).1 matches Some(j) ==> j < o.len() && o[j as int] ==> g[j as int] < r)
+}
+
+proof fn lemma_ring(m: MirCrate, t: Seq<Calls>, o: Seq<bool>, g: Seq<usize>, p: Seq<int>, k: int)
+    requires table_ok(m, t), sinks(t, o, g), ring(m, p), o.len() == m.insts@.len(), 0 < k < p.len(), forall|q: int| 0 <= q < p.len() ==> o[#[trigger] p[q]],
+    ensures g[p[k]] < g[p[0]],
+    decreases k,
+{
+    if k > 1 { lemma_ring(m, t, o, g, p, k - 1); }
+    let (i, j) = (p[k - 1], p[k - 1 + 1]);
+    assert(calls(m, i, j));
+    assert(o[p[k - 1]] && o[p[k]]);
+    assert(row_ok(m, i, t[i]));
+    let b = m.insts@[i].body->Some_0;
+    let x = choose|x: int| 0 <= x < b.blocks@.len() && #[trigger] callee(m, b, x) == Some(j);
+    assert(call_at(m, b, x, t[i]@[x]));
+    assert(sinks_at(t[i]@, o, g, g[i] as int));
+}
+
+/// The first call of `c` to an open instance not below `r`.
+fn sinks_x(c: &Calls, o: &Vec<bool>, g: &Vec<usize>, r: usize) -> (e: bool)
+    requires g@.len() == o@.len(),
+    ensures e ==> sinks_at(c@, o@, g@, r as int),
+{
+    let mut x: usize = 0;
+    while x < c.len()
+        invariant x <= c@.len(), g@.len() == o@.len(), forall|q: int| 0 <= q < x ==> ((#[trigger] c@[q]).1 matches Some(j) ==> j < o@.len() && o@[j as int] ==> g@[j as int] < r),
+        decreases c.len() - x,
+    {
+        if let Some(j) = c[x].1 { if j < o.len() && o[j] && g[j] >= r { return false; } }
+        x += 1;
+    }
+    true
+}
+
+/// A rank per instance: one above the open ones it calls (unproved; `unpaid` checks it).
+fn call_rank(t: &Vec<Calls>, o: &Vec<bool>) -> (g: Vec<usize>)
+    requires t@.len() == o@.len(),
+    ensures g@.len() == o@.len(),
+{
+    let n = o.len();
+    let mut g: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n, g@.len() == i,
+        decreases n - i,
+    { g.push(0); i += 1; }
+    let mut l: usize = 0;
+    let mut more = true;
+    while more && l < n
+        invariant g@.len() == n, n == o@.len(), t@.len() == n,
+        decreases n - l,
+    {
+        more = false;
+        let mut i: usize = 0;
+        while i < n
+            invariant g@.len() == n, n == o@.len(), t@.len() == n, l < n,
+            decreases n - i,
+        {
+            if o[i] && !sinks_x(&t[i], o, &g, g[i]) && g[i] <= l { g.set(i, l + 1); more = true; }
+            i += 1;
+        }
+        l += 1;
+    }
+    g
+}
+
+/// The open instances that call round, one line each; none proves `steps_paid`'s second half.
+fn rings(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, o: &Vec<bool>, out: &mut Vec<u8>)
+    requires table_ok(*m, t@), open_ok(*m, pol, o@),
+    ensures
+        final(out)@.len() >= old(out)@.len(),
+        final(out)@.len() == 0 ==> forall|p: Seq<int>| #[trigger] ring(*m, p) ==> exists|k: int| 0 <= k < p.len()
+            && (ticks_all(*m, #[trigger] p[k]) || has(pol.counted@, m.insts@[p[k]].key@)),
+{
+    let g = call_rank(t, o);
+    let ghost out0 = out@.len();
+    let mut i: usize = 0;
+    while i < o.len()
+        invariant
+            i <= o@.len(), o@.len() == m.insts@.len(), g@.len() == o@.len(), t@.len() == o@.len(), out@.len() >= out0,
+            out@.len() == 0 ==> forall|q: int| 0 <= q < i && #[trigger] o@[q] ==> sinks_at(t@[q]@, o@, g@, g@[q] as int),
+        decreases o.len() - i,
+    {
+        if o[i] && !sinks_x(&t[i], o, &g, g[i]) {
+            crate::text::put(out, m.insts[i].name.as_slice());
+            crate::text::put(out, b": a recursion no tick pays");
+            out.push(10);
+        }
+        i += 1;
+    }
+    proof {
+        if out@.len() == 0 {
+            assert(sinks(t@, o@, g@));
+            assert forall|p: Seq<int>| #[trigger] ring(*m, p) implies exists|k: int| 0 <= k < p.len()
+                && (ticks_all(*m, #[trigger] p[k]) || has(pol.counted@, m.insts@[p[k]].key@)) by {
+                if forall|q: int| 0 <= q < p.len() ==> o@[#[trigger] p[q]] { lemma_ring(*m, t@, o@, g@, p, p.len() - 1); }
+                let k = choose|q: int| 0 <= q < p.len() && !o@[#[trigger] p[q]];
+                assert(budget_inst(*m, p[k]));
+            }
+        }
+    }
+}
+
+/// The budgeted bodies with a step no tick pays, one line each, and the recursions; none proves `steps_paid`.
 pub fn unpaid(m: &MirCrate, pol: &Policy) -> (r: Vec<u8>)
     ensures r@.len() == 0 ==> steps_paid(*m, *pol),
 {
@@ -805,19 +939,24 @@ pub fn unpaid(m: &MirCrate, pol: &Policy) -> (r: Vec<u8>)
     let fx = fixed(m, Ghost(*pol), &t, &a);
     let mut out: Vec<u8> = Vec::new();
     let mut w = crate::budget_cover::Seen { ok: Vec::new(), no: Vec::new() };
+    let mut o: Vec<bool> = Vec::new();
     let mut i: usize = 0;
     while i < m.insts.len()
         invariant
+            o@.len() == i, lv@.len() == m.insts@.len(),
+            forall|q: int| 0 <= q < i && !#[trigger] o@[q] ==> !budget_inst(*m, q) || ticks_all(*m, q) || has(pol.counted@, m.insts@[q].key@),
             i <= m.insts@.len(), crate::budget_cover::clean(*m, w.ok@, w.ok@), table_ok(*m, t@), ticks_cert(*m, t@, lv@), fixed_cert(*m, *pol, t@, a@, fx@),
             a@.len() == m.insts@.len(), forall|q: int| 0 <= q < a@.len() && #[trigger] a@[q] ==> answered(*m, *pol, q),
             out@.len() == 0 ==> forall|q: int| 0 <= q < i && #[trigger] budget_inst(*m, q) ==> has(pol.counted@, m.insts@[q].key@) || body_paid(*m, *pol, m.insts@[q].body->Some_0),
         decreases m.insts.len() - i,
     {
+        let mut op = false;
         if let Some(b) = &m.insts[i].body {
             if !crate::budget_cover::is_lib(&m.insts[i].krate) && crate::budget_cover::budgeted_x(m, &mut w, b)
                 && !crate::budget_cover::is_ghost(m, i) && !has_exec(&pol.counted, m.insts[i].key.as_slice()) {
+                op = lv[i] == 0;
+                proof { if lv@[i as int] > 0 { lemma_ticks(*m, t@, lv@, i as int, lv@[i as int] as nat); assert(ticks_all(*m, i as int)); } }
                 if let Some(e) = body_err(m, Ghost(*pol), &t, &lv, &a, &fx, i, b) {
-                    let ghost n = out@.len();
                     crate::text::put(&mut out, m.insts[i].name.as_slice());
                     crate::text::put(&mut out, b": ");
                     crate::text::put(&mut out, e.as_slice());
@@ -825,8 +964,10 @@ pub fn unpaid(m: &MirCrate, pol: &Policy) -> (r: Vec<u8>)
                 }
             }
         }
+        o.push(op);
         i += 1;
     }
+    rings(m, Ghost(*pol), &t, &o, &mut out);
     out
 }
 
