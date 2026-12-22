@@ -117,6 +117,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-depsgate | x-dep-bump, x-dev-deps: deps-gate allow-lists dev- and build-dependencies and pins version, source and checksum of every package in Cargo.lock and the CT tools' locks | merged | 8 | `296400a9` |
 | cl-zeroise | tr-43 (part): `byteq::wipe` zeroes crypto's and tls's named secret buffers, each write's effect proved | merged | 8 | `6c5bcb2b` |
 | cl-taint | sc-ct-taint (part): writes through a punned pointer into a buffer's length are checked (`taint::pun_ok`), and a root's Vec lengths follow from ct-check's `shape_eq`; the three sc-ct-taint rows stay open | merged | 8 | `44432190` |
+| cl-seedfast | the seed gate shares one Verus front-end run between its seeds (`tools/rlreplay.py`); a seed that does not replay exactly gets its own Verus run | merged | 8 | `51ddd01b` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
