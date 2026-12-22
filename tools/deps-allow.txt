@@ -10,3 +10,4 @@ wire: byteq vest_lib vstd
 loader: crypto tls vstd
 shell: byteq crypto h3 loader quic quictls tls vstd
 os: libc loader shell
+x86: ctcore ctmir vstd

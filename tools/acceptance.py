@@ -1,6 +1,6 @@
 """Error-path acceptance ratchet (Phase 9r R4). Run via scripts/acceptance.sh.
 
-Scope: the protocol crates. ANALYSERS (ctcore, ctmir) are excluded by name (Task 16 ruling, 2026-12-01): rule 5's
+Scope: the protocol crates. ANALYSERS (ctcore, ctmir, x86) are excluded by name (Task 16 ruling, 2026-12-01): rule 5's
 acceptance clause is about RFC-required error paths; an analyser's refusal is fail-closed and its guarantee is the
 soundness theorems over the inputs it accepts, so an allowed_ clause there would be vacuous. Every other crate under
 crates/ is scanned, so a new crate is in scope by default.
@@ -52,7 +52,7 @@ non-vacuity witnesses' proofs, whose presence this checks by name).
 """
 import os, re, subprocess, sys
 
-ANALYSERS = ('ctcore', 'ctmir')
+ANALYSERS = ('ctcore', 'ctmir', 'x86')
 MAX_BASELINE = 66  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')

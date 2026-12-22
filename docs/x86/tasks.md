@@ -1,0 +1,73 @@
+# x86 model: tasks
+
+One row is one session and one `docs/carryovers.tsv` id; the design is `docs/x86/design.md`. The contract of a task is
+the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STUB: <id>` in its module.
+
+**Rules**
+- A session edits its own module, its own carryover row and nothing else in `crates/x86`. A task that outgrows its file
+  adds `crates/x86/src/<module>_*.rs` and one `pub mod` line in `lib.rs`.
+- The signatures are frozen. A contract that cannot be met, or that states the wrong thing, is reported, not edited.
+- Filling a spec stub is writing the CPU's specification: each clause cites the SDM Vol. 2 page it transcribes. A form
+  with no source to cite stays refused (`None`).
+- "ctasm" is `origin/phase-sc-ctasm` at 18ce0032, directory `crates/ctasm/src/`. Move bodies, do not retype them.
+- Counts are instructions in the binary of design §10. They set priorities inside a task, not its end. Section 9 of
+  `docs/x86/inventory.md` lists every operand form a group must decode.
+- `str` and `atomic` occur only in precompiled std: do them last.
+
+**Every instruction group fills four stubs**: `dec_G` and `exec_G` (spec), `dec_G_x` (right when it answers) and `exec_G_x`
+(equal to the spec). Done means: no marker left, every form of the group in the binary decodes, `scripts/quick.sh x86` ok.
+
+## Order
+
+1. `prim` first: every `dec_*_x` calls it. The spec halves of the groups do not wait for it.
+2. In parallel: the nine groups, `elf`, `ext`, `abi`.
+3. `diff`, one group at a time as it lands.
+4. `tv`, once `abi` is filled. Its first step is an interface of its own (below).
+5. `mir` can start at once, in `crates/ctmir`; `live` after `tv`'s interface; `land` last.
+
+## Model
+
+| Id | Module | Scope | Count | Source in ctasm (lines) |
+|---|---|---|---|---|
+| cl-x86-prim | `prim.rs` | exec twins of prefixes, ModRM/SIB, immediates; the specs are filled | all | `decode_core.rs` (552); add LOCK and FS |
+| cl-x86-alu | `grp_alu.rs` | ADD OR ADC SBB AND SUB XOR CMP TEST | 35,276 | `sem_alu.rs` (102), `decode_alu.rs` (330) |
+| cl-x86-mov | `grp_mov.rs` | MOV MOVZX MOVSX MOVSXD MOVABS LEA XCHG; FS loads | 85,603 | `sem_mov.rs` (66), `decode_mov.rs` (508) |
+| cl-x86-ctl | `grp_ctl.rs` | PUSH POP CALL JMP Jcc RET UD2 NOP PAUSE ENDBR64 | 60,447 | `sem_ctl.rs` (117), `decode_ctl.rs` (467), `decode_call.rs` (99) |
+| cl-x86-shift | `grp_shift.rs` | SHL SHR SAR ROL ROR RCL RCR SHLD SHRD | 3,232 | `sem_shift.rs` (74), `decode_shift.rs` (309), shift helpers of `sem_core.rs` |
+| cl-x86-arith | `grp_arith.rs` | INC DEC NEG NOT BSWAP MUL IMUL DIV IDIV; new: CBW CWDE CDQE CWD CDQ CQO | 3,340 | `sem_arith.rs` (107), `decode_arith.rs` (467) |
+| cl-x86-flag | `grp_flag.rs` | SETcc CMOVcc BT BTS BTR BTC; new: BSF BSR TZCNT | 3,422 | `sem_flag.rs` (147), `decode_flag.rs` (292) |
+| cl-x86-sse | `grp_sse.rs` | the XMM moves, logic, integer lanes, shuffles, shifts; the last row of `isa::Sse` is new | 10,573 | `sem_sse.rs` (303), `decode_sse.rs` (388) |
+| cl-x86-str | `grp_str.rs` | REP MOVS, REP STOS | 48 | `sem_str.rs` (89), `decode_str.rs` (168) |
+| cl-x86-atomic | `grp_atomic.rs` | LOCK with INC DEC XADD CMPXCHG and the ALU forms | 93 | none; reuse `grp_alu`'s and `grp_arith`'s effects |
+| cl-x86-elf | `elf.rs` | ELF reader and its spec, `loaded`, `code_of` | 1 file | `elf.rs` (881), `elf_v0.rs` (98) |
+
+Notes:
+- **mov**: XCHG with memory locks by itself (SDM Vol. 2, XCHG); in one thread that changes nothing. Bytes through
+  `byte_opnd` for AH, CH, DH, BH (61 uses).
+- **arith**: `F6`/`F7` with /0 or /1 is TEST and goes to `alu` (`decode::fam`). DIV faults on zero and on overflow.
+- **Prefixes**: std has MOV with redundant 66 prefixes and REX.W, which decides the width (SDM Vol. 2 §2.2.1.2).
+- **atomic**: a failed CMPXCHG still writes the old value back (SDM Vol. 2, CMPXCHG), so it leaks a `Wr` either way.
+- **leak.rs**: the group that adds a form reads it against Intel's list and changes its row there from `false` if the
+  list names it. This is the one shared file. Take one row per change, and quote the list's mnemonic.
+- **sse**: more than one session's work if the new row is included; split by `isa::Sse` lines into `grp_sse_*.rs`.
+
+## Claim
+
+| Id | Module | Contract | Needs |
+|---|---|---|---|
+| cl-x86-ext | `ext.rs` | `ext_pre`, `ext_post`, `ext_args` for each of the imports `nm -uD` lists; each `ext_post` satisfiable from `ext_pre` | design §6 decisions 1, 2 |
+| cl-x86-abi | `abi.rs` | `entry_rel`, `exit_rel`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
+| cl-x86-tv | `tv.rs` | `cert_ok`, `leak_of`, `check_cert`, `lemma_table_sound` | the model, `abi` |
+
+**`tv` starts with a design step of its own**: the symbolic value language, its normal form, the per-instruction transfer
+contract and the rewrite-rule interface, frozen as stubs in `tv_*.rs`, one file per instruction group again. Try it on
+`crypto::ct::select_n`, `wire`'s varint decoder and one P-256 field operation before freezing.
+
+## Around the model (no stub)
+
+| Id | Work | Done when |
+|---|---|---|
+| cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
+| cl-x86-mir | `ctmir::sem` for the whole program: raw pointers, heap graphs, trait objects, drop glue, std's bodies | every function reachable from `main` outside panic paths has a MIR body in the subset |
+| cl-x86-live | the statement for runs that do not return, and its proof for `main` | `check_table` accepts `main`'s row with it |
+| cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12, ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
