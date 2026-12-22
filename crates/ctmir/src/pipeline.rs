@@ -107,17 +107,17 @@ pub open spec fn cost_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool 
 }
 
 /// **Termination over MIR**: a run of `insts[i]` on well-typed arguments, on more fuel than `b`'s value at its entry
-/// frame, returns or panics (`Out::Panic`, which includes stuck states): it neither runs out of fuel nor leaves the
-/// subset, so `cost_mir` is not vacuous for want of a completed run except by a panic.
+/// frame, returns, panics or gets stuck (`Out::Stuck`): it neither runs out of fuel nor leaves the subset, so `cost_mir`
+/// is not vacuous for want of a completed run except by a panic or a stuck state.
 pub open spec fn total_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool {
     forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) && poly_val(mir_entry(m, i, args, slots), b) < fuel
         ==> #[trigger] run_ends(m, cp, i, args, slots, fuel)
 }
 
-/// The run of `insts[i]` from its entry frame at `fuel` returns or panics.
+/// The run of `insts[i]` from its entry frame at `fuel` returns, panics or gets stuck.
 pub open spec fn run_ends(m: MirCrate, cp: CallPolicy, i: nat, args: Seq<Val>, slots: Seq<Val>, fuel: nat) -> bool {
     let o = mir_run(m, cp, i, mir_entry(m, i, args, slots), fuel);
-    o is Done || o is Panic
+    o is Done || o is Panic || o is Stuck
 }
 
 /// **Relative cost over MIR** (design §6.3, Task 16 F2): every completed run of `insts[i]` on well-typed arguments takes

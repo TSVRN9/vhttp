@@ -3,11 +3,12 @@
 - **Defect**: `scripts/ct-binary.sh` listed an anonymous constant that one of crypto's units imports from another by its
   symbol name, `anon.<hash>.<n>.llvm.<number>`. The gate went red three times (2026-12-09 TLS-CF, 2026-12-22 batches 1 and
   3) with no change in crypto's code or constants, and each time the file was re-pinned by hand. The audit's 2026-12-11 COST
-  record is a fourth re-pin of the suffix alone. The failure of 6e462298 against the file of 40ba40d9 was reproduced here:
-  every function digest is equal and so is the content of both constants.
+  and 2026-12-22 batch 4 records re-pin the suffix alone too. The failure of 6e462298 against the file of 40ba40d9 was
+  reproduced here: every function digest is equal and so is the content of both constants.
   The parts of the name:
   - `anon.<hash>.<n>`: LLVM names a nameless private constant so before ThinLTO. By LLVM's NameAnonGlobals pass `<hash>` is
-    an MD5 of the names the unit exports and `<n>` a counter. Neither moved in the experiments below.
+    an MD5 of the names the unit exports and `<n>` a counter. Neither moved in the experiments below. They do move when the unit gains an exported fn or a constant (cl-cryptotr:
+    172 became 177), and function digests, which hold `anon.<n>`, move with them.
   - `.llvm.<number>`: crate-local ThinLTO promotes a private symbol that another unit now uses, and makes its name unique
     with the first 64 bits of the defining unit's module hash, a hash of that unit's whole bitcode. **This part is unstable.**
     The bitcode holds the line and column of every panic site in the unit, so any edit that moves a line of crypto's source,
