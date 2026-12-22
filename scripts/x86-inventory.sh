@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # x86-inventory.sh: regenerates docs/x86/inventory.md, the facts about the shipped machine code the x86-64 model is designed
@@ -13,8 +13,8 @@ fail() { echo "x86-inventory: $*" >&2; exit 1; }
 for t in cargo rustc ar objdump nm readelf c++filt strings ldd cmp python3; do
     command -v "$t" > /dev/null || fail "missing tool: $t"
 done
-bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_UNSTABLE_[A-Z_]*|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)=' || [ $? -eq 1 ]; } | cut -d= -f1)
-[ -z "$bad" ] || fail "refusing to build with" $bad "set: the inventory is of the shipped build"
+bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_UNSTABLE_[A-Z_]*|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)=' || [ $? -eq 1 ]; } | cut -d= -f1 | paste -sd ' ' -)
+[ -z "$bad" ] || fail "refusing to build with $bad set: the inventory is of the shipped build"
 drv=$(ct_driver "$T/driver") || exit 1
 # The driver never overwrites a dump. Only the object code is read here; the dumps are a by-product of the same rustc runs.
 rm -rf "$T/mir" "$T/mir-map" "$T/x"

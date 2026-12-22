@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # stub-gate.sh [--strict] [ROOT]: rule 8's stub gate (docs/rca/2026-12-09-placeholder-vacuous-guarantee.md). Every

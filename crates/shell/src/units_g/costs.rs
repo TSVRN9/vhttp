@@ -88,6 +88,7 @@ pub proof fn lemma_envelope_values()
         c_resp() == 0x1_0000,
         x_tail() <= 910_000_000_000,
         x_finish() <= 1_600_000_000_000,
+        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();

@@ -17,6 +17,7 @@ pub mod timers;
 pub mod theorem;
 pub mod units;
 pub mod units_g;
+pub mod wake;
 
 use vstd::prelude::*;
 

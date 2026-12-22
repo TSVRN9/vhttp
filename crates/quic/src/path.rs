@@ -60,6 +60,8 @@ pub struct Path {
     peer_used: Option<Vec<u8>>,
     challenges_rcvd: Ghost<Seq<[u8; 8]>>,
     responses_taken: Ghost<Seq<[u8; 8]>>,
+    dcids: Ghost<Seq<Seq<u8>>>,
+    peer_dcids: Ghost<Seq<Seq<u8>>>,
 }
 
 pub struct SpecPath {
@@ -78,6 +80,10 @@ pub struct SpecPath {
     pub challenges_rcvd: Seq<[u8; 8]>,
     /// Every PATH_RESPONSE data handed out by `take_response`, in order.
     pub responses_taken: Seq<[u8; 8]>,
+    /// Every peer CID the path was given to send with while the connection was not Closed, in order (§9.5).
+    pub dcids: Seq<Seq<u8>>,
+    /// Every CID of ours the peer used on the path, in order (`peer_used` is the last).
+    pub peer_dcids: Seq<Seq<u8>>,
 }
 
 pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
@@ -112,6 +118,8 @@ impl View for Path {
             peer_used: opt_view(self.peer_used),
             challenges_rcvd: self.challenges_rcvd@,
             responses_taken: self.responses_taken@,
+            dcids: self.dcids@,
+            peer_dcids: self.peer_dcids@,
         }
     }
 }
@@ -184,6 +192,20 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
         peer_used: None,
         challenges_rcvd: Seq::empty(),
         responses_taken: Seq::empty(),
+        dcids: Seq::empty(),
+        peer_dcids: Seq::empty(),
+    }
+}
+
+/// `p` with its DCID set to `d`, and `d` added to its history if `rec`.
+pub open spec fn dcid_set(p: SpecPath, d: Option<Seq<u8>>, rec: bool) -> SpecPath {
+    SpecPath {
+        dcid: d,
+        dcids: match d {
+            Some(c) if rec => p.dcids.push(c),
+            _ => p.dcids,
+        },
+        ..p
     }
 }
 
@@ -225,7 +247,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
     &&& p.state is Unvalidated ==> p.challenge is None
     &&& p.state is Validating ==> p.challenge is Some
     &&& p.dcid matches Some(c) ==> c.len() <= MAX_CID_LEN
-    &&& p.peer_used matches Some(c) ==> c.len() <= MAX_CID_LEN
+    &&& p.peer_used matches Some(c) ==> c.len() <= MAX_CID_LEN && p.peer_dcids.contains(c)
 }
 
 spec fn path_wf(p: Path) -> bool {
@@ -637,6 +659,8 @@ impl Paths {
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
             responses_taken: Ghost(Seq::empty()),
+            dcids: Ghost(Seq::empty()),
+            peer_dcids: Ghost(Seq::empty()),
         };
         proof {
             let f = Seq::<int>::empty();
@@ -1518,8 +1542,8 @@ impl Paths {
         }
     }
 
-    /// Set (or, with None, clear) the peer CID used on path `id`.
-    pub fn set_dcid(&mut self, id: PathId, d: Option<&[u8]>)
+    /// Set (or, with None, clear) the peer CID used on path `id`; `rec`: the path's history takes it.
+    pub fn set_dcid(&mut self, id: PathId, d: Option<&[u8]>, Ghost(rec): Ghost<bool>)
         requires
             old(self).wf(),
             old(self).has(id),
@@ -1528,7 +1552,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
-            final(self).path(id) == (SpecPath { dcid: opt_slice_view(d), ..old(self).path(id) }),
+            final(self).path(id) == dcid_set(old(self).path(id), opt_slice_view(d), rec),
     {
         let i = self.find(id);
         let ghost a = *self;
@@ -1539,6 +1563,7 @@ impl Paths {
             Some(c) => Some(slice_to_vec(c)),
             None => None,
         };
+        self.paths[i].dcids = Ghost(dcid_set(a.path(id), opt_slice_view(d), rec).dcids);
         proof {
             Paths::lemma_set(a, *self, i as int);
         }
@@ -1568,7 +1593,11 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
-            final(self).path(id) == (SpecPath { peer_used: Some(d@), ..old(self).path(id) }),
+            final(self).path(id) == (SpecPath {
+                peer_used: Some(d@),
+                peer_dcids: old(self).path(id).peer_dcids.push(d@),
+                ..old(self).path(id)
+            }),
     {
         let i = self.find(id);
         let ghost a = *self;
@@ -1576,7 +1605,9 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
         }
         self.paths[i].peer_used = Some(slice_to_vec(d));
+        self.paths[i].peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
         proof {
+            assert(a.path(id).peer_dcids.push(d@).last() == d@);
             Paths::lemma_set(a, *self, i as int);
         }
     }

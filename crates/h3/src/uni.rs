@@ -155,10 +155,6 @@ pub open spec fn fin_err(fin: bool) -> Option<u64> {
 //# These frame
 //# types MUST NOT be sent, and their receipt MUST be treated as a
 //# connection error of type H3_FRAME_UNEXPECTED.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.3
-//# If a server receives a CANCEL_PUSH frame for a push
-//# ID that has not yet been mentioned by a PUSH_PROMISE frame, this MUST
-//# be treated as a connection error of type H3_ID_ERROR.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
 //# A frame payload that contains additional bytes
 //# after the identified fields or a frame payload that terminates before
@@ -167,9 +163,8 @@ pub open spec fn fin_err(fin: bool) -> Option<u64> {
 //= https://www.rfc-editor.org/rfc/rfc9114#section-9
 //# Implementations MUST ignore unknown or unsupported values in all
 //# extensible protocol elements.
-/// The error a control-stream frame earns from its header alone. We never promise a push, so
-/// every CANCEL_PUSH names an unmentioned push ID. A one-varint payload (CANCEL_PUSH, GOAWAY,
-/// MAX_PUSH_ID) longer than 8 bytes must have extra bytes. The SETTINGS cap is our limit
+/// The error a control-stream frame earns from its header alone. A one-varint payload (CANCEL_PUSH,
+/// GOAWAY, MAX_PUSH_ID) longer than 8 bytes must have extra bytes. The SETTINGS cap is our limit
 /// (`h3::limits`). Unknown and grease frames have no length limit: their payload is skipped.
 pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> Option<u64> {
     if !st.settings && ty != FRAME_SETTINGS {
@@ -179,8 +174,6 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
         Some(H3_FRAME_UNEXPECTED)
     } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
         Some(H3_FRAME_ERROR)
-    } else if ty == FRAME_CANCEL_PUSH {
-        Some(H3_ID_ERROR)
     } else if ty == FRAME_SETTINGS && len > MAX_SETTINGS_FRAME {
         Some(H3_EXCESSIVE_LOAD)
     } else {
@@ -222,7 +215,12 @@ proof fn lemma_control_header_allowed_err_rejects(st: CtrlState, e: u64)
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.8
 //# Endpoints MUST
 //# NOT consider these frames to have any meaning upon receipt.
-/// Events and next state for a frame that passed the header checks. Unknown and grease frames
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.3
+//# If a server receives a CANCEL_PUSH frame for a push
+//# ID that has not yet been mentioned by a PUSH_PROMISE frame, this MUST
+//# be treated as a connection error of type H3_ID_ERROR.
+/// Events and next state for a frame that passed the header checks. We never promise a push, so
+/// every CANCEL_PUSH names an unmentioned push ID. Unknown and grease frames
 /// (and the types the header check already rejected) change nothing.
 pub open spec fn rfc_control_frame(st: CtrlState, f: SpecFrame) -> Result<
     (Seq<SpecUniEvent>, CtrlState),
@@ -255,6 +253,7 @@ pub open spec fn rfc_control_frame(st: CtrlState, f: SpecFrame) -> Result<
                 ),
             )
         },
+        SpecFrame::CancelPush(_) => Err(H3_ID_ERROR),
         _ => Ok((Seq::empty(), st)),
     }
 }
@@ -422,7 +421,7 @@ pub open spec fn err_of(r: Result<(), u64>) -> Option<u64> {
 // =============================================================================
 
 /// Bound on a live stream's unconsumed bytes: a frame header (at most 16 bytes) plus a
-/// buffered payload. Only SETTINGS, GOAWAY and MAX_PUSH_ID payloads are ever buffered, and the
+/// buffered payload. Only SETTINGS, CANCEL_PUSH, GOAWAY and MAX_PUSH_ID payloads are ever buffered, and the
 /// header check caps them at MAX_SETTINGS_FRAME; unknown payloads are skipped as they arrive.
 /// Equal to `16 + MAX_SETTINGS_FRAME`; the bound proof fails if that limit outgrows it.
 pub const UNI_BUF_CAP: usize = 1040;
@@ -430,7 +429,7 @@ pub const UNI_BUF_CAP: usize = 1040;
 /// Frame types the control stream buffers and parses; every other type that passes the header
 /// check is unknown, and its payload is skipped.
 pub open spec fn is_buffered_control_frame(ty: u64) -> bool {
-    ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID
+    ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID
 }
 
 /// 1 until the peer's SETTINGS arrives: an empty SETTINGS frame is the one event-bearing control frame shorter than 3
@@ -1052,8 +1051,6 @@ pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Opt
         Some(H3_FRAME_UNEXPECTED)
     } else if (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID) && len > 8 {
         Some(H3_FRAME_ERROR)
-    } else if ty == FRAME_CANCEL_PUSH {
-        Some(H3_ID_ERROR)
     } else if ty == FRAME_SETTINGS && len > MAX_SETTINGS_FRAME {
         Some(H3_EXCESSIVE_LOAD)
     } else {
@@ -1733,6 +1730,36 @@ spec fn dead_with(s: UniStream, e: u64) -> bool {
         rfc_uni_stream(s.all@ + t, f, s.seen0@) == (s.emitted@, Some(e))
 }
 
+/// `determined`'s error is one the acceptance clause allows.
+proof fn lemma_determined_allowed(s0: UniStream, s1: UniStream, data: Seq<u8>, seen0: SeenUni, seen1: SeenUni, e: u64, w: nat)
+    requires
+        determined(s0, s1, data, seen0, seen1, Err(e), w),
+    ensures
+        forall|f: bool| #[trigger] allowed_uni_err(s1.all@, f, s1.seen0@, e),
+{
+    hide(rfc_uni_stream);
+}
+
+/// `fed`'s error is one the acceptance clause allows.
+proof fn lemma_fed_allowed(
+    s0: UniStream,
+    s1: UniStream,
+    data: Seq<u8>,
+    fin: bool,
+    seen0: SeenUni,
+    seen1: SeenUni,
+    e0: CapVec<UniEvent>,
+    e1: CapVec<UniEvent>,
+    r: Result<(), u64>,
+)
+    requires
+        fed(s0, s1, data, fin, seen0, seen1, e0, e1, r, 0),
+    ensures
+        r matches Err(e) ==> allowed_uni_err(s1.all(), fin, s1.seen_before(), e),
+{
+    hide(rfc_uni_stream);
+}
+
 /// A dead stream's error is the one the RFC transcription reports, whether or not the stream has finished.
 proof fn lemma_dead_allowed(s: UniStream, e: u64)
     requires
@@ -1743,6 +1770,76 @@ proof fn lemma_dead_allowed(s: UniStream, e: u64)
     assert forall|f: bool| #[trigger] allowed_uni_err(s.all@, f, s.seen0@, e) by {
         assert(s.all@ + Seq::<u8>::empty() =~= s.all@);
         assert(rfc_uni_stream(s.all@ + Seq::empty(), f, s.seen0@) == (s.emitted@, Some(e)));
+    }
+}
+
+/// `all` is the varint of stream type `ty` (RFC 9114 §6.2), then `b`.
+pub open spec fn type_then(all: Seq<u8>, ty: u64, b: Seq<u8>) -> bool {
+    rfc_varint_decode(all) matches Some((n, t)) && t == ty && all.skip(n as int) == b
+}
+
+/// The peer's control stream has delivered `all` (its type registered against `seen`), and `b` is what follows its
+/// last complete frame, in state `st`.
+pub open spec fn ctrl_next(all: Seq<u8>, seen: SeenUni, st: CtrlState, b: Seq<u8>) -> bool {
+    exists|ev: Seq<SpecUniEvent>| #[trigger] split_ok(all, seen, ev, UniKind::Control, st, 0, b)
+}
+
+/// The next frame of the peer's control stream (`ctrl_next`) is complete, has type `ty` and payload `p`, and no error
+/// from its header alone.
+pub open spec fn ctrl_payload_next(all: Seq<u8>, seen: SeenUni, ty: u64, p: Seq<u8>) -> bool {
+    exists|st: CtrlState, b: Seq<u8>| #[trigger]
+        ctrl_next(all, seen, st, b) && (rfc_frame_header(b) matches Some((h, t, len)) && t == ty && len == p.len()
+            && rfc_control_header_error(st, t, len) is None && h + len <= b.len() && b.subrange(h as int, h + len) == p)
+}
+
+/// At a frame boundary the control stream's error is that of what follows.
+proof fn lemma_ctrl_next(st: CtrlState, b: Seq<u8>)
+    ensures
+        forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_next(all, seen, st, b) ==> (#[trigger] rfc_uni_stream(all, f, seen)).1 == rfc_control(
+                b + Seq::<u8>::empty(),
+                st,
+                f,
+            ).1,
+{
+    hide(rfc_uni_stream);
+    hide(rfc_control);
+    let e = Seq::<u8>::empty();
+    assert forall|all: Seq<u8>, f: bool, seen: SeenUni| ctrl_next(all, seen, st, b) implies (#[trigger] rfc_uni_stream(
+        all,
+        f,
+        seen,
+    )).1 == rfc_control(b + e, st, f).1 by {
+        let ev = choose|ev: Seq<SpecUniEvent>| #[trigger] split_ok(all, seen, ev, UniKind::Control, st, 0, b);
+        assert(all + e =~= all);
+        assert(rfc_uni_stream(all + e, f, seen) == prepend(ev, tail_of(UniKind::Control, st, 0, b + e, f)));
+        lemma_skipping_zero(st, b + e, f);
+    }
+}
+
+/// A control frame's payload error is the control stream's.
+pub(crate) proof fn lemma_ctrl_payload_err(ty: u64, p: Seq<u8>)
+    ensures
+        forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, ty, p) ==> (rfc_frame_payload(ty, p) matches Err(e) ==> (#[trigger] rfc_uni_stream(
+                all,
+                f,
+                seen,
+            )).1 == Some(e)),
+{
+    hide(rfc_uni_stream);
+    hide(rfc_frame_payload);
+    hide(rfc_frame_header);
+    assert forall|all: Seq<u8>, f: bool, seen: SeenUni| ctrl_payload_next(all, seen, ty, p) implies (rfc_frame_payload(
+        ty,
+        p,
+    ) matches Err(e) ==> (#[trigger] rfc_uni_stream(all, f, seen)).1 == Some(e)) by {
+        let (st, b) = choose|st: CtrlState, b: Seq<u8>| #[trigger]
+            ctrl_next(all, seen, st, b) && (rfc_frame_header(b) matches Some((h, t, len)) && t == ty && len == p.len()
+                && rfc_control_header_error(st, t, len) is None && h + len <= b.len() && b.subrange(h as int, h + len)
+                == p);
+        lemma_ctrl_next(st, b);
+        assert(b + Seq::<u8>::empty() =~= b);
     }
 }
 
@@ -2372,6 +2469,8 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
                 &&& forall|t: Seq<u8>, f: bool| #[trigger]
                     rfc_control(b@ + t, *old(st), f) == (Seq::<SpecUniEvent>::empty(), Some(e))
                 &&& old(bud).n() - final(bud).n() <= c_cf() * (b@.len() + 1)
+                &&& forall|all: Seq<u8>, f: bool, seen: SeenUni|
+                    ctrl_next(all, seen, *old(st), b@) ==> #[trigger] allowed_uni_err(all, f, seen, e)
             },
         },
 {
@@ -2384,6 +2483,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     proof {
         assert(events@.take(ev0.len() as int) =~= ev0);
         lemma_pairs_none(ev0);
+        lemma_ctrl_next(st1, b@);
     }
     let m = if b.len() < 16 {
         b.len()
@@ -2415,7 +2515,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     }
     let avail = b.len() - hdr_len;
     if len > avail as u64 {
-        if ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
+        if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
             // The header check capped `len` at MAX_SETTINGS_FRAME.
             proof {
                 lemma_control_incomplete(b@, st1);
@@ -2475,6 +2575,8 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
             events.push(UniEvent::PeerMaxPushId(id));
             false
         },
+        // We promised no push, so its push ID was never mentioned (RFC 9114 §7.2.3).
+        Frame::CancelPush(_) => true,
         // A dropped HEADERS or PUSH_PROMISE frame frees its buffer: one unit of the 20 charged below.
         _ => false,
     };
@@ -2507,7 +2609,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     Ok((k, 0))
 }
 
-/// `control_frame_b`'s error exits (the header's, the payload's, a stale ID's): every extension of `b` ends in `e`.
+/// `control_frame_b`'s error exits (the header's, the payload's, a wrong ID's): every extension of `b` ends in `e`.
 proof fn lemma_cf_hdr_err(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, e: u64)
     requires
         rfc_frame_header(b) == Some((h, ty, len)),
@@ -2530,7 +2632,7 @@ proof fn lemma_cf_unknown(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, 
         rfc_control_header_error(st, ty, len) is None,
         avail == b.len() - h,
         len > avail,
-        !(ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID),
+        !is_buffered_control_frame(ty),
     ensures
         forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == skipping((len - avail) as u64, st, t, f),
 {
@@ -2599,11 +2701,15 @@ fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent
                     )
                 &&& settled(UniKind::Control, *final(st), s, buf@.skip(n as int))
             },
-            Err(e) => forall|t: Seq<u8>, f: bool| #[trigger]
-                rfc_control(buf@ + t, *old(st), f) == (
-                    views(final(events)@.skip(old(events)@.len() as int)),
-                    Some(e),
-                ),
+            Err(e) => {
+                &&& forall|t: Seq<u8>, f: bool| #[trigger]
+                    rfc_control(buf@ + t, *old(st), f) == (
+                        views(final(events)@.skip(old(events)@.len() as int)),
+                        Some(e),
+                    )
+                &&& forall|all: Seq<u8>, f: bool, seen: SeenUni|
+                    ctrl_next(all, seen, *old(st), buf@) ==> #[trigger] allowed_uni_err(all, f, seen, e)
+            },
         },
 {
     hide(rfc_control);
@@ -2670,6 +2776,7 @@ fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent
                         rfc_control(buf@ + t, st0, f) == (done, Some(e)) by {
                         assert(rfc_control(rest@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)));
                     }
+                    lemma_ctrl_next(st0, buf@);
                 }
                 return Err(e);
             },
@@ -2770,6 +2877,7 @@ impl UniStream {
             old(events)@.len() + data@.len() / 3 + 1 <= old(events).cap(),
         ensures
             fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
+            r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 16) + c_uni_frame() * old(self).buffered(),
     {
         hide(fed);
@@ -2783,6 +2891,7 @@ impl UniStream {
         hide(kind_of_bytes);
         hide(consumed);
         hide(wf_live);
+        hide(allowed_uni_err);
         let ghost bs0 = bud.n();
         let ghost s0 = *self;
         let ghost seen0 = *seen;
@@ -2814,6 +2923,7 @@ impl UniStream {
                     tick(Tracked(bud), 1);
                     proof {
                         lemma_fed_det_err_free(s0, *self, data@, fin, seen0, *seen, e0, e, clamp(w));
+                        lemma_fed_allowed(s0, *self, data@, fin, seen0, *seen, e0, *events, Err(e));
                     }
                     return Err(e);
                 },
@@ -2851,6 +2961,7 @@ impl UniStream {
         }
         proof {
             lemma_fed_consume_free(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
+            lemma_fed_allowed(s0, *self, data@, fin, seen0, seen1, e0, *events, r);
         }
         tick(Tracked(bud), 1);
         r
@@ -2868,6 +2979,7 @@ impl UniStream {
             wf_live(*old(self)),
         ensures
             determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             old(bud).n() - final(bud).n() <= c_det(),
     {
         hide(determined);
@@ -2923,6 +3035,7 @@ impl UniStream {
             proof {
                 lemma_det_err(s0, *self, data@, i as nat, head@, n as nat, ty, seen0, clamp(wp + cv + 1));
                 lemma_determined_free(s0, *self, data@, seen0, *seen, Err(H3_STREAM_CREATION_ERROR), clamp(wp + cv + 1));
+                lemma_determined_allowed(s0, *self, data@, seen0, *seen, H3_STREAM_CREATION_ERROR, 0);
             }
             return Err(H3_STREAM_CREATION_ERROR);
         }
@@ -2965,6 +3078,7 @@ impl UniStream {
             old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
         ensures
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
             old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
@@ -2999,6 +3113,7 @@ impl UniStream {
             old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
         ensures
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
             old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
@@ -3307,6 +3422,7 @@ impl UniStream {
                 },
                 Err(e) => {
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_set()
                     &&& old(bud).n() - final(bud).n() <= c_cf() * old(self).buf@.len() + c_set()
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len()
@@ -3327,6 +3443,7 @@ impl UniStream {
                     assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
                     assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
                     lemma_settle_err(self.all@, self.seen0@, e1, st1, b, mine, e);
+                    lemma_dead_allowed(*self, e);
                 }
                 Err(e)
             },
@@ -3428,6 +3545,7 @@ impl UniStream {
                 },
                 Err(e) => {
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= seg@.len() - j
                 },
@@ -3467,7 +3585,13 @@ impl UniStream {
             }
         }
         match res {
-            Err(e) => Err(e),
+            Err(e) => {
+                proof {
+                    assert(dead_with(*self, e));
+                    lemma_dead_allowed(*self, e);
+                }
+                Err(e)
+            },
             Ok((n, sk)) => {
                 let tail = slice_subrange(s, n, s.len());
                 // It fits (UNI_BUF_CAP): 2 per byte.
@@ -3590,6 +3714,7 @@ impl UniStream {
                 final(self).emitted@,
                 err_of(r),
             ),
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             r is Ok ==> !fin && wf_live(*final(self)),
             old(bud).n() - final(bud).n() <= c_csm() * (seg@.len() + 1),
     {

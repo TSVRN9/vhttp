@@ -246,7 +246,8 @@ pub trait QuicServerApi<'a>: Sized {
             // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
             qs_events(self.view()) <= qs_events_cap(),
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
-            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads.
+            // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads; it holds
+            // RFC 9000 §9.5 over every datagram sent (`quic::api_spec::cid_hist::cid_reuse_ok`).
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
     ;
 
@@ -265,6 +266,7 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() >= x_qs_accept(d@.len() as nat),
         ensures
             res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
             match res.0 {
                 Some(q) => q.wf() && q.view().tls.cfg == cfg@ && accepted_ok(
                     d@,
@@ -289,6 +291,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
     ;
@@ -314,6 +317,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
     ;
@@ -329,6 +333,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             res.0.wf(),
+            res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     ;
@@ -344,6 +349,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             res.1.wf(),
+            res.1.cap() == 0,
             respond_step(old(self).view(), id, resp@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, fin, e),
             old(b).n() - final(b).n() <= x_qs_respond(resp@, old(self).mem_len()),
@@ -360,6 +366,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             res.1.wf(),
+            res.1.cap() == 0,
             send_body_step(old(self).view(), id, data@, fin, final(self).view(), res.1@, res.0),
             res.0 matches Err(e) ==> allowed_qs_body_err(old(self).view(), id, data@, e),
             old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
@@ -393,6 +400,7 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
             old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),

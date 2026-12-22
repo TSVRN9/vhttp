@@ -12,6 +12,8 @@ use crate::theorem::*;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::units_inv;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::{armed, timers_armed};
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -75,6 +77,15 @@ pub open spec fn timers_match(idx: Map<u32, u64>, m: Map<ConnId, u64>) -> bool {
     &&& forall|c: ConnId| #[trigger] m.contains_key(c) ==> c < MAX_CONNS && idx.contains_key(c as u32) && idx[c as u32]
         == m[c]
     &&& forall|s: u32| #[trigger] idx.contains_key(s) ==> m.contains_key(s as u64)
+}
+
+/// Slot `s`'s deadline in the index.
+pub open spec fn idx_of(idx: Map<u32, u64>, s: u32) -> Option<u64> {
+    if idx.contains_key(s) {
+        Some(idx[s])
+    } else {
+        None
+    }
 }
 
 /// The view's timers after the index moved at slot `c` alone.
@@ -272,6 +283,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& self.tables_ok()
         &&& self.view_ok()
         &&& routes_ok::<S>(self.v@.slots, self.v@.route)
+        &&& timers_armed(self.v@)
     }
 
     /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
@@ -300,6 +312,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             z.free_ok(),
             z.tables_ok(),
             routes_ok::<S>(z.v@.slots, z.v@.route),
+            z.v@.slots.contains_key(c) ==> armed(z.v@, c),
         ensures
             z.inv(),
     {
@@ -325,6 +338,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         assert(z.slots_ok(None));
         assert(z.view_ok());
+        assert forall|d: ConnId| #[trigger] z.v@.slots.contains_key(d) implies armed(z.v@, d) by {
+            if d != c {
+                assert(a.v@.slots.contains_key(d));
+                assert(armed(a.v@, d));
+                assert(z.v@.timers.contains_key(d) <==> a.v@.timers.contains_key(d));
+            }
+        }
     }
 }
 

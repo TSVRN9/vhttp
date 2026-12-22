@@ -99,6 +99,7 @@ mod helpers;
 mod rx;
 mod rx_frames;
 mod cids;
+mod hist;
 mod close;
 pub use close::*;
 mod tls;
@@ -119,6 +120,7 @@ mod rec_pump;
 mod rec_room;
 mod tx_probe;
 mod rec_ack;
+mod ack_exact;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
 #[allow(unused_imports)]
@@ -146,7 +148,7 @@ mod test_support;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
 /// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
@@ -1204,6 +1206,21 @@ impl Connection {
         parts::wf_epoch(self.rs, self.paths)
     }
 
+    closed spec fn wf_hist(&self) -> bool {
+        parts::wf_hist(
+            self.paths,
+            self.peer_cids.entries(),
+            self.peer_cids.received_cids(),
+            self.lc.phase_spec() is Closed,
+            self.hs_path,
+            self.ids@.client_scid,
+        )
+    }
+
+    closed spec fn wf_solo(&self) -> bool {
+        parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
+    }
+
     closed spec fn wf_dcids(&self) -> bool {
         parts::wf_dcids(self.paths, self.peer_cids)
     }
@@ -1227,6 +1244,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
     }
 
@@ -1871,6 +1890,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
         &&& self.wf_pieces()
     }
@@ -2086,6 +2107,8 @@ impl Connection {
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
+        // An open connection's clock is at least `now` (its closing period and a key update start from it).
+        &&& new.phase_spec() is Open ==> now <= new.now_spec()
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.

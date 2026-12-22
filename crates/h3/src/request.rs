@@ -17,6 +17,11 @@ use crate::frame::*;
 use crate::limits::*;
 use crate::message::*;
 use crate::qpack::field_section::*;
+// Ghost only: the acceptance clauses (rule 5) and the mode they are stated over.
+#[allow(unused_imports)]
+use crate::req_spec::SMode;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::req_spec::{allowed_hdr_err, allowed_req_err, allowed_rest_err, rest2};
 
 verus! {
 
@@ -1240,10 +1245,89 @@ proof fn lemma_headers_rest(
     }
 }
 
-pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
+/// `m` as the request stream's spec names it (`rest2`; this machine buffers a HEADERS frame whole).
+spec fn smode(m: Mode) -> SMode {
+    match m {
+        Mode::Frames => SMode::Frames,
+        Mode::Unknown(n) => SMode::Unknown(n),
+        Mode::Data(n) => SMode::Data(n),
+    }
+}
+
+/// An error `rest` reports for every continuation of `b` is one the acceptance clause allows.
+proof fn lemma_rest_allowed(m: Mode, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>)
     ensures
-        r == rfc_req_header_error(*ph, ty, len),
+        forall|e: ReqError|
+            (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e))
+                ==> #[trigger] allowed_rest_err(smode(m), Seq::empty(), ph, acc, b, e),
 {
+    hide(rfc_req);
+    hide(rfc_skip);
+    hide(rfc_data);
+    assert forall|e: ReqError|
+        (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e)) implies #[trigger] allowed_rest_err(
+        smode(m),
+        Seq::empty(),
+        ph,
+        acc,
+        b,
+        e,
+    ) by {
+        assert forall|t: Seq<u8>, f: bool| (#[trigger] rest2(smode(m), Seq::empty(), ph, acc, b + t, f)).1 == Some(e) by {
+            assert(rest(m, ph, acc, b + t, f).1 == Some(e));
+        }
+    }
+}
+
+/// A frame header's own error is every continuation's.
+proof fn lemma_header_allowed(ph: Phase, ty: u64, len: u64)
+    ensures
+        rfc_req_header_error(ph, ty, len) matches Some(e) ==> forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) ==> #[trigger] allowed_rest_err(
+                SMode::Frames,
+                Seq::empty(),
+                ph,
+                acc,
+                b,
+                e,
+            ),
+{
+    hide(rfc_req);
+    if let Some(e) = rfc_req_header_error(ph, ty, len) {
+        assert forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) implies #[trigger] allowed_rest_err(
+            SMode::Frames,
+            Seq::empty(),
+            ph,
+            acc,
+            b,
+            e,
+        ) by {
+            assert forall|t: Seq<u8>, f: bool| (#[trigger] rest2(SMode::Frames, Seq::empty(), ph, acc, b + t, f)).1
+                == Some(e) by {
+                crate::req_spec::lemma_dispatch(b, ph, acc, ty, len, t, f);
+            }
+        }
+    }
+}
+
+pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Result<(), ReqError>)
+    ensures
+        err_of(r) == rfc_req_header_error(*ph, ty, len),
+        // RFC 9114 §4.1, §7.2: the error of the request stream at any frame with this header, whatever follows it.
+        r matches Err(e) ==> forall|b: Seq<u8>, acc: Seq<SpecReqEvent>|
+            rfc_frame_header(b) == Some((b.len(), ty, len)) ==> #[trigger] allowed_rest_err(
+                SMode::Frames,
+                Seq::empty(),
+                *ph,
+                acc,
+                b,
+                e,
+            ),
+{
+    proof {
+        lemma_header_allowed(*ph, ty, len);
+    }
     let await_headers = match ph {
         Phase::AwaitHeaders => true,
         _ => false,
@@ -1254,14 +1338,14 @@ pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqE
     };
     if ty == FRAME_SETTINGS || ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
         == FRAME_MAX_PUSH_ID || ty == FRAME_PUSH_PROMISE || is_h2_reserved_frame(ty) {
-        Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
+        Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if (ty == FRAME_DATA && await_headers) || ((ty == FRAME_DATA || ty == FRAME_HEADERS)
         && after_trailers) {
-        Some(ReqError::Connection(H3_FRAME_UNEXPECTED))
+        Err(ReqError::Connection(H3_FRAME_UNEXPECTED))
     } else if ty == FRAME_HEADERS && len > MAX_FIELD_SECTION_SIZE {
-        Some(ReqError::Stream(H3_EXCESSIVE_LOAD))
+        Err(ReqError::Stream(H3_EXCESSIVE_LOAD))
     } else {
-        None
+        Ok(())
     }
 }
 
@@ -1593,6 +1677,7 @@ fn headers_frame_b(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>, Trac
             Err(e) => {
                 &&& final(events)@ == old(events)@
                 &&& rfc_headers(*old(ph), p@) == Err::<(SpecReqEvent, Phase), ReqError>(e)
+                &&& allowed_hdr_err(*old(ph), p@, e)
             },
         },
         old(bud).n() - final(bud).n() <= c_hf() * (p@.len() + 1),
@@ -1697,6 +1782,7 @@ fn step_skip_b(
         old(bud).n() >= c_st() * (r@.len() + 1),
     ensures
         stepped(r@, *old(mode), ph, acc, *final(mode), ph, acc, res),
+        res matches Err(e) ==> allowed_rest_err(smode(*old(mode)), Seq::empty(), ph, acc, r@, e),
         res is Ok && res->Ok_0 is Some,
         step_cost_b(res, old(bud).n() - final(bud).n(), r@.len()),
 {
@@ -1757,6 +1843,14 @@ fn step_data_b(
             add_body(acc, pend(*final(body))),
             res,
         ),
+        res matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            r@,
+            e,
+        ),
         !(res matches Ok(None)),
         *final(ph) is Body,
         res matches Ok(Some(k)) ==> room(*final(body), (r@.len() - k + more) as nat),
@@ -1775,6 +1869,9 @@ fn step_data_b(
     let ghost m0 = *mode;
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
+    proof {
+        lemma_rest_allowed(m0, ph0, a0, r@);
+    }
     let n = match *mode {
         Mode::Data(n) => n,
         _ => 0,
@@ -1890,6 +1987,14 @@ fn step_frame_b(
             add_body(push_all(acc, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
             res,
         ),
+        res matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc, pend(*old(body))),
+            r@,
+            e,
+        ),
         bodies_from(final(events)@, old(events)@.len() as int),
         *final(body) == *old(body) || *final(body) is None,
         res is Ok ==> ev_ok(final(events)@, base, final(events).cap(), *final(ph), *final(body)),
@@ -1909,6 +2014,7 @@ fn step_frame_b(
     let ghost p0 = pend(*body);
     let ghost a0 = add_body(acc, p0);
     proof {
+        lemma_rest_allowed(*mode, ph0, a0, r@);
         lemma_no_event(ev0, acc);
     }
     let m = if r.len() < 16 {
@@ -1937,7 +2043,7 @@ fn step_frame_b(
         lemma_frame_header_bounds(r@);
         lemma_header_lo(r@, lo);
     }
-    if let Some(e) = req_header_error(ph, ty, len) {
+    if let Err(e) = req_header_error(ph, ty, len) {
         proof {
             assert forall|t: Seq<u8>, f: bool| #[trigger]
                 rest(*mode, ph0, a0, r@ + t, f) == (a0, Some(e)) by {
@@ -2043,6 +2149,14 @@ fn run_b(
             add_body(push_all(acc0, views(final(events)@.skip(old(events)@.len() as int))), pend(*final(body))),
             r,
         ),
+        r matches Err(e) ==> allowed_rest_err(
+            smode(*old(mode)),
+            Seq::empty(),
+            *old(ph),
+            add_body(acc0, pend(*old(body))),
+            s@,
+            e,
+        ),
         bodies_from(final(events)@, old(events)@.len() as int),
         room(*final(body), 0),
         match r {
@@ -2064,6 +2178,7 @@ fn run_b(
             },
         },
 {
+    hide(allowed_rest_err);
     let ghost m0 = *mode;
     let ghost ph0 = *ph;
     let ghost ev0 = events@;
@@ -2190,6 +2305,9 @@ fn run_b(
         }
         match res {
             Err(e) => {
+                proof {
+                    lemma_rest_allowed(m0, ph0, add_body(acc0, p0), s@);
+                }
                 return Err(e);
             },
             Ok(None) => {
@@ -2343,6 +2461,7 @@ impl RequestStream {
                             acc_of(*final(self), pend(*final(body))),
                             Some(e),
                         )
+                    &&& forall|f: bool| #[trigger] allowed_req_err(final(self).all@, f, e)
                     &&& err_ok(final(events)@, base, *final(body))
                     &&& base + MAX_REQ_EVENTS <= final(events).cap()
                     &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
@@ -2498,6 +2617,7 @@ impl RequestStream {
                             acc_of(*final(self), pend(*final(body))),
                             Some(e),
                         )
+                    &&& forall|f: bool| #[trigger] allowed_req_err(final(self).all@, f, e)
                     &&& err_ok(final(events)@, base, *final(body))
                     &&& base + MAX_REQ_EVENTS <= final(events).cap()
                     &&& old(bud).n() - final(bud).n() <= c_pot() * old(self).buf@.len() + c_it() * (data@.len() - j) + fill_credit(
@@ -2684,6 +2804,7 @@ impl RequestStream {
             old(events)@.len() + MAX_REQ_EVENTS <= old(events).cap(),
         ensures
             fed(*old(self), *final(self), data@, fin, *old(events), *final(events), r, 0),
+            r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
         hide(rfc_req);

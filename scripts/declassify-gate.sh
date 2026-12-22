@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # declassify-gate.sh ROOT REPORT GATEDIR: the declassify gate of verify.sh, runnable alone

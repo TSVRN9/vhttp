@@ -182,7 +182,33 @@ pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
 /// What lets `Paths::insert` add an id whose filtered log is empty.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
-    forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    // §9.5: every packet went under a CID its path was given.
+    &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
+}
+
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
+/// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
+/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
+#[verifier::opaque]
+pub(crate) open spec fn wf_hist(
+    paths: Paths,
+    entries: Seq<crate::cid::PeerEntry>,
+    received: super::hist::CidRec,
+    closed: bool,
+    hs_path: PathId,
+    client_scid: Seq<u8>,
+) -> bool {
+    &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& !closed ==> super::hist::hist_open(paths, entries, received)
+}
+
+/// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
+/// Source Connection ID, go nowhere else.
+#[verifier::opaque]
+pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId) -> bool {
+    !complete ==> forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

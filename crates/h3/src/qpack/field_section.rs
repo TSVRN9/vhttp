@@ -5,6 +5,11 @@ use super::huffman::*;
 use super::int::*;
 use super::static_table::*;
 use crate::codes::QPACK_DECOMPRESSION_FAILED;
+// Ghost only: the size limit `allowed_section_err` states, and the predicate.
+#[allow(unused_imports)]
+use crate::limits::MAX_FIELD_SECTION_SIZE;
+#[cfg(verus_keep_ghost)]
+use super::section_dec::allowed_section_err;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
@@ -894,8 +899,16 @@ pub fn decode_field_section(b: &[u8]) -> (r: (Result<Vec<FieldLine>, u64>, Ghost
             Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
             Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
         },
+        // Unbounded, so a section the server's bounded decoder refuses too, at a bad line or at its size limit before it.
+        r.0 matches Err(e) ==> allowed_section_err(b@, BoundedError::Qpack(e)) || allowed_section_err(
+            b@,
+            BoundedError::OverBudget,
+        ),
         r.1@ <= c_sec() * (b@.len() + 1),
 {
+    proof {
+        lemma_bounded_refines(b@, MAX_FIELD_SECTION_SIZE);
+    }
     let (p1, Ghost(w1)) = parse_prefix_int(8, b);
     let c = match p1 {
         PrefixInt::Value { value, consumed } => {
@@ -1354,6 +1367,7 @@ fn decode_field_line_bounded(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usi
         b@.len() <= usize::MAX / 8,
     ensures
         line_bounded_ok(b@, left, r.0),
+        r.0 matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok(b@, r.0, r.1@),
 {
     let b0 = b[0];
@@ -1529,6 +1543,7 @@ pub fn decode_field_section_bounded(b: &[u8], budget: u64) -> (r: (Result<
                 BoundedError,
             >(e),
         },
+        r.0 matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> allowed_section_err(b@, e),
         r.1@ <= c_sec() * (b@.len() + 1),
 {
     let (st, Ghost(c1)) = section_start(b);
@@ -2266,8 +2281,16 @@ pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
             Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
             Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
         },
+        // Unbounded, so a section the server's bounded decoder refuses too, at a bad line or at its size limit before it.
+        r matches Err(e) ==> allowed_section_err(b@, BoundedError::Qpack(e)) || allowed_section_err(
+            b@,
+            BoundedError::OverBudget,
+        ),
         old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
 {
+    proof {
+        lemma_bounded_refines(b@, MAX_FIELD_SECTION_SIZE);
+    }
     tick(Tracked(bud), 1);
     let p1 = parse_prefix_int_w_b(8, b, Tracked(bud));
     let c = match p1 {
@@ -2505,6 +2528,7 @@ fn decode_field_line_bounded_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut B
         old(bud).n() >= c_line_req() * (b@.len() + 1),
     ensures
         line_bounded_ok(b@, left, r),
+        r matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
 {
     let b0 = b[0];
@@ -2539,6 +2563,9 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
                 BoundedError,
             >(e),
         },
+        // RFC 9204 §4.5: the error of any section whose lines, after its prefix, are these.
+        r matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> forall|p: Seq<u8>|
+            (rfc_section_start(p) matches Some(c) && p.skip(c as int) == lines@) ==> #[trigger] allowed_section_err(p, e),
         old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
 {
     hide(rfc_field_lines_bounded);
@@ -2675,6 +2702,7 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
                 BoundedError,
             >(e),
         },
+        r matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> allowed_section_err(b@, e),
         old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
 {
     tick(Tracked(bud), 1);

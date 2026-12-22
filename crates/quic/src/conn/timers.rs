@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// `on_timeout_body_b`'s frame from its steps': the stamp `o` to `s1`, `timeout_phase` to `s2`, `fail_paths` (or

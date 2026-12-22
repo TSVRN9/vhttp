@@ -3,7 +3,7 @@
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
 //! - PATH_RESPONSE amplification (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
-//! - req-6, the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
+//! - the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
 //!   packet was sent on, and only if it was sent in that path's current epoch (`rtt_sample_framed`).
 //!
 #![allow(unused_imports)]
@@ -216,7 +216,7 @@ pub open spec fn resp_ratio_ok(v: SpecConn) -> bool {
 //# estimator for the new path to initial values (see Appendices A.3 and
 //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
 //# is its port number.
-/// req-6 (the RTT half of §9.4, ledger line 937): an acknowledgment whose largest newly acknowledged record is `r`
+/// The RTT half of §9.4 (ledger line 937): an acknowledgment whose largest newly acknowledged record is `r`
 /// changes no other path's estimator, and none at all when `r` was sent before its path's last reset (another
 /// epoch). 6's fill adds it to `rs_on_ack`'s ensures (conn/rec_ack.rs) and `RecoveryApi::on_rtt_sample`'s requires
 /// takes the path from the record, not the caller.
@@ -226,7 +226,7 @@ pub open spec fn rtt_sample_framed(old: SpecRecovery, new: SpecRecovery, r: Spec
     &&& old.cc.contains_key(r.path) && r.epoch != old.cc[r.path].epoch ==> new.rtt[r.path] == old.rtt[r.path]
 }
 
-/// `rtt_sample_framed` at `rs_on_ack`'s boundary (req-6): the estimators are untouched, or the store `ents` (before the
+/// `rtt_sample_framed` at `rs_on_ack`'s boundary: the estimators are untouched, or the store `ents` (before the
 /// call) held a record of the Largest Acknowledged `pn` and the change is framed by that record's path and epoch.
 #[verifier::opaque]
 pub open spec fn rtt_ack_framed(old: SpecRecovery, new: SpecRecovery, ents: Seq<(u64, SentRecord)>, pn: u64) -> bool {

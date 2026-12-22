@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # textgate.sh [--pins] [ROOT]: the text gates, decided by the verified crates/textgate (`gate::run`: Ok exactly when `gate_ok`)

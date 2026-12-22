@@ -6,6 +6,7 @@
 use vstd::prelude::*;
 
 use super::costs::*;
+use super::events::*;
 use super::needs::*;
 use super::state::*;
 use super::draw::*;
@@ -29,10 +30,14 @@ use crate::theorem::*;
 use crate::timers::TimerIndex;
 #[cfg(verus_keep_ghost)]
 use crate::timers::kle;
+#[cfg(verus_keep_ghost)]
+use crate::wake::{armed, lemma_timeout_woken, ready, timer_ran, woken};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[allow(unused_imports)]
 use quic::route::SpecTable;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{pump_step, timeout_step};
+use quictls::api_spec::qs_step::{pump_step, qs_ev_cap, timeout_step};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::units::*;
@@ -362,6 +367,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         c: usize,
         g: SlotG<S>,
         pumped: bool,
+        ev: CapVec<AppEvent>,
         Ghost(a): Ghost<Self>,
         Ghost(base0): Ghost<SpecServer>,
         Ghost(ks): Ghost<Seq<Seq<u8>>>,
@@ -369,6 +375,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             holed(a, *old(self), c as u64, g, pumped, base0),
+            ev.wf(),
+            ev.cap() <= qs_ev_cap(),
             old(b).n() >= x_finish(),
             tail_pre::<S>(a.v@.route, c as u64, g.q.view(), ks),
         ensures
@@ -379,6 +387,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
+            forall|t: u64|
+                t < u64::MAX && r.0 is Some && #[trigger] woken(g.q.view(), t)
+                    ==> ready(final(self).v@.slots[c as u64].q, t),
             final(self).v@.hist == base0.hist,
             ({
                 let v0 = r.2@[0];
@@ -399,7 +410,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost gh0 = g.hshake;
         proof {
             lemma_envelope_values();
+            lemma_ev_drop_values();
         }
+        drop_events(ev, QS_EV_CAP, Tracked(b));
         let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, c as u64, Ghost(ks), Tracked(b));
         proof {
             g.q.lemma_wf();
@@ -572,6 +585,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
                 == a.timers.view()[s]
         &&& !kept ==> !self.timers.view().contains_key(c as u32)
+        &&& kept ==> qs_next_timeout_kp(qs.last(), idx_of(self.timers.view(), c as u32))
         &&& self.backlog.wf() && self.backlog.cap() == MAX_CONNS
         &&& i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() })
         &&& pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32
@@ -705,6 +719,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
                     == a.timers.view()[s],
             !kept ==> !self.timers.view().contains_key(c as u32),
+            kept ==> qs_next_timeout_kp(qs.last(), idx_of(self.timers.view(), c as u32)),
             // the ring
             self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
             i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() }),
@@ -774,6 +789,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(self.free_ok());
         assert(self.tables_ok());
         lemma_routes_after::<S>(v0, cc, qs.last(), ts.last(), kept, w);
+        if kept {
+            assert(w.timers == base.timers);
+            assert(armed(w, cc));
+        }
         Self::lemma_inv_after(a, *self, cc, x);
     }
 
@@ -847,6 +866,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -900,12 +920,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, false, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             let rs = rand_of(rnd@);
             assert(rr@ == rs.conn);
             lemma_timer_end(v0, s1, cc, now, rs, ev@);
+            if now < u64::MAX {
+                lemma_timeout_woken(q0, now, rr@, g.q.view(), ev@);
+            }
         }
         r
     }
@@ -990,7 +1013,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
-        let r = self.finish(c, g, true, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
+        let r = self.finish(c, g, true, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);

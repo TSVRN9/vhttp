@@ -828,6 +828,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
             && new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
+    // An open connection's clock is at least `now` (its closing period and a key update start from it).
+    &&& new.v_phase_spec() is Open ==> now <= new.v_now_spec()
     // §13.2.1: nothing more to send, so no ACK that could go is due.
     &&& r is None ==> new.v_acks_later(now)
     // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.

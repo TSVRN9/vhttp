@@ -12,7 +12,7 @@ use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -301,6 +301,7 @@ impl Connection {
                 let b = final(self).paths.path(q);
                 &&& b.dcid == a.dcid
                 &&& b.peer_used == a.peer_used
+                &&& b.dcids == a.dcids
                 &&& b.budget == a.budget
                 &&& b.amp_trace == a.amp_trace
                 &&& b.responses.len() == 0
@@ -564,7 +565,7 @@ impl Connection {
             c.rs.view() == self.rs.view(),
             self.paths.has(d.path),
             forall|j: int| 0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge,
-            w.frames.len() <= MAX_REC_FRAMES,
+            0 < w.frames.len() <= MAX_REC_FRAMES,
             out_packet_sized(w),
             out_datagram_len(d) <= MAX_DATAGRAM,
             out_datagram_len(d) <= send_room_spec(self.rs.view(), d.path),
@@ -577,6 +578,9 @@ impl Connection {
             out_packet_len(w) == out_datagram_len(d),
     {
         hide(out_packet_sized);
+        assert(elic(w)) by {
+            assert(ack_eliciting(spec_frame_type(w.frames[0])));
+        }
         lemma_one_packet(w, w.kind);
         lemma_frame_pieces_none(w.frames);
         Connection::lemma_log_below(*self, PacketKind::OneRtt);
@@ -648,7 +652,7 @@ impl Connection {
                 &&& w.kind is OneRtt
                 &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
                 &&& w.pn < PN_MAX
-                &&& w.frames.len() <= MAX_REC_FRAMES
+                &&& 0 < w.frames.len() <= MAX_REC_FRAMES
                 &&& out_packet_sized(w)
                 &&& forall|j: int|
                     0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge
@@ -659,6 +663,7 @@ impl Connection {
             has_response(d@) ==> old(self).paths.path(d@.path).responses.len() == 0 && old(self).slack(d@.path),
             old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             old(self).rs.view().records_total < MAX_RECORDS,
+            super::hist::dgram_held(old(self).paths, d@),
             old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
@@ -726,6 +731,7 @@ impl Connection {
             old(self).tx_kept(o),
             old(self).paths.has(q),
             old(self).paths.path(q).dcid is Some,
+            !old(self).closed_spec(),
             old(self).paths.path(q).responses.len() > 0 || old(self).paths.path(q).owed,
             old(self).sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX,
             min_pn_len(
@@ -811,6 +817,12 @@ impl Connection {
                 assert(j < s0.paths.path(q).responses.len());
                 s0.lemma_due_slack(q);
                 reveal(crate::api_spec::p6::resp_slack);
+            }
+        }
+        proof {
+            s0.lemma_tx_held();
+            assert(super::hist::dgram_held(self.paths, d@)) by {
+                assert(s0.paths.has(q) && self.paths.has(q));
             }
         }
         self.send_path_packet(&d, now, Tracked(bud));
@@ -1725,6 +1737,7 @@ impl Connection {
         let ghost c = *self;
         proof {
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_held(o, d@);
         }
         self.commit_datagram(q, &d);
         proof {
@@ -1771,6 +1784,7 @@ impl Connection {
             r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+            final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
             r is None ==> final(self).acks_later(n0),
             // QC6CUT5-R1.
             r is None && !o.room_short() ==> final(self).probes_out(),
@@ -1785,6 +1799,7 @@ impl Connection {
     {
         proof {
             reveal(Connection::path_rules);
+            reveal(Connection::tx_frame);
         }
         let now = self.now;
         let ghost s0 = *self;
@@ -1930,6 +1945,7 @@ impl Connection {
                     && final(self).phase_spec() is Closed,
             // A send moves no timer to `now` or before.
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
+            final(self).phase_spec() is Open ==> now <= final(self).now_spec(),
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).

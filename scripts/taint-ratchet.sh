@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # taint-ratchet.sh ROOT: the counts of `exclude`, `public`, `length`, `fresh` and `verdict` lines in tools/ct-driver/taint.txt (reviewed

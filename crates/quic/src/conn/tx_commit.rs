@@ -1,10 +1,12 @@
 //! Transmit: committing a built packet or datagram to the connection state.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use super::tx_record::elic;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// The next packet of space `k` is sent: the one after takes a larger number.
@@ -209,6 +211,8 @@ impl Connection {
             crate::api_spec::p6::has_response(d@) ==> old(self).paths.path(q).responses.len() == 0 && old(self).slack(q),
             // COORD-CT121: every record of `d`'s packets has that packet's length.
             super::sizes::built_sizes(old(self).rs, d@.packets),
+            // §9.5: under a CID its path was given.
+            super::hist::dgram_held(old(self).paths, d@),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -271,6 +275,8 @@ impl Connection {
         &&& kept(o.paths, self.paths, q)
         &&& self.paths.path(q).dcid == o.paths.path(q).dcid
         &&& self.paths.path(q).peer_used == o.paths.path(q).peer_used
+        &&& self.paths.path(q).dcids == o.paths.path(q).dcids
+        &&& self.paths.path(q).peer_dcids == o.paths.path(q).peer_dcids
         &&& self.paths.path(q).responses == o.paths.path(q).responses
         &&& self.paths.path(q).responses_taken == o.paths.path(q).responses_taken
         &&& self.paths.path(q).challenge == o.paths.path(q).challenge
@@ -322,6 +328,12 @@ impl Connection {
             amp_ok(self.paths.amp_trace(q)),
             self.paths.path(q).dcid == o.paths.path(q).dcid,
             self.paths.path(q).peer_used == o.paths.path(q).peer_used,
+            self.paths.path(q).dcids == o.paths.path(q).dcids,
+            self.paths.path(q).peer_dcids == o.paths.path(q).peer_dcids,
+            super::hist::dgram_held(o.paths, d),
+            self.closed_spec() == o.closed_spec(),
+            self.hs_path == o.hs_path,
+            self.ids == o.ids,
             self.out_log@ == o.out_log@.push(d),
             self.peer_cids == o.peer_cids,
             self.paths.path(q).responses == o.paths.path(q).responses,
@@ -330,6 +342,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_dcids(),
+            self.wf_hist(),
     {
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         let log = o.out_log@;
@@ -363,6 +376,12 @@ impl Connection {
                     assert(self.out_log@[i] == d);
                     assert(self.paths.has(q));
                 }
+            }
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_held(self.paths, #[trigger] self.out_log@[i]) by {
+                if i < log.len() {
+                    assert(self.out_log@[i] == log[i]);
+                }
+                super::hist::lemma_dgram_kept(o.paths, self.paths, q, self.out_log@[i]);
             }
         }
         self.lemma_dcids_same(o, q);
@@ -889,6 +908,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     requires
         old(rs).wf(),
         old(rs).view().cc.contains_key(q),
+        elic(p@),
         out_packet_sized(p@),
         out_packet_len(p@) <= MAX_DATAGRAM,
         p@.frames.len() <= MAX_REC_FRAMES,
@@ -906,10 +926,10 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
-        // COORD-CT121: the record pushed carries `p`'s number and length.
+        // COORD-CT121: the record pushed carries `p`'s number and length, and that it is ack-eliciting (RFC 9002 §5.1).
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
-        final(rs).store(k).ents().last().1.size == out_packet_len(p@),
+        super::sizes::rec_of(final(rs).store(k).ents().last().1, p@),
         final(rs).store(k).ents().last().1.path == q,
         final(rs).store(k).ents().last().1.path_datagram == pd,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),

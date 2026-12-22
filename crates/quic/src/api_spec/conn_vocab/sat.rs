@@ -177,9 +177,13 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::conn::lemma_cids_inv_empty(zc);
     crate::conn::lemma_cids_inv_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
+    super::trans::lemma_v_pto_pos(z);
+    super::trans::lemma_v_pto_pos(zc);
 }
 
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
@@ -659,10 +663,13 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
+        z.paths.paths.ids().len() > 0,
     ensures
         conn_inv(z),
 {
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
+    crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
@@ -1174,7 +1181,7 @@ pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
         assert(paths.ids()[0] == 0u64);
     }
     let e: Vec<u8> = Vec::new();
-    paths.set_dcid(0, Some(e.as_slice()));
+    paths.set_dcid(0, Some(e.as_slice()), Ghost(true));
     proof {
         assert(paths.ids()[0] == 0u64);
         assert(e@ =~= Seq::<u8>::empty());

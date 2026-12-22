@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # proof-callers.sh [ROOT]: every proof fn under crates/ has a caller, is a `*_rejects` witness, or is listed in

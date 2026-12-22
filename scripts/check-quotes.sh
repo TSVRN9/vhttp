@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # check-quotes.sh [CRATES_DIR [SPEC_DIR]]: every Duvet `//#` quote in every .rs under CRATES_DIR (default:

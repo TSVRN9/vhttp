@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # prepush.sh CRATE..: everything a branch must pass before it is reported ready, for the crates it touched. Merges
