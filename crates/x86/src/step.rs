@@ -1,11 +1,11 @@
 //! One step and a run (docs/x86/design.md §4). A step fetches from the state's memory, decodes, adds the leakage events
-//! and applies the group's effect. A run follows one call from its entry to its return; code outside the image is an
-//! import, entered when `rip` reaches its address and answered by the environment `Env`.
+//! and applies the group's effect. A run follows one call from its entry to its return; a SYSCALL is answered by
+//! the environment `Env`, and no other code outside the image runs.
 use crate::decode::decode;
 #[cfg(verus_keep_ghost)]
 use crate::decode::{dec, MAX_LEN};
 #[cfg(verus_keep_ghost)]
-use crate::ext::{ext_args, ext_post, ext_pre, sysv_ret};
+use crate::sys::{sys_args, sys_post, sys_pre, sys_ret};
 use crate::grp_alu::*;
 use crate::grp_arith::*;
 use crate::grp_atomic::*;
@@ -26,19 +26,17 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What stays fixed during a run: the FS base, the executable addresses, and each import's address with
-/// the dynamic symbol names bound to it: glibc may bind `memcpy` and `memmove` to one address.
-pub struct Ctx { pub fs: u64, pub code: Set<u64>, pub ext: Map<u64, Set<Seq<u8>>> }
+/// What stays fixed during a run: the FS base and the executable addresses.
+pub struct Ctx { pub fs: u64, pub code: Set<u64> }
 
-/// The environment: the state in which call number `k` of the run, to import address `a` from state `s`, comes back.
-pub struct Env { pub ans: spec_fn(nat, u64, MState) -> MState }
+/// The environment: the state in which system call number `k` of the run, made in state `s`, comes back.
+pub struct Env { pub ans: spec_fn(nat, MState) -> MState }
 
-/// The code at each import address keeps the psABI and the contract of every name bound to it (`ext`).
-pub open spec fn env_ok(ctx: Ctx, e: Env) -> bool {
-    forall|k: nat, a: u64, sym: Seq<u8>, s: MState| #![trigger (e.ans)(k, a, s), ext_pre(sym, s)]
-        ctx.ext.dom().contains(a) && ctx.ext[a].contains(sym) && ext_pre(sym, s) ==> {
-        let s2 = (e.ans)(k, a, s);
-        state_ok(s2) && sysv_ret(s, s2) && ext_post(sym, s, s2)
+/// The kernel keeps its register convention and the contract of every call that may be made (`sys`).
+pub open spec fn env_ok(e: Env) -> bool {
+    forall|k: nat, s: MState| sys_pre(s) ==> {
+        let s2 = #[trigger] (e.ans)(k, s);
+        state_ok(s2) && sys_ret(s, s2) && sys_post(s, s2)
     }
 }
 
@@ -61,7 +59,7 @@ pub open spec fn exec_instr(fs: u64, i: Instr, s: MState) -> Option<(MState, Seq
         Instr::Alu { .. } => exec_alu(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov(fs, i, s),
         Instr::Push { .. } | Instr::Pop { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret
-            | Instr::Ud2 | Instr::Nop => exec_ctl(fs, i, s),
+            | Instr::Ud2 | Instr::Nop | Instr::Syscall => exec_ctl(fs, i, s),
         Instr::Sh { .. } | Instr::Shd { .. } => exec_shift(fs, i, s),
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag(fs, i, s),
@@ -82,8 +80,8 @@ pub open spec fn step_instr(fs: u64, i: Instr, l: nat, s: MState) -> Option<(MSt
     }
 }
 
-/// `None` is a fault: undecodable or unfetchable bytes, an access outside the mapped or writable set, #DE, #UD, #GP, or
-/// an undefined value read.
+/// `None` is a fault: undecodable or unfetchable bytes, an access outside the mapped or writable set, #DE, #UD, #GP, an
+/// undefined value read, or a SYSCALL, which `run` handles.
 pub open spec fn step(ctx: Ctx, s: MState) -> Option<(MState, Seq<Leak>)> {
     match dec(window(ctx, s), s.rip) { Some((i, l)) => step_instr(ctx.fs, i, l, s), None => None }
 }
@@ -92,8 +90,8 @@ pub enum End { Running(MState), Returned(MState), Faulted }
 
 pub struct RunOut { pub trace: Seq<Leak>, pub end: End }
 
-/// At most `n` steps from `s`, `k` import calls already made: `Returned` once `rip == ret` with `rsp == rsp0 + 8`, the
-/// state after the entry's own RET. An import call leaks its address and argument registers.
+/// At most `n` steps from `s`, `k` system calls already made: `Returned` once `rip == ret` with `rsp == rsp0 + 8`, the
+/// state after the entry's own RET. A system call leaks its address, number and arguments.
 pub open spec fn run(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat) -> RunOut
     decreases n,
 {
@@ -101,21 +99,24 @@ pub open spec fn run(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n
         RunOut { trace: seq![], end: End::Returned(s) }
     } else if n == 0 {
         RunOut { trace: seq![], end: End::Running(s) }
-    } else if ctx.ext.dom().contains(s.rip) {
-        let syms = ctx.ext[s.rip];
-        if exists|sym: Seq<u8>| syms.contains(sym) && #[trigger] ext_pre(sym, s) {
-            let r = run(ctx, e, (e.ans)(k, s.rip, s), ret, rsp0, k + 1, (n - 1) as nat);
-            RunOut { trace: seq![Leak::Pc(s.rip), Leak::Vt(ext_args(syms, s))] + r.trace, end: r.end }
-        } else {
-            RunOut { trace: seq![], end: End::Faulted }
-        }
     } else {
-        match step(ctx, s) {
-            Some((s2, ev)) => {
-                let r = run(ctx, e, s2, ret, rsp0, k, (n - 1) as nat);
-                RunOut { trace: ev + r.trace, end: r.end }
+        match dec(window(ctx, s), s.rip) {
+            Some((Instr::Syscall, l)) => {
+                let s1 = at_rip(s, wrap(s.rip + l));
+                if sys_pre(s1) {
+                    let r = run(ctx, e, (e.ans)(k, s1), ret, rsp0, k + 1, (n - 1) as nat);
+                    RunOut { trace: seq![Leak::Pc(s.rip), Leak::Vt(sys_args(s1))] + r.trace, end: r.end }
+                } else {
+                    RunOut { trace: seq![], end: End::Faulted }
+                }
             },
-            None => RunOut { trace: seq![], end: End::Faulted },
+            _ => match step(ctx, s) {
+                Some((s2, ev)) => {
+                    let r = run(ctx, e, s2, ret, rsp0, k, (n - 1) as nat);
+                    RunOut { trace: ev + r.trace, end: r.end }
+                },
+                None => RunOut { trace: seq![], end: End::Faulted },
+            },
         }
     }
 }
@@ -131,7 +132,7 @@ pub fn exec_instr_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         Instr::Alu { .. } => exec_alu_x(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov_x(fs, i, s),
         Instr::Push { .. } | Instr::Pop { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret
-            | Instr::Ud2 | Instr::Nop => exec_ctl_x(fs, i, s),
+            | Instr::Ud2 | Instr::Nop | Instr::Syscall => exec_ctl_x(fs, i, s),
         Instr::Sh { .. } | Instr::Shd { .. } => exec_shift_x(fs, i, s),
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith_x(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag_x(fs, i, s),

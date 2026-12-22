@@ -1,6 +1,6 @@
 //! The executable as a file and as loaded memory (docs/x86/design.md §6): ELF64 per the gABI and the x86-64 psABI. The
-//! types are phase ctasm's `elf` (18ce0032), whose `elf_image` and `read_elf` fill the stubs. `loaded` is P-OS 2's
-//! "maps the binary as built", with relocations applied, so the static linker's output is read, not trusted.
+//! types are phase ctasm's `elf` (18ce0032), whose `elf_image` and `read_elf` fill the stubs. `loaded` is the image
+//! once our start-up code has relocated it, so the static linker's output is read, not trusted.
 #[cfg(verus_keep_ghost)]
 use crate::state::MState;
 use vstd::prelude::*;
@@ -33,11 +33,11 @@ pub fn read_elf(b: &[u8]) -> (r: Option<Image>)
     None
 }
 
-/// `s` holds `img` as loaded at `base`: every segment mapped with its permissions, `Relative` slots at `base` plus the
-/// addend, import slot `j` at `ext[j]`, and no `ext[j]` inside the image. Bytes of a segment that stays writable are unconstrained: code that ran earlier
-/// may have changed them.
+/// `s` holds `img` at `base`, relocated: every segment mapped with its permissions, each `Relative` slot at `base` plus
+/// the addend. False for an image with a relocation of another kind: it would run code of another file. Bytes of a segment
+/// that stays writable are unconstrained: code that ran earlier may have changed them.
 // SC-STUB: cl-x86-elf
-pub open spec fn loaded(img: Image, base: u64, ext: Seq<u64>, s: MState) -> bool {
+pub open spec fn loaded(img: Image, base: u64, s: MState) -> bool {
     false
 }
 

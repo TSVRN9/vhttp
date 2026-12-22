@@ -110,6 +110,8 @@ pub enum Instr {
     Jcc { c: Cond, t: u64 },
     Ret,
     Ud2,
+    /// 0F 05. Its effect is the kernel's (`sys`), so `step::run` handles it and `exec_ctl` is `None` on it.
+    Syscall,
     /// 90, 0F 1F /0 and their prefixed multi-byte forms, PAUSE (F3 90), ENDBR64 (F3 0F 1E FA).
     Nop,
     Sse { op: Sse, ps: PsKind, dst: Opnd, src: Opnd, imm: u8 },

@@ -39,7 +39,7 @@ pub open spec fn fam1(o: u8, d: u8, p: Pfx) -> Fam {
 /// The group of two-byte opcode 0F `o` (SDM Vol. 2 Appendix A, Table A-3).
 pub open spec fn fam2(o: u8) -> Fam {
     if o == 0xb6 || o == 0xb7 || o == 0xbe || o == 0xbf { Fam::Mov }
-    else if o == 0x0b || o == 0x1e || o == 0x1f || 0x80 <= o <= 0x8f { Fam::Ctl }
+    else if o == 0x05 || o == 0x0b || o == 0x1e || o == 0x1f || 0x80 <= o <= 0x8f { Fam::Ctl }
     else if o == 0xa4 || o == 0xa5 || o == 0xac || o == 0xad { Fam::Shift }
     else if o == 0xaf || 0xc8 <= o <= 0xcf { Fam::Arith }
     else if 0x40 <= o <= 0x4f || 0x90 <= o <= 0x9f || o == 0xa3 || o == 0xab || o == 0xb3 || 0xba <= o <= 0xbd { Fam::Flag }
@@ -88,7 +88,7 @@ fn fam2_x(o: u8) -> (r: Fam)
     ensures r == fam2(o),
 {
     if o == 0xb6 || o == 0xb7 || o == 0xbe || o == 0xbf { Fam::Mov }
-    else if o == 0x0b || o == 0x1e || o == 0x1f || 0x80 <= o && o <= 0x8f { Fam::Ctl }
+    else if o == 0x05 || o == 0x0b || o == 0x1e || o == 0x1f || 0x80 <= o && o <= 0x8f { Fam::Ctl }
     else if o == 0xa4 || o == 0xa5 || o == 0xac || o == 0xad { Fam::Shift }
     else if o == 0xaf || 0xc8 <= o && o <= 0xcf { Fam::Arith }
     else if 0x40 <= o && o <= 0x4f || 0x90 <= o && o <= 0x9f || o == 0xa3 || o == 0xab || o == 0xb3 || 0xba <= o && o <= 0xbd { Fam::Flag }

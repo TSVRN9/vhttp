@@ -1,8 +1,8 @@
-//! Instruction group `ctl` (docs/x86/design.md §3-4): PUSH, POP, CALL, JMP, Jcc, RET, UD2, NOP, PAUSE, ENDBR64
-//! (50-5F, 68, 6A, 70-7F, 8F /0, 90, C3, E8, E9, EB, FF /2 /4 /6, 0F 0B, 0F 1E FA, 0F 1F, 0F 80-8F). Direct targets
-//! are relative to the next instruction in `dec_ctl` and absolute in `exec_ctl`. UD2 is `None`. A transfer to an
-//! import is an ordinary transfer: `step::step` sees `rip` at its address. AST: `Push`, `Pop`, `Call`, `Jmp`, `Jcc`,
-//! `Ret`, `Ud2`, `Nop`.
+//! Instruction group `ctl` (docs/x86/design.md §3-4): PUSH, POP, CALL, JMP, Jcc, RET, UD2, SYSCALL, NOP, PAUSE, ENDBR64
+//! (50-5F, 68, 6A, 70-7F, 8F /0, 90, C3, E8, E9, EB, FF /2 /4 /6, 0F 05, 0F 0B, 0F 1E FA, 0F 1F, 0F 80-8F). Direct targets
+//! are relative to the next instruction in `dec_ctl` and absolute in `exec_ctl`. UD2 is `None`, and
+//! so is SYSCALL, whose effect `step::run` takes from the environment. AST: `Push`, `Pop`, `Call`, `Jmp`, `Jcc`,
+//! `Ret`, `Ud2`, `Syscall`, `Nop`.
 //! Source to move: phase ctasm's sem_ctl, decode_ctl (18ce0032).
 use crate::isa::*;
 #[allow(unused_imports)]

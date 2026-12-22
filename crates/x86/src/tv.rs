@@ -1,10 +1,13 @@
 //! Translation validation (docs/x86/design.md §8): an untrusted producer proposes, per function, points where the MIR and
 //! the machine code meet and what relates them there; the checker accepts only if every path between two points keeps the
 //! relation, and one proof turns accepted certificates into `refine::fn_refines`. Calls are checked against the table:
-//! row `k`'s check may use the other rows' refinement for the calls it makes, and the soundness proof is one induction on
+//! row `k`'s check may use the other rows' refinement and `mem`'s contracts for the calls it makes, and the soundness proof is one induction on
 //! MIR fuel over the whole table.
 use crate::abi::World;
 use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::mem::mem_ok;
+use crate::mem::{check_mem, MemTab};
 use crate::isa::{Gpr, Width};
 #[cfg(verus_keep_ghost)]
 use crate::refine::*;
@@ -45,17 +48,18 @@ pub open spec fn cert_ok(w: World, tab: Seq<Row>, k: nat, c: Cert) -> bool {
 }
 
 // SC-STUB: cl-x86-tv
-pub fn check_cert(img: &Image, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, k: usize, c: &Cert) -> (r: bool)
+pub fn check_cert(img: &Image, mt: &MemTab, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, k: usize, c: &Cert) -> (r: bool)
     requires k < tab@.len(),
-    ensures r ==> cert_ok(World { img: *img, m: *m, cp: cpol(*pol) }, tab@, k as nat, *c),
+    ensures r ==> cert_ok(World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }, tab@, k as nat, *c),
 {
     false
 }
 
-/// A table whose every row is accepted refines, and each row's hypotheses can be met.
+/// A table whose every row is accepted refines, if the byte routines keep their contracts, and each row's hypotheses can be met.
 // SC-STUB: cl-x86-tv
 pub proof fn lemma_table_sound(w: World, tab: Seq<Row>, cs: Seq<Cert>, k: int)
     requires
+        mem_ok(w.img, w.mem),
         tab.len() == cs.len(),
         forall|j: int| 0 <= j < tab.len() ==> #[trigger] cert_ok(w, tab, j as nat, cs[j]),
         0 <= k < tab.len(),
@@ -74,25 +78,26 @@ pub open spec fn row_sound(w: World, r: Row, f: Option<LeakFn>, lab: Seq<bool>) 
 }
 
 /// Checks a whole table. The labels are ghost: `ct_mir` for them is `ctmir::pipeline`'s result on the same dump.
-pub fn check_table(img: &Image, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: &Vec<Cert>, Ghost(labs): Ghost<Seq<Seq<bool>>>) -> (r: bool)
+pub fn check_table(img: &Image, mt: &MemTab, m: &MirCrate, pol: &Policy, tab: &Vec<Row>, cs: &Vec<Cert>, Ghost(labs): Ghost<Seq<Seq<bool>>>) -> (r: bool)
     ensures
         r ==> tab@.len() == cs@.len() && forall|k: int| 0 <= k < tab@.len() ==>
-            #[trigger] row_sound(World { img: *img, m: *m, cp: cpol(*pol) }, tab@[k],
-                leak_of(World { img: *img, m: *m, cp: cpol(*pol) }, tab@, k as nat, cs@[k]), labs[k]),
+            #[trigger] row_sound(World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }, tab@[k],
+                leak_of(World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }, tab@, k as nat, cs@[k]), labs[k]),
 {
-    let ghost w = World { img: *img, m: *m, cp: cpol(*pol) };
-    if tab.len() != cs.len() {
+    let ghost w = World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) };
+    if tab.len() != cs.len() || !check_mem(img, mt) {
         return false;
     }
     let mut k: usize = 0;
     while k < tab.len()
         invariant
+            mem_ok(w.img, w.mem),
             k <= tab@.len() == cs@.len(),
-            w == (World { img: *img, m: *m, cp: cpol(*pol) }),
+            w == (World { img: *img, mem: *mt, m: *m, cp: cpol(*pol) }),
             forall|j: int| 0 <= j < k ==> #[trigger] cert_ok(w, tab@, j as nat, cs@[j]),
         decreases tab@.len() - k,
     {
-        if !check_cert(img, m, pol, tab, k, &cs[k]) {
+        if !check_cert(img, mt, m, pol, tab, k, &cs[k]) {
             return false;
         }
         k += 1;

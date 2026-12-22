@@ -32,7 +32,7 @@ pub struct Row { pub inst: usize, pub sym: u64, pub stk: u64 }
 
 /// The hypotheses of a call of row `r`.
 pub open spec fn entry(w: World, r: Row, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState) -> bool {
-    &&& env_ok(ctx_of(w.img, lay), e)
+    &&& env_ok(e)
     &&& r.stk <= lay.stk
     &&& wt_args(w.m, r.inst as nat, a, sl)
     &&& entry_rel(w, r.inst as nat, r.sym, lay, a, sl, s)
