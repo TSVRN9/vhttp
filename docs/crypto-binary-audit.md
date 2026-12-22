@@ -831,6 +831,7 @@ F crypto::sha256::lemma_sha256_consts insns=5 jcc=0
 F crypto::sha256::primes64 insns=5 jcc=0
 F crypto::sha256::sqrt_frac32 insns=5 jcc=0
 ```
+- **2026-12-22, batch 4 on phase-cl-batch4 (3515042e, the cl-cryptotr merge with the wave's other branches), rustc 1.98.1, GNU objdump 2.47.20260726.** The usual machine's build of the source the cl-cryptotr record above read: no crypto exec text changed since. All 230 function digests, the `units` line, the shape file and every `U` line equal that record's, so its setup reproduced this machine's; the only change is the LLVM hash suffix of the two imported `anon.5a2b98ad...{6,177}` constants (`I` lines), the re-keying that record foresaw. **Clean.** The read is the digest comparison; there was no changed function to re-read.
 
 ## Method notes
 
