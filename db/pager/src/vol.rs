@@ -13,6 +13,8 @@ use db_disk::log::DATA;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+#[allow(unused_imports)]
+use dbspec::lift::lemma_atomic_trans;
 use dbspec::seams::*;
 use vstd::prelude::*;
 
@@ -277,14 +279,18 @@ impl<D: Disk> Vol<D> {
     }
 
     pub closed spec fn ready(&self) -> bool {
-        let rs = self.duo.log()@.synced;
-        &&& self.duo.log()@.buffered.len() == 0
-        &&& covers(self.duo.file(), rs)
+        let rs = self.recs();
+        &&& covers(self.duo.file(), self.duo.log()@.synced)
         &&& self.over.inv()
         &&& paged(self.over@, self.duo.count())
         &&& forall|b: int| 0 <= b < self.duo.count() ==> #[trigger] at(self.over@, b) == top(rs, b)
         &&& self.over@.len() * ENTRY <= encode(rs).len()
         &&& self.cache.clean() == self.clean()
+    }
+
+    /// The log's records, those that wait for a `sync` last.
+    spec fn recs(&self) -> Records {
+        self.duo.log()@.synced + self.duo.log()@.buffered
     }
 
     /// What a page read from the file is.
@@ -330,7 +336,27 @@ impl<D: Disk> Vol<D> {
 
     /// The committed pages.
     pub closed spec fn pgs(&self) -> Pgs {
+        redo(self.duo.file().pages, self.recs())
+    }
+
+    /// The pages a crash returns to: the committed ones when the last `sync` returned.
+    pub closed spec fn safe(&self) -> Pgs {
         redo(self.duo.file().pages, self.duo.log()@.synced)
+    }
+
+    /// No batch waits for a `sync`.
+    pub closed spec fn idle(&self) -> bool {
+        self.duo.log()@.buffered.len() == 0
+    }
+
+    pub proof fn lemma_idle(&self)
+        ensures
+            self.safe().len() == self.pgs().len(),
+            self.idle() ==> self.safe() == self.pgs(),
+    {
+        if self.idle() {
+            assert(self.recs() =~= self.duo.log()@.synced);
+        }
     }
 
     /// The device. Its `trace` is the past: every state it was in.
@@ -368,12 +394,12 @@ impl<D: Disk> Vol<D> {
             self.inv(),
             !self.dead(),
         ensures
-            durable(self.hist(), self.pgs()),
+            durable(self.hist(), self.safe()),
     {
         self.duo.lemma_quiet();
         let (n, rs, v) = (self.duo.n(), self.duo.log()@.synced, self.duo.file());
         assert(self.hist().last() == outcomes(self.dev().media));
-        assert forall|r: Option<Pgs>| #[trigger] self.hist().last().contains(r) implies r == Some(self.pgs()) by {
+        assert forall|r: Option<Pgs>| #[trigger] self.hist().last().contains(r) implies r == Some(self.safe()) by {
             assert(after_crash(self.dev().media, r));
             let img = choose|img: Image| #[trigger] self.dev().media.crash_image(img) && rec(img, r);
             assert(both(n, rs, rs, v, -1)(img));
@@ -393,6 +419,7 @@ impl<D: Disk> Vol<D> {
             r matches Ok(v) ==> {
                 &&& v.inv()
                 &&& !v.dead()
+                &&& v.idle()
                 &&& v.pgs().len() == dev@.blocks() - 1 - log
                 &&& v.faulty() == dev@.faulty
             },
@@ -422,6 +449,7 @@ impl<D: Disk> Vol<D> {
             r matches Ok(v) ==> {
                 &&& v.inv()
                 &&& !v.dead()
+                &&& v.idle()
                 &&& v.faulty() == dev@.faulty
                 &&& !dev@.faulty || readable(dev@.media.cur) ==> after_crash(dev@.media, Some(v.pgs()))
                 &&& readable(dev@.media.cur) ==> opened(dev@, v.dev())
@@ -511,7 +539,7 @@ impl<D: Disk> Vol<D> {
     {
         proof {
             self.duo.lemma_quiet();
-            assert(at(self.over@, p as int) == top(self.duo.log()@.synced, p as int));
+            assert(at(self.over@, p as int) == top(self.recs(), p as int));
         }
         if let Some(d) = self.over.get(p) {
             return Ok(copy(d));
@@ -534,8 +562,10 @@ impl<D: Disk> Vol<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).idle(),
         ensures
             final(self).inv(),
+            r is Ok ==> final(self).idle(),
             atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).pgs()),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
@@ -552,6 +582,7 @@ impl<D: Disk> Vol<D> {
         let mut i: usize = 0;
         proof {
             self.duo.lemma_quiet();
+            assert(self.recs() =~= rs);
         }
         while i < ks.len()
             invariant
@@ -569,6 +600,8 @@ impl<D: Disk> Vol<D> {
                 self.cap == old(self).cap,
                 self.faulty() == old(self).faulty(),
                 self.duo.log()@.synced == rs,
+                self.recs() == rs,
+                self.idle(),
                 atomic(old(self).hist(), self.hist(), s, s),
                 forall|j: int| 0 <= j < i ==> self.duo.file().pages[(#[trigger] ks@[j]) as int] == s[ks@[j] as int],
             decreases ks@.len() - i,
@@ -635,7 +668,7 @@ impl<D: Disk> Vol<D> {
         proof {
             self.duo.lemma_quiet();
             if r is Ok {
-                assert(self.duo.log()@.synced =~= Seq::empty());
+                assert(self.recs() =~= Seq::empty());
                 assert(self.pgs() =~= s);
             }
             lemma_step(o.dev(), self.dev(), o.duo.n(), Seq::empty(), rs, o.duo.file(), -1);
@@ -689,6 +722,7 @@ impl<D: Disk> Vol<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).idle(),
             n <= old(self).pgs().len(),
         ensures
             final(self).inv(),
@@ -697,6 +731,7 @@ impl<D: Disk> Vol<D> {
             final(self).cap() == old(self).cap(),
             r is Ok ==> {
                 &&& !final(self).dead()
+                &&& final(self).idle()
                 &&& stored_to(final(self).pgs(), n as int)
                 &&& fills(old(self).pgs(), final(self).pgs())
                 &&& !old(self).faulty() ==> final(self).pgs() == old(self).pgs()
@@ -717,6 +752,7 @@ impl<D: Disk> Vol<D> {
                 b <= n <= s.len(),
                 self.inv(),
                 !self.dead(),
+                self.idle(),
                 s == old(self).pgs(),
                 all == some_to(s, n as int),
                 same == (all || !old(self).faulty()),
@@ -739,6 +775,7 @@ impl<D: Disk> Vol<D> {
                     b > b0 || ws@.len() == 0,
                     self.inv(),
                     !self.dead(),
+                    self.idle(),
                     s == old(self).pgs(),
                     all == some_to(s, n as int),
                     same == (all || !old(self).faulty()),
@@ -766,7 +803,7 @@ impl<D: Disk> Vol<D> {
                         assert(ws@.drop_last() =~= w0);
                     }
                 } else {
-                    assert(at(self.over@, b as int) == top(self.duo.log()@.synced, b as int));
+                    assert(at(self.over@, b as int) == top(self.recs(), b as int));
                 }
                 b += 1;
             }
@@ -798,11 +835,12 @@ impl<D: Disk> Vol<D> {
         Ok(())
     }
 
-    /// Writes all of `ws` or none of it, also across a crash. A batch larger than the log is refused.
+    /// `append`, then `sync`.
     pub fn commit(&mut self, ws: Vec<(u64, Vec<u8>)>) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).idle(),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
         ensures
             final(self).inv(),
@@ -810,7 +848,7 @@ impl<D: Disk> Vol<D> {
             atomic(old(self).hist(), final(self).hist(), old(self).pgs(), put_all(old(self).pgs(), ws@)),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
-            r is Ok ==> !final(self).dead() && final(self).pgs() == put_all(old(self).pgs(), ws@),
+            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == put_all(old(self).pgs(), ws@),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
                 ||| e is TooBig && *final(self) == *old(self) && !old(self).takes(ws@.len())
@@ -818,58 +856,214 @@ impl<D: Disk> Vol<D> {
     {
         let ghost s = self.pgs();
         let ghost t = put_all(s, ws@);
+        proof {
+            self.lemma_idle();
+        }
+        let r = self.append(ws);
+        let ghost o = *self;
+        proof {
+            if r is Err {
+                lemma_either(old(self).hist(), self.hist(), s, s, t);
+            }
+        }
+        r?;
+        let r = self.sync();
+        proof {
+            lemma_atomic_trans(old(self).hist(), o.hist(), self.hist(), s, s, t);
+        }
+        r
+    }
+
+    /// Commits all of `ws` or none of it. A crash still returns to `safe`, which a `sync` brings up to here; if the log has no
+    /// room this does so itself, for the batches before this one, and says so. A batch larger than the log is refused.
+    /// The device is not touched but for that.
+    pub fn append(&mut self, ws: Vec<(u64, Vec<u8>)>) -> (r: Result<bool, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
+        ensures
+            final(self).inv(),
+            final(self).pgs().len() == old(self).pgs().len(),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            final(self).faulty() == old(self).faulty(),
+            final(self).cap() == old(self).cap(),
+            r matches Ok(flushed) ==> {
+                &&& !final(self).dead()
+                &&& final(self).pgs() == put_all(old(self).pgs(), ws@)
+                &&& flushed ==> final(self).safe() == old(self).pgs()
+                &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).dev() == old(self).dev()
+            },
+            r matches Err(e) ==> {
+                ||| e is Io && final(self).dead() && old(self).faulty()
+                ||| e is TooBig && *final(self) == *old(self) && !old(self).takes(ws@.len())
+            },
+    {
         let n = ws.len();
         if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
             return Err(DbError::TooBig);
         }
         let rec = record(&ws);
-        let mut r = self.duo.append(rec.as_slice());
-        if r.is_err() {
+        let r = self.duo.append(rec.as_slice());
+        if r.is_ok() {
             proof {
-                assert(self.duo.log()@.buffered == old(self).duo.log()@.buffered);
-                assert(self.inv() && !self.dead() && self.pgs() == s);
+                assert(self.duo.log()@.buffered == old(self).duo.log()@.buffered.push(rec@));
             }
-            self.checkpoint()?;
-            r = self.duo.append(rec.as_slice());
-            proof {
-                assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
-            }
+            self.took(ws, Ghost(*old(self)), Ghost(rec@));
+            return Ok(false);
         }
+        proof {
+            assert(self.duo.log()@.buffered == old(self).duo.log()@.buffered);
+            assert(self.recs() == old(self).recs());
+            assert(self.inv() && !self.dead() && self.pgs() == old(self).pgs() && self.safe() == old(self).safe());
+        }
+        self.make_room()?;
         let ghost o = *self;
         proof {
-            let rs = o.duo.log()@.synced;
-            assert(o.duo.log()@.buffered =~= seq![rec@]);
-            assert(rs + o.duo.log()@.buffered =~= rs.push(rec@));
-            assert forall|b: int| #[trigger] top(rs.push(rec@), b) == or(last_write(ws@, b), top(rs, b)) by {
-                lemma_top_push(rs, rec@, b);
+            assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
+            assert(self.duo.log()@.buffered =~= Seq::empty());
+            o.lemma_idle();
+        }
+        let r = self.duo.append(rec.as_slice());
+        assert(r is Ok);
+        self.took(ws, Ghost(o), Ghost(rec@));
+        Ok(true)
+    }
+
+    /// Everything is durable and in the file, and the log empty.
+    fn make_room(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            final(self).pgs().len() == old(self).pgs().len(),
+            final(self).cap == old(self).cap,
+            final(self).faulty() == old(self).faulty(),
+            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
+                == final(self).cap,
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    {
+        let r = self.sync();
+        r?;
+        let ghost o = *self;
+        let r = self.checkpoint();
+        proof {
+            lemma_atomic_trans(old(self).hist(), o.hist(), self.hist(), old(self).safe(), o.pgs(), o.pgs());
+        }
+        r
+    }
+
+    /// What is in memory follows the log, which took the record of `ws` in state `o`.
+    fn took(&mut self, ws: Vec<(u64, Vec<u8>)>, Ghost(o): Ghost<Self>, Ghost(rec): Ghost<Seq<u8>>)
+        requires
+            o.inv(),
+            !o.dead(),
+            old(self).duo.inv(),
+            old(self).duo.dev() == o.duo.dev(),
+            old(self).duo.n() == o.duo.n(),
+            old(self).duo.count() == o.duo.count(),
+            old(self).duo.file() == o.duo.file(),
+            old(self).duo.log()@.synced == o.duo.log()@.synced,
+            old(self).duo.log()@.buffered == o.duo.log()@.buffered.push(rec),
+            old(self).over == o.over,
+            old(self).cap == o.cap,
+            old(self).cache == o.cache,
+            rec.len() == ws@.len() * ENTRY,
+            forall|b: int| #[trigger] rec_top(rec, b) == last_write(ws@, b),
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < o.pgs().len() && ws@[j].1@.len() == PAGE,
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            final(self).dev() == o.dev(),
+            final(self).cap == o.cap,
+            final(self).safe() == o.safe(),
+            final(self).pgs() == put_all(o.pgs(), ws@),
+            final(self).pgs().len() == o.pgs().len(),
+            final(self).faulty() == o.faulty(),
+    {
+        let ghost rs = o.recs();
+        proof {
+            assert(self.recs() =~= rs.push(rec));
+            assert forall|b: int| #[trigger] top(rs.push(rec), b) == or(last_write(ws@, b), top(rs, b)) by {
+                lemma_top_push(rs, rec, b);
             }
-            o.duo.lemma_quiet();
-            assert(redo(o.duo.file().pages, rs.push(rec@)) =~= t);
-        }
-        let r = self.duo.sync();
-        proof {
-            let rs = o.duo.log()@.synced;
             self.duo.lemma_quiet();
-            lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs.push(rec@), o.duo.file(), -1);
-            lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
-        }
-        if r.is_err() {
-            return Err(DbError::Io);
-        }
-        proof {
-            lemma_forget(s, ws@, self.faulty());
-            assert(self.pgs() == t);
-            assert(o.duo.log()@.synced.push(rec@).drop_last() =~= o.duo.log()@.synced);
-            assert(self.duo.log()@.synced == o.duo.log()@.synced.push(rec@));
+            assert(self.pgs() =~= put_all(o.pgs(), ws@));
+            lemma_forget(o.pgs(), ws@, self.faulty());
+            assert(rs.push(rec).drop_last() =~= rs);
         }
         let ghost k = ws@.len();
         self.cache.forget(&ws, Ghost(self.clean()));
         keep(&mut self.over, ws, Ghost(self.duo.count()));
         proof {
-            assert(encode(self.duo.log()@.synced).len() == encode(o.duo.log()@.synced).len() + 4 + k * ENTRY);
+            assert(encode(self.recs()).len() == encode(rs).len() + 4 + k * ENTRY);
+        }
+    }
+
+    /// Makes every batch durable. It costs nothing when all are.
+    pub fn sync(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            final(self).pgs().len() == old(self).pgs().len(),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            final(self).faulty() == old(self).faulty(),
+            final(self).cap() == old(self).cap(),
+            r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+            old(self).idle() ==> r is Ok && final(self).dev() == old(self).dev(),
+    {
+        if self.duo.idle() {
+            return Ok(());
+        }
+        let ghost o = *self;
+        let r = self.duo.sync();
+        proof {
+            let (a, b) = (o.duo.log()@.synced, o.recs());
+            o.duo.lemma_quiet();
+            self.duo.lemma_quiet();
+            assert forall|x: int| 0 <= x < o.duo.count() && #[trigger] top(b, x) is None implies o.duo.file().settled[x] by {
+                lemma_top_more(a, o.duo.log()@.buffered, x);
+            }
+            lemma_step(o.dev(), self.dev(), o.duo.n(), a, b, o.duo.file(), -1);
+            if r is Ok {
+                assert(self.recs() =~= b);
+            }
+        }
+        if r.is_err() {
+            return Err(DbError::Io);
         }
         Ok(())
     }
+}
+
+/// What `a` says of a page, no more records unsay.
+proof fn lemma_top_more(a: Records, b: Records, x: int)
+    ensures
+        top(a + b, x) is None ==> top(a, x) is None,
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_top_more(a, b.drop_last(), x);
+        lemma_top_push(a + b.drop_last(), b.last(), x);
+        assert((a + b.drop_last()).push(b.last()) =~= a + b);
+    }
+}
+
+/// Fewer outcomes are fewer.
+proof fn lemma_either(h0: History<Pgs>, h1: History<Pgs>, s: Pgs, a: Pgs, b: Pgs)
+    requires
+        atomic(h0, h1, s, a),
+        a == s || a == b,
+    ensures
+        atomic(h0, h1, s, b),
+{
 }
 
 /// The log's record of a batch.

@@ -250,6 +250,11 @@ impl<D: Disk> Pager<D> {
         self.vol.pgs()
     }
 
+    /// The pages a crash returns to: the committed ones when the last `sync` returned.
+    pub closed spec fn safe(&self) -> Pgs {
+        self.vol.safe()
+    }
+
     pub closed spec fn hist(&self) -> History<Pgs> {
         self.vol.hist()
     }
@@ -360,7 +365,7 @@ impl<D: Disk> Pager<D> {
             self.inv(),
             !self.dead(),
         ensures
-            durable(self.hist(), self.pgs()),
+            durable(self.hist(), self.safe()),
     {
         self.vol.lemma_durable();
     }
@@ -394,6 +399,7 @@ impl<D: Disk> Pager<D> {
             final(self).inv(),
             !final(self).dead(),
             final(self).pgs() == old(self).pgs(),
+            final(self).safe() == old(self).safe(),
             final(self).hist() == old(self).hist(),
             final(self).live() == old(self).live(),
             final(self).faulty() == old(self).faulty(),
@@ -463,6 +469,7 @@ impl<D: Disk> Pager<D> {
             !final(self).dead(),
             final(self).clean(),
             final(self).pgs() == old(self).pgs(),
+            final(self).safe() == old(self).safe(),
             final(self).hist() == old(self).hist(),
             final(self).ghost_writes() == old(self).ghost_writes(),
             final(self).faulty() == old(self).faulty(),
@@ -481,17 +488,20 @@ impl<D: Disk> Pager<D> {
         self.now().update(0, Some(meta(self.meta())))
     }
 
-    /// Commits the transaction: all of it or none, also across a crash. An `Err` but `Io` drops it.
-    pub fn commit(&mut self) -> (r: Result<(), DbError>)
+    /// Commits the transaction: all of it or none. A crash still returns to `safe` until the next `sync`; if the log has no room,
+    /// what was committed before is made durable first, and `Ok` says so. An `Err` but `Io` drops the transaction.
+    pub fn commit(&mut self) -> (r: Result<bool, DbError>)
         requires
             old(self).inv(),
             !old(self).dead(),
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
-            atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).target()),
-            r is Ok ==> {
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
+                &&& flushed ==> final(self).safe() == old(self).pgs()
+                &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).hist() == old(self).hist()
                 &&& final(self).clean()
                 &&& final(self).pgs() == old(self).target()
                 &&& final(self).meta() == old(self).meta()
@@ -503,6 +513,7 @@ impl<D: Disk> Pager<D> {
                     &&& !(e is Io) && !final(self).dead()
                     &&& final(self).clean()
                     &&& final(self).pgs() == old(self).pgs()
+                    &&& final(self).safe() == old(self).safe()
                     &&& final(self).hist() == old(self).hist()
                 }
             },
@@ -528,11 +539,11 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_no_dirty(self.dirty@);
         }
-        match self.vol.commit(ws) {
-            Ok(_) => {
+        match self.vol.append(ws) {
+            Ok(flushed) => {
                 self.m0 = self.m;
                 self.fl0 = Ghost(self.fl@);
-                Ok(())
+                Ok(flushed)
             },
             Err(e) => {
                 self.m = self.m0;
@@ -542,11 +553,39 @@ impl<D: Disk> Pager<D> {
         }
     }
 
+    /// Makes every commit durable, all at once.
+    pub fn sync(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+        ensures
+            final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            atomic(old(self).hist(), final(self).hist(), old(self).safe(), old(self).pgs()),
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).clean() == old(self).clean()
+                &&& final(self).pgs() == old(self).pgs()
+                &&& final(self).safe() == old(self).pgs()
+                &&& final(self).meta() == old(self).meta()
+                &&& final(self).free_list() == old(self).free_list()
+                &&& final(self).live() == old(self).live()
+            },
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    {
+        let r = self.vol.sync();
+        proof {
+            self.vol.lemma_idle();
+        }
+        r
+    }
+
     /// With no transaction under way on a volume in the committed state `m`, `fl`.
     fn fresh(vol: Vol<D>, m: Meta, Ghost(fl): Ghost<Seq<u64>>) -> (p: Self)
         requires
             vol.inv(),
             !vol.dead(),
+            vol.idle(),
             formed(vol.pgs(), m, fl),
         ensures
             p.inv(),
@@ -556,6 +595,7 @@ impl<D: Disk> Pager<D> {
             p.free_list() == fl,
             p.now() == vol.pgs(),
             p.pgs() == vol.pgs(),
+            p.safe() == vol.pgs(),
             p.dev() == vol.dev(),
             p.faulty() == vol.faulty(),
     {
@@ -573,6 +613,7 @@ impl<D: Disk> Pager<D> {
         };
         proof {
             lemma_no_dirty(p.dirty@);
+            vol.lemma_idle();
         }
         p
     }
@@ -620,6 +661,7 @@ impl<D: Disk> Pager<D> {
                 &&& p.inv()
                 &&& !p.dead()
                 &&& p.clean()
+                &&& p.safe() == p.pgs()
                 &&& after_crash(dev@.media, Some(p.pgs()))
                 &&& opened(dev@, p.dev())
             },
@@ -659,6 +701,7 @@ impl<D: Disk> Pager<D> {
                 &&& p.inv()
                 &&& !p.dead()
                 &&& p.clean()
+                &&& p.safe() == p.pgs()
                 &&& p.faulty() == dev@.faulty
                 &&& av@.len() <= p.pgs().len()
                 &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x)
@@ -842,16 +885,16 @@ proof fn lemma_freed(w: Pgs, m: Meta, fl: Seq<u64>, id: u64)
 impl<D: Disk> PageStore for Pager<D> {
     type Err = DbError;
 
-    /// The committed pages, the past, the root, the count of page changes when the transaction began, and whether the device
+    /// The committed pages, those a crash returns to, the past, the root, the count of page changes when the transaction began, and whether the device
     /// may fail.
-    type Base = (Pgs, History<Pgs>, u64, nat, bool);
+    type Base = (Pgs, Pgs, History<Pgs>, u64, nat, bool);
 
-    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, nat, bool) {
-        (self.pgs(), self.hist(), self.meta().root, self.writes_before(), self.faulty())
+    open spec fn base(&self) -> (Pgs, Pgs, History<Pgs>, u64, nat, bool) {
+        (self.pgs(), self.safe(), self.hist(), self.meta().root, self.writes_before(), self.faulty())
     }
 
-    open spec fn faulty(b: (Pgs, History<Pgs>, u64, nat, bool)) -> bool {
-        b.4
+    open spec fn faulty(b: (Pgs, Pgs, History<Pgs>, u64, nat, bool)) -> bool {
+        b.5
     }
 
     open spec fn wf(&self) -> bool {

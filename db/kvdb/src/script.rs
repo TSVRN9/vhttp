@@ -86,6 +86,11 @@ pub open spec fn accounts(l: Log, now: SDb) -> bool {
     &&& forall|i: int| 0 <= i < l.others.len() ==> saw(l, (#[trigger] l.others[i]).0, l.others[i].1)
 }
 
+/// `d` is what all transactions of the log but the last lead to.
+pub open spec fn without_last(l: Log, d: SDb) -> bool {
+    l.done.len() > 0 && run_all(l.first, l.done.drop_last()) == Some(d)
+}
+
 /// `b` is `a` with more transactions.
 pub open spec fn grows(a: Log, b: Log) -> bool {
     &&& b.first == a.first

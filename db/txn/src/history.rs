@@ -139,11 +139,29 @@ pub open spec fn crash_consistent(h: Seq<Event>, s0: KvMap, now: KvMap, s1: KvMa
         }
 }
 
+/// Every commit was followed by a sync, as when only `commit` is used, which does both.
+pub open spec fn all_synced(h: Seq<Event>) -> bool {
+    forall|t: nat| #[trigger] committed(h, t) ==> synced(h, t)
+}
+
+/// A sync is for all commits before it.
+pub proof fn lemma_all_synced(h: Seq<Event>)
+    requires
+        h.len() == 0 || h.last() == Event::Sync,
+    ensures
+        all_synced(h),
+{
+    assert forall|t: nat| #[trigger] committed(h, t) implies synced(h, t) by {
+        let i = choose|i: int| 0 <= i < h.len() && h[i] == (Event::Commit { t });
+        assert(h[i] == (Event::Commit { t }) && h[h.len() - 1] == Event::Sync);
+    }
+}
+
 /// When every commit was synced and none is in doubt, a crash leaves exactly the committed state.
 pub proof fn lemma_crash_exact(h: Seq<Event>, s0: KvMap, now: KvMap, s1: KvMap)
     requires
         crash_consistent(h, s0, now, s1),
-        forall|t: nat| #[trigger] committed(h, t) ==> synced(h, t),
+        all_synced(h),
         forall|t: nat| !#[trigger] h.contains(Event::InDoubt { t }),
     ensures
         s1 == now,

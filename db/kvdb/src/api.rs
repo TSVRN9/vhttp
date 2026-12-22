@@ -109,6 +109,7 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
+    &&& b.waiting() == a.waiting()
 }
 
 /// `quiet`, and `t` goes on seeing what it saw.
@@ -235,7 +236,7 @@ impl<D: Disk> Database<D> {
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
-            !self.db().dead() ==> forall|n: Media| #[trigger]
+            !self.db().dead() && self.db().waiting() == 0 ==> forall|n: Media| #[trigger]
                 device(&self.db()).trace.last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);

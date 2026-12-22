@@ -180,11 +180,9 @@ proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r:
 {
     d.theorem();
     lemma_past(&d);
-    if !d.dead() {
-        d.lemma_store();
-        d.lemma_state();
-        d.store().lemma_kv();
-        d.store().kv().lemma_wf();
+    if !d.dead() && all_synced(d.history()) {
+        d.lemma_none_waits();
+        d.lemma_leaves();
     }
     bk.past(n, d.history(), d.state(), device(&d).trace, !d.dead())
 }

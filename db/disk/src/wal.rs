@@ -500,16 +500,27 @@ impl Wal {
         &&& chunks_len(encode(self@.buffered).len() + 4 + n) <= self.room()
     }
 
-    /// The records that are durable fit in the blocks of the log.
+    /// All records, synced and buffered, fit in the blocks of the log.
     pub proof fn lemma_size(&self, d: DiskState)
         requires
             self.inv(d),
             !d.dead,
         ensures
-            encode(self@.synced).len() <= DATA * (self.part().n - 1),
+            encode(self@.synced + self@.buffered).len() == encode(self@.synced).len() + encode(self@.buffered).len(),
+            encode(self@.synced + self@.buffered).len() <= DATA * (self.part().n - 1),
     {
         self.log.lemma_sizes(d);
         lemma_flat_len(self.log@);
+        lemma_encode_add(self.synced@, self.buffered@);
+        let (n, a, r) = (self.buf@.len() as int, self.log@.len() as int, self.room());
+        assert(r == self.part().n - 1 - a);
+        if n > 0 {
+            assert(n <= 4076 * r) by (nonlinear_arith)
+                requires
+                    (n + 4075) / 4076 <= r,
+            ;
+        }
+        assert(4076 * a + 4076 * r == 4076 * (a + r)) by (nonlinear_arith);
     }
 
     /// Between operations a crash loses the buffered records and nothing else.
@@ -619,6 +630,21 @@ impl Wal {
             Err(LogError::Io) => Err(WalError::Io),
             Err(LogError::Corrupt) => Err(WalError::Corrupt),
         }
+    }
+
+    /// Whether every record is durable.
+    pub fn idle(&self) -> (r: bool)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d),
+        ensures
+            r == (self@.buffered.len() == 0),
+    {
+        proof {
+            if self.buffered@.len() > 0 {
+                lemma_encode_front(self.buffered@);
+            }
+        }
+        self.buf.len() == 0
     }
 
     /// Adds a record to the next batch. Nothing reaches the device.

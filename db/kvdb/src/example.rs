@@ -37,7 +37,7 @@ fn store<D: Disk>(d: &mut Db<D>, k: Vec<u8>, v: Vec<u8>) -> (r: bool)
         !old(d).dead(),
     ensures
         final(d).inv(),
-        r ==> !final(d).dead() && final(d).state().contains_pair(k@, v@),
+        r ==> !final(d).dead() && final(d).waiting() == 0 && final(d).state().contains_pair(k@, v@),
 {
     let t = match d.begin() {
         Ok(t) => t,

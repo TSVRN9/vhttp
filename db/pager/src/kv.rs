@@ -161,6 +161,8 @@ pub proof fn lemma_restart(m: Media, n: Media)
 pub struct TreeKv<D: Disk> {
     p: Pager<D>,
     t: BigTree,
+    /// What a crash returns to.
+    s: Ghost<KvMap>,
 }
 
 impl<D: Disk> TreeKv<D> {
@@ -332,6 +334,7 @@ impl<D: Disk> TreeKv<D> {
         ensures
             final(self).p.wf(),
             final(self).p.base() == old(self).p.base(),
+            final(self).s == old(self).s,
             r is Ok ==> final(self).seated() && final(self).t@ == apply1(old(self).t@, write_view(*w)),
     {
         let ghost o = *self;
@@ -355,7 +358,7 @@ impl<D: Disk> TreeKv<D> {
     }
 
     /// Commits the writes made since `o`, or goes back to it.
-    fn finish(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>) -> (r: Result<(), DbError>)
+    fn finish(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>) -> (r: Result<bool, DbError>)
         requires
             o.wf(),
             !o.dead(),
@@ -363,13 +366,19 @@ impl<D: Disk> TreeKv<D> {
             old(self).p.wf(),
             old(self).seated(),
             old(self).p.base() == o.p.base(),
+            old(self).s == o.s,
         ensures
             final(self).wf(),
-            atomic(o.hist(), final(self).hist(), o.t@, old(self).t@),
-            r is Ok ==> !final(self).dead() && final(self).t@ == old(self).t@,
+            atomic(o.hist(), final(self).hist(), o.s@, o.t@),
+            r matches Ok(flushed) ==> {
+                &&& !final(self).dead()
+                &&& final(self).t@ == old(self).t@
+                &&& flushed ==> final(self).s@ == o.t@
+                &&& !flushed ==> final(self).s@ == o.s@ && final(self).hist() == o.hist()
+            },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead()
-                ||| !(e is Io) && !final(self).dead() && final(self).t@ == o.t@ && final(self).hist() == o.hist()
+                ||| !(e is Io) && !final(self).dead() && final(self).t@ == o.t@ && final(self).s@ == o.s@ && final(self).hist() == o.hist()
             },
     {
         let ghost before = *self;
@@ -381,10 +390,13 @@ impl<D: Disk> TreeKv<D> {
         }
         let r = self.p.commit();
         proof {
-            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.pgs(), before.p.target(), o.t@, before.t@);
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
         }
         match r {
-            Ok(_) => {
+            Ok(flushed) => {
+                if flushed {
+                    self.s = Ghost(o.t@);
+                }
                 proof {
                     let (p1, p) = (before.p, self.p);
                     lemma_used_map(p1.now(), p1.meta(), p1.free_list());
@@ -394,7 +406,7 @@ impl<D: Disk> TreeKv<D> {
                         assert(p1.live().contains_key(x) <==> used(p1.meta(), p1.free_list(), x));
                     }
                 }
-                Ok(())
+                Ok(flushed)
             },
             Err(DbError::Io) => Err(DbError::Io),
             Err(e) => {
@@ -426,7 +438,7 @@ impl<D: Disk> TreeKv<D> {
         requires
             dev@.ready(),
         ensures
-            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty(),
+            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty() && k.synced() == k.view(),
     {
         let mut p = Pager::create(dev, log)?;
         let ghost p0 = p;
@@ -435,6 +447,8 @@ impl<D: Disk> TreeKv<D> {
         p.set_root(t.t.root);
         let ghost p2 = p;
         p.commit()?;
+        let ghost p3 = p;
+        p.sync()?;
         proof {
             let none = Set::<u64>::empty();
             lemma_used_map(p0.now(), p0.meta(), p0.free_list());
@@ -449,7 +463,11 @@ impl<D: Disk> TreeKv<D> {
                 assert(p1.live().contains_key(x) <==> used(p1.meta(), p1.free_list(), x));
             }
         }
-        Ok(TreeKv { p, t })
+        let k = TreeKv { p, t, s: Ghost(t@) };
+        proof {
+            k.lemma_view();
+        }
+        Ok(k)
     }
 
     /// Opens whatever the device holds. A call that returns `Ok` found a whole database: page 0, the free list, every node
@@ -466,6 +484,7 @@ impl<D: Disk> TreeKv<D> {
                 let s = recovers_to(dev@.media);
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
                 &&& !s.contains(None) ==> none_worse(dev@, k.dev())
@@ -507,7 +526,7 @@ impl<D: Disk> TreeKv<D> {
             Ok(t) => t,
             Err(err) => return Err(NotOpened { err, dev: p.close() }),
         };
-        let k = TreeKv { p, t };
+        let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_view();
             assert(then(Some(s), map_of()) == Some(k.t@));
@@ -525,6 +544,7 @@ impl<D: Disk> TreeKv<D> {
             r matches Ok(k) ==> {
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.synced() == k.view()
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
                 &&& none_worse(dev@, k.dev())
             },
@@ -559,7 +579,7 @@ impl<D: Disk> TreeKv<D> {
             lemma_free_unique(s, a, fl, p.free_list());
         }
         let t = BigTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
-        let k = TreeKv { p, t };
+        let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_view();
             assert(then(Some(s), map_of()) == Some(k.t@));
@@ -678,8 +698,10 @@ proof fn lemma_back<D: Disk>(o: &TreeKv<D>, n: &TreeKv<D>)
         !n.p.dead(),
         n.p.clean(),
         n.p.pgs() == o.p.pgs(),
+        n.p.safe() == o.p.safe(),
         n.p.hist() == o.p.hist(),
         n.t == o.t,
+        n.s == o.s,
     ensures
         n.wf(),
         !n.dead(),
@@ -801,11 +823,15 @@ proof fn lemma_scan_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMa
 impl<D: Disk> Kv for TreeKv<D> {
     closed spec fn wf(&self) -> bool {
         &&& self.p.inv()
-        &&& !self.p.dead() ==> self.p.clean() && self.seated()
+        &&& !self.p.dead() ==> self.p.clean() && self.seated() && map_of()(self.p.safe()) == Some(self.s@)
     }
 
     closed spec fn view(&self) -> KvMap {
         self.t@
+    }
+
+    closed spec fn synced(&self) -> KvMap {
+        self.s@
     }
 
     closed spec fn hist(&self) -> History<KvMap> {
@@ -818,8 +844,7 @@ impl<D: Disk> Kv for TreeKv<D> {
 
     proof fn lemma_wf(&self) {
         self.p.lemma_durable();
-        self.lemma_view();
-        lemma_lift_durable(self.p.hist(), map_of(), self.p.pgs(), self.t@);
+        lemma_lift_durable(self.p.hist(), map_of(), self.p.safe(), self.s@);
     }
 
     fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
@@ -843,7 +868,7 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.seek_counted(from).0
     }
 
-    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
         let ghost base = self.p.base();
@@ -862,6 +887,7 @@ impl<D: Disk> Kv for TreeKv<D> {
                 self.p.base() == base,
                 self.seated(),
                 self.t@ == apply(m0, all.take(i as int)),
+                self.s == o.s,
                 old_t == o.t,
                 o.wf(),
                 !o.dead(),
@@ -888,6 +914,17 @@ impl<D: Disk> Kv for TreeKv<D> {
             assert(all.take(i as int) =~= all);
         }
         self.finish(old_t, Ghost(o))
+    }
+
+    fn sync(&mut self) -> (r: Result<(), DbError>) {
+        let ghost o = *self;
+        let r = self.p.sync();
+        proof {
+            o.lemma_view();
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
+        }
+        self.s = Ghost(o.t@);
+        r
     }
 }
 

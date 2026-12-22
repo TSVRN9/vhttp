@@ -483,7 +483,8 @@ impl<D: Disk> Duo<D> {
             self.inv(),
             !self.dead(),
         ensures
-            encode(self.log()@.synced).len() <= DATA * (self.n() - 1),
+            encode(self.log()@.synced + self.log()@.buffered).len() == encode(self.log()@.synced).len() + encode(self.log()@.buffered).len(),
+            encode(self.log()@.synced + self.log()@.buffered).len() <= DATA * (self.n() - 1),
     {
         self.log.lemma_size(self.dev@);
     }
@@ -709,6 +710,16 @@ impl<D: Disk> Duo<D> {
     }
 
     /// Adds a record to the next batch. Nothing reaches the device.
+    pub fn idle(&self) -> (r: bool)
+        requires
+            self.inv(),
+        ensures
+            r == (self.log()@.buffered.len() == 0),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.idle()
+    }
+
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires
             old(self).inv(),

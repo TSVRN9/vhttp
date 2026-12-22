@@ -93,6 +93,8 @@ pub struct Sql<D: Disk> {
     log: Ghost<Log>,
     #[allow(dead_code)]
     maybe: Ghost<Option<Script>>,
+    #[allow(dead_code)]
+    torn: Ghost<Option<SDb>>,
 }
 
 /// An open transaction is one of the log's.
@@ -150,6 +152,12 @@ impl<D: Disk> Sql<D> {
         self.maybe@
     }
 
+    /// The device failed while it made the last transaction of the log durable, which its client was told as `Io`: these are
+    /// the tables without it.
+    pub closed spec fn torn(&self) -> Option<SDb> {
+        self.torn@
+    }
+
     pub open spec fn dead(&self) -> bool {
         self.db().dead()
     }
@@ -167,9 +175,14 @@ impl<D: Disk> Sql<D> {
         }
     }
 
-    /// The contents `s` are a SQL database: the committed tables, or those with the transaction in doubt.
+    /// The contents `s` are a SQL database: the committed tables, or those with the transaction in doubt, or without the last if
+    /// that is the one in doubt.
     pub open spec fn left(&self, s: KvMap) -> bool {
-        is_rel(s) && (rel(s) == self.tables() || (self.maybe() matches Some(x) && run(self.tables(), x) == Some(rel(s))))
+        is_rel(s) && {
+            ||| rel(s) == self.tables()
+            ||| self.maybe() matches Some(x) && run(self.tables(), x) == Some(rel(s))
+            ||| self.torn() == Some(rel(s))
+        }
     }
 
     pub closed spec fn inv(&self) -> bool {
@@ -179,18 +192,21 @@ impl<D: Disk> Sql<D> {
         &&& forall|i: int| 0 <= i < self.conns@.len() ==> conn_ok(&self.db, self.log@, #[trigger] self.conns@[i])
         &&& forall|i: int, j: int| 0 <= i < j < self.conns@.len() ==> apart(#[trigger] self.conns@[i], #[trigger] self.conns@[j])
         &&& self.maybe@ is Some ==> self.db.dead()
+        &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
+        &&& !self.db.dead() ==> self.db.waiting() == 0
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
     /// The claim, between any two calls: the transactions, one at a time in the order of their commits, explain every answer
     /// that was given and lead to the committed tables; and if the machine stops now, what it finds afterwards can be
-    /// opened and is those tables, or, after a commit failed with `Io`, those or the ones with that transaction.
+    /// opened and is those tables, or, after a commit failed with `Io`, those with that transaction or the ones without it.
     pub proof fn theorem(&self)
         requires
             self.inv(),
         ensures
             accounts(self.log(), self.tables()),
             self.maybe() is Some ==> self.dead(),
+            self.torn() matches Some(d) ==> self.dead() && self.maybe() is None && without_last(self.log(), d),
             device(&self.db()).trace.len() > 0,
             forall|n: Media| #[trigger] device(&self.db()).trace.last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
     {
@@ -243,7 +259,9 @@ impl<D: Disk> Sql<D> {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
+        &&& b.db.waiting() == a.db.waiting()
         &&& b.maybe == a.maybe
+        &&& b.torn == a.torn
     }
 
     /// The connections after a call on `c`.
@@ -425,8 +443,10 @@ impl<D: Disk> Sql<D> {
             old(self).conns == a.conns,
             old(self).log == a.log,
             old(self).maybe@ is Some ==> old(self).db.dead(),
+            old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
             old(self).db.inv(),
             old(self).db.state() == a.db.state(),
+            !old(self).db.dead() ==> old(self).db.waiting() == 0,
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
             forall|u: nat| #[trigger]
                 a.db.active(u) && u != t ==> old(self).db.active(u) && calls(old(self).db.history(), u) == calls(
@@ -439,6 +459,7 @@ impl<D: Disk> Sql<D> {
             Self::rest_kept(&a, final(self), c as int),
             final(self).db == old(self).db,
             final(self).maybe == old(self).maybe,
+            final(self).torn == old(self).torn,
             final(self).conns@[c as int].state == state,
             final(self).log@ == (Log { others: a.log@.others.push((a.conns@[c as int].at@, a.conns@[c as int].script@)), ..a.log@ }),
     {
@@ -639,9 +660,6 @@ impl<D: Disk> Sql<D> {
                 Err(e)
             },
             Ok(()) => {
-                proof {
-                    lemma_synced(&self.db);
-                }
                 let ghost b = *self;
                 let r = self.db.sync();
                 proof {
@@ -656,6 +674,11 @@ impl<D: Disk> Sql<D> {
                         }
                     }
                     self.db.lemma_leaves();
+                    if r is Ok {
+                        lemma_synced(&self.db);
+                    } else {
+                        self.torn@ = Some(rel(a.db.state()));
+                    }
                     Self::lemma_flush(&b, self);
                     lemma_done(a.log@, rel(a.db.state()), x.script@, rel(seen));
                 }
@@ -887,6 +910,7 @@ impl<D: Disk> Sql<D> {
             final(self).db() == old(self).db(),
             final(self).log() == old(self).log(),
             final(self).maybe() == old(self).maybe(),
+            final(self).torn() == old(self).torn(),
     {
         let c = self.conns.len();
         self.conns.push(Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0) });
@@ -964,6 +988,7 @@ impl<D: Disk> Sql<D> {
         requires
             db.inv(),
             !db.dead(),
+            db.waiting() == 0,
             is_rel(db.state()),
         ensures
             r.inv(),
@@ -980,6 +1005,7 @@ impl<D: Disk> Sql<D> {
             conns: Vec::new(),
             log: Ghost(Log { first: rel(db.state()), done: Seq::empty(), others: Seq::empty() }),
             maybe: Ghost(None),
+            torn: Ghost(None),
         }
     }
 }

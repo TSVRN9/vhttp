@@ -174,10 +174,10 @@ pub open spec fn steps_of(j: Seq<Step>, m: Map<int, Step>) -> bool {
     &&& forall|i: int| 0 <= i < j.len() ==> #[trigger] m[i] == j[i]
 }
 
-/// A crash with no call running leaves what `h` allows, `now` being the committed state; if `live`, just `now`.
+/// A crash with no call running leaves what `h` allows, `now` being the committed state; if `live` and every commit was synced, just `now`.
 pub open spec fn rests(hist: History<KvMap>, h: Seq<Event>, init: KvMap, now: KvMap, live: bool) -> bool {
     &&& hist.len() > 0
-    &&& live ==> forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r == Some(now)
+    &&& live && all_synced(h) ==> forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r == Some(now)
     &&& forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r is Some && crash_consistent(h, init, now, r->0)
 }
 
@@ -247,7 +247,8 @@ impl Past {
     }
 
     /// The claim: the history is strictly serializable, and if the machine had stopped then, the device would have been
-    /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live`.
+    /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live` and
+    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`).
     pub proof fn theorem(tracked &self)
         ensures
             well_formed(self.history()),
@@ -258,7 +259,7 @@ impl Past {
                     n,
                     |s: KvMap| crash_consistent(self.history(), self.init(), self.state(), s),
                 ),
-            self.live() ==> forall|n: Media| #[trigger]
+            self.live() && all_synced(self.history()) ==> forall|n: Media| #[trigger]
                 self.moments().last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.state()),
     {
         use_type_invariant(self);
@@ -280,7 +281,7 @@ impl Past {
                 assert(self.hist().last().contains(r));
             }
         }
-        if self.live {
+        if self.live && all_synced(self.history()) {
             assert forall|n: Media| #[trigger] ms.last().crashes_to(n) implies reopens(n, |s: KvMap| s == self.state()) by {
                 lemma_restart(ms.last(), n);
                 assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && r->0 == self.state() by {
