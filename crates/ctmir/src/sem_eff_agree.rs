@@ -152,7 +152,7 @@ pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>
             Some(RigidTy::Ref(_, q, Mutability::Not)) => all(w) ==> match split_ptr(bs) {
                 Ok((p, d)) => (d matches Some(c) ==> *b matches Val::Arr(vs) && vs.len() == c.addr) && match rg_size(m, q, match d { Some(c) => Some(c.addr), None => None }) {
                     Some(n) => if n == 0 { rep(m, mem, am, *b, q, seq![], seq![]) } else {
-                        p.prov matches Some(Prov::Obj { id, since: Some(t0), .. }) && id < mem.objs.len() && (mem.objs[id as int].addr <= p.addr ==> {
+                        p.prov matches Some(Prov::Obj { id, since: Some(t0), .. }) && id < mem.objs.len() && t0 <= mem.log.len() && (mem.objs[id as int].addr <= p.addr ==> {
                             let off = (p.addr - mem.objs[id as int].addr) as nat;
                             off + n <= mem.objs[id as int].size ==> rep(m, mem, am, *b, q, part(mem.objs[id as int].bytes, off, n), mask(mem, id, off, n, t0))
                         })
