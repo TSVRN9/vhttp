@@ -56,9 +56,10 @@ use inv::*;
 
 verus! {
 
-/// T7: `QuicServerG`'s own fields (the key slots, the key phase, the next secrets), its glue and TLS not included (each
-/// counts itself; rustc checks it, at the end of this file).
-pub const QSG_OWN_BYTES: usize = 1024;
+/// T7: `QuicServerG`'s own fields (the key slots, the key phase, the next secrets, the transport parameters' parser less
+/// the heap `TlsTp::mem_len` counts), its glue and TLS not included (each counts itself; rustc checks it, at the end of
+/// this file).
+pub const QSG_OWN_BYTES: usize = 1536;
 
 /// D13's stash: a well-formed buffer reserved for at most one UDP payload.
 pub open spec fn stash_wf(s: Option<(CapVec<u8>, PathId)>) -> bool {
