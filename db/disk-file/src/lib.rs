@@ -53,7 +53,7 @@ fn drop_cache(_: &File) -> io::Result<()> {
 impl FileDisk {
     /// A new file of `blocks` zeroed blocks; fails if `path` exists. The zeros, the size and the directory entry are
     /// durable on return, so later writes change no metadata. A crash before that can leave a shorter file: create under
-    /// a name nothing opens.
+    /// a name nothing opens, and `publish`.
     pub fn create(path: &Path, blocks: u64) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
         let r = Self::fill(file, blocks).and_then(|d| sync_dir(path).map(|()| d));
@@ -71,6 +71,15 @@ impl FileDisk {
         }
         file.sync_all()?;
         Ok(FileDisk { file, blocks, dead: false })
+    }
+
+    /// Gives a finished file the name `to`, durably; fails if `to` exists. After a crash `to` is the whole file or is not
+    /// there; the name `from` may be left, and can be removed. A `FileDisk` open on the file stays good.
+    pub fn publish(from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::hard_link(from, to)?;
+        sync_dir(to)?;
+        std::fs::remove_file(from)?;
+        sync_dir(from)
     }
 
     /// An existing file, whose length must be whole blocks, at least one. What it holds is read from the drive.
@@ -165,6 +174,25 @@ mod tests {
         assert!(s.read(1).is_err());
         drop(s);
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn publish_moves_and_does_not_replace() {
+        let (a, b) = (tmp("from"), tmp("to"));
+        let mut d = FileDisk::create(&a, 2).unwrap();
+        FileDisk::publish(&a, &b).unwrap();
+        assert!(!a.exists());
+        // the open device is the published file, lock included
+        d.write(1, &[5; BLOCK]).unwrap();
+        d.flush().unwrap();
+        assert!(FileDisk::open(&b).is_err(), "locked");
+        drop(d);
+        assert_eq!(FileDisk::open(&b).unwrap().read(1).unwrap(), vec![5; BLOCK]);
+        drop(FileDisk::create(&a, 1).unwrap());
+        assert!(FileDisk::publish(&a, &b).is_err());
+        assert_eq!(FileDisk::open(&b).unwrap().blocks(), 2);
+        std::fs::remove_file(&a).unwrap();
+        std::fs::remove_file(&b).unwrap();
     }
 
     #[test]

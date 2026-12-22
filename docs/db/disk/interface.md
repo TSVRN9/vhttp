@@ -61,3 +61,7 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 
 `open` flushes, then has the kernel drop the file's cached pages, so a page whose write-back failed earlier is read from the drive,
 not from the cache. After a failed write or flush the device refuses every call, reads too.
+
+`FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database of two
+files: remove leftovers of the temporary names, create and format both under those, publish the page file, then the log. On
+opening, a missing log means that creation did not finish: remove the page file and begin again.
