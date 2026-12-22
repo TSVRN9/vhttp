@@ -3,12 +3,13 @@ use crate::ast::*;
 use crate::sem::*;
 use crate::text::*;
 use crate::val::*;
+use crate::values::*;
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
 verus! {
 
-pub type XExpr = RExpr<Vec<u8>>;
+pub type XExpr<'a> = RExpr<Vec<u8>, &'a Values>;
 
 pub open spec fn rv(e: XExpr) -> SRExpr
     decreases e,
@@ -23,6 +24,7 @@ pub open spec fn rv(e: XExpr) -> SRExpr
         RExpr::If(c, a, b) => RExpr::If(Box::new(rv(*c)), Box::new(rv(*a)), Box::new(rv(*b))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(rv(*a)), Box::new(rv(*b))),
         RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(rv(*x))),
+        RExpr::Among(x, vs) => RExpr::Among(Box::new(rv(*x)), vs@),
     }
 }
 
@@ -310,6 +312,10 @@ pub fn eval_exec(e: &XExpr, row: &Vec<Value>) -> (r: Result<Value, SqlErr>)
         },
         RExpr::Fun(f, x) => match eval_exec(x, row) {
             Ok(v) => fun_op_exec(*f, v),
+            Err(e) => Err(e),
+        },
+        RExpr::Among(x, vs) => match eval_exec(x, row) {
+            Ok(v) => Ok(vs.among_exec(&v)),
             Err(e) => Err(e),
         },
         RExpr::Bin(o, l, r) => match *o {

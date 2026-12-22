@@ -1,5 +1,8 @@
 //! Filter and project (`sem::steps`), one row at a time.
 use crate::eval::*;
+use crate::map::*;
+use crate::meter::*;
+use crate::pile::*;
 use crate::sem::*;
 use crate::sort::*;
 #[cfg(verus_only)]
@@ -8,9 +11,9 @@ use vstd::prelude::*;
 
 verus! {
 
-pub struct Stage {
-    pub pred: XExpr,
-    pub out: Vec<XExpr>,
+pub struct Stage<'a> {
+    pub pred: XExpr<'a>,
+    pub out: Vec<XExpr<'a>>,
     pub cap: Option<u128>,
 }
 
@@ -21,7 +24,7 @@ pub open spec fn capv(c: Option<u128>) -> Option<nat> {
     }
 }
 
-impl View for Stage {
+impl<'a> View for Stage<'a> {
     type V = SStage;
 
     open spec fn view(&self) -> SStage {
@@ -31,7 +34,7 @@ impl View for Stage {
 
 /// The rows kept so far, or the first error.
 pub struct Sink {
-    pub rows: Vec<Row>,
+    pub rows: Pile<Row>,
     pub err: Option<SqlErr>,
 }
 
@@ -49,20 +52,21 @@ impl Sink {
             forall|w: nat| wide(r.rows@, w),
             r.rows@.len() == 0,
     {
-        let r = Sink { rows: Vec::new(), err: None };
+        let r = Sink { rows: Pile::new(), err: None };
         assert(rows(r.rows@) =~= Seq::empty());
         r
     }
 
-    pub fn done(self) -> (r: Result<Vec<Row>, SqlErr>)
+    /// The rows, or the error and the places that the rows had.
+    pub fn done(self) -> (r: Result<Pile<Row>, (SqlErr, Tracked<Room>)>)
         ensures
             match r {
                 Ok(v) => self.acc() == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && v@ == self.rows@,
-                Err(e) => self.acc() == Err::<Seq<SRow>, SqlErr>(e),
+                Err((e, room)) => self.acc() == Err::<Seq<SRow>, SqlErr>(e) && room@.n() == self.rows@.len(),
             },
     {
         match self.err {
-            Some(e) => Err(e),
+            Some(e) => Err((e, self.rows.free())),
             None => Ok(self.rows),
         }
     }
@@ -117,10 +121,19 @@ pub fn full_exec(q: &Stage, s: &Sink) -> (r: bool)
     }
 }
 
-pub fn step_exec(q: &Stage, s: &mut Sink, row: &Row)
+/// `n` more rows are held.
+pub open spec fn grown(a: Work, b: Work, n: int) -> bool {
+    &&& b == (Work { held: b.held, peak: b.peak, ..a })
+    &&& b.held == a.held + n
+    &&& a.peak <= b.peak <= most(a.peak, b.held)
+}
+
+pub fn step_exec<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, s: &mut Sink, row: &Row)
     requires
         wide(old(s).rows@, q.out@.len()),
     ensures
+        same_map(*old(m), *final(m)),
+        grown(old(m).work(), final(m).work(), final(s).rows@.len() - old(s).rows@.len()),
         final(s).acc() == step(q@, old(s).acc(), vals(row@)),
         old(s).rows@.len() <= final(s).rows@.len() <= old(s).rows@.len() + 1,
         wide(final(s).rows@, q.out@.len()),
@@ -142,15 +155,23 @@ pub fn step_exec(q: &Stage, s: &mut Sink, row: &Row)
                 proof {
                     lemma_eval_all_len(rvs(q.out@), vals(row@));
                 }
-                s.rows.push(o);
+                let Tracked(mut place) = m.take(Ghost(1));
+                s.rows.push(o, Tracked(&mut place));
                 assert(rows(s.rows@) =~= rows(prev).push(vals(o@)));
             },
         },
     }
 }
 
-pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
+pub fn collect_exec<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, src: &Vec<Row>) -> (r: Result<Pile<Row>, SqlErr>)
     ensures
+        same_map(*old(m), *final(m)),
+        ({
+            let (w0, w1) = (old(m).work(), final(m).work());
+            &&& w1 == (Work { held: w1.held, peak: w1.peak, ..w0 })
+            &&& w1.held == w0.held + if r is Ok { r->Ok_0@.len() } else { 0 }
+            &&& w0.peak <= w1.peak <= most(w0.peak, w0.held + src@.len())
+        }),
         match r {
             Ok(v) => collect(q@, rows(src@)) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, q.out@.len()) && v@.len() <= src@.len(),
             Err(e) => collect(q@, rows(src@)) == Err::<Seq<SRow>, SqlErr>(e),
@@ -164,6 +185,10 @@ pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
         invariant
             i <= src@.len(),
             w == rows(src@),
+            same_map(*old(m), *m),
+            m.work() == (Work { held: m.work().held, peak: m.work().peak, ..old(m).work() }),
+            m.work().held == old(m).work().held + s.rows@.len(),
+            old(m).work().peak <= m.work().peak <= most(old(m).work().peak, old(m).work().held + src@.len()),
             wide(s.rows@, q.out@.len()),
             s.rows@.len() <= i,
             steps(q@, s.acc(), w.skip(i as int)) == collect(q@, w),
@@ -177,7 +202,7 @@ pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
         }
         assert(w.skip(i as int).skip(1) =~= w.skip(i + 1));
         assert(w.skip(i as int)[0] == vals(src@[i as int]@));
-        step_exec(q, &mut s, &src[i]);
+        step_exec(m, q, &mut s, &src[i]);
         i += 1;
     }
     proof {
@@ -187,7 +212,13 @@ pub fn collect_exec(q: &Stage, src: &Vec<Row>) -> (r: Result<Vec<Row>, SqlErr>)
             assert(w.skip(i as int).len() == 0);
         }
     }
-    s.done()
+    match s.done() {
+        Ok(v) => Ok(v),
+        Err((e, places)) => {
+            m.give(places);
+            Err(e)
+        },
+    }
 }
 
 } // verus!

@@ -60,6 +60,8 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
         Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
         Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
+        // a SQL database never lends its device (`Sql::inv`)
+        Fail::Store(DbError::Busy) => "Busy: the device is out for a flush; run it again".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
         Fail::Limit => "Limit: the transaction would keep more answers for its COMMIT than the connection may; it is rolled back".into(),
         Fail::Closed => "Closed: the device failed earlier; .open the database again".into(),
@@ -173,12 +175,14 @@ pub struct Shell<D: Disk> {
     pub db: Sql<D>,
     conns: Vec<(u64, usize)>,
     now: usize,
+    /// The connection whose transaction is the snapshot of a backup, once there was one.
+    spare: Option<usize>,
 }
 
 impl<D: Disk> Shell<D> {
     pub fn new(mut db: Sql<D>) -> Self {
         let now = db.connect();
-        Shell { db, conns: vec![(0, now)], now }
+        Shell { db, conns: vec![(0, now)], now, spare: None }
     }
 
     /// Makes connection `name` the current one; a new name is a new connection.
@@ -191,6 +195,12 @@ impl<D: Disk> Shell<D> {
                 c
             }
         };
+    }
+
+    /// The database and a connection in no transaction that no user can name.
+    pub fn source(&mut self) -> (&mut Sql<D>, usize) {
+        let c = *self.spare.get_or_insert_with(|| self.db.connect());
+        (&mut self.db, c)
     }
 
     /// Runs one statement on the current connection.

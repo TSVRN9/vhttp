@@ -121,7 +121,7 @@ pub fn read_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8], to:
             &&& c.pages@ <= s.deep() * (1 + s.left(from@))
             &&& w.ents@.len() == 0 && ver == s.view().latest() ==> c.pages@ <= s.deep()
         },
-        r is Err ==> s.faulty(),
+        r is Err ==> s.faulty() || s.lent() is Some,
 {
     let ghost b = s.view().at(ver as int);
     let ghost m = over(b, w@);
@@ -218,7 +218,7 @@ pub fn get_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, k: &[u8]) -> (r: 
         w.inv(),
     ensures
         r matches Ok(o) ==> val_view(o) == lookup(over(s.view().at(ver as int), w@), k@),
-        r is Err ==> s.faulty(),
+        r is Err ==> s.faulty() || s.lent() is Some,
 {
     proof {
         lemma_over(s.view().at(ver as int), w@, k@);
@@ -248,7 +248,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
             &&& c.rows@.len() > 0 ==> d.rows@.len() > 0
             &&& d.pages@ == c.pages@
         },
-        r is Err ==> s.faulty(),
+        r is Err ==> s.faulty() || s.lent() is Some,
 {
     let ghost m = over(s.view().at(ver as int), w@);
     let ghost all = c.rows@;

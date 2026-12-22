@@ -11,12 +11,12 @@ use vstd::prelude::*;
 
 verus! {
 
-pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Insert { table: n, cols, rows: rws }, params, db) == if !db.dom().contains(n) {
+        sem_one(SStmt::Insert { table: n, cols, rows: rws }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
         } else {
-            match plan_insert(db[n], n, cols, rws, params) {
+            match plan_insert(db[n], n, cols, rws, args) {
                 Err(e) => Err(e),
                 Ok(new) => match insert_all(db[n].schema, db[n].rows, new) {
                     Err(e) => Err(e),
@@ -37,12 +37,12 @@ pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, pa
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Update { table: n, sets, wher }, params, db) == if !db.dom().contains(n) {
+        sem_one(SStmt::Update { table: n, sets, wher }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
         } else {
-            match bind_update(db[n], n, sets, wher, params) {
+            match bind_update(db[n], n, sets, wher, args) {
                 Err(e) => Err(e),
                 Ok((pred, out)) => match collect(SStage { pred, out, cap: None }, db[n].rows) {
                     Err(e) => Err(e),
@@ -65,12 +65,12 @@ pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>,
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Delete { table: n, wher }, params, db) == if !db.dom().contains(n) {
+        sem_one(SStmt::Delete { table: n, wher }, args, db) == if !db.dom().contains(n) {
             Err(SqlErr::NoSuchTable)
         } else {
-            match bind_cond(wher, Cx { scope: scope_of(n, db[n].schema.cols), params, group: None }, Seq::empty()) {
+            match bind_cond(wher, Cx { scope: scope_of(n, db[n].schema.cols), args, group: None }, Seq::empty()) {
                 Err(e) => Err(e),
                 Ok(w) => match collect(SStage { pred: w.e, out: Seq::empty(), cap: None }, db[n].rows) {
                     Err(e) => Err(e),
@@ -92,9 +92,9 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, params: Seq<SVal>, d
     reveal(delete_sem);
 }
 
-pub proof fn lemma_sem_select(q: SSelect, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_select(q: SSelect, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Select(q), params, db) == match bind_select(q, params, db) {
+        sem_one(SStmt::Select(q), args, db) == match bind_select(q, args, db) {
             Err(e) => Err(e),
             Ok(b) => match run_query(b, db) {
                 Err(e) => Err(e),
@@ -114,11 +114,11 @@ pub proof fn lemma_sem_select(q: SSelect, params: Seq<SVal>, db: SDb)
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_txn(params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_txn(args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Begin, params, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
-        sem(SStmt::Commit, params, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
-        sem(SStmt::Rollback, params, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
+        sem_one(SStmt::Begin, args, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
+        sem_one(SStmt::Commit, args, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
+        sem_one(SStmt::Rollback, args, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::TxnControl),
 {
     hide(make_schema);
     hide(plan_insert);
@@ -132,9 +132,9 @@ pub proof fn lemma_sem_txn(params: Seq<SVal>, db: SDb)
     hide(with_rows);
 }
 
-pub proof fn lemma_bind_from_err(q: SSelect, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_bind_from_err(q: SSelect, args: SArgs, db: SDb)
     ensures
-        bind_from(q, params, db) matches Err(e) ==> bind_select(q, params, db) == Err::<SQuery, SqlErr>(e),
+        bind_from(q, args, db) matches Err(e) ==> bind_select(q, args, db) == Err::<SQuery, SqlErr>(e),
 {
     hide(bind_from);
     hide(bind_cond);
@@ -145,16 +145,16 @@ pub proof fn lemma_bind_from_err(q: SSelect, params: Seq<SVal>, db: SDb)
     hide(bind_limit);
 }
 
-pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, db: SDb)
     ensures
-        !db.dom().contains(t.table) ==> add_table(f, t, on, left, params, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
+        !db.dom().contains(t.table) ==> add_table(f, t, on, left, args, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
 {
     hide(bind_cond);
 }
 
-pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Create { name, cols, cons }, params, db) == if db.dom().contains(name) {
+        sem_one(SStmt::Create { name, cols, cons }, args, db) == if db.dom().contains(name) {
             Err(SqlErr::TableExists)
         } else if name.len() > MAX_NAME {
             Err(SqlErr::TooMany)
@@ -177,9 +177,9 @@ pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_drop(name: Name, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::Drop { name }, params, db) == if !db.dom().contains(name) {
+        sem_one(SStmt::Drop { name }, args, db) == if !db.dom().contains(name) {
             Err(SqlErr::NoSuchTable)
         } else {
             Ok((db.remove(name), SOut::Done))
@@ -197,9 +197,9 @@ pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, uniq: bool, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, uniq: bool, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::CreateIndex { name, table, cols, uniq }, params, db) == if !db.dom().contains(table) {
+        sem_one(SStmt::CreateIndex { name, table, cols, uniq }, args, db) == if !db.dom().contains(table) {
             Err(SqlErr::NoSuchTable)
         } else {
             match make_index(db[table].schema, table, name, cols, uniq) {
@@ -228,9 +228,9 @@ pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, un
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::AddColumn { table, word, col }, params, db) == if !db.dom().contains(table) {
+        sem_one(SStmt::AddColumn { table, word, col }, args, db) == if !db.dom().contains(table) {
             Err(SqlErr::NoSuchTable)
         } else {
             match new_col(db[table].schema.cols, col) {
@@ -263,9 +263,9 @@ pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, params: Seq<
     reveal(add_column_sem);
 }
 
-pub proof fn lemma_sem_drop_index(name: Name, table: Name, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_drop_index(name: Name, table: Name, args: SArgs, db: SDb)
     ensures
-        sem(SStmt::DropIndex { name, table }, params, db) == if !db.dom().contains(table) {
+        sem_one(SStmt::DropIndex { name, table }, args, db) == if !db.dom().contains(table) {
             Err(SqlErr::NoSuchTable)
         } else if ix_pos(db[table].schema.idx, name) >= db[table].schema.idx.len() {
             Err(SqlErr::NoSuchIndex)

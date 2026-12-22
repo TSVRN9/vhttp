@@ -97,59 +97,59 @@ spec fn all_known(tables: Seq<Name>, steps: Seq<SStep>, a: SDb) -> bool {
     &&& forall|i: int| 0 <= i < steps.len() ==> a.dom().contains((#[trigger] steps[i]).table)
 }
 
-proof fn lemma_blind_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, a: SDb, b: SDb)
+proof fn lemma_blind_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
         all_known(f.tables, f.steps, a),
     ensures
-        add_table(f, t, on, left, params, a) == add_table(f, t, on, left, params, b),
-        add_table(f, t, on, left, params, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        add_table(f, t, on, left, args, a) == add_table(f, t, on, left, args, b),
+        add_table(f, t, on, left, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
 {
     hide(bind_cond);
     assert(a.dom().contains(t.table) <==> b.dom().contains(t.table));
 }
 
-proof fn lemma_blind_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, a: SDb, b: SDb)
+proof fn lemma_blind_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
         all_known(f.tables, f.steps, a),
     ensures
-        add_joins(f, js, params, a) == add_joins(f, js, params, b),
-        add_joins(f, js, params, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        add_joins(f, js, args, a) == add_joins(f, js, args, b),
+        add_joins(f, js, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
     decreases js.len(),
 {
     hide(add_table);
     if js.len() > 0 {
-        lemma_blind_table(f, js[0].t, js[0].on, is_left(js[0].kind), params, a, b);
-        if let Ok(g) = add_table(f, js[0].t, js[0].on, is_left(js[0].kind), params, a) {
-            lemma_blind_joins(g, js.skip(1), params, a, b);
+        lemma_blind_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, a, b);
+        if let Ok(g) = add_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, a) {
+            lemma_blind_joins(g, js.skip(1), args, a, b);
         }
     }
 }
 
-proof fn lemma_blind_from(q: SSelect, params: Seq<SVal>, a: SDb, b: SDb)
+proof fn lemma_blind_from(q: SSelect, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
     ensures
-        bind_from(q, params, a) == bind_from(q, params, b),
-        bind_from(q, params, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        bind_from(q, args, a) == bind_from(q, args, b),
+        bind_from(q, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
 {
     hide(add_table);
     hide(add_joins);
     if let Some(t) = q.from {
-        lemma_blind_table(from0(), t, None, false, params, a, b);
-        if let Ok(f) = add_table(from0(), t, None, false, params, a) {
-            lemma_blind_joins(f, q.joins, params, a, b);
+        lemma_blind_table(from0(), t, None, false, args, a, b);
+        if let Ok(f) = add_table(from0(), t, None, false, args, a) {
+            lemma_blind_joins(f, q.joins, args, a, b);
         }
     }
 }
 
-proof fn lemma_blind_bind(q: SSelect, params: Seq<SVal>, a: SDb, b: SDb)
+proof fn lemma_blind_bind(q: SSelect, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
     ensures
-        bind_select(q, params, a) == bind_select(q, params, b),
-        bind_select(q, params, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        bind_select(q, args, a) == bind_select(q, args, b),
+        bind_select(q, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
 {
     hide(bind_from);
     hide(bind_cond);
@@ -158,7 +158,7 @@ proof fn lemma_blind_bind(q: SSelect, params: Seq<SVal>, a: SDb, b: SDb)
     hide(bind_items);
     hide(is_grouped);
     hide(bind_limit);
-    lemma_blind_from(q, params, a, b);
+    lemma_blind_from(q, args, a, b);
 }
 
 proof fn lemma_blind_rows(ws: Seq<SRow>, s: SStep, a: SDb, b: SDb)
@@ -216,15 +216,61 @@ proof fn lemma_blind_run(q: SQuery, a: SDb, b: SDb)
     assert(q.tables.map_values(|n: Name| a[n].rows) =~= q.tables.map_values(|n: Name| b[n].rows));
 }
 
+proof fn lemma_blind_subs(subs: Seq<SSubQ>, params: Seq<SVal>, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        subs_sem(subs, params, a) == subs_sem(subs, params, b),
+    decreases subs.len(),
+{
+    hide(bind_select);
+    hide(run_query);
+    hide(limited);
+    hide(first_vals);
+    if subs.len() > 0 {
+        lemma_blind_subs(subs.drop_last(), params, a, b);
+        if let Ok(v) = subs_sem(subs.drop_last(), params, a) {
+            let args = SArgs { params, subs: v };
+            lemma_blind_bind(subs.last().q, args, a, b);
+            if let Ok(g) = bind_select(subs.last().q, args, a) {
+                assert(limited(g, subs.last().of).tables == g.tables && limited(g, subs.last().of).steps == g.steps) by {
+                    reveal(limited);
+                }
+                lemma_blind_run(limited(g, subs.last().of), a, b);
+            }
+        }
+    }
+}
+
 pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: SDb)
     requires
         alike(a, b),
         !(q is CreateIndex),
         !(q is DropIndex),
+        q matches SStmt::With { main, .. } ==> !(*main is CreateIndex) && !(*main is DropIndex),
     ensures
         alike_ends(sem(q, params, a), sem(q, params, b)),
 {
-    hide(sem);
+    hide(sem_one);
+    if let SStmt::With { subs, main } = q {
+        lemma_blind_subs(subs, params, a, b);
+        if let Ok(v) = subs_sem(subs, params, a) {
+            lemma_blind_one(*main, SArgs { params, subs: v }, a, b);
+        }
+    } else {
+        lemma_blind_one(q, no_subs(params), a, b);
+    }
+}
+
+proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+        !(q is CreateIndex),
+        !(q is DropIndex),
+    ensures
+        alike_ends(sem_one(q, args, a), sem_one(q, args, b)),
+{
+    hide(sem_one);
     hide(make_schema);
     hide(plan_insert);
     hide(insert_all);
@@ -233,45 +279,45 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     hide(run_query);
     match q {
         SStmt::Create { name, cols, cons } => {
-            lemma_sem_create(name, cols, cons, params, a);
-            lemma_sem_create(name, cols, cons, params, b);
+            lemma_sem_create(name, cols, cons, args, a);
+            lemma_sem_create(name, cols, cons, args, b);
         },
         SStmt::Drop { name } => {
-            lemma_sem_drop(name, params, a);
-            lemma_sem_drop(name, params, b);
+            lemma_sem_drop(name, args, a);
+            lemma_sem_drop(name, args, b);
         },
         SStmt::Insert { table, cols, rows } => {
-            lemma_sem_insert(table, cols, rows, params, a);
-            lemma_sem_insert(table, cols, rows, params, b);
+            lemma_sem_insert(table, cols, rows, args, a);
+            lemma_sem_insert(table, cols, rows, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
             if a.dom().contains(table) {
                 let (s, t) = (a[table], b[table]);
-                assert(plan_insert(s, table, cols, rows, params) == plan_insert(t, table, cols, rows, params)) by {
+                assert(plan_insert(s, table, cols, rows, args) == plan_insert(t, table, cols, rows, args)) by {
                     reveal(plan_insert);
                 }
-                if let Ok(new) = plan_insert(s, table, cols, rows, params) {
+                if let Ok(new) = plan_insert(s, table, cols, rows, args) {
                     lemma_blind_insert_all(s.schema, t.schema, s.rows, new);
                 }
             }
         },
         SStmt::Select(s) => {
-            lemma_sem_select(s, params, a);
-            lemma_sem_select(s, params, b);
-            lemma_blind_bind(s, params, a, b);
-            if let Ok(g) = bind_select(s, params, a) {
+            lemma_sem_select(s, args, a);
+            lemma_sem_select(s, args, b);
+            lemma_blind_bind(s, args, a, b);
+            if let Ok(g) = bind_select(s, args, a) {
                 lemma_blind_run(g, a, b);
             }
         },
         SStmt::Update { table, sets, wher } => {
-            lemma_sem_update(table, sets, wher, params, a);
-            lemma_sem_update(table, sets, wher, params, b);
+            lemma_sem_update(table, sets, wher, args, a);
+            lemma_sem_update(table, sets, wher, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
             if a.dom().contains(table) {
                 let (s, t) = (a[table], b[table]);
-                assert(bind_update(s, table, sets, wher, params) == bind_update(t, table, sets, wher, params)) by {
+                assert(bind_update(s, table, sets, wher, args) == bind_update(t, table, sets, wher, args)) by {
                     reveal(bind_update);
                 }
-                if let Ok((pred, out)) = bind_update(s, table, sets, wher, params) {
+                if let Ok((pred, out)) = bind_update(s, table, sets, wher, args) {
                     if let Ok(new) = collect(SStage { pred, out, cap: None }, s.rows) {
                         lemma_blind_insert_all(s.schema, t.schema, crate::change::kept(pred, s.rows), new);
                     }
@@ -279,18 +325,21 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
             }
         },
         SStmt::Delete { table, wher } => {
-            lemma_sem_delete(table, wher, params, a);
-            lemma_sem_delete(table, wher, params, b);
+            lemma_sem_delete(table, wher, args, a);
+            lemma_sem_delete(table, wher, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
         },
         SStmt::AddColumn { table, word, col } => {
-            lemma_sem_alter(table, word, col, params, a);
-            lemma_sem_alter(table, word, col, params, b);
+            lemma_sem_alter(table, word, col, args, a);
+            lemma_sem_alter(table, word, col, args, b);
             assert(a.dom().contains(table) <==> b.dom().contains(table));
         },
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
-            lemma_sem_txn(params, a);
-            lemma_sem_txn(params, b);
+            lemma_sem_txn(args, a);
+            lemma_sem_txn(args, b);
+        },
+        SStmt::With { .. } => {
+            reveal(sem_one);
         },
         _ => {},
     }

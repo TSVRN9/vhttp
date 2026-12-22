@@ -121,11 +121,12 @@ pub open spec fn born(h: Seq<Event>, t: nat) -> bool {
     !(status(h, t) is Unborn)
 }
 
-/// What a call leaves alone whatever it returns: the starting point, whether the devices may fail, and the snapshot of
-/// every transaction.
+/// What a call leaves alone whatever it returns: the starting point, whether the devices may fail, whether the one below is lent, and the
+/// snapshot of every transaction.
 pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& b.init() == a.init()
     &&& b.faulty() == a.faulty()
+    &&& b.lent() == a.lent()
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
 
@@ -255,6 +256,11 @@ impl<S: VersionedStore> TxnDb<S> {
     /// The devices below may fail.
     pub open spec fn faulty(&self) -> bool {
         self.store().faulty()
+    }
+
+    /// The device, while it is lent for a flush. Until it is back the flush has not happened here: nothing is durable that was not.
+    pub open spec fn lent(&self) -> Option<S::Loan> {
+        self.store().lent()
     }
 
     spec fn spot(&self, t: nat) -> int {
@@ -578,6 +584,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).next == old(self).next,
             final(self).store.hist() == old(self).store.hist(),
             final(self).faulty() == old(self).faulty(),
+            final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
     {
         proof {
@@ -1105,7 +1112,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
+            r is Err ==> final(self).history() == old(self).history() && (old(self).faulty() || old(self).lent() is Some),
     {
         let i = self.index(t);
         proof {
@@ -1160,7 +1167,7 @@ impl<S: VersionedStore> TxnDb<S> {
             self.active(t as nat),
         ensures
             r matches Ok(o) ==> val_view(o.0) == lookup(self.seen(t as nat), k@) && (o.1 ==> wrote(calls(self.history(), t as nat), k@)),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     {
         let i = self.index(t);
         proof {
@@ -1188,7 +1195,7 @@ impl<S: VersionedStore> TxnDb<S> {
             self.active(t as nat),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.seen(t as nat), lo@, opt_view(hi)),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     {
         let i = self.index(t);
         proof {
@@ -1209,7 +1216,7 @@ impl<S: VersionedStore> TxnDb<S> {
             self.active(t as nat),
         ensures
             r matches Ok(o) ==> is_seek(pair_view(o), self.seen(t as nat), from@),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     {
         let i = self.index(t);
         proof {
@@ -1378,7 +1385,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
+            r is Err ==> final(self).history() == old(self).history() && (old(self).faulty() || old(self).lent() is Some),
     {
         let i = self.index(t);
         proof {
@@ -1483,7 +1490,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: TxEv::Scan(from@, ends(c.next, opt_view(to)), pairs_view(c.rows@)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
+            r is Err ==> final(self).history() == old(self).history() && (old(self).faulty() || old(self).lent() is Some),
     {
         let i = self.index(t);
         proof {
@@ -1543,7 +1550,7 @@ impl<S: VersionedStore> TxnDb<S> {
                     Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) },
                 )
             },
-            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
+            r is Err ==> final(self).history() == old(self).history() && (old(self).faulty() || old(self).lent() is Some),
     {
         let i = self.index(t);
         proof {
@@ -1804,6 +1811,7 @@ impl<S: VersionedStore> TxnDb<S> {
             a.m@.inv(),
             b.m@.inv(),
             b.faulty() == a.faulty(),
+            b.lent() == a.lent(),
             b.m@.snap == a.m@.snap,
             b.m@.vers.len() >= a.m@.vers.len(),
             forall|v: int| 0 <= v < a.m@.vers.len() ==> #[trigger] b.m@.vers[v] == a.m@.vers[v],
@@ -1924,6 +1932,7 @@ impl<S: VersionedStore> TxnDb<S> {
             b.store.view().latest() >= a.store.view().latest(),
             forall|v: nat| #[trigger] a.store.vers().contains(v) ==> b.store.vers().contains(v),
             b.faulty() == a.faulty(),
+            b.lent() == a.lent(),
             b.m@.inv(),
         ensures
             b.inv_txns(),
@@ -2072,6 +2081,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             final(self).waiting() == old(self).waiting(),
             final(self).faulty() == old(self).faulty(),
+            final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
@@ -2095,6 +2105,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).store.hist() == old(self).store.hist(),
             final(self).waiting() == old(self).waiting(),
             final(self).faulty() == old(self).faulty(),
+            final(self).lent() == old(self).lent(),
             same_room(old(self), final(self)),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
@@ -2291,6 +2302,7 @@ impl<S: VersionedStore> TxnDb<S> {
             old(self).inv(),
             !old(self).dead(),
             old(self).active(t as nat),
+            old(self).lent() is None,
         ensures
             final(self).inv(),
             frame(old(self), final(self)),
@@ -2501,6 +2513,7 @@ impl<S: VersionedStore> TxnDb<S> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
             final(self).inv(),
             frame(old(self), final(self)),
@@ -2516,41 +2529,149 @@ impl<S: VersionedStore> TxnDb<S> {
             same_room(old(self), final(self)),
             r is Err ==> final(self).dead() && final(self).history() == old(self).history() && old(self).faulty(),
     {
-        proof {
-            self.store.lemma_ok();
-        }
+        let ghost o = *self;
         let r = self.store.sync();
+        self.synced(Ghost(o), r.is_ok());
+        r
+    }
+
+    /// `Kv::keep`.
+    pub fn keep(&self, pages: usize) {
+        self.store.keep(pages)
+    }
+
+    pub fn is_lent(&self) -> (r: bool)
+        ensures
+            r == (self.lent() is Some),
+    {
+        self.store.is_lent()
+    }
+
+    /// Lets go of the device for a flush: others can go on meanwhile, but not commit. `None`: nothing is lent, and `sync` does it.
+    pub fn lend(&mut self) -> (r: Option<S::Loan>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).lent() is None,
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            final(self).lent() == r,
+            r matches Some(l) ==> S::ready(l),
+            final(self).init() == old(self).init(),
+            final(self).faulty() == old(self).faulty(),
+            final(self).history() == old(self).history(),
+            final(self).state() == old(self).state(),
+            final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
+            forall|t: nat| #[trigger] final(self).snapshot(t) == old(self).snapshot(t),
+            forall|t: nat| #[trigger] final(self).active(t) == old(self).active(t),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) == old(self).leaves(s),
+            same_room(old(self), final(self)),
+    {
+        let r = self.store.lend();
         proof {
-            self.lemma_sync_leaves(old(self), r is Ok);
-        }
-        if r.is_ok() {
-            self.m = Ghost(self.m@.sync());
-        }
-        proof {
-            if r is Ok {
-                lemma_sync(old(self).m@);
-                assert forall|u: nat| #[trigger] self.m@.acts.contains_key(u) implies calls(self.m@.h, u) == calls(
-                    old(self).m@.h,
-                    u,
-                ) by {
-                    lemma_push(old(self).m@.h, Event::Sync, u);
-                }
-                lemma_why_step(old(self).m@, self.m@, self.who@, Event::Sync);
-                Self::lemma_why(old(self), self, Event::Sync);
-            }
             self.store.lemma_ok();
             self.lemma_same_at(old(self));
             assert forall|i: int| 0 <= i < self.txns@.len() implies self.txn_ok(#[trigger] self.txns@[i]) by {
                 assert(old(self).txn_ok(old(self).txns@[i]));
             }
-            Self::lemma_frame(old(self), self);
             Self::lemma_loose_as(old(self), self);
-            old(self).lemma_crash_safe(self);
-        }
-        if r.is_ok() {
-            self.collect();
         }
         r
+    }
+
+    /// The device is back: this is `sync`, from here.
+    pub fn land(&mut self, l: S::Loan, r: Result<(), DbError>, from: Ghost<S::Loan>)
+        requires
+            old(self).inv(),
+            old(self).lent() == Some(from@),
+            S::flushed(from@, l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            !old(self).dead(),
+            final(self).inv(),
+            final(self).lent() is None,
+            final(self).init() == old(self).init(),
+            final(self).faulty() == old(self).faulty(),
+            forall|t: nat| #[trigger] born(old(self).history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == old(self).snapshot(t),
+            crash_safe(old(self), final(self)),
+            final(self).state() == old(self).state(),
+            forall|k: int, r: Option<KvMap>|
+                old(self).hist().len() <= k < final(self).hist().len() && #[trigger] final(self).hist()[k].contains(r) ==> r is Some
+                    && old(self).leaves(r->0),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
+            r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
+            r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
+            r is Ok ==> final(self).waiting() == 0,
+            same_room(old(self), final(self)),
+            r is Err ==> final(self).dead() && final(self).history() == old(self).history() && old(self).faulty(),
+    {
+        let ghost o = *self;
+        let ok = r.is_ok();
+        self.store.land(l, r, from);
+        self.synced(Ghost(o), ok);
+    }
+
+    /// What is known here follows the store, which was made durable in state `o`, or failed.
+    fn synced(&mut self, Ghost(o): Ghost<Self>, ok: bool)
+        requires
+            o.inv(),
+            !o.dead(),
+            *old(self) == (TxnDb { store: old(self).store, ..o }),
+            made_durable(&o.store, &old(self).store, ok),
+        ensures
+            final(self).inv(),
+            final(self).lent() is None,
+            final(self).init() == o.init(),
+            final(self).faulty() == o.faulty(),
+            forall|t: nat| #[trigger] born(o.history(), t) ==> born(final(self).history(), t) && final(self).snapshot(t) == o.snapshot(t),
+            crash_safe(&o, final(self)),
+            final(self).state() == o.state(),
+            forall|k: int, r: Option<KvMap>|
+                o.hist().len() <= k < final(self).hist().len() && #[trigger] final(self).hist()[k].contains(r) ==> r is Some
+                    && o.leaves(r->0),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) ==> o.leaves(s),
+            ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
+            ok ==> !final(self).dead() && final(self).history() == o.history().push(Event::Sync),
+            ok ==> final(self).waiting() == 0,
+            same_room(&o, final(self)),
+            !ok ==> final(self).dead() && final(self).history() == o.history() && o.faulty(),
+    {
+        proof {
+            o.store.lemma_ok();
+            self.lemma_sync_leaves(&o, ok);
+        }
+        if ok {
+            self.m = Ghost(self.m@.sync());
+        }
+        proof {
+            if ok {
+                lemma_sync(o.m@);
+                assert forall|u: nat| #[trigger] self.m@.acts.contains_key(u) implies calls(self.m@.h, u) == calls(
+                    o.m@.h,
+                    u,
+                ) by {
+                    lemma_push(o.m@.h, Event::Sync, u);
+                }
+                lemma_why_step(o.m@, self.m@, self.who@, Event::Sync);
+                Self::lemma_why(&o, self, Event::Sync);
+            }
+            self.store.lemma_ok();
+            self.lemma_same_at(&o);
+            assert forall|i: int| 0 <= i < self.txns@.len() implies self.txn_ok(#[trigger] self.txns@[i]) by {
+                assert(o.txn_ok(o.txns@[i]));
+            }
+            assert forall|u: nat| #[trigger] born(o.history(), u) implies born(self.history(), u) && self.snapshot(u) == o.snapshot(u) by {
+                assert(o.m@.snap.contains_key(u));
+                assert(self.m@.snap.contains_key(u));
+            }
+            Self::lemma_loose_as(&o, self);
+            o.lemma_crash_safe(self);
+        }
+        if ok {
+            self.collect();
+        }
     }
 
     /// Commits `t` durably: `commit_lazy`, then `sync`. `Err(Io)`: `t` survives whole or not at all, reopen to see.
@@ -2559,6 +2680,7 @@ impl<S: VersionedStore> TxnDb<S> {
             old(self).inv(),
             !old(self).dead(),
             old(self).active(t as nat),
+            old(self).lent() is None,
         ensures
             final(self).inv(),
             frame(old(self), final(self)),

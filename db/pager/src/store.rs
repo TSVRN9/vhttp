@@ -747,33 +747,38 @@ impl<D: Disk> Store<D> {
         gather(&self.duo, &self.tree, over)
     }
 
+    /// `b` is this store after a `sync` that did or did not work.
+    pub open spec fn flushed(&self, b: &Self, ok: bool) -> bool {
+        &&& b.inv()
+        &&& b.dead() == !ok
+        &&& b.same(self)
+        &&& !ok ==> self.faulty()
+        &&& calls(self.dev(), b.dev()) <= chunks_len(encode(self.buffered()).len()) + 4
+        &&& steps(self.dev(), b.dev(), any())
+        &&& ok ==> b.synced() == self.synced() + self.buffered()
+        &&& ok ==> b.buffered().len() == 0
+        &&& forall|o: Map<u64, Seq<u8>>, l: Map<u64, Seq<u8>>| self.ready_for(o, l) ==> #[trigger] b.ready_for(o, l)
+        &&& ok && self.buffered().len() > 0 ==> b.room() == self.room() - chunks_len(encode(self.buffered()).len())
+        &&& ok ==> b.file().pages == self.file().pages && b.file().gives == self.file().gives
+        &&& ok ==> b.file().settled.len() == self.file().settled.len() && forall|p: int|
+            0 <= p < self.count() && self.file().settled[p] ==> #[trigger] b.file().settled[p]
+        &&& ({
+            let (v, x, y) = (self.file(), self.synced(), self.synced() + self.buffered());
+            covers(v, x) && covers(v, y) && whole(redo(v.pages, x)) && whole(redo(v.pages, y)) ==> steps(
+                self.dev(),
+                b.dev(),
+                only(trim(redo(v.pages, x)), trim(redo(v.pages, y))),
+            )
+        })
+    }
+
     /// Makes the batches that wait durable, all at once.
     pub fn sync(&mut self) -> (r: Result<(), IoError>)
         requires
             old(self).inv(),
             !old(self).dead(),
         ensures
-            final(self).inv(),
-            final(self).dead() == (r is Err),
-            final(self).same(old(self)),
-            r is Err ==> old(self).faulty(),
-            calls(old(self).dev(), final(self).dev()) <= chunks_len(encode(old(self).buffered()).len()) + 4,
-            steps(old(self).dev(), final(self).dev(), any()),
-            r is Ok ==> final(self).synced() == old(self).synced() + old(self).buffered(),
-            r is Ok ==> final(self).buffered().len() == 0,
-            forall|o: Map<u64, Seq<u8>>, l: Map<u64, Seq<u8>>| old(self).ready_for(o, l) ==> #[trigger] final(self).ready_for(o, l),
-            r is Ok && old(self).buffered().len() > 0 ==> final(self).room() == old(self).room() - chunks_len(encode(old(self).buffered()).len()),
-            r is Ok ==> final(self).file().pages == old(self).file().pages && final(self).file().gives == old(self).file().gives,
-            r is Ok ==> final(self).file().settled.len() == old(self).file().settled.len() && forall|p: int|
-                0 <= p < old(self).count() && old(self).file().settled[p] ==> #[trigger] final(self).file().settled[p],
-            ({
-                let (v, a, b) = (old(self).file(), old(self).synced(), old(self).synced() + old(self).buffered());
-                covers(v, a) && covers(v, b) && whole(redo(v.pages, a)) && whole(redo(v.pages, b)) ==> steps(
-                    old(self).dev(),
-                    final(self).dev(),
-                    only(trim(redo(v.pages, a)), trim(redo(v.pages, b))),
-                )
-            }),
+            old(self).flushed(final(self), r is Ok),
     {
         hide(rests);
         hide(journal_good);
@@ -1344,7 +1349,7 @@ impl<D: Disk> Store<D> {
             lemma_loaded(a0, o.file(), mr, was, n, o.faulty());
             assert(recs_of(recs@) =~= rs1.skip(1));
         }
-        let tree = Tree { n: was.n, top: was.top, mids: was.mids, lows: Ghost(a0.lows), cache: Cache::new(Ghost(clean_lows(a0.lows, duo.faulty()))) };
+        let tree = Tree { n: was.n, top: was.top, mids: was.mids, lows: Ghost(a0.lows), cache: Cache::new(PAGES, Ghost(clean_lows(a0.lows, duo.faulty()))) };
         let d = Store { duo, tree };
         proof {
             assert(tree.maps() == a0);

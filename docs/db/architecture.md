@@ -197,7 +197,7 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - `theorem`'s last clause, "exactly the committed state", was true of every live database only because each commit was synced by itself. It
   now has the condition `waiting() == 0`, which `sync` and `commit` establish and which a history shows (`all_synced`, `lemma_none_waits`). The
   other clauses are as they were.
-- *Open:* a flush outside the lock of `dbkv::shared` (`kvdb/threads.md`): readers wait while one runs.
+- A flush runs outside the lock of `dbkv::shared` (`kvdb/threads.md`, "A flush beside everything else").
 
 ### large-values
 

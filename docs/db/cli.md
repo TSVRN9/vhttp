@@ -14,6 +14,8 @@ The SQL is that of `query/semantics.md`; statements end with a semicolon.
 - `--stats` or `.stats on`: after each statement its time and the calls on the device, by part of the file.
 - `.conn N`: another connection, with a transaction of its own, so conflicts can be tried by hand. `.open` closes and opens again, which
   is what an `Io` error asks for.
+- `.backup FILE`: what is committed now, as a new database `FILE`, which must not exist. Open transactions go on. `.compact`: the file
+  is replaced by a copy with little room to spare, if that is smaller; open transactions end. Both are in `kvdb/backup.md`.
 - Answers go to standard output, errors to standard error. The status is 0, or 1 if a statement failed (`--bail` stops at the first), or 2 if
   the database could not be opened.
 

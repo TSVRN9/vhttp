@@ -35,6 +35,7 @@ fn store<D: Disk>(d: &mut Db<D>, k: Vec<u8>, v: Vec<u8>) -> (r: bool)
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
     ensures
         final(d).inv(),
         r ==> !final(d).dead() && final(d).waiting() == 0 && final(d).state().contains_pair(k@, v@),
@@ -60,6 +61,7 @@ fn find<D: Disk>(d: &mut Db<D>, k: &[u8]) -> (r: Option<Option<Vec<u8>>>)
     requires
         old(d).inv(),
         !old(d).dead(),
+        old(d).lent() is None,
     ensures
         r matches Some(o) ==> val_view(o) == lookup(old(d).state(), k@),
 {

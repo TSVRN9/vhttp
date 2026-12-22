@@ -1,5 +1,6 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
+use db_cli::backup::{backup, compact};
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{grow, open, open_or_create, Dev, Size};
 use db_cli::shell::{first, is_blank, show, why, Mode, Shell};
@@ -21,6 +22,8 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .conn N        use connection N, each with a transaction of its own
   .mode list|quote|table
   .open          close the database and open it again, as after an error of the device
+  .backup FILE   copy what is committed now into a new database file
+  .compact       make the file as small as what it holds allows; ends all open transactions
   .stats on|off  time and device calls of each statement
   .quit";
 
@@ -73,6 +76,16 @@ impl App {
         Ok(())
     }
 
+    /// Opens the file again.
+    fn open(&mut self) {
+        // the old handle holds the file's lock
+        self.sh = None;
+        match open(&self.path, self.check) {
+            Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
+            Err(e) => self.error(&e),
+        }
+    }
+
     /// A command; `false` ends the shell.
     fn command(&mut self, line: &str) -> bool {
         match line.split_whitespace().collect::<Vec<_>>()[..] {
@@ -84,13 +97,26 @@ impl App {
                 Some((sh, _)) => sh.switch(n.parse().unwrap_or(0)),
                 None => self.error("no database is open"),
             },
-            [".open"] => {
-                // the old handle holds the file's lock
+            [".open"] => self.open(),
+            [".backup", ..] => {
+                // a name may have blanks in it
+                let to = PathBuf::from(line.trim().trim_start_matches(".backup").trim());
+                let r = match &mut self.sh {
+                    _ if to.as_os_str().is_empty() => Err("no file named".into()),
+                    Some((sh, _)) => backup(&mut sh.source(), &self.path, &to),
+                    None => Err("no database is open".into()),
+                };
+                if let Err(e) = r {
+                    self.error(&e);
+                }
+            }
+            [".compact"] => {
                 self.sh = None;
-                match open(&self.path, self.check) {
-                    Ok((db, t)) => self.sh = Some((Shell::new(db), t)),
+                match compact(&self.path) {
+                    Ok((a, b)) => eprintln!("{} KiB, before {} KiB", b / 1024, a / 1024),
                     Err(e) => self.error(&e),
                 }
+                self.open();
             }
             _ => self.error("no such command; .help lists them"),
         }

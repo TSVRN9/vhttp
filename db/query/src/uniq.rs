@@ -21,6 +21,7 @@ use crate::store::*;
 use crate::val::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
@@ -809,11 +810,12 @@ pub open spec fn twice_cost(n: nat) -> nat {
 }
 
 /// Whether no row comes twice.
-fn no_twice(t: &mut Tally, v: Vec<Row>, w: usize) -> (r: bool)
+fn no_twice(t: &mut Tally, v: Pile<Row>, w: usize) -> (r: (bool, Tracked<Room>))
     requires
         wide(v@, w as nat),
     ensures
-        r == rows(v@).no_duplicates(),
+        r.0 == rows(v@).no_duplicates(),
+        r.1@.n() == v@.len(),
         old(t).n() <= final(t).n() <= old(t).n() + twice_cost(v@.len()),
 {
     let mut desc: Vec<bool> = Vec::new();
@@ -851,14 +853,14 @@ fn no_twice(t: &mut Tally, v: Vec<Row>, w: usize) -> (r: bool)
             forall|j: int| 0 < j < i && j < s@.len() ==> u[j - 1] != #[trigger] u[j],
         decreases s@.len() - i,
     {
-        let same = t.same_key(&s[i - 1], &s[i], w);
+        let same = t.same_key(s.at(i - 1), s.at(i), w);
         proof {
             assert(vals(s@[i - 1]@).take(w as int) =~= u[i - 1]);
             assert(vals(s@[i as int]@).take(w as int) =~= u[i as int]);
         }
         if same {
             assert(u[i - 1] == u[i as int]);
-            return false;
+            return (false, s.free());
         }
         i += 1;
     }
@@ -868,7 +870,7 @@ fn no_twice(t: &mut Tally, v: Vec<Row>, w: usize) -> (r: bool)
         }
         lemma_neighbours(u, desc@);
     }
-    true
+    (true, s.free())
 }
 
 fn cols_exec(x: &Index, r: &Row) -> (c: Row)
@@ -929,7 +931,7 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
     let ghost b0 = m.work();
     let ghost mut i: int = 0;
     let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
     proof {
         crate::scan::lemma_scan_all(db, n);
         assert(rs.take(0) =~= Seq::empty());
@@ -974,9 +976,9 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
                 if !any_null(&r, &x.cols, Ghost(x@)) {
                     let c = cols_exec(x, &r);
                     let ghost o = rows(out@);
-                    out.push(c);
+                    let Tracked(mut place) = m.take(Ghost(1));
+                    out.push(c, Tracked(&mut place));
                     assert(rows(out@) =~= o.push(ix_cols(x@, rs[i])));
-                    m.hold(Ghost(1));
                 }
                 proof {
                     i = i + 1;
@@ -991,9 +993,9 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
         lemma_sort_cost_up(c, rs.len());
     }
     let mut t = Tally::new();
-    let b = no_twice(&mut t, out, x.cols.len());
+    let (b, places) = no_twice(&mut t, out, x.cols.len());
     m.compared(Ghost(t.n()));
-    m.free(Ghost(c));
+    m.give(places);
     Ok(b)
 }
 

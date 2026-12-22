@@ -3,6 +3,8 @@
 use crate::sem::*;
 use crate::val::*;
 use core::cmp::Ordering;
+use crate::meter::Room;
+use crate::pile::*;
 use vstd::prelude::*;
 
 verus! {
@@ -474,7 +476,7 @@ proof fn lemma_rows_last(s: Seq<Row>)
     assert(rows(s).drop_last() =~= rows(s.drop_last()));
 }
 
-fn reverse(mut v: Vec<Row>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+pub fn reverse(mut v: Pile<Row>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         wide(v@, w),
     ensures
@@ -483,9 +485,12 @@ fn reverse(mut v: Vec<Row>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
         wide(r@, w),
 {
     let ghost v0 = v@;
-    let mut out: Vec<Row> = Vec::with_capacity(v.len());
+    let mut out: Pile<Row> = Pile::new();
+    let tracked mut at_hand = Room::none();
+    assert(v@ =~= v0.take(v@.len() as int));
     while v.len() > 0
         invariant
+            at_hand.n() == 0,
             v@.len() + out@.len() == v0.len(),
             wide(v@, w),
             wide(out@, w),
@@ -494,9 +499,9 @@ fn reverse(mut v: Vec<Row>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
         decreases v@.len(),
     {
         let ghost n = v@.len();
-        let x = v.pop().unwrap();
+        let x = v.pop(Tracked(&mut at_hand)).unwrap();
         assert(v@ =~= v0.take(n - 1));
-        out.push(x);
+        out.push(x, Tracked(&mut at_hand));
     }
     assert(rows(out@) =~= rows(v0).reverse());
     out
@@ -524,7 +529,7 @@ proof fn lemma_merge_pop(a: Seq<SRow>, b: Seq<SRow>, d: Seq<bool>, from_b: bool)
 }
 
 /// Takes the last row of the merge off its run.
-fn merge_pop(c: &mut Tally, a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (x: Row)
+fn merge_pop(c: &mut Tally, a: &mut Pile<Row>, b: &mut Pile<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (x: Row)
     requires
         old(a)@.len() > 0 || old(b)@.len() > 0,
         wide(old(a)@, w),
@@ -537,6 +542,7 @@ fn merge_pop(c: &mut Tally, a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>
         wide(final(b)@, w),
         x@.len() == w,
         old(c).n() <= final(c).n() <= old(c).n() + 1,
+        final(p).n() == old(p).n() + 1,
 {
     let ghost (a0, b0) = (a@, b@);
     proof {
@@ -552,15 +558,15 @@ fn merge_pop(c: &mut Tally, a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>
     } else if a.len() == 0 {
         true
     } else {
-        !matches!(c.order_cmp(&a[a.len() - 1], &b[b.len() - 1], desc), Ordering::Greater)
+        !matches!(c.order_cmp(a.at(a.len() - 1), b.at(b.len() - 1), desc), Ordering::Greater)
     };
     proof {
         lemma_merge_pop(rows(a0), rows(b0), desc@, from_b);
     }
     if from_b {
-        b.pop().unwrap()
+        b.pop(Tracked(p)).unwrap()
     } else {
-        a.pop().unwrap()
+        a.pop(Tracked(p)).unwrap()
     }
 }
 
@@ -572,7 +578,7 @@ proof fn lemma_push_rev(m: Seq<SRow>, o: Seq<Row>, x: Row)
     assert(m.push(vals(x@)) + rows(o).reverse() =~= m + rows(o.push(x)).reverse());
 }
 
-fn merge_exec(c: &mut Tally, mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+fn merge_exec(c: &mut Tally, mut a: Pile<Row>, mut b: Pile<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         wide(a@, w),
         wide(b@, w),
@@ -585,10 +591,12 @@ fn merge_exec(c: &mut Tally, mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>,
 {
     let ghost want = merge(rows(a@), rows(b@), desc@);
     let ghost total = a@.len() + b@.len();
-    let mut out: Vec<Row> = Vec::with_capacity(a.len());
+    let mut out: Pile<Row> = Pile::new();
+    let tracked mut at_hand = Room::none();
     assert(want + rows(out@).reverse() =~= want);
     while a.len() > 0 || b.len() > 0
         invariant
+            at_hand.n() == 0,
             wide(a@, w),
             wide(b@, w),
             wide(out@, w),
@@ -598,11 +606,11 @@ fn merge_exec(c: &mut Tally, mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>,
             want == merge(rows(a@), rows(b@), desc@) + rows(out@).reverse(),
         decreases a@.len() + b@.len(),
     {
-        let x = merge_pop(c, &mut a, &mut b, desc, Ghost(w));
+        let x = merge_pop(c, &mut a, &mut b, desc, Ghost(w), Tracked(&mut at_hand));
         proof {
             lemma_push_rev(merge(rows(a@), rows(b@), desc@), out@, x);
         }
-        out.push(x);
+        out.push(x, Tracked(&mut at_hand));
     }
     let r = reverse(out, Ghost(w));
     assert(want =~= rows(r@));
@@ -622,7 +630,7 @@ proof fn lemma_split(v0: Seq<Row>, v1: Seq<Row>, len: int, n: int, h: int)
 }
 
 /// Takes the last `n` rows off `v` and returns them sorted.
-fn sort_last(c: &mut Tally, v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+fn sort_last(c: &mut Tally, v: &mut Pile<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         n <= old(v)@.len(),
         wide(old(v)@, w),
@@ -638,15 +646,16 @@ fn sort_last(c: &mut Tally, v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(
     let ghost v0 = v@;
     let ghost len = v@.len() as int;
     if n == 0 {
-        let r: Vec<Row> = Vec::new();
+        let r: Pile<Row> = Pile::new();
         assert(v@ =~= v0.take(len));
         assert(rows(r@) =~= rows(v0.skip(len)));
         return r;
     }
     if n == 1 {
-        let x = v.pop().unwrap();
-        let mut r: Vec<Row> = Vec::new();
-        r.push(x);
+        let tracked mut at_hand = Room::none();
+        let x = v.pop(Tracked(&mut at_hand)).unwrap();
+        let mut r: Pile<Row> = Pile::new();
+        r.push(x, Tracked(&mut at_hand));
         proof {
             let s = rows(v0.skip(len - 1));
             assert(v@ =~= v0.take(len - 1));
@@ -672,7 +681,7 @@ fn sort_last(c: &mut Tally, v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(
 }
 
 /// Moves the rows: at no time are there more of them in memory than there were.
-pub fn sort_exec(c: &mut Tally, mut v: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+pub fn sort_exec(c: &mut Tally, mut v: Pile<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         wide(v@, w),
         desc@.len() <= w,

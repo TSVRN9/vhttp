@@ -606,7 +606,13 @@ should be: {all:?}")) }
         if self.hurt() {
             return self.opens(self.dev.fork(true, 1), &[]);
         }
-        self.sh = Some(Shell::new(Sql::open(self.dev.clone()).map_err(|_| "the last open".to_string())?));
+        let last = Sql::open(self.dev.clone());
+        if self.hurt() {
+            // the write was lost in this very open
+            self.sh = None;
+            return self.opens(self.dev.fork(true, 1), &[]);
+        }
+        self.sh = Some(Shell::new(last.map_err(|e| format!("the last open: {:?}", e.why))?));
         let (a, b) = (self.found()?, self.tables(&self.main));
         if a == b { Ok(()) } else { Err(format!("at the end\nfound: {a:?}\nshould be: {b:?}")) }
     }

@@ -8,6 +8,7 @@ use crate::entries::*;
 use crate::layout::*;
 use crate::map::*;
 use crate::meter::*;
+use crate::pile::*;
 use crate::plan::*;
 #[cfg(verus_only)]
 use crate::reach::*;
@@ -253,7 +254,7 @@ fn next_slot<M: OrderedMap>(
     Ghost(n): Ghost<Name>,
     Ghost(x): Ghost<SIndex>,
     Ghost(db): Ghost<SDb>,
-) -> (r: Result<Option<(Vec<u8>, Vec<Row>, Ghost<Seq<int>>)>, M::Error>)
+) -> (r: Result<Option<(Vec<u8>, Pile<Row>, Ghost<Seq<int>>)>, M::Error>)
     requires
         ready(*old(m), db),
         index_at(db, n, x),
@@ -269,7 +270,7 @@ fn next_slot<M: OrderedMap>(
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && final(cur).good(final(m).view()) && match o {
                 Some((k, vs, at)) => {
                     &&& slot_at(db, n, x, k@, at@, vs@)
-                    &&& at@.len() > 0
+                    &&& at@.len() == vs@.len() > 0
                     &&& final(cur).at() == k@ + seq![0u8]
                     &&& exists|s: Bytes| k@ == #[trigger] (ih@ + s)
                     &&& bytes_cmp(old(cur).at(), k@) != Ordering::Greater
@@ -283,7 +284,14 @@ fn next_slot<M: OrderedMap>(
             },
             Err(_) => broken(*final(m)),
         },
-        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
+        // the rows of the slot are held
+        final(m).work() == ({
+            let w = old(m).work();
+            match r {
+                Ok(Some((_, vs, _))) => Work { reads: w.reads + 1, held: w.held + vs@.len(), peak: most(w.peak, w.held + vs@.len()), ..w },
+                _ => Work { reads: w.reads + 1, ..w },
+            }
+        }),
 {
     hide(stores);
     hide(spot_at);
@@ -324,7 +332,8 @@ fn next_slot<M: OrderedMap>(
                 return Ok(None);
             }
             let ghost ts = lemma_slot(m.view(), db, n, x, s);
-            let (vs, at) = read_slot(ih, &k, &v, Ghost(m.view()), Ghost(s), Ghost(ts), Ghost(n), Ghost(x), Ghost(db));
+            let Tracked(mut places) = m.take(Ghost(ts.len()));
+            let (vs, at) = read_slot(ih, &k, &v, Ghost(m.view()), Ghost(s), Ghost(ts), Ghost(n), Ghost(x), Ghost(db), Tracked(&mut places));
             proof {
                 assert forall|a: int| 0 <= a < at@.len() implies !before(stop@, enc_vals(says(db, n, x, #[trigger] at@[a]))) by {
                     let t = lemma_key_cut(db, n, x, at@[a]);
@@ -349,8 +358,10 @@ fn read_slot(
     Ghost(n): Ghost<Name>,
     Ghost(x): Ghost<SIndex>,
     Ghost(db): Ghost<SDb>,
-) -> (r: (Vec<Row>, Ghost<Seq<int>>))
+    Tracked(p): Tracked<&mut Room>,
+) -> (r: (Pile<Row>, Ghost<Seq<int>>))
     requires
+        old(p).n() >= ts.len(),
         stores(m, db),
         index_at(db, n, x),
         ih@ == ix_head(n, x.name),
@@ -360,12 +371,13 @@ fn read_slot(
     ensures
         slot_at(db, n, x, k@, r.1@, r.0@),
         r.1@.len() > 0,
+        r.1@.len() == ts.len(),
 {
     hide(stores);
     hide(spot_at);
     hide(says);
     hide(known_spots);
-    let mut vs: Vec<Row> = Vec::new();
+    let mut vs: Pile<Row> = Pile::new();
     let ghost mut at: Seq<int> = Seq::empty();
     assert(k@.skip(ih@.len() as int) =~= s);
     proof {
@@ -388,7 +400,7 @@ fn read_slot(
             at = seq![i];
         }
         let w = decode(vstd::slice::slice_subrange(k.as_slice(), ih.len(), k.len()), Ghost(says(db, n, x, at[0])));
-        vs.push(w);
+        vs.push(w, Tracked(p));
         proof {
             lemma_slot_read(m, db, n, x, k@, ts, at, vs@);
         }
@@ -400,6 +412,7 @@ fn read_slot(
     while j < tails.len()
         invariant
             j <= tails@.len() == ts.len(),
+            p.n() >= ts.len() - j,
             all_texts(tails@),
             tailsv(tails@) == ts,
             db_wf(db),
@@ -421,7 +434,7 @@ fn read_slot(
             let ghost i = lemma_entry_known(db, n, x, s, t@);
             let e = whole_exec(k, ih.len(), t);
             let w = decode(e.as_slice(), Ghost(says(db, n, x, i)));
-            vs.push(w);
+            vs.push(w, Tracked(p));
             proof {
                 at = at.push(i);
             }
@@ -789,10 +802,28 @@ pub open spec fn entries_cost(e: nat, k: nat) -> Cost {
     Cost { reads: e + 1, writes: 0, cmps: sort_cost(k), peak: (e - k) as nat }
 }
 
-/// Keeps the primary keys of the rows of a slot that are inside.
+/// The order in which a list was read does not matter.
+proof fn lemma_picked_order(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, at: Seq<int>, got: Seq<int>)
+    requires
+        picked(p, sc, rs, ids + at.reverse(), got),
+    ensures
+        picked(p, sc, rs, ids + at, got),
+{
+    let (a, b) = (ids + at.reverse(), ids + at);
+    let turn = |i: int| if i < ids.len() { i } else { ids.len() + (at.len() - 1 - (i - ids.len())) };
+    assert forall|i: int| 0 <= i < got.len() implies b.contains(#[trigger] got[i]) && 0 <= got[i] < rs.len() && inside(p, sc, rs[got[i]]) by {
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == got[i];
+        assert(b[turn(j)] == got[i]);
+    }
+    assert forall|i: int| 0 <= i < b.len() implies !inside(p, sc, rs[#[trigger] b[i]]) || got.contains(b[i]) by {
+        assert(a[turn(i)] == b[i]);
+    }
+}
+
+/// Keeps the primary keys of the rows of a slot that are inside. A key takes the place that its row had; the other places go to `spare`.
 #[verifier::spinoff_prover]
-fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): Ghost<SDb>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(k):
-    Ghost<Bytes>, Ghost(at): Ghost<Seq<int>>, Ghost(ids): Ghost<Seq<int>>, Ghost(got): Ghost<Seq<int>>) -> (r: Ghost<Seq<int>>)
+fn take_slot(out: &mut Pile<Row>, vs: Pile<Row>, p: &Path, c: usize, Ghost(db): Ghost<SDb>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(k):
+    Ghost<Bytes>, Ghost(at): Ghost<Seq<int>>, Ghost(ids): Ghost<Seq<int>>, Ghost(got): Ghost<Seq<int>>, Tracked(spare): Tracked<&mut Room>) -> (r: Ghost<Seq<int>>)
     requires
         path_at(p@, db, n, x),
         slot_at(db, n, x, k, at, vs@),
@@ -807,6 +838,7 @@ fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): G
         picked(p@, db[n].schema, db[n].rows, ids + at, r@),
         wide(final(out)@, db[n].schema.pk.len()),
         final(out)@.len() == r@.len(),
+        final(out)@.len() + final(spare).n() == old(out)@.len() + old(spare).n() + vs@.len(),
         forall|i: int| 0 <= i < r@.len() ==> vals(#[trigger] final(out)@[i]@) == key_of(db[n].schema, db[n].rows[r@[i]]),
 {
     hide(spot_at);
@@ -814,35 +846,46 @@ fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): G
     hide(past);
     let ghost (sc, rs) = (db[n].schema, db[n].rows);
     let ghost mut got = got;
-    let mut a = 0;
-    assert(ids + at.take(0) =~= ids);
-    while a < vs.len()
+    let mut vs = vs;
+    let ghost vs0 = vs@;
+    let ghost back = at.reverse();
+    let ghost mut a: int = 0;
+    assert(ids + back.take(0) =~= ids);
+    assert(vs@ =~= vs0.take(vs0.len() as int));
+    while vs.len() > 0
         invariant
-            a <= vs@.len(),
+            0 <= a <= vs0.len(),
+            vs@ == vs0.take(vs0.len() - a),
+            back == at.reverse(),
             path_at(p@, db, n, x),
-            slot_at(db, n, x, k, at, vs@),
+            slot_at(db, n, x, k, at, vs0),
             sc == db[n].schema,
             rs == db[n].rows,
-            picked(p@, sc, rs, ids + at.take(a as int), got),
+            picked(p@, sc, rs, ids + back.take(a), got),
             forall|a: int| 0 <= a < at.len() ==> !ids.contains(#[trigger] at[a]),
             c == x.cols.len(),
             p.hi@.len() <= c,
             wide(out@, sc.pk.len()),
             out@.len() == got.len(),
+            out@.len() + spare.n() + vs@.len() == old(out)@.len() + old(spare).n() + vs0.len(),
             forall|i: int| 0 <= i < got.len() ==> vals(#[trigger] out@[i]@) == key_of(sc, rs[got[i]]),
-        decreases vs@.len() - a,
+        decreases vs@.len(),
     {
-        let v = &vs[a];
-        let ghost i = at[a as int];
+        let ghost l = vs0.len() - 1 - a;
+        let v = vs.pop(Tracked(spare)).unwrap();
+        let ghost i = at[l];
         proof {
-            let now = ids + at.take(a as int);
-            assert(now.push(i) =~= ids + at.take(a + 1));
+            assert(v == vs0[l]);
+            assert(vs@ =~= vs0.take(l));
+            let now = ids + back.take(a);
+            assert(back[a] == i);
+            assert(now.push(i) =~= ids + back.take(a + 1));
             if now.contains(i) {
                 let b = choose|b: int| 0 <= b < now.len() && now[b] == i;
                 if b < ids.len() {
                     assert(ids[b] == i);
                 } else {
-                    assert(at[b - ids.len()] == i);
+                    assert(at[at.len() - 1 - (b - ids.len())] == i);
                 }
             }
             lemma_pick(p@, sc, rs, now, got, i);
@@ -850,15 +893,20 @@ fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): G
             assert(vals(v@).len() == c + sc.pk.len());
             assert(vals(v@).skip(c as int) =~= key_of(sc, rs[i]));
         }
-        if !matches!(row_cmp_exec(&p.lo, v), core::cmp::Ordering::Greater) && !entry_past(&p.hi, v, Ghost(c as int)) {
-            out.push(tail(v, c));
+        if !matches!(row_cmp_exec(&p.lo, &v), core::cmp::Ordering::Greater) && !entry_past(&p.hi, &v, Ghost(c as int)) {
+            out.push(tail(&v, c), Tracked(spare));
             proof {
                 got = got.push(i);
             }
         }
-        a += 1;
+        proof {
+            a = a + 1;
+        }
     }
-    assert(at.take(a as int) =~= at);
+    proof {
+        assert(back.take(a) =~= back);
+        lemma_picked_order(p@, sc, rs, ids, at, got);
+    }
     Ghost(got)
 }
 
@@ -903,7 +951,7 @@ proof fn lemma_same_len(out: Seq<Row>, sc: SSchema, want: Seq<SRow>)
 #[verifier::spinoff_prover]
 pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p: &Path, j: usize, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
     SDb,
->) -> (r: Result<Vec<Row>, M::Error>)
+>) -> (r: Result<Pile<Row>, M::Error>)
     requires
         ready(*old(m), db),
         db.dom().contains(n),
@@ -984,7 +1032,8 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
     }
     assert(stop@.take(i as int) =~= stop@);
     let mut cur = Cursor::new(from, cap_exec(to.as_slice()));
-    let mut out: Vec<Row> = Vec::new();
+    let mut out: Pile<Row> = Pile::new();
+    let tracked mut spare = Room::none();
     let ghost mut ids: Seq<int> = Seq::empty();
     let ghost mut got: Seq<int> = Seq::empty();
     proof {
@@ -1025,6 +1074,7 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
             wide(out@, sc@.pk.len()),
             out@.len() == got.len(),
             out@.len() <= ids.len(),
+            out@.len() + spare.n() == ids.len(),
             ids.len() <= far,
             forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[got[i]]),
             picked(p@, sc@, rs, ids, got),
@@ -1046,14 +1096,14 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
                 }
                 break;
             },
-            Ok(Some((k, vs, slot))) => {
+            Ok(Some((_k, vs, slot))) => {
                 let Ghost(at) = slot;
+                let ghost k = _k;
                 proof {
                     lemma_read_step(p@, db, n, x, from, ids, k@, at, vs@);
                     lemma_read_few(p@, db, n, x, k@ + seq![0u8], ids + at);
                 }
-                m.hold(Ghost(at.len()));
-                let Ghost(got2) = take_slot(&mut out, &vs, p, c, Ghost(db), Ghost(n), Ghost(x), Ghost(k@), Ghost(at), Ghost(ids), Ghost(got));
+                let Ghost(got2) = take_slot(&mut out, vs, p, c, Ghost(db), Ghost(n), Ghost(x), Ghost(k@), Ghost(at), Ghost(ids), Ghost(got), Tracked(&mut spare));
                 proof {
                     let s = choose|s: Bytes| k@ == #[trigger] (ih@ + s);
                     assert(cur.at() =~= ih@ + (s + seq![0u8]));
@@ -1068,7 +1118,7 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
         lemma_read_end(p@, sc@, rs, got, out@);
         assert(out@.len() <= ids.len());
     }
-    m.free(Ghost((ids.len() - out@.len()) as nat));
+    m.give(Tracked(spare));
     let mut t = Tally::new();
     let out = sort_keys(&mut t, out, sc.pk.len(), Ghost(sc@), Ghost(want));
     m.compared(Ghost(t.n()));
@@ -1193,7 +1243,7 @@ proof fn lemma_sorted_keys(ks: Seq<SRow>, want: Seq<SRow>, d: Seq<bool>)
     lemma_same_rising(s, want);
 }
 
-fn sort_keys(t: &mut Tally, ks: Vec<Row>, np: usize, Ghost(sc): Ghost<SSchema>, Ghost(want): Ghost<Seq<SRow>>) -> (r: Vec<Row>)
+fn sort_keys(t: &mut Tally, ks: Pile<Row>, np: usize, Ghost(sc): Ghost<SSchema>, Ghost(want): Ghost<Seq<SRow>>) -> (r: Pile<Row>)
     requires
         wide(ks@, np as nat),
         same_ones(rows(ks@), keys_of(sc, want)),

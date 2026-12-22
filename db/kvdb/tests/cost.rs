@@ -97,3 +97,37 @@ fn an_old_snapshot_is_not_slower_by_the_commits_since() {
     println!("microseconds: {times:?}");
     assert!(times[0] < 20 * times[3], "{times:?}");
 }
+
+/// A cache of the size asked for: 40000 rows, about 2500 pages of 100 bytes a row, read twice in a scattered order. With room for all of them the
+/// second round reads nothing from the device, with room for a few it reads most of them again.
+#[test]
+fn the_cache_is_as_large_as_asked() {
+    let reads = Rc::new(Cell::new(0));
+    let dev = Mem(Rc::new(RefCell::new(vec![vec![0; BLOCK]; 12_000])), reads.clone());
+    let mut db = Db::create(dev.clone(), 1000).ok().unwrap();
+    for a in (0..40_000u32).step_by(1000) {
+        let t = db.begin().unwrap();
+        for i in a..a + 1000 {
+            db.put(t, &i.to_be_bytes(), &[1; 100]).unwrap();
+        }
+        db.commit(t).unwrap();
+    }
+    drop(db);
+    let mut db = Db::open(dev).ok().unwrap();
+    let mut round = |db: &mut Db<Mem>| {
+        let r0 = reads.get();
+        let t = db.begin().unwrap();
+        for i in 0..40_000u32 {
+            assert!(db.get(t, &(i * 7919 % 40_000).to_be_bytes()).unwrap().is_some());
+        }
+        db.abort(t).unwrap();
+        reads.get() - r0
+    };
+    db.set_cache(8000);
+    round(&mut db);
+    assert_eq!(round(&mut db), 0);
+    db.set_cache(100);
+    round(&mut db);
+    let n = round(&mut db);
+    assert!(n > 10_000, "{n}");
+}

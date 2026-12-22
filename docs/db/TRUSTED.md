@@ -36,6 +36,9 @@ ensures holds when the operation returns, and is used for a run cut short by a c
 is the beginning of one that returns: Verus proves that the code neither loops forever nor panics, but for the wait in `vstd`'s
 lock (`dbkv::shared`, `dbpager::cache`), during which no device call is made, and a device call that never returns leaves the device in a state the contract also allows for one that failed.
 
+A flush that runs beside other calls (`dbkv::shared::Flight`) is the same argument: a flush cut short is the beginning of one that ends and lands, and the `Past` that `land`
+then gives has every state the device was in since it left. Nothing the others do meanwhile reaches the device.
+
 ## The process
 
 Isolated memory, faithful loading, enough stack, and an allocator that returns disjoint memory or aborts. An abort is a crash,

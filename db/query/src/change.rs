@@ -882,7 +882,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
         }
         crate::scan::lemma_scan_all(db, n);
     }
-    m.hold(Ghost(1));  // the row at hand
+    let at_hand = m.take(Ghost(1));  // for the row that is read
     loop
         invariant_except_break
             m.work().reads + cur.len() * e <= b0.reads + total,
@@ -942,7 +942,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, G
         lemma_with_rows_again(db, n, cur, cur);
         assert(with_rows(db, n, cur).remove(n) =~= db.remove(n));
     }
-    m.free(Ghost(1));
+    m.give(at_hand);
     drop_table(m, name, Ghost(with_rows(db, n, cur)))
 }
 

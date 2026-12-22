@@ -13,6 +13,7 @@ use crate::layout::*;
 use crate::meter::*;
 #[cfg(verus_only)]
 use crate::reach::*;
+use crate::pile::*;
 use crate::scan::*;
 #[cfg(verus_only)]
 use crate::schema::*;
@@ -28,8 +29,10 @@ use vstd::prelude::*;
 verus! {
 
 /// ORDER BY, LIMIT and OFFSET, and the sort keys dropped (`sem::finish`).
-fn finish_exec(c: &mut Tally, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghost(q): Ghost<SQuery>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+/// The rows `rs` go: their places are among those that `p` has afterwards.
+fn finish_exec(c: &mut Tally, rs: Pile<Row>, desc: &Vec<bool>, win: &Window, Ghost(q): Ghost<SQuery>, Ghost(w): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: Pile<Row>)
     requires
+        old(p).n() >= rs@.len(),
         wide(rs@, w),
         desc@.len() <= w,
         q.desc == desc@,
@@ -37,23 +40,24 @@ fn finish_exec(c: &mut Tally, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghos
     ensures
         rows(r@) == finish(rows(rs@), q),
         r@.len() <= rs@.len(),
+        final(p).n() == old(p).n() + rs@.len() - r@.len(),
         old(c).n() <= final(c).n() <= old(c).n() + sort_cost(rs@.len()),
 {
     let nkeys = desc.len();
     let ghost all = sort(rows(rs@), desc@);
-    let mut s = sort_exec(c, rs, desc, Ghost(w));
+    let s = sort_exec(c, rs, desc, Ghost(w));
     let ghost s0 = s@;
     let lo: usize = if win.skip >= s.len() as u64 {
         s.len()
     } else {
         win.skip as usize
     };
-    let mut t = s.split_off(lo);
-    if let Some(n) = win.take {
-        if n < t.len() as u64 {
-            t.truncate(n as usize);
-        }
-    }
+    let left = s.len() - lo;
+    let n: usize = match win.take {
+        Some(n) => if n < left as u64 { n as usize } else { left },
+        None => left,
+    };
+    let t = s.cut(lo, n, Tracked(p));
     proof {
         assert(all.len() == s0.len());
         assert(rows(t@) =~= cut(all, win@));
@@ -72,7 +76,8 @@ fn finish_exec(c: &mut Tally, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghos
         }
         return t;
     }
-    let mut out: Vec<Row> = Vec::with_capacity(t.len());
+    let mut out: Pile<Row> = Pile::new();
+    let ghost p1 = p.n();
     let mut i = 0;
     while i < t.len()
         invariant
@@ -83,15 +88,21 @@ fn finish_exec(c: &mut Tally, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghos
             want == cut(all, q.win).map_values(|r: SRow| r.skip(q.desc.len() as int)),
             rows(t@) == cut(all, q.win),
             out@.len() == i,
+            p.n() == p1 - i,
+            p1 >= t@.len(),
             forall|j: int| 0 <= j < i ==> vals((#[trigger] out@[j])@) == want[j],
         decreases t@.len() - i,
     {
-        let r = &t[i];
+        let r = t.at(i);
         assert(t@[i as int]@.len() == w);
         let x = tail_exec(r, nkeys);
         assert(rows(t@)[i as int] == vals(r@));
-        out.push(x);
+        out.push(x, Tracked(p));
         i += 1;
+    }
+    let Tracked(places) = t.free();
+    proof {
+        p.join(places);
     }
     assert(rows(out@) =~= want);
     out
@@ -138,7 +149,7 @@ fn cap_exec(win: &Window, desc: &Vec<bool>, distinct: bool, Ghost(q): Ghost<SQue
 }
 
 /// `sem::agg_stage`
-fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Vec<AggFn>))
+fn agg_stage_exec<'a>(pred: XExpr<'a>, g: &Vec<usize>, aggs: Vec<Agg<'a>>) -> (r: (Stage<'a>, Vec<AggFn>))
     ensures
         r.0@ == agg_stage(rv(pred), g@, aggsv(aggs@)),
         r.0.out@.len() == g@.len() + aggs@.len(),
@@ -151,7 +162,7 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
         invariant
             i <= g@.len(),
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(g@[j]),
+            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(g@[j]),
         decreases g@.len() - i,
     {
         out.push(RExpr::Col(g[i]));
@@ -163,7 +174,7 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
             i <= aggs@.len(),
             out@.len() == g@.len() + i,
             fns@.len() == i,
-            forall|j: int| 0 <= j < g@.len() ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(g@[j]),
+            forall|j: int| 0 <= j < g@.len() ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(g@[j]),
             forall|j: int| g@.len() <= j < out@.len() ==> rv(#[trigger] out@[j]) == rv(aggs@[j - g@.len()].arg),
             forall|j: int| 0 <= j < i ==> fns@[j] == aggs@[j].f,
         decreases aggs@.len() - i,
@@ -174,12 +185,12 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
     }
     let ghost a = aggsv(aggs@);
     assert(fns@ =~= a.map_values(|a: SAgg| a.f));
-    assert(rvs(out@) =~= g@.map_values(|i: usize| RExpr::<Seq<u8>>::Col(i)) + a.map_values(|a: SAgg| a.arg));
+    assert(rvs(out@) =~= g@.map_values(|i: usize| RExpr::<Seq<u8>, Seq<SVal>>::Col(i)) + a.map_values(|a: SAgg| a.arg));
     (Stage { pred, out, cap: None }, fns)
 }
 
 /// Groups the rows `src`, which are in memory, and runs the stage `st` over the groups. The rows go, and the result stays.
-fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &Vec<AggFn>, st: &Stage) -> (r: Result<Vec<Row>, SqlErr>)
+fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, ng: usize, fns: &Vec<AggFn>, st: &Stage) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         wide(src@, ng as nat + fns@.len()),
         old(m).work().held >= src@.len(),
@@ -210,31 +221,29 @@ fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &V
     let ghost n = src@.len();
     let ghost k = group_most(n, ng as int);
     let ghost x = aggs_held(fns@, n);
-    m.hold(Ghost(k + x));  // the groups, and the copies that COUNT(DISTINCT) sorts
-    let gs = group_rows_exec(&mut c, src, ng, fns);
-    m.free(Ghost(x));
+    let Tracked(mut places) = m.take(Ghost(k + x));  // for the groups, and the copies that COUNT(DISTINCT) sorts
+    let gs = group_rows_exec(&mut c, src, ng, fns, Tracked(&mut places));
+    m.give(Tracked(places));
     m.compared(Ghost(c.n()));
-    m.free(Ghost(n));
-    let r = match gs {
+    match gs {
         Err(e) => Err(e),
         Ok(gs) => {
-            m.hold(Ghost(k));  // what the stage makes of them
-            let r = collect_exec(st, &gs);
-            m.free(Ghost(k));
+            let r = collect_exec(m, st, gs.all());
+            m.give(gs.free());
             r
         },
-    };
-    m.free(Ghost((k - if r is Ok { r->Ok_0@.len() } else { 0 }) as nat));
-    r
+    }
 }
 
 /// The rows without repetitions, if `distinct`.
-fn distinct_exec(c: &mut Tally, rs: Vec<Row>, distinct: bool, w: usize) -> (r: Result<Vec<Row>, SqlErr>)
+fn distinct_exec(c: &mut Tally, rs: Pile<Row>, distinct: bool, w: usize, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
+        old(p).n() >= rs@.len(),
         wide(rs@, w as nat),
     ensures
         old(c).n() <= final(c).n() <= old(c).n() + if distinct && w > 0 { group_cost(rs@.len(), w as int) } else { 0 },
         r matches Ok(v) ==> wide(v@, w as nat) && v@.len() <= rs@.len(),
+        final(p).n() == old(p).n() + rs@.len() - if r is Ok { r->Ok_0@.len() } else { 0 },
         match r {
             Ok(v) => Ok::<Seq<SRow>, SqlErr>(rows(v@)),
             Err(e) => Err(e),
@@ -248,7 +257,7 @@ fn distinct_exec(c: &mut Tally, rs: Vec<Row>, distinct: bool, w: usize) -> (r: R
         let none: Vec<AggFn> = Vec::new();
         assert(none@ =~= Seq::empty());
         assert(aggs_cost(none@, rs@.len()) == 0);
-        group_rows_exec(c, rs, w, &none)
+        group_rows_exec(c, rs, w, &none, Tracked(p))
     } else {
         Ok(rs)
     }
@@ -256,8 +265,8 @@ fn distinct_exec(c: &mut Tally, rs: Vec<Row>, distinct: bool, w: usize) -> (r: R
 
 /// From the rows that the last stage gave, which are in memory, to the result.
 #[verifier::spinoff_prover]
-fn last_rows<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, distinct: bool, width: usize, Ghost(q): Ghost<SQuery>) -> (r:
-    Result<Vec<Row>, SqlErr>)
+fn last_rows<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, desc: &Vec<bool>, win: &Window, distinct: bool, width: usize, Ghost(q): Ghost<SQuery>) -> (r:
+    Result<Pile<Row>, SqlErr>)
     requires
         wide(rs@, width as nat),
         width == q.out.len(),
@@ -288,7 +297,8 @@ fn last_rows<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, desc: &Vec<bool>, wi
     hide(finish);
     let ghost n = rs@.len();
     let mut c = Tally::new();
-    let d = distinct_exec(&mut c, rs, distinct, width);
+    let Tracked(mut places) = m.take(Ghost(n));  // for what is made of the rows
+    let d = distinct_exec(&mut c, rs, distinct, width, Tracked(&mut places));
     proof {
         assert(group_cost(n, 0) == 0) by {
             reveal(group_cost);
@@ -298,24 +308,23 @@ fn last_rows<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, desc: &Vec<bool>, wi
         Ok(rs) => rs,
         Err(e) => {
             m.compared(Ghost(c.n()));
-            m.free(Ghost(n));
+            m.give(Tracked(places));
             return Err(e);
         },
     };
     proof {
         lemma_sort_cost_up(rs@.len(), n);
     }
-    let r = finish_exec(&mut c, rs, desc, win, Ghost(q), Ghost(width as nat));
+    let r = finish_exec(&mut c, rs, desc, win, Ghost(q), Ghost(width as nat), Tracked(&mut places));
     m.compared(Ghost(c.n()));
-    m.hold(Ghost(r@.len()));
-    m.free(Ghost(n));
+    m.give(Tracked(places));
     Ok(r)
 }
 
 /// Grouping, if there is any; `last` is then the stage over the groups.
 #[verifier::spinoff_prover]
-fn grouped_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, group: Option<(usize, Vec<AggFn>)>, last: &Stage, Ghost(q): Ghost<SQuery>) -> (r:
-    Result<Vec<Row>, SqlErr>)
+fn grouped_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, group: Option<(usize, Vec<AggFn>)>, last: &Stage, Ghost(q): Ghost<SQuery>) -> (r:
+    Result<Pile<Row>, SqlErr>)
     requires
         group_as(group, last@, q),
         wide(rs@, first_stage(q).out.len()),
@@ -377,7 +386,7 @@ pub open spec fn group_as(group: Option<(usize, Vec<AggFn>)>, last: SStage, q: S
 
 /// `sem::end_query`
 #[verifier::spinoff_prover]
-fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, e: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Vec<Row>, SqlErr>)
+fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, e: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         e.of(q),
         wide(rs@, first_stage(q).out.len()),
@@ -413,16 +422,16 @@ fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, e: Ending, Ghost(q): 
 }
 
 /// What a query does after its first pass.
-pub struct Ending {
+pub struct Ending<'a> {
     pub group: Option<(usize, Vec<AggFn>)>,
-    pub last: Stage,
+    pub last: Stage<'a>,
     pub distinct: bool,
     pub width: usize,
     pub desc: Vec<bool>,
     pub win: Window,
 }
 
-impl Ending {
+impl<'a> Ending<'a> {
     pub open spec fn of(&self, q: SQuery) -> bool {
         &&& group_as(self.group, self.last@, q)
         &&& self.distinct == q.distinct
@@ -434,13 +443,13 @@ impl Ending {
 }
 
 /// What a query does until its first pass is over.
-pub struct Beginning {
-    pub base: Stage,
-    pub steps: Vec<Step>,
-    pub first: Stage,
+pub struct Beginning<'a> {
+    pub base: Stage<'a>,
+    pub steps: Vec<Step<'a>>,
+    pub first: Stage<'a>,
 }
 
-impl Beginning {
+impl<'a> Beginning<'a> {
     pub open spec fn of(&self, q: SQuery) -> bool {
         &&& self.base@ == base_stage(q)
         &&& stepsv(self.steps@) == q.steps
@@ -449,7 +458,7 @@ impl Beginning {
 }
 
 /// The parts of a query, and the names of its columns.
-fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
+fn stages<'a>(q: Query<'a>) -> (r: (Beginning<'a>, Ending<'a>, Vec<Vec<u8>>))
     requires
         q.desc@.len() <= q.out@.len(),
     ensures
@@ -459,7 +468,7 @@ fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
 {
     let ghost sq = q@;
     let cap = cap_exec(&q.win, &q.desc, q.distinct, Ghost(sq));
-    let Query { tables: _, base, on, steps, pred, group, having, out, desc, names: cols, distinct, win } = q;
+    let Query { tables: _, base, on, steps, pred, group, having, out, desc, tys: _, names: cols, distinct, win } = q;
     let base = own_stage(&on, base);
     let width = out.len();
     match group {
@@ -481,7 +490,7 @@ fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
 
 /// A stage over the tables, with what it keeps.
 fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost(ts): Ghost<Seq<STable>>, Ghost(db): Ghost<SDb>) -> (r:
-    Result<Vec<Row>, DbErr<M::Error>>)
+    Result<Pile<Row>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         tabs_ok(tabs@, db),
@@ -527,7 +536,7 @@ fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost
 #[verifier::spinoff_prover]
 fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(q): Ghost<SQuery>, Ghost(db): Ghost<
     SDb,
->) -> (r: Result<Vec<Row>, DbErr<M::Error>>)
+>) -> (r: Result<Pile<Row>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         b.of(q),
@@ -584,10 +593,8 @@ fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, mo
     };
     let ghost n = src@.len();
     assert(rows(src@).len() == n);
-    m.hold(Ghost(n));  // what the pass keeps
-    let r = collect_exec(&b.first, &src);
-    m.free(Ghost(n));
-    m.free(Ghost((n - if r is Ok { r->Ok_0@.len() } else { 0 }) as nat));
+    let r = collect_exec(m, &b.first, src.all());
+    m.give(src.free());
     match r {
         Ok(v) => Ok(v),
         Err(e) => Err(DbErr::Sql(e)),
@@ -597,7 +604,7 @@ fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, mo
 /// Runs a bound query over its tables; gives the names of the columns and the rows.
 #[verifier::spinoff_prover]
 pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    (Vec<Vec<u8>>, Vec<Row>),
+    (Vec<Vec<u8>>, Pile<Row>),
     DbErr<M::Error>,
 >)
     requires
@@ -672,7 +679,7 @@ proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
         let p = (k - 1) as nat;
         lemma_eval_own(out, r, p);
         assert(es.drop_last() =~= out + own_cols(p));
-        assert(es.last() == RExpr::<Seq<u8>>::Col(p as usize));
+        assert(es.last() == RExpr::<Seq<u8>, Seq<SVal>>::Col(p as usize));
         if let Ok(o) = eval_all(out, r) {
             assert((o + r.take(p as int)).push(r[p as int]) =~= o + r.take(k as int));
         }
@@ -730,7 +737,7 @@ proof fn lemma_both(pred: SRExpr, out: Seq<SRExpr>, n: nat, rs: Seq<SRow>)
 /// UPDATE's and DELETE's scan of table `t`: for the rows that `pred` picks, `out` and the row.
 #[verifier::spinoff_prover]
 pub fn pick<M: OrderedMap>(m: &mut Meter<M>, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    (Vec<Row>, Vec<Row>),
+    (Pile<Row>, Pile<Row>),
     DbErr<M::Error>,
 >)
     requires
@@ -818,8 +825,9 @@ pub fn pick<M: OrderedMap>(m: &mut Meter<M>, t: &Vec<Tab>, pred: XExpr, out: Vec
         Ok(Ok(both)) => {
             let ghost a = collect(SStage { pred: rv(pred), out: out0, cap: None }, rs)->Ok_0;
             let ghost h = hits(rv(pred), rs);
-            let (new, old) = unzip(both, k, Ghost(n as nat));
-            m.hold(Ghost(new@.len()));  // a row was both
+            let Tracked(mut places) = m.take(Ghost(both@.len()));  // a row was both
+            let (new, old) = unzip(both, k, Ghost(n as nat), Tracked(&mut places));
+            m.give(Tracked(places));
             proof {
                 lemma_hits_len(rv(pred), rs, n as nat);
                 assert(h.len() == a.len() == new@.len());
@@ -864,15 +872,19 @@ proof fn lemma_hits_len(pred: SRExpr, rs: Seq<SRow>, n: nat)
     }
 }
 
-fn reverse(v: Vec<Row>) -> (r: Vec<Row>)
+fn reverse(v: Pile<Row>) -> (r: Pile<Row>)
     ensures
         r@ == v@.reverse(),
 {
     let mut v = v;
     let ghost v0 = v@;
-    let mut out: Vec<Row> = Vec::with_capacity(v.len());
+    let mut out: Pile<Row> = Pile::new();
+    let tracked mut at_hand = Room::none();
+    assert(v@ =~= v0.take(v@.len() as int));
+    assert(out@ =~= v0.reverse().take(0));
     loop
         invariant
+            at_hand.n() == 0,
             v@.len() <= v0.len(),
             v@ == v0.take(v@.len() as int),
             out@ == v0.reverse().take(v0.len() - v@.len()),
@@ -881,9 +893,9 @@ fn reverse(v: Vec<Row>) -> (r: Vec<Row>)
         decreases v@.len(),
     {
         let ghost n = v@.len() as int;
-        match v.pop() {
+        match v.pop(Tracked(&mut at_hand)) {
             Some(x) => {
-                out.push(x);
+                out.push(x, Tracked(&mut at_hand));
                 assert(v@ =~= v0.take(n - 1));
                 assert(out@ =~= v0.reverse().take(v0.len() - (n - 1)));
             },
@@ -897,23 +909,27 @@ fn reverse(v: Vec<Row>) -> (r: Vec<Row>)
 }
 
 /// Cuts each row after its first `k` values.
-fn unzip(both: Vec<Row>, k: usize, Ghost(n): Ghost<nat>) -> (r: (Vec<Row>, Vec<Row>))
+fn unzip(both: Pile<Row>, k: usize, Ghost(n): Ghost<nat>, Tracked(p): Tracked<&mut Room>) -> (r: (Pile<Row>, Pile<Row>))
     requires
+        old(p).n() >= both@.len(),
         wide(both@, k as nat + n),
     ensures
         wide(r.0@, k as nat),
         wide(r.1@, n),
         r.0@.len() == both@.len(),
         r.1@.len() == both@.len(),
+        final(p).n() == old(p).n() - both@.len(),
         forall|i: int| 0 <= i < both@.len() ==> vals((#[trigger] both@[i])@) == vals(r.0@[i]@) + vals(r.1@[i]@),
 {
     let ghost b0 = both@;
     let mut rev = reverse(both);
     let ghost r0 = rev@;
-    let mut a: Vec<Row> = Vec::with_capacity(rev.len());
-    let mut b: Vec<Row> = Vec::with_capacity(rev.len());
+    let mut a: Pile<Row> = Pile::new();
+    let mut b: Pile<Row> = Pile::new();
     loop
         invariant
+            p.n() == old(p).n() - a@.len(),
+            old(p).n() >= b0.len(),
             wide(b0, k as nat + n),
             r0 == b0.reverse(),
             rev@.len() <= b0.len(),
@@ -929,7 +945,7 @@ fn unzip(both: Vec<Row>, k: usize, Ghost(n): Ghost<nat>) -> (r: (Vec<Row>, Vec<R
     {
         let ghost j = b0.len() - rev@.len();
         let ghost rl = rev@.len() as int;
-        match rev.pop() {
+        match rev.pop(Tracked(p)) {
             None => break,
             Some(x) => {
                 let mut x = x;
@@ -939,8 +955,8 @@ fn unzip(both: Vec<Row>, k: usize, Ghost(n): Ghost<nat>) -> (r: (Vec<Row>, Vec<R
                 let y = x.split_off(k);
                 assert(vals(x0) =~= vals(x@) + vals(y@));
                 assert(rev@ =~= r0.take(rl - 1));
-                a.push(x);
-                b.push(y);
+                a.push(x, Tracked(p));
+                b.push(y, Tracked(p));
             },
         }
     }

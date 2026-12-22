@@ -29,7 +29,7 @@ pub enum SqlErr {
     /// name of a new table or index. Also a comparison that repeats its left operand inside such an operand, see `repeats`.
     TooMany,
     WrongType,
-    /// A VALUES row of the wrong length.
+    /// A VALUES row of the wrong length, or a subquery with more than one column, or with more than one row where a value should be.
     WrongCount,
     NoSuchParam,
     /// An integer outside 64 bits, in a literal or as a result; a negative LIMIT or OFFSET.
@@ -199,19 +199,22 @@ pub open spec fn db_wf(db: SDb) -> bool {
 
 // ==== expressions over a row ====
 
-/// A resolved expression: columns by number, parameters and literals as values.
-pub enum RExpr<T> {
+/// A resolved expression: columns by number, parameters and literals as values. `T` is a byte string, `S` a list of values: both
+/// have a code type and a view type.
+pub enum RExpr<T, S> {
     Lit(Val<T>),
     Col(usize),
-    Not(Box<RExpr<T>>),
-    Neg(Box<RExpr<T>>),
-    IsNull(Box<RExpr<T>>),
-    Bin(BinOp, Box<RExpr<T>>, Box<RExpr<T>>),
+    Not(Box<RExpr<T, S>>),
+    Neg(Box<RExpr<T, S>>),
+    IsNull(Box<RExpr<T, S>>),
+    Bin(BinOp, Box<RExpr<T, S>>, Box<RExpr<T, S>>),
     /// The second if the first is true, else the third.
-    If(Box<RExpr<T>>, Box<RExpr<T>>, Box<RExpr<T>>),
+    If(Box<RExpr<T, S>>, Box<RExpr<T, S>>, Box<RExpr<T, S>>),
     /// The first if it is not NULL, else the second.
-    Coalesce(Box<RExpr<T>>, Box<RExpr<T>>),
-    Fun(Fun, Box<RExpr<T>>),
+    Coalesce(Box<RExpr<T, S>>, Box<RExpr<T, S>>),
+    Fun(Fun, Box<RExpr<T, S>>),
+    /// `x IN` a list of values, see `among`.
+    Among(Box<RExpr<T, S>>, S),
 }
 
 /// Functions of one argument: NULL for NULL.
@@ -220,7 +223,7 @@ pub enum Fun {
     Abs, Length, Lower, Upper,
 }
 
-pub type SRExpr = RExpr<Seq<u8>>;
+pub type SRExpr = RExpr<Seq<u8>, Seq<SVal>>;
 
 pub open spec fn in_i64(i: int) -> Res<SVal> {
     if i64::MIN <= i <= i64::MAX {
@@ -422,6 +425,21 @@ pub open spec fn neg_op(a: SVal) -> Res<SVal> {
     }
 }
 
+/// `x IN` the values `vs`: TRUE if it equals one; or else, if there is one, NULL if `x` or one of them is; or else FALSE.
+pub open spec fn among(x: SVal, vs: Seq<SVal>) -> SVal {
+    if vs.len() == 0 {
+        Val::Bool(false)
+    } else if x is Null {
+        Val::Null
+    } else if vs.contains(x) {
+        Val::Bool(true)
+    } else if vs.contains(Val::Null) {
+        Val::Null
+    } else {
+        Val::Bool(false)
+    }
+}
+
 pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
     decreases e,
 {
@@ -457,6 +475,10 @@ pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
         },
         RExpr::Fun(f, x) => match eval(*x, row) {
             Ok(v) => fun_op(f, v),
+            Err(e) => Err(e),
+        },
+        RExpr::Among(x, vs) => match eval(*x, row) {
+            Ok(v) => Ok(among(v, vs)),
             Err(e) => Err(e),
         },
     }
@@ -832,16 +854,33 @@ pub ghost struct SAgg {
     pub arg: SRExpr,
 }
 
+/// The type of an expression; `None` is the type of NULL, which goes with every type.
+pub type OTy = Option<Ty>;
+
+/// What a subquery gave: the number of its columns, and of the first the type and the values, in order (`val::val_cmp`).
+pub ghost struct SSub {
+    pub width: nat,
+    pub ty: OTy,
+    pub vals: Seq<SVal>,
+}
+
+/// What a statement is run with: its parameters, and the results of its subqueries.
+pub ghost struct SArgs {
+    pub params: Seq<SVal>,
+    pub subs: Seq<SSub>,
+}
+
+pub open spec fn no_subs(params: Seq<SVal>) -> SArgs {
+    SArgs { params, subs: Seq::empty() }
+}
+
 /// What a name can mean, and where. In a grouped query (`group` is the GROUP BY columns) an expression is over the group's
 /// row: the group columns, then the aggregates in the order they are found.
 pub ghost struct Cx {
     pub scope: Scope,
-    pub params: Seq<SVal>,
+    pub args: SArgs,
     pub group: Option<Seq<usize>>,
 }
-
-/// The type of an expression; `None` is the type of NULL, which goes with every type.
-pub type OTy = Option<Ty>;
 
 pub open spec fn fits(t: OTy, want: Ty) -> bool {
     t is None || t == Some(want)
@@ -898,6 +937,40 @@ pub open spec fn b_bin(o: BinOp, a: Bound, b: Bound) -> Res<Bound> {
     match bin_ty(o, a.ty, b.ty) {
         Err(e) => Err(e),
         Ok(t) => Ok(Bound { e: RExpr::Bin(o, Box::new(a.e), Box::new(b.e)), ty: Some(t), aggs: b.aggs }),
+    }
+}
+
+/// A subquery whose result is known, used as `u`.
+pub open spec fn b_sub(u: Use, k: u64, args: SArgs, aggs: Seq<SAgg>) -> Res<Bound> {
+    if k >= args.subs.len() {
+        Err(SqlErr::Syntax)
+    } else {
+        let s = args.subs[k as int];
+        match u {
+            Use::Exists => b_lit(Val::Bool(s.vals.len() > 0), aggs),
+            Use::Value => if s.width != 1 || s.vals.len() > 1 {
+                Err(SqlErr::WrongCount)
+            } else {
+                Ok(Bound { e: RExpr::Lit(if s.vals.len() == 0 { Val::Null } else { s.vals[0] }), ty: s.ty, aggs })
+            },
+            Use::List => Err(SqlErr::Syntax),
+        }
+    }
+}
+
+/// `x IN` the `k`-th subquery.
+pub open spec fn b_among(x: Bound, k: u64, args: SArgs) -> Res<Bound> {
+    if k >= args.subs.len() {
+        Err(SqlErr::Syntax)
+    } else {
+        let s = args.subs[k as int];
+        if s.width != 1 {
+            Err(SqlErr::WrongCount)
+        } else if !same_ty(x.ty, s.ty) {
+            Err(SqlErr::WrongType)
+        } else {
+            Ok(Bound { e: RExpr::Among(Box::new(x.e), s.vals), ty: Some(Ty::Bool), aggs: x.aggs })
+        }
     }
 }
 
@@ -1056,11 +1129,12 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
         Expr::Str(t) => b_lit(Val::Text(t), aggs),
         Expr::Null => b_lit(Val::Null, aggs),
         Expr::Bool(b) => b_lit(Val::Bool(b), aggs),
-        Expr::Param(n) => if 1 <= n <= cx.params.len() {
-            b_lit(cx.params[n - 1], aggs)
+        Expr::Param(n) => if 1 <= n <= cx.args.params.len() {
+            b_lit(cx.args.params[n - 1], aggs)
         } else {
             Err(SqlErr::NoSuchParam)
         },
+        Expr::Sub(u, k) => b_sub(u, k, cx.args, aggs),
         Expr::Col(q, c) => match resolve(cx.scope, q, c) {
             Err(e) => Err(e),
             Ok(i) => match cx.group {
@@ -1124,7 +1198,10 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
         } else {
             match bind(*x, cx, aggs) {
                 Err(e) => Err(e),
-                Ok(a) => match bind_in(a.e, a.ty, *l, cx, a.aggs) {
+                Ok(a) => match match *l {
+                    Expr::Sub(Use::List, k) => b_among(a, k, cx.args),
+                    _ => bind_in(a.e, a.ty, *l, cx, a.aggs),
+                } {
                     Err(e) => Err(e),
                     Ok(b) => Ok(Bound { e: b_not(not, b.e), ..b }),
                 },
@@ -1350,7 +1427,7 @@ pub open spec fn from0() -> SFrom {
 }
 
 /// Adds a table; its ON sees it and the tables before it.
-pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
+pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, db: SDb) -> Res<SFrom> {
     let n = known_as(t);
     if !db.dom().contains(t.table) {
         Err(SqlErr::NoSuchTable)
@@ -1360,7 +1437,7 @@ pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool
         Err(SqlErr::TooMany)
     } else {
         let scope = f.scope + scope_of(n, db[t.table].schema.cols);
-        match bind_cond(on, Cx { scope, params, group: None }, Seq::empty()) {
+        match bind_cond(on, Cx { scope, args, group: None }, Seq::empty()) {
             Err(e) => Err(e),
             Ok(b) => {
                 let g = SFrom { known: f.known.push(n), scope, ..f };
@@ -1392,25 +1469,25 @@ pub open spec fn is_left(j: JoinKind) -> bool {
     j is Left || j is LeftOuter
 }
 
-pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: SDb) -> Res<SFrom>
+pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, db: SDb) -> Res<SFrom>
     decreases js.len(),
 {
     if js.len() == 0 {
         Ok(f)
     } else {
-        match add_table(f, js[0].t, js[0].on, is_left(js[0].kind), params, db) {
+        match add_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, db) {
             Err(e) => Err(e),
-            Ok(g) => add_joins(g, js.skip(1), params, db),
+            Ok(g) => add_joins(g, js.skip(1), args, db),
         }
     }
 }
 
-pub open spec fn bind_from(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
+pub open spec fn bind_from(q: SSelect, args: SArgs, db: SDb) -> Res<SFrom> {
     match q.from {
         None => Ok(from0()),
-        Some(t) => match add_table(from0(), t, None, false, params, db) {
+        Some(t) => match add_table(from0(), t, None, false, args, db) {
             Err(e) => Err(e),
-            Ok(f) => add_joins(f, q.joins, params, db),
+            Ok(f) => add_joins(f, q.joins, args, db),
         },
     }
 }
@@ -1442,6 +1519,8 @@ pub open spec fn is_grouped(q: SSelect) -> bool {
 /// The expressions computed for a result row: first the ORDER BY keys, then the select list.
 pub ghost struct SOutList {
     pub es: Seq<SRExpr>,
+    /// The types of the select list.
+    pub tys: Seq<OTy>,
     pub names: Seq<Name>,
     pub aggs: Seq<SAgg>,
 }
@@ -1478,7 +1557,7 @@ pub open spec fn bind_order(o: Seq<SOrderItem>, items: Seq<SItem>, cx: Cx, l: SO
     } else {
         match bind(order_expr(o[0].e, items), cx, l.aggs) {
             Err(e) => Err(e),
-            Ok(b) => bind_order(o.skip(1), items, cx, SOutList { es: l.es.push(b.e), names: l.names, aggs: b.aggs }),
+            Ok(b) => bind_order(o.skip(1), items, cx, SOutList { es: l.es.push(b.e), aggs: b.aggs, ..l }),
         }
     }
 }
@@ -1505,7 +1584,7 @@ pub open spec fn bind_items(items: Seq<SItem>, cx: Cx, l: SOutList) -> Res<SOutL
             Ok(b) => bind_items(
                 items.skip(1),
                 cx,
-                SOutList { es: l.es.push(b.e), names: l.names.push(item_name(items[0])), aggs: b.aggs },
+                SOutList { es: l.es.push(b.e), tys: l.tys.push(b.ty), names: l.names.push(item_name(items[0])), aggs: b.aggs },
             ),
         }
     }
@@ -1515,17 +1594,18 @@ pub open spec fn bind_items(items: Seq<SItem>, cx: Cx, l: SOutList) -> Res<SOutL
 pub open spec fn star_items(sc: Scope, l: SOutList) -> SOutList {
     SOutList {
         es: l.es + Seq::new(sc.len(), |i: int| RExpr::Col(i as usize)),
+        tys: l.tys + sc.map_values(|c: SScopeCol| Some(c.col.ty)),
         names: l.names + sc.map_values(|c: SScopeCol| c.col.name),
         aggs: l.aggs,
     }
 }
 
 /// A LIMIT or OFFSET: a number, or a parameter that is one.
-pub open spec fn limit_val(e: SExpr, params: Seq<SVal>) -> Res<nat> {
+pub open spec fn limit_val(e: SExpr, args: SArgs) -> Res<nat> {
     match e {
         Expr::Num(n) => Ok(n as nat),
-        Expr::Param(n) => if 1 <= n <= params.len() {
-            match params[n - 1] {
+        Expr::Param(n) => if 1 <= n <= args.params.len() {
+            match args.params[n - 1] {
                 Val::Int(i) => if i >= 0 {
                     Ok(i as nat)
                 } else {
@@ -1546,14 +1626,14 @@ pub ghost struct SWindow {
     pub take: Option<nat>,
 }
 
-pub open spec fn bind_limit(l: Option<SLimitC>, params: Seq<SVal>) -> Res<SWindow> {
+pub open spec fn bind_limit(l: Option<SLimitC>, args: SArgs) -> Res<SWindow> {
     match l {
         None => Ok(SWindow { skip: 0, take: None }),
-        Some(l) => match limit_val(l.n, params) {
+        Some(l) => match limit_val(l.n, args) {
             Err(e) => Err(e),
             Ok(n) => match l.off {
                 None => Ok(SWindow { skip: 0, take: Some(n) }),
-                Some(o) => match limit_val(o, params) {
+                Some(o) => match limit_val(o, args) {
                     Err(e) => Err(e),
                     Ok(m) => Ok(SWindow { skip: m, take: Some(n) }),
                 },
@@ -1583,7 +1663,7 @@ pub open spec fn cols_below(e: SRExpr, n: int) -> bool
     match e {
         RExpr::Lit(_) => true,
         RExpr::Col(i) => i < n,
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below(*x, n),
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => cols_below(*x, n),
         RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
         RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
     }
@@ -1616,6 +1696,8 @@ pub ghost struct SQuery {
     /// ORDER BY keys then select list, over a source row or a group's row.
     pub out: Seq<SRExpr>,
     pub desc: Seq<bool>,
+    /// The types and names of the select list.
+    pub tys: Seq<OTy>,
     pub names: Seq<Name>,
     /// No two equal rows.
     pub distinct: bool,
@@ -1632,19 +1714,19 @@ pub open spec fn desc_of(o: Seq<SOrderItem>) -> Seq<bool> {
     o.map_values(|x: SOrderItem| x.dir == Some(true))
 }
 
-pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQuery> {
-    match bind_from(q, params, db) {
+pub open spec fn bind_select(q: SSelect, args: SArgs, db: SDb) -> Res<SQuery> {
+    match bind_from(q, args, db) {
         Err(e) => Err(e),
-        Ok(f) => match bind_cond(q.wher, Cx { scope: f.scope, params, group: None }, Seq::empty()) {
+        Ok(f) => match bind_cond(q.wher, Cx { scope: f.scope, args, group: None }, Seq::empty()) {
             Err(e) => Err(e),
             Ok(w) => match bind_group(q.group, f.scope) {
                 Err(e) => Err(e),
                 Ok(g) => {
                     let grouped = is_grouped(q);
-                    let cx = Cx { scope: f.scope, params, group: if grouped { Some(g) } else { None } };
+                    let cx = Cx { scope: f.scope, args, group: if grouped { Some(g) } else { None } };
                     match bind_cond(q.having, cx, Seq::empty()) {
                         Err(e) => Err(e),
-                        Ok(h) => match bind_order(q.order, q.items, cx, SOutList { es: Seq::empty(), names: Seq::empty(), aggs: h.aggs }) {
+                        Ok(h) => match bind_order(q.order, q.items, cx, SOutList { es: Seq::empty(), tys: Seq::empty(), names: Seq::empty(), aggs: h.aggs }) {
                             Err(e) => Err(e),
                             Ok(l) => match if q.items.len() == 0 {
                                 if q.from is None {
@@ -1658,7 +1740,7 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                 bind_items(q.items, cx, l)
                             } {
                                 Err(e) => Err(e),
-                                Ok(l) => match bind_limit(q.limit, params) {
+                                Ok(l) => match bind_limit(q.limit, args) {
                                     Err(e) => Err(e),
                                     Ok(win) => if q.distinct && !order_listed(l.es, q.order.len() as int) {
                                         Err(SqlErr::NotGrouped)
@@ -1677,6 +1759,7 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                             having: h.e,
                                             out: l.es,
                                             desc: desc_of(q.order),
+                                            tys: l.tys,
                                             names: l.names,
                                             distinct: q.distinct,
                                             win,
@@ -1989,7 +2072,7 @@ pub open spec fn all_cols(n: nat) -> Seq<usize> {
 }
 
 /// The rows to insert.
-pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, params: Seq<SVal>) -> Res<
+pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs) -> Res<
     Seq<SRow>,
 > {
     let tc = t.schema.cols;
@@ -1999,7 +2082,7 @@ pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<S
         bind_cols(scope_of(name, tc), cols)
     } {
         Err(e) => Err(e),
-        Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), params, group: None }) {
+        Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), args, group: None }) {
             Err(e) => Err(e),
             Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(tc[j].default)))),
         },
@@ -2023,11 +2106,11 @@ pub open spec fn run_update(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Res<(S
 }
 
 /// The condition and the new value of every column.
-pub open spec fn bind_update(t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>) -> Res<
+pub open spec fn bind_update(t: STable, name: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs) -> Res<
     (SRExpr, Seq<SRExpr>),
 > {
     let tc = t.schema.cols;
-    let cx = Cx { scope: scope_of(name, tc), params, group: None };
+    let cx = Cx { scope: scope_of(name, tc), args, group: None };
     match bind_cols(cx.scope, sets.map_values(|s: SSetItem| s.name)) {
         Err(e) => Err(e),
         Ok(cs) => match bind_vals(sets.map_values(|s: SSetItem| s.e), cs, tc, cx) {
@@ -2385,11 +2468,11 @@ pub open spec fn add_column_sem(table: Name, col: SColDef, db: SDb) -> Res<SDb> 
 }
 
 /// INSERT, with the number of rows.
-pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     if !db.dom().contains(table) {
         Err(SqlErr::NoSuchTable)
     } else {
-        match plan_insert(db[table], table, cols, rows, params) {
+        match plan_insert(db[table], table, cols, rows, args) {
             Err(e) => Err(e),
             Ok(new) => match insert_all(db[table].schema, db[table].rows, new) {
                 Err(e) => Err(e),
@@ -2400,8 +2483,8 @@ pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>,
 }
 
 /// SELECT: the names of the columns, and the rows.
-pub open spec fn select_sem(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
-    match bind_select(q, params, db) {
+pub open spec fn select_sem(q: SSelect, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
+    match bind_select(q, args, db) {
         Err(e) => Err(e),
         Ok(b) => match run_query(b, db) {
             Err(e) => Err(e),
@@ -2411,11 +2494,11 @@ pub open spec fn select_sem(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<(Seq<
 }
 
 /// UPDATE, with the number of rows.
-pub open spec fn update_sem(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+pub open spec fn update_sem(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     if !db.dom().contains(table) {
         Err(SqlErr::NoSuchTable)
     } else {
-        match bind_update(db[table], table, sets, wher, params) {
+        match bind_update(db[table], table, sets, wher, args) {
             Err(e) => Err(e),
             Ok((pred, out)) => match run_update(db[table], pred, out) {
                 Err(e) => Err(e),
@@ -2427,13 +2510,13 @@ pub open spec fn update_sem(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr
 
 /// DELETE, with the number of rows.
 #[verifier::opaque]
-pub open spec fn delete_sem(table: Name, wher: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+pub open spec fn delete_sem(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     if !db.dom().contains(table) {
         Err(SqlErr::NoSuchTable)
     } else {
         match bind_cond(
             wher,
-            Cx { scope: scope_of(table, db[table].schema.cols), params, group: None },
+            Cx { scope: scope_of(table, db[table].schema.cols), args, group: None },
             Seq::empty(),
         ) {
             Err(e) => Err(e),
@@ -2459,23 +2542,105 @@ pub open spec fn out_count(r: Res<(SDb, nat)>) -> Res<(SDb, SOut)> {
     }
 }
 
-/// The meaning of a statement. An error changes nothing. `cases.rs` opens it one kind at a time. (Two kinds are opaque,
+/// The meaning of a statement without subqueries, or of one whose subqueries have been run. An error changes nothing. `cases.rs` opens it one kind at a time. (Two kinds are opaque,
 /// so that a proof about statements in general is not led into them.)
-pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
+pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
     match s {
         SStmt::Create { name, cols, cons } => out_done(create_sem(name, cols, cons, db)),
         SStmt::Drop { name } => out_done(drop_sem(name, db)),
         SStmt::CreateIndex { name, table, cols, uniq } => out_done(create_index_sem(name, table, cols, uniq, db)),
         SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
-        SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, params, db)),
-        SStmt::Select(q) => match select_sem(q, params, db) {
+        SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
+        SStmt::Select(q) => match select_sem(q, args, db) {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),
         },
-        SStmt::Update { table, sets, wher } => out_count(update_sem(table, sets, wher, params, db)),
-        SStmt::Delete { table, wher } => out_count(delete_sem(table, wher, params, db)),
+        SStmt::Update { table, sets, wher } => out_count(update_sem(table, sets, wher, args, db)),
+        SStmt::Delete { table, wher } => out_count(delete_sem(table, wher, args, db)),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
+        SStmt::With { .. } => Err(SqlErr::Syntax),
+    }
+}
+
+// ---- subqueries ----
+
+/// How many rows of a subquery count: EXISTS asks for one, and a value for a second only to refuse it.
+pub open spec fn use_cap(u: Use) -> Option<nat> {
+    match u {
+        Use::Exists => Some(1),
+        Use::Value => Some(2),
+        Use::List => None,
+    }
+}
+
+pub open spec fn fewer(a: Option<nat>, b: Option<nat>) -> Option<nat> {
+    match (a, b) {
+        (Some(x), Some(y)) => if x <= y {
+            a
+        } else {
+            b
+        },
+        (None, _) => b,
+        _ => a,
+    }
+}
+
+/// The query, ended after the rows that count.
+pub open spec fn limited(q: SQuery, u: Use) -> SQuery {
+    SQuery { win: SWindow { take: fewer(q.win.take, use_cap(u)), ..q.win }, ..q }
+}
+
+/// The first value of each row, in order.
+pub open spec fn first_vals(rs: Seq<SRow>) -> Seq<SVal> {
+    column(sort(first_cells(rs), seq![false]), 0)
+}
+
+pub open spec fn first_cells(rs: Seq<SRow>) -> Seq<SRow> {
+    rs.map_values(|r: SRow| if r.len() > 0 { seq![r[0]] } else { seq![Val::Null] })
+}
+
+/// A subquery on its own: it sees no column of the statement around it.
+pub open spec fn sub_sem(s: SSubQ, args: SArgs, db: SDb) -> Res<SSub> {
+    match bind_select(s.q, args, db) {
+        Err(e) => Err(e),
+        Ok(b) => match run_query(limited(b, s.of), db) {
+            Err(e) => Err(e),
+            Ok(rs) => Ok(SSub { width: b.tys.len(), ty: if b.tys.len() > 0 { b.tys[0] } else { None }, vals: first_vals(rs) }),
+        },
+    }
+}
+
+/// All subqueries of a statement, each once and in order, whether or not a value will be needed.
+pub open spec fn subs_sem(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Res<Seq<SSub>>
+    decreases subs.len(),
+{
+    if subs.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match subs_sem(subs.drop_last(), params, db) {
+            Err(e) => Err(e),
+            Ok(v) => match sub_sem(subs.last(), SArgs { params, subs: v }, db) {
+                Err(e) => Err(e),
+                Ok(s) => Ok(v.push(s)),
+            },
+        }
+    }
+}
+
+/// A statement with subqueries: they are run, and then it is.
+pub open spec fn sem_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
+    match subs_sem(subs, params, db) {
+        Err(e) => Err(e),
+        Ok(v) => sem_one(main, SArgs { params, subs: v }, db),
+    }
+}
+
+/// The meaning of a statement with the parameters `params`, on the database `db`. All of it, subqueries too, sees `db` as it was.
+pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
+    match s {
+        SStmt::With { subs, main } => sem_with(subs, *main, params, db),
+        _ => sem_one(s, no_subs(params), db),
     }
 }
 
