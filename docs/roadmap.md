@@ -71,7 +71,9 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | p6-sent | bind-sent-size closed: a datagram's packets are recorded in one pass once it is padded (`record_built_b`, `conn/tx_record.rs`, ruling COORD-CT121), so every packet in flight is recorded at its length on the wire and the padding is inside `bytes_in_flight` and the window and burst checks (`flight_counted`); the grow layer deleted | merged | 5 | none; `docs/rca/2026-12-20-sent-size-before-padding.md`; branch phase-p6-sent deb81dd5 |
 | bind-path-amp | bind-path-amp closed: PATH_CHALLENGE and PATH_RESPONSE datagrams recorded, counted in `bytes_in_flight` and held to their path's window and the burst limit (`path_counted`, `conn/tx_record.rs`); a path's owed responses share one datagram, and `conn_inv` holds `resp_ratio_ok` (19:1 at most, was 77:1); RFC 9002 rows 7 and 7.7 cite it | merged | 5 | none; `docs/rca/2026-12-21-path-datagrams-uncounted.md`; branch phase-bind-path-amp 2d347bea |
 | p4d-if3 | spec-only QuicServer key-phase seam for 4d (receive walk, datagram seal, ConnKpApi, H3sKpApi, qs_kp; 7 SC-STUB bind-4d) | merged | 8 | none; ledger P4D-IF3-R1..R10, `.superpowers/sdd/2026-11-21-scaffold/P4D-IF3-report.md`; merged 3c9cffd4 into phase-srv-int (stubs: main takes it only after the fills close them) |
-| p4d-pipe | 4d quic fill, parts 1-2: `ConnKpApi for Connection`; the receive walk `open_datagram_kp_b` and the seal `protect_datagram_kp_b` (protect_kp.rs); walk and seal lemmas in p4d_pipe.rs; `KeyPhaseApi::failed`/`sent`; mutants P4D-M3, P4D-M4 | merged | 8 | `h3s_kp.rs` (the 5 `H3sKpApi` SC-STUB bind-4d) next, with the 6 uncalled lemmas it calls (tools/proof-uncalled.txt); ledger P4D-PIPE-R1..R3, P4D-PIPE2-R1..R3, `.superpowers/sdd/2026-11-21-scaffold/P4D-PIPE-report.md`, `P4D-PIPE-2-report.md`; on phase-p4d-pipe2 from 222f465e (the merge commit replaces it) |
+| p4d-pipe | 4d quic fill, parts 1-2: `ConnKpApi for Connection`; the receive walk `open_datagram_kp_b` and the seal `protect_datagram_kp_b` (protect_kp.rs); walk and seal lemmas in p4d_pipe.rs; `KeyPhaseApi::failed`/`sent`; mutants P4D-M3, P4D-M4 | merged | 8 | none (`h3s_kp.rs` is row p4d-h3skp); ledger P4D-PIPE-R1..R3, P4D-PIPE2-R1..R3, `.superpowers/sdd/2026-11-21-scaffold/P4D-PIPE-report.md`, `P4D-PIPE-2-report.md`; on phase-p4d-pipe2 from 222f465e (the merge commit replaces it) |
+| p4d-h3skp | 4d quic fill, part 3: `impl H3sKpApi for H3ServerG` (h3s_kp.rs: accept_kp, receive_kp, refeed_kp, protect_kp, kp_inputs; the 5 SC-STUB bind-4d closed), sharing `receive_rx`/`refeed_rx` with today's `receive`/`refeed` | merged | 8 | P4D-QSG (quictls), which also calls `lemma_rx_kp_none` and `lemma_protect_kp_len`; `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md`; on phase-p4d-h3skp2 from 9871f150 (the merge commit replaces it) |
+| p4d-h3skp2 | 4d quic fill, part 3, second run: the branch that filled p4d-h3skp's five stubs (the first run ended with a design only) | merged | 8 | `d5192809`; ledger COORD-CT120a, `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md` |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
 | 12 | production readiness | unplanned | 11 | none; audit F10 |
@@ -189,7 +191,7 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - Sources: `docs/requirements.md:19`; 4c plan `:674-679`; 3e plan `:444`.
 - Carryovers: `bind-4d`, `req-4d`.
 - Interface: `crates/quic/src/api_spec/p4d_pipe.rs`, `crates/quic/src/api/p4d.rs` (`ConnKpApi`, `H3sKpApi`),
-  `crates/quictls/src/api_spec/qs_kp.rs` (P4D-IF3); fills P4D-PIPE then P4D-QSG close the 7 stubs and both rows.
+  `crates/quictls/src/api_spec/qs_kp.rs` (P4D-IF3); the 7 stubs are filled (P4D-PIPE, P4D-H3SKP); fill P4D-QSG closes both rows.
 
 ### 7: full conformance and browsers
 

@@ -1189,6 +1189,15 @@ pub proof fn lemma_at_kp_err(
             at_kp_err_in(pkt, kind, o, keys, kp, largest).1,
             at_kp_err_in(pkt, kind, o, keys, kp, largest).2,
         ),
+        // RFC 9001 §6: only 1-RTT keys are updated, so a long header's error is never judged with the key-update flags.
+        !(kind is OneRtt) ==> !at_kp_err_in(pkt, kind, o, keys, kp, largest).1 && !at_kp_err_in(
+            pkt,
+            kind,
+            o,
+            keys,
+            kp,
+            largest,
+        ).2,
 {
     hide(rfc_open);
     hide(kp_rx_next);
@@ -1212,6 +1221,12 @@ pub proof fn lemma_unprotect_kp_err(
             unprotect_kp_err_in(b, keys, kp, largest).1,
             unprotect_kp_err_in(b, keys, kp, largest).2,
         ),
+        rfc_header(b, LOCAL_CID_LEN as nat) matches Some(SpecHeader::Long { .. }) ==> !unprotect_kp_err_in(
+            b,
+            keys,
+            kp,
+            largest,
+        ).1 && !unprotect_kp_err_in(b, keys, kp, largest).2,
 {
     hide(rfc_header);
     hide(rfc_unprotect_at_kp);
