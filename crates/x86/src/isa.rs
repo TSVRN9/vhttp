@@ -118,6 +118,9 @@ pub enum Instr {
     /// F3 A4/A5/AA/AB with REX.W: `rep movs`/`rep stos` of element width `w`.
     RepMovs { w: Width },
     RepStos { w: Width },
+    /// CLD (FC) and STD (FD): the direction of the REP forms.
+    Cld,
+    Std,
     Scan { op: ScanOp, w: Width, dst: Gpr, src: Opnd },
     /// CBW/CWDE/CDQE (98) at the result width `w`.
     Conv { w: Width },

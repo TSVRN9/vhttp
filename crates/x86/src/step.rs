@@ -64,7 +64,7 @@ pub open spec fn exec_instr(fs: u64, i: Instr, s: MState) -> Option<(MState, Seq
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag(fs, i, s),
         Instr::Sse { .. } => exec_sse(fs, i, s),
-        Instr::RepMovs { .. } | Instr::RepStos { .. } => exec_str(fs, i, s),
+        Instr::RepMovs { .. } | Instr::RepStos { .. } | Instr::Cld | Instr::Std => exec_str(fs, i, s),
         Instr::Atomic { .. } => exec_atomic(fs, i, s),
     }
 }
@@ -88,7 +88,8 @@ pub open spec fn step(ctx: Ctx, s: MState) -> Option<(MState, Seq<Leak>)> {
 
 pub enum End { Running(MState), Returned(MState), Faulted }
 
-pub struct RunOut { pub trace: Seq<Leak>, pub end: End }
+/// `calls` are the system calls made, each as the states before and after it.
+pub struct RunOut { pub trace: Seq<Leak>, pub calls: Seq<(MState, MState)>, pub end: End }
 
 /// At most `n` steps from `s`, `k` system calls already made: `Returned` once `rip == ret` with `rsp == rsp0 + 8`, the
 /// state after the entry's own RET. A system call leaks its address, number and arguments.
@@ -96,26 +97,27 @@ pub open spec fn run(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n
     decreases n,
 {
     if s.rip == ret && s.gpr[4] == rsp0 + 8 {
-        RunOut { trace: seq![], end: End::Returned(s) }
+        RunOut { trace: seq![], calls: seq![], end: End::Returned(s) }
     } else if n == 0 {
-        RunOut { trace: seq![], end: End::Running(s) }
+        RunOut { trace: seq![], calls: seq![], end: End::Running(s) }
     } else {
         match dec(window(ctx, s), s.rip) {
             Some((Instr::Syscall, l)) => {
                 let s1 = at_rip(s, wrap(s.rip + l));
                 if sys_pre(s1) {
-                    let r = run(ctx, e, (e.ans)(k, s1), ret, rsp0, k + 1, (n - 1) as nat);
-                    RunOut { trace: seq![Leak::Pc(s.rip), Leak::Vt(sys_args(s1))] + r.trace, end: r.end }
+                    let s2 = (e.ans)(k, s1);
+                    let r = run(ctx, e, s2, ret, rsp0, k + 1, (n - 1) as nat);
+                    RunOut { trace: seq![Leak::Pc(s.rip), Leak::Vt(sys_args(s1))] + r.trace, calls: seq![(s1, s2)] + r.calls, end: r.end }
                 } else {
-                    RunOut { trace: seq![], end: End::Faulted }
+                    RunOut { trace: seq![], calls: seq![], end: End::Faulted }
                 }
             },
             _ => match step(ctx, s) {
                 Some((s2, ev)) => {
                     let r = run(ctx, e, s2, ret, rsp0, k, (n - 1) as nat);
-                    RunOut { trace: ev + r.trace, end: r.end }
+                    RunOut { trace: ev + r.trace, calls: r.calls, end: r.end }
                 },
-                None => RunOut { trace: seq![], end: End::Faulted },
+                None => RunOut { trace: seq![], calls: seq![], end: End::Faulted },
             },
         }
     }
@@ -137,7 +139,7 @@ pub fn exec_instr_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith_x(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag_x(fs, i, s),
         Instr::Sse { .. } => exec_sse_x(fs, i, s),
-        Instr::RepMovs { .. } | Instr::RepStos { .. } => exec_str_x(fs, i, s),
+        Instr::RepMovs { .. } | Instr::RepStos { .. } | Instr::Cld | Instr::Std => exec_str_x(fs, i, s),
         Instr::Atomic { .. } => exec_atomic_x(fs, i, s),
     }
 }

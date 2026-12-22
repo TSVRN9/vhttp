@@ -8,19 +8,19 @@ and the linker are no longer trusted for the program's behaviour or its constant
 
 - **Method: translation validation.** An untrusted tool proposes, per function, a certificate that relates its MIR to its
   machine code. A checker written and proved in Verus accepts it or not. LLVM stays, untrusted (§9 has the comparison).
-- **Claim** (`refine::fn_refines`): for each function of the executable, every run its MIR completes, the machine code
-  completes with the same result; with a leakage function, its trace depends only on the MIR trace and public addresses.
+- **Claim** (`refine::fn_refines`), for functions without effects: every run the MIR completes, the machine code completes
+  with the same result; with a leakage function, its trace depends only on the MIR trace and public addresses.
 - **Constant time carries over** by `refine::theorem_carry_ct`, which is proved today from `fn_refines` and
   `ctmir::pipeline::ct_mir`. Everything it rests on below that is an open stub.
 - **Size of the job**: 202,035 instructions, 105,876 of them in our nine verified crates (§10). The instruction
   semantics are the small part. The checker and the MIR semantics of the whole program are the large ones.
-- **Not covered by this phase's claim as designed**: `main` never returns, so its row needs a prefix form (§7.4). It is
-  the most important open statement, since the server is that function.
+- **The server itself needs more than this**: `main` allocates, talks to the kernel and never returns. Its claim is
+  `eff::eff_refines` (§7.4), which compares system calls. It waits for a MIR semantics with an environment and a heap.
 
 ## 2. Machine state and memory (`state`, `xstate`)
 
 `MState` is the user-mode state of one thread: `rip`, 16 GPRs (SDM Vol. 1 §3.4.1), 16 XMM registers (§10.2.2), the six
-status flags (§3.4.3.1), the mapped bytes `mem: Map<u64, u8>` and the writable addresses `wr`.
+status flags (§3.4.3.1), the direction flag DF (§3.4.3.2), the mapped bytes `mem: Map<u64, u8>` and the writable addresses `wr`.
 
 - **Memory is flat and byte-wise.** A load needs every byte mapped, a store every byte in `wr`; otherwise the step faults.
   Loads and stores may be unaligned; the aligned SSE forms fault on a misaligned address (SDM Vol. 2, MOVAPS, MOVDQA).
@@ -32,8 +32,11 @@ status flags (§3.4.3.1), the mapped bytes `mem: Map<u64, u8>` and the writable 
 - **D2, undefined results.** BSF and BSR on zero leave the destination undefined (SDM Vol. 2): that also faults. BSF and
   TZCNT agree on every other source, so whether the CPU decodes `F3 0F BC` as TZCNT matters only at zero, which TZCNT
   defines. The model reads it as TZCNT, so CPUs without BMI1 are outside the claim.
-- **Not modelled**, because nothing in the subset sets or reads it: DF (clear by the psABI), MXCSR, x87, YMM/ZMM, segment
+- **Not modelled**, because nothing in the subset sets or reads it: MXCSR, x87, YMM/ZMM, segment
   registers other than the FS base, control registers. An instruction that touches one does not decode.
+- **DF is state.** STD and CLD set it, REP runs downwards when it is set, and the psABI wants it clear at every call and
+  return (`abi::sysv_ret`). `compiler-builtins`' `memmove` copies backwards this way. Ours does not (D7), but a model
+  that assumed DF clear would be wrong on any image that holds STD.
 - **Signals.** With std gone (§6, D8) nothing installs a handler, so no signal frame is ever pushed on the stack.
 
 `XState` is the exec counterpart: one window of concrete bytes. It serves the differential test (§4) and constant
@@ -51,6 +54,7 @@ folding in the checker.
   `Some(x) ==> dec == Some(x)`. A missing form costs coverage, never soundness. `None` in the spec makes the step fault.
 - **Operands**: ModRM, SIB, displacement and RIP-relative forms (SDM Vol. 2 §2.1.5, §2.2.1), high-byte registers, and the
   FS override for thread-local reads.
+- **No byte outside the window counts.** `dec` accepts an instruction only if all of it lies in the bytes it was given.
 - **The window.** `step` decodes at most 15 bytes (SDM Vol. 2 §2.3.11), fewer where fetchable memory ends. The checker
   must call `decode` with exactly that window; an instruction in the last 15 bytes of a segment is refused.
 - **Coverage.** The groups cover every mnemonic of the measured binary but one: `hlt`, in the C runtime's `_start` after
@@ -67,13 +71,15 @@ folding in the checker.
   code outside the image can run: the image has no imports (§6), and a jump out of it faults.
 - **The model is tested against the CPU.** Every group has an exec twin (`exec_*_x`) proved equal to its spec. `step_x`
   runs an instruction in the model, the test runs the same bytes natively, and the two states are compared. This plays the
-  part for P-CPU that the MIR fuzz test plays for P-MIR. It is evidence, not proof.
+  part for P-CPU that the MIR fuzz test plays for P-MIR. It is evidence, not proof. The twins of the shared operand and
+  flag functions (`xops`, task `cl-x86-xstate`) come before the groups, which call them.
 
 ## 5. Leakage (`state::Leak`, `leak`)
 
 A step leaks its address (`Pc`), the address and width of each access (`Rd`, `Wr`), and, for an instruction whose latency
 may depend on data, its operands (`Vt`). Which instructions those are follows Intel's published list "Data Operand
-Independent Timing Instructions": whatever the list does not name leaks its operands. The premise is that timing is a
+Independent Timing Instructions": whatever the list does not name leaks its operands, **in full**: all 16 bytes of an
+XMM memory source, and the data REP MOVSQ moves. Leaving a form off the list is safe only because of that. The premise is that timing is a
 function of this trace.
 
 Two changes to that list, announced in Intel document
@@ -99,7 +105,7 @@ How each event of `ctcore::sem::Event` maps to the machine trace:
 | `Shamt` | `Vt` of the count for a shift by CL; none for a constant count |
 | `Range` | the trace of the byte routine called (`mem::mem_leak`: addresses and length), or `Vt` of `rep movs`/`rep stos` |
 | `Alloc` | the trace of our allocator's code |
-| `Declass` | none: machine traces may part only where the MIR traces do (`ctcore::ct::diverge`) |
+| `Declass` | none; what follows it may depend on its value (§7.3) |
 | `Tick`, `Mint` | none: they count cost |
 
 The other direction is what matters: **every machine event must be computable from the MIR trace and the layout**. LLVM may
@@ -128,7 +134,9 @@ not see, and that differs from host to host.
   - **Leakage** is a function of the addresses and the length. `bcmp` has no early exit, and `memset` stores with MOV, since
     REP STOS is off Intel's list and would leak the fill value.
   - A call of `memcmp` or `strlen` has no row, and the static link fails on it. The present binary has six `strlen` calls,
-    all in precompiled std, which D8 removes.
+    all in std, which D8 removes.
+  - `compiler-builtins`' own versions are not used: they are `asm!` with STD, REP MOVSQ and REP STOS, so they would leak
+    the data they move, and MIR has no semantics for them (`ctmir::sem` says `Unsup`).
 - **D8, no libc: P-OS is read at the SYSCALL instruction** (`sys`, tasks `cl-x86-sys` and `cl-x86-rt`). The executable is
   static, and the system calls, the allocator and the start-up code are ours and get rows like all other code. Reading
   P-OS at the C ABI would have added glibc's wrappers, its `malloc` and the dynamic loader to what is trusted.
@@ -143,22 +151,41 @@ not see, and that differs from host to host.
     no row can be accepted on it by mistake: `entry_sat` fails. Model and checker work does not wait: it can use a static
     test image.
 
+  - **No contract of a glibc function is accepted, in any phase.** `docs/x86/tasks.md` lists every import still in the binary
+    and the work that removes it.
+  - **Problems this avoids.** A libc contract would have to give up all stack below `rsp` and libc's own data at each call,
+    and could not express calls back into the image (`__libc_start_main` to `main`, `dl_iterate_phdr`). The kernel does
+    neither: `sys_post` keeps every byte but those the call delivers. `_start` calling `main` is code of the image.
+
 What P-OS then says, all at `sys`: `read`, `openat`, `fstat`, `close`, `socket`, `bind`, `setsockopt`, `recvfrom`, `sendto`,
 `ppoll`, `clock_gettime`, `getrandom`, `mmap`, `write` and `exit_group`, or fewer. Its item 3, the allocator's contract,
 becomes the contract of `mmap`.
 
 ## 7. The statement (`abi`, `refine`)
 
-### 7.1 Refinement
+A row of the table is one function. There are three kinds, because no single statement fits all of them.
+
+| Kind | For | Claim |
+|---|---|---|
+| pure (`Row`, `eff` false) | no allocation, no system call, writes only through its `&mut` arguments: the crypto roots, codecs | `refine::fn_refines`, with or without a `LeakFn` |
+| effectful (`Row`, `eff` true) | allocates, writes the heap or makes system calls: most of the server, `main` | `eff::eff_refines` |
+| instructions (`asm::Contract`) | no MIR body: the byte routines, start-up, system-call wrappers, the allocator's entry | `asm::asm_row` |
+
+### 7.1 Pure functions
 
 `fn_refines(w, row, f)`: for every environment, layout, well-typed arguments and entry state related by `abi::entry_rel`,
-if `ctmir::sem` completes the call with result `r`, then `run` returns in a state related to `r` by `abi::exit_rel`, and
-its trace is `f` of the MIR trace when `f` is given.
+the outcome of `ctmir::sem::mir_run` decides the claim.
 
-- `World` is the pair being compared (image, MIR crate dump) and the call policy. `Layout` holds every address the trace
-  may depend on. `entry_sat` says some call meets the hypotheses, so an unsatisfiable `entry_rel` cannot pass a row.
-- **MIR runs that panic or leave the subset yield no claim.** The source proofs exclude them; the backtrace code (§10)
-  runs only then.
+- `Done`: the machine code returns in a state related by `abi::exit_rel`, makes no system call, and its trace is `f` of the
+  MIR trace when `f` is given.
+- `Unsup` cannot happen: the body must be `in_subset`, and `ctmir` proves that such a body is never `Unsup`
+  (`sem_subset::theorem_in_subset_no_unsup`).
+- `Panic` stands for a panic or undefined behaviour and gives **no claim**. The source proofs exclude both. The report must
+  name the proof it relies on for each root.
+- `Fuel` asks for more fuel.
+- **Not vacuous**: `entry_sat` demands a call that meets the hypotheses and that MIR completes with `Done`.
+- `World` is what is compared (image, byte routines, MIR crate dump) and the call policy. `Layout` holds every address the
+  trace may depend on.
 - **Stack.** `Row.stk` bounds a function's stack with its callees'. The row of `main` compares it with the stack the OS
   gives, which turns the "sufficient stack" of P-OS 2 from an assumption into a check. Recursive functions have no finite
   bound of this form; they need one in terms of their arguments, or to be rewritten as loops.
@@ -172,22 +199,46 @@ unnoticed for an internal function, because caller and callee are both checked a
 
 ### 7.3 Constant time
 
-`theorem_carry_ct`: `fn_refines` with a leakage function and `ct_mir` give `ct_x86`. For two calls at one layout, under one
-environment, that agree on public arguments, the machine traces are equal or the MIR traces differ first at a declassified
-value.
+`theorem_carry_ct`: `fn_refines` with a leakage function `g` and `ct_mir` give `ct_x86`. Take two calls at one layout, under
+one environment, that agree on public arguments, with MIR traces `t1` and `t2`.
 
-The leakage function is optional. A function that allocates leaks the addresses the allocator chose, which depend on
-all earlier allocations. No `LeakFn` of one call covers that, and the owner has rejected a premise on allocator history
-(CTP6-R3). Such functions get the behaviour claim only. The constant-time roots must not allocate (ctasm's ruling R17).
+- **Each machine trace is `g` of its MIR trace**, the same `g` for both. The machine code therefore leaks nothing that the
+  MIR trace does not hold, also in functions that declassify (ECDSA, P-256, GCM). Equal MIR traces give equal machine traces.
+- **If `t1` and `t2` part, it is at two different declassified values** (`ct_mir`). Both machine traces then begin with `g` of the
+  common part, because `g` must be prefix-monotone (`leak_mono`).
+- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_of` is to emit at each
+  cut everything up to that cut, so the order is exact to within one cut. The first point does not depend on this.
 
-### 7.4 What the statement does not say yet
+A function that allocates has no `LeakFn`: its trace holds addresses the allocator chose, which depend on all earlier
+allocations, and the owner has rejected a premise on allocator history (CTP6-R3). The constant-time roots must not allocate
+(ctasm's ruling R17).
 
-- **Runs that do not return** (`cl-x86-live`). `ctmir::sem` is big-step with fuel, and `main` loops for ever. The needed
-  form: every finite prefix of the machine run's system calls is a prefix the MIR run makes, and no machine run stops
-  making them. This needs a `ctmir` semantics that exposes the calls made before fuel runs out.
-- **The whole program's MIR** (`cl-x86-mir`). `ctmir::sem` covers the constant-time roots. The server also needs raw
-  pointers, `Rc`/`Box` graphs, trait objects, drop glue and the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to
-  would then be checked against their MIR, so this shrinks that trust as well.
+### 7.4 Functions with effects
+
+`fn_refines` cannot be proved for most of the server. `mir_run` has no environment to answer system calls and no heap, and
+`exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
+
+- **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
+  given those before it. `ctmir` does not have it yet: task `cl-x86-mir`.
+- **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
+  bytes received (`sys::io_abs`). Calls that only manage memory are left out.
+- **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
+  allocator's data, dead blocks and the stack below `rsp` may change.
+- **The claim**, for any `MirEnv` that answers as the kernel did: a completed MIR run returns with the same result and
+  exchanges; the machine makes every exchange that MIR makes for some fuel; and it makes no others.
+- **Runs that do not return are included**, since the last two parts need no return. This is `main`'s claim. Proving it for a
+  loop is task `cl-x86-live`.
+- **Not claimed**: leakage, and anything after a MIR panic.
+
+The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
+the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
+this shrinks that trust as well.
+
+### 7.5 Functions that are instructions
+
+`asm_row(img, sym, c)`: from every state that meets `c.pre`, the code at `sym` returns in one that meets `c.post`, and its trace
+is a function of its address, `rsp` and the words `c.pubs` names. The proof runs `step::run` on the bytes. `mem` has the
+first four. `check_table` accepts nothing unless they pass, because any row may call them.
 
 ## 8. Translation validation (`tv`)
 
@@ -196,6 +247,7 @@ all earlier allocations. No `LeakFn` of one call covers that, and the owner has 
 - **Producer**, untrusted: runs LLVM's debug locations, register liveness and search to guess the atoms.
 - **Checker**: `cert_ok` demands that from each cut, symbolic execution of the machine code and of the MIR reach related
   cuts with equal path conditions, and derives the leakage function. Path steps are bounded by the code size.
+- **The checker sees every certificate**, since a row's leakage function contains its callees'.
 - **Calls and recursion.** A row may use the other rows' refinement, and `mem`'s contracts, for its calls. `lemma_table_sound` closes that circle
   by one induction on MIR fuel over the whole table. `check_table` is proved from it and `theorem_carry_ct`.
 - **Equal terms.** The checker needs a normal form for bit-vector terms and a small set of proved rewrite rules for what
@@ -264,6 +316,10 @@ one under `ct-driver`. This crate was written from a separate `objdump` count at
   holds AVX and AVX-512 code. No fixed code could have been proved, which is a further reason for D7.
 - The crates that print backtraces (gimli, addr2line, rustc_demangle, miniz_oxide) are about 19,000 instructions. They go
   with std (D8).
+- **The same source built with `-Zbuild-std` and `compiler-builtins-mem`** (ctasm's `shipped.toml`, std still in, measured
+  2026-12-22 on this branch): 162,600 instructions outside padding. New forms: STD, CLD and REP STOS, all in `memmove` and
+  `memset`. The four byte routines and `strlen` are no longer imported. The dispatch of `decode::fam` has a group for
+  every opcode in it but `hlt`. That is a check by a script over opcodes, not of whole operand forms.
 - `_Unwind_Resume` has 1,144 call sites, all on panic paths. `panic = "abort"` removes them and their landing pads (D8).
 
 ## 11. Relation to phase ctasm
@@ -275,7 +331,10 @@ only: it needs no MIR and says nothing of results. The two phases complement eac
   merges, its `isa`, `sem_*`, `decode_*`, `elf` and `doit` are replaced by this crate's. `docs/x86/tasks.md` maps the files.
 - ctasm's theorem is the quicker route to constant time for the roots it accepts. `theorem_carry_ct` is the route for the
   rest, and the only one that speaks of behaviour.
-- **Differences to resolve in the move**: ctasm's decoder is a relation with `choose`, ours is a function (D3); LOCK, FS,
+- **Errors found here that ctasm shares** at 18ce0032: `sem_data::xv` gives only the low 8 bytes of a 16-byte memory source, so
+  a form off Intel's list (`xorpd xmm, m128` in crypto) hides the upper half; its REP MOVS leaks only the count, though REP
+  MOVSQ is off the list; `doit` keeps shifts by CL and REP STOS as constant time; and DF is assumed clear.
+- **Differences to resolve in the move**: ctasm's decoder is a relation with `choose`, ours is a function (D3); DF, LOCK, FS,
   scans, sign-extension forms and 13 SSE forms are new here.
 
 ## 12. What stays trusted, and which rows close

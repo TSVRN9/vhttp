@@ -1,7 +1,7 @@
 //! A formal x86-64 model and the checker that carries MIR-level proofs to the shipped executable (docs/x86/design.md).
 //! `isa`, `state`, `leak`, `prim`, `decode`, `grp_*`, `step`, `sys`, `elf` and `abi` are specification: the CPU, the
 //! kernel, the loaded image and the ABI as the claim reads them. `mem` holds our own `memcpy`, `memmove`, `memset` and
-//! `bcmp`. `refine` states the claim and `tv` checks it. The bodies marked with the stub marker are open tasks
+//! `bcmp`. `refine` and `eff` state the claim and `tv` checks it. The bodies marked with the stub marker are open tasks
 //! (docs/x86/tasks.md); each spec stub refuses, so nothing can be concluded through one.
 #![allow(unused_braces, unused_imports, unused_variables)]
 #[cfg(not(target_pointer_width = "64"))]
@@ -10,6 +10,7 @@ pub mod isa;
 pub mod state;
 pub mod leak;
 pub mod xstate;
+pub mod xops;
 pub mod prim;
 pub mod grp_alu;
 pub mod grp_mov;
@@ -25,6 +26,8 @@ pub mod sys;
 pub mod step;
 pub mod elf;
 pub mod abi;
+pub mod asm;
 pub mod mem;
 pub mod refine;
+pub mod eff;
 pub mod tv;

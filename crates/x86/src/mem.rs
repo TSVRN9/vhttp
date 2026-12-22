@@ -4,16 +4,13 @@
 //! Each leaks its addresses and its length and nothing of the data: `bcmp` reads both buffers to the end, and the
 //! value `memset` stores is not in its trace.
 #[cfg(verus_keep_ghost)]
-use crate::abi::{ctx_of, sysv_ret};
-use crate::abi::Layout;
+use crate::abi::sysv_ret;
+use crate::asm::Contract;
+#[cfg(verus_keep_ghost)]
+use crate::asm::asm_row;
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
-use crate::elf::loaded;
-#[cfg(verus_keep_ghost)]
 use crate::state::*;
-#[cfg(verus_keep_ghost)]
-use crate::step::{env_ok, run};
-use crate::step::{End, Env};
 use vstd::prelude::*;
 
 verus! {
@@ -29,7 +26,7 @@ pub open spec fn mem_sym(t: MemTab, f: MemFn) -> u64 {
     match f { MemFn::Memcpy => t.memcpy, MemFn::Memmove => t.memmove, MemFn::Memset => t.memset, MemFn::Bcmp => t.bcmp }
 }
 
-/// The machine code of `f`: position-independent, no call, no stack use but its RET.
+/// The machine code of `f`: position-independent, no call, no stack use but its RET, no STD.
 // SC-STUB: cl-x86-mem
 pub open spec fn mem_code(f: MemFn) -> Seq<u8> {
     seq![]
@@ -49,6 +46,7 @@ pub open spec fn within(a: int, d: u64, n: u64) -> bool { d <= a < d + n }
 pub open spec fn mem_pre(f: MemFn, s: MState) -> bool {
     let (d, q, n, sp) = (s.gpr[7], s.gpr[6], s.gpr[2], s.gpr[4]);
     &&& state_ok(s)
+    &&& !s.df
     &&& mapped(s, sp, 8)
     &&& d + n <= u64::MAX
     &&& if f is Bcmp { mapped(s, d, n as nat) } else {
@@ -78,30 +76,19 @@ pub open spec fn mem_post(f: MemFn, s: MState, s2: MState) -> bool {
     } else { s2.gpr[0] == d }
 }
 
-/// `s` enters `f` in the image loaded as `lay` says.
-pub open spec fn mem_entry(img: Image, t: MemTab, f: MemFn, e: Env, lay: Layout, s: MState) -> bool {
-    &&& env_ok(e)
-    &&& loaded(img, lay.base, s)
-    &&& s.rip == wrap(lay.base + mem_sym(t, f))
-    &&& lay.rsp == s.gpr[4]
-    &&& lay.ret == le_bytes(s.mem, s.gpr[4], 8)
-    &&& mem_pre(f, s)
+/// `f`'s row: it makes no system call.
+pub open spec fn mem_contract(f: MemFn) -> Contract {
+    Contract {
+        pre: |s: MState| mem_pre(f, s),
+        post: |s: MState, s2: MState, calls: Seq<(MState, MState)>| mem_post(f, s, s2) && calls.len() == 0,
+        pubs: |s: MState| seq![s.gpr[7], if f is Memset { 0 } else { s.gpr[6] }, s.gpr[2]],
+        leak: |at: u64, rsp: u64, v: Seq<u64>| mem_leak(f, at, rsp, v[0], v[1], v[2]),
+    }
 }
 
-pub open spec fn mem_returns(img: Image, f: MemFn, e: Env, lay: Layout, s: MState, n: nat) -> bool {
-    let o = run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
-    &&& o.trace == mem_leak(f, s.rip, lay.rsp, s.gpr[7], if f is Memset { 0 } else { s.gpr[6] }, s.gpr[2])
-    &&& o.end matches End::Returned(s2) && mem_post(f, s, s2)
+pub open spec fn mem_ok(img: Image, t: MemTab) -> bool {
+    forall|f: MemFn| asm_row(img, #[trigger] mem_sym(t, f), mem_contract(f))
 }
-
-/// The code at `f`'s symbol does what `f` promises from every entry, and some entry exists.
-pub open spec fn mem_row(img: Image, t: MemTab, f: MemFn) -> bool {
-    &&& forall|e: Env, lay: Layout, s: MState| #[trigger] mem_entry(img, t, f, e, lay, s) ==>
-        exists|n: nat| #[trigger] mem_returns(img, f, e, lay, s, n)
-    &&& exists|e: Env, lay: Layout, s: MState| #[trigger] mem_entry(img, t, f, e, lay, s)
-}
-
-pub open spec fn mem_ok(img: Image, t: MemTab) -> bool { forall|f: MemFn| #[trigger] mem_row(img, t, f) }
 
 // SC-STUB: cl-x86-mem
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)

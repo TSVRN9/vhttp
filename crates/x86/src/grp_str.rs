@@ -1,6 +1,7 @@
-//! Instruction group `str` (docs/x86/design.md §3-4): REP MOVS and REP STOS (F3 A4/A5/AA/AB), forward, one step over
-//! `rcx` elements, element by element so that overlap reads earlier writes. AST: `RepMovs`, `RepStos`.
-//! Source to move: phase ctasm's sem_str, decode_str (18ce0032).
+//! Instruction group `str` (docs/x86/design.md §3-4): REP MOVS and REP STOS (F3 A4/A5/AA/AB), one step over `rcx`
+//! elements, element by element so that overlap reads earlier writes, upwards when DF is clear and downwards from `rsi`
+//! and `rdi` when it is set (SDM Vol. 2, MOVS, STOS, REP); CLD and STD (FC, FD). AST: `RepMovs`, `RepStos`, `Cld`, `Std`.
+//! Source to move: phase ctasm's sem_str, decode_str (18ce0032), which has the forward direction only.
 use crate::isa::*;
 #[allow(unused_imports)]
 use crate::prim::*;

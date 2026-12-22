@@ -32,7 +32,7 @@ pub open spec fn fam1(o: u8, d: u8, p: Pfx) -> Fam {
     else if o == 0xc0 || o == 0xc1 || 0xd0 <= o <= 0xd3 { Fam::Shift }
     else if o == 0x69 || o == 0x6b || o == 0x98 || o == 0x99 || o == 0xf6 || o == 0xf7 || o == 0xfe { Fam::Arith }
     else if o == 0xff { if d < 2 { Fam::Arith } else { Fam::Ctl } }
-    else if o == 0xa4 || o == 0xa5 || o == 0xaa || o == 0xab { Fam::Str }
+    else if o == 0xa4 || o == 0xa5 || o == 0xaa || o == 0xab || o == 0xfc || o == 0xfd { Fam::Str }
     else { Fam::No }
 }
 
@@ -80,7 +80,7 @@ fn fam1_x(o: u8, d: u8, p: Pfx) -> (r: Fam)
     else if o == 0xc0 || o == 0xc1 || 0xd0 <= o && o <= 0xd3 { Fam::Shift }
     else if o == 0x69 || o == 0x6b || o == 0x98 || o == 0x99 || o == 0xf6 || o == 0xf7 || o == 0xfe { Fam::Arith }
     else if o == 0xff { if d < 2 { Fam::Arith } else { Fam::Ctl } }
-    else if o == 0xa4 || o == 0xa5 || o == 0xaa || o == 0xab { Fam::Str }
+    else if o == 0xa4 || o == 0xa5 || o == 0xaa || o == 0xab || o == 0xfc || o == 0xfd { Fam::Str }
     else { Fam::No }
 }
 
@@ -114,12 +114,12 @@ pub open spec fn abs_target(i: Instr, next: u64) -> Instr {
     }
 }
 
-/// The instruction at the start of `bs`, which lies at address `at`, and its length: 1 to 15 bytes that do not wrap the
-/// address space.
+/// The instruction at the start of `bs`, which lies at address `at`, and its length: 1 to 15 bytes, all in `bs`, that do not
+/// wrap the address space.
 pub open spec fn dec(bs: Seq<u8>, at: u64) -> Option<(Instr, nat)> {
     match prefixes(bs) {
         Some((p, n)) => match dec_fam(fam(bs, p, n), bs, p, n) {
-            Some((i, l)) => if 1 <= l <= MAX_LEN && at + l <= u64::MAX { Some((abs_target(i, (at + l) as u64), l)) } else { None },
+            Some((i, l)) => if 1 <= l <= MAX_LEN && l <= bs.len() && at + l <= u64::MAX { Some((abs_target(i, (at + l) as u64), l)) } else { None },
             None => None,
         },
         None => None,

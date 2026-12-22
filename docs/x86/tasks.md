@@ -12,14 +12,16 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 - "ctasm" is `origin/phase-sc-ctasm` at 18ce0032, directory `crates/ctasm/src/`. Move bodies, do not retype them.
 - Counts are instructions in the binary of design §10. They set priorities inside a task, not its end. Section 9 of
   `docs/x86/inventory.md` lists every operand form a group must decode.
-- `str` and `atomic` occur only in precompiled std: do them last.
+- `str` and `atomic` occur only in std and in `compiler-builtins`: do them last.
+- `MState` has a field `df` that ctasm's has not: write moved literals as `MState { .., ..s }`.
 
 **Every instruction group fills four stubs**: `dec_G` and `exec_G` (spec), `dec_G_x` (right when it answers) and `exec_G_x`
 (equal to the spec). Done means: no marker left, every form of the group in the binary decodes, `scripts/quick.sh x86` ok.
 
 ## Order
 
-1. `prim` first: every `dec_*_x` calls it. The spec halves of the groups do not wait for it.
+1. `prim` and `xstate` first: every `dec_*_x` calls the one and every `exec_*_x` the other. The spec halves of the groups do
+   not wait for them.
 2. In parallel: the nine groups, `elf`, `sys`, `abi`; `rt` beside them.
    `mem` after `prim`, `mov`, `alu`, `ctl` and, if it copies by XMM, `sse`.
 3. `diff`, one group at a time as it lands.
@@ -31,6 +33,7 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 | Id | Module | Scope | Count | Source in ctasm (lines) |
 |---|---|---|---|---|
 | cl-x86-prim | `prim.rs` | exec twins of prefixes, ModRM/SIB, immediates; the specs are filled | all | `decode_core.rs` (552); add LOCK and FS |
+| cl-x86-xstate | `xops.rs` | trait `XOps` implemented for `Ops`: exec twins of `ea`, `read_mem`, `write_mem`, `read_opnd`, `write_opnd`, the flag functions, `cond` | all | none |
 | cl-x86-alu | `grp_alu.rs` | ADD OR ADC SBB AND SUB XOR CMP TEST | 35,276 | `sem_alu.rs` (102), `decode_alu.rs` (330) |
 | cl-x86-mov | `grp_mov.rs` | MOV MOVZX MOVSX MOVSXD MOVABS LEA XCHG; FS loads | 85,603 | `sem_mov.rs` (66), `decode_mov.rs` (508) |
 | cl-x86-ctl | `grp_ctl.rs` | PUSH POP CALL JMP Jcc RET UD2 SYSCALL NOP PAUSE ENDBR64 | 60,447 | `sem_ctl.rs` (117), `decode_ctl.rs` (467), `decode_call.rs` (99) |
@@ -38,7 +41,7 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 | cl-x86-arith | `grp_arith.rs` | INC DEC NEG NOT BSWAP MUL IMUL DIV IDIV; new: CBW CWDE CDQE CWD CDQ CQO | 3,340 | `sem_arith.rs` (107), `decode_arith.rs` (467) |
 | cl-x86-flag | `grp_flag.rs` | SETcc CMOVcc BT BTS BTR BTC; new: BSF BSR TZCNT | 3,422 | `sem_flag.rs` (147), `decode_flag.rs` (292) |
 | cl-x86-sse | `grp_sse.rs` | the XMM moves, logic, integer lanes, shuffles, shifts; the last row of `isa::Sse` is new | 10,573 | `sem_sse.rs` (303), `decode_sse.rs` (388) |
-| cl-x86-str | `grp_str.rs` | REP MOVS, REP STOS | 48 | `sem_str.rs` (89), `decode_str.rs` (168) |
+| cl-x86-str | `grp_str.rs` | REP MOVS, REP STOS in both directions, CLD, STD | 48 | `sem_str.rs` (89), `decode_str.rs` (168) |
 | cl-x86-atomic | `grp_atomic.rs` | LOCK with INC DEC XADD CMPXCHG and the ALU forms | 93 | none; reuse `grp_alu`'s and `grp_arith`'s effects |
 | cl-x86-elf | `elf.rs` | ELF reader and its spec, `loaded`, `code_of` | 1 file | `elf.rs` (881), `elf_v0.rs` (98) |
 
@@ -57,8 +60,8 @@ Notes:
 | Id | Module | Contract | Needs |
 |---|---|---|---|
 | cl-x86-mem | `mem.rs` | our own `memcpy`, `memmove`, `memset`, `bcmp`: `mem_code`, `mem_leak`, `check_mem`; the contracts `mem_pre`, `mem_post`, `mem_row` are written | groups `mov`, `alu`, `ctl`, `loaded` |
-| cl-x86-sys | `sys.rs` | `sys_pre`, `sys_post`, `sys_args` for each system call of design §6; each `sys_post` satisfiable from `sys_pre` | |
-| cl-x86-abi | `abi.rs` | `entry_rel`, `exit_rel`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
+| cl-x86-sys | `sys.rs` | `sys_pre`, `sys_post`, `sys_args`, `io_abs` for each system call of design §6; each `sys_post` satisfiable from `sys_pre` | |
+| cl-x86-abi | `abi.rs`, `eff.rs` | `entry_rel`, `exit_rel`, and with a heap `eff_entry`, `eff_exit`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
 | cl-x86-tv | `tv.rs` | `cert_ok`, `leak_of`, `check_cert`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
 
 **`mem`**: the code goes into the image by `global_asm!`; its source is not trusted, since `check_mem` reads the image. No
@@ -69,13 +72,30 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 contract and the rewrite-rule interface, frozen as stubs in `tv_*.rs`, one file per instruction group again. Try it on
 `crypto::ct::select_n`, `wire`'s varint decoder and one P-256 field operation before freezing.
 
-## Around the model (no stub)
+## Around the model
 
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `ctmir::sem` for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | every function reachable from `main` outside panic paths has a MIR body in the subset |
+| cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
 | cl-x86-rt | the static executable without libc (design D8): `_start` with relocation, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
 | cl-x86-doit | SETDOITM and RDDOITM (design D9): instruction forms, one state bit, the start-up check, the option to refuse | start-up proves the mode on when RDDOITM reads 1, else logs P-CPU's condition |
-| cl-x86-live | the statement for runs that do not return, and its proof for `main` | `check_table` accepts `main`'s row with it |
+| cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12, ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
+
+## Imports still in the binary
+
+Open work of `cl-x86-rt` (and `cl-x86-mem` for the first line). None of these gets an accepted contract; a line is done when
+`nm -uD` no longer lists its names. The list is that of `docs/x86/inventory.md` §6.
+
+| Imports | Leaves by |
+|---|---|
+| `memcpy`, `memmove`, `memset`, `bcmp` | our routines, proved (`mem.rs`) |
+| `strlen` | gone with std's C strings |
+| `malloc`, `calloc`, `realloc`, `free`, `posix_memalign` | our allocator over `mmap`, with rows |
+| `recvfrom`, `sendto`, `poll`, `socket`, `bind`, `setsockopt`, `clock_gettime`, `read`, `open64`, `close`, `fstat64`, `write`, `syscall` | our wrappers of SYSCALL, with rows; `sys.rs` has the kernel's side |
+| `mmap64`, `munmap` | the allocator's own system calls |
+| `__libc_start_main`, `__cxa_finalize`, `__gmon_start__`, `_ITM_*`, `exit`, `abort`, `getauxval`, `sysconf` | our `_start` and exit |
+| `sigaction`, `sigaltstack`, `signal`, `mprotect`, `pause`, `pthread_*`, `gettid`, `__cxa_thread_atexit_impl`, `__errno_location` | gone with std: one thread, no handler, a checked stack bound |
+| `_Unwind_*`, `dl_iterate_phdr` | gone with `panic = "abort"` |
+| `dup`, `fcntl`, `lseek64`, `stat64`, `statx`, `readlink`, `realpath`, `getcwd`, `getenv`, `writev`, `__xpg_strerror_r` | gone with std's files, environment and backtraces |

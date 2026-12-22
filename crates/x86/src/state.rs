@@ -17,9 +17,10 @@ pub struct Flags { pub cf: Option<bool>, pub pf: Option<bool>, pub af: Option<bo
     pub sf: Option<bool>, pub of: Option<bool> }
 
 /// The user state of the one thread: 16 GPRs in `gpr_index` order (SDM Vol. 1 §3.4.1), 16 XMM registers (§10.2.2),
-/// the mapped bytes and the writable addresses. DF is clear and MXCSR is not read: nothing in the subset sets either.
+/// the mapped bytes, the writable addresses and DF (SDM Vol. 1 §3.4.3.2). MXCSR is not modelled: nothing in the subset
+/// reads or sets it.
 pub struct MState { pub rip: u64, pub gpr: Seq<u64>, pub xmm: Seq<u128>, pub flags: Flags, pub mem: Map<u64, u8>,
-    pub wr: Set<u64> }
+    pub wr: Set<u64>, pub df: bool }
 
 /// What a step lets an observer see: the address of the executed instruction, each access's address and width, and
 /// the data operands of an instruction whose latency may depend on them (`leak::doit`).
@@ -97,7 +98,7 @@ pub open spec fn read_mem(s: MState, a: u64, n: nat) -> Option<nat> {
 /// An `n`-byte store: `None` if any byte is not writable. Leak-free; the operand layer emits `Wr`.
 pub open spec fn write_mem(s: MState, a: u64, n: nat, v: nat) -> Option<MState> {
     if writable(s, a, n) {
-        Some(MState { rip: s.rip, gpr: s.gpr, xmm: s.xmm, flags: s.flags, mem: put_bytes(s.mem, a, n, v), wr: s.wr })
+        Some(MState { rip: s.rip, gpr: s.gpr, xmm: s.xmm, flags: s.flags, mem: put_bytes(s.mem, a, n, v), wr: s.wr, df: s.df })
     } else {
         None
     }
@@ -128,7 +129,7 @@ pub open spec fn read_opnd(s: MState, o: Opnd, w: Width, next: u64) -> Option<(u
         match o {
             Opnd::Reg(r) => Some(((s.gpr[gpr_index(r) as int] as nat % wmod(w)) as u64, seq![])),
             Opnd::Imm(i) => Some(((i as int % wmod(w) as int) as u64, seq![])),
-            Opnd::Xmm(x) => Some(((s.xmm[x as int] as nat % wmod(w)) as u64, seq![])),
+            Opnd::Xmm(x) => if x >= 16 { None } else { Some(((s.xmm[x as int] as nat % wmod(w)) as u64, seq![])) },
             Opnd::MemFs(_) => None,
             Opnd::RegH(r) => if w == Width::W1 { Some(((s.gpr[gpr_index(r) as int] as nat / 0x100 % 0x100) as u64, seq![])) } else { None },
             Opnd::Mem(m) => {
@@ -170,12 +171,12 @@ pub open spec fn write_opnd(s: MState, o: Opnd, w: Width, v: u64, next: u64) -> 
             Opnd::Reg(r) => {
                 let i = gpr_index(r) as int;
                 Some((MState { rip: s.rip, gpr: s.gpr.update(i, merge_gpr(s.gpr[i], w, v)), xmm: s.xmm,
-                    flags: s.flags, mem: s.mem, wr: s.wr }, seq![]))
+                    flags: s.flags, mem: s.mem, wr: s.wr, df: s.df }, seq![]))
             },
             Opnd::RegH(r) => if w == Width::W1 {
                 let i = gpr_index(r) as int;
                 Some((MState { rip: s.rip, gpr: s.gpr.update(i, merge_gprh(s.gpr[i], v)), xmm: s.xmm,
-                    flags: s.flags, mem: s.mem, wr: s.wr }, seq![]))
+                    flags: s.flags, mem: s.mem, wr: s.wr, df: s.df }, seq![]))
             } else { None },
             Opnd::Mem(m) => {
                 let a = ea(s, m, next);

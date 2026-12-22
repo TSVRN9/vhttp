@@ -8,7 +8,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Memory is `mem` at `[base, base + mem.len())`, of which the offsets `[wlo, whi)` are writable.
-pub struct XState { pub rip: u64, pub gpr: [u64; 16], pub xmm: [u128; 16], pub flags: Flags, pub base: u64,
+pub struct XState { pub rip: u64, pub gpr: [u64; 16], pub xmm: [u128; 16], pub flags: Flags, pub df: bool, pub base: u64,
     pub mem: Vec<u8>, pub wlo: usize, pub whi: usize }
 
 impl XState {
@@ -18,7 +18,7 @@ impl XState {
 
     pub open spec fn view(&self) -> MState {
         MState {
-            rip: self.rip, gpr: self.gpr@, xmm: self.xmm@, flags: self.flags,
+            rip: self.rip, gpr: self.gpr@, xmm: self.xmm@, flags: self.flags, df: self.df,
             mem: Map::new(Set::range(self.base, (self.base + self.mem@.len()) as u64), |a: u64| self.mem@[a - self.base]),
             wr: Set::range((self.base + self.wlo) as u64, (self.base + self.whi) as u64),
         }

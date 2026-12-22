@@ -21,7 +21,7 @@ pub open spec fn doit_sse(op: Sse, ps: PsKind) -> bool {
         Sse::Pshufd | Sse::Pshuflw | Sse::Pshufhw | Sse::Pinsrw | Sse::Pmovmskb => true, // PSHUFD, PSHUFLW, PSHUFHW, PINSRW, PMOVMSKB
         Sse::PsImm => doit_ps(ps),
         Sse::Movsd | Sse::Movupd | Sse::Xorpd => false, // not named (MOVSD is the string form; no MOVUPD, XORPD)
-        _ => false, // the last row of `isa::Sse`, not yet read against the table: false is the safe side
+        _ => false, // the last row of `isa::Sse`, not yet read against the table: false leaks all their operands (`data_operands`)
     }
 }
 
@@ -54,7 +54,7 @@ pub open spec fn doit(i: Instr) -> bool {
         Instr::RepMovs { w } => !(w is W8 || w is W16), // REP_MOVSB, REP_MOVSD, REP_MOVSW (no REP_MOVSQ)
         Instr::RepStos { .. } => false, // leaves the table (Intel document 370550-001 §3.1.3)
         Instr::Xchg { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2
-            | Instr::Nop | Instr::Syscall => false,
+            | Instr::Nop | Instr::Syscall | Instr::Cld | Instr::Std => false,
         Instr::Scan { .. } | Instr::Conv { .. } | Instr::Cwd { .. } | Instr::Atomic { .. } => false, // BSF, BSR, XADD are off the table; the others are not yet read against it
     }
 }
@@ -64,9 +64,24 @@ pub open spec fn rv(s: MState, o: Opnd, w: Width) -> u64 {
     match read_opnd(s, o, w, s.rip) { Some((v, _)) => v, None => 0 }
 }
 
-pub open spec fn xv(s: MState, o: Opnd) -> Seq<u64> {
+/// The bytes an SSE form reads from a memory source (SDM Vol. 2, each form's page).
+pub open spec fn sse_src(op: Sse) -> nat {
+    match op {
+        Sse::Pinsrw => 2,
+        Sse::Movd | Sse::Movss => 4,
+        Sse::Movq | Sse::Movsd | Sse::Movlps => 8,
+        _ => 16,
+    }
+}
+
+/// `o` in full, low half first: an XMM register, or the `n` bytes a memory operand holds.
+pub open spec fn xv(s: MState, o: Opnd, n: nat) -> Seq<u64> {
     match o {
         Opnd::Xmm(y) => seq![(s.xmm[y as int] as nat % 0x1_0000_0000_0000_0000) as u64, (s.xmm[y as int] as nat / 0x1_0000_0000_0000_0000) as u64],
+        Opnd::Mem(m) => {
+            let v = le_bytes(s.mem, ea(s, m, s.rip), n);
+            seq![(v % 0x1_0000_0000_0000_0000) as u64, (v / 0x1_0000_0000_0000_0000) as u64]
+        },
         _ => seq![rv(s, o, Width::W8)],
     }
 }
@@ -98,8 +113,13 @@ pub open spec fn data_operands(i: Instr, s: MState) -> Seq<u64> {
         Instr::Xchg { w, a, b } => seq![rv(s, a, w), rv(s, Opnd::Reg(b), w)],
         Instr::Push { src } => seq![rv(s, src, Width::W8)],
         Instr::Call { t: Target::Ind(o) } | Instr::Jmp { t: Target::Ind(o) } => seq![rv(s, o, Width::W8)],
-        Instr::Sse { dst, src, .. } => xv(s, dst) + xv(s, src),
-        Instr::RepMovs { .. } => seq![s.gpr[1]],
+        // a store's old destination is not an input
+        Instr::Sse { op, dst, src, .. } => (if dst is Mem { seq![] } else { xv(s, dst, 16) }) + xv(s, src, sse_src(op)),
+        // off the list means the moved data may matter too, so it leaks with the count
+        Instr::RepMovs { w } => seq![s.gpr[1]] + Seq::new(s.gpr[1] as nat, |k: int| {
+            let d = k * width_bytes(w);
+            le_bytes(s.mem, wrap(if s.df { s.gpr[6] - d } else { s.gpr[6] + d }), width_bytes(w)) as u64
+        }),
         Instr::RepStos { .. } => seq![s.gpr[0], s.gpr[1]],
         // the branch's direction, which the predictor records even when the target is the fall-through
         Instr::Jcc { c, .. } => seq![jcc_dir(cond(c, s.flags))],
