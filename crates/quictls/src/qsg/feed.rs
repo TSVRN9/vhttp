@@ -22,6 +22,8 @@ use super::*;
 use byteq::budget::{tick, Budget};
 use tls::api_spec::SpecTls;
 #[cfg(verus_keep_ghost)]
+use tls::api_spec::tls_next;
+#[cfg(verus_keep_ghost)]
 use crate::glue::{level_kind, level_rank};
 use crate::glue::MAX_FEED;
 #[cfg(verus_keep_ghost)]
@@ -233,7 +235,7 @@ pub proof fn lemma_feed_refusal_ok(
     requires
         spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..w }),
-        v1.tls == (SpecTls { hs: spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).0, ..w.tls }),
+        v1.tls == tls_next(w.tls, l, data, rand),
         allowed_qs_apply_err(v1, dv, code),
     ensures
         allowed_qs_feed_err(w, v1.tls.hs, w.tls.cfg, w.tls.tp, l, data, rand, code),
@@ -460,11 +462,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             qsg_batch_ok(final(self).view()),
-            final(self).view().tls == (SpecTls {
-                hs: spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@,
-                    r.tls@).0,
-                ..old(self).view().tls
-            }),
+            final(self).view().tls == tls_next(old(self).view().tls, l, data@, r.tls@),
             res.1.wf(),
             res.1@.len() <= EV_CAP,
             tls_send_bytes(tls_events(res.1@)) <= send_max(l),
@@ -562,10 +560,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
-            old(self).view().tls == (SpecTls {
-                hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).0,
-                ..v0.tls
-            }),
+            old(self).view().tls == tls_next(v0.tls, l, data, rt),
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 == Err::<Seq<SpecTlsEvent>, u64>(code),
             v0.h3s.conn.v_phase_spec() is Open,
             was ==> l is OneRtt,
@@ -600,10 +595,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.ready(tls_events(ev@)),
             qsg_batch_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
-            old(self).view().tls == (SpecTls {
-                hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, r.tls@).0,
-                ..v0.tls
-            }),
+            old(self).view().tls == tls_next(v0.tls, l, data, r.tls@),
             spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, r.tls@).1 == Ok::<Seq<SpecTlsEvent>, u64>(
                 tls_events(ev@),
             ),

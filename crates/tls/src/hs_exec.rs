@@ -920,7 +920,9 @@ impl<'a> ServerHandshake<'a> {
             self.tp_view().len() <= 1024,
             spec_hs_inv(self@),
             self.mem_len() <= 0x3_1400,
+            crate::send_bound::send_cfg_ok(self.cfg_view(), self.tp_view()),
     {
+        self.cfg.lemma_caps();
     }
 
     /// Bytes left at `level` that no expected message will consume (RFC 9001 §4.1.3, 4c).
@@ -4107,83 +4109,6 @@ impl<'a> ServerHandshake<'a> {
 }
 
 // ---- twin end
-
-impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
-    open spec fn view(&self) -> crate::api_spec::SpecTls {
-        crate::api_spec::SpecTls { hs: View::view(self), cfg: self.cfg_view(), tp: self.tp_view() }
-    }
-
-    open spec fn wf(&self) -> bool {
-        ServerHandshake::wf(self)
-    }
-
-    open spec fn mem_len(&self) -> nat {
-        ServerHandshake::mem_len(self)
-    }
-
-    proof fn lemma_wf(&self) {
-        ServerHandshake::lemma_wf(self);
-        crate::api::lemma_mem_tls_parts();
-    }
-
-    fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
-        proof {
-            crate::api::lemma_tls_cost_values();
-        }
-        ServerHandshake::new_b(cfg, local_tp, Tracked(b))
-    }
-
-    fn on_crypto(
-        &mut self,
-        level: Level,
-        data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
-        Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Result<(), u64>, CapVec<TlsEvent>))
-        ensures
-            r.0 matches Err(e) ==> crate::api::allowed_tls_err(
-                old(self).cfg_view(),
-                old(self).tp_view(),
-                View::view(old(self)),
-                level,
-                data@,
-                rand@,
-                e,
-            ),
-    {
-        proof {
-            self.cfg.lemma_caps();
-            assert forall|i: int| 0 <= i < self.cfg@.len() implies chain_wf(#[trigger] self.cfg@[i]) && chain_capped(
-                self.cfg@[i].der,
-            ) by {}
-            crate::send_bound::theorem_send_bound(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
-            crate::send_bound::theorem_params_fit(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
-            crate::send_bound::theorem_send_pot(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
-            crate::rfc_scope::theorem_tls_err_in_scope(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
-        }
-        let r = self.on_crypto_cv_b(level, data, rand, Tracked(b));
-        proof {
-            assert(crate::api::tls_events(r.1@) =~= crate::flight_s::evs_view(r.1@));
-            assert(Seq::<SpecTlsEvent>::empty() + crate::api::tls_events(r.1@) =~= crate::api::tls_events(r.1@));
-        }
-        r
-    }
-
-    fn pending(&self, level: Level) -> (r: bool) {
-        ServerHandshake::pending(self, level)
-    }
-
-    fn tp_held(&self) -> (r: Option<(&[u8], usize)>) {
-        ServerHandshake::tp_held(self)
-    }
-
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
-        proof {
-            crate::api::lemma_tls_cost_values();
-        }
-        tick(Tracked(b), 0x100);
-    }
-}
 
 } // verus!
 

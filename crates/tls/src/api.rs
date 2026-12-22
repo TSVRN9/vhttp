@@ -179,6 +179,7 @@ pub open spec fn tls_start(v: SpecTls, cfg: Seq<SpecCertChain>, tp: Seq<u8>) -> 
     &&& v.hs.handshake.len() == 0
     &&& v.cfg == cfg
     &&& v.tp == tp
+    &&& v.wire == crate::rfc8446::wire_start()
 }
 
 pub trait TlsApi<'a>: Sized {
@@ -194,6 +195,8 @@ pub trait TlsApi<'a>: Sized {
             self.wf(),
         ensures
             self.mem_len() <= mem_tls(),
+            // Clause C: all that was received, sent and derived so far is what RFC 8446 asks of this server.
+            crate::rfc8446::rfc8446_server(self.view().cfg, self.view().tp, self.view().wire),
     ;
 
     fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self)
@@ -344,12 +347,13 @@ pub proof fn sat_TlsApi(
         err: 0,
     };
     let (s2, res) = spec_on_crypto(old.cfg, old.tp, old.hs, level, data, rand);
-    let new = SpecTls { hs: s2, ..old };
+    let new = tls_next(old, level, data, rand);
+    let wire = crate::rfc8446::wire_start();
     match res {
-        Err(e) => (SpecTls { hs: s0, cfg, tp }, new, Err::<(), u64>(e), Seq::empty()),
+        Err(e) => (SpecTls { hs: s0, cfg, tp, wire }, new, Err::<(), u64>(e), Seq::empty()),
         Ok(evs) => {
             assert(Seq::<SpecTlsEvent>::empty() + evs =~= evs);
-            (SpecTls { hs: s0, cfg, tp }, new, Ok::<(), u64>(()), evs)
+            (SpecTls { hs: s0, cfg, tp, wire }, new, Ok::<(), u64>(()), evs)
         },
     }
 }

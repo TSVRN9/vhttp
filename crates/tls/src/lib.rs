@@ -22,6 +22,7 @@ pub mod hkdf_label;
 pub mod hs_exec;
 pub mod negotiate;
 pub mod pl;
+pub mod recorded;
 pub mod rfc_scope;
 pub mod rfc8446;
 pub mod rfc8446_hello;

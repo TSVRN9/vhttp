@@ -21,7 +21,7 @@ use quictls::qsg::QuicServerG;
 use quic::conn::Connection;
 use quic::h3s_glue::H3ServerG;
 use h3::conn::H3Conn;
-use tls::hs_exec::ServerHandshake;
+use tls::recorded::TlsServer;
 use vstd::prelude::Tracked;
 use std::sync::OnceLock;
 use tls::codes::HRR_RANDOM;
@@ -115,7 +115,7 @@ fn open(out: &[u8]) -> Vec<Frame> {
     open_pkts(out).into_iter().flat_map(|p| p.frames).collect()
 }
 
-type QuicServer = QuicServerG<'static, Connection, ServerHandshake<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
+type QuicServer = QuicServerG<'static, Connection, TlsServer<'static>, H3Conn, H3ServerG<Connection, H3Conn>>;
 fn backlog(s: &QuicServer) -> bool {
     s.has_backlog(Tracked::assume_new())
 }

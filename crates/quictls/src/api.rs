@@ -249,6 +249,8 @@ pub trait QuicServerApi<'a>: Sized {
             // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads; it holds
             // RFC 9000 §9.5 over every datagram sent (`quic::api_spec::cid_hist::cid_reuse_ok`).
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
+            // Clause C: the TLS handshake over what TLS was fed, sent and derived so far is RFC 8446's (tls::rfc8446).
+            tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
     ;
 
     /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).

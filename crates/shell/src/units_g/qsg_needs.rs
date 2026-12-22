@@ -25,12 +25,12 @@ use h3::conn::H3Conn;
 use quic::conn::Connection;
 use quic::h3s_glue::H3ServerG;
 use quictls::qsg::QuicServerG;
-use tls::hs_exec::ServerHandshake;
+use tls::recorded::TlsServer;
 
 verus! {
 
 /// The shipped connection: the generic glue at the real connection, TLS, HTTP/3 and h3-over-QUIC implementations.
-pub type Shipped<'a> = QuicServerG<'a, Connection, ServerHandshake<'a>, H3Conn, H3ServerG<Connection, H3Conn>>;
+pub type Shipped<'a> = QuicServerG<'a, Connection, TlsServer<'a>, H3Conn, H3ServerG<Connection, H3Conn>>;
 
 /// The shipped units (`os`'s binary runs `Server<'a, ShippedUnits<'a>>`).
 pub type ShippedUnits<'a> = super::ShellUnits<'a, Shipped<'a>>;

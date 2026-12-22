@@ -1,9 +1,9 @@
 //! `QuicServerG<'a, C, T, H, S>` (fill QT-7, `impl QuicServerApi`): one QUIC+TLS+HTTP/3 connection over any
 //! `H3ServerApi` (the connection's and h3's only door) and any `TlsApi`. `C` and `H` are the connection and h3 types
 //! `S` is built over; the glue never names them (ruling QSG-R1: they stay as parameters, so the shell's
-//! instantiation reads `QuicServerG<Connection, ServerHandshake, H3Conn, H3ServerG<Connection, H3Conn>>`).
+//! instantiation reads `QuicServerG<Connection, TlsServer, H3Conn, H3ServerG<Connection, H3Conn>>`).
 //!
-//! The fields are legacy `QuicServer`'s, with `S` for `H3Server` and `T` for `ServerHandshake`; the view is
+//! The fields are legacy `QuicServer`'s, with `S` for `H3Server` and `T` for `TlsServer`; the view is
 //! `SpecQuicServer`, and `wf` is the callees' `wf` with the glue's invariant over the view (`inv::qsg_inv`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -136,6 +136,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_events(self.view()) <= qs_events_cap(),
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
+            // Clause C (`TlsApi::lemma_wf`).
+            tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
     {
         self.s.lemma_wf();
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.s.view().conn);

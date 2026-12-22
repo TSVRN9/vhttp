@@ -155,6 +155,90 @@ proof fn lemma_cv_msg(f: SpecChFields, c: SpecCertChain, t: Seq<u8>, salt: Seq<u
     lemma_certificate_verify_parse(key_scheme(c.key), sig);
 }
 
+/// The bodies of the Handshake-level messages, as our serializers build them.
+pub open spec fn our_msgs(c: SpecCertChain, tp: Seq<u8>, sig: Seq<u8>, vd: Seq<u8>) -> SpecHsMsgs {
+    let cert = spec_certificate_bytes(c.der);
+    let cv = spec_certificate_verify_bytes(key_scheme(c.key), sig);
+    let fin = spec_finished_bytes(vd);
+    SpecHsMsgs {
+        ee: spec_vec_bytes(
+            0xffff,
+            spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@))) + spec_ext_bytes(
+                EXT_QUIC_TRANSPORT_PARAMETERS,
+                tp,
+            ),
+        ),
+        after_ee: cert + cv + fin,
+        cert: spec_vec_bytes(255, seq![]) + spec_vec_bytes(0xff_ffff, spec_cert_entries_bytes(c.der)),
+        after_cert: cv + fin,
+        cv: spec_be_bytes(key_scheme(c.key) as nat, 2) + spec_vec_bytes(0xffff, sig),
+        after_cv: fin,
+        fin: vd,
+    }
+}
+
+/// The Handshake-level messages over the transcript `t1`, each read back with the content asked for.
+#[verifier::spinoff_prover]
+proof fn lemma_our_msgs(c: SpecCertChain, tp: Seq<u8>, f: SpecChFields, t1: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>, base: Seq<u8>)
+    requires
+        tp.len() <= 1024,
+        chain_wf(c),
+        spec_find(rfc_ch_exts(f), EXT_ALPN) is Some,
+        spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+        rfc_ch_sig_algs(rfc_ch_exts(f)).contains(key_scheme(c.key)),
+        spec_cv_signature(
+            c.key,
+            spec_sha256(t1 + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der)),
+            salt,
+        ) == Some(sig),
+    ensures
+        ({
+            let ee = spec_encrypted_extensions_bytes(tp);
+            let cert = spec_certificate_bytes(c.der);
+            let cv = spec_certificate_verify_bytes(key_scheme(c.key), sig);
+            let t3 = t1 + ee + cert + cv;
+            let vd = spec_verify_data(base, t3);
+            let fin = spec_finished_bytes(vd);
+            let tx = ee + cert + cv + fin;
+            let m = our_msgs(c, tp, sig, vd);
+            &&& m.fin == vd
+            &&& rfc_handshake_msgs(tx, m)
+            &&& rfc_ee_content(m.ee, f, tp)
+            &&& rfc_cert_content(m.cert, c)
+            &&& rfc_cv_content(m.cv, f, c, t1 + upto(tx, m.after_cert), salt)
+            &&& t1 + upto(tx, m.after_cv) == t3
+            &&& t3 + fin == t1 + tx
+        }),
+{
+    hide(spec_find);
+    hide(spec_sha256);
+    hide(spec_verify_data);
+    hide(spec_cv_signature);
+    hide(spec_hs_bytes);
+    hide(spec_vec_bytes);
+    hide(spec_ext_bytes);
+    hide(spec_cert_entries_bytes);
+    hide(rfc_handshake_msgs);
+    hide(rfc_ee_content);
+    hide(rfc_cert_content);
+    hide(rfc_cv_content);
+    hide(rfc_ch_sig_algs);
+    let ee = spec_encrypted_extensions_bytes(tp);
+    let cert = spec_certificate_bytes(c.der);
+    let cv = spec_certificate_verify_bytes(key_scheme(c.key), sig);
+    let t3 = t1 + ee + cert + cv;
+    let vd = spec_verify_data(base, t3);
+    let fin = spec_finished_bytes(vd);
+    let m = our_msgs(c, tp, sig, vd);
+    lemma_cat4(ee, cert, cv, fin);
+    lemma_cat_t(t1, ee, cert, cv, fin);
+    lemma_ee_msg(tp, f);
+    lemma_cert_msg(c);
+    lemma_cv_msg(f, c, t1 + ee + cert, salt, sig);
+    lemma_body_lens(tp, c.der, key_scheme(c.key), sig, base, t3);
+    lemma_msgs(m.ee, m.cert, m.cv, m.fin);
+}
+
 /// `spec_flight`'s result, its values named as `rfc_flight` names them.
 #[verifier::spinoff_prover]
 proof fn lemma_flight_open(
@@ -231,6 +315,356 @@ proof fn lemma_flight_open(
     reveal(spec_flight);
 }
 
+/// The Handshake-level bytes of our flight over `t1`, `base` being the server's handshake secret.
+pub open spec fn our_tx(c: SpecCertChain, tp: Seq<u8>, t1: Seq<u8>, sig: Seq<u8>, base: Seq<u8>) -> Seq<u8> {
+    let ee = spec_encrypted_extensions_bytes(tp);
+    let cert = spec_certificate_bytes(c.der);
+    let cv = spec_certificate_verify_bytes(key_scheme(c.key), sig);
+    ee + cert + cv + spec_finished_bytes(spec_verify_data(base, t1 + ee + cert + cv))
+}
+
+/// A record with our flight's bytes and secrets shows RFC 8446's flight.
+#[verifier::spinoff_prover]
+proof fn lemma_flight_built(
+    c: SpecCertChain,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    f: SpecChFields,
+    peer: Seq<u8>,
+    sig: Seq<u8>,
+    w: SpecHsWire,
+)
+    requires
+        tp.len() <= 1024,
+        chain_wf(c),
+        w.draw.len() == TLS_RAND_LEN,
+        w.draw.subrange(0, 32) != HRR_RANDOM@,
+        spec_p256_public_key(w.draw.subrange(32, 64)) is Some,
+        spec_p256_ecdh(w.draw.subrange(32, 64), peer) is Some,
+        rfc_ch_sig_algs(rfc_ch_exts(f)).contains(key_scheme(c.key)),
+        spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+        w.peer_tp == spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS),
+        spec_find(rfc_ch_exts(f), EXT_SUPPORTED_VERSIONS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_KEY_SHARE) is Some,
+        spec_find(rfc_ch_exts(f), EXT_ALPN) is Some,
+        f.legacy_session_id.len() <= 32,
+        f.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+        ({
+            let d = w.draw.subrange(32, 64);
+            let sh = spec_server_hello_bytes(
+                w.draw.subrange(0, 32),
+                f.legacy_session_id,
+                SECP256R1,
+                spec_p256_public_key(d)->Some_0,
+            );
+            let t1 = t0 + sh;
+            let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+            let s = rfc_hs_secrets(hs, t1);
+            &&& spec_cv_signature(
+                c.key,
+                spec_sha256(t1 + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der)),
+                w.draw.subrange(64, 96),
+            ) == Some(sig)
+            &&& w.hs == Some(s)
+            &&& w.tx_h == our_tx(c, tp, t1, sig, s.1)
+            &&& w.ap == Some(rfc_ap_secrets(hs, t1 + w.tx_h))
+        }),
+    ensures
+        ({
+            let d = w.draw.subrange(32, 64);
+            let sh = spec_server_hello_bytes(
+                w.draw.subrange(0, 32),
+                f.legacy_session_id,
+                SECP256R1,
+                spec_p256_public_key(d)->Some_0,
+            );
+            let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+            exists|m: SpecHsMsgs| #[trigger]
+                rfc_flight(
+                    c,
+                    tp,
+                    w,
+                    sh,
+                    t0,
+                    f,
+                    peer,
+                    m,
+                    spec_verify_data(rfc_hs_secrets(hs, t0 + sh).0, t0 + sh + w.tx_h),
+                )
+        }),
+{
+    hide(spec_find);
+    hide(spec_sha256);
+    hide(spec_verify_data);
+    hide(spec_handshake_secret);
+    hide(rfc_hs_secrets);
+    hide(rfc_ap_secrets);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(our_msgs);
+    hide(upto);
+    hide(chain_wf);
+    hide(rfc_server_hello_msg);
+    hide(rfc_handshake_msgs);
+    hide(rfc_ee_content);
+    hide(rfc_cert_content);
+    hide(rfc_cv_content);
+    hide(rfc_ch_sig_algs);
+    let d = w.draw.subrange(32, 64);
+    let pk = spec_p256_public_key(d)->Some_0;
+    let sh = spec_server_hello_bytes(w.draw.subrange(0, 32), f.legacy_session_id, SECP256R1, pk);
+    let t1 = t0 + sh;
+    let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+    let base = rfc_hs_secrets(hs, t1).1;
+    let t3 = t1 + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der)
+        + spec_certificate_verify_bytes(key_scheme(c.key), sig);
+    crate::flight_s::lemma_pk_len(d);
+    lemma_sh_msg(w.draw.subrange(0, 32), pk, f);
+    lemma_our_msgs(c, tp, f, t1, w.draw.subrange(64, 96), sig, base);
+    let m = our_msgs(c, tp, sig, spec_verify_data(base, t3));
+    let vd = spec_verify_data(rfc_hs_secrets(hs, t1).0, t1 + w.tx_h);
+    assert(rfc_flight(c, tp, w, sh, t0, f, peer, m, vd));
+}
+
+/// `rfc_flight_sent` from its witnesses.
+proof fn lemma_sent_intro(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    w: SpecHsWire,
+    hello: Seq<u8>,
+    t0: Seq<u8>,
+    f: SpecChFields,
+    vd: Seq<u8>,
+    i: int,
+    peer: Seq<u8>,
+)
+    requires
+        rfc_flight_chain(cfg, f, i),
+        rfc_p256_offer(f, peer),
+        exists|m: SpecHsMsgs| #[trigger] rfc_flight(cfg[i], tp, w, hello, t0, f, peer, m, vd),
+    ensures
+        rfc_flight_sent(cfg, tp, w, hello, t0, f, vd),
+{
+    hide(rfc_flight_chain);
+    hide(rfc_p256_offer);
+    hide(rfc_flight);
+    reveal(rfc_flight_sent);
+}
+
+/// `lemma_flight_built` for a chain RFC 8446 picks and a P-256 share offered: the flight was sent.
+#[verifier::spinoff_prover]
+proof fn lemma_flight_shown(
+    cfg: Seq<SpecCertChain>,
+    i: int,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    f: SpecChFields,
+    peer: Seq<u8>,
+    sig: Seq<u8>,
+    w: SpecHsWire,
+)
+    requires
+        rfc_flight_chain(cfg, f, i),
+        send_cfg_ok(cfg, tp),
+        rfc_p256_offer(f, peer),
+        w.draw.len() == TLS_RAND_LEN,
+        w.draw.subrange(0, 32) != HRR_RANDOM@,
+        spec_p256_public_key(w.draw.subrange(32, 64)) is Some,
+        spec_p256_ecdh(w.draw.subrange(32, 64), peer) is Some,
+        spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+        w.peer_tp == spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS),
+        spec_find(rfc_ch_exts(f), EXT_SUPPORTED_VERSIONS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_KEY_SHARE) is Some,
+        spec_find(rfc_ch_exts(f), EXT_ALPN) is Some,
+        f.legacy_session_id.len() <= 32,
+        f.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+        ({
+            let d = w.draw.subrange(32, 64);
+            let sh = spec_server_hello_bytes(
+                w.draw.subrange(0, 32),
+                f.legacy_session_id,
+                SECP256R1,
+                spec_p256_public_key(d)->Some_0,
+            );
+            let t1 = t0 + sh;
+            let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+            let s = rfc_hs_secrets(hs, t1);
+            &&& spec_cv_signature(
+                cfg[i].key,
+                spec_sha256(t1 + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(cfg[i].der)),
+                w.draw.subrange(64, 96),
+            ) == Some(sig)
+            &&& w.hs == Some(s)
+            &&& w.tx_h == our_tx(cfg[i], tp, t1, sig, s.1)
+            &&& w.ap == Some(rfc_ap_secrets(hs, t1 + w.tx_h))
+        }),
+    ensures
+        ({
+            let d = w.draw.subrange(32, 64);
+            let sh = spec_server_hello_bytes(
+                w.draw.subrange(0, 32),
+                f.legacy_session_id,
+                SECP256R1,
+                spec_p256_public_key(d)->Some_0,
+            );
+            let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+            rfc_flight_sent(
+                cfg,
+                tp,
+                w,
+                sh,
+                t0,
+                f,
+                spec_verify_data(rfc_hs_secrets(hs, t0 + sh).0, t0 + sh + w.tx_h),
+            )
+        }),
+{
+    hide(spec_find);
+    hide(spec_sha256);
+    hide(spec_verify_data);
+    hide(spec_handshake_secret);
+    hide(rfc_hs_secrets);
+    hide(rfc_ap_secrets);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(our_tx);
+    hide(chain_wf);
+    hide(rfc_flight);
+    hide(rfc_flight_chain);
+    hide(rfc_ch_sig_algs);
+    hide(rfc_p256_offer);
+    hide(send_cfg_ok);
+    hide(rfc_ch_exts);
+    hide(key_scheme);
+    lemma_chain_facts(cfg, tp, f, i);
+    lemma_flight_built(cfg[i], tp, t0, f, peer, sig, w);
+    let d = w.draw.subrange(32, 64);
+    let sh = spec_server_hello_bytes(
+        w.draw.subrange(0, 32),
+        f.legacy_session_id,
+        SECP256R1,
+        spec_p256_public_key(d)->Some_0,
+    );
+    let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+    let vd = spec_verify_data(rfc_hs_secrets(hs, t0 + sh).0, t0 + sh + w.tx_h);
+    lemma_sent_intro(cfg, tp, w, sh, t0, f, vd, i, peer);
+}
+
+/// What RFC 8446's choice of a chain says of the chain chosen.
+proof fn lemma_chain_facts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, f: SpecChFields, i: int)
+    requires
+        rfc_flight_chain(cfg, f, i),
+        send_cfg_ok(cfg, tp),
+    ensures
+        0 <= i < cfg.len(),
+        chain_wf(cfg[i]),
+        tp.len() <= 1024,
+        rfc_ch_sig_algs(rfc_ch_exts(f)).contains(key_scheme(cfg[i].key)),
+{
+    hide(rfc_ch_sig_algs);
+    hide(rfc_ch_cert_sig_algs);
+    hide(chain_wf);
+}
+
+/// The record after `spec_flight`'s events: the bytes sent and the secrets, named as `lemma_flight_built` asks.
+#[verifier::spinoff_prover]
+proof fn lemma_flight_wire(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    ch: SpecClientHello,
+    chain: nat,
+    share: nat,
+    rand: Seq<u8>,
+    w0: SpecHsWire,
+)
+    requires
+        spec_flight(cfg, tp, t0, ch, chain, key_scheme(cfg[chain as int].key), share, rand) is Ok,
+        w0.tx_h.len() == 0,
+    ensures
+        ({
+            let c = cfg[chain as int];
+            let fl = spec_flight(cfg, tp, t0, ch, chain, key_scheme(c.key), share, rand)->Ok_0;
+            let w = wire_events(w0, fl.events);
+            let d = rand.subrange(32, 64);
+            let peer = ch.key_shares.unwrap()[share as int].key_exchange;
+            let sh = spec_server_hello_bytes(
+                rand.subrange(0, 32),
+                ch.legacy_session_id,
+                SECP256R1,
+                spec_p256_public_key(d)->Some_0,
+            );
+            let t1 = t0 + sh;
+            let hs = spec_handshake_secret(spec_p256_ecdh(d, peer)->Some_0);
+            let s = rfc_hs_secrets(hs, t1);
+            let sig = spec_cv_signature(
+                c.key,
+                spec_sha256(t1 + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der)),
+                rand.subrange(64, 96),
+            );
+            let tx = our_tx(c, tp, t1, sig->Some_0, s.1);
+            &&& rand.subrange(0, 32) != HRR_RANDOM@
+            &&& spec_p256_public_key(d) is Some
+            &&& spec_p256_ecdh(d, peer) is Some
+            &&& sig is Some
+            &&& fl.client_vd == spec_verify_data(s.0, t1 + tx)
+            &&& w == (SpecHsWire {
+                tx_i: w0.tx_i + sh,
+                tx_h: tx,
+                hs: Some(s),
+                ap: Some(rfc_ap_secrets(hs, t1 + tx)),
+                peer_tp: Some(ch.transport_params),
+                ..w0
+            })
+        }),
+{
+    hide(spec_sha256);
+    hide(spec_derive_secret);
+    hide(spec_verify_data);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(rfc_hs_secrets);
+    hide(rfc_ap_secrets);
+    hide(wire_events);
+    let c = cfg[chain as int];
+    let scheme = key_scheme(c.key);
+    lemma_flight_open(cfg, tp, t0, ch, chain, scheme, share, rand);
+    let d = rand.subrange(32, 64);
+    let sh = spec_server_hello_bytes(
+        rand.subrange(0, 32),
+        ch.legacy_session_id,
+        SECP256R1,
+        spec_p256_public_key(d)->Some_0,
+    );
+    let t1 = t0 + sh;
+    let hs = spec_handshake_secret(spec_p256_ecdh(d, ch.key_shares.unwrap()[share as int].key_exchange)->Some_0);
+    let s = rfc_hs_secrets(hs, t1);
+    let ee = spec_encrypted_extensions_bytes(tp);
+    let cert = spec_certificate_bytes(c.der);
+    let sig = spec_cv_signature(c.key, spec_sha256(t1 + ee + cert), rand.subrange(64, 96))->Some_0;
+    let cv = spec_certificate_verify_bytes(scheme, sig);
+    let fin = spec_finished_bytes(spec_verify_data(s.1, t1 + ee + cert + cv));
+    lemma_cat_t(t1, ee, cert, cv, fin);
+    let tx = ee + cert + cv + fin;
+    lemma_flight_events(w0, ch.transport_params, sh, s, tx, rfc_ap_secrets(hs, t1 + tx));
+}
+
 /// The flight `spec_flight` computes is RFC 8446's, whatever was received besides the ClientHello `f`.
 #[verifier::spinoff_prover]
 proof fn lemma_flight_rfc(
@@ -276,6 +710,8 @@ proof fn lemma_flight_rfc(
             ) && w == (SpecHsWire { tx_i: w.tx_i, tx_h: w.tx_h, hs: w.hs, ap: w.ap, peer_tp: w.peer_tp, ..w0 })
         }),
 {
+    hide(send_cfg_ok);
+    hide(rfc_ch_exts);
     hide(spec_find);
     hide(spec_sha256);
     hide(spec_derive_secret);
@@ -286,63 +722,38 @@ proof fn lemma_flight_rfc(
     hide(spec_p256_ecdh);
     hide(spec_cv_signature);
     hide(spec_server_hello_bytes);
-    hide(spec_hs_bytes);
-    hide(spec_vec_bytes);
-    hide(spec_ext_bytes);
-    hide(spec_cert_entries_bytes);
-    hide(rfc_server_hello_msg);
-    hide(rfc_handshake_msgs);
-    hide(rfc_ee_content);
-    hide(rfc_cert_content);
-    hide(rfc_cv_content);
-    hide(rfc_ch_sig_algs);
-    hide(rfc_ch_cert_sig_algs);
-    hide(rfc_p256_offer);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(rfc_hs_secrets);
+    hide(rfc_ap_secrets);
     hide(wire_events);
-    reveal(rfc_flight_sent);
-    lemma_flight_open(cfg, tp, t0, ch, chain, scheme, share, rand);
+    hide(our_tx);
+    hide(chain_wf);
+    hide(key_scheme);
+    hide(rfc_flight_chain);
+    hide(rfc_ch_sig_algs);
+    hide(rfc_p256_offer);
+    lemma_chain_facts(cfg, tp, f, chain as int);
+    lemma_flight_wire(cfg, tp, t0, ch, chain, share, rand, w0);
     let c = cfg[chain as int];
     let fl = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0;
     let w = wire_events(w0, fl.events);
     let peer = ch.key_shares.unwrap()[share as int].key_exchange;
-    let random = rand.subrange(0, 32);
     let d = rand.subrange(32, 64);
-    let salt = rand.subrange(64, 96);
-    let pk = spec_p256_public_key(d)->Some_0;
-    let z = spec_p256_ecdh(d, peer)->Some_0;
-    let sh = spec_server_hello_bytes(random, ch.legacy_session_id, SECP256R1, pk);
-    let t1 = t0 + sh;
-    let hs = spec_handshake_secret(z);
-    let eeb = spec_vec_bytes(
-        0xffff,
-        spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@))) + spec_ext_bytes(
-            EXT_QUIC_TRANSPORT_PARAMETERS,
-            tp,
-        ),
+    let sh = spec_server_hello_bytes(
+        rand.subrange(0, 32),
+        ch.legacy_session_id,
+        SECP256R1,
+        spec_p256_public_key(d)->Some_0,
     );
-    let cb = spec_vec_bytes(255, seq![]) + spec_vec_bytes(0xff_ffff, spec_cert_entries_bytes(c.der));
-    let ee = spec_encrypted_extensions_bytes(tp);
-    let cert = spec_certificate_bytes(c.der);
-    let t2 = t1 + ee + cert;
-    let sig = spec_cv_signature(c.key, spec_sha256(t2), salt)->Some_0;
-    let vb = spec_be_bytes(scheme as nat, 2) + spec_vec_bytes(0xffff, sig);
-    let cv = spec_certificate_verify_bytes(scheme, sig);
-    let t3 = t2 + cv;
-    let fb = spec_verify_data(rfc_hs_secrets(hs, t1).1, t3);
-    let fin = spec_finished_bytes(fb);
-    let tx = ee + cert + cv + fin;
-    lemma_cat4(ee, cert, cv, fin);
-    lemma_cat_t(t1, ee, cert, cv, fin);
-    crate::flight_s::lemma_pk_len(d);
-    lemma_sh_msg(random, pk, f);
-    lemma_ee_msg(tp, f);
-    lemma_cert_msg(c);
-    lemma_cv_msg(f, c, t2, salt, sig);
-    lemma_body_lens(tp, c.der, scheme, sig, rfc_hs_secrets(hs, t1).1, t3);
-    lemma_msgs(eeb, cb, vb, fb);
-    lemma_flight_events(w0, ch.transport_params, sh, rfc_hs_secrets(hs, t1), tx, rfc_ap_secrets(hs, t1 + tx));
-    let m = SpecHsMsgs { ee: eeb, after_ee: cert + cv + fin, cert: cb, after_cert: cv + fin, cv: vb, after_cv: fin, fin: fb };
-    assert(rfc_flight(c, tp, w, sh, t0, f, peer, m, fl.client_vd));
+    let sig = spec_cv_signature(
+        c.key,
+        spec_sha256(t0 + sh + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der)),
+        rand.subrange(64, 96),
+    )->Some_0;
+    lemma_flight_shown(cfg, chain as int, tp, t0, f, peer, sig, w);
     assert(w0.tx_i + sh == w.tx_i);
 }
 
@@ -639,6 +1050,54 @@ proof fn lemma_answered_more(
     }
 }
 
+/// `lemma_answered_rfc` for a first ClientHello answered outright.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_first(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
+    requires
+        wire_answered(cfg, tp, w, vd, used),
+        rfc_client_finished(w, vd, w.rx_i.len() > used),
+        !rfc_needs_retry(rfc_ch_fields(w.rx_i.take(rfc_next_message(w.rx_i, HT_CLIENT_HELLO)->Ok_0->Some_0 as int).skip(4))->Some_0),
+    ensures
+        rfc8446_server(cfg, tp, w),
+{
+    hide(rfc_next_message);
+    hide(rfc_hello_refused);
+    hide(rfc_needs_retry);
+    hide(rfc_ch_fields);
+    hide(rfc_second_hello_changed);
+    hide(rfc_hello_retry);
+    hide(rfc_client_finished);
+    hide(rfc_awaits_hello);
+    hide(rfc_no_flight);
+    hide(spec_message_hash);
+    reveal(wire_answered);
+    reveal(rfc8446_server);
+}
+
+/// `lemma_answered_rfc` for a second ClientHello.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_second(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
+    requires
+        wire_answered(cfg, tp, w, vd, used),
+        rfc_client_finished(w, vd, w.rx_i.len() > used),
+        rfc_needs_retry(rfc_ch_fields(w.rx_i.take(rfc_next_message(w.rx_i, HT_CLIENT_HELLO)->Ok_0->Some_0 as int).skip(4))->Some_0),
+    ensures
+        rfc8446_server(cfg, tp, w),
+{
+    hide(rfc_next_message);
+    hide(rfc_hello_refused);
+    hide(rfc_needs_retry);
+    hide(rfc_ch_fields);
+    hide(rfc_second_hello_changed);
+    hide(rfc_hello_retry);
+    hide(rfc_client_finished);
+    hide(rfc_awaits_hello);
+    hide(rfc_no_flight);
+    hide(spec_message_hash);
+    reveal(wire_answered);
+    reveal(rfc8446_server);
+}
+
 /// An answered handshake whose Finished part holds is RFC 8446's.
 proof fn lemma_answered_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
     requires
@@ -647,15 +1106,12 @@ proof fn lemma_answered_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire,
     ensures
         rfc8446_server(cfg, tp, w),
 {
-    hide(rfc_hello_refused);
-    hide(rfc_needs_retry);
-    hide(rfc_ch_fields);
-    hide(rfc_second_hello_changed);
-    hide(rfc_hello_retry);
-    hide(rfc_client_finished);
-    hide(spec_message_hash);
-    reveal(wire_answered);
-    reveal(rfc8446_server);
+    let n = rfc_next_message(w.rx_i, HT_CLIENT_HELLO)->Ok_0->Some_0;
+    if rfc_needs_retry(rfc_ch_fields(w.rx_i.take(n as int).skip(4))->Some_0) {
+        lemma_answered_second(cfg, tp, w, vd, used);
+    } else {
+        lemma_answered_first(cfg, tp, w, vd, used);
+    }
 }
 
 // =============================================================================
@@ -688,9 +1144,9 @@ proof fn lemma_first_refused(
     hide(rfc_hello_refused);
     hide(rfc_needs_retry);
     hide(rfc_ch_fields);
+    hide(rfc_server_flight_abort);
     hide(rfc_flight_chain);
     hide(rfc_p256_offer);
-    hide(rfc_server_flight_abort);
     hide(spec_hello_retry_request_bytes);
     hide(spec_message_hash);
     reveal(rfc8446_server);
@@ -870,6 +1326,68 @@ proof fn lemma_retried_intro(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServer
     lemma_choice_exact(cfg, b1, c1, false);
 }
 
+/// Why a second ClientHello `m2` whose step ends in `e` is refused, as `rfc_after_retry` asks it.
+pub open spec fn second_refusal(cfg: Seq<SpecCertChain>, b1: Seq<u8>, b2: Seq<u8>, w: SpecHsWire, e: u64) -> bool {
+    let f1 = rfc_ch_fields(b1)->Some_0;
+    let changed = rfc_ch_fields(b2) matches Some(f2) && rfc_second_hello_changed(f1, f2);
+    if changed || exists|e2: u64| rfc_hello_refused(cfg, b2, true, e2) {
+        rfc_hello_refused(cfg, b2, true, e) || (changed && e == ALERT_ILLEGAL_PARAMETER)
+    } else {
+        rfc_ch_fields(b2) is Some && rfc_flight_refused(cfg, w, rfc_ch_fields(b2)->Some_0, e)
+    }
+}
+
+/// The step on a second ClientHello ends in `e` only for a reason RFC 8446 gives.
+#[verifier::spinoff_prover]
+proof fn lemma_second_why(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s1: SpecServerHs,
+    b1: Seq<u8>,
+    m2: Seq<u8>,
+    w: SpecHsWire,
+    e: u64,
+)
+    requires
+        s1.phase is HrrSent,
+        send_cfg_ok(cfg, tp),
+        rfc_client_hello(b1) is Ok,
+        s1.ch1 == Some(rfc_client_hello(b1)->Ok_0),
+        s1.ch1_exts == spec_ch_exts(b1),
+        spec_step(cfg, tp, s1, m2, w.draw) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
+    ensures
+        second_refusal(cfg, b1, m2.skip(4), w, e),
+{
+    hide(rfc_client_hello);
+    hide(rfc_negotiate);
+    hide(rfc_hello_refused);
+    hide(rfc_ch_fields);
+    hide(rfc_server_flight_abort);
+    hide(rfc_flight_chain);
+    hide(rfc_p256_offer);
+    hide(rfc_second_hello_changed);
+    hide(spec_hello_retry_request_bytes);
+    hide(spec_ch2_same);
+    hide(spec_ch_exts);
+    reveal(rfc_flight_refused);
+    let c1 = rfc_client_hello(b1)->Ok_0;
+    let b2 = m2.skip(4);
+    lemma_hello_exact(cfg, b2, true);
+    if let Ok(ch) = rfc_client_hello(b2) {
+        lemma_changed_exact(b1, c1, b2, ch);
+        theorem_no_second_hrr(ch, cfg);
+        if let Ok(c) = rfc_negotiate(ch, cfg, true) {
+            lemma_shares_len(b2, ch);
+            lemma_choice_exact(cfg, b2, ch, true);
+            if let Choice::Proceed { chain, scheme, share } = c {
+                if spec_ch2_same(c1, spec_ch_exts(b1), ch, spec_ch_exts(b2)) {
+                    lemma_flight_scope(cfg, tp, s1.transcript + m2, ch, chain as nat, scheme, share as nat, w.draw, e);
+                }
+            }
+        }
+    }
+}
+
 /// The second ClientHello's framing or content is refused.
 #[verifier::spinoff_prover]
 proof fn lemma_second_refused(
@@ -899,40 +1417,20 @@ proof fn lemma_second_refused(
     ensures
         rfc8446_server(cfg, tp, wa),
 {
+    hide(rfc_next_message);
     hide(rfc_client_hello);
     hide(rfc_negotiate);
     hide(rfc_hello_refused);
-    hide(rfc_needs_retry);
     hide(rfc_ch_fields);
-    hide(rfc_flight_chain);
-    hide(rfc_p256_offer);
-    hide(rfc_server_flight_abort);
     hide(rfc_second_hello_changed);
     hide(rfc_hello_retry);
     hide(rfc_answered);
-    hide(spec_ch2_same);
     hide(spec_ch_exts);
     hide(spec_message_hash);
-    reveal(rfc_flight_refused);
+    hide(spec_step);
     let b1 = w.rx_i.take(n1 as int).skip(4);
-    let c1 = rfc_client_hello(b1)->Ok_0;
     if let Ok(Some(n)) = rfc_next_message(s.initial, HT_CLIENT_HELLO) {
-        let m2 = s.initial.take(n as int);
-        let b2 = m2.skip(4);
-        lemma_hello_exact(cfg, b2, true);
-        if let Ok(ch) = rfc_client_hello(b2) {
-            lemma_changed_exact(b1, c1, b2, ch);
-            theorem_no_second_hrr(ch, cfg);
-            if let Ok(c) = rfc_negotiate(ch, cfg, true) {
-                lemma_shares_len(b2, ch);
-                lemma_choice_exact(cfg, b2, ch, true);
-                if let Choice::Proceed { chain, scheme, share } = c {
-                    if spec_ch2_same(c1, spec_ch_exts(b1), ch, spec_ch_exts(b2)) {
-                        lemma_flight_scope(cfg, tp, s.transcript + m2, ch, chain as nat, scheme, share as nat, w.draw, e);
-                    }
-                }
-            }
-        }
+        lemma_second_why(cfg, tp, s1, b1, s.initial.take(n as int), wa, e);
     }
     lemma_retried_intro(cfg, tp, s, w, wa, n1);
 }
@@ -1125,6 +1623,7 @@ pub proof fn lemma_wire_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerH
 }
 
 /// While the second ClientHello is awaited, `v` being `w` or `w` ended by bytes at another level.
+#[verifier::spinoff_prover]
 proof fn lemma_retried_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, w: SpecHsWire, v: SpecHsWire, n: nat)
     requires
         wire_retried(cfg, s, w, n),
@@ -1137,14 +1636,19 @@ proof fn lemma_retried_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs
     ensures
         rfc8446_server(cfg, tp, v),
 {
+    hide(rfc_next_message);
+    hide(send_cfg_ok);
     hide(rfc_client_hello);
     hide(rfc_negotiate);
     hide(rfc_hello_refused);
-    hide(rfc_needs_retry);
     hide(rfc_ch_fields);
     hide(rfc_hello_retry);
     hide(spec_ch_exts);
     hide(spec_message_hash);
+    hide(rfc_answered);
+    hide(rfc_unanswerable);
+    hide(rfc_second_hello_changed);
+    hide(rfc_client_finished);
     lemma_retried_intro(cfg, tp, s, w, v, n);
 }
 

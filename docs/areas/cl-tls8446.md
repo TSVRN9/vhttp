@@ -29,11 +29,11 @@ connection's CRYPTO streams.
 | # | Piece | State |
 |---|---|---|
 | 1 | SHA-1 fallback chain (RFC 8446 §4.2.3, §4.4.2.2): a chain without SHA-1 goes first; RCA | done |
-| 2 | the refusal rules both ways: accepted implies no rule refuses | open |
+| 2 | the refusal rules both ways: accepted implies no rule refuses | done (`rfc8446_hello.rs`) |
 | 3 | grammars of the sent messages, and that ours parse to the required content | grammars and round trips done (`rfc8446_sent.rs`) |
-| 4 | `SpecHsWire`, `rfc8446_server`, its invariant over `spec_on_crypto` | open |
-| 5 | the ghost record in `ServerHandshake`; `tls_step`, `lemma_wf` | open |
-| 6 | quictls: `QuicServerApi::lemma_wf`, received bytes are the CRYPTO streams' | open |
+| 4 | `SpecHsWire`, `rfc8446_server`, its invariant over `spec_on_crypto` | done (`rfc8446.rs`, `rfc8446_inv.rs`) |
+| 5 | the ghost record beside `ServerHandshake`; `tls_step`, `lemma_wf`; `QuicServerApi::lemma_wf` re-exports it | done (`recorded.rs`) |
+| 6 | quictls: received bytes are the CRYPTO streams' prefixes; no open connection has bytes TLS left unread | open |
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | open |
 
 ## Decisions
@@ -43,3 +43,4 @@ connection's CRYPTO streams.
 - Bytes left at Initial or Handshake after its last message, in the call that ends the level, stay unread in TLS; QUIC closes on them
   (RFC 9001 §4.1.3). The statement names them, and piece 6 shows that no open connection has any.
 - Received bytes are named by level, not by call, so the statement does not depend on how the stream was cut.
+- The record is a ghost field of a wrapper, `recorded::TlsServer`, which is the `TlsApi` implementation: the machine itself knows nothing of it.
