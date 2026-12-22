@@ -291,7 +291,7 @@ pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
         < RETRY_THRESHOLD
 }
 
-/// `transmit` on `slot` (aud-s4): at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
+/// `transmit` on `slot`: at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
 /// path's address and recorded with the result `send` gave; nothing else moves.
 pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)

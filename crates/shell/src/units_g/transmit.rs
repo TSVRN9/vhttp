@@ -1,4 +1,4 @@
-//! The transmit unit (aud-s4; UNITS-2): slot `slot`'s datagrams, each sent to its path's address and
+//! The transmit unit (UNITS-2): slot `slot`'s datagrams, each sent to its path's address and
 //! recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send (`polled_out`), at most
 //! `MAX_POLL_DGRAMS` of them by the connection's own measure (`v_poll_left`), so no cap is needed;
 //! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring).

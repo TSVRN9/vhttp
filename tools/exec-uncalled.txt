@@ -17,4 +17,3 @@ quic::RecoveryApi::on_discard	quic::conn discards through `RecSpaces::discard_b`
 quic::RecoveryApi::probe_ok	a query: no step is owed (quic::conn states §6.2.2.1 as `amp_blocked_spec`)
 quic::RecoveryApi::pto_period	a query: no step is owed
 quic::RecoveryApi::set_app_limited	OWED by quic::conn: the window grows while underutilized (RFC 9002 §7.8; carryover owed-app-limited)
-shell::Io::log	the shell logs nothing yet (carryover aud-prod)
