@@ -9,6 +9,8 @@
 //! field in the callee's slot and loses it at the write-back, so the two runs differ there. And a `declassify` leaf's argument
 //! holds no `&mut`: its event would name the location, which the two runs number differently.
 //!
+//! **Not here**: the observed runs `taint_ni` compares. Nothing ties them to `bare` yet (the row's point (f)).
+//!
 //! A root's run is the case of a call (`lemma_lk_body`) from a frame whose locals are the root's `&mut` pointees and which has no slots.
 #[allow(unused_imports)]
 use crate::mir::*;
