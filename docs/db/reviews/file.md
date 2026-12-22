@@ -33,5 +33,14 @@ The fixes, attacked by the same reviewer. `db/guard/tests/{file_meet,sql_owes}.r
 
 A write-back that really fails (ext2 on a loop device whose drive is full) is told to whoever must hear it, in each order of `flush`, `grow`, drop and `Held::open`, and the lost block never comes from the cache.
 
+## What the model found
+
+Both reviewers' lists of what they had not checked named crashes between two file calls. `db/disk-file/src/model.rs` visits them all (`disk/interface.md`, "Names"), and found two faults that nobody had seen:
+
+| | finding | answer |
+|---|---|---|
+| N19 | **An acknowledged commit was lost**: a creation or a `compact` died after it gave the file its name and before that was durable; another opened the file and committed; then the power failed, and the name went | *Fixed.* `open` flushes the directory |
+| N20 | A draft left by a cut-off `publish` was filled with zeros while the removal of the database, the same file, was not durable: after a power cut the database was there again, all zeros | *Fixed.* The directory is flushed before a draft is written, not after |
+
 Found sound: the rule for what `run` says in an open transaction (1900 answers, each compared with what a crash at that moment leaves), no statement run twice, 72 kills while creating, filling and growing, 60 during `.compact`.
-Not checked: power loss on a real drive, network file systems, systems other than Linux.
+Not checked: power loss on a real drive, write-back that fails on other file systems than ext2, network file systems, systems other than Linux.

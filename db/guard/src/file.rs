@@ -13,7 +13,7 @@ use dbspec::seams::{DbError, Harm};
 use std::fs::{File, Permissions};
 use std::io::{self, ErrorKind, Read};
 use std::ops::Deref;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,32 +59,8 @@ impl Default for Size {
     }
 }
 
-/// The new file's name until it is whole. A file of this name is nobody's but a creation's, and is written over.
-fn draft_name(p: &Path) -> PathBuf {
-    let mut s = p.as_os_str().to_owned();
-    s.push("-unfinished");
-    s.into()
-}
-
-/// The file `path`, opened and locked. A `publish` cut short by a crash may have left it its temporary name too; that name goes, or the next draft would find it in use.
-pub fn disk(path: &Path) -> Result<FileDisk, NotOpened> {
-    let d = FileDisk::open(path)?;
-    let new = draft_name(path);
-    let lock = d.lock()?;
-    // both must be names of the file itself: were `path` a link to `new`, that would be the only one
-    if lock.has_name(path)? {
-        lock.unname(&new)?;
-    }
-    Ok(d)
-}
-
 /// A file being made: under a temporary name until `publish` or `replace`, and gone if neither comes.
-pub struct Draft {
-    new: PathBuf,
-    path: PathBuf,
-    /// The lock, with which the temporary name goes: nobody else can have a file under it as long as this lives (`FileDisk::draft`).
-    lock: Lock,
-}
+pub struct Draft(db_disk_file::Draft);
 
 impl Draft {
     /// The file that is to be `path`, of `size`, with zeros.
@@ -92,46 +68,27 @@ impl Draft {
         if !(5..=MAX_LOG).contains(&size.log) || size.pages > MOST {
             return Err(NotOpened::Size);
         }
-        let new = draft_name(path);
-        let disk = FileDisk::draft(&new, blocks_for(size.log, size.pages))?;
-        let lock = match disk.lock() {
-            Ok(l) => l,
-            Err(e) => {
-                // `disk` still has it locked
-                let _ = std::fs::remove_file(&new);
-                return Err(e.into());
-            },
-        };
-        Ok((Draft { lock, new, path: path.into() }, disk))
+        let (d, disk) = db_disk_file::Draft::new(path, blocks_for(size.log, size.pages))?;
+        Ok((Draft(d), disk))
     }
 
     /// Who may read and write it.
     pub fn allow(&self, p: Permissions) -> io::Result<()> {
-        std::fs::set_permissions(&self.new, p)
+        std::fs::set_permissions(self.0.temporary(), p)
     }
 
     pub fn len(&self) -> io::Result<u64> {
-        Ok(std::fs::metadata(&self.new)?.len())
+        Ok(std::fs::metadata(self.0.temporary())?.len())
     }
 
-    /// It is whole, and gets its name, which no file has yet.
+    /// `db_disk_file::Draft::publish`
     pub fn publish(self) -> io::Result<()> {
-        FileDisk::publish(&self.new, &self.path)
+        self.0.publish()
     }
 
-    /// It is whole, and takes the place of the file that has its name (`FileDisk::replace`), if that is still `old`. Nobody keeps another program from moving files between that look and the change.
+    /// `db_disk_file::Draft::replace`
     pub fn replace(self, old: &Lock) -> io::Result<()> {
-        if !old.has_name(&self.path)? {
-            return Err(io::Error::other("another file has the name now"));
-        }
-        FileDisk::replace(&self.new, &self.path)
-    }
-}
-
-impl Drop for Draft {
-    fn drop(&mut self) {
-        // after `publish` or `replace`, also one that failed at its end, the name may be another's
-        let _ = self.lock.unname(&self.new);
+        self.0.replace(old)
     }
 }
 
@@ -236,7 +193,7 @@ impl SqlFile {
     pub fn create(path: &Path, size: Size, growth: Growth) -> Result<Self, NotOpened> {
         must_be_free(path)?;
         let (draft, disk) = Draft::new(path, size)?;
-        let file = disk.hold(&draft.new)?;
+        let file = disk.hold(draft.0.temporary())?;
         let db = session::Sql::create(disk, size.log).map_err(|e| match e {
             DbError::Io => NotOpened::File(io::Error::other("the device failed")),
             _ => NotOpened::Size,
@@ -249,7 +206,7 @@ impl SqlFile {
     pub fn open(path: &Path, growth: Growth) -> Result<Self, NotOpened> {
         // before anything is written to it
         let (logs, _) = head(path)?;
-        let disk = disk(path)?;
+        let disk = FileDisk::open(path)?;
         let file = disk.hold(path)?;
         Ok(Self::of(open(disk)?, file, growth, logs))
     }

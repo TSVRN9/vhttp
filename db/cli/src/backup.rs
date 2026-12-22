@@ -243,7 +243,7 @@ fn remake(path: &Path, log: Option<u64>) -> Result<(u64, u64), String> {
     // not the link but the file is replaced
     let path = &std::fs::canonicalize(path).map_err(|e| at(path, e))?;
     log_like(path)?;
-    let disk = db_guard::file::disk(path).map_err(|e| opened(path, e))?;
+    let disk = FileDisk::open(path).map_err(|e| opened(path, e.into()))?;
     let old = disk.blocks() * BLOCK as u64;
     let lock = disk.lock().map_err(|e| at(path, e))?;
     let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;

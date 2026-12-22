@@ -72,7 +72,7 @@ pub(crate) fn log_like(path: &Path) -> Result<u64, String> {
 /// The device of an existing database.
 pub fn device(path: &Path) -> Result<(Dev, Tallies), String> {
     let log = log_of(path)?;
-    let disk = file::disk(path).map_err(|e| opened(path, e))?;
+    let disk = FileDisk::open(path).map_err(|e| opened(path, e.into()))?;
     Ok(Counted::new(disk, log.min(u64::MAX - 1)))
 }
 

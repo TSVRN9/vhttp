@@ -87,6 +87,15 @@ not from the cache. After a failed write or flush the device refuses every call,
 `FileDisk::grow(path, blocks)` makes a closed file longer, durably; the blocks it had are not touched. That it is so is trusted as the rest of the adapter is,
 and matters only to who calls it. A part of a block at the end, from a `grow` cut short, is ignored by `open`.
 
-`FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database:
-remove a leftover of the temporary name, create and format the file under it, publish it. On opening, a missing file means that
-creation did not finish.
+`Draft::new(path, blocks)` is how a database is made: a new file under a temporary name, `path-unfinished`, with its lock. `publish` gives it the name, which must be free; `replace(old)` puts it in the place of the file `old`, if that still has the
+name; dropped, it is gone. On opening, a missing file means that creation did not finish.
+
+**Names** (`names.rs`). Rules that all calls keep, so that programs that create, open and compact one file at once do no harm:
+- A file under the temporary name is written, renamed or removed only by who has locked it and has seen *after that* that the name is still its own. What a crash left there is used again.
+- Before such a file is written its directory is flushed: it may have had the database's name a moment ago, and a power cut would bring that back, with zeros.
+- `open` locks the file, looks whether it still has the name, and flushes the directory: who gave it the name may have died before that was durable, and commits made from then on would go with the name.
+
+That these are enough is not proved but visited: `model.rs` runs `names.rs` itself on a file system in memory, every order of the calls of two processes with one failing call, and of three without; a kill or a power cut between any two; and, where nobody compacts, somebody who deletes the database. In
+every state, and after a power cut in every state, what has the name is whole and has every commit that was told, and one process alone can go on. It found the second and the third rule. Taking any of these rules out of the code makes it fail. A proof would need the same
+model as a premise, and speak of a copy of the code.
+

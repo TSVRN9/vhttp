@@ -12,7 +12,7 @@ and runs the program below as it stands here.
 For a program with threads, and a file that grows by itself, take `db_guard::file::SqlFile` (`db/guard`); `db/guard/examples/accounts.rs` is a whole program. The one below uses the verified handle alone, on one thread.
 
 ```rust
-use db_disk_file::FileDisk;
+use db_disk_file::{Draft, FileDisk};
 use db_query::exec::Out;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
@@ -61,12 +61,12 @@ fn pay(db: &mut Sql<FileDisk>, c: usize, from: &str, to: &str, n: i64) -> Result
 fn main() -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("dbkv-readme-{}", std::process::id()));
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    let (new, path) = (dir.join("bank.new"), dir.join("bank.db"));
+    let path = dir.join("bank.db");
 
     // A file of 2000 blocks of 4 KiB, 200 of them for the log. It gets its name when it is whole.
-    let file = FileDisk::create(&new, 2000).map_err(|e| e.to_string())?;
+    let (draft, file) = Draft::new(&path, 2000).map_err(|e| e.to_string())?;
     let mut db = Sql::create(file, 200).map_err(|e| format!("{e:?}"))?;
-    FileDisk::publish(&new, &path).map_err(|e| e.to_string())?;
+    draft.publish().map_err(|e| e.to_string())?;
 
     let c = db.connect();
     run(&mut db, c, "CREATE TABLE account (name TEXT PRIMARY KEY, balance INT NOT NULL)", vec![])?;
@@ -170,6 +170,8 @@ What else the owner may have to add to that list is in `open-questions.md`.
   transaction began.
 - **That a call that refuses had to.** What an answer says is proved, and so is the cause of each error of a store and of a statement. But that a `reader` which says `Closed` or `ReadOnly` was closed, or was asked to write, is only tested, and so is
   that a `session` which says `Closed` was; and that `end` gives back what a reader held.
+- **What becomes of files when several programs create, open and compact one at once** is not proved but visited: the code runs on a model of the file system in every order of the calls of up to three processes, with a kill or a power cut
+  between any two, and for two also with a call that fails (`db/disk-file/src/model.rs`). A program that ignores the locks is no part of that: `compact` looks whether the file still has its name, and a file moved there a moment later is overwritten.
 - **`db-guard`**, `dbsh` and what gives a backup its size and name are plain Rust around the verified calls.
 
 ## More
