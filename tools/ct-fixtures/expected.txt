@@ -1,5 +1,7 @@
 ok ct_fixtures::fx::neg_drop_user_impl
 ok ct_fixtures::fx::pos_bare_public
+ok ct_fixtures::fx::pos_box
+ok ct_fixtures::fx::pos_box_write
 ok ct_fixtures::fx::pos_call_chain
 ok ct_fixtures::fx::pos_const_direct_tag
 ok ct_fixtures::fx::pos_const_niche
@@ -27,7 +29,9 @@ reject ct_fixtures::fx::W::g Root
 reject ct_fixtures::fx::neg_ambiguous_callee Unsupported
 reject ct_fixtures::fx::neg_ambiguous_generic Unsupported
 reject ct_fixtures::fx::neg_ambiguous_labels AmbiguousLabels
-reject ct_fixtures::fx::neg_box Unsupported
+reject ct_fixtures::fx::neg_box_secret ArgLabel,MutLabel,SecretSwitch
+reject ct_fixtures::fx::neg_box_two_names Unsupported
+reject ct_fixtures::fx::neg_box_two_names_leak Unsupported
 reject ct_fixtures::fx::neg_char Unsupported
 reject ct_fixtures::fx::neg_closure_call Unsupported
 reject ct_fixtures::fx::neg_const_pointer_tag Unsupported

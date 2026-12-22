@@ -7,7 +7,8 @@
 //! Why the meaning is kept: nothing runs between a definition and the use after it, so `B` still names the same box; `B`
 //! has no `Index`, so reading its pointer leaves no event behind; a definition stays one step. Whatever does not have this
 //! form is left as it is, and then it is outside the subset: a raw pointer type is in no local, a `()` has no `Deref`, and
-//! no operator, cast or signature of the subset takes a pointer.
+//! no operator, cast or signature of the subset takes a pointer. This is about pointers only. Two names of one box, which
+//! rustc makes by copying it, are `sem::names_ok`'s to refuse.
 use crate::look::{x_adt_row, x_box_elem, x_rigid, x_sized};
 use crate::lower::x_proj_ty;
 use crate::mir::*;

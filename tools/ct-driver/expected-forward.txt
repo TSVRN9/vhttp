@@ -329,7 +329,7 @@ fn os::socket_of
    return std::net::SocketAddr#1(r3)
 #
 # the address from the verified loader, the socket on it, then the verified `boot` with the arguments, the files, the DF
-# result and the socket; each failure is a message for `main`
+# result and the socket, then the files' bytes forgotten (tr-43); each failure is a message for `main`
 fn os::start::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>
  r0 = os::inputs()
  r1 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.0)
@@ -348,15 +348,16 @@ fn os::start::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'
      r5 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.0)
      r6 = <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Deref>::deref(&r0.1)
      r7 = shell::server::Server::<'_, shell::units_g::state::UnitsG<'_, quictls::qsg::QuicServerG<'_, quic::conn::Connection, tls::hs_exec::ServerHandshake<'_>, h3::conn::H3Conn, quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>, quic::route::table::RouteTable>>::boot::<os::OsIo>(r5, r6, (r4 as #0).0.1, &mut (r4 as #0).0.0, p1)
+     r8 = loader::load::forget_files(&mut r0.1)
      match tag(r7)
       0
-       r8 = <std::string::String as std::convert::From<&str>>::from(&"configuration refused")
+       r9 = <std::string::String as std::convert::From<&str>>::from(&"configuration refused")
        drop left0
-       drop r0.1
+       drop left1
        drop r0.0
-       return std::result::Result#1(r8)
+       return std::result::Result#1(r9)
       1
-       drop r0.1
+       drop left1
        drop r0.0
        return std::result::Result#0(((r7 as #1).0, left0))
       else
