@@ -168,6 +168,11 @@ pub open spec fn h3s_link(c: SpecConn, es: Option<Streams>) -> bool {
     &&& es matches Some(s) ==> s.wf()
 }
 
+/// The peer allows us our control stream (`h3s_start_gate`), so writing on it is never refused but after a reset.
+pub open spec fn ctrl_ready(es: Option<Streams>) -> bool {
+    es is Some && es->0.ids_spec().local_uni_limit_spec() > 0
+}
+
 pub open spec fn h3s_held_ok(c: SpecConn, es: Option<Streams>) -> bool {
     match es {
         Some(s) => h3s_held(s, event_views(c.streams.events)),
@@ -400,6 +405,7 @@ pub proof fn lemma_es_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         h3s_rx_step(c0, c1),
     ensures
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+        ctrl_ready(es) ==> ctrl_ready(h3s_es_next(c0, c1, es)),
 {
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     let v0 = event_views(c0.streams.events);

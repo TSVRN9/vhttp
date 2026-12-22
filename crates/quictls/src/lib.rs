@@ -12,5 +12,6 @@ pub mod compose;
 pub mod keys;
 pub mod qsg;
 pub mod glue;
+pub mod said;
 pub mod talked;
 pub mod told;

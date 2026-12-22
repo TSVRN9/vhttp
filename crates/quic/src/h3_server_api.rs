@@ -62,7 +62,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::{conn_droppable, conn_has_backlog, conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_droppable, h3_load_ok, h3_step_drain};
+use h3::api::{h3_ctrl_ok, h3_droppable, h3_load_ok, h3_step_drain};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
@@ -178,12 +178,18 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
 
 /// What holds of the glue between calls, for whoever carries it over a run: no request is lost between h3 and the
 /// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
-/// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), and h3 is closed only under a connection that is closing (`h3s_shut_ok`).
+/// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), h3 is closed only under a connection that is
+/// closing (`h3s_shut_ok`), and our control stream has RFC 9114's form (`h3_ctrl_ok`), with at most two GOAWAY frames,
+/// each naming a request past the ones h3 answers (`h3s_tops::tops_ok`); before it starts, h3 has taken and said nothing.
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_held_at(v.h3, v.held, None)
     &&& h3s_bytes_ok(v)
     &&& h3s_rx_ok(v)
     &&& h3s_shut_ok(v)
+    &&& h3_ctrl_ok(v.h3)
+    &&& v.h3.v_goaways().len() <= 2
+    &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
+    &&& !v.started ==> h3_fresh(v.h3)
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -196,21 +202,21 @@ pub open spec fn h3s_shut_ok(v: SpecH3Server) -> bool {
 //# A server
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
-/// The bytes of every request stream: what the transport was given to send is a prefix of what h3 emitted, the rest is
-/// queued (unless the stream was reset), and a FIN goes only after all of it.
+/// The bytes of every stream: what the transport was given to send is a prefix of what h3 emitted, the rest is queued
+/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream.
 #[verifier::opaque]
 pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_bytes_on(v, x)
+    forall|x: u64| #[trigger] h3s_bytes_on(v, x)
 }
 
-/// `h3s_bytes_ok` of request stream `x`. An open connection without streams has nothing emitted.
+/// `h3s_bytes_ok` of stream `x`. An open connection without streams has nothing emitted.
 pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
     match v.conn.streams.streams {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
-            &&& s.fin_sent(x) ==> !pq_has(v.pending, x)
+            &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x)
         },
-        None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && !pq_has(v.pending, x),
+        None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && (x % 4 == 0 ==> !pq_has(v.pending, x)),
     }
 }
 
@@ -1158,7 +1164,10 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
         h3_load_ok(r.h3),
 {
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
+    reveal(h3_ctrl_ok);
     reveal(h3s_held_at);
+    let v = h3s_around(c);
+    crate::h3s_tops::lemma_tops_init(v.h3, v.emitted, v.heard);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
@@ -1171,15 +1180,25 @@ proof fn lemma_sat_bytes(v: SpecH3Server)
     requires
         h3s_silent(v.conn),
         forall|x: u64| (#[trigger] v.v_emitted(x)).len() == 0,
-        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3,
+        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3 && v.pending[i].data.len() == 0
+            && v.pending[i].off == 0,
     ensures
         h3s_bytes_ok(v),
 {
     reveal(h3s_bytes_ok);
-    assert forall|x: u64| x % 4 == 0 implies #[trigger] h3s_bytes_on(v, x) by {
+    assert forall|x: u64| #[trigger] h3s_bytes_on(v, x) by {
         assert(v.v_emitted(x) =~= Seq::<u8>::empty());
         if let Some(s) = v.conn.streams.streams {
             assert(s.wrote(x) =~= Seq::<u8>::empty());
+            assert forall|i: int| 0 <= i < v.pending.len() implies crate::h3s_tx::tx_entry(
+                s,
+                v.v_emitted((#[trigger] v.pending[i]).id),
+                v.pending[i],
+            ) by {
+                let e = v.pending[i];
+                assert(s.wrote(e.id) + e.data.skip(0) =~= Seq::<u8>::empty());
+                assert(v.v_emitted(e.id) =~= Seq::<u8>::empty());
+            }
         }
     }
 }

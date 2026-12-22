@@ -22,6 +22,8 @@ pub mod master_proof;
 mod rfc9110;
 pub mod reads;
 pub mod requests;
+pub mod goaway;
+pub mod said;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;

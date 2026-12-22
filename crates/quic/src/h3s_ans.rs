@@ -16,6 +16,8 @@ use crate::conn::*;
 use crate::h3_server_api::{h3s_asked, h3s_held_at, h3s_held_ok};
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_tops::*;
 use crate::recv_stream::*;
 use crate::streams::*;
 use h3::api::*;
@@ -65,7 +67,7 @@ pub open spec fn ans_one(c: SpecConn, h: SpecH3, es: Option<Streams>, bt: Seq<Sp
     &&& !h.v_closed() && !h.v_req_known(x) && fed ==> ans_done(c, es, x) && rx_of(bt, x).len() == 0
 }
 
-/// `ans_one` of every request stream.
+/// `ans_one` of every request stream, and what a GOAWAY promises of them (`tops_ok`).
 #[verifier::opaque]
 pub open spec fn ans_ok(
     c: SpecConn,
@@ -75,7 +77,8 @@ pub open spec fn ans_ok(
     em: spec_fn(u64) -> Seq<u8>,
     hd: spec_fn(u64) -> Seq<u8>,
 ) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] ans_one(c, h, es, bt, em(x), hd(x), x)
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] ans_one(c, h, es, bt, em(x), hd(x), x)
+    &&& tops_ok(h, em, hd)
 }
 
 /// A connection step that hands over no event: every stream's count and end stay.
@@ -280,6 +283,10 @@ pub proof fn lemma_ans_init(c: SpecConn, h: SpecH3, em: spec_fn(u64) -> Seq<u8>,
         ans_ok(c, h, None, Seq::empty(), em, hd),
 {
     reveal(ans_ok);
+    assert forall|x: u64| x % 4 == 0 implies !#[trigger] h.v_req_known(x) by {
+        assert(!h3s_tracks(h, x));
+    }
+    lemma_tops_init(h, em, hd);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h, None, Seq::empty(), em(x), hd(x), x) by {
         assert(!h3s_tracks(h, x));
         assert(em(x).len() == 0 && hd(x).len() == 0);
@@ -322,6 +329,16 @@ pub proof fn lemma_ans_asked(v: SpecH3Server, es: Option<Streams>)
     }
 }
 
+/// What a GOAWAY promises, from the streams' invariant.
+pub proof fn lemma_ans_tops(v: SpecH3Server, es: Option<Streams>)
+    requires
+        ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
+    ensures
+        tops_ok(v.h3, v.emitted, v.heard),
+{
+    reveal(ans_ok);
+}
+
 /// An h3 call that touches no request stream, with writes on none.
 pub proof fn lemma_ans_frame(
     c: SpecConn,
@@ -336,12 +353,13 @@ pub proof fn lemma_ans_frame(
     requires
         ans_ok(c, h0, es, bt, em0, hd),
         v_frame(h0, h1, None),
-        h0.v_closed() ==> h1.v_closed(),
+        tops_grew(h0, h1),
         forall|x: u64| x % 4 == 0 ==> #[trigger] em1(x) == em0(x),
     ensures
         ans_ok(c, h1, es, bt, em1, hd),
 {
     reveal(ans_ok);
+    lemma_tops_step(h0, h1, em0, em1, hd, hd, None);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h1, es, bt, em1(x), hd(x), x) by {
         assert(ans_one(c, h0, es, bt, em0(x), hd(x), x));
         assert(em1(x) == em0(x));
@@ -392,6 +410,7 @@ pub proof fn lemma_ans_skip(
         h3s_talked(em, hd, em, heard_after(hd, rest[0])),
 {
     reveal(ans_ok);
+    lemma_tops_skip(h, em, hd, rest[0]);
     reveal(h3s_talked);
     let hd1 = heard_after(hd, rest[0]);
     assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
@@ -516,6 +535,10 @@ pub proof fn lemma_ans_data(
             lemma_ans_other(c, h0, h1, es, rest, em(x), hd(x), id, o, x);
         }
     }
+    assert(tops_ok(h0, em, hd)) by {
+        reveal(ans_ok);
+    }
+    lemma_tops_data(h0, h1, em, hd, id, data, fin, o1);
     reveal(ans_ok);
     reveal(h3s_talked);
 }
@@ -688,6 +711,7 @@ pub proof fn lemma_ans_reset(
     assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
+    lemma_tops_reset(h0, h1, em, hd, id, code, o1);
     reveal(h3s_talked);
     lemma_batch_terminal(es, rest, id);
     assert forall|x: u64| #![trigger ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x)]
@@ -748,6 +772,7 @@ pub proof fn lemma_ans_stop(
     let hd1 = heard_after(hd, rest[0]);
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     reveal(ans_ok);
+    lemma_tops_stop(h0, h1, em, hd, id, code, o1);
     reveal(h3s_talked);
     assert forall|x: u64| #![trigger ans_one(c, h1, es, rest.skip(1), em1(x), hd1(x), x)]
         #![trigger h3s_talk_one(em(x), hd(x), em1(x), hd1(x))]
@@ -781,8 +806,10 @@ pub proof fn lemma_ans_send(
         id % 4 == 0,
         h3s_fin_ok(c, h0, es),
         h3_send_step(h0, h1, id),
+        h1.v_highest_accepted() == h0.v_highest_accepted(),
+        h1.v_goaways() == h0.v_goaways(),
         h3_kept(h0, h1, id, false),
-        em1(id) != em(id) ==> !h0.v_closed() && h0.v_req_known(id) && (h0.v_req_state(id)->0.head || h0.v_req_state(id)->0.resp_open)
+        em1(id) != em(id) ==> !h0.v_closed() && h0.v_req_known(id) && h0.v_req_state(id)->0.send_open && (h0.v_req_state(id)->0.head || h0.v_req_state(id)->0.resp_open)
             && !h1.v_req_answerable(id) && (h1.v_req_known(id) && h1.v_req_state(id)->0.send_open
             ==> h1.v_req_state(id)->0.resp_open),
         forall|x: u64| x % 4 == 0 && x != id ==> #[trigger] em1(x) == em(x),
@@ -791,6 +818,11 @@ pub proof fn lemma_ans_send(
         ans_ok(c, h1, es, Seq::empty(), em1, hd),
 {
     reveal(ans_ok);
+    assert(top_one(h1, em1(id), hd(id), id)) by {
+        reveal(tops_ok);
+        assert(top_one(h0, em(id), hd(id), id));
+    }
+    lemma_tops_step(h0, h1, em, em1, hd, hd, Some(id));
     assert forall|x: u64| x % 4 == 0 implies #[trigger] ans_one(c, h1, es, Seq::empty(), em1(x), hd(x), x) by {
         assert(ans_one(c, h0, es, Seq::empty(), em(x), hd(x), x));
         if x != id {
@@ -830,6 +862,8 @@ proof fn lemma_resp_state(
     ensures
         h3_writes_only(outs_view(o1), id),
         r is Err ==> o1.len() == 0,
+        h1.v_highest_accepted() == h0.v_highest_accepted(),
+        h1.v_goaways() == h0.v_goaways(),
         r is Ok ==> !h0.v_closed() && h0.v_req_answerable(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
             && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
 {
@@ -844,6 +878,8 @@ proof fn lemma_body_state(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: b
     ensures
         h3_writes_only(outs_view(o1), id),
         r is Err ==> o1.len() == 0,
+        h1.v_highest_accepted() == h0.v_highest_accepted(),
+        h1.v_goaways() == h0.v_goaways(),
         r is Ok ==> !h0.v_closed() && h0.v_req_body_open(id) && !h1.v_req_answerable(id) && (h1.v_req_known(id)
             && h1.v_req_state(id)->0.send_open ==> h1.v_req_state(id)->0.resp_open),
 {
@@ -979,7 +1015,7 @@ pub proof fn lemma_ans_other_ids(
     requires
         ans_ok(c, h0, es, bt, em, hd),
         v_frame(h0, h1, None),
-        h0.v_closed() ==> h1.v_closed(),
+        tops_grew(h0, h1),
         h3_writes_only(o, id),
         id % 4 != 0,
     ensures

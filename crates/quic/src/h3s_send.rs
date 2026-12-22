@@ -248,6 +248,7 @@ proof fn lemma_shut_emits(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
         h3s_h3_grew(h0, h1),
         h3s_h3_told(h1),
         h1.v_highest_accepted() == h0.v_highest_accepted(),
+        h1.v_goaways().len() <= h0.v_goaways().len() + 1,
         !h3s_h3_told(h0) ==> {
             let id = goaway_id(h0.v_highest_accepted(), Seq::empty());
             &&& h1.v_goaways() == seq![id as u64]
@@ -288,6 +289,7 @@ pub open spec fn h3s_shut_h3(old: SpecH3Server, new: SpecH3Server) -> bool {
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    &&& h3s_own_kept(old, new)
 }
 
 /// `h3s_shut_h3` from h3's step and the write history it leaves.
@@ -314,6 +316,16 @@ proof fn lemma_shut_h3(v0: SpecH3Server, v1: SpecH3Server, o1: Seq<Output>)
         assert(v1.v_emitted(j) == v0.v_emitted(j) + writes_on(o, j));
         assert(v0.v_emitted(j) + Seq::<u8>::empty() =~= v0.v_emitted(j));
     }
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    assert(v1.v_emitted(3) == v0.v_emitted(3) + writes_on(outs_view(o1), 3));
+    assert(h3s_own_kept(v0, v1)) by {
+        reveal(h3s_own_at);
+        assert forall|x: u64| h3s_own_at(v0.h3, v0.emitted) && x % 4 != 0 && x != 3 implies (#[trigger] (v1.emitted)(x)).len()
+            == 0 by {
+            assert(v1.v_emitted(x) == v0.v_emitted(x));
+            assert((v0.emitted)(x).len() == 0);
+        }
+    }
 }
 
 /// The queue has no part in `h3s_shut_h3`.
@@ -322,6 +334,7 @@ proof fn lemma_shut_queue(v0: SpecH3Server, vm: SpecH3Server, v1: SpecH3Server)
         h3s_shut_h3(v0, vm),
         v1.h3 == vm.h3,
         v1.emitted == vm.emitted,
+        v1.started == vm.started,
     ensures
         h3s_shut_h3(v0, v1),
 {
@@ -1404,7 +1417,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
             lemma_rx_goaway(h0, h1);
             lemma_rx_frame(c0, h0, h1, self.es@, Seq::empty());
-            lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0, |j: u64| e0(j) + writes_on(outs_view(outs@), j), outs_view(outs@));
+            lemma_tx_ctrl(c0, h0, h1, self.es@, p0, e0);
             assert forall|j: u64| j != 3 implies e0(j) + #[trigger] writes_on(outs_view(outs@), j) == e0(j) by {
                 lemma_writes_none(outs_view(outs@), 3, j);
                 assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
@@ -1417,6 +1430,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.goaways = self.goaways + 1;
         let ghost oa = outs_view(outs@);
         self.emitted = Ghost(emitted_after(e0, oa));
+        proof {
+            // What the queue takes below: `outs`' one write, or nothing.
+            if outs@.len() == 1 {
+                assert(outs_view(outs@) =~= seq![outs@[0]@]);
+                assert forall|x: u64| #[trigger] self.emitted@(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
+                    lemma_em_out(e0, outs@[0]@, x);
+                }
+            } else {
+                assert(outs_view(outs@) =~= Seq::<SpecOutput>::empty());
+                assert forall|x: u64| #[trigger] self.emitted@(x) == e0(x) by {
+                    assert(e0(x) + Seq::<u8>::empty() =~= e0(x));
+                }
+                lemma_tx_em(c0, h1, self.es@, p0, e0, self.emitted@, Seq::empty(), None);
+            }
+        }
         proof {
             if oa.len() == 0 {
                 assert forall|j: u64| #[trigger] self.emitted@(j) == e0(j) by {
@@ -1451,7 +1479,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_pend_set(c0, h1, self.es@, q, i as int, e);
                                 lemma_order_set(q, i as int, e);
                                 lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
-                                lemma_tx_set3(c0, h1, self.es@, q, self.emitted@, i as int, e);
+                                assert(self.pend.view()[i as int].off <= self.pend.view()[i as int].data.len());
+                                assert(e.data =~= q[i as int].data + data@);
+                                lemma_tx_set3(c0, h1, self.es@, q, e0, self.emitted@, i as int, e, data@);
                                 lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
                                 lemma_bytes_update(q, i as int, e);
                                 lemma_h3s_cost_values();
@@ -1483,7 +1513,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
                                 lemma_order_push(q, pe);
                                 lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
-                                lemma_tx_push3(c0, h1, self.es@, q, self.emitted@, pe);
+                                lemma_tx_push3(c0, h1, self.es@, q, e0, self.emitted@, pe);
                             }
                             self.pend.push_new(e);
                             proof {
