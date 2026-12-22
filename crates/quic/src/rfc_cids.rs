@@ -97,6 +97,8 @@ pub open spec fn new_cid_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, f: Spe
 //# to treat having connection IDs in need of retirement that exceed this
 //# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
 /// The same, `c` any code an RFC allows: also a contradiction (§19.15 MAY), and more to retire than `2 * PEER_CID_CAP`.
+/// The last arm is wider than the RFC's permission: it counts every ID the client had us retire (sequence numbers grow
+/// by 1, §5.1.1), where the server counts those whose RETIRE_CONNECTION_ID it has not yet seen acknowledged.
 pub open spec fn new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
     ||| new_cid_must(cs, limit, g, f, c)
     ||| c == PROTOCOL_VIOLATION && contradicts(cs, g, f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token)
