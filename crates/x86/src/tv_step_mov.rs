@@ -89,7 +89,7 @@ proof fn lemma_sx(w: Width, v: u64)
     assert(v as nat % wmod(w) == v);
 }
 
-fn sym_sext(a: &mut Arena, w: Width, t: usize) -> (r: usize)
+pub fn sym_sext(a: &mut Arena, w: Width, t: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(t), w is W1 || w is W2 || w is W4,
     ensures
         grew(*old(a), *final(a), r),
