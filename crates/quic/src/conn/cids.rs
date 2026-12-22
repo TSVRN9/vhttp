@@ -144,6 +144,7 @@ impl Connection {
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
