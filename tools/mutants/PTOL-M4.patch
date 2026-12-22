@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
+index 959c7bd8..1e2c3efa 100644
+--- a/crates/quic/src/conn/rec_room.rs
++++ b/crates/quic/src/conn/rec_room.rs
+@@ -501,7 +501,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
+         assert(r0.view().space_count[1] == r0.store(h).ents().len());
+         assert(r0.view().space_count[2] == r0.store(o).ents().len());
+     }
+-    let k = if rs.has_two_core(i) {
++    let k = if !rs.store_empty_core(i) {
+         i
+     } else if rs.has_two_core(h) {
+         h

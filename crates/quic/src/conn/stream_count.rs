@@ -2,8 +2,8 @@
 //! view `SpecConn`, for the glue (H3-4) to discharge `H3Api::on_stream_data`'s requires without a runtime check.
 //!
 //! - (a) `lemma_v_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
-//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS`, which is h3's
-//!   `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6; RFC 9114 §6.2).
+//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `local_streams_max(b)`, which is h3's
+//!   `H3_MAX_PEER_STREAMS` and `H3_MAX_PEER_UNI` (RFC 9000 §4.6; RFC 9114 §6.2).
 //! - (b) `conn_peer_step`, the history form: an op appends events to `events`, each stream's receive history grows by
 //!   exactly its events among them, and a removed stream's receiving part is terminal, so it left the open set only
 //!   after its terminal event (FIN data or Reset, RFC 9000 §3.2) was appended. Every appended receive event names a
@@ -11,7 +11,7 @@
 //!
 //! The glue's pigeonhole, per op, from its start state `s0`, per type b:
 //! - a stream h3 starts tracking is in `s0.peer_room(b)` (`push_ok`; its history was empty, so it was not removed);
-//! - |`s0.peer_room(b)`| <= `MAX_LOCAL_STREAMS` = `H3_MAX_PEER_STREAMS`;
+//! - |`s0.peer_room(b)`| <= `local_streams_max(b)`: `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI`;
 //! - every stream h3 already tracks must also be in `s0.peer_room(b)`, i.e. not transport-removed. For a
 //!   unidirectional stream this follows from (b): its removal follows its terminal event, which h3 untracks on. For a
 //!   bidirectional (request) stream it does NOT follow from (b) alone: h3 keeps a request until its own send side
@@ -94,7 +94,7 @@ pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_credits_sent(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => credits_sent(s0, s1, new.polled) && own_seen_made(new.polled, s1),
-        (None, None) => new.polled.len() == 0,
+        (None, None) => plain_frames(new.polled),
         (Some(_), None) => true,
         (None, Some(_)) => false,
     }
@@ -289,6 +289,8 @@ pub open spec fn peer_ids_same(o: PeerCids, c: PeerCids) -> bool {
     &&& c.zero_len_spec() == o.zero_len_spec()
     &&& c.largest_rpt_spec() == o.largest_rpt_spec()
     &&& c.received_cids() == o.received_cids()
+    // None retired with its path (`evict_cid`).
+    &&& forall|s: u64| s >= c.largest_rpt_spec() ==> #[trigger] c.evicted(s) == o.evicted(s)
 }
 
 /// The events polled: no frame is judged otherwise.
@@ -300,24 +302,25 @@ pub proof fn lemma_poll_judges(old: SpecConn, new: SpecConn)
 {
 }
 
-/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `MAX_LOCAL_STREAMS` =
-/// `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6, RFC 9114 §6.2).
+/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
+/// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
     requires
         conn_peer_inv(v),
     ensures
         forall|b: bool|
             {
-                &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+                &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
                 &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
                 &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
             },
         MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
+        MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
     crate::h3_server_compose::lemma_h3_peer_streams();
     assert forall|b: bool|
         {
-            &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+            &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
             &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
             &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
         } by {
@@ -778,7 +781,7 @@ impl Connection {
                 },
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
             },
-            None => c.streams is None && (o.polled@.len() == 0 ==> c.polled@.len() == 0),
+            None => c.streams is None && (plain_frames(o.polled@) ==> plain_frames(c.polled@)),
         }
     }
 
@@ -796,6 +799,29 @@ impl Connection {
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
             lemma_polled_same(s0, s0, o.polled@);
+        }
+    }
+
+    /// A HANDSHAKE_DONE at most was sent, which the streams have no part in.
+    pub(super) proof fn lemma_stx_done(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.streams == o.streams,
+            c.events == o.events,
+            Connection::no_revival(o, c),
+            c.polled@ == o.polled@ || c.polled@ == o.polled@.push(SpecFrame::HandshakeDone),
+        ensures
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+            if c.polled@ == o.polled@ {
+                lemma_polled_same(s0, s0, o.polled@);
+            } else {
+                lemma_polled_done(s0, o.polled@);
+            }
         }
     }
 

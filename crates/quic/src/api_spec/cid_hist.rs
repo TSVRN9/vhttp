@@ -1,9 +1,8 @@
 //! RFC 9000 §9.5 over the history of sends: a peer CID went to two destination addresses only where the peer
 //! had itself used one of our CIDs from both (its MAY: NAT rebinding). Stated over the log of datagrams sent and two
-//! per-path histories (`SpecPath::dcids`, `SpecPath::peer_dcids`), which outlive the state they record. A path is
-//! never removed, so a `PathId` names one remote address for the connection's life.
-//! A change that evicts paths must keep an evicted path's `dcids` and `peer_dcids`, as its retired amplification traces
-//! are kept, or `wf_log_paths` and `cid_reuse_ok` stop proving.
+//! per-path histories (`SpecPath::dcids`, `SpecPath::peer_dcids`), which outlive the state they record. An evicted
+//! path keeps both (`Paths::ever`, `Paths::path`) and its ID is never used again (`Paths::fresh_id`), so a `PathId`
+//! names one remote address for the connection's life.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -15,7 +14,7 @@ verus! {
 
 /// Path `q` was given the peer CID `c` to send with, now or before.
 pub open spec fn cid_held(ps: Paths, q: PathId, c: Seq<u8>) -> bool {
-    ps.has(q) && ps.path(q).dcids.contains(c)
+    ps.ever(q) && ps.path(q).dcids.contains(c)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

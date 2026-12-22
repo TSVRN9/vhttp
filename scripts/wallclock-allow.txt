@@ -17,4 +17,5 @@ scripts/quick-lib.sh	print-only	3	prints each step's seconds
 scripts/quick.sh	print-only	4	prints the run's seconds
 scripts/rfcq-shadow.sh	print-only	2	prints each crate's VIR-logging seconds; nothing compares them (the script is no gate, its header says so)
 tools/rlreplay.py	poll	1	the 0.5 s poll interval of the wait for seed 0's Verus run (a wait on process state; it ends with rlimit-seeds.sh, and no verdict reads it)
+scripts/ready.sh	print-only	5	prints each step's seconds and the run's
 tools/dev.py	print-only,poll	5	time.time() for the seconds it prints; a 50 ms poll that stops Verus when cargo check fails; no result depends on either

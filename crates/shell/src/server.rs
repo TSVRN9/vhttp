@@ -20,6 +20,8 @@ use loader::load::config_of;
 use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cost::mem_shipped;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
@@ -89,9 +91,19 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
-    /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
-    #[allow(unused_variables)]  // `df` is recorded in the ghost history only
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// 32 are the Retry token key (`initial_ok`). The history records both:
+    /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
+    ///
+    /// Without the DF bit there is no server: a failed request (`!df`) is refused here, so every history a turn extends
+    /// has `DfRequested { ok: true }` (`turn` keeps the prefix). That the kernel then sets the bit on each datagram, and
+    /// does not fragment, is TRUSTED.md premise (iii).4. quinn-udp keeps running and records `may_fragment`; refusing
+    /// needs no second mode whose datagrams may be fragmented.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# UDP datagrams MUST NOT be fragmented at the IP layer.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
+    //# prevent fragmentation on the path.
     pub fn boot<I: Io>(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
@@ -102,9 +114,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
-                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
+                        && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
+                &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
@@ -113,7 +127,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 )->Some_0.chains
             },
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
+            !df ==> r is None,
     {
+        if !df {
+            return None;
+        }
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
         let mut key: [u8; 16] = [
@@ -121,11 +139,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
         let ghost pool0 = pool@;
-        let booted = U::boot(args, files, &key, cfg);
-        // the pool and the route key's copy are done with (tr-43)
+        let mut rkey = retry_key_of(&pool);
+        let booted = U::boot(args, files, &key, rkey, cfg);
+        // the pool and the copies of the route and Retry keys are done with (tr-43)
         wipe579(&mut pool);
         wipe16(&mut key);
-        assert(pool@ == zeroed(579) && key@ == zeroed(16));
+        wipe32(&mut rkey);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
         match booted {
             None => None,
             Some(u) => {
@@ -177,6 +197,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
@@ -249,6 +270,26 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
+}
+
+/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
+fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+    ensures
+        k@ == pool@.subrange(16, 48),
+{
+    let mut k = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+        decreases 32 - i,
+    {
+        k[i] = pool[16 + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(16, 48));
+    k
 }
 
 /// `turn_events_ok` extends the history.

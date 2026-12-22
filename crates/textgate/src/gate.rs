@@ -1,5 +1,6 @@
 //! The verdict. `args` and `files` are `os::inputs`'s: `args[0]` the mode (`check` or `pins`), `args[1]` git's index file,
 //! `args[2..]` the tracked files as `git ls-files` lists them, run at the repository's root; `files[i]` is what `args[i]` holds.
+use crate::adapter::*;
 use crate::bytes::*;
 use crate::code::*;
 use crate::index::*;
@@ -48,11 +49,12 @@ pub open spec fn pinned(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>, i: int) -> boo
 }
 
 /// The claim of a passing run: the names are the index's whole list and every file was read, every file is `file_ok`, and
-/// the tracked pin file is current.
+/// the tracked pin file is current, and the adapter crates/os leaves no contract unchecked.
 pub open spec fn gate_ok(names: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> bool {
     &&& index_lists(names, files)
     &&& forall|i: int| 2 <= i < names.len() ==> #[trigger] file_ok(names[i], files[i])
     &&& exists|i: int| 2 <= i < names.len() && #[trigger] pinned(names, files, i)
+    &&& adapter_ok(names, files)
 }
 
 pub enum Verdict {
@@ -205,6 +207,79 @@ fn x_pinned(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>, pins: &Vec<u8>, msg: &mut
     false
 }
 
+/// `met`, and says what is not.
+fn x_met(an: &[u8], a: &[u8], bn: &[u8], b: &[u8], msg: &mut Vec<u8>) -> (r: bool)
+    ensures r == met(a@, b@),
+{
+    let ((ta, _), (tb, _)) = (x_lex(a), x_lex(b));
+    let (Some(ta), Some(tb)) = (ta, tb) else { return false; };
+    if let Some((i, k)) = x_unmet(a, &ta, b, &tb) {
+        proof {
+            let j = choose|j: int| #[trigger] unmet(a@, ta@, b@, tb@, j);
+            assert(unmet(a@, toks(a@)->0, b@, toks(b@)->0, j));
+            assert(!met(a@, b@));
+        }
+        note(msg, an, a, ta[i].lo, b": crates/os is not verified, and nothing would check the contract of `");
+        push_text(msg, b, &tb, k, 0);
+        push_all(msg, b" ");
+        push_text(msg, b, &tb, k, 1);
+        push_all(msg, b"` here\n");
+        return false;
+    }
+    if let Some(k) = x_hidden(b, &tb) {
+        proof {
+            let j = choose|j: int| #[trigger] hidden(b@, tb@, j);
+            assert(hidden(b@, toks(b@)->0, j));
+            assert(!met(a@, b@));
+        }
+        note(msg, bn, b, tb[k].lo, b": a contract crates/os must meet may hide here (verus_spec, atomically or a macro definition)\n");
+        return false;
+    }
+    true
+}
+
+/// `adapter_ok`: every pair of an adapter file and a file it can call into.
+fn x_adapter(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>, msg: &mut Vec<u8>) -> (r: bool)
+    requires args@.len() == files@.len(),
+    ensures r == adapter_ok(all_bytes(args@), all_bytes(files@)),
+{
+    let ghost (ns, fs) = (all_bytes(args@), all_bytes(files@));
+    let mut ok = true;
+    let mut i: usize = 2;
+    while i < args.len()
+        invariant
+            2 <= i, args@.len() == files@.len(), ns == all_bytes(args@), fs == all_bytes(files@), ns.len() == args@.len(),
+            ok ==> forall|a: int, b: int| 2 <= a < i && a < ns.len() && 2 <= b < ns.len() && in_adapter(ns[a]) && in_dep(ns[b])
+                ==> #[trigger] met(fs[a], fs[b]),
+            !ok ==> !adapter_ok(ns, fs),
+        decreases args.len() - i,
+    {
+        proof { assert(ns[i as int] == args@[i as int]@ && fs[i as int] == files@[i as int]@); }
+        if x_in_adapter(args[i].as_slice()) {
+            let mut j: usize = 2;
+            while j < args.len()
+                invariant
+                    2 <= i < args@.len(), 2 <= j, args@.len() == files@.len(), ns == all_bytes(args@), fs == all_bytes(files@),
+                    ns.len() == args@.len(), in_adapter(ns[i as int]), fs[i as int] == files@[i as int]@,
+                    ok ==> forall|a: int, b: int| 2 <= a < i && 2 <= b < ns.len() && in_adapter(ns[a]) && in_dep(ns[b])
+                        ==> #[trigger] met(fs[a], fs[b]),
+                    ok ==> forall|b: int| 2 <= b < j && b < ns.len() && in_dep(ns[b]) ==> #[trigger] met(fs[i as int], fs[b]),
+                    !ok ==> !adapter_ok(ns, fs),
+                decreases args.len() - j,
+            {
+                proof { assert(ns[j as int] == args@[j as int]@ && fs[j as int] == files@[j as int]@); }
+                if x_in_dep(args[j].as_slice()) && !x_met(args[i].as_slice(), files[i].as_slice(), args[j].as_slice(), files[j].as_slice(), msg) {
+                    proof { assert(!met(fs[i as int], fs[j as int])); }
+                    ok = false;
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
 /// `Ok` exactly in mode `check` on a tree that is `gate_ok`.
 pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
     ensures
@@ -254,7 +329,8 @@ pub fn run(args: &Vec<Vec<u8>>, files: &Vec<Vec<u8>>) -> (r: Verdict)
     }
     let p = x_pinned(args, files, &pins, &mut msg);
     if !p { push_all(&mut msg, b"no current tools/textgate-pins.txt among the tracked files\n"); }
-    if !(ok && p) { return Verdict::Fail(msg); }
+    let m = x_adapter(args, files, &mut msg);
+    if !(ok && p && m) { return Verdict::Fail(msg); }
     push_all(&mut msg, b"ok (");
     push_num(&mut msg, args.len() - 2);
     push_all(&mut msg, b" tracked files)\n");

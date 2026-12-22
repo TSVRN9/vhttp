@@ -72,16 +72,6 @@ pub proof fn lemma_unfold_v_active_dcid_spec(this: SpecConn)
 {
 }
 
-/// `v_amp_blocked_spec`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_amp_blocked_spec(this: SpecConn)
-    ensures
-        this.v_amp_blocked_spec() == ({
-            !(this.paths.paths.state_spec(this.paths.paths.active_spec()) is Validated) && this.paths.paths.budget_spec(this.paths.paths.active_spec()) == 0
-        }),
-{
-}
-
 /// `v_amp_trace`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_amp_trace(this: SpecConn, q: PathId)
@@ -109,7 +99,7 @@ pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
         this.v_burst_armed(r) == ({
             this.v_phase_spec() is Open && this.v_burst_live() && (this.rs matches Some(v) && crate::api::recovery::burst_spent(v))
                 ==> exists|k: PacketKind| #[trigger] this.v_live(k) && crate::api::recovery::rec_flight(this.rs->0, k)
-                    && ((r is Some && r->0 <= this.v_rec_deadline(k)) || this.v_probe_owed_spec(k) || this.v_amp_blocked_spec())
+                    && ((r is Some && r->0 <= this.v_rec_deadline(k)) || this.v_probe_owed_spec(k) || this.v_pto_blocked_spec(k))
         }),
 {
 }
@@ -323,27 +313,8 @@ pub proof fn lemma_unfold_v_crypto_kept_base(this: SpecConn, o: SpecConn)
 pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
     ensures
         this.v_crypto_kept_bg(o, skip, g) == ({
-            &&& this.crypto.crx_i.held_spec() <= o.crypto.crx_i.held_spec() + g
-            &&& this.crypto.crx_h.held_spec() <= o.crypto.crx_h.held_spec() + g
-            &&& this.crypto.crx_1.held_spec() <= o.crypto.crx_1.held_spec() + g
-            &&& this.v_crypto_backlog() <= o.v_crypto_backlog() + g
-            &&& this.crypto.crx_i.load() <= o.crypto.crx_i.load() + g
-            &&& this.crypto.crx_h.load() <= o.crypto.crx_h.load() + g
-            &&& this.crypto.crx_1.load() <= o.crypto.crx_1.load() + g
-            &&& g > 0 && !(o.lc.lc.phase_spec() is Open && o.live.live_i) ==> this.crypto.crx_i.load() <= o.crypto.crx_i.load()
-            &&& g > 0 && !(o.lc.lc.phase_spec() is Open && o.live.live_h) ==> this.crypto.crx_h.load() <= o.crypto.crx_h.load()
-            &&& g > 0 && !(o.lc.lc.phase_spec() is Open) ==> this.crypto.crx_1.load() <= o.crypto.crx_1.load()
-            &&& this.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial)
-            &&& this.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
-            &&& o.live.complete ==> this.live.complete
-            &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
-            &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
-            &&& this.live.live_i ==> o.live.live_i
-            &&& this.live.live_h ==> o.live.live_h
-            &&& skip != Some(PacketKind::Initial) && this.lc.lc.phase_spec() is Open && this.live.live_i ==> this.crypto.crx_i.base_spec()
-                == o.crypto.crx_i.base_spec()
-            &&& skip != Some(PacketKind::Handshake) && this.lc.lc.phase_spec() is Open && this.live.live_h ==> this.crypto.crx_h.base_spec()
-                == o.crypto.crx_h.base_spec()
+            &&& this.v_crypto_recv_kept(o, skip, g)
+            &&& this.v_tls_left_spec() >= o.v_tls_left_spec()
         }),
 {
 }
@@ -364,6 +335,17 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
     ensures
         this.v_crypto_kept_g(o, g) == ({
             &&& this.v_crypto_kept_bg(o, None, g)
+            &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        }),
+{
+}
+
+/// `v_crypto_kept_sent`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_crypto_kept_sent(o) == ({
+            &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         }),
 {
@@ -393,6 +375,36 @@ pub proof fn lemma_unfold_v_crypto_received(this: SpecConn, k: PacketKind, p: na
 {
 }
 
+/// `v_crypto_recv_kept`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    ensures
+        this.v_crypto_recv_kept(o, skip, g) == ({
+            &&& this.crypto.crx_i.held_spec() <= o.crypto.crx_i.held_spec() + g
+            &&& this.crypto.crx_h.held_spec() <= o.crypto.crx_h.held_spec() + g
+            &&& this.crypto.crx_1.held_spec() <= o.crypto.crx_1.held_spec() + g
+            &&& this.v_crypto_backlog() <= o.v_crypto_backlog() + g
+            &&& this.crypto.crx_i.load() <= o.crypto.crx_i.load() + g
+            &&& this.crypto.crx_h.load() <= o.crypto.crx_h.load() + g
+            &&& this.crypto.crx_1.load() <= o.crypto.crx_1.load() + g
+            &&& g > 0 && !(o.lc.lc.phase_spec() is Open && o.live.live_i) ==> this.crypto.crx_i.load() <= o.crypto.crx_i.load()
+            &&& g > 0 && !(o.lc.lc.phase_spec() is Open && o.live.live_h) ==> this.crypto.crx_h.load() <= o.crypto.crx_h.load()
+            &&& g > 0 && !(o.lc.lc.phase_spec() is Open) ==> this.crypto.crx_1.load() <= o.crypto.crx_1.load()
+            &&& this.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial)
+            &&& this.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
+            &&& o.live.complete ==> this.live.complete
+            &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
+            &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
+            &&& this.live.live_i ==> o.live.live_i
+            &&& this.live.live_h ==> o.live.live_h
+            &&& skip != Some(PacketKind::Initial) && this.lc.lc.phase_spec() is Open && this.live.live_i ==> this.crypto.crx_i.base_spec()
+                == o.crypto.crx_i.base_spec()
+            &&& skip != Some(PacketKind::Handshake) && this.lc.lc.phase_spec() is Open && this.live.live_h ==> this.crypto.crx_h.base_spec()
+                == o.crypto.crx_h.base_spec()
+        }),
+{
+}
+
 /// `v_crypto_same`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
@@ -403,6 +415,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.crypto.crx_1 == o.crypto.crx_1
             &&& this.live.complete == o.live.complete
             &&& this.hs.hs_dl == o.hs.hs_dl
+            &&& this.crypto.tls_left == o.crypto.tls_left
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
@@ -417,6 +430,20 @@ pub proof fn lemma_unfold_v_crypto_td_total(this: SpecConn)
     ensures
         this.v_crypto_td_total() == ({
             this.crypto.crx_i.td_nodes() + this.crypto.crx_h.td_nodes() + this.crypto.crx_1.td_nodes()
+        }),
+{
+}
+
+/// `v_crypto_written_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_written_spec(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_written_spec(k) == ({
+            match k {
+                PacketKind::Initial => this.crypto.ctx_i.all_written(),
+                PacketKind::Handshake => this.crypto.ctx_h.all_written(),
+                PacketKind::OneRtt => Seq::empty(),
+            }
         }),
 {
 }
@@ -491,6 +518,16 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
                 Phase::Closing | Phase::Draining => this.lc.lc.deadline_spec() is Some && t >= this.lc.lc.deadline_spec()->0,
                 Phase::Closed => false,
             }
+        }),
+{
+}
+
+/// `v_done_state`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_done_state(this: SpecConn)
+    ensures
+        this.v_done_state() == ({
+            this.hs.hs_done
         }),
 {
 }
@@ -653,6 +690,52 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
 {
 }
 
+/// `v_ld_alone`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_ld_alone(this: SpecConn, r: Option<u64>)
+    ensures
+        this.v_ld_alone(r) == ({
+            this.v_phase_spec() is Open ==> forall|now: u64| #[trigger] this.v_one_ld_later(now) ==> later(r, now)
+        }),
+{
+}
+
+/// `v_ld_env`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_ld_env(this: SpecConn)
+    ensures
+        this.v_ld_env() == ({
+            crate::api::ld_timer::LdEnv {
+                live: seq![this.v_live(PacketKind::Initial), this.v_live(PacketKind::Handshake), this.v_live(PacketKind::OneRtt)],
+                blocked: seq![
+                    this.v_pto_blocked_spec(PacketKind::Initial),
+                    this.v_pto_blocked_spec(PacketKind::Handshake),
+                    this.v_pto_blocked_spec(PacketKind::OneRtt),
+                ],
+                active: crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
+                mad: this.v_peer_mad_spec(),
+            }
+        }),
+{
+}
+
+/// `v_ld_timer`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_ld_timer(this: SpecConn)
+    ensures
+        this.v_ld_timer() == ({
+            match this.rs {
+                Some(v) => if this.lc.lc.phase_spec() is Open {
+                    crate::api::ld_timer::rfc_ld_timer(v, this.v_ld_env())
+                } else {
+                    None
+                },
+                None => None,
+            }
+        }),
+{
+}
+
 /// `v_left_for_ack`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_left_for_ack(this: SpecConn)
@@ -693,7 +776,7 @@ pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
 pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
     ensures
         this.v_no_pn(k) == ({
-            this.v_sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
+            this.v_sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
         }),
 {
     reveal(SpecConn::v_no_pn);
@@ -715,6 +798,21 @@ pub proof fn lemma_unfold_v_odcid_spec(this: SpecConn)
     ensures
         this.v_odcid_spec() == ({
             this.hs.ids@.odcid
+        }),
+{
+}
+
+/// `v_one_ld_later`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
+    ensures
+        this.v_one_ld_later(now) == ({
+            &&& later(this.v_ld_timer(), now)
+            &&& later(this.v_idle_term(), now)
+            &&& later(this.v_hs_term(), now)
+            &&& this.v_acks_later(now)
+            &&& forall|q: PathId|
+                #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(this.paths.paths.path(q), this.v_pto_spec())
         }),
 {
 }
@@ -743,12 +841,39 @@ pub proof fn lemma_unfold_v_out_log(this: SpecConn)
 {
 }
 
+/// `v_owed_clear`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
+    ensures
+        this.v_owed_clear() == ({
+            &&& !(this.hs.hs_done is Pending)
+            &&& this.streams.streams matches Some(s) ==> s.tx_clear()
+        }),
+{
+}
+
 /// `v_paths_kept`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_paths_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_paths_kept(o) == ({
             this.paths.paths == o.paths.paths
+        }),
+{
+}
+
+/// `v_peer_ack_tp_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_peer_ack_tp_spec(this: SpecConn)
+    ensures
+        this.v_peer_ack_tp_spec() == ({
+            crate::api::recovery::AckTp {
+                mad: this.v_peer_mad_spec(),
+                exp: match this.hs.peer_tp {
+                    Some(t) => t.ack_delay_exponent,
+                    None => 3u64,
+                },
+            }
         }),
 {
 }
@@ -834,7 +959,7 @@ pub proof fn lemma_unfold_v_probe_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_probe_fits(k) == ({
             &&& this.v_live(k)
-            &&& this.v_sent(k).next_pn_spec() < PN_MAX
+            &&& this.v_sent(k).next_pn_spec() < pn_end(k)
             &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
             &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= 1
             &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
@@ -862,12 +987,37 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 {
 }
 
+/// `v_pto_blocked_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pto_blocked_spec(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_pto_blocked_spec(k) == ({
+            &&& !(this.paths.paths.state_spec(this.paths.paths.active_spec()) is Validated)
+            &&& !{
+                &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= 1
+                &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
+            }
+        }),
+{
+}
+
 /// `v_pto_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
     ensures
         this.v_pto_spec() == ({
-            pto_max(this.rs->0, this.paths.paths.ids(), this.v_peer_mad_spec())
+            pto_max(this.rs->0, crate::api_spec::evict::slots(this.paths.paths.ids()), this.v_peer_mad_spec())
+        }),
+{
+}
+
+/// `v_pto_timed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pto_timed(this: SpecConn, o: SpecConn, now: u64)
+    ensures
+        this.v_pto_timed(o, now) == ({
+            let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
+            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> crate::api::ld_timer::pto_ran(o.rs->0, w, this.v_ld_env(), t))
         }),
 {
 }
@@ -890,7 +1040,9 @@ pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
 pub proof fn lemma_unfold_v_rec_armed(this: SpecConn, r: Option<u64>)
     ensures
         this.v_rec_armed(r) == ({
-            forall|k: PacketKind| #[trigger] this.v_rec_due(k) ==> r is Some && r->0 <= this.v_rec_deadline(k)
+            &&& covers(r, this.v_ld_timer())
+            &&& forall|k: PacketKind| #[trigger] this.v_rec_due(k) ==> r is Some && r->0 <= this.v_rec_deadline(k)
+            &&& forall|k: PacketKind| #[trigger] this.v_rec_waits(k) ==> r is Some
         }),
 {
 }
@@ -901,11 +1053,11 @@ pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_deadline(k) == ({
             let v = this.rs->0;
-            match v.loss_time[crate::api::recovery::sp(k)] {
+            match crate::api::ld_timer::rfc_loss_time(v, this.v_ld_env(), k) {
                 Some(t) => t,
                 None => crate::recovery::sat_add(
                     v.last_sent[crate::api::recovery::sp(k)],
-                    crate::api::recovery::pto_period_spec(v, this.paths.paths.active_spec(), k, this.v_peer_mad_spec()),
+                    crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(this.paths.paths.active_spec()), k, this.v_peer_mad_spec()),
                 ),
             }
         }),
@@ -917,15 +1069,7 @@ pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
 pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_due(k) == ({
-            &&& this.lc.lc.phase_spec() is Open
-            &&& this.rs matches Some(v) && {
-                &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
-                &&& v.probes_owed[crate::api::recovery::sp(k)] == 0 || (v.loss_time[crate::api::recovery::sp(k)] matches Some(
-                    t,
-                ) && t < u64::MAX)
-            }
-            &&& this.v_live(k)
-            &&& !this.v_amp_blocked_spec()
+            this.v_rs_term(k) is Some
         }),
 {
 }
@@ -941,11 +1085,27 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
                     &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                     &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                         v,
-                        this.paths.paths.active_spec(),
+                        crate::api_spec::evict::path_slot(this.paths.paths.active_spec()),
                     ) >= MAX_DATAGRAM
                 },
                 None => false,
             }
+        }),
+{
+}
+
+/// `v_rec_waits`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rec_waits(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rec_waits(k) == ({
+            &&& this.lc.lc.phase_spec() is Open
+            &&& this.rs matches Some(v) && {
+                &&& crate::api::recovery::rec_flight(v, k)
+                &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+            }
+            &&& this.v_live(k)
+            &&& !this.v_pto_blocked_spec(k)
         }),
 {
 }
@@ -1010,10 +1170,13 @@ pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
 pub proof fn lemma_unfold_v_rs_term(this: SpecConn, k: PacketKind)
     ensures
         this.v_rs_term(k) == ({
-            if this.v_rec_due(k) {
-                Some(this.v_rec_deadline(k))
-            } else {
-                None
+            match this.rs {
+                Some(v) => if this.lc.lc.phase_spec() is Open {
+                    crate::api::ld_timer::ld_term(v, this.v_ld_env(), k)
+                } else {
+                    None
+                },
+                None => None,
             }
         }),
 {
@@ -1143,7 +1306,7 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
     ensures
         this.v_streams_out() == ({
-            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> (this.streams.streams matches Some(s) ==> s.tx_clear())
+            this.lc.lc.phase_spec() is Open && this.v_stream_fits() ==> this.v_owed_clear()
         }),
 {
 }
@@ -1250,6 +1413,26 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
                 },
                 Phase::Closed => true,
             }
+        }),
+{
+}
+
+/// `v_tls_left_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tls_left_spec(this: SpecConn)
+    ensures
+        this.v_tls_left_spec() == ({
+            this.crypto.tls_left
+        }),
+{
+}
+
+/// `v_tls_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tls_out(this: SpecConn)
+    ensures
+        this.v_tls_out() == ({
+            this.tls_out
         }),
 {
 }
@@ -1374,33 +1557,6 @@ pub proof fn lemma_unfold_v_drained_kept(c: SpecConn, o: SpecConn)
 {
 }
 
-/// `v_mtu_failed_frames`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_mtu_failed_frames(d: SpecOutDatagram)
-    ensures
-        v_mtu_failed_frames(d) == ({
-            forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
-                    &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
-                        || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
-                    &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
-                }
-        }),
-{
-}
-
-/// `v_only_close`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_only_close(d: SpecOutDatagram)
-    ensures
-        v_only_close(d) == ({
-            forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-                    is ConnectionClose
-        }),
-{
-}
-
 /// `v_same_dcid`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_same_dcid(d: SpecOutDatagram)
@@ -1436,6 +1592,8 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
+            &&& dgram_crypto(d, c.v_tls_out())
         }),
 {
 }

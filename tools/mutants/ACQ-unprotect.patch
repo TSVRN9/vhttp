@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/protect.rs b/crates/quic/src/protect.rs
-index 262293f7..5d195b80 100644
+index 520a9dc3..bdbc436c 100644
 --- a/crates/quic/src/protect.rs
 +++ b/crates/quic/src/protect.rs
-@@ -831,7 +831,7 @@ pub open spec fn allowed_open_err(pkt: Seq<u8>, kind: PacketKind, o: nat, k: Spe
+@@ -834,7 +834,7 @@ pub open spec fn allowed_open_err(pkt: Seq<u8>, kind: PacketKind, o: nat, k: Spe
  //# PROTOCOL_VIOLATION.
  /// Rule 5: the packet at the front of `b` closes the connection only with the code `rfc_unprotect` gives it.
  pub open spec fn allowed_unprotect_err(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, c: u64) -> bool {

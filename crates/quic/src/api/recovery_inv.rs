@@ -382,7 +382,7 @@ pub proof fn lemma_pres_small(old: SpecRecovery, new: SpecRecovery, k: PacketKin
         rec_inv(old),
         rec_acct(old),
         others.len() == 3,
-        rec_step_newly(old, new) || rec_step_ack_only_clear(old, new, k) || rec_step_loss_time(old, new, k, t)
+        rec_step_newly(old, new, k, q) || rec_step_ack_only_clear(old, new, k) || rec_step_loss_time(old, new, k, t)
             || rec_step_drop_probe(old, new, k) || rec_step_burst_reset(old, new) || rec_step_pto_fired(
             old,
             new,
@@ -676,7 +676,7 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
         rec_acct(new),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0 };
+    let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0, floor: pc_floor(old, k) };
     assert(new.backlog == old.backlog.push(x));
     assert(left_of(x) =~= recs);
     assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == i {
@@ -775,15 +775,15 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
 }
 
 /// §7.6's response keeps both: it lowers windows and changes no count.
-pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, mad: u64)
+pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64)
     requires
         rec_inv(v),
         rec_acct(v),
     ensures
-        rec_inv(pc_apply(v, recs, mad)),
-        rec_acct(pc_apply(v, recs, mad)),
+        rec_inv(pc_apply(v, recs, floor, mad)),
+        rec_acct(pc_apply(v, recs, floor, mad)),
 {
-    let w = pc_apply(v, recs, mad);
+    let w = pc_apply(v, recs, floor, mad);
     assert(w.cc.dom() =~= v.cc.dom());
     assert(w.rtt.dom() =~= v.rtt.dom());
     assert forall|i: int, j: int|
@@ -853,7 +853,7 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
     if b.next + 1 >= b.records.len() && live && b.lost {
-        lemma_pres_pc(done, b.records, mad);
+        lemma_pres_pc(done, b.records, b.floor, mad);
     }
 }
 
@@ -1312,7 +1312,7 @@ pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, 
     ensures
         rec_weight(w) == rec_weight(v),
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0 };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }

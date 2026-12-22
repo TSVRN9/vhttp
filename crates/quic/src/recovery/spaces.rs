@@ -71,7 +71,7 @@ pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, los
         rec_cnt(w) == rec_cnt(v),
         w.records_total == v.records_total,
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0 };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }
@@ -207,7 +207,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
             if live && b.lost {
-                assert(epochs_kept(done, pc_apply(done, b.records, mad)));
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, mad)));
             }
         }
     }
@@ -826,7 +826,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         recs_pieces(recs_view(r0.store(k).ents())) == recs_pieces(kept).add(recs_pieces(cut)),
         recs_pieces(recs_view(r1.store(k).ents())) == recs_pieces(kept),
         cut.len() > 0 ==> r1.view().backlog == r0.view().backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) },
         ),
         cut.len() == 0 ==> r1.view().backlog == r0.view().backlog,
         r1.view().space_gen == r0.view().space_gen,
@@ -839,7 +839,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         if sp(k2) == sp(k) {
             assert(k2 == k);
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k) as nat, b);
                 assert(left_of(b) =~= cut);
                 assert(bl_live(b, r0.view().space_gen, sp(k) as nat));
@@ -853,7 +853,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         } else {
             assert(r1.store(k2) == r0.store(k2));
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0 };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k2) as nat, b);
                 assert(!bl_live(b, r0.view().space_gen, sp(k2) as nat));
                 assert(r1.pieces(k2) =~= r0.pieces(k2));
@@ -1393,6 +1393,18 @@ pub open spec fn rec_spaces_mem() -> nat {
     MAX_RECORDS as nat)
 }
 
+/// What dropping a store's records frees: a node each and what the record owns.
+pub open spec fn ents_drop(s: Seq<(u64, SentRecord)>) -> nat {
+    crate::mem::sum_of(s, |e: (u64, SentRecord)| 1 + e.1.drop_work())
+}
+
+proof fn lemma_ents_drop(s: Seq<(u64, SentRecord)>)
+    ensures
+        ents_drop(s) <= 2 * s.len(),
+{
+    crate::mem::lemma_sum_of_le(s, |e: (u64, SentRecord)| 1 + e.1.drop_work(), 2);
+}
+
 impl RecSpaces {
     /// T7: the recovery's FIFO, batches and teardown (`mem_r`) and the three stores' records.
     pub closed spec fn heap_bytes(&self) -> nat {
@@ -1400,12 +1412,25 @@ impl RecSpaces {
             + super::state::entries_mem(self.st_1.ents())
     }
 
+    /// What dropping the recovery visits and frees (no `..`): the FIFO's slots and its buffer, and per record held its
+    /// node and what it owns (`SentRecord::drop_work`; the batches' and the teardown's are counted by `rec_measure`, at
+    /// the same 2).
+    pub closed spec fn drop_work(&self) -> nat {
+        let RecSpaces { rec: _rec, st_i, st_h, st_1, clock: _ } = *self;
+        super::state::FIFO_CAP as nat + 1 + 2 * rec_measure(self.view()) + ents_drop(st_i.ents()) + ents_drop(st_h.ents())
+            + ents_drop(st_1.ents())
+    }
+
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),
         ensures
             self.heap_bytes() <= rec_spaces_mem(),
+            self.drop_work() <= super::state::FIFO_CAP as nat + 1 + 2 * (MAX_RECORDS as nat),
     {
+        lemma_ents_drop(self.st_i.ents());
+        lemma_ents_drop(self.st_h.ents());
+        lemma_ents_drop(self.st_1.ents());
         self.lemma_wf();
         let v = self.view();
         self.rec.lemma_mem_r_fine();
@@ -2256,7 +2281,7 @@ impl RecSpaces {
     //# except in the following case.
     /// RFC 9002 A.7 (`pto_count = 0` on an ACK that newly acknowledges a packet): `Recovery::on_ack_newly` on the
     /// spaces, which keeps every store and piece.
-    pub fn on_ack_newly_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_ack_newly_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= x_rec(0),
@@ -2266,7 +2291,7 @@ impl RecSpaces {
             epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
-            rec_step_newly(old(self).view(), final(self).view()),
+            rec_step_newly(old(self).view(), final(self).view(), k, now),
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
@@ -2274,7 +2299,7 @@ impl RecSpaces {
         proof {
             self.lemma_wf();
         }
-        self.rec.on_ack_newly(Tracked(bud));
+        self.rec.on_ack_newly(k, now, Tracked(bud));
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
@@ -2284,7 +2309,7 @@ impl RecSpaces {
         }
     }
 
-    /// D13: a path slot for `q`, once `Paths` adds it (paths never evict, so a slot is never reused), on no budget:
+    /// D13: a path slot for `q`, once `Paths` adds it (one that replaces an evicted path keeps its slot), on no budget:
     /// `Recovery::add_path`'s work, the shared admit step's (QC6A2-R2; its O(1) is `x_rec(0)`).
     pub fn add_path_core(&mut self, q: PathId)
         requires
@@ -2411,6 +2436,40 @@ impl RecSpaces {
         proof {
             let w = self.rec.v();
             lemma_burst_open(w);
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+    //# When this occurs, the congestion window
+    //# SHOULD NOT be increased in either slow start or congestion avoidance.
+    /// Path `q` marked application limited iff its window is underutilized (`cc_on_acked` then keeps the window). O(1).
+    pub fn mark_limited_b(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            old(bud).n() >= 2 * x_rec(0),
+        ensures
+            final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            rec_step_app_limited(old(self).view(), final(self).view(), q, under_used(old(self).view(), q)),
+            rec_limited(final(self).view(), q),
+            old(bud).n() - final(bud).n() <= 2 * x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        let limited = self.rec.under_used_b(q, Tracked(bud));
+        self.rec.set_app_limited(q, limited, Tracked(bud));
+        proof {
+            let w = self.rec.v();
             assert(acct_kept(v, w));
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
@@ -2546,50 +2605,36 @@ impl RecSpaces {
         }
     }
 
-    /// Space `k`'s loss detection timer (RFC 9002 A.8) on `active`, on no budget: None with no record of `k` in its
-    /// store (the backlog's are out of flight) or a probe of `k` owed and no loss time set (QC6CUT5-R3), else its
-    /// loss time if set, else the PTO period after its last in-flight send. O(1) (`Recovery::timer_core`).
-    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: Option<u64>)
+    /// What space `k` gives the loss detection timer (RFC 9002 A.8) on `active`, on no budget: its loss time (a saturated
+    /// one is none), and its PTO deadline, None with no record of `k` in its store (the backlog's are out of flight) or a
+    /// probe of `k` owed. Which of the spaces' times the one timer runs to is the caller's (`api::ld_timer`). O(1)
+    /// (`Recovery::timer_core`).
+    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: (Option<u64>, Option<u64>))
         requires
             self.wf(),
             self.view().rtt.contains_key(active),
         ensures
-            r == (if self.view().space_count[sp(k)] > bl_count(self.view(), k) && (self.view().probes_owed[sp(k)] == 0 || (
-            self.view().loss_time[sp(k)] matches Some(t) && t < u64::MAX)) {
-                Some(match self.view().loss_time[sp(k)] {
-                    Some(t) => t,
-                    None => crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)),
-                })
+            r.0 == (match self.view().loss_time[sp(k)] {
+                Some(t) => if t < u64::MAX { Some(t) } else { None },
+                None => None,
+            }),
+            r.1 == (if rec_flight(self.view(), k) && self.view().probes_owed[sp(k)] == 0 {
+                Some(crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)))
             } else {
                 None
             }),
     {
         proof {
             self.lemma_wf();
-            assert(store_link(self.view(), k, recs_view(self.store(k).ents())));
+            self.lemma_flight_store(k);
         }
-        let empty = match k {
-            PacketKind::Initial => self.st_i.is_empty(),
-            PacketKind::Handshake => self.st_h.is_empty(),
-            PacketKind::OneRtt => self.st_1.is_empty(),
-        };
-        proof {
-            assert(empty == (self.store(k).ents().len() == 0));
-            assert(recs_view(self.store(k).ents()).len() == self.store(k).ents().len());
-        }
+        let empty = self.store_empty_core(k);
         let (lt, ls, owed, p) = self.rec.timer_core(k, active, mad);
-        let timed = match lt {
-            Some(t) => t < u64::MAX,
-            None => false,
+        let loss = match lt {
+            Some(t) => if t < u64::MAX { Some(t) } else { None },
+            None => None,
         };
-        if empty || (owed && !timed) {
-            None
-        } else {
-            Some(match lt {
-                Some(t) => t,
-                None => ls.saturating_add(p),
-            })
-        }
+        (loss, if empty || owed { None } else { Some(ls.saturating_add(p)) })
     }
 
     /// Path `q`'s slot epoch (`Recovery::epoch_core`), the one a record sent on `q` is stamped with.
@@ -2627,6 +2672,16 @@ impl RecSpaces {
             PacketKind::Handshake => self.st_h.is_empty(),
             PacketKind::OneRtt => self.st_1.is_empty(),
         }
+    }
+
+    /// Whether space `k` counts at least two records, on no budget (`Recovery::has_two_core`).
+    pub fn has_two_core(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().space_count[sp(k)] >= 2),
+    {
+        self.rec.has_two_core(k)
     }
 
     /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are

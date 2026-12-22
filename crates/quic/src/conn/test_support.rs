@@ -51,6 +51,6 @@ impl Connection {
     /// Test support: the bytes path `q`'s congestion window and the burst limit leave (RFC 9002 §7, §7.7).
     #[doc(hidden)]
     pub fn send_room(&self, q: PathId, bud: Tracked<&mut Budget>) -> u64 {
-        self.rs.rec().window_room(q, bud)
+        self.rs.rec().window_room(slot_of(q), bud)
     }
 }

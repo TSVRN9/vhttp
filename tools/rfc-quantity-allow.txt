@@ -163,8 +163,8 @@ call	loader::load::allowed_key_err	loader::load::allowed_key_err	loader::load::s
 name	loader::load::allowed_key_err	loader::load::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
 call	loader::load::allowed_chain_err	loader::load::allowed_chain_err	loader::load::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
 name	loader::load::allowed_chain_err	loader::load::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
-call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
-name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2), whose end-entity certificate names a host in subjectAltName (LoadErr::CertName: RFC 5280 §4.2.1.6, RFC 9110 §7.4)
+name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or §4.2.1.6 (CertName, with RFC 9110 §7.4) or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	id	the request stream the body is sent on, send_body's stream_id (RFC 9114 §4.1: DATA on the stream of the response's HEADERS)
 name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a HEAD response carries content (RFC 9110 §9.3.2)
 name	h3::allowed_h3_body_err	h3::h3_body_too_long	d	the body piece, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16); with its frame header it must fit in memory to be sent
@@ -180,7 +180,7 @@ call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
 root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
 root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
-root	loader::load::allowed_load_err	2b77eba3b6047bddf2c1cb77e3f04f2508cb3c8f9b75092cdcf704d1ad408d9c
+root	loader::load::allowed_load_err	a881b000d00a42df85fa95869500dadd7199032f3fa9189b68ddaface727ada5
 root	h3::allowed_h3_response_err	11af7d82f97d7f9dc57c746ce62310f58d6e476d387ebaaf9a1d887be7c09c60
 root	quic::allowed_h3s_send_err	fe53295f7084a7b0b91dabb653723c81b9a5aae25d9dd14d5a459bc06c0f6499
 root	quictls::allowed_qs_send_err	d1e55c3d98bf7e1241dac8f609b121b47b7c8963d3f07a11edd6ef54a81ca027
@@ -231,13 +231,13 @@ root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103e
 root	quic::allowed_open_1rtt_err	870b2ccf68c4301f1794ed39a81195e4ad76f4754c79968ef383faacb33d63a3
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
 root	quictls::allowed_qs_aead_err	572d0ee58321ad7886d96985bf010c74b1e8dd3c1e59d9570fb209014d9a2061
-root	quictls::allowed_qs_superseded_err	84417db4a218307012ef6283367986462c3b559662012f90c87a4c3bc1e14550
+root	quictls::allowed_qs_superseded_err	d70f98ba8a4c40b3fbdc2eee4c462f4fc6e714799425d71a482e9b91ed7b3e8a
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
 call	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.init_end	the end of the Initial data received when TLS left Initial: to_handshake and on_complete (its only writers after accept's 0) set it from crypto_end(Initial) as the level leaves Initial, and qsg_init_ok keeps every Initial byte received by then below it, the byte before it received, and it equal to fed_i: the end of previously received data in that flow (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_key_changes_err	41a86f60ae48cae47953fdf2ea81968ccbcb3ffa29c6508c821f83451d9a8cd0
+root	quictls::allowed_qs_key_changes_err	62bd37921e55f5507cdd78ed452d6e9ca85ca9df548e183e5d06d6a1f034d3df
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls
@@ -246,7 +246,7 @@ call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	tls::spec_rea
 call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	s.tls	TLS's handshake state, read only through spec_reader, TLS's reader at that level (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	l	the encryption level whose data is checked, Level::Initial or Level::Handshake as allowed_qs_key_changes_err passes it, naming the level v_fed_spec counts (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_tp_err	37cc607bf20ed1613012fc088419afa96382f7ed8aee936d78a5db28aada343f
+root	quictls::allowed_qs_tp_err	c6c8214534d4fd87571a8e2576afb6f42c28d3c0f401c2397d373525d6352a59
 pin	quictls::allowed_qs_tp_err	quic::conn_step_accept
 pin	quictls::allowed_qs_tp_err	quic::lemma_tp_err_allowed
 call	quictls::allowed_qs_tp_err	quictls::allowed_qs_tp_err	quic::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)
@@ -283,7 +283,7 @@ root	quic::allowed_open_err	b87e8a9421c724b9e2822f268f74588e535926dba798d592fafa
 call	quic::allowed_unprotect_err	quic::allowed_unprotect_err	quic::rfc_unprotect	the packet at the front of b as a server receives it: its header parsed (RFC 9000 §17), dropped with no keys or no full sample (RFC 9001 §5.4.2, §5.7), else rfc_open
 name	quic::allowed_unprotect_err	quic::allowed_unprotect_err	c	the connection error code returned, a transport error code of RFC 9000 §20.1
 name	quic::allowed_unprotect_err	quic::allowed_unprotect_err	e	the code rfc_unprotect gives the packet, compared with c (RFC 9000 §20.1)
-root	quic::allowed_unprotect_err	d22e0dedccde5297ffdb92283ee3db0dd90ae5214f216ae38f1418756b020903
+root	quic::allowed_unprotect_err	a3ec88b5e0400b489e3954dace863a47a6979925424c3b77fa882f3c554896c2
 call	quic::allowed_retire_cid_err	quic::allowed_retire_cid_err	quic::rfc_retire_cid_bad	a RETIRE_CONNECTION_ID whose sequence number is above every one we sent, or names the Destination Connection ID of its own packet (RFC 9000 §19.16); on_retire passes max_sent, the largest sequence number sent, and the CIDs we issued and the peer has not retired
 name	quic::allowed_retire_cid_err	quic::allowed_retire_cid_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
 root	quic::allowed_retire_cid_err	4114fba0ef94b3151dfb8592434166596832f3b5dd828e786f68ef69af333415
@@ -293,7 +293,7 @@ name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	e	the connection error 
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	seq	the Sequence Number (RFC 9000 §19.15)
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	rpt	the Retire Prior To field (RFC 9000 §19.15)
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	limit	the active_connection_id_limit we advertised, which on_new_cid is passed (RFC 9000 §18.2)
-root	quic::allowed_new_cid_err	99ea85f96971be6119724932b2994ed80f2374a82a1894885f0802b0b7259f83
+root	quic::allowed_new_cid_err	90f303701bfe327cd68b969deffbde37e57c0d084714da4b63465e3796a69031
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	iscid	the client's initial_source_connection_id transport parameter, None when absent (RFC 9000 §18.2)
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	client_scid	the Source Connection ID of the client's first Initial packet (RFC 9000 §7.3)
@@ -330,7 +330,7 @@ name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	seq	the Sequence 
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	retire_prior_to	the Retire Prior To field (RFC 9000 §19.15)
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	cid	the Connection ID field (RFC 9000 §19.15)
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	reset_token	the Stateless Reset Token field (RFC 9000 §19.15)
-root	quic::allowed_conn_frame_err	e2c9e4f9cd7078951115c227040c9a00cd639a5003d24a1dddbddf4c9b37c0e4
+root	quic::allowed_conn_frame_err	170c5fa9313489eb162709d5165c2f1302de073d20924a82fa8835cf42e66171
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::stream_check_allowed_err	the direction, creation and limit table, its own root (RFC 9000 §4.6, §19.4-§19.13)
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::recv_allowed_err	the flow-control and final-size rules, its own root (RFC 9000 §4.1, §4.5)
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_stream_id	the Stream ID field of a frame that has one (RFC 9000 §19.4-§19.13)

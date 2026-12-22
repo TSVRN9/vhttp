@@ -659,7 +659,7 @@ proof fn lemma_expect_bounds(b: Seq<u8>, i: int, tag: u8)
 }
 
 /// `expect`, with the range within `b` and after `i`.
-fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
+pub fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
     ensures
         match r {
             None => spec_expect(b@, i as int, tag) is None,
@@ -1405,7 +1405,7 @@ fn version(b: &[u8], i: usize) -> (r: Option<(bool, usize)>)
 }
 
 /// `spec_skip_opt`.
-fn skip_opt(b: &[u8], i: usize, tag: u8) -> (r: usize)
+pub fn skip_opt(b: &[u8], i: usize, tag: u8) -> (r: usize)
     ensures
         r as int == spec_skip_opt(b@, i as int, tag),
 {

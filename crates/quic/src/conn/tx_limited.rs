@@ -1,0 +1,131 @@
+//! RFC 9002 §7.8: a `poll_transmit` that sends nothing marks whether the active path's congestion window is underutilized,
+//! so an ACK grows the window only when the server filled it (`cc_on_acked` reads the mark). The mark is the last thing the
+//! poll does: it writes one flag of `rs`, which nothing the poll's postcondition states reads.
+use super::*;
+#[cfg(verus_keep_ghost)]
+use super::rec_room::{rs_freed, timer_same};
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::evict::{path_slot, lemma_slots};
+
+verus! {
+
+impl Connection {
+    /// The active path's mark, in an open connection.
+    #[verifier::spinoff_prover]
+    pub(super) fn mark_limited_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * crate::api::cost::x_rec(0),
+        ensures
+            Connection::marked(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).phase_spec() is Open ==> rec_limited(final(self).rs.view(), path_slot(final(self).paths.active_spec())),
+            old(bud).n() - final(bud).n() <= 2 * crate::api::cost::x_rec(0),
+    {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let ghost c0 = *self;
+        match self.lc.phase() {
+            Phase::Open => {},
+            _ => return,
+        }
+        let q = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(q));
+            lemma_slots(self.paths.ids());
+            assert(self.rs.view().cc.contains_key(path_slot(q)));
+        }
+        self.rs.mark_limited_b(slot_of(q), Tracked(bud));
+        proof {
+            assert forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents() by {}
+            assert(self.rs.view().cc.dom() =~= c0.rs.view().cc.dom());
+            super::sizes::lemma_rs_sub_eq(c0.rs, self.rs);
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
+            Connection::lemma_rs_conn(c0, *self);
+        }
+    }
+
+    /// `n` is `m` but for the active path's mark.
+    pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
+        &&& n == (Connection { rs: n.rs, ..m })
+        &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
+        &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
+        &&& n.rs.clock() == m.rs.clock()
+        &&& n.rs.view() == m.rs.view() || exists|b: bool| #[trigger] rec_step_app_limited(
+            m.rs.view(),
+            n.rs.view(),
+            path_slot(m.paths.active_spec()),
+            b,
+        )
+    }
+
+    /// The mark keeps `poll_transmit`'s postcondition for a poll that sent nothing.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_marked_tx(o: Connection, m: Connection, n: Connection, now: u64)
+        requires
+            m.wf(),
+            n.wf(),
+            n.settled(),
+            Connection::marked(m, n),
+            Connection::poll_transmit_ensures(o, m, now, None),
+        ensures
+            Connection::poll_transmit_ensures(o, n, now, None),
+    {
+        let (v, w) = (m.rs.view(), n.rs.view());
+        let q = path_slot(m.paths.active_spec());
+        assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));
+        assert(burst_ok(v) == burst_ok(w)) by {
+            reveal(burst_ok);
+            if exists|k: PacketKind| #[trigger] rec_flight(v, k) {
+                let k = choose|k: PacketKind| #[trigger] rec_flight(v, k);
+                assert(rec_flight(w, k));
+            }
+            if exists|k: PacketKind| #[trigger] rec_flight(w, k) {
+                let k = choose|k: PacketKind| #[trigger] rec_flight(w, k);
+                assert(rec_flight(v, k));
+            }
+        }
+        assert(timer_same(v, w));
+        assert(crate::api::recovery::burst_ok(v) ==> crate::api::recovery::burst_ok(w));
+        assert(w.backlog == v.backlog);
+        assert(acked_done(Some(w)) ==> acked_done(Some(v))) by {
+            reveal(acked_done);
+        }
+        assert(rs_freed(m.rs, n.rs));
+        assert(Connection::freed_frame(m, n));
+        Connection::lemma_freed_timers(m, n);
+        assert forall|k: PacketKind| #[trigger] n.sent(k) == m.sent(k) && n.live(k) == m.live(k) by {}
+        assert(o.phase_spec() is Open ==> n.send_ends(o, false)) by {
+            if m.phase_spec() is Open && o.phase_spec() is Open {
+                assert(m.pns_same(o));
+                assert(n.pns_same(o));
+            }
+        }
+        assert(m.acks_later(now));
+        assert(n.acks_later(now)) by {
+            if n.lc.phase_spec() is Open {
+                assert forall|k: PacketKind| later(#[trigger] n.ack_term(k), now) by {
+                    assert(n.ack_fits(k) == m.ack_fits(k));
+                    assert(n.ack_term(k) == m.ack_term(k));
+                }
+            }
+        }
+        assert(n.probes_out()) by {
+            assert forall|k: PacketKind| #[trigger] n.probe_fits(k) && n.lc.phase_spec() is Open implies !n.probe_owed_spec(k) by {
+                assert(m.probe_fits(k));
+            }
+        }
+        assert(n.stream_fits() == m.stream_fits());
+        assert(n.streams_out());
+        assert(n.done_state() == m.done_state());
+        assert(n.crypto_kept(o));
+        assert(drained_kept(n, o));
+        assert(n.burst_live() == m.burst_live());
+    }
+}
+
+} // verus!

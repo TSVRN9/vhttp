@@ -435,6 +435,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
     let g = cn.cids.issued_g;
+    assert(v_cids_inv(cn));
     assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {

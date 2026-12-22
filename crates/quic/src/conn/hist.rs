@@ -13,7 +13,7 @@ pub(crate) type CidRec = Map<u64, (Seq<u8>, Option<[u8; 16]>)>;
 /// `b` keeps `a`'s paths and what each held and heard, and may add to either.
 pub(crate) open spec fn cid_hist_grew(a: Paths, b: Paths) -> bool {
     &&& forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(a, q, x) ==> cid_held(b, q, x)
-    &&& forall|q: PathId, x: Seq<u8>| a.has(q) && #[trigger] a.path(q).peer_dcids.contains(x) ==> b.path(q).peer_dcids.contains(x)
+    &&& forall|q: PathId, x: Seq<u8>| a.ever(q) && #[trigger] a.path(q).peer_dcids.contains(x) ==> b.path(q).peer_dcids.contains(x)
 }
 
 /// Path `q` takes `c`: unheld by another path before, or held by one the peer's reuse joins to `q`.
@@ -115,7 +115,9 @@ pub(crate) broadcast proof fn lemma_hist_closed(ps: Paths, e: Seq<PeerEntry>, rc
 /// CIDs kept or added to.
 pub(crate) open spec fn hist_kept(a: Paths, b: Paths) -> bool {
     &&& forall|q: PathId| #[trigger] a.has(q) ==> b.has(q)
-    &&& forall|q: PathId| #[trigger] b.has(q) ==> if a.has(q) {
+    &&& forall|q: PathId| #[trigger] a.ever(q) ==> b.ever(q)
+    &&& forall|q: PathId| #[trigger] b.has(q) ==> a.has(q) || !a.ever(q)
+    &&& forall|q: PathId| #[trigger] b.ever(q) ==> if a.ever(q) {
         &&& b.path(q).dcid == a.path(q).dcid
         &&& b.path(q).dcids == a.path(q).dcids
         &&& forall|x: Seq<u8>| #[trigger] a.path(q).peer_dcids.contains(x) ==> b.path(q).peer_dcids.contains(x)
@@ -135,14 +137,14 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
 {
     reveal(parts::wf_hist);
     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(b, q, x) implies cid_held(a, q, x) by {
-        assert(b.has(q));
+        assert(b.ever(q));
     }
     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(a, q, x) implies cid_held(b, q, x) by {
-        assert(a.has(q));
-        assert(b.has(q));
+        assert(a.ever(q));
+        assert(b.ever(q));
     }
-    assert forall|q: PathId, x: Seq<u8>| a.has(q) && #[trigger] a.path(q).peer_dcids.contains(x) implies b.path(q).peer_dcids.contains(x) by {
-        assert(b.has(q));
+    assert forall|q: PathId, x: Seq<u8>| a.ever(q) && #[trigger] a.path(q).peer_dcids.contains(x) implies b.path(q).peer_dcids.contains(x) by {
+        assert(b.ever(q));
     }
     assert forall|x: Seq<u8>| cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
         assert(cid_joined(a, x));
@@ -154,10 +156,12 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
     assert forall|x: Seq<u8>| #[trigger] cid_in_use(a, x) implies cid_in_use(b, x) by {
         let r = choose|r: PathId| #[trigger] a.has(r) && a.path(r).dcid == Some(x);
         assert(b.has(r));
+        assert(a.ever(r) && b.ever(r));
     }
     if !closed {
         assert(hist_open(a, e, rc));
         assert forall|q: PathId| #[trigger] b.has(q) implies (b.path(q).dcid matches Some(x) ==> cid_held(b, q, x)) by {
+            assert(b.ever(q));
             if b.path(q).dcid is Some {
                 assert(a.has(q));
                 assert(cid_held(a, q, a.path(q).dcid->0));
@@ -251,6 +255,7 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
     let da = a.path(q).dcids;
     let db = b.path(q).dcids;
     assert forall|r: PathId| #[trigger] a.has(r) == b.has(r) by {}
+    assert forall|r: PathId| #[trigger] a.ever(r) == b.ever(r) by {}
     if d is Some && !closed {
         assert(db == da.push(d->0));
         assert forall|y: Seq<u8>| #[trigger] db.contains(y) == (da.contains(y) || y == d->0) by {
@@ -262,10 +267,10 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         }
     }
     assert forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(b, r, y) implies cid_held(a, r, y) || (!closed && r == q && d == Some(y)) by {
-        assert(a.has(r));
+        assert(a.ever(r));
     }
     assert forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(a, r, y) implies cid_held(b, r, y) by {
-        assert(b.has(r));
+        assert(b.ever(r));
     }
     assert(cid_hist_grew(a, b));
     assert forall|x: Seq<u8>| cid_once(rc, x) implies #[trigger] cid_joined(b, x) by {
@@ -344,7 +349,8 @@ proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, 
 /// The first path, given the client's Source Connection ID.
 pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId, c: Seq<u8>)
     requires
-        forall|q: PathId| #[trigger] ps.has(q) <==> q == h,
+        forall|q: PathId| #[trigger] ps.ever(q) <==> q == h,
+        ps.has(h),
         ps.path(h).dcid == Some(c),
         ps.path(h).dcids == seq![c],
         rc.dom().contains(0u64) && rc[0u64].0 == c,
@@ -373,8 +379,8 @@ pub(super) proof fn lemma_dgram_kept(a: Paths, b: Paths, id: PathId, d: SpecOutD
 {
     assert forall|i: int| 0 <= i < d.packets.len() implies cid_held(b, d.path, (#[trigger] d.packets[i]).dcid) by {
         assert(cid_held(a, d.path, d.packets[i].dcid));
-        assert(a.has(d.path));
-        assert(b.has(d.path));
+        assert(a.ever(d.path));
+        assert(b.ever(d.path));
     }
 }
 

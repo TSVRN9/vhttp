@@ -780,6 +780,50 @@ tgfresh; printf '#[cfg_attr(all(), derive(Debug))]\npub struct K { k: [u8; 16] }
 expect_fail "textgate: derive(Debug) behind a cfg_attr other than test-support" "\`Debug\` derived in a shipped build" tg
 tgfresh; printf '#[cfg_attr(feature = "test-support", derive(Debug))]\npub struct K { k: [u8; 16] }\n' >> "$tga"
 expect_fail "textgate: a test-support derive(Debug) not pinned" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
+# C9: crates/os is not verified, so it may name no fn of shell or loader that has a requires (by method, path, `<S>::`, import or
+# value) and implement no trait there that owes anything. A `;` in an array type or an assert's own `requires` ends or adds nothing.
+tgo=$tmp/tg/crates/os/src/main.rs
+tgofresh() {
+  tgfresh; mkdir -p "$tmp/tg/crates/os/src" "$tmp/tg/crates/shell/src"
+  cat > "$tmp/tg/crates/shell/src/lib.rs" <<'RS'
+verus! {
+pub trait Io { fn clock(&mut self) -> u64; fn wake(&mut self); }
+pub trait Units { spec fn wf(&self) -> bool; fn tick(&mut self) ensures self.wf(); }
+impl S {
+    pub fn boot(a: [u8; 4]) -> (r: S) ensures r.n == 0, { assert(x) by (nonlinear_arith) requires y; S { n: 0 } }
+    pub fn step(&mut self, a: [u8; 4], n: u64) -> (r: [u8; 2]) requires n < 9, { }
+}
+}
+RS
+  cat > "$tgo" <<'RS'
+use shell::{Io, Units, S};
+struct O;
+impl Io for O { fn clock(&mut self) -> u64 { 0 } fn wake(&mut self) { } }
+fn run<U: Units>(u: U) { }
+fn main() { let mut s = S::boot([0; 4]); } // s.step(1)
+RS
+  git -C "$tmp/tg" add -A; "$root/scripts/textgate.sh" --pins "$tmp/tg" > /dev/null || die "textgate demo: --pins failed"
+}
+tgofresh
+expect_pass "textgate: an adapter that calls a fn without a requires and implements a trait without a contract" tg
+for l in 'fn g(s: S) { s.step([0; 4], 10); }' 'fn g(s: S) { S::step(s, [0; 4], 10); }' 'fn g(s: S) { <S>::r#step(s, [0; 4], 10); }' \
+    'fn g() { h(S::step); }' 'use shell::step as other;'; do
+  tgofresh; printf '%s\n' "$l" >> "$tgo"
+  expect_fail "textgate: the adapter names a fn with a requires, $l" "nothing would check the contract of \`fn step\` here" tg
+done
+for l in 'impl Units for O { fn tick(&mut self) { } }' "impl<'a> shell::Units for O { }" 'use shell::Units as V;'; do
+  tgofresh; printf '%s\n' "$l" >> "$tgo"
+  expect_fail "textgate: the adapter implements a trait with a contract, $l" "nothing would check the contract of \`trait Units\` here" tg
+done
+# shellcheck disable=SC2016 # $n is the macro's own
+for l in '#[verus_spec(r => requires n > 1)] fn f(n: u8) { }' 'macro_rules! d { ($n:ident) => { fn $n(a: u8) requires a > 1 { } } }'; do
+  tgofresh; printf '%s\n' "$l" >> "$tmp/tg/crates/shell/src/lib.rs"
+  expect_fail "textgate: a contract the scan cannot read, $l" "a contract crates/os must meet may hide here" tg
+done
+tgofresh; printf 'verus! { pub fn wide(n: u8) -> Foo<u8, {3}> requires n > 1, { } }\n' >> "$tmp/tg/crates/shell/src/lib.rs"; printf 'fn g() { shell::wide(0); }\n' >> "$tgo"
+expect_fail "textgate: a requires after a const argument" "nothing would check the contract of \`fn wide\` here" tg
+tgofresh; sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/tg/crates/shell/src/lib.rs"
+expect_fail "textgate: an ensures given to a trait the adapter implements" "nothing would check the contract of \`trait Io\` here" tg
 # stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main
 # and fails on main or under --strict (verify.sh); a malformed marker fails in every mode. The marked files are made
 # here at run time, so no tracked file under crates/ carries a marker.
@@ -822,28 +866,6 @@ printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn r
 expect_pass "exec-callers: every exec trait method has a caller" eck
 printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
 expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
-# shell-calls (C9, docs/rca/catalog.md): the plain-Rust adapter crates/os calling a fn with a requires, by path or by
-# method, or implementing a trait with a contract, fails: nothing checks either there. The base has none.
-shc() { "$root/scripts/shell-calls.sh" "$tmp/shc"; }
-shcfresh() {
-    rm -rf "${tmp:?}/shc"; mkdir -p "$tmp/shc/crates/os/src" "$tmp/shc/crates/d/src"
-    printf '[package]\nname = "os"\n[dependencies]\nd = { path = "../d" }\n' > "$tmp/shc/crates/os/Cargo.toml"
-    printf 'verus! {\npub trait Io {\n    fn clock(&mut self) -> u64;\n}\npub struct S { n: u64 }\nimpl S {\n    pub fn boot() -> S {\n        S { n: 0 }\n    }\n    pub fn step(&mut self, n: u64)\n        requires\n            n < 9,\n    {\n    }\n    pub fn tick(&mut self) {\n    }\n}\n}\n' > "$tmp/shc/crates/d/src/lib.rs"
-    printf 'use d::{Io, S};\nstruct O;\nimpl Io for O {\n    fn clock(&mut self) -> u64 {\n        0\n    }\n}\nfn main() {\n    let mut s = S::boot();\n    s.tick();\n}\n' > "$tmp/shc/crates/os/src/main.rs"
-}
-shcfresh
-expect_pass "shell-calls: calls without a requires, a trait without a contract" shc
-sed -i 's/s\.tick()/s.step(10)/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: a method with a requires" "method call \`.step(..)\`" shc
-shcfresh
-sed -i 's/s\.tick()/S::step(\&mut s, 10)/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: the same by path" "\`d::S::step\` has a requires" shc
-shcfresh
-sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/shc/crates/d/src/lib.rs"
-expect_fail "shell-calls: an implemented trait with an ensures" "whose \`clock\` has a contract" shc
-shcfresh
-sed -i 's/use d::{Io, S}/use d::*/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: a glob import of a workspace crate" "globs or renames" shc
 # A call is resolved to its definition (tools/rust_names.py, docs/rca/2026-12-22-callers-bare-names.md): each case below
 # passed while the gate matched bare names, or is a way of naming a fn that must still count.
 pcf() { cat > "$tmp/pc/crates/d/src/lib.rs"; }
@@ -912,6 +934,58 @@ proof fn lemma_x() {}
 proof fn top() { use vstd::seq_lib::*; lemma_x(); }
 RS
 expect_fail "proof-callers: a name an inner outside glob may shadow" "an inner import from outside the workspace may give it" pck
+# Reached from a root, not only called (docs/rca/2026-12-22-callers-cycles.md): each closed group below has a caller for every
+# member and passed the gate until 2026-12-22.
+pcf <<'RS'
+proof fn lemma_a(n: nat) decreases n { if n > 0 { lemma_b((n - 1) as nat); } }
+proof fn lemma_b(n: nat) decreases n { if n > 0 { lemma_a((n - 1) as nat); } }
+proof fn top() { }
+RS
+expect_fail "proof-callers: a cycle of two nothing else calls" "2 proof fns that only each other call, so nothing uses them (call one where its statement is needed, or delete them): d::lemma_a, d::lemma_b" pck
+pcf <<'RS'
+proof fn lemma_a(n: nat) decreases n { if n > 0 { lemma_b((n - 1) as nat); lemma_leaf(); } }
+proof fn lemma_b(n: nat) decreases n { if n > 0 { lemma_c((n - 1) as nat); } }
+proof fn lemma_c(n: nat) decreases n { if n > 0 { lemma_a((n - 1) as nat); } }
+proof fn lemma_leaf() { }
+proof fn top() { }
+RS
+expect_fail "proof-callers: a cycle of three, and the lemma only it calls" "4 proof fns that only each other call, so nothing uses them (call one where its statement is needed, or delete them): d::lemma_a, d::lemma_b, d::lemma_c, d::lemma_leaf" pck
+sed -i 's/^proof fn top() { }/proof fn top() { lemma_b(1); }/' "$tmp/pc/crates/d/src/lib.rs"
+expect_pass "proof-callers: the same cycle, called from a listed proof" pck
+sed -i 's/^proof fn top() .*/proof fn top() { }\nfn step() { proof { lemma_c(1); } }/' "$tmp/pc/crates/d/src/lib.rs"
+expect_pass "proof-callers: the same cycle, called from an exec fn (no main: every exec fn ships)" pck
+sed -i 's/^fn step() .*//' "$tmp/pc/crates/d/src/lib.rs"
+# shellcheck disable=SC2016 # backticks are the document's own
+printf 'What `d::lemma_a` proves.\n' > "$tmp/pc/TRUSTED.md"
+expect_pass "proof-callers: the same cycle, cited in TRUSTED.md" pck
+: > "$tmp/pc/TRUSTED.md"
+mkdir -p "$tmp/pc/docs"; printf 'x\t1\topen\tfn:lemma_a\ts\tt\n' > "$tmp/pc/docs/carryovers.tsv"
+expect_fail "proof-callers: the same cycle, named by an open carryover only" "4 proof fns that only each other call" pck
+printf 'x\t1\tclosed\tfn:lemma_a\ts\tt\n' > "$tmp/pc/docs/carryovers.tsv"
+expect_pass "proof-callers: the same cycle, the evidence of a closed carryover" pck
+: > "$tmp/pc/docs/carryovers.tsv"; printf '| 1 | t | 1 | y | 2 | n | proved:x,lemma_b |\n' > "$tmp/pc/docs/requirements.md"
+expect_pass "proof-callers: the same cycle, proved: evidence of a requirement" pck
+: > "$tmp/pc/docs/requirements.md"
+# With a main, an exec fn no main reaches is no root: what it alone uses fails unless named in tools/proof-unshipped.txt.
+mkdir -p "$tmp/pc/crates/o/src"; printf 'fn main() { d::step(); }\n' > "$tmp/pc/crates/o/src/main.rs"
+pcf <<'RS'
+proof fn lemma_a() { }
+proof fn lemma_v() { }
+proof fn top() { }
+fn used_as_value(x: u8) -> u8 { proof { lemma_v(); } x }
+pub fn step() { each(used_as_value); }
+pub fn each(f: fn(u8) -> u8) { }
+pub fn twin() { proof { lemma_a(); } }
+RS
+expect_fail "proof-callers: a lemma only an exec fn no main reaches uses" "d::lemma_a: only exec fns that do not ship use it (d::twin)" pck
+printf 'd::lemma_a\n' > "$tmp/pc/tools/proof-unshipped.txt"
+expect_pass "proof-callers: the same lemma, named as open" pck
+sed -i 's/{ each(used_as_value); }/{ each(used_as_value); twin(); }/' "$tmp/pc/crates/d/src/lib.rs"
+cp -r "$tmp/pc" "$tmp/pcm"; over=$(($(sed -n 's/^MAX_UNSHIPPED = \([0-9]*\).*/\1/p' "$root/tools/proof_callers.py") + 1))
+{ printf 'proof fn top() { }\npub fn step() { }\n'; seq -f 'proof fn l%g() { }' "$over"; echo 'pub fn twin() { proof {'; seq -f 'l%g();' "$over"; echo '} }'; } > "$tmp/pcm/crates/d/src/lib.rs"
+seq -f 'd::l%g' "$over" > "$tmp/pcm/tools/proof-unshipped.txt"
+expect_fail "proof-callers: one lemma more named as open than the cap" "proof-callers: tools/proof-unshipped.txt has $over lines, more than MAX_UNSHIPPED" python3 -I "$root/tools/proof_callers.py" "$tmp/pcm"
+expect_fail "proof-callers: a lemma named as open that ships now" "d::lemma_a no longer hangs on unshipped exec fns alone" pck
 printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
 expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
@@ -1379,7 +1453,7 @@ vstub() {  # vstub <dir> <extra line of the last gate's stub>
     done
     printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
     for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
-    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
+    for g in sc_conn_view sc_rel citations doclint; do : > "$tmp/$1/tools/$g.py"; done
     printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
 }
 vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
@@ -2079,6 +2153,8 @@ expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
 
+# the run of record never takes an answer from a Z3 stand-in (tools/incr; its own tools/incr/selftest.sh is run by prepush.sh)
+expect_fail "verify.sh: a stand-in for Z3" "VERUS_Z3_PATH is set" env VERUS_Z3_PATH="$root/tools/incr/z3.py" "$root/scripts/verify.sh"
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
@@ -2089,6 +2165,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
+cp -r "$root/tools/incr" "$nc/tools/incr"  # quick.sh runs Verus under it
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
@@ -2792,6 +2869,12 @@ expect_fail "carryovers: a closed row whose fn: does not resolve" 'no `fn no_suc
 corepo co1; sed -i 's/fn:good_fn/fn:good/' "$tmp/co1/$cot"
 # shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: fn: matches a whole name only" 'no `fn good` in a tracked .rs file' co co1
+corepo co1; printf '// fn good_fn: a comment names no fn\nmod m { fn good_fn() {} }\n' >> "$tmp/co1/crates/a/src/lib.rs"
+expect_fail "carryovers: a closed row whose fn: two fns have" "evidence fn:good_fn: 2 fns have that name" co co1
+sed -i 's/fn:good_fn/fn:a::m::good_fn/' "$tmp/co1/$cot"
+expect_pass "carryovers: the same fn by its path" co co1
+sed -i 's/fn:a::m::good_fn/fn:a::n::good_fn/' "$tmp/co1/$cot"
+expect_fail "carryovers: a path no fn has" "evidence fn:a::n::good_fn: 0 fns of crates/*/src have that path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/doc:untracked.md/' "$tmp/co1/$cot"; : > "$tmp/co1/untracked.md"
 expect_fail "carryovers: a closed row whose doc: is not tracked" "evidence doc:untracked.md is not a tracked path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/commit:deadbeef/' "$tmp/co1/$cot"
@@ -2856,6 +2939,9 @@ corepo co1; sed -i '/^a\t/d' "$tmp/co1/$cot"; gitc co1 commit -qam "delete row a
 expect_fail "carryovers: main, a row deleted across two commits" "a was removed" co co1
 corepo co1; gitc co1 checkout -qb feat; gitc co1 commit -q --allow-empty -m feat; sed -i '/^a\t/d' "$tmp/co1/$cot"
 expect_fail "carryovers: a branch deleting a row of the merge-base" "a was removed (a floor line once present stays) against the merge-base" co co1
+corepo co1; cp "$tmp/co1/$cot" "$tmp/co.tsv"; gitc co1 checkout -qb feat; printf 'brief\t2\topen\t-\tdemo:9\tnever done\n' >> "$tmp/co1/$cot"; gitc co1 commit -qam add
+cp "$tmp/co.tsv" "$tmp/co1/$cot"; gitc co1 commit -qam drop
+expect_fail "carryovers: a row one branch adds and deletes" "brief was removed" co co1
 corepo co1; sed -i 's/^a\t2\topen\t-/a\t2\tclosed\tdoc:TRUSTED.md/' "$tmp/co1/$cot"; gitc co1 commit -qam "close row a"
 expect_pass "carryovers: main, a row closed rather than deleted" co co1
 corepo co1; : > "$tmp/co1/$cot"
@@ -3140,26 +3226,15 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
 expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
-# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
-# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
-# does a master edited without regenerating its twin, and a twin block whose master is gone.
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK
+# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
 gnfresh() {
-    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
-    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/scripts" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
     cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
         "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
-    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
     cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
 }
-tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
-gnfresh
-expect_pass "tls_twin: the tree's twins" tw
-awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
-gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
-gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a twin block with no master" "no master block" tw
 gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
 gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
 gnfresh
@@ -3190,7 +3265,8 @@ expect_fail "gen_p256_group: a hand-edited constant file" "stale: " python3 -I "
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
 # passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
-# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret byte
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret or a secret
+# tag a `Drop` impl writes through a borrow it holds fails (docs/rca/2026-12-22-taint-drop-back.md), a secret byte
 # written into a union's byte field and read as its bool then branched on fails (docs/rca/2026-12-08-taint-pun-write.md),
 # a branch on a `verdict` root's accept bit beside its secret payload passes and fails without the entry
 # (crates/ctmir/src/taint_acc.rs), and a branch on a root's result variant passes when the root's arguments hold no
@@ -3295,6 +3371,10 @@ fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
 fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::drop_orig n  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret a Drop impl originates and writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_orig" tf
+fresh taint; echo 'source ct_taint::drop_back x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag a Drop impl writes through the borrow it holds, then branched on" "fail unlisted ct_taint ct_taint::drop_back" tf
 fresh taint; echo 'source ct_taint::union_bool x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret byte written into a union's byte field and read as its bool, then branched on" "fail unlisted ct_taint ct_taint::union_bool" tf
 fresh taint; printf 'source ct_taint::acc_gate x  # demo\nverdict ct_taint::split  # demo\n' >> "$tmp/taint/taint.txt"

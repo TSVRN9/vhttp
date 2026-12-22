@@ -491,19 +491,91 @@ pub proof fn lemma_polled_same(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
     assert(p.skip(p.len() as int) =~= Seq::<SpecFrame>::empty());
 }
 
-/// The first frames polled.
+/// HANDSHAKE_DONE moves no limit.
+proof fn lemma_done_after(j: u64, bidi: bool, m: u64, w: nat)
+    ensures
+        ({
+            let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+            &&& max_data_after(m, d) == m
+            &&& max_stream_data_after(j, w, d) == w
+            &&& max_streams_after(bidi, m, d) == m
+        }),
+{
+    let e = Seq::<SpecFrame>::empty();
+    assert(e.push(SpecFrame::HandshakeDone).drop_last() =~= e);
+    reveal_with_fuel(max_data_after, 2);
+    reveal_with_fuel(max_stream_data_after, 2);
+    reveal_with_fuel(max_streams_after, 2);
+}
+
+/// A HANDSHAKE_DONE joined the frames polled.
+pub proof fn lemma_polled_done(s: Streams, p: Seq<SpecFrame>)
+    ensures
+        polled_credits(s, s, p, p.push(SpecFrame::HandshakeDone)),
+{
+    reveal(polled_credits);
+    reveal(credits_sent);
+    let q = p.push(SpecFrame::HandshakeDone);
+    let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+    assert(q.take(p.len() as int) =~= p);
+    assert(q.skip(p.len() as int) =~= d);
+    lemma_done_after(0, true, s.conn_recv_spec().limit_spec(), 0);
+    assert forall|j: u64| #[trigger] s.rx_spec(j).limit == max_stream_data_after(j, s.rx_spec(j).limit, d) by {
+        lemma_done_after(j, true, 0, s.rx_spec(j).limit);
+    }
+    assert forall|b: bool| #[trigger] s.peer_limit(b) == max_streams_after(b, s.peer_limit(b), d) by {
+        lemma_done_after(0, b, s.peer_limit(b), 0);
+    }
+}
+
+/// `credits_sent` without the HANDSHAKE_DONE the frames start with.
+pub proof fn lemma_credits_undone(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
+    requires
+        credits_sent(s0, s1, p),
+        own_seen_made(p, s1),
+        p.len() > 0,
+        p[0] is HandshakeDone,
+    ensures
+        credits_sent(s0, s1, p.skip(1)),
+        own_seen_made(p.skip(1), s1),
+{
+    reveal(credits_sent);
+    let d = Seq::<SpecFrame>::empty().push(SpecFrame::HandshakeDone);
+    let q = p.skip(1);
+    assert(p =~= d + q);
+    let m = s0.conn_recv_spec().limit_spec();
+    lemma_done_after(0, true, m, 0);
+    lemma_after_add(0, true, m, 0, d, q);
+    assert forall|j: u64| #[trigger] s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, q) by {
+        lemma_done_after(j, true, 0, s0.rx_spec(j).limit);
+        lemma_after_add(j, true, 0, s0.rx_spec(j).limit, d, q);
+        assert(s1.rx_spec(j).limit == max_stream_data_after(j, s0.rx_spec(j).limit, p));
+    }
+    assert forall|b: bool| #[trigger] s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), q) by {
+        lemma_done_after(0, b, s0.peer_limit(b), 0);
+        lemma_after_add(0, b, s0.peer_limit(b), 0, d, q);
+        assert(s1.peer_limit(b) == max_streams_after(b, s0.peer_limit(b), p));
+    }
+    assert forall|i: int| 0 <= i < q.len() implies match frame_opens(#[trigger] q[i]) {
+        Some(j) => j % 4 == 3 ==> j / 4 < s1.ids_spec().local_uni_spec().used_spec(),
+        None => true,
+    } by {
+        assert(q[i] == p[i + 1]);
+    }
+}
+
+/// `Streams::poll_frames`' frames `fs` joined those polled.
 pub proof fn lemma_polled_from(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, fs: Seq<SpecFrame>)
     requires
-        p0.len() == 0,
         credits_sent(s0, s1, fs),
         own_seen_made(fs, s1),
-        p1 =~= fs,
+        p1 =~= p0 + fs,
     ensures
         polled_credits(s0, s1, p0, p1),
 {
     reveal(polled_credits);
-    assert(p1.take(0) =~= p0);
-    assert(p1.skip(0) =~= fs);
+    assert(p1.take(p0.len() as int) =~= p0);
+    assert(p1.skip(p0.len() as int) =~= fs);
 }
 
 pub proof fn lemma_polled_trans(s0: Streams, s1: Streams, s2: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, p2: Seq<SpecFrame>)

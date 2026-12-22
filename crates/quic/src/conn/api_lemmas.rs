@@ -39,6 +39,7 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
 pub proof fn lemma_conn_inv(c: Connection)
     requires
         c.wf(),
+        c.settled(),
         c.burst_live(),
         crate::rfc_conn::conn_tied(c.view_spec()),
     ensures
@@ -88,6 +89,12 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_rx_measure();
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
+    reveal(parts::wf_written);
+    assert(c.wf_written());
+    reveal(parts::wf_pn);
+    assert(c.wf_pn());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Initial), c.rs.store(PacketKind::Initial).next_pn_spec());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Handshake), c.rs.store(PacketKind::Handshake).next_pn_spec());
     lemma_bridge_pto_spec();
     c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
@@ -117,6 +124,7 @@ pub proof fn lemma_api_costs()
         2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
         c_timeout() <= crate::api::cost::x_conn(0),
         2 * c_disc() <= crate::api::cost::x_conn(0),
+        c_complete() <= crate::api::cost::x_conn(0),
         crate::streams::c_release() <= crate::api::cost::x_conn(0),
         forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1
             + super::app::c_wmap(),
@@ -129,6 +137,7 @@ pub proof fn lemma_api_costs()
     crate::sent_store::lemma_st_costs();
     assert(c_timeout() <= 0x4_0000) by (compute);
     assert(2 * c_disc() <= 0x4_0000) by (compute);
+    assert(c_complete() <= 0x4_0000) by (compute);
     assert(crate::streams::c_release() <= 0x4_0000) by (compute);
     assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x4_0000) by (compute);
     assert forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat)

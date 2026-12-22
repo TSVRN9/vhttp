@@ -48,7 +48,8 @@ pub open spec fn told_prior(g: Seq<SpecFrame>) -> u64
     }
 }
 
-/// The active ones: given and not to be retired.
+/// The active ones: given and not to be retired. The server retires none unasked: `peer_tied` says so, and a server that
+/// did (`PeerCids::evict_cid`, with a path) would have to leave them out here.
 pub open spec fn active_seqs(g: Seq<SpecFrame>) -> Set<u64> {
     given_seqs(g).filter(|s: u64| s >= told_prior(g))
 }
@@ -113,6 +114,11 @@ pub open spec fn tok_view(t: Option<[u8; 16]>) -> Option<Seq<u8>> {
     }
 }
 
+/// Each connection ID retired was so at the client's Retire Prior To.
+pub open spec fn none_evicted(q: PeerCids) -> bool {
+    forall|s: u64| s >= q.largest_rpt_spec() ==> !#[trigger] q.evicted(s)
+}
+
 /// `q` records what `g` gave.
 #[verifier::opaque]
 pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids) -> bool {
@@ -120,6 +126,7 @@ pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCi
     &&& q.entries().len() <= limit
     &&& q.zero_len_spec() == (cs.len() == 0)
     &&& q.largest_rpt_spec() == told_prior(g)
+    &&& none_evicted(q)
     &&& forall|s: u64| s >= told_prior(g) ==> (#[trigger] q.received_cids().dom().contains(s) <==> given_seqs(g).contains(s))
     &&& forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> gave(cs, g, s, q.received_cids()[s].0, tok_view(q.received_cids()[s].1))
 }
@@ -365,10 +372,18 @@ pub proof fn lemma_entries_len(q: PeerCids, q2: PeerCids)
         if peer_has_seq(e, s) {
             let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == s;
             assert(q2.received_cids().dom().contains(e[i].0));
+            assert(e[i].0 >= q.largest_rpt_spec());
+            assert(!q.evicted(s) && !q2.evicted(s));
         }
         if peer_has_seq(e2, s) {
             let i = choose|i: int| 0 <= i < e2.len() && (#[trigger] e2[i]).0 == s;
             assert(q.received_cids().dom().contains(e2[i].0));
+            assert(e2[i].0 >= q2.largest_rpt_spec());
+            assert(s >= q2.largest_rpt_spec() && peer_has_seq(q2.entries(), s));
+            assert(!q2.evicted(s));
+            assert(q2.evicted(s) == q.evicted(s));
+            assert(q.received_cids().dom().contains(s) && s >= q.largest_rpt_spec());
+            assert(peer_has_seq(q.entries(), s));
         }
     }
     assert(seqs_from(e, 0) =~= seqs_from(e2, 0));
@@ -393,6 +408,7 @@ pub proof fn lemma_peer_new(cs: Seq<u8>, limit: u64, q: PeerCids)
         q.entries().len() <= limit,
         q.zero_len_spec() == (cs.len() == 0),
         q.largest_rpt_spec() == 0,
+        none_evicted(q),
         q.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (cs, None)),
     ensures
         peer_tied(cs, limit, Seq::empty(), q),

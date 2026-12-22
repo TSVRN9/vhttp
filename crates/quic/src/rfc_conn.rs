@@ -18,7 +18,7 @@ use crate::codes::*;
 use crate::conn::{
     conn_cids_ok, conn_close_kept, conn_counted, conn_frames_judged, ended_by, conn_ids_kept, conn_ids_sent, conn_judges_kept, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns,
     packet_runs, packet_settles, packet_stops, packet_taken, packets_frames, packets_from, past_floor, packets_pns, packets_run, plain_frames, pns_built,
-    polled_placed, rxq_of, RxQ,
+    polled_placed, polled_streams, rxq_of, RxQ,
 };
 #[allow(unused_imports)]
 use crate::datagram::{PathId, SpecOutDatagram, SpecOutPacket, SpecPlain};
@@ -229,6 +229,7 @@ pub open spec fn conn_cids_fresh(v: SpecConn) -> bool {
     &&& q.entries().len() <= ends_of(v).us.active_connection_id_limit
     &&& q.zero_len_spec() == (ends_of(v).cs.len() == 0)
     &&& q.largest_rpt_spec() == 0
+    &&& none_evicted(q)
     &&& q.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (ends_of(v).cs, None))
 }
 
@@ -1154,27 +1155,28 @@ proof fn lemma_rxq_pns(v: SpecConn)
     }
 }
 
-/// A datagram's frames: others, then exactly those polled.
+/// A datagram's frames: others, then exactly the stream frames polled.
 proof fn lemma_polled_split(ps: Seq<SpecOutPacket>, polled: Seq<SpecFrame>) -> (a: Seq<SpecFrame>)
     requires
         ps.len() == 0 ==> polled.len() == 0,
         forall|m: int| 0 <= m < ps.len() - 1 ==> no_stream_frame((#[trigger] ps[m]).frames),
         ps.len() > 0 ==> in_tail(polled, ps.last().frames, 0),
     ensures
-        packets_frames(ps) == a + polled,
+        packets_frames(ps) == a + polled_streams(polled),
         no_stream_frame(a),
 {
     if ps.len() == 0 {
-        assert(polled =~= Seq::<SpecFrame>::empty());
-        assert(Seq::<SpecFrame>::empty() + polled =~= Seq::<SpecFrame>::empty());
+        assert(polled_streams(polled) =~= Seq::<SpecFrame>::empty());
+        assert(Seq::<SpecFrame>::empty() + polled_streams(polled) =~= Seq::<SpecFrame>::empty());
         Seq::empty()
     } else {
         lemma_plain_packets(ps.drop_last());
         let f = ps.last().frames;
-        let n = f.len() - polled.len();
+        let q = polled_streams(polled);
+        let n = f.len() - q.len();
         let a = packets_frames(ps.drop_last()) + f.take(n);
-        assert(f =~= f.take(n) + polled);
-        assert(packets_frames(ps) =~= a + polled);
+        assert(f =~= f.take(n) + q);
+        assert(packets_frames(ps) =~= a + q);
         a
     }
 }
@@ -1315,10 +1317,14 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
         assert(log_frames(l1) == log_frames(l0) + packets_frames(d.packets));
         let a = lemma_polled_split(d.packets, new.polled);
         let (s, g1) = (log_frames(l0), frames_of(rx_of(old.rx_log)));
-        assert(log_frames(l1) =~= (s + a) + new.polled);
+        let q = polled_streams(new.polled);
+        assert(log_frames(l1) =~= (s + a) + q);
         if let Some(t) = old.streams.streams {
             lemma_tied_plain(p.us, g1, s, t, a);
-            lemma_tied_sent(p.us, g1, s + a, t, new.streams.streams->0, new.polled);
+            if new.polled.len() > 0 && new.polled[0] is HandshakeDone {
+                crate::streams::lemma_credits_undone(t, new.streams.streams->0, new.polled);
+            }
+            lemma_tied_sent(p.us, g1, s + a, t, new.streams.streams->0, q);
         }
     }
 }

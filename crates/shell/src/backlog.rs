@@ -81,7 +81,8 @@ impl IdRing {
 
     /// T7: the buffers' lengths, fixed for life.
     pub closed spec fn mem_len(&self) -> nat {
-        self.buf@.len() * 5
+        let IdRing { buf, inq, head: _, n: _ } = *self;
+        buf@.len() * 4 + inq@.len()
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
@@ -120,6 +121,15 @@ impl IdRing {
             r == (self.items().len() == 0),
     {
         self.n == 0
+    }
+
+    pub fn count(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.items().len(),
+    {
+        self.n
     }
 
     /// Queues `slot` unless it already is: O(1).

@@ -152,12 +152,44 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& p.entries().len() <= limit ==> p2.entries().len() <= limit
     &&& p2.zero_len_spec() == p.zero_len_spec()
     &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
-    &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() {
+    &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
+    &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
     } else {
         &&& m2.dom() == m.dom().insert(seq)
         &&& forall|s: u64| s != seq && #[trigger] m.dom().contains(s) ==> m2[s] == m[s]
         &&& m2[seq].0 == cid && tok_is(m2[seq].1, token)
+    }
+}
+
+/// `PeerCids::on_new_cid` took the frame, leaving `p1`; which IDs are in use then changed (split from `on_cid_frame` for the
+/// rlimit).
+pub(super) proof fn lemma_new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: [u8; 16], p1: PeerCids, p2: PeerCids)
+    requires
+        p.wf(),
+        p1.wf(),
+        p2.wf(),
+        peer_ids_same(p1, p2),
+        p.entries().len() <= limit ==> p1.entries().len() <= limit,
+        p1.zero_len_spec() == p.zero_len_spec(),
+        p1.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() },
+        forall|s: u64| s >= p1.largest_rpt_spec() ==> #[trigger] p1.evicted(s) == p.evicted(s),
+        p1.received_cids() == if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
+            p.received_cids()
+        } else {
+            p.received_cids().insert(seq, (cid, Some(token)))
+        },
+    ensures
+        new_cid_moves(p, limit, seq, rpt, cid, token@, p2),
+{
+    crate::rfc_cids::lemma_entries_len(p1, p2);
+    p.lemma_wf();
+    let m = p.received_cids();
+    if !(peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq)) {
+        assert(p2.received_cids().dom() =~= m.dom().insert(seq));
+    }
+    assert forall|s: u64| s >= p2.largest_rpt_spec() implies #[trigger] p2.evicted(s) == p.evicted(s) by {
+        assert(p2.evicted(s) == p1.evicted(s));
     }
 }
 

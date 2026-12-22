@@ -3,6 +3,8 @@
 //! constant (rule 7).
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api::recovery::pump_report;
+#[cfg(verus_keep_ghost)]
 use crate::rec_frames::{frame_of_desc, lemma_frame_of_desc};
 #[cfg(verus_keep_ghost)]
 use crate::recovery::spaces::{desc_ms, desc_pieces, lemma_desc_piece};
@@ -99,6 +101,7 @@ impl Connection {
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
             old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * p.frames@.len(),
         ensures
+            final(self).hs_done == (if done_rec(p.frames@) { HsDone::Acked } else { old(self).hs_done }),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -117,6 +120,7 @@ impl Connection {
             assert(fs.subrange(0, fs.len() as int) =~= fs);
             reveal(Connection::rec_kept);
             assert(Connection::rec_kept(pre, *self));
+            reveal(done_rec_to);
         }
         let n = p.frames.len();
         while j < n
@@ -134,6 +138,7 @@ impl Connection {
                 pend_kept_but(pre.pend@, self.pend@, k),
                 self.rx_measure() <= pre.rx_measure(),
                 self.n_live() <= pre.n_live(),
+                self.hs_done == (if done_rec_to(fs, j as int) { HsDone::Acked } else { pre.hs_done }),
                 b0 == old(bud).n(),
                 b0 >= (pre.n_live() + 1) * c_gc() + c_ack_part() * fs.len(),
                 b0 - bud.n() <= (pre.n_live() - self.n_live()) * c_gc() + c_ack_part() * j,
@@ -141,6 +146,8 @@ impl Connection {
         {
             proof {
                 lemma_desc_from(fs, j as int);
+                lemma_done_rec_step(fs, j as int);
+                crate::rec_frames::lemma_fd_tags(fs[j as int]);
                 broadcast use vstd::multiset::group_multiset_axioms;
             }
             let ghost m = *self;
@@ -178,6 +185,11 @@ impl Connection {
             pend_of(old(self).pend@, k) == desc_pieces(p.frames@),
             old(bud).n() >= c_ack_part() * p.frames@.len(),
         ensures
+            final(self).hs_done == (if done_rec(p.frames@) && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -194,6 +206,7 @@ impl Connection {
             assert(fs.subrange(0, fs.len() as int) =~= fs);
             reveal(Connection::rec_kept);
             assert(Connection::rec_kept(pre, *self));
+            reveal(done_rec_to);
         }
         let n = p.frames.len();
         while j < n
@@ -210,6 +223,7 @@ impl Connection {
                 pend_of(self.pend@, k) == desc_pieces(fs.subrange(j as int, fs.len() as int)),
                 pend_kept_but(pre.pend@, self.pend@, k),
                 self.rx_measure() <= pre.rx_measure(),
+                self.hs_done == (if done_rec_to(fs, j as int) && !(pre.hs_done is Acked) { HsDone::Pending } else { pre.hs_done }),
                 b0 == old(bud).n(),
                 b0 >= c_ack_part() * fs.len(),
                 b0 - bud.n() <= c_ack_part() * j,
@@ -217,6 +231,8 @@ impl Connection {
         {
             proof {
                 lemma_desc_from(fs, j as int);
+                lemma_done_rec_step(fs, j as int);
+                crate::rec_frames::lemma_fd_tags(fs[j as int]);
                 broadcast use vstd::multiset::group_multiset_axioms;
                 lemma_room(b0, bud.n(), c_ack_part(), fs.len() as nat, j as nat);
             }
@@ -306,6 +322,12 @@ impl Connection {
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
             super::rec_room::pump_round(old(self).rs, final(self).rs),
+            match (r, pump_report(old(self).rs.view())) {
+                (None, None) => true,
+                (Some((l, _, p)), Some((l2, rec))) => l == l2 && p.frames@ == rec.frames,
+                _ => false,
+            },
+            r matches Some((l, _, p)) ==> !l && done_rec(p.frames@) ==> acked_done(old(self).rs_view()),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
         proof { reveal(parts::wf_pn); }
@@ -314,6 +336,8 @@ impl Connection {
         let now = self.rs.clock_val();
         let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
+            o.rs.lemma_wf();
+            super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), mad, now);
             super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);
             crate::recovery::spaces::RecSpaces::lemma_burst_stores(o.rs, self.rs);
             o.lemma_rec_backlog_rs();
@@ -369,6 +393,13 @@ impl Connection {
             old(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
         ensures
+            final(self).hs_done == (if !done_rec(p.frames@) {
+                old(self).hs_done
+            } else if lost && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                HsDone::Acked
+            }),
             final(self).wf(),
             Connection::rec_kept(*old(self), *final(self)),
             Connection::streams_quiet(*old(self), *final(self)),
@@ -431,6 +462,9 @@ impl Connection {
                 ..*old(self)
             }),
             Connection::ids_kept(*old(self), *final(self)),
+            done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),
+            done_moved(old(self).rs_view(), old(self).hs_done, final(self).hs_done),
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),

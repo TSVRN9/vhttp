@@ -8,7 +8,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_api::SpecRecovery;
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
@@ -18,7 +18,7 @@ use crate::sent_store::recs_view;
 
 verus! {
 
-/// What `rs_term`'s deadline reads of the recovery besides the loss times: the last sends, the owed probes, the PTO
+/// What the loss detection timer reads of the recovery besides the loss times: the last sends, the owed probes, the PTO
 /// backoff and every path's smoothed RTT and variance.
 pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
     &&& w.last_sent == v.last_sent
@@ -28,14 +28,16 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
         == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var
 }
 
-/// A free round on `rs`: the timer inputs kept, a store only emptied, its loss time kept while it holds a record, and
-/// the burst gate live (the table is full, so an eviction leaves another record in flight).
+/// A free round on `rs`: the timer inputs kept, every loss time and which stores hold a record among them (one space's loss
+/// time holds back every space's PTO, RFC 9002 §6.2.1, so clearing it would arm a PTO that may be due), and the burst gate
+/// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
-    &&& forall|k: PacketKind| #[trigger] b.store(k).ents().len() > 0 ==> a.store(k).ents().len() > 0
-        && b.view().loss_time[sp(k)] == a.view().loss_time[sp(k)]
+    &&& b.view().loss_time == a.view().loss_time
+    &&& forall|k: PacketKind| (#[trigger] b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0)
+    &&& acked_done(Some(b.view())) ==> acked_done(Some(a.view()))
 }
 
 /// One pump step on `rs`: a free round with its stores as they were, one record freed when the pump had work.
@@ -53,9 +55,8 @@ pub proof fn lemma_freed_trans(a: RecSpaces, b: RecSpaces, c: RecSpaces)
     ensures
         rs_freed(a, c),
 {
-    assert forall|k: PacketKind| #[trigger] c.store(k).ents().len() > 0 implies a.store(k).ents().len() > 0
-        && c.view().loss_time[sp(k)] == a.view().loss_time[sp(k)] by {
-        assert(b.store(k).ents().len() > 0);
+    assert forall|k: PacketKind| (#[trigger] c.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0) by {
+        assert((b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0));
     }
 }
 
@@ -65,6 +66,47 @@ pub proof fn lemma_freed_refl(a: RecSpaces)
 {
 }
 
+/// A pump step adds no record to those that wait to be reported.
+pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_step_pump(v, w, mad, now),
+    ensures
+        acked_done(Some(w)) ==> acked_done(Some(v)),
+        pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
+            ==> acked_done(Some(v)),
+{
+    reveal(acked_done);
+    if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
+        let r = v.backlog[0].records[v.backlog[0].next as int];
+        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+    }
+    if acked_done(Some(w)) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
+                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
+        assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
+        assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+    }
+}
+
+/// An evicted batch is lost, not acknowledged.
+proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
+    requires
+        rec_step_push(v, w, k, true, recs),
+    ensures
+        acked_done(Some(w)) ==> acked_done(Some(v)),
+{
+    reveal(acked_done);
+    if acked_done(Some(w)) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
+                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        assert(i < v.backlog.len());
+        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+    }
+}
+
 /// A pump step keeps the timer inputs (persistent congestion resets a path's minimum RTT only, §7.6.2).
 pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
@@ -72,7 +114,10 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
     ensures
         timer_same(v, w),
         w.burst_sent == v.burst_sent,
+        w.loss_time == v.loss_time,
+        acked_done(Some(w)) ==> acked_done(Some(v)),
 {
+    lemma_pump_acked(v, w, mad, now);
     if v.teardown == 0 && v.backlog.len() > 0 {
         let b = v.backlog[0];
         let r = b.records[b.next as int];
@@ -84,12 +129,30 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         };
         if b.next + 1 >= b.records.len() && live && b.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
-            assert(w == pc_apply(done, b.records, mad));
+            assert(w == pc_apply(done, b.records, b.floor, mad));
             assert forall|q: PathId| #[trigger] v.rtt.contains_key(q) implies w.rtt.contains_key(q) && w.rtt[q].smoothed
                 == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
                 assert(done.rtt == v.rtt);
             }
         }
+    }
+}
+
+/// The loss detection timer reads nothing a free round moves.
+proof fn lemma_ld_freed(v: SpecRecovery, w: SpecRecovery, e: crate::api::ld_timer::LdEnv)
+    requires
+        timer_same(v, w),
+        w.loss_time == v.loss_time,
+        v.rtt.contains_key(e.active),
+        forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k),
+    ensures
+        forall|k: PacketKind| #[trigger] crate::api::ld_timer::ld_term(w, e, k) == crate::api::ld_timer::ld_term(v, e, k),
+{
+    use crate::api::ld_timer::*;
+    assert(rfc_loss_time_and_space(w, e) == rfc_loss_time_and_space(v, e));
+    assert forall|k: PacketKind| #[trigger] ld_term(w, e, k) == ld_term(v, e, k) by {
+        assert(rec_flight(w, k) == rec_flight(v, k));
+        assert(rfc_pto_time(w, e, k) == rfc_pto_time(v, e, k));
     }
 }
 
@@ -108,6 +171,8 @@ impl Connection {
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
         &&& Connection::ids_kept(o, c)
+        &&& done_kept(o.hs_done, c.hs_done)
+        &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -120,14 +185,14 @@ impl Connection {
         })
     }
 
-    /// The oldest record of a non-empty store evicted to the backlog as lost (QC6CUT6-R2), its space's loss time
-    /// cleared if the store emptied (`lt_ok`). The table is full and the pump has no work, so by the exact count
-    /// (QC6CUT6-R1) some store holds a record.
+    /// The oldest record of a store of two or more evicted to the backlog as lost (QC6CUT6-R2), so no store empties and
+    /// every loss time stays (`rs_freed`). The table is full and the pump has no work, so by the exact count
+    /// (QC6CUT6-R1) some store holds two.
     #[verifier::spinoff_prover]
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).rs.view().records_total > 1,
+            old(self).rs.view().records_total > 3,
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
@@ -163,7 +228,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(self).rs.view().records_total > 1,
+            old(self).rs.view().records_total > 3,
             old(bud).n() >= c_free_one(),
         ensures
             final(self).wf(),
@@ -272,8 +337,8 @@ impl Connection {
         }
     }
 
-    /// No timer of a free round's result is due earlier: `rs_term` runs only for a space whose store still holds a
-    /// record, and every input of its deadline is kept (`rs_freed`); nothing else a timer reads moved.
+    /// No timer of a free round's result is due earlier: every input of the loss detection timer is kept (`rs_freed`), and
+    /// nothing else a timer reads moved.
     pub(super) proof fn lemma_freed_timers(o: Connection, c: Connection)
         requires
             o.wf(),
@@ -295,25 +360,26 @@ impl Connection {
         o.paths.lemma_wf();
         let q = o.paths.active_spec();
         assert(o.paths.ids().contains(q));
-        assert(a.view().rtt.contains_key(q));
+        crate::api_spec::evict::lemma_slots(o.paths.ids());
+        assert(a.view().cc.contains_key(path_slot(q)));
+        assert(a.view().rtt.contains_key(path_slot(q)));
         // QC6CUT6-R6: every path's RTT estimate and the backoff kept, so the PTO.
-        assert forall|p: PathId| #[trigger] o.paths.ids().contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
+        assert forall|p: PathId| #[trigger] slots(o.paths.ids()).contains(p) implies b.view().rtt[p].smoothed == a.view().rtt[p].smoothed
             && b.view().rtt[p].var == a.view().rtt[p].var by {
             assert(a.view().cc.contains_key(p));
             assert(a.view().rtt.contains_key(p));
         }
-        lemma_pto_max_same(a.view(), b.view(), o.paths.ids(), o.peer_mad_spec());
+        lemma_pto_max_same(a.view(), b.view(), slots(o.paths.ids()), o.peer_mad_spec());
         assert(c.pto_spec() == o.pto_spec());
-        assert forall|k: PacketKind| #[trigger] c.rs_term(k) is None || c.rs_term(k) == o.rs_term(k) by {
-            if c.rec_due(k) {
-                assert(store_link(b.view(), k, recs_view(b.store(k).ents())));
-                assert(store_link(a.view(), k, recs_view(a.store(k).ents())));
-                assert(recs_view(b.store(k).ents()).len() == b.store(k).ents().len());
-                assert(recs_view(a.store(k).ents()).len() == a.store(k).ents().len());
-                assert(b.store(k).ents().len() > 0);
-                assert(o.rec_due(k));
-                assert(c.rec_deadline(k) == o.rec_deadline(k));
-            }
+        assert forall|k: PacketKind| #[trigger] rec_flight(b.view(), k) == rec_flight(a.view(), k) by {
+            a.lemma_flight_store(k);
+            b.lemma_flight_store(k);
+            assert((b.store(k).ents().len() > 0) == (a.store(k).ents().len() > 0));
+        }
+        assert(c.ld_env() == o.ld_env());
+        lemma_ld_freed(a.view(), b.view(), o.ld_env());
+        assert forall|k: PacketKind| #[trigger] c.rs_term(k) == o.rs_term(k) by {
+            assert(crate::api::ld_timer::ld_term(b.view(), o.ld_env(), k) == crate::api::ld_timer::ld_term(a.view(), o.ld_env(), k));
         }
         assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
             if c.lc.phase_spec() is Open {
@@ -356,7 +422,7 @@ impl Connection {
         }
         assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
         if o.phase_spec() is Open {
-            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX implies r is None
+            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == pn_end(k) implies r is None
                 && n.phase_spec() is Closed by {
                 assert(m.live(k) == o.live(k));
                 assert(m.sent(k) == o.sent(k));
@@ -412,7 +478,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(rs).wf(),
         timers::lt_ok(*old(rs)),
-        old(rs).view().records_total > 1,
+        old(rs).view().records_total > 3,
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
@@ -440,28 +506,33 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         lemma_full_has(r0.view(), recs_view(r0.store(i).ents()), recs_view(r0.store(h).ents()), recs_view(r0.store(o).ents()));
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
+        // Four records in three stores: some store holds two.
+        lemma_no_backlog(r0.view());
+        r0.lemma_flight_store(i);
+        r0.lemma_flight_store(h);
+        r0.lemma_flight_store(o);
+        assert(r0.view().space_count[0] == r0.store(i).ents().len());
+        assert(r0.view().space_count[1] == r0.store(h).ents().len());
+        assert(r0.view().space_count[2] == r0.store(o).ents().len());
     }
-    let k = if !rs.store_empty_core(i) {
+    let k = if rs.has_two_core(i) {
         i
-    } else if !rs.store_empty_core(h) {
+    } else if rs.has_two_core(h) {
         h
     } else {
         o
     };
     rs.evict_b(k, Tracked(bud));
-    let ghost r1 = *rs;
-    if rs.store_empty_core(k) {
-        rs.loss_time_b(k, 0, Tracked(bud));
-    }
     proof {
+        let r1 = *rs;
         let r2 = *rs;
         assert forall|k2: PacketKind| #[trigger] r2.store(k2) == r1.store(k2) by {}
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
+        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(1)));
         assert(rs_freed(r0, r2)) by {
-            // One record of the table's leaves its store, so some store still holds one.
-            lemma_no_backlog(r0.view());
+            // One record of the store's two or more leaves it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
             assert(r2.store(i) == r1.store(i) && r2.store(h) == r1.store(h) && r2.store(o) == r1.store(o));
             assert(r2.store(i).ents().len() > 0 || r2.store(h).ents().len() > 0 || r2.store(o).ents().len() > 0);
@@ -469,8 +540,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
             r2.lemma_flight_store(h);
             r2.lemma_flight_store(o);
             reveal(burst_ok);
-            assert forall|k2: PacketKind| #[trigger] r2.store(k2).ents().len() > 0 implies r0.store(k2).ents().len() > 0
-                && r2.view().loss_time[sp(k2)] == r0.view().loss_time[sp(k2)] by {
+            assert forall|k2: PacketKind| (#[trigger] r2.store(k2).ents().len() > 0) == (r0.store(k2).ents().len() > 0) by {
                 if sp(k2) != sp(k) {
                     assert(r2.store(k2) == r0.store(k2));
                 }

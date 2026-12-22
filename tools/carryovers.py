@@ -3,7 +3,8 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
 (header `#id<TAB>owner<TAB>status<TAB>evidence<TAB>source<TAB>text`) and ROOT/TRUSTED.md, and fails unless:
 - every tsv row has exactly the 6 header columns, none empty; ids are unique; every owner is a roadmap id;
 - status is open (evidence `-`) or closed, and a closed row's evidence resolves: `fn:N` (`fn N` in a tracked .rs file under
-  crates/ or tools/ct-fixtures/, never a gate-demos fixture), `test:N` (the same, with `#[test]` above the fn), `doc:PATH`
+  crates/ or tools/ct-fixtures/, never a gate-demos fixture; the only one of that name, or `fn:crate::module::Type::N`, the path tools/rust_names.py
+  reads off crates/*/src, `<Type as Trait>::N` in an impl of a trait, generic arguments left out), `test:N` (the same, with `#[test]` above the fn), `doc:PATH`
   (a tracked path), `commit:SHA` (an ancestor of HEAD: a commit only another local branch holds is in no fresh clone);
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
@@ -28,11 +29,16 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
 A missing file, an empty table or tsv, or a git error fails. Row deletion and un-merging are checked by scripts/carryovers.sh."""
 import os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rust_names  # noqa: E402
+
 HEADER = ['#id', 'owner', 'status', 'evidence', 'source', 'text']
 STATUSES = {'merged', 'in progress', 'planned', 'unplanned'}
 UNTRACKED = re.compile(r'\.worktrees/|\.superpowers/|/tmp/|vt-[^/\s`]*-evidence')
 EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+PATH = re.compile(r'^(?:\w+::)+(?:<\w+ as \w+>::)?\w+$')
+COMMENT = re.compile(r'//[^\n]*')
 PROSE = {'x', 'cost', 'ct'}
 MUTANT = re.compile(r'\bmutant:([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])')
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
@@ -93,15 +99,29 @@ def roadmap(root):
 
 def rs_text(root, tracked):
     """Every tracked .rs file under crates/ or tools/ct-fixtures/, joined: where `fn:` and `test:` names resolve."""
-    return '\n'.join(read(root, p) for p in sorted(tracked) if p.endswith('.rs') and p.startswith(('crates/', 'tools/ct-fixtures/')))
+    return COMMENT.sub('', '\n'.join(read(root, p) for p in sorted(tracked) if p.endswith('.rs') and p.startswith(('crates/', 'tools/ct-fixtures/'))))
 
 
 def fn_found(text, kind, name):
-    """`fn NAME` in text; for kind `test`, with `#[test]` (and other attributes) above it."""
+    """How many `fn NAME` text has; for kind `test`, with `#[test]` (and other attributes) above it."""
     pat = r'fn %s\b(?<=\bfn %s)' % (re.escape(name), re.escape(name))  # a literal first, so `re` can skip to it: 25x faster
     if kind == 'test':
         pat = r'#\[test\]\s*(?:#\[[^\]\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?' + pat
-    return re.search(pat, text) is not None
+    return len(re.findall(pat, text))
+
+
+def paths(root):
+    """The path of every fn of crates/*/src, generic arguments left out."""
+    out = {}
+    try:
+        for d in rust_names.Tree(root).defs:
+            p, n = d.path, 1
+            while n:
+                p, n = re.subn(r'(?<=\w)<[^<>]*>', '', p)
+            out[p] = out.get(p, 0) + 1
+    except rust_names.Fail as e:
+        raise Fail(str(e))
+    return out
 
 
 def not_found(kind, name):
@@ -133,7 +153,7 @@ def check(root):
         # the phase's own branch merged (`phase-<pid>`) says the phase is merged
         if name == pid and phases[pid] != 'merged':
             raise Fail('merge %s merges phase-%s, but docs/roadmap.md says %s is %s' % (m.group(1), name, pid, phases[pid]))
-    fns = None
+    fns = by_path = None
 
     rows = read(root, 'docs/carryovers.tsv').split('\n')
     if rows and rows[-1] == '':
@@ -165,12 +185,18 @@ def check(root):
             raise Fail('docs/carryovers.tsv:%d: %s: status %r is neither open nor closed' % (i, rid, status))
         kind, _, val = ev.partition(':')
         if kind in ('test', 'fn'):
+            if kind == 'fn' and PATH.match(val):
+                by_path = by_path or paths(root)
+                if by_path.get(val, 0) != 1:
+                    raise Fail('docs/carryovers.tsv:%d: %s: evidence %s: %d fns of crates/*/src have that path' % (i, rid, ev, by_path.get(val, 0)))
+                continue
             if not NAME.match(val):
                 raise Fail('docs/carryovers.tsv:%d: %s: %s is not a fn name' % (i, rid, ev))
             if fns is None:
                 fns = rs_text(root, tracked)
-            if not fn_found(fns, kind, val):
-                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s: %s' % (i, rid, ev, not_found(kind, val)))
+            n = fn_found(fns, kind, val)
+            if n != 1:
+                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s: %s' % (i, rid, ev, '%d fns have that name (write its path, fn:crate::module::name)' % n if n else not_found(kind, val)))
         elif kind == 'doc':
             if val not in tracked:
                 raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a tracked path' % (i, rid, ev))
