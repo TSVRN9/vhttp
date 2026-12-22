@@ -390,6 +390,7 @@ impl H3Server {
             goaways: 0,
             pend: PendQ::new(Tracked::assume_new()),
             es: Ghost::assume_new(),
+            heard: Ghost::assume_new(),
             emitted: Ghost::assume_new(),
             written: Ghost::assume_new(),
             dropped: Ghost::assume_new(),
