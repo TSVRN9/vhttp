@@ -271,6 +271,126 @@ fn place_exec<'a>(cols: &Vec<usize>, es: &Vec<XExpr<'a>>, n: usize, defs: Option
     out
 }
 
+/// `sem::target_cols`
+pub fn target_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>) -> (r: Result<Vec<usize>, SqlErr>)
+    ensures
+        match r {
+            Ok(v) => target_cols(sc@, name@, names(cols@)) == Ok::<Seq<usize>, SqlErr>(v@) && forall|i: int|
+                0 <= i < v@.len() ==> #[trigger] v@[i] < sc@.cols.len(),
+            Err(e) => target_cols(sc@, name@, names(cols@)) == Err::<Seq<usize>, SqlErr>(e),
+        },
+{
+    let n = sc.cols.len();
+    if cols.len() == 0 {
+        let mut v: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < n
+            invariant
+                i <= n,
+                v@.len() == i,
+                forall|j: int| 0 <= j < i ==> v@[j] == j,
+            decreases n - i,
+        {
+            v.push(i);
+            i += 1;
+        }
+        assert(v@ =~= all_cols(n as nat));
+        Ok(v)
+    } else {
+        let mut scope: Vec<ScopeCol> = Vec::new();
+        push_scope(&mut scope, name, &sc.cols);
+        assert(scopev(scope@) =~= scope_of(name@, colsv(sc.cols@)));
+        assert(scope@.len() == scopev(scope@).len());
+        let ns = name_refs(cols);
+        bind_cols_exec(&scope, &ns)
+    }
+}
+
+/// `sem::fit_all`
+pub fn fit_all_exec(tys: &Vec<Option<Ty>>, cols: &Vec<usize>, tc: &Vec<Col>) -> (r: bool)
+    requires
+        tys@.len() == cols@.len(),
+        forall|i: int| 0 <= i < cols@.len() ==> #[trigger] cols@[i] < tc@.len(),
+    ensures
+        r == fit_all(tys@, cols@, colsv(tc@)),
+{
+    let mut i = 0;
+    while i < tys.len()
+        invariant
+            i <= tys@.len(),
+            tys@.len() == cols@.len(),
+            forall|i: int| 0 <= i < cols@.len() ==> #[trigger] cols@[i] < tc@.len(),
+            forall|j: int| 0 <= j < i ==> fits(#[trigger] tys@[j], colsv(tc@)[cols@[j] as int].ty),
+        decreases tys@.len() - i,
+    {
+        assert(colsv(tc@)[cols@[i as int] as int] == tc@[cols@[i as int] as int]@);
+        if !fits_exec(tys[i], tc[cols[i]].ty) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `sem::filled`
+fn filled_exec(cols: &Vec<usize>, r: &Row, tc: &Vec<Col>) -> (x: Row)
+    ensures
+        vals(x@) == filled(cols@, vals(r@), colsv(tc@)),
+        x@.len() == tc@.len(),
+{
+    let ghost want = filled(cols@, vals(r@), colsv(tc@));
+    let mut out: Row = Vec::new();
+    let mut j = 0;
+    while j < tc.len()
+        invariant
+            j <= tc@.len(),
+            out@.len() == j,
+            want == filled(cols@, vals(r@), colsv(tc@)),
+            forall|i: int| 0 <= i < j ==> (#[trigger] out@[i])@ == want[i],
+        decreases tc@.len() - j,
+    {
+        let p = pos_of_exec(cols, j);
+        let v = if p < cols.len() {
+            if p < r.len() {
+                r[p].copy()
+            } else {
+                crate::val::Val::Null
+            }
+        } else {
+            tc[j].default.copy()
+        };
+        assert(v@ == want[j as int]);
+        out.push(v);
+        j += 1;
+    }
+    assert(vals(out@) =~= want);
+    out
+}
+
+/// Each row becomes `sem::filled`, in its place.
+pub fn fill_all(ws: &mut Pile<Row>, cols: &Vec<usize>, tc: &Vec<Col>)
+    ensures
+        rows(final(ws)@) == rows(old(ws)@).map_values(|r: SRow| filled(cols@, r, colsv(tc@))),
+        final(ws)@.len() == old(ws)@.len(),
+        wide(final(ws)@, tc@.len()),
+{
+    let ghost was = ws@;
+    let mut i = 0;
+    while i < ws.len()
+        invariant
+            i <= ws@.len(),
+            ws@.len() == was.len(),
+            forall|j: int| 0 <= j < i ==> vals((#[trigger] ws@[j])@) == filled(cols@, vals(was[j]@), colsv(tc@)) && ws@[j]@.len() == tc@.len(),
+            forall|j: int| i <= j < was.len() ==> #[trigger] ws@[j] == was[j],
+        decreases ws@.len() - i,
+    {
+        let x = filled_exec(cols, ws.at(i), tc);
+        ws.set(i, x);
+        i += 1;
+    }
+    assert(rows(ws@) =~= rows(was).map_values(|r: SRow| filled(cols@, r, colsv(tc@))));
+}
+
 /// `sem::plan_insert`: the rows to insert.
 pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &Vec<Vec<PExpr>>, args: Args, Ghost(t): Ghost<
     STable,
@@ -288,32 +408,10 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
         },
 {
     let n = sc.cols.len();
-    let cs: Vec<usize> = if cols.len() == 0 {
-        let mut v: Vec<usize> = Vec::new();
-        let mut i = 0;
-        while i < n
-            invariant
-                i <= n,
-                v@.len() == i,
-                forall|j: int| 0 <= j < i ==> v@[j] == j,
-            decreases n - i,
-        {
-            v.push(i);
-            i += 1;
-        }
-        assert(v@ =~= all_cols(n as nat));
-        v
-    } else {
-        let mut scope: Vec<ScopeCol> = Vec::new();
-        push_scope(&mut scope, name, &sc.cols);
-        assert(scopev(scope@) =~= scope_of(name@, colsv(sc.cols@)));
-        assert(scope@.len() == scopev(scope@).len());
-        let ns = name_refs(cols);
-        bind_cols_exec(&scope, &ns)?
-    };
+    let cs = target_exec(sc, name, cols)?;
     let none: Vec<ScopeCol> = Vec::new();
     assert(scopev(none@) =~= Seq::empty());
-    let env = Env { scope: &none, args, group: None };
+    let env = Env { scope: &none, args, group: None, cols: None };
     let bound = bind_rows_exec(rws, &cs, &sc.cols, &env)?;
     let ghost rest = |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(sc@.cols[j].default);
     let ghost w = rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest));
@@ -433,7 +531,7 @@ pub fn bind_update_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wh
     }
     assert(rnames(ns@) =~= setsv(sets@).map_values(|s: SSetItem| s.name));
     assert(rexprs(es@) =~= setsv(sets@).map_values(|s: SSetItem| s.e));
-    let env = Env { scope: &scope, args, group: None };
+    let env = Env { scope: &scope, args, group: None, cols: None };
     let cs = bind_cols_exec(&scope, &ns)?;
     let vs = bind_vals_exec(&es, &cs, &sc.cols, &env)?;
     let p = bind_plain(wher, &env)?;

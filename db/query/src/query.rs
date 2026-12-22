@@ -386,7 +386,7 @@ pub open spec fn group_as(group: Option<(usize, Vec<AggFn>)>, last: SStage, q: S
 
 /// `sem::end_query`
 #[verifier::spinoff_prover]
-fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, e: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
+pub fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, e: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         e.of(q),
         wide(rs@, first_stage(q).out.len()),
@@ -458,7 +458,7 @@ impl<'a> Beginning<'a> {
 }
 
 /// The parts of a query, and the names of its columns.
-fn stages<'a>(q: Query<'a>) -> (r: (Beginning<'a>, Ending<'a>, Vec<Vec<u8>>))
+pub fn stages<'a>(q: Query<'a>) -> (r: (Beginning<'a>, Ending<'a>, Vec<Vec<u8>>))
     requires
         q.desc@.len() <= q.out@.len(),
     ensures
@@ -534,7 +534,7 @@ fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost
 
 /// `sem::first_rows`
 #[verifier::spinoff_prover]
-fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(q): Ghost<SQuery>, Ghost(db): Ghost<
+pub fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, more: &Vec<Vec<Tab>>, Ghost(q): Ghost<SQuery>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Pile<Row>, DbErr<M::Error>>)
     requires

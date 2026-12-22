@@ -441,6 +441,11 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
         } else {
             y_names(cols)
         }) + (k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)))),
+        SStmt::InsertSelect { table, cols, q } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
+            Seq::empty()
+        } else {
+            y_names(cols)
+        }) + y_select(q)),
         SStmt::Select(q) => y_select(q),
         SStmt::Update { table, sets, wher } => seq![Tok::K(K::Update), Tok::Id(table), Tok::K(K::Set)] + (y_list(
             sets,
@@ -462,6 +467,7 @@ pub open spec fn wf_stmt(s: SStmt) -> bool {
         SStmt::CreateIndex { name, table, cols, uniq } => cols.len() > 0,
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
+        SStmt::InsertSelect { table, cols, q } => wf_select(q),
         SStmt::Select(q) => wf_select(q),
         SStmt::Update { table, sets, wher } => sets.len() > 0 && wf_opt(wher) && forall|i: int|
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),

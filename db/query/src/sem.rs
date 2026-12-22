@@ -5,6 +5,8 @@
 //! column numbers; `run_*` evaluates that. Everything is a function: row order without ORDER BY is primary-key order
 //! (of the first table, then the second, ..), ORDER BY is stable, groups come in key order, and which error is reported is fixed.
 use crate::ast::*;
+#[cfg(verus_only)]
+use crate::sub::*;
 use crate::val::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
@@ -857,21 +859,37 @@ pub ghost struct SAgg {
 /// The type of an expression; `None` is the type of NULL, which goes with every type.
 pub type OTy = Option<Ty>;
 
-/// What a subquery gave: the number of its columns, and of the first the type and the values, in order (`val::val_cmp`).
-pub ghost struct SSub {
-    pub width: nat,
-    pub ty: OTy,
-    pub vals: Seq<SVal>,
+/// What is known of a subquery before the query that it is in runs.
+pub ghost enum SSub {
+    /// It was run: the number of its columns, the type of the first, and the values of that, in order.
+    Known { width: nat, ty: OTy, vals: Seq<SVal> },
+    /// It names a column of a query around it, so it is run for each row of that; its own subqueries.
+    Each { of: Use, q: SSelect, subs: Seq<SSub> },
 }
 
-/// What a statement is run with: its parameters, and the results of its subqueries.
+/// A row of a query around this one, and what its columns are called.
+pub ghost struct SLevel {
+    pub scope: Scope,
+    pub row: SRow,
+}
+
+/// Where the value of a subquery that is run for each row stands in that row, and its type.
+pub type Hidden = Option<(usize, OTy)>;
+
+/// What a query is run with: the parameters, its subqueries, and the rows around it, the nearest last.
 pub ghost struct SArgs {
     pub params: Seq<SVal>,
     pub subs: Seq<SSub>,
+    pub outer: Seq<SLevel>,
+}
+
+/// The arguments of a query without a row around it.
+pub open spec fn top_args(params: Seq<SVal>, subs: Seq<SSub>) -> SArgs {
+    SArgs { params, subs, outer: Seq::empty() }
 }
 
 pub open spec fn no_subs(params: Seq<SVal>) -> SArgs {
-    SArgs { params, subs: Seq::empty() }
+    top_args(params, Seq::empty())
 }
 
 /// What a name can mean, and where. In a grouped query (`group` is the GROUP BY columns) an expression is over the group's
@@ -880,6 +898,8 @@ pub ghost struct Cx {
     pub scope: Scope,
     pub args: SArgs,
     pub group: Option<Seq<usize>>,
+    /// The hidden columns, one entry for each subquery; empty where they cannot be used.
+    pub cols: Seq<Hidden>,
 }
 
 pub open spec fn fits(t: OTy, want: Ty) -> bool {
@@ -940,21 +960,57 @@ pub open spec fn b_bin(o: BinOp, a: Bound, b: Bound) -> Res<Bound> {
     }
 }
 
-/// A subquery whose result is known, used as `u`.
-pub open spec fn b_sub(u: Use, k: u64, args: SArgs, aggs: Seq<SAgg>) -> Res<Bound> {
-    if k >= args.subs.len() {
+/// The `k`-th subquery, used as `u`: its value, or the hidden column that has it.
+pub open spec fn b_sub(u: Use, k: u64, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound> {
+    if k >= cx.args.subs.len() {
         Err(SqlErr::Syntax)
     } else {
-        let s = args.subs[k as int];
-        match u {
-            Use::Exists => b_lit(Val::Bool(s.vals.len() > 0), aggs),
-            Use::Value => if s.width != 1 || s.vals.len() > 1 {
-                Err(SqlErr::WrongCount)
-            } else {
-                Ok(Bound { e: RExpr::Lit(if s.vals.len() == 0 { Val::Null } else { s.vals[0] }), ty: s.ty, aggs })
+        match cx.args.subs[k as int] {
+            SSub::Known { width, ty, vals } => match u {
+                Use::Exists => b_lit(Val::Bool(vals.len() > 0), aggs),
+                Use::Value => if width != 1 || vals.len() > 1 {
+                    Err(SqlErr::WrongCount)
+                } else {
+                    Ok(Bound { e: RExpr::Lit(if vals.len() == 0 { Val::Null } else { vals[0] }), ty, aggs })
+                },
+                Use::List => Err(SqlErr::Syntax),
             },
-            Use::List => Err(SqlErr::Syntax),
+            SSub::Each { .. } => if k >= cx.cols.len() {
+                Err(SqlErr::NoSuchColumn)
+            } else {
+                match cx.cols[k as int] {
+                    None => Err(SqlErr::NoSuchColumn),
+                    Some((at, ty)) => if cx.group is Some {
+                        Err(SqlErr::NotGrouped)
+                    } else {
+                        Ok(Bound { e: RExpr::Col(at), ty, aggs })
+                    },
+                }
+            },
         }
+    }
+}
+
+/// The column `n`, or `q.n`, of a query around this one, and its value: the nearest that has one.
+pub open spec fn outer_col(o: Seq<SLevel>, q: Option<Name>, n: Name) -> Res<(SVal, Ty)>
+    decreases o.len(),
+{
+    if o.len() == 0 {
+        Err(SqlErr::NoSuchColumn)
+    } else {
+        let l = o.last();
+        match resolve(l.scope, q, n) {
+            Ok(i) => Ok((if i < l.row.len() { l.row[i] } else { Val::Null }, l.scope[i].col.ty)),
+            Err(SqlErr::NoSuchColumn) => outer_col(o.drop_last(), q, n),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+pub open spec fn b_outer(o: Seq<SLevel>, q: Option<Name>, n: Name, aggs: Seq<SAgg>) -> Res<Bound> {
+    match outer_col(o, q, n) {
+        Err(e) => Err(e),
+        Ok((v, ty)) => Ok(Bound { e: RExpr::Lit(v), ty: Some(ty), aggs }),
     }
 }
 
@@ -963,13 +1019,15 @@ pub open spec fn b_among(x: Bound, k: u64, args: SArgs) -> Res<Bound> {
     if k >= args.subs.len() {
         Err(SqlErr::Syntax)
     } else {
-        let s = args.subs[k as int];
-        if s.width != 1 {
-            Err(SqlErr::WrongCount)
-        } else if !same_ty(x.ty, s.ty) {
-            Err(SqlErr::WrongType)
-        } else {
-            Ok(Bound { e: RExpr::Among(Box::new(x.e), s.vals), ty: Some(Ty::Bool), aggs: x.aggs })
+        match args.subs[k as int] {
+            SSub::Known { width, ty, vals } => if width != 1 {
+                Err(SqlErr::WrongCount)
+            } else if !same_ty(x.ty, ty) {
+                Err(SqlErr::WrongType)
+            } else {
+                Ok(Bound { e: RExpr::Among(Box::new(x.e), vals), ty: Some(Ty::Bool), aggs: x.aggs })
+            },
+            SSub::Each { .. } => Err(SqlErr::NoSuchColumn),
         }
     }
 }
@@ -1134,8 +1192,9 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
         } else {
             Err(SqlErr::NoSuchParam)
         },
-        Expr::Sub(u, k) => b_sub(u, k, cx.args, aggs),
+        Expr::Sub(u, k) => b_sub(u, k, cx, aggs),
         Expr::Col(q, c) => match resolve(cx.scope, q, c) {
+            Err(SqlErr::NoSuchColumn) => b_outer(cx.args.outer, q, c, aggs),
             Err(e) => Err(e),
             Ok(i) => match cx.group {
                 None => Ok(Bound { e: RExpr::Col(i as usize), ty: Some(cx.scope[i].col.ty), aggs }),
@@ -1273,9 +1332,14 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
         Expr::CountStar => b_agg(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => match bind(*x, Cx { group: None, ..cx }, Seq::empty()) {
             Err(e) => Err(e),
-            Ok(b) => match agg_ty(f, b.ty) {
-                Err(e) => Err(e),
-                Ok(t) => b_agg(cx, f, b.e, t, aggs),
+            Ok(b) => if names_col(*x) && cols_below(b.e, 0) {
+                // all its columns are of a query around: by the standard it is an aggregate of that
+                Err(SqlErr::NotGrouped)
+            } else {
+                match agg_ty(f, b.ty) {
+                    Err(e) => Err(e),
+                    Ok(t) => b_agg(cx, f, b.e, t, aggs),
+                }
             },
         },
     }
@@ -1375,6 +1439,19 @@ pub open spec fn bind_cond(w: Option<SExpr>, cx: Cx, aggs: Seq<SAgg>) -> Res<Bou
     }
 }
 
+/// Whether a column is named in it.
+pub open spec fn names_col(e: SExpr) -> bool
+    decreases e,
+{
+    match e {
+        Expr::Col(_, _) => true,
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Case(_, x) | Expr::Call(_, x) | Expr::Agg(_, x) => names_col(*x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => names_col(*l) || names_col(*r),
+        Expr::Between(x, _, a, b) => names_col(*x) || names_col(*a) || names_col(*b),
+        _ => false,
+    }
+}
+
 pub open spec fn has_agg(e: SExpr) -> bool
     decreases e,
 {
@@ -1437,7 +1514,7 @@ pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool
         Err(SqlErr::TooMany)
     } else {
         let scope = f.scope + scope_of(n, db[t.table].schema.cols);
-        match bind_cond(on, Cx { scope, args, group: None }, Seq::empty()) {
+        match bind_cond(on, Cx { scope, args, group: None, cols: Seq::empty() }, Seq::empty()) {
             Err(e) => Err(e),
             Ok(b) => {
                 let g = SFrom { known: f.known.push(n), scope, ..f };
@@ -1549,13 +1626,27 @@ pub open spec fn order_expr(e: SExpr, items: Seq<SItem>) -> SExpr {
     }
 }
 
+/// An ORDER BY key. A number alone is that column of the result, counted from 1.
+pub open spec fn order_key(e: SExpr, items: Seq<SItem>, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound> {
+    match e {
+        Expr::Num(n) => if 1 <= n <= items.len() {
+            bind(items[n - 1].e, cx, aggs)
+        } else if items.len() == 0 && 1 <= n <= cx.scope.len() && cx.group is None {
+            Ok(Bound { e: RExpr::Col((n - 1) as usize), ty: Some(cx.scope[n - 1].col.ty), aggs })
+        } else {
+            Err(SqlErr::NoSuchColumn)
+        },
+        _ => bind(order_expr(e, items), cx, aggs),
+    }
+}
+
 pub open spec fn bind_order(o: Seq<SOrderItem>, items: Seq<SItem>, cx: Cx, l: SOutList) -> Res<SOutList>
     decreases o.len(),
 {
     if o.len() == 0 {
         Ok(l)
     } else {
-        match bind(order_expr(o[0].e, items), cx, l.aggs) {
+        match order_key(o[0].e, items, cx, l.aggs) {
             Err(e) => Err(e),
             Ok(b) => bind_order(o.skip(1), items, cx, SOutList { es: l.es.push(b.e), aggs: b.aggs, ..l }),
         }
@@ -1714,16 +1805,17 @@ pub open spec fn desc_of(o: Seq<SOrderItem>) -> Seq<bool> {
     o.map_values(|x: SOrderItem| x.dir == Some(true))
 }
 
-pub open spec fn bind_select(q: SSelect, args: SArgs, db: SDb) -> Res<SQuery> {
+/// `cols`: the hidden columns, which stand after those of FROM. ON and LIMIT cannot use them.
+pub open spec fn bind_select(q: SSelect, args: SArgs, cols: Seq<Hidden>, db: SDb) -> Res<SQuery> {
     match bind_from(q, args, db) {
         Err(e) => Err(e),
-        Ok(f) => match bind_cond(q.wher, Cx { scope: f.scope, args, group: None }, Seq::empty()) {
+        Ok(f) => match bind_cond(q.wher, Cx { scope: f.scope, args, group: None, cols }, Seq::empty()) {
             Err(e) => Err(e),
             Ok(w) => match bind_group(q.group, f.scope) {
                 Err(e) => Err(e),
                 Ok(g) => {
                     let grouped = is_grouped(q);
-                    let cx = Cx { scope: f.scope, args, group: if grouped { Some(g) } else { None } };
+                    let cx = Cx { scope: f.scope, args, group: if grouped { Some(g) } else { None }, cols };
                     match bind_cond(q.having, cx, Seq::empty()) {
                         Err(e) => Err(e),
                         Ok(h) => match bind_order(q.order, q.items, cx, SOutList { es: Seq::empty(), tys: Seq::empty(), names: Seq::empty(), aggs: h.aggs }) {
@@ -2071,20 +2163,72 @@ pub open spec fn all_cols(n: nat) -> Seq<usize> {
     Seq::new(n, |i: int| i as usize)
 }
 
+/// The columns that an INSERT gives values for: those named, or all.
+pub open spec fn target_cols(sc: SSchema, name: Name, cols: Seq<Name>) -> Res<Seq<usize>> {
+    if cols.len() == 0 {
+        Ok(all_cols(sc.cols.len()))
+    } else {
+        bind_cols(scope_of(name, sc.cols), cols)
+    }
+}
+
 /// The rows to insert.
 pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs) -> Res<
     Seq<SRow>,
 > {
     let tc = t.schema.cols;
-    match if cols.len() == 0 {
-        Ok(all_cols(tc.len()))
-    } else {
-        bind_cols(scope_of(name, tc), cols)
-    } {
+    match target_cols(t.schema, name, cols) {
         Err(e) => Err(e),
-        Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), args, group: None }) {
+        Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), args, group: None, cols: Seq::empty() }) {
             Err(e) => Err(e),
             Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(tc[j].default)))),
+        },
+    }
+}
+
+/// The `i`-th value of a row. (The rows of a query have all their values; NULL for more makes this total.)
+pub open spec fn cell(r: SRow, i: int) -> SVal {
+    if 0 <= i < r.len() {
+        r[i]
+    } else {
+        Val::Null
+    }
+}
+
+/// A whole row for a table with the columns `tc`: `r[i]` for column `cols[i]`, and the DEFAULT of the others.
+pub open spec fn filled(cols: Seq<usize>, r: SRow, tc: Seq<SCol>) -> SRow {
+    Seq::new(tc.len(), |j: int| if pos_of(cols, j as usize) < cols.len() { cell(r, pos_of(cols, j as usize) as int) } else { tc[j].default })
+}
+
+/// The types `tys` go in the columns `cols` of `tc`.
+pub open spec fn fit_all(tys: Seq<OTy>, cols: Seq<usize>, tc: Seq<SCol>) -> bool {
+    forall|i: int| 0 <= i < tys.len() ==> fits(#[trigger] tys[i], tc[cols[i] as int].ty)
+}
+
+/// INSERT .. SELECT: whether the query fits is known before it runs.
+pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<usize>> {
+    match target_cols(sc, name, cols) {
+        Err(e) => Err(e),
+        Ok(cs) => match bind_sel(q, args, db) {
+            Err(e) => Err(e),
+            Ok((_, b)) => if b.tys.len() != cs.len() {
+                Err(SqlErr::WrongCount)
+            } else if !fit_all(b.tys, cs, sc.cols) {
+                Err(SqlErr::WrongType)
+            } else {
+                Ok(cs)
+            },
+        },
+    }
+}
+
+/// The rows to insert, all of them known before any is inserted.
+pub open spec fn plan_select(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
+    match check_source(sc, name, cols, q, args, db) {
+        Err(e) => Err(e),
+        Ok(cs) => match select_rows(q, None, args, db) {
+            Err(e) => Err(e),
+            Ok((_, rs)) => Ok(rs.map_values(|r: SRow| filled(cs, r, sc.cols))),
         },
     }
 }
@@ -2110,7 +2254,7 @@ pub open spec fn bind_update(t: STable, name: Name, sets: Seq<SSetItem>, wher: O
     (SRExpr, Seq<SRExpr>),
 > {
     let tc = t.schema.cols;
-    let cx = Cx { scope: scope_of(name, tc), args, group: None };
+    let cx = Cx { scope: scope_of(name, tc), args, group: None, cols: Seq::empty() };
     match bind_cols(cx.scope, sets.map_values(|s: SSetItem| s.name)) {
         Err(e) => Err(e),
         Ok(cs) => match bind_vals(sets.map_values(|s: SSetItem| s.e), cs, tc, cx) {
@@ -2482,14 +2626,25 @@ pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>,
     }
 }
 
+pub open spec fn insert_select_sem(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match plan_select(db[table].schema, table, cols, q, args, db) {
+            Err(e) => Err(e),
+            Ok(new) => match insert_all(db[table].schema, db[table].rows, new) {
+                Err(e) => Err(e),
+                Ok(rs) => Ok((with_rows(db, table, rs), new.len())),
+            },
+        }
+    }
+}
+
 /// SELECT: the names of the columns, and the rows.
 pub open spec fn select_sem(q: SSelect, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
-    match bind_select(q, args, db) {
+    match select_rows(q, None, args, db) {
         Err(e) => Err(e),
-        Ok(b) => match run_query(b, db) {
-            Err(e) => Err(e),
-            Ok(rs) => Ok((b.names, rs)),
-        },
+        Ok((b, rs)) => Ok((b.names, rs)),
     }
 }
 
@@ -2516,7 +2671,7 @@ pub open spec fn delete_sem(table: Name, wher: Option<SExpr>, args: SArgs, db: S
     } else {
         match bind_cond(
             wher,
-            Cx { scope: scope_of(table, db[table].schema.cols), args, group: None },
+            Cx { scope: scope_of(table, db[table].schema.cols), args, group: None, cols: Seq::empty() },
             Seq::empty(),
         ) {
             Err(e) => Err(e),
@@ -2552,6 +2707,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
         SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
+        SStmt::InsertSelect { table, cols, q } => out_count(insert_select_sem(table, cols, q, args, db)),
         SStmt::Select(q) => match select_sem(q, args, db) {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),
@@ -2565,74 +2721,11 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
 
 // ---- subqueries ----
 
-/// How many rows of a subquery count: EXISTS asks for one, and a value for a second only to refuse it.
-pub open spec fn use_cap(u: Use) -> Option<nat> {
-    match u {
-        Use::Exists => Some(1),
-        Use::Value => Some(2),
-        Use::List => None,
-    }
-}
-
-pub open spec fn fewer(a: Option<nat>, b: Option<nat>) -> Option<nat> {
-    match (a, b) {
-        (Some(x), Some(y)) => if x <= y {
-            a
-        } else {
-            b
-        },
-        (None, _) => b,
-        _ => a,
-    }
-}
-
-/// The query, ended after the rows that count.
-pub open spec fn limited(q: SQuery, u: Use) -> SQuery {
-    SQuery { win: SWindow { take: fewer(q.win.take, use_cap(u)), ..q.win }, ..q }
-}
-
-/// The first value of each row, in order.
-pub open spec fn first_vals(rs: Seq<SRow>) -> Seq<SVal> {
-    column(sort(first_cells(rs), seq![false]), 0)
-}
-
-pub open spec fn first_cells(rs: Seq<SRow>) -> Seq<SRow> {
-    rs.map_values(|r: SRow| if r.len() > 0 { seq![r[0]] } else { seq![Val::Null] })
-}
-
-/// A subquery on its own: it sees no column of the statement around it.
-pub open spec fn sub_sem(s: SSubQ, args: SArgs, db: SDb) -> Res<SSub> {
-    match bind_select(s.q, args, db) {
-        Err(e) => Err(e),
-        Ok(b) => match run_query(limited(b, s.of), db) {
-            Err(e) => Err(e),
-            Ok(rs) => Ok(SSub { width: b.tys.len(), ty: if b.tys.len() > 0 { b.tys[0] } else { None }, vals: first_vals(rs) }),
-        },
-    }
-}
-
-/// All subqueries of a statement, each once and in order, whether or not a value will be needed.
-pub open spec fn subs_sem(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Res<Seq<SSub>>
-    decreases subs.len(),
-{
-    if subs.len() == 0 {
-        Ok(Seq::empty())
-    } else {
-        match subs_sem(subs.drop_last(), params, db) {
-            Err(e) => Err(e),
-            Ok(v) => match sub_sem(subs.last(), SArgs { params, subs: v }, db) {
-                Err(e) => Err(e),
-                Ok(s) => Ok(v.push(s)),
-            },
-        }
-    }
-}
-
 /// A statement with subqueries: they are run, and then it is.
 pub open spec fn sem_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
-    match subs_sem(subs, params, db) {
+    match known_subs(subs, params, db) {
         Err(e) => Err(e),
-        Ok(v) => sem_one(main, SArgs { params, subs: v }, db),
+        Ok(v) => sem_one(main, top_args(params, v), db),
     }
 }
 
