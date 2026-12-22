@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
+index eaf2b1b..bcf71c1 100644
+--- a/crates/quic/src/recv_stream.rs
++++ b/crates/quic/src/recv_stream.rs
+@@ -453,7 +453,7 @@ pub open spec fn rfc_final_size(t: Seq<SpecRecvIn>) -> Option<nat>
+ {
+     if t.len() == 0 {
+         None
+-    } else if rfc_final_size(t.drop_last()) is Some {
++    } else if rfc_final_size(t.drop_last()) is Some && !(t.last() is Reset) {
+         rfc_final_size(t.drop_last())
+     } else {
+         match t.last() {

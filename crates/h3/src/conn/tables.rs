@@ -464,7 +464,6 @@ pub open(super) spec fn tracked_of(c: H3Conn, id: u64) -> nat {
 pub proof fn lemma_ht_of(c: H3Conn, id: u64)
     requires
         c.wf(),
-        !c.closed(),
     ensures
         pow2(ht_of(c, id) / 2) <= tracked_of(c, id) + 1,
 {

@@ -279,8 +279,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 **C12 TRUSTED SEMANTICS / TRANSLATOR UNFAITHFUL, UNEXERCISED OR VACUOUS**.
  EXISTING NOW: 8d exec evaluator (`pass_ok`: each ok/bounded root reaches Done on a real input; CC "done roots 11/11, bounded 19/19"), semconf 31723, `sem_sanity` facts, two clean-room audits, `ct-zarr.py`, dumps tests in CC.
- REMAINING GAP: never-Stuck for unexercised inputs; `decode_crate` functionality (both TRUSTED rows).
- PROPOSED: backward simulation `lowers && wt_args && core Some ==> MIR Done` or never-Stuck under typing premises (L); prove `decode_crate` functional (L); seeded differential fuzz of `sem` vs native on generated in-subset functions (M).
+ REMAINING GAP: never-Stuck for unexercised inputs (TRUSTED row). `decode_crate` functionality: proved (`schema_fun::theorem_dump_crate`, tr-45).
+ PROPOSED: backward simulation `lowers && wt_args && core Some ==> MIR Done` or never-Stuck under typing premises (L); seeded differential fuzz of `sem` vs native on generated in-subset functions (M).
  STATUS: scheduled 9a design section 7
 
 **C13 CHECKER IDENTITY / BLAST RADIUS** (maps keyed by name, shared manifests widen another check).
@@ -321,7 +321,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 
 **C20 RFC SCOPE** (an RFC requirement quoted or encoded outside the scope its text gives it: curve, role, version, packet type or extension; the result is an error path or behaviour stricter than the RFC).
- EXISTING NOW: at the one known site, the scoped model `tls::flight::rfc_dh_zero_abort` (RFC 8446 §7.4.2, X25519/X448 only), which `flight_kx_allowed_err` goes through, so a secp256r1 zero-secret rejection fails the proof (mutant SC4-V2); a one-off survey of every non-exception `//=` quote (docs/rca/2026-11-23-rfc-quote-out-of-scope.md) found no other out-of-scope use.
+ EXISTING NOW: at the one known site, the scoped model `tls::flight::rfc_dh_zero_abort` (RFC 8446 §7.4.2, X25519/X448 only), which `flight_kx_allowed_err` goes through, so a secp256r1 zero-secret rejection fails the proof (mutant SC4-V2); a one-off survey of every non-exception `//=` quote (docs/rca/2026-11-23-rfc-quote-out-of-scope.md) found no other out-of-scope use; for the whole TLS handshake, `tls::rfc_scope`: every alert `allowed_tls_err` admits is one `rfc_server_abort` allows (`theorem_tls_err_in_scope`, `TlsApi::on_crypto`'s ensures), over models named for their role, version, curve or transport, so a stricter `spec_on_crypto` fails the proof (mutants TLSSC-M1..M4; witnesses TLSSC-V1, V2).
  REMAINING GAP: a clause written straight from a quote can repeat it; the quotes gate and duvet check text identity only.
  PROPOSED: every acceptance clause states the RFC rule as a transcribed `rfc_*` model with its scope in the definition (h3/quic practice), and duvet quotes carry the scope they apply to (rca-rfc-scope, owner 9c).
  STATUS: partial
@@ -338,7 +338,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: caught
 
 **C23 CONTRACT CONSTANT DOES NOT COMPOSE** (a cost or memory bound set "with headroom" without a proof against the bound of the layer that calls or contains it).
- EXISTING NOW: proof obligations at every layer (Task 23): cost `lemma_h3s_cost_covers`, `lemma_qs_cost_covers`, `shell::cost::lemma_turn_cost`; memory `lemma_conn_mem_parts`, `lemma_mem_tls_readers`, `lemma_h3s_mem_parts`, `lemma_qs_mem_parts`, `shell::cost::lemma_mem_sum`; each owner exports its closed constants' values (`lemma_*_cost_values`) to the summing layer.
+ EXISTING NOW: proof obligations at every layer (Task 23): cost `lemma_h3s_cost_covers`, `lemma_qs_cost_covers`, `shell::units_g::costs::lemma_unit_covers`; memory `lemma_conn_mem_parts`, `lemma_mem_tls_readers`, `lemma_h3s_mem_parts`, `lemma_qs_mem_parts`, `shell::cost::lemma_mem_sum`; each owner exports its closed constants' values (`lemma_*_cost_values`) to the summing layer.
  REMAINING GAP: the call envelopes (calls and bytes per call) are what the fills' bodies must prove they stay within; the held-event load `qs_events` is not yet bounded by `qs_inv` (fill QT-*).
  STATUS: caught (constants); the envelopes are the fills'
 

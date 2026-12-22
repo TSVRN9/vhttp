@@ -621,6 +621,9 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
         peer_step(p.s3, p.s4, Seq::<SpecStreamEvent>::empty()),
         peer_step_by(p.s4, p.s5, Seq::<SpecStreamEvent>::empty(), None, Some(0)),
         peer_step(p.s5, p.s6, Seq::<SpecStreamEvent>::empty()),
+        peer_limits_kept(p.s3, p.s4),
+        peer_limits_kept(p.s4, p.s5),
+        peer_limits_kept(p.s5, p.s6),
 {
     lemma_peer_quiet(p.s3, p.s4);
     lemma_peer_app(p.s4, p.s5, None, Some(0));

@@ -89,6 +89,8 @@ use crate::json::digits;
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
 #[cfg(verus_keep_ghost)]
+use crate::schema_fun::dump_crate;
+#[cfg(verus_keep_ghost)]
 use crate::json::print;
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::{declared, ghost_params};
@@ -989,10 +991,11 @@ pub open spec fn sources_found(ms: Seq<MirCrate>, tp: TPol) -> bool {
     forall|k: int| 0 <= k < tp.sources@.len() ==> #[trigger] src_found(ms, pv(tp.sources@)[k])
 }
 
-/// The dumps' bytes are `ms`, each the one crate its JSON decodes to.
+/// The dumps' bytes are `ms`, each the one crate (up to views, `dump_crate`) its JSON decodes to.
 pub open spec fn dumps_are(dumps: Seq<Seq<u8>>, ms: Seq<MirCrate>) -> bool {
     ms.len() == dumps.len() && forall|y: int| 0 <= y < ms.len() ==> exists|j: Json| print(j) == #[trigger] dumps[y]
         && (forall|j2: Json| #[trigger] print(j2) == dumps[y] ==> jeq(j2, j)) && decode_crate(j, ms[y])
+        && dump_crate(dumps[y], ms[y])
 }
 
 /// **What the check claims.** The dumps decode to `ms`, the manifests to `pol`, the taint file to

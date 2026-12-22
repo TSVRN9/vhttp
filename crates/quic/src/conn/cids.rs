@@ -365,6 +365,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -413,6 +414,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -428,6 +430,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
@@ -502,6 +505,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -527,6 +531,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
                 self.events == old(self).events,
@@ -590,6 +595,7 @@ impl Connection {
             old(self).paths.ids()[i] == q,
             0 <= i < old(self).paths.ids().len(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -688,6 +694,8 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // C8: no close here (docs/design/rfcq-verus.md).
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -795,6 +803,8 @@ impl Connection {
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
         ensures
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -880,6 +890,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -925,6 +936,8 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            // C8: a close here is silent (`close_silently`), so it sends no code.
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -948,6 +961,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
@@ -1012,6 +1026,8 @@ impl Connection {
             // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
         ensures
+            // C8: no close here (docs/design/rfcq-verus.md).
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1062,6 +1078,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
@@ -1108,6 +1125,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
             r.1 is Some ==> r.0 == r.1,
@@ -1188,6 +1206,8 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            // C8: no close here (docs/design/rfcq-verus.md).
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1380,6 +1400,8 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            // C8: no close here (docs/design/rfcq-verus.md).
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1416,6 +1438,7 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1515,6 +1538,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1567,6 +1591,7 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
             !old(self).paths.path(path).mtu_failed,
         ensures
+            final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),

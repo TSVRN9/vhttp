@@ -129,6 +129,7 @@ proof fn lemma_tx(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<Path
         p is None ==> out == Seq::<u8>::empty(),
 {
     reveal(transmit_step);
+    reveal(quictls::api_spec::qs_kp::qs_tx_kp);
     if p is Some {
         let l = z.v_conn_spec().v_out_log().last();
         assert(out.len() <= quic::datagram::out_datagram_len(l) <= MAX_DATAGRAM);
@@ -140,8 +141,8 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     requires
         calls <= MAX_POLLS,
     ensures
-        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() <= MAX_POLLS as nat * x_unit(n),
-        calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm()
+        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= MAX_POLLS as nat * x_unit(n),
+        calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS
             <= MAX_POLLS as nat * x_unit(n),
         calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) == (calls + 1) * x_q(MAX_DATAGRAM as nat),
 {
@@ -202,8 +203,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost b0 = b.n();
         let ghost n = v0.size;
         let c = slot as usize;
-        let mut tmp: Option<SlotG<S>> = None;
-        self.slots.set_and_swap(c, &mut tmp);
+        proof {
+            lemma_turn_values();
+            assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
+                requires
+                    c_turn_byte() == 0x800_0000,
+                    MAX_POLLS == 1024 && MAX_DATAGRAM == 1200 && SHELL_OPS == 0x100,
+                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
+            ;
+        }
+        let tmp = self.take_slot(c, Tracked(b));
         let mut g = match tmp {
             Some(g) => g,
             None => {
@@ -216,13 +225,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost s0 = v0.slots[slot];
         proof {
             lemma_slot_no_adds::<S>(v0, slot);
-        }
-        proof {
-            lemma_turn_values();
-            assert(b0 >= MAX_POLLS as nat * x_unit(n)) by (nonlinear_arith)
-                requires
-                    b0 >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, n),
-            ;
         }
         let (k, done, Ghost(chain), Ghost(paths), Ghost(h)) = Self::transmit_polls(&mut g, now, io, Ghost(s0), Ghost(v0.hist), Ghost(n), Tracked(b));
         let ghost q1 = g.q.view();
@@ -250,7 +252,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         let ghost x = Some(g);
-        self.slots.set(c, Some(g));
+        self.set_slot(c, Some(g), Tracked(b));
         self.v = Ghost(w);
         proof {
             assert(self.slots@ =~= a.slots@.update(slot as int, x));

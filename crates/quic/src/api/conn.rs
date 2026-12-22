@@ -323,6 +323,8 @@ pub trait ConnApi: Sized {
                 now,
                 rand@,
             ),
+            // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
+            crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
     ;
 

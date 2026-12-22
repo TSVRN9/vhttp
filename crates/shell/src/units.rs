@@ -291,8 +291,9 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
 
 /// `Units` is satisfiable (design §7.3): a view meeting the invariants `wf` exports (`units_inv`) and `boot`'s
 /// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
-/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` reduce to their slot steps
-/// (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness (Task 21).
+/// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
+/// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
+/// (`sat_QuicServerApi`).
 #[allow(non_snake_case)]
 pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
@@ -320,6 +321,18 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             &&& deadline_ok(s0, None) && deadline_ok(t, Some(5)) && timer_due(t, 5)
             &&& t.backlog.len() > 0
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
+            &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
+                timeout_step(q, 5, rand_of(rnd).conn, q1, ev) ==> {
+                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                    unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(
+                        t1,
+                    )
+                }
+            &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
+                pump_step(q, 5, rand_of(rnd), q1, ev, prog) ==> {
+                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                    unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+                }
         }),
 {
     let s0 = sat_boot_view(cfg, route);
@@ -370,6 +383,21 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(timer_due(t, 5));
     assert(t.backlog[0] == c);
     assert(seq![t].last() == t);
+    assert(t.slots[c] == slot);
+    assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
+        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_timer(t, c, q1, 5, rnd, ev);
+    }
+    assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
+        pump_step(q, 5, rand_of(rnd), q1, ev, prog) implies {
+        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
+    } by {
+        sat_Units_pump(t, q1, 5, rnd, ev, prog);
+    }
 }
 
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
