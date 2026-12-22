@@ -39,15 +39,22 @@ needed, and a script (`cost_charge.py`) adds nothing once that holds. Of 816 lin
 - **Std helpers with an in-tree form are rewritten** rather than given a trusted row.
 - **One unit** is one table entry read, compared or moved, or one byte copied.
 
+- **Only shipped code carries a cost.** 219 budgeted fns had an older twin with a ghost cost. Where the shipped binary
+  (`os::main`) cannot reach the twin, it is deleted and the budgeted fn takes its plain name; the few live fns that still
+  called a twin now call the budgeted form.
+
 ## Order
 
-1. Done: Q13, Q14 (the connection-ID tables).
-2. h3's MIR encoded; `is_some`, `is_none`, `is_ok` rewritten. Measure again.
-3. The sites the sweep still lists: Q17, Q18, `count_challenges`, `PendQ::find` and `bytes`, Q11, Q12, Q16, Q19, Q21-Q27,
-   and `vn_part`, the one `Unpaid` fn of these crates.
-4. The slab tree, then its users one at a time: h3's tables, quic's streams, sent records, frags, ranges, the route table.
-5. `ring`'s pages on a reserved pool.
-6. With every line `cost-rel`: delete `tools/cost_charge.py`, `scripts/cost-charge.sh` and their TRUSTED.md row.
+1. Done: Q13, Q14 (the connection-ID tables); `poll_stream_events` and `stream_stop_sending`, whose tree work no tick paid.
+2. Done: `byteq::avl::slab`, the AVL tree on reserved cells (its links are indices, its ownership ghost tokens).
+3. Under way: the streams' ghost-cost twins deleted; then the slab's users one at a time: quic's stream map, h3's tables,
+   sent records, frags, ranges, the route table.
+4. `ring`'s pages on a reserved pool.
+5. h3's MIR encoded; `is_some`, `is_none`, `is_ok` rewritten. Measure again.
+6. The sites the sweep still lists: Q17, Q18, `count_challenges`, `PendQ::find` and `bytes`, Q11, Q12, Q16, Q19, Q21-Q27;
+   `datagram_len`'s walk of the frames; the ConnApi methods that take a Budget and drop it (`next_timeout`,
+   `on_peer_params`, `on_tls_alert`, `on_reset_candidate`, `drop_empty`, `poll_cid_updates`).
+7. With every line `cost-rel`: delete `tools/cost_charge.py`, `scripts/cost-charge.sh` and their TRUSTED.md row.
 
-The close path is cl-closes', path eviction cl-evictwire's. `phase-cl-costsem` (unmerged) closes `cat-C5-insert` and
-narrows `cat-C15-semantic-cost` and `rca-smt-quic-pinned`: merge it here before touching `frags`.
+Not here: the close path is cl-closes', path eviction cl-evictwire's, the datagram decoders' cost and h3's output list
+cl-outsdrop's, `vn_part` and the analyser's rows cl-costtls's. `phase-cl-costsem` is merged here.
