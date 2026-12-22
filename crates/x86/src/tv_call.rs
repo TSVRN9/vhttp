@@ -12,7 +12,9 @@ use crate::state::{Leak, MState};
 use crate::tv_callee::*;
 use crate::tv_cut::*;
 use crate::tv_kont::*;
+use crate::tv_layout::Sh;
 use crate::tv_leak::*;
+use crate::tv_mode::RM;
 use crate::tv_mt::*;
 use crate::tv_mx::*;
 #[cfg(verus_keep_ghost)]

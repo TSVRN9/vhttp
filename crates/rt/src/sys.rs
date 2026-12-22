@@ -129,7 +129,13 @@ pub fn log<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>)
     }
 }
 
-/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit.
+/// `b` to stderr in one call; what the kernel leaves over is lost. For `die`: no slicing, so nothing in it can panic, also as compiled.
+fn say<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>) {
+    let _ = write::<W>(2, b, Tracked(k));
+}
+
+/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit. The panic handler ends here, and the checked stack bound
+/// (`x86::stk`) refuses a panic inside a panic, so the machine code of this function must have no call that panics.
 pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
     let tracked mut k = Kern::<W>::new();
     let mut d = [0u8; 20];
@@ -146,12 +152,17 @@ pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
         n /= 10;
         if n == 0 { break; }
     }
-    let d: &[u8] = &d;
-    log::<W>(b"server stopped: ", Tracked(&mut k));
-    log::<W>(what, Tracked(&mut k));
-    log::<W>(b":", Tracked(&mut k));
-    log::<W>(vstd::slice::slice_subrange(d, i, 20), Tracked(&mut k));
-    log::<W>(b"\n", Tracked(&mut k));
+    say::<W>(b"server stopped: ", Tracked(&mut k));
+    say::<W>(what, Tracked(&mut k));
+    say::<W>(b":", Tracked(&mut k));
+    while i < 20
+        invariant i <= 20,
+        decreases 20 - i,
+    {
+        say::<W>(&[d[i]], Tracked(&mut k));
+        i += 1;
+    }
+    say::<W>(b"\n", Tracked(&mut k));
     W::exit(code)
 }
 

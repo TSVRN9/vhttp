@@ -11,6 +11,8 @@ use x86::tv::{check_cert, Cert};
 use x86::tv_leak::{pt_pub_x, PT};
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, sf_clone, Mx, ML, MT};
+use x86::tv_layout::Sh;
+use x86::tv_mode::RM;
 use x86::tv_mx::RK;
 use x86::tv_run::{no_gh, Cx, Sig};
 use x86::tv_seg::segment;

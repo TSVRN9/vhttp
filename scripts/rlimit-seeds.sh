@@ -7,6 +7,7 @@ set -o pipefail
 # exceeds its tools/rlimit-ceilings.txt line, or 8,000,000 when it has none, under any seed, or if Verus exits non-zero
 # under any seed (every seed is still read first), or if every seed gave identical runs. A proof that verifies only
 # under seed 0 depends on the solver's path, which unrelated edits (a vstd declaration order, a new requires) move.
+# RS_JOBS=N runs N seeds at once, each in its own target directory (<cargo's target dir>/seeds/<i>); the verdict is the same.
 # Logs go to target/rlimit-seeds/CRATE/seed-<i>.json (RS_OUT overrides target/rlimit-seeds).
 root=$(cd "$(dirname "$0")/.." && pwd)
 tools=$root/tools
@@ -26,18 +27,34 @@ rm -f "$out"/seed-*.json "$out"/seed-*.err
 cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 vf=$("$root/scripts/verus-features.sh" "$crate") || fail "verus-features.sh $crate failed"
+jobs=${RS_JOBS:-1}
+case $jobs in '' | *[!0-9]* | 0*) fail "RS_JOBS must be a positive integer, got '$jobs'" ;; esac
+# seed I: one run. A failing seed still writes its JSON (FAIL rows); rlseeds.py reads every seed before it judges.
+seed() {
+    t=$tdir
+    [ "$jobs" -eq 1 ] || t=$tdir/seeds/$1
+    # cargo does not fingerprint verus args: clean the crate, else a cached build verifies nothing.
+    if [ -d "$t/verus-partial" ]; then
+        CARGO_TARGET_DIR=$t cargo clean -q -p "$crate" --target-dir "$t/verus-partial" 2> "$out/seed-$1.err" || return 1
+    fi
+    # shellcheck disable=SC2086 # $vf is a word list
+    (cd "crates/$crate" && CARGO_TARGET_DIR=$t cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed="$1" --output-json --time-expanded) \
+        > "$out/seed-$1.json" 2> "$out/seed-$1.err"
+}
 set --
 bad=
 i=0
 while [ "$i" -lt "$n" ]; do
-    # cargo does not fingerprint verus args: clean the crate, else a cached build verifies nothing.
-    cargo clean -q -p "$crate" --target-dir "$tdir/verus-partial" || fail "cargo clean -p $crate failed"
-    # A failing seed still writes its JSON (FAIL rows); rlseeds.py reads every seed before it judges.
-    # shellcheck disable=SC2086 # $vf is a word list
-    (cd "crates/$crate" && cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed="$i" --output-json --time-expanded) \
-        > "$out/seed-$i.json" 2> "$out/seed-$i.err" || bad="$bad $i"
-    set -- "$@" "$out/seed-$i.json"
-    i=$((i + 1))
+    pids=
+    k=0
+    while [ "$k" -lt "$jobs" ] && [ "$i" -lt "$n" ]; do
+        seed "$i" &
+        pids="$pids $i:$!"
+        set -- "$@" "$out/seed-$i.json"
+        i=$((i + 1))
+        k=$((k + 1))
+    done
+    for p in $pids; do wait "${p#*:}" || bad="$bad ${p%%:*}"; done
 done
 rc=0
 python3 -I "$tools/rlseeds.py" "$crate" --pin "$tools/verus-pin.txt" --ceilings "$tools/rlimit-ceilings.txt" "$@" || rc=$?
