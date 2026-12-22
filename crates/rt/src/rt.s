@@ -1,4 +1,13 @@
-# The allocator's entry points, the system-call wrappers and the relocation loop; what mem.s's head says holds here too.
+# The allocator's records and entry points, and the system-call wrappers; what mem.s's head says holds here too.
+
+# 64 records of 8 words, zero at start-up; x86::rt_boot finds them in the file.
+    .section .bss.rt_recs, "aw", @nobits
+    .balign 64
+    .globl rt_recs
+    .type rt_recs, @object
+rt_recs:
+    .zero 4096
+    .size rt_recs, 4096
 
     .section .text.rt, "ax", @progbits
 

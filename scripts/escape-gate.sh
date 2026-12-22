@@ -35,4 +35,12 @@ done
 rows=$(grep -c '^| crypto::' "$root/TRUSTED.md" || true)
 [ "$attrs" -eq "$named" ] || fail "$attrs attributes but $named name a following fn"
 [ "$attrs" -eq "$rows" ] || fail "$attrs attributes but $rows TRUSTED.md crypto rows"
+# A proof token out of nothing (`assume_new`), and an implementation of the runtime's boundary (`rt::sys::Wrap`): only in the
+# static executable's own two files (docs/x86/runtime.md §6 lists what they stand for). Tests (crates/*/tests) may.
+rc=0
+tok=$(grep -rnE '(Tracked|Ghost)[[:space:]]*(::[[:space:]]*<.*>[[:space:]]*)?::[[:space:]]*assume_new[[:space:]]*\(|\bWrap[[:space:]]+for\b' "$root"/crates/*/src --include='*.rs') || rc=$?
+[ "$rc" -le 1 ] || fail "grep failed (rc=$rc)"
+bad=$(printf '%s\n' "$tok" | awk -v r="$root/crates/rt/" 'NF { f=$0; sub(/:[0-9]+:.*/, "", f); if (f != r "src/main.rs" && f != r "src/glue.rs") print }')
+[ -z "$bad" ] || fail "proof token or boundary outside the executable:
+$bad"
 echo "escape-gate: $attrs escapes accounted"

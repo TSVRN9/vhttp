@@ -11,6 +11,8 @@ use crate::mem_img::*;
 use crate::prim::*;
 use crate::prim_ops::*;
 use crate::rt_boot::*;
+#[cfg(verus_keep_ghost)]
+use crate::rt_more::mrip;
 use crate::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::step::*;
@@ -41,6 +43,12 @@ fn same_alu(a: Alu, b: Alu) -> (r: bool)
     matches!((a, b), (Alu::Xor, Alu::Xor))
 }
 
+fn same_mem(a: Mem, b: Mem) -> (r: bool)
+    ensures r ==> a == b,
+{
+    a.base.is_none() && b.base.is_none() && a.index.is_none() && b.index.is_none() && a.scale == b.scale && a.disp == b.disp && a.rip == b.rip
+}
+
 fn same_opnd(a: Opnd, b: Opnd) -> (r: bool)
     ensures r ==> a == b,
 {
@@ -52,6 +60,7 @@ fn same_instr(a: Instr, b: Instr) -> (r: bool)
     ensures r ==> a == b,
 {
     match (a, b) {
+        (Instr::Lea { w, dst, m }, Instr::Lea { w: w2, dst: d2, m: m2 }) => same_w(w, w2) && same_gpr(dst, d2) && same_mem(m, m2),
         (Instr::Mov { w, dst, src }, Instr::Mov { w: w2, dst: d2, src: s2 }) => same_w(w, w2) && same_opnd(dst, d2) && same_opnd(src, s2),
         (Instr::Alu { op, w, dst, src }, Instr::Alu { op: o2, w: w2, dst: d2, src: s2 }) =>
             same_alu(op, o2) && same_w(w, w2) && same_opnd(dst, d2) && same_opnd(src, s2),
@@ -74,6 +83,13 @@ proof fn lemma_undo(bs: Seq<u8>, i0: Instr, l: nat)
     hide(fam);
 }
 
+fn lea_x(t: &Boot, o: u64, r: Gpr, a: u64) -> (i: Instr)
+    requires small(*t), a < 0x4000_0000_0000, o < 0x100,
+    ensures i == (Instr::Lea { w: Width::W8, dst: r, m: mrip(off_to(*t, o as int, 7, a) as i64) }),
+{
+    Instr::Lea { w: Width::W8, dst: r, m: Mem { base: None, index: None, scale: 1, disp: a as i64 - (t.start + o + 7) as i64, rip: true } }
+}
+
 /// As `decode` at address 0 gives it.
 fn call_x(t: &Boot, o: u64, a: u64) -> (i: Instr)
     requires small(*t), a < 0x4000_0000_0000, o < 0x100,
@@ -85,22 +101,22 @@ fn call_x(t: &Boot, o: u64, a: u64) -> (i: Instr)
 /// `start_i`, a CALL's or Jcc's target as `decode` at address 0 gives it.
 #[verifier::spinoff_prover]
 fn start_x(t: &Boot, o: u64) -> (r: (Instr, usize))
-    requires small(*t), o < 0x17,
+    requires small(*t), o < 0x1b,
     ensures r.1 < 16, r.1 == start_i(*t, o as int).1, r.0 == abs_target(start_i(*t, o as int).0, r.1 as u64),
 {
-    if o == 0x0 { (Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rdi), src: Opnd::Reg(Gpr::Rsp) }, 3) }
-    else if o == 0x3 { (Instr::Setdoitm, 4) }
-    else if o == 0x7 { (Instr::Alu { op: Alu::Xor, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rax) }, 2) }
-    else if o == 0x9 { (Instr::Rddoitm { dst: Gpr::Rax }, 5) }
-    else if o == 0xe { (Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rsi), src: Opnd::Reg(Gpr::Rax) }, 3) }
-    else if o == 0x11 { (call_x(t, 0x11, t.main), 5) }
-    else if o == 0x16 { (Instr::Ud2, 2) }
+    if o == 0x0 { (lea_x(t, 0x0, Gpr::Rdi, t.recs), 7) }
+    else if o == 0x7 { (Instr::Setdoitm, 4) }
+    else if o == 0xb { (Instr::Alu { op: Alu::Xor, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rax) }, 2) }
+    else if o == 0xd { (Instr::Rddoitm { dst: Gpr::Rax }, 5) }
+    else if o == 0x12 { (Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rsi), src: Opnd::Reg(Gpr::Rax) }, 3) }
+    else if o == 0x15 { (call_x(t, 0x15, t.main), 5) }
+    else if o == 0x1a { (Instr::Ud2, 2) }
     else { (Instr::Ud2, 0) }
 }
 
 #[verifier::spinoff_prover]
 fn row(t: &Boot, bs: &[u8], o: usize) -> (r: bool)
-    requires bs@.len() == START_LEN(), o < 0x17, small(*t),
+    requires bs@.len() == START_LEN(), o < 0x1b, small(*t),
     ensures r ==> start_i(*t, o as int).1 != 0 ==> dec0(at15(bs@, o as int)) == Some(start_i(*t, o as int)),
 {
     hide(dec);
@@ -130,11 +146,11 @@ fn rows(t: &Boot, bs: &[u8]) -> (r: bool)
     hide(dec0);
     hide(small);
     let mut o: usize = 0;
-    while o < 0x17
+    while o < 0x1b
         invariant
-            o <= 0x17, bs@.len() == START_LEN(), small(*t),
+            o <= 0x1b, bs@.len() == START_LEN(), small(*t),
             forall|i: int| 0 <= i < o && (#[trigger] start_i(*t, i)).1 != 0 ==> dec0(at15(bs@, i)) == Some(start_i(*t, i)),
-        decreases 0x17 - o,
+        decreases 0x1b - o,
     {
         if !row(t, bs, o) {
             return false;
@@ -153,13 +169,33 @@ fn start_bytes(img: &Image, start: u64) -> (r: Option<Vec<u8>>)
         decreases img.segs@.len() - k,
     {
         let g = &img.segs[k];
-        if g.x && g.vaddr <= start && start - g.vaddr <= g.data.len() as u64 && g.data.len() - (start - g.vaddr) as usize >= 0x25 {
+        if g.x && g.vaddr <= start && start - g.vaddr <= g.data.len() as u64 && g.data.len() - (start - g.vaddr) as usize >= 0x29 {
             let o = (start - g.vaddr) as usize;
-            return Some(vstd::slice::slice_to_vec(vstd::slice::slice_subrange(g.data.as_slice(), o, o + 0x25)));
+            return Some(vstd::slice::slice_to_vec(vstd::slice::slice_subrange(g.data.as_slice(), o, o + 0x29)));
         }
         k += 1;
     }
     None
+}
+
+// ---- the records ----
+
+fn recs_x(img: &Image, a: u64) -> (r: bool)
+    ensures r ==> exists|k: int| 0 <= k < img.segs@.len() && #[trigger] recs_in(img.segs@[k], a),
+{
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        decreases img.segs@.len() - k,
+    {
+        let g = &img.segs[k];
+        let n = g.data.len() as u64;
+        if g.w && a % 8 == 0 && g.vaddr <= a && n <= a - g.vaddr && a - g.vaddr <= g.memsz && 4096 <= g.memsz - (a - g.vaddr) {
+            assert(recs_in(img.segs@[k as int], a));
+            return true;
+        }
+        k += 1;
+    }
+    false
 }
 
 // ---- the pages ----
@@ -305,11 +341,11 @@ pub fn check_boot(img: &Image, t: &Boot) -> (r: bool)
     hide(pages_ok);
     hide(start_code);
     hide(boot_img);
-    if t.start >= 0x4000_0000_0000 || t.main >= 0x4000_0000_0000 {
+    if t.start >= 0x4000_0000_0000 || t.main >= 0x4000_0000_0000 || t.recs >= 0x4000_0000_0000 {
         return false;
     }
     let bs = match start_bytes(img, t.start) { Some(b) => b, None => return false };
-    let ok = img_ok_x(img) && low_x(img) && img.rels.len() == 0 && img.relro_hi <= img.relro_lo && pages_ok_x(img)
+    let ok = img_ok_x(img) && low_x(img) && img.rels.len() == 0 && img.relro_hi <= img.relro_lo && pages_ok_x(img) && recs_x(img, t.recs)
         && holds_x(img, t.start, bs.as_slice()) && rows(t, bs.as_slice());
     proof {
         if ok {

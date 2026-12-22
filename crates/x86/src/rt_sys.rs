@@ -61,7 +61,7 @@ pub open spec fn sys6_pre(s: MState) -> bool {
 /// One call was made, that one, and the kernel's answer is the return state but for the return itself.
 pub open spec fn sys6_post(s: MState, r: MState, cs: Seq<(MState, MState)>) -> bool {
     &&& cs.len() == 1 && cs[0].0 == sys6_call(s)
-    &&& sys_post(cs[0].0, cs[0].1) && sys_ret(cs[0].0, cs[0].1)
+    &&& sys_post(cs[0].0, cs[0].1) && sys_ret(cs[0].0, cs[0].1) && state_ok(cs[0].1)
     &&& r == after_ret(cs[0].1)
     &&& sysv_ret(s, r)
 }

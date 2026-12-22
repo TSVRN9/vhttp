@@ -11,7 +11,7 @@ set -o pipefail
 # it); their assumes are counted in TRUSTED.md, so `--no-cheating` cannot apply to it, and no verdict row is read from it.
 # Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
 # (otherwise a cached crate verifies nothing and prints no JSON). `os` is unverified adapter code (cargo
-# verus only type-checks it, no rows), and so are `rt` and `nostd` (docs/x86/runtime.md §1), so they are the crates named as
+# verus only type-checks it, no rows), and so is `nostd` (docs/x86/runtime.md §1), so they are the crates named as
 # ungated; rlimit-ceilings.sh fails if their src has proofs.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
@@ -19,7 +19,7 @@ verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "rlimit-gate: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
 PATH="$VERUS_HOME:$PATH"
-ungated="os nostd rt"
+ungated="os nostd"
 cap=8000000
 out=${RL_OUT:-$root/target/rlimit}
 mkdir -p "$out"

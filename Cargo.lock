@@ -437,7 +437,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "loader",
- "rt",
  "shell",
 ]
 
@@ -589,6 +588,10 @@ name = "rt"
 version = "0.1.0"
 dependencies = [
  "heap",
+ "loader",
+ "shell",
+ "vstd",
+ "x86",
 ]
 
 [[package]]
