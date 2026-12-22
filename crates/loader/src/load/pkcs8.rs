@@ -535,6 +535,7 @@ fn lay_ec_tail(sh: &[u8], p: usize, ee: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(s
 
 /// RFC 5915 §3 ECPrivateKey in the OCTET STRING content `[ks, ke)`, from the shape: the version octet's position and the
 /// scalar's start. `spec_ec` is the scalar when that octet is 1.
+#[verifier::spinoff_prover]
 fn lay_ec(sh: &[u8], ks: usize, ke: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: (
     Option<(usize, usize)>,
     Ghost<nat>,

@@ -509,7 +509,7 @@ proof fn lemma_fed_facts(
     assert(h.1 == e0 + fed_ne(old, new, id)) by {
         lemma_take_skip(h.1, e0);
     }
-    assert(n_heads(h.1) <= 1) by {
+    assert(n_heads(h.1) <= 1 && (err == Some(ReqError::HeadTooLarge) ==> n_heads(h.1) == 0)) by {
         lemma_stream_heads(h.1, h.0, fin);
     }
     lemma_req_outs_w(id, fed_ne(old, new, id), t0, err, cx, a);
