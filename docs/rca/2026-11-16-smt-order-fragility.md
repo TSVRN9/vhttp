@@ -139,8 +139,8 @@ crate.
   `scripts/verify.sh` runs it for h3 after the rlimit gate. It also fails when Verus exits non-zero under any seed, and
   when every seed gives identical per-fn numbers (the seed option had no effect, so the sweep would be one run repeated).
   Since 2026-12-22 Verus itself runs under seed 0 only; seeds 1..N-1 give the same Z3 the SMT text that run sent with only
-  its seed line changed (`tools/rlreplay.py`), which gave every fn of byteq the same count as a Verus run
-  under each seed. A seed with a check that is not `unsat`, or any seed if seed 0's logs do not reproduce Verus's own rows,
+  its seed line changed (`tools/rlreplay.py`), which gave every fn of byteq, tls and quic the same count as a
+  Verus run under each of seeds 0-4. A seed with a check that is not `unsat`, or any seed if seed 0's logs do not reproduce Verus's own rows,
   still gets its own Verus run.
   A seed sweep perturbs the solver path as an unrelated edit does. h3 passes 5 seeds under both declaration orders seen
   (anchor in and out). Passing a sample raises the bar; it does not prove robustness.
