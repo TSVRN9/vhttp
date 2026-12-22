@@ -36,3 +36,10 @@ A retired script is unwired; the files to delete are listed for the reviewer.
 ## Done
 
 - Reachability in tools/proof_callers.py (C30, docs/rca/2026-12-22-callers-cycles.md).
+- The adapter's calls in crates/textgate (`textgate::adapter`, cat-C9).
+- `fn:` evidence names one fn (cl-carryover-bare-fn); a row a branch adds and deletes is seen (cat-C3-resid 1).
+
+## Known
+
+- scripts/gate-demos.sh does not finish on a machine whose objdump is not the one docs/crypto-binary-digests.txt records: its ct-binary
+  demos compare the real build. Seen on 2026-12-22 with 2.42 against 2.47; the untouched base 0e1ea4e8 fails there with the same lines.
