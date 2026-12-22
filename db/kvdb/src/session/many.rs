@@ -1060,6 +1060,68 @@ impl<D: Disk, G> Session<D, G> {
     }
 }
 
+/// What `Sql::run` and `run_lazy` say of a statement, in one word.
+#[verifier::opaque]
+spec fn did<D: Disk>(a: &Sql<D>, b: &Sql<D>, c: int, sql: Seq<u8>, params: Seq<SVal>, r: Result<Out, Fail>, lazy: bool) -> bool {
+    &&& Sql::answered(a, b, c, sql, params, r)
+    &&& Sql::one_more(a, b)
+    &&& Sql::crash_safe(a, b)
+    &&& Sql::later(a, b, lazy)
+}
+
+/// What connection `c` was told last rests on nothing that a crash can take back (`Session::grounded`).
+spec fn stands<D: Disk>(s: &Sql<D>, c: int) -> bool {
+    match s.mode(c) {
+        Mode::Open { at, .. } => at <= acknowledged(s).len(),
+        _ => acknowledged(s).len() == s.log().done.len(),
+    }
+}
+
+/// One statement on connection `c`, and what others need to know of it. `late`: an open transaction may not stand. Then whether the connection may not, whether it is at rest, and the database as the statement left it, before it was asked what is late.
+fn step<D: Disk>(s: &mut Sql<D>, c: usize, sql: &[u8], params: &Vec<Value>, lazy: bool, late: bool) -> (r: (Result<Out, Fail>, bool, bool, Ghost<Sql<D>>))
+    requires
+        old(s).inv(),
+        !old(s).dead(),
+        c < old(s).conns(),
+        !late ==> (old(s).mode(c as int) matches Mode::Open { at, .. } ==> at <= acknowledged(old(s)).len()),
+    ensures
+        final(s).inv(),
+        final(s).db().faulty() == old(s).db().faulty(),
+        final(s).conns() == old(s).conns(),
+        forall|i: int| 0 <= i < old(s).conns() && i != c ==> #[trigger] final(s).mode(i) == old(s).mode(i),
+        grows(old(s).log(), final(s).log()),
+        final(s).mode(c as int) matches Mode::Open { at, .. } ==> at <= final(s).log().done.len(),
+        acknowledged(old(s)).len() <= acknowledged(final(s)).len(),
+        !lazy && r.0 is Ok && final(s).log().done != old(s).log().done ==> acknowledged(final(s)).len() == final(s).log().done.len(),
+        did(old(s), &r.3@, c as int, sql@, vals(params@), r.0, lazy),
+        r.3@.inv(),
+        r.3@.log() == final(s).log(),
+        r.3@.tables() == final(s).tables(),
+        r.3@.mode(c as int) == final(s).mode(c as int),
+        acknowledged(&r.3@).len() <= acknowledged(final(s)).len(),
+        !r.1 ==> stands(final(s), c as int),
+        r.2 ==> final(s).mode(c as int) is Idle,
+{
+    let ghost a = *s;
+    let was = s.open_txn(c);
+    let r = if lazy {
+        s.run_lazy(c, sql, params)
+    } else {
+        s.run(c, sql, params)
+    };
+    let ghost b = *s;
+    // in the same transaction it sees what it saw when that began
+    let now = s.is_late() && (late || was.is_none() || s.open_txn(c).is_none());
+    proof {
+        reveal(did);
+        lemma_safe(&a, &b, lazy);
+        b.theorem();
+        s.theorem();
+        assert(r is Ok ==> !b.dead() || b.log().done == a.log().done);
+    }
+    (r, now, s.at_rest(c), Ghost(b))
+}
+
 impl<D: Disk, G: Gate> Session<D, G> {
     /// `Sql::run` on this connection: what it commits is on the drive when it returns `Ok`, and all that committed before.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, Fail>)
@@ -1130,7 +1192,10 @@ impl<D: Disk, G: Gate> Session<D, G> {
         let ghost me = *self;
         match core.sql.take() {
             None => (Err(Fail::Closed), false),
-            Some(mut s) => if s.is_lent() {
+            Some(mut s) => if s.is_dead() {
+                core.sql = Some(s);
+                (Err(Fail::Closed), false)
+            } else if s.is_lent() {
                 core.sql = Some(s);
                 (Err(Fail::Store(DbError::Busy)), false)
             } else {
@@ -1141,22 +1206,7 @@ impl<D: Disk, G: Gate> Session<D, G> {
                     let tracked t = vouch(core.books.borrow_mut(), id, s);
                     assert(t.follows(self.knows@.told));
                 }
-                let was = s.open_txn(self.c);
-                let r = if lazy {
-                    s.run_lazy(self.c, sql, params)
-                } else {
-                    s.run(self.c, sql, params)
-                };
-                let ghost b = s;
-                // in the same transaction it sees what it saw when that began
-                let late = s.is_late() && (self.late || was.is_none() || s.open_txn(self.c).is_none());
-                proof {
-                    if !a.dead() {
-                        lemma_safe(&a, &b, lazy);
-                    }
-                    s.theorem();
-                    b.theorem();
-                }
+                let (r, late, idle, b) = step(&mut s, self.c, sql, params, lazy, self.late);
                 // until both are renewed
                 self.late = true;
                 self.idle = false;
@@ -1164,15 +1214,11 @@ impl<D: Disk, G: Gate> Session<D, G> {
                     learn(core.books.borrow_mut(), self.knows.borrow_mut(), id, a, s);
                 }
                 self.late = late;
-                self.idle = s.at_rest(self.c);
+                self.idle = idle;
                 proof {
-                    if !a.dead() {
-                        assert(acknowledged(&b).len() <= acknowledged(&s).len());
-                        assert(b.mode(self.c as int) == s.mode(self.c as int));
-                        assert(me.ran(self, a, b, sql@, vals(params@), r, lazy));
-                        assert(r is Ok ==> !b.dead() || b.log().done == a.log().done);
-                        assert(!late ==> self.grounded());
-                    }
+                    reveal(did);
+                    assert(me.ran(self, a, b@, sql@, vals(params@), r, lazy));
+                    assert(!late ==> self.grounded());
                 }
                 core.sql = Some(s);
                 (r, late)
