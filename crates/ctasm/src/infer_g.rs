@@ -48,7 +48,7 @@ const ZW: u64 = 32;
 pub const EROUNDS: u64 = 256;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
 /// roots and open_ct_into took to their INF-2 sites; p256_ecdh spends it in about 45 s at 1.2 GB.
-pub const GFUEL: u64 = 300_000_000;
+pub const GFUEL: u64 = 3_000_000_000;
 
 // ---- small helpers ----
 
@@ -2289,21 +2289,23 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         }
         k += 1;
     }
-    let cap = if out.fs.len() < usize::MAX - FCAP { out.fs.len() + FCAP } else { FCAP };
+    // the bounds (turn 0) are outside the cap, as in `facts_of`: at most a few per variable and side
+    let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
     let mut xf = if widen { Vec::new() } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
-    let gcap = if widen { usize::MAX } else { cap };
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
-        xg = join_facts(xg, now, f, &rb, &cf, &wj, gcap, &mut out, fuel);
+        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
         xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
+            if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
+            out.fs = few_bounds(&out.fs);
+            cap = if out.fs.len() < usize::MAX - FCAP { out.fs.len() + FCAP } else { usize::MAX };
             if !widen {
-                end_links(&rc, &cg, b, c, j, cap, &mut out);
                 len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
                 point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
             }
