@@ -37,6 +37,17 @@ pub open spec fn tok_agg(t: STok) -> Option<AggFn> {
         Tok::K(K::Sum) => Some(AggFn::Sum),
         Tok::K(K::Min) => Some(AggFn::Min),
         Tok::K(K::Max) => Some(AggFn::Max),
+        Tok::K(K::Avg) => Some(AggFn::Avg),
+        _ => None,
+    }
+}
+
+/// The same aggregate of each value once. MIN and MAX have none: it would be the same.
+pub open spec fn once(f: AggFn) -> Option<AggFn> {
+    match f {
+        AggFn::Count => Some(AggFn::CountDistinct),
+        AggFn::Sum => Some(AggFn::SumDistinct),
+        AggFn::Avg => Some(AggFn::AvgDistinct),
         _ => None,
     }
 }
@@ -141,8 +152,8 @@ spec fn wrap_at(s: Seq<STok>) -> Option<Wrap> {
     } else if starts(s, K::Case) {
         Some(Wrap::Case(!starts(s.skip(1), K::When)))
     } else if s.len() > 0 && tok_agg(s[0]) is Some && starts(s.skip(1), K::LParen) && !is_count_star(s) {
-        Some(Wrap::Agg(if s[0] == Tok::<Name>::K(K::Count) && starts(s.skip(2), K::Distinct) {
-            AggFn::CountDistinct
+        Some(Wrap::Agg(if once(tok_agg(s[0])->0) is Some && starts(s.skip(2), K::Distinct) {
+            once(tok_agg(s[0])->0)->0
         } else {
             tok_agg(s[0])->0
         }))
@@ -1310,6 +1321,19 @@ fn tok_agg_exec(t: &Token) -> (r: Option<AggFn>)
         Tok::K(K::Sum) => Some(AggFn::Sum),
         Tok::K(K::Min) => Some(AggFn::Min),
         Tok::K(K::Max) => Some(AggFn::Max),
+        Tok::K(K::Avg) => Some(AggFn::Avg),
+        _ => None,
+    }
+}
+
+fn once_exec(f: AggFn) -> (r: Option<AggFn>)
+    ensures
+        r == once(f),
+{
+    match f {
+        AggFn::Count => Some(AggFn::CountDistinct),
+        AggFn::Sum => Some(AggFn::SumDistinct),
+        AggFn::Avg => Some(AggFn::AvgDistinct),
         _ => None,
     }
 }
@@ -1478,8 +1502,10 @@ fn wrap_at_exec(t: &Vec<Token>, i: usize) -> (r: Option<(W, usize)>)
         return if is_count_star_exec(t, i) {
             None
         } else {
-            if at(t, i, K::Count) && at(t, i + 2, K::Distinct) {
-                return Some((W::Agg(AggFn::CountDistinct), 3));
+            if at(t, i + 2, K::Distinct) {
+                if let Some(g) = once_exec(f) {
+                    return Some((W::Agg(g), 3));
+                }
             }
             Some((W::Agg(f), 2))
         };

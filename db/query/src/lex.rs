@@ -23,6 +23,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::As)
     } else if w == b"asc"@ {
         Some(K::Asc)
+    } else if w == b"avg"@ {
+        Some(K::Avg)
     } else if w == b"begin"@ {
         Some(K::Begin)
     } else if w == b"between"@ {
@@ -387,6 +389,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::As)
     } else if same(s, b"asc") {
         Some(K::Asc)
+    } else if same(s, b"avg") {
+        Some(K::Avg)
     } else if same(s, b"begin") {
         Some(K::Begin)
     } else if same(s, b"between") {

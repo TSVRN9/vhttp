@@ -336,7 +336,6 @@ fn count_distinct() {
     assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s), COUNT(*), count(distinct g + 1) FROM d"), "2,4,6,3");
     assert_eq!(db.rows("SELECT g, COUNT(DISTINCT s) FROM d GROUP BY g ORDER BY g"), "1,1;2,2;3,0");
     assert_eq!(db.rows("SELECT g FROM d GROUP BY g HAVING COUNT(DISTINCT s) > 1"), "2");
-    assert_eq!(db.err("SELECT SUM(DISTINCT g) FROM d"), "syntax");
 }
 
 #[test]
@@ -516,6 +515,24 @@ fn insert_from_a_query() {
     // all or nothing
     assert_eq!(db.err("INSERT INTO s (k, x) SELECT id + 50, 20 / id FROM t ORDER BY id"), "unique");
     assert_eq!(db.rows("SELECT COUNT(*) FROM s"), "4");
+}
+
+#[test]
+fn sums_and_averages() {
+    let mut db = Db::new(&["CREATE TABLE d (id INT PRIMARY KEY, g INT, n INT)"]);
+    // of nothing
+    assert_eq!(db.rows("SELECT AVG(n), SUM(DISTINCT n), AVG(DISTINCT n), COUNT(DISTINCT n) FROM d"), "null,null,null,0");
+    db.rows("INSERT INTO d VALUES (1, 1, 5), (2, 1, 5), (3, 1, -4), (4, 2, NULL), (5, 3, -7), (6, 3, -8)");
+    assert_eq!(db.rows("SELECT SUM(DISTINCT n), COUNT(DISTINCT n), AVG(n), AVG(DISTINCT n) FROM d"), "-14,4,-1,-3");
+    // NULLs do not count, and the quotient is rounded toward zero, as by `/`
+    assert_eq!(db.rows("SELECT g, AVG(n), avg(distinct n) FROM d GROUP BY g HAVING AVG(n) IS NULL OR AVG(n) < 3 ORDER BY 1"), "1,2,0;2,null,null;3,-7,-7");
+    assert_eq!(db.rows("SELECT SUM(n) / COUNT(n), AVG(n) FROM d WHERE g = 3"), "-7,-7");
+    // the total need not fit for an average
+    db.rows("INSERT INTO d VALUES (7, 4, 9223372036854775807), (8, 4, 9223372036854775805)");
+    assert_eq!(db.rows("SELECT AVG(n), AVG(DISTINCT n) FROM d WHERE g = 4"), "9223372036854775806,9223372036854775806");
+    assert_eq!(db.err("SELECT SUM(DISTINCT n) FROM d WHERE g = 4"), "range");
+    assert_eq!(db.err("SELECT AVG(n > 1) FROM d"), "type");
+    assert_eq!(db.err("SELECT MIN(DISTINCT n) FROM d"), "syntax");
 }
 
 #[test]

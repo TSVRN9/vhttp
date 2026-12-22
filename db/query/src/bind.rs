@@ -111,7 +111,7 @@ fn agg_ty_exec(f: AggFn, arg: OTy) -> (r: Result<OTy, SqlErr>)
 {
     match f {
         AggFn::Count | AggFn::CountDistinct => Ok(Some(Ty::Int)),
-        AggFn::Sum => if fits_exec(arg, Ty::Int) {
+        AggFn::Sum | AggFn::SumDistinct | AggFn::Avg | AggFn::AvgDistinct => if fits_exec(arg, Ty::Int) {
             Ok(Some(Ty::Int))
         } else {
             Err(SqlErr::WrongType)

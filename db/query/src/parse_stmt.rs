@@ -2579,6 +2579,27 @@ proof fn lemma_do_sound(cols: Seq<Name>, s: Seq<STok>)
     }
 }
 
+proof fn lemma_sets_complete(on: SOn, sets: Seq<SSetItem>, wher: Option<SExpr>, z: Seq<STok>)
+    requires
+        wf_on(on),
+        on.act == (SOnAct::Update { sets, wher }),
+        fol(z, 10),
+    ensures
+        p_list::<SetItem>(Seq::empty(), y_list(sets, |x: SSetItem| y_set(x)) + (y_where(wher) + z)) == Some((sets, y_where(wher) + z)),
+        p_opt::<PExpr>(K::Where, y_where(wher) + z) == Some((wher, z)),
+{
+    hide(y_expr);
+    hide(y_set);
+    hide(p_list);
+    hide(p_opt);
+    let fs = |x: SSetItem| y_set(x);
+    let r = y_where(wher) + z;
+    lemma_fol(y_where(wher), z, 3);
+    lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
+    lemma_list0_complete::<SetItem>(sets, r, fs);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_do_complete(on: SOn, z: Seq<STok>)
     requires
         wf_on(on),
@@ -2588,20 +2609,19 @@ proof fn lemma_do_complete(on: SOn, z: Seq<STok>)
 {
     hide(y_expr);
     hide(y_set);
+    hide(p_list);
+    hide(p_opt);
     let s = seq![Tok::Id(w_do())] + y_act(on.act) + z;
     match on.act {
         SOnAct::Nothing => {
             assert(s.skip(2) =~= z);
         },
         SOnAct::Update { sets, wher } => {
-            let fs = |x: SSetItem| y_set(x);
             let r = y_where(wher) + z;
             assert(s[1] != Tok::Id(w_nothing()));
             assert(s.skip(2)[0] == s[2]);
-            assert(s.skip(3) =~= y_list(sets, fs) + r);
-            lemma_fol(y_where(wher), z, 3);
-            lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
-            lemma_list0_complete::<SetItem>(sets, r, fs);
+            assert(s.skip(3) =~= y_list(sets, |x: SSetItem| y_set(x)) + r);
+            lemma_sets_complete(on, sets, wher, z);
         },
     }
 }

@@ -5,6 +5,7 @@ SHELL is the built `examples/shell`. The executor is proved equal to `sem::sem`,
 specification and SQLite. Where ours is stricter by design (types, division by zero, NULL order, unordered results) the
 generator stays clear of the difference or the comparison allows for it."""
 import random
+import re
 import sqlite3
 import subprocess
 import sys
@@ -68,6 +69,11 @@ def per_row():
         return f"SELECT COUNT(*), SUM({one_linked(cols, 1)}) FROM {src} WHERE {also}{test}", True
     w = f" WHERE {also}{test}" if rnd.random() < 0.7 else ""
     return f"SELECT {cols[0]}, {one_linked(cols, 1)} FROM {src}{w} ORDER BY 1, 2", True
+
+
+def mean(e):
+    """SQLite's average is a float; for it `run` writes the quotient, which is rounded toward zero in both."""
+    return f"AVG({rnd.choice(['', 'DISTINCT '])}⟦{e}⟧)"
 
 
 def many(depth, text=False):
@@ -198,10 +204,10 @@ def select():
         return f"SELECT x.a, b, y.a AS k, d, {num(c)} FROM t x JOIN u AS y ON {cond(c, ['c'], 1)}{w}", False
     if k == 2:
         c = ["t.a", "b", "u.a", "d"]
-        return f"SELECT COUNT(*), COUNT(b), COUNT(DISTINCT d), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
+        return f"SELECT COUNT(*), COUNT(b), COUNT(DISTINCT d), SUM({rnd.choice(['', 'DISTINCT '])}{num(c, 1)}), MIN(c), MAX(d), {mean(num(c, 1))} FROM t, u{where(c, ['c'])}", True
     if k == 3:
-        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'COUNT(DISTINCT c) > 1', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
-        return f"SELECT b, COUNT(*) AS n, SUM(a + 1), COUNT(DISTINCT c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'COUNT(DISTINCT c) > 1', 'SUM(DISTINCT a - b) > 0', mean('a') + ' > 1', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
+        return f"SELECT b, COUNT(*) AS n, SUM(a + 1), COUNT(DISTINCT c), {mean('a + 1')} FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
     if k > 5:
         c = ["x.a", "x.b", "y.a", "d"]
         on = rnd.choice(["y.a = x.b", "y.a = x.a", cond(c, ["x.c"], 1)])
@@ -313,7 +319,7 @@ def grow():
 stmts = [(s, True) for s in setup] + [
     grow() if rnd.random() < 0.05 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
 ]
-ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
+ours = subprocess.run([shell], input="\n".join(re.sub("[⟦⟧]", "", s) for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
@@ -327,6 +333,7 @@ def show(v):
 
 def run(sql):
     """SQLite checks UNIQUE row by row within an UPDATE, we at its end: so there the UNIQUE indexes are off during it."""
+    sql = re.sub("AVG\\((.*?)⟦(.*?)⟧\\)", r"(SUM(\1\2) / COUNT(\1\2))", sql)
     uniq = db.execute("SELECT name, sql FROM sqlite_master WHERE sql LIKE 'CREATE UNIQUE%'").fetchall()
     if not sql.startswith("UPDATE") or not uniq:
         return db.execute(sql)

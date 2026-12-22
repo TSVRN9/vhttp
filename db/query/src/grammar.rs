@@ -64,20 +64,28 @@ pub open spec fn level(e: SExpr) -> int {
     }
 }
 
+/// Whether an aggregate takes each value once.
+pub open spec fn of_distinct(f: AggFn) -> bool {
+    f is CountDistinct || f is SumDistinct || f is AvgDistinct
+}
+
 pub open spec fn agg_tok(f: AggFn) -> K {
     match f {
         AggFn::Count => K::Count,
         AggFn::Sum => K::Sum,
         AggFn::Min => K::Min,
         AggFn::Max => K::Max,
+        AggFn::Avg => K::Avg,
         AggFn::CountDistinct => K::Count,
+        AggFn::SumDistinct => K::Sum,
+        AggFn::AvgDistinct => K::Avg,
     }
 }
 
 /// The tokens of an aggregate before its argument.
 pub open spec fn y_agg(f: AggFn) -> Seq<STok> {
-    if f == AggFn::CountDistinct {
-        seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Distinct)]
+    if of_distinct(f) {
+        seq![Tok::K(agg_tok(f)), Tok::K(K::LParen), Tok::K(K::Distinct)]
     } else {
         seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)]
     }

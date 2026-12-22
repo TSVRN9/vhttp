@@ -691,33 +691,43 @@ pub open spec fn best(vs: Seq<SVal>, want: Ordering) -> SVal
     }
 }
 
-/// How many different values there are, NULL left out: each counts where it comes first.
-pub open spec fn count_distinct(vs: Seq<SVal>) -> nat
+/// The different values, NULL left out, each where it comes first.
+pub open spec fn uniques(vs: Seq<SVal>) -> Seq<SVal>
     decreases vs.len(),
 {
     if vs.len() == 0 {
-        0
+        vs
     } else {
-        count_distinct(vs.drop_last()) + if vs.last() is Null || vs.drop_last().contains(vs.last()) {
-            0nat
+        let u = uniques(vs.drop_last());
+        if vs.last() is Null || vs.drop_last().contains(vs.last()) {
+            u
         } else {
-            1
+            u.push(vs.last())
         }
     }
 }
 
-/// SUM, MIN and MAX of no value but NULLs are NULL; COUNT is 0. SUM fails only when the total itself does not fit.
+/// COUNT, SUM and AVG of `n` numbers, which are `total` together. AVG rounds toward zero, as `/` does; the total need not fit for it.
+pub open spec fn of_total(f: AggFn, n: nat, total: int) -> Res<SVal> {
+    match f {
+        AggFn::Count | AggFn::CountDistinct => in_i64(n as int),
+        _ => if n == 0 {
+            Ok(Val::Null)
+        } else if f is Sum || f is SumDistinct {
+            in_i64(total)
+        } else {
+            in_i64(tdiv(total, n as int))
+        },
+    }
+}
+
+/// SUM, AVG, MIN and MAX of no value but NULLs are NULL; COUNT is 0. SUM fails only when the total itself does not fit.
 pub open spec fn aggregate(f: AggFn, vs: Seq<SVal>) -> Res<SVal> {
     match f {
-        AggFn::Count => in_i64(count(vs) as int),
-        AggFn::Sum => if count(vs) == 0 {
-            Ok(Val::Null)
-        } else {
-            in_i64(sum(vs))
-        },
         AggFn::Min => Ok(best(vs, Ordering::Less)),
         AggFn::Max => Ok(best(vs, Ordering::Greater)),
-        AggFn::CountDistinct => in_i64(count_distinct(vs) as int),
+        AggFn::Count | AggFn::Sum | AggFn::Avg => of_total(f, count(vs), sum(vs)),
+        AggFn::CountDistinct | AggFn::SumDistinct | AggFn::AvgDistinct => of_total(f, count(uniques(vs)), sum(uniques(vs))),
     }
 }
 
@@ -1133,7 +1143,7 @@ pub open spec fn case_of(b: SExpr) -> SExpr
 pub open spec fn agg_ty(f: AggFn, arg: OTy) -> Res<OTy> {
     match f {
         AggFn::Count | AggFn::CountDistinct => Ok(Some(Ty::Int)),
-        AggFn::Sum => if fits(arg, Ty::Int) {
+        AggFn::Sum | AggFn::SumDistinct | AggFn::Avg | AggFn::AvgDistinct => if fits(arg, Ty::Int) {
             Ok(Some(Ty::Int))
         } else {
             Err(SqlErr::WrongType)

@@ -173,6 +173,17 @@ proof fn lemma_make_base(cols: Seq<SColDef>, pks: Seq<Seq<Name>>)
     }
 }
 
+proof fn lemma_one_index_more(sc: SSchema, x: SIndex)
+    requires
+        schema_wf(sc),
+        idx_wf(sc.idx.push(x), sc.cols.len()),
+    ensures
+        schema_wf(SSchema { idx: sc.idx.push(x), ..sc }),
+{
+    hide(idx_wf);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_add_uniqs(sc: SSchema, us: Seq<Seq<Name>>)
     requires
         schema_wf(sc),
@@ -180,16 +191,22 @@ proof fn lemma_add_uniqs(sc: SSchema, us: Seq<Seq<Name>>)
         add_uniqs(sc, us) matches Ok(s) ==> schema_wf(s),
     decreases us.len(),
 {
+    hide(schema_wf);
+    hide(idx_wf);
     hide(make_index);
     hide(uniq_name);
     if us.len() > 0 {
         lemma_add_uniqs(sc, us.drop_last());
         if let Ok(s) = add_uniqs(sc, us.drop_last()) {
             lemma_make_index(s, Seq::empty(), uniq_name(us.len()), us.last(), true);
+            if let Ok(x) = make_index(s, Seq::empty(), uniq_name(us.len()), us.last(), true) {
+                lemma_one_index_more(s, x);
+            }
         }
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_make_schema(cols: Seq<SColDef>, cons: Seq<STabCon>)
     ensures
         make_schema(cols, cons) matches Ok(sc) ==> schema_wf(sc),
@@ -1365,6 +1382,7 @@ proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExp
 
 /// Whatever a statement does, the database after it is well formed: every row has its table's columns, of their types, NULL
 /// only where allowed, and rows are in strict primary-key order, so that no two rows have the same key.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     requires
         db_wf(db),
@@ -1392,6 +1410,7 @@ pub proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q
     hide(comp_rows);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb)
     requires
         db_wf(db),
@@ -1418,11 +1437,12 @@ proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SComp, args: SA
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
+#[verifier::spinoff_prover]
+proof fn lemma_create_wf(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, args: SArgs, db: SDb)
     requires
         db_wf(db),
     ensures
-        sem_one(q, args, db) matches Ok(w) ==> db_wf(w.0),
+        sem_one(SStmt::Create { name, cols, cons }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
     hide(sem_one);
     hide(table_wf);
@@ -1430,96 +1450,210 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
     hide(schema_wf);
     hide(idx_wf);
     hide(make_schema);
+    lemma_wf_at(db);
+    lemma_sem_create(name, cols, cons, args, db);
+    lemma_make_schema(cols, cons);
+    if name.len() > MAX_NAME {
+    } else if let Ok(schema) = make_schema(cols, cons) {
+        let t = STable { schema, rows: Seq::empty() };
+        assert(table_wf(t)) by {
+            reveal(table_wf);
+        }
+        lemma_db_insert(db, name, t);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_drop_index_wf(name: Name, table: Name, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::DropIndex { name, table }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(idx_wf);
+    lemma_wf_at(db);
+    lemma_sem_drop_index(name, table, args, db);
+    if db.dom().contains(table) {
+        let sc = db[table].schema;
+        let i = ix_pos(sc.idx, name);
+        assert(table_wf(db[table]));
+        assert(schema_wf(sc)) by {
+            reveal(table_wf);
+        }
+        lemma_ix_pos(sc.idx, name);
+        assert(idx_wf(sc.idx, sc.cols.len())) by {
+            reveal(schema_wf);
+        }
+        if i < sc.idx.len() {
+            lemma_remove_idx(sc.idx, i, sc.cols.len());
+            assert(all_uniq(sc.idx, db[table].rows)) by {
+                reveal(table_wf);
+            }
+            lemma_remove_uniq(sc.idx, i, db[table].rows);
+            lemma_idx_table(db, table, sc.idx.remove(i));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_create_index_wf(name: Name, table: Name, cols: Seq<Name>, uniq: bool, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::CreateIndex { name, table, cols, uniq }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(idx_wf);
     hide(make_index);
+    lemma_wf_at(db);
+    lemma_sem_create_index(name, table, cols, uniq, args, db);
+    if db.dom().contains(table) {
+        let sc = db[table].schema;
+        assert(table_wf(db[table]));
+        assert(schema_wf(sc)) by {
+            reveal(table_wf);
+        }
+        lemma_make_index(sc, table, name, cols, uniq);
+        if let Ok(x) = make_index(sc, table, name, cols, uniq) {
+            if uniq_rows(x, db[table].rows) {
+                assert(all_uniq(sc.idx, db[table].rows)) by {
+                    reveal(table_wf);
+                }
+                lemma_push_uniq(sc.idx, x, db[table].rows);
+                lemma_idx_table(db, table, sc.idx.push(x));
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_alter_wf(table: Name, word: bool, col: SColDef, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::AddColumn { table, word, col }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
     hide(new_col);
     hide(more_cols);
-    hide(insert_all);
-    hide(bind_update);
-    hide(plan_insert);
-    hide(collect);
     lemma_wf_at(db);
+    lemma_sem_alter(table, word, col, args, db);
+    if db.dom().contains(table) {
+        if let Ok(c) = new_col(db[table].schema.cols, col) {
+            if can_fill(db[table], c) {
+                lemma_more_cols(db[table], col, c);
+                lemma_db_insert(db, table, more_cols(db[table], c));
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_insert_wf(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::Insert { table, cols, rows }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(insert_all);
+    hide(plan_insert);
+    lemma_wf_at(db);
+    lemma_sem_insert(table, cols, rows, args, db);
+    if db.dom().contains(table) {
+        let t = db[table];
+        lemma_plan_width(t, table, cols, rows, args);
+        if let Ok(new) = plan_insert(t, table, cols, rows, args) {
+            lemma_insert_all_wf(t.schema, t.rows, new);
+            if let Ok(rs) = insert_all(t.schema, t.rows, new) {
+                lemma_db_insert(db, table, tbl(t.schema, rs));
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_delete_wf(table: Name, wher: Option<SExpr>, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::Delete { table, wher }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(collect);
+    hide(bind_cond);
+    hide(kept);
+    hide(sorted_rows);
+    lemma_wf_at(db);
+    lemma_sem_delete(table, wher, args, db);
+    if db.dom().contains(table) {
+        let t = db[table];
+        let cx = Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() };
+        if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
+            lemma_split(t.schema, t.rows, w.e);
+            lemma_db_insert(db, table, tbl(t.schema, kept(w.e, t.rows)));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_drop_wf(name: Name, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::Drop { name }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(table_wf);
+    hide(db_wf);
+    hide(schema_wf);
+    lemma_wf_at(db);
+    lemma_sem_drop(name, args, db);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(q, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    hide(db_wf);
     match q {
         SStmt::Create { name, cols, cons } => {
-            lemma_sem_create(name, cols, cons, args, db);
-            lemma_make_schema(cols, cons);
-            if name.len() > MAX_NAME {
-            } else if let Ok(schema) = make_schema(cols, cons) {
-                let t = STable { schema, rows: Seq::empty() };
-                assert(table_wf(t)) by {
-                    reveal(table_wf);
-                }
-                lemma_db_insert(db, name, t);
-            }
+            lemma_create_wf(name, cols, cons, args, db);
         },
         SStmt::Drop { name } => {
-            lemma_sem_drop(name, args, db);
+            lemma_drop_wf(name, args, db);
         },
         SStmt::CreateIndex { name, table, cols, uniq } => {
-            lemma_sem_create_index(name, table, cols, uniq, args, db);
-            if db.dom().contains(table) {
-                let sc = db[table].schema;
-                assert(table_wf(db[table]));
-                assert(schema_wf(sc)) by {
-                    reveal(table_wf);
-                }
-                lemma_make_index(sc, table, name, cols, uniq);
-                if let Ok(x) = make_index(sc, table, name, cols, uniq) {
-                    if uniq_rows(x, db[table].rows) {
-                        assert(all_uniq(sc.idx, db[table].rows)) by {
-                            reveal(table_wf);
-                        }
-                        lemma_push_uniq(sc.idx, x, db[table].rows);
-                        lemma_idx_table(db, table, sc.idx.push(x));
-                    }
-                }
-            }
+            lemma_create_index_wf(name, table, cols, uniq, args, db);
         },
         SStmt::AddColumn { table, word, col } => {
-            lemma_sem_alter(table, word, col, args, db);
-            if db.dom().contains(table) {
-                if let Ok(c) = new_col(db[table].schema.cols, col) {
-                    if can_fill(db[table], c) {
-                        lemma_more_cols(db[table], col, c);
-                        lemma_db_insert(db, table, more_cols(db[table], c));
-                    }
-                }
-            }
+            lemma_alter_wf(table, word, col, args, db);
         },
         SStmt::DropIndex { name, table } => {
-            lemma_sem_drop_index(name, table, args, db);
-            if db.dom().contains(table) {
-                let sc = db[table].schema;
-                let i = ix_pos(sc.idx, name);
-                assert(table_wf(db[table]));
-                assert(schema_wf(sc)) by {
-                    reveal(table_wf);
-                }
-                lemma_ix_pos(sc.idx, name);
-                assert(idx_wf(sc.idx, sc.cols.len())) by {
-                    reveal(schema_wf);
-                }
-                if i < sc.idx.len() {
-                    lemma_remove_idx(sc.idx, i, sc.cols.len());
-                    assert(all_uniq(sc.idx, db[table].rows)) by {
-                        reveal(table_wf);
-                    }
-                    lemma_remove_uniq(sc.idx, i, db[table].rows);
-                    lemma_idx_table(db, table, sc.idx.remove(i));
-                }
-            }
+            lemma_drop_index_wf(name, table, args, db);
         },
         SStmt::Insert { table, cols, rows } => {
-            lemma_sem_insert(table, cols, rows, args, db);
-            if db.dom().contains(table) {
-                let t = db[table];
-                lemma_plan_width(t, table, cols, rows, args);
-                if let Ok(new) = plan_insert(t, table, cols, rows, args) {
-                    lemma_insert_all_wf(t.schema, t.rows, new);
-                    if let Ok(rs) = insert_all(t.schema, t.rows, new) {
-                        lemma_db_insert(db, table, tbl(t.schema, rs));
-                    }
-                }
-            }
+            lemma_insert_wf(table, cols, rows, args, db);
         },
         SStmt::InsertSelect { table, cols, q } => lemma_insert_select_wf(table, cols, q, args, db),
         SStmt::Upsert { src, on } => crate::upsert::lemma_upsert_wf(*src, on, args, db),
@@ -1530,15 +1664,7 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
             lemma_sem_update_wf(table, sets, wher, args, db);
         },
         SStmt::Delete { table, wher } => {
-            lemma_sem_delete(table, wher, args, db);
-            if db.dom().contains(table) {
-                let t = db[table];
-                let cx = Cx { scope: scope_of(table, t.schema.cols), args, group: None, cols: Seq::empty() };
-                if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
-                    lemma_split(t.schema, t.rows, w.e);
-                    lemma_db_insert(db, table, tbl(t.schema, kept(w.e, t.rows)));
-                }
-            }
+            lemma_delete_wf(table, wher, args, db);
         },
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
             lemma_sem_txn(args, db);

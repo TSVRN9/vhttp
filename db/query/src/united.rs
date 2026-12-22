@@ -1071,11 +1071,10 @@ fn ending_exec<M: OrderedMap>(m: &mut Meter<M>, b: Query, src: Pile<Row>) -> (r:
 }
 
 /// `sub::used_as`
-fn used_exec<'a>(b: Query<'a>, u: Option<Use>) -> (r: Query<'a>)
+pub fn used_exec<'a>(b: Query<'a>, u: Option<Use>) -> (r: Query<'a>)
     ensures
         r@ == used_as(b@, u),
-        r.desc == b.desc,
-        r.out == b.out,
+        r == (Query { win: r.win, ..b }),
 {
     let win = match u {
         Some(u) => limited_exec(b.win, u),

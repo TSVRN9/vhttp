@@ -12,7 +12,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 ## Statements
 
 `CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
-`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
+`GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
@@ -51,6 +51,8 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
 | SUM fails only if the total does not fit | independent of row order |
+| `AVG` of integers is an integer: the exact total by the count, rounded toward zero as by `/` (`sem::of_total`). It never fails, also when the total does not fit (`agg::total_exec`) | SQL Server's and DB2's rule. No floats, so nothing is approximate, and no new type to trust; the rest is `SUM(x) % COUNT(x)`. PostgreSQL gives a `numeric`: if there is a decimal type one day, `AVG` of that is a decimal |
+| `MIN(DISTINCT x)` and `MAX(DISTINCT x)` are `Syntax` | they would be `MIN(x)` and `MAX(x)` |
 | A failed statement changes nothing, by undoing its own writes | needs no savepoint from the store |
 
 ## Layout
@@ -163,7 +165,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | ORDER BY and LIMIT of a UNION of `r` rows | | | `r lg(r)` | `3r` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
 | the same with a column of the query around it, for `r` rows of that | the sum of `r` SELECTs | | their sum | the greatest, and `2r` |
-| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `COUNT(DISTINCT)` |
+| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `(DISTINCT x)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 
@@ -178,7 +180,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   the rows so far and those the step makes are both in memory (`cost::steps_cost`); without a LEFT JOIN no product is ever held.
   `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
-  compares neighbours (`n` more), each `COUNT(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
+  compares neighbours (`n` more), each `COUNT`, `SUM` or `AVG(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
 - The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes. ON CONFLICT keeps a note of what each row
   did, with the row before and after an update, to undo it: the peak is the sum over all rows (`cost::up_cost`).
@@ -203,8 +205,8 @@ The most used first:
 2. **`INTERSECT` and `EXCEPT`**.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
-4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`.
-5. `AVG`, floating point, dates and other functions: there is no type for their results.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`.
+5. Decimals, floating point, dates and other functions: there is no type for their results.
 
 Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the
 name of a table or index.

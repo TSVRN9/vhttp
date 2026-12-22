@@ -9,7 +9,7 @@ verus! {
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
     All, Alter, AddColumn, Column,
-    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
+    And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
     In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
@@ -70,9 +70,11 @@ pub enum BinOp {
 
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum AggFn {
-    Count, Sum, Min, Max,
+    Count, Sum, Min, Max, Avg,
     /// `COUNT(DISTINCT x)`
     CountDistinct,
+    SumDistinct,
+    AvgDistinct,
 }
 
 pub enum Expr<T> {
