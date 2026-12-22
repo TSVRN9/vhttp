@@ -132,8 +132,8 @@ pub fn x_pick(t: u64, base: u64, n: u64, al: u64) -> (r: Option<u64>)
 
 pub struct XObj { pub addr: u64, pub align: u64, pub kind: OKind, pub wr: bool, pub bytes: Vec<XB>, pub last: Vec<u32> }
 
-/// `objs[i]` is object `i` if it is live; `n` writes happened; no object ends past `top`.
-pub struct XMem { pub objs: Vec<Option<Box<XObj>>>, pub n: u32, pub top: u64, pub strict: bool, pub g: Ghost<Mem> }
+/// `objs[i]` is object `i` if it is live, `adr[i]` its address in any case; `n` writes happened; no object ends past `top`.
+pub struct XMem { pub objs: Vec<Option<Box<XObj>>>, pub adr: Vec<u64>, pub n: u32, pub top: u64, pub strict: bool, pub g: Ghost<Mem> }
 
 pub open spec fn vobj(o: XObj) -> Obj {
     Obj { addr: o.addr as nat, size: o.bytes@.len(), align: o.align as nat, live: true, kind: o.kind, wr: o.wr, bytes: vbs(o.bytes@) }
@@ -154,7 +154,8 @@ pub open spec fn obj_ok(o: Option<Box<XObj>>, g: Obj, strict: bool, log: Seq<Wr>
 }
 
 pub open spec fn mem_ok(x: XMem) -> bool {
-    &&& x.objs@.len() == x.g@.objs.len() <= u32::MAX
+    &&& x.objs@.len() == x.g@.objs.len() <= u32::MAX && x.adr@.len() == x.objs@.len()
+    &&& forall|i: int| 0 <= i < x.adr@.len() ==> #[trigger] x.adr@[i] == x.g@.objs[i].addr
     &&& forall|i: int| 0 <= i < x.objs@.len() ==> #[trigger] obj_ok(x.objs@[i], x.g@.objs[i], x.strict, x.g@.log, i)
     &&& x.n == x.g@.log.len()
     &&& x.top == top(mshape(x.g@))
@@ -165,7 +166,7 @@ pub open spec fn mem_ok(x: XMem) -> bool {
 pub fn x_empty(strict: bool) -> (r: XMem)
     ensures mem_ok(r), r.g@ == (Mem { objs: seq![], log: seq![] }), r.strict == strict,
 {
-    XMem { objs: Vec::new(), n: 0, top: 0, strict, g: Ghost(Mem { objs: seq![], log: seq![] }) }
+    XMem { objs: Vec::new(), adr: Vec::new(), n: 0, top: 0, strict, g: Ghost(Mem { objs: seq![], log: seq![] }) }
 }
 
 proof fn lemma_last_new(log: Seq<Wr>, id: nat, last: Seq<u32>)
@@ -210,6 +211,7 @@ pub fn x_add(mem: &mut XMem, addr: u64, align: u64, kind: OKind, wr: bool, bytes
     let ghost ob = vobj(o);
     let ghost last_s = o.last@;
     mem.objs.push(Some(Box::new(o)));
+    mem.adr.push(addr);
     if end > mem.top { mem.top = end; }
     mem.g = Ghost(Mem { objs: g0.objs.push(ob), ..g0 });
     proof {
@@ -234,6 +236,7 @@ pub fn x_add_dead(mem: &mut XMem, Ghost(d): Ghost<Obj>) -> (r: X<()>)
     let ghost g0 = mem.g@;
     let ghost x0 = *mem;
     mem.objs.push(None);
+    mem.adr.push(0);
     mem.g = Ghost(Mem { objs: g0.objs.push(d), ..g0 });
     proof {
         assert(mshape(mem.g@) =~= mshape(g0).push(oshape(d)));
