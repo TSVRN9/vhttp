@@ -319,13 +319,18 @@ pub proof fn lemma_write_to(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs)
         regs_ok(c),
         mok(c, rm, mem),
         ptok(c, rm, mem, d, p),
-        wf(v),
         wr(c, d, v),
     ensures
         crate::leak_leaves::store_to(labs(c, rm, mem), mem, p, clss(v)),
 {
-    lemma_raw_blank(c, rm, mem, v);
-    lemma_write(c, rm, mem, d, p, v, blank(v.len()), 1);
+    let n = v.len();
+    if n > 0 && target(mem, p, n) is Some {
+        lemma_at(c, rm, mem, d, p, n);
+        let r = reg_of(c, d.reg as nat);
+        let k = cut(r, pos(r, target(mem, p, n)->Some_0.1 as int), n);
+        assert(cto(v, k));
+        lemma_cto_cls(v, k);
+    }
 }
 
 // ------------------------------------------------------------------ numbers over anything
