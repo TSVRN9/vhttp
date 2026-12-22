@@ -268,6 +268,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
     let ghost a0 = *a;
     if fuel == 0 { return i; }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
+    let i = crate::tv_simp::narrow(a, facts, i);
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(op, x, y) => {
@@ -587,7 +588,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
             Some(r)
         },
         Go::Br { c, t, f } => {
-            match known(a, facts, c) {
+            match crate::tv_simp::known_ev(a, facts, c, 6) {
                 Some(v) => {
                     if v > 1 { return None; }
                     let m2 = ms_clone(&m, if v == 1 { t } else { f });

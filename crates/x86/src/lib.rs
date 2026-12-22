@@ -72,6 +72,7 @@ pub mod tv_rule_mulh;
 pub mod tv_seg;
 pub mod tv_ret;
 pub mod tv_layout;
+pub mod tv_simp;
 pub mod tv_step;
 pub mod tv_step_adc;
 pub mod tv_step_alu;
