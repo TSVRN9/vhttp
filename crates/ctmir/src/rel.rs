@@ -568,10 +568,12 @@ pub open spec fn item_ghost(m: MirCrate, k: int) -> bool {
 }
 
 /// vstd's `Ghost` or `Tracked`, by its vstd path or the vest_lib 0.2.2 re-export path rustc prints in a crate that
-/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`).
+/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`), or the path of its definition, which it prints
+/// in a crate that names neither (the binary).
 pub open spec fn ghost_adt(name: Seq<u8>) -> bool {
     name == b"vstd::prelude::Ghost"@ || name == b"vstd::prelude::Tracked"@
         || name == b"vest_lib::prelude::Ghost"@ || name == b"vest_lib::prelude::Tracked"@
+        || name == b"verus_builtin::Ghost"@ || name == b"verus_builtin::Tracked"@
 }
 
 /// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it has no instance and its name

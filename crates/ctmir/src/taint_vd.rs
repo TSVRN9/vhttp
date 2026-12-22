@@ -221,6 +221,7 @@ fn x_unit_ty(m: &MirCrate, t: Ty) -> (r: bool)
                 let n = a.name.as_slice();
                 bytes_eq(n, b"vstd::prelude::Ghost") || bytes_eq(n, b"vstd::prelude::Tracked")
                     || bytes_eq(n, b"vest_lib::prelude::Ghost") || bytes_eq(n, b"vest_lib::prelude::Tracked")
+                    || bytes_eq(n, b"verus_builtin::Ghost") || bytes_eq(n, b"verus_builtin::Tracked")
             },
             None => false,
         },
