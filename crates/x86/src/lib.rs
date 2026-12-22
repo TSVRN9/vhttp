@@ -68,7 +68,9 @@ pub mod contract_row;
 #[cfg(verus_keep_ghost)]
 pub mod contract_int;
 pub mod refined_table;
+pub mod ef_act;
 pub mod ef_begin;
+pub mod ef_cut;
 pub mod ef_die;
 pub mod ef_die_fx;
 pub mod ef_frame;

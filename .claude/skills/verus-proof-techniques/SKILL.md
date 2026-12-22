@@ -28,6 +28,8 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 13. **Try a new proof with no `hide` at all, then add one at a time.** When: a short proof over opaque predicates runs out of rlimit. Why: a `hide` is no free cut. Measured in crates/x86 `ef_seg::thm_seg_mir`: over 12M with five
     `hide`s, 0.2M with none; one `hide` of a spec fn whose body builds closures (`ef_go::spot`) took a two-line lemma from 0.04M to 3M. I did not find the reason in the SMT file. Keep the `hide` of a large recursive body the proof meets
     (`step`, `run`): `ef_go::lemma_mir_stop` runs out without it.
+14. **Assert the trigger term alone first.** When: `forall|i| #[trigger] A(i) && B(i)` is known and `assert(A(i) && B(i))` fails, or holds in one build and not in the next. Why: the goal is `!A(i) || !B(i)`; if Z3 picks `!B(i)`
+    first, `A(i)` is no relevant term and nothing matches. Move: `assert(A(i)); assert(B(i));`. Example `ef_cut::lemma_same_up`: passed `dev.sh`, failed `quick.sh`, passes both since.
 
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.

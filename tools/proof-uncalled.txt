@@ -235,7 +235,6 @@ x86::lemma_local_room	open work E6 (docs/x86/calls.md §2.1): the caller is the 
 x86::lemma_mir_block	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_call	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_first_laid	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
-x86::thm_frame	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_laid	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_live	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_load	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
@@ -252,3 +251,4 @@ x86::lemma_seg_none	open work E6 (docs/x86/calls.md §2.1): the caller is the wa
 x86::lemma_seg_split	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_seg_mach	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
 x86::thm_seg_mir	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
+x86::thm_arrive	open work E6 (docs/x86/calls.md §2.1): the caller is the walk of a piece from cut to cut, delete the line when called
