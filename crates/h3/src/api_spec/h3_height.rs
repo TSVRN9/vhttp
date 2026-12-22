@@ -42,6 +42,38 @@ pub proof fn lemma_cost_log2_mono(a: nat, b: nat)
     }
 }
 
+/// A height within avl's bound for `k` entries (`lemma_height`) is at most `2·cost_log2(k) + 3`.
+pub proof fn lemma_h_log(h: nat, k: nat)
+    requires
+        pow2(h / 2) <= k + 1,
+    ensures
+        h <= 2 * cost_log2(k) + 3,
+{
+    let l = cost_log2(k);
+    lemma_cost_log2_pow(k);
+    if h / 2 > l + 1 {
+        lemma_pow2_strictly_increases(l + 1, h / 2);
+    }
+}
+
+/// A per-level cost `c <= 64` over a height logarithmic in `k <= n` entries fits `c_h3_level() · (cost_log2(n) + 1)`.
+pub proof fn lemma_h_cost(h: nat, k: nat, c: nat, n: nat)
+    requires
+        h <= 2 * cost_log2(k) + 3,
+        c <= 64,
+        k <= n,
+    ensures
+        c * (h + 1) <= c_h3_level() * (cost_log2(n) + 1),
+{
+    lemma_h3_cost_values();
+    lemma_cost_log2_mono(k, n);
+    let l = cost_log2(n);
+    assert(h + 1 <= 2 * l + 4);
+    vstd::arithmetic::mul::lemma_mul_inequality(c as int, 64, (h + 1) as int);
+    vstd::arithmetic::mul::lemma_mul_inequality((h + 1) as int, (2 * l + 4) as int, 64);
+    assert(64 * (2 * l + 4) <= 256 * (l + 1)) by (nonlinear_arith);
+}
+
 /// A wf AVL tree of `k` entries is at most `2·cost_log2(k) + 3` high.
 pub proof fn lemma_ht_log<V>(t: Tree<V>)
     requires
@@ -49,13 +81,8 @@ pub proof fn lemma_ht_log<V>(t: Tree<V>)
     ensures
         ht(t) <= 2 * cost_log2(seq(t).len()) + 3,
 {
-    let k = seq(t).len();
-    let l = cost_log2(k);
     lemma_height(t);
-    lemma_cost_log2_pow(k);
-    if ht(t) / 2 > l + 1 {
-        lemma_pow2_strictly_increases(l + 1, ht(t) / 2);
-    }
+    lemma_h_log(ht(t), seq(t).len());
 }
 
 /// A per-level cost `c <= 64` over a wf table of at most `n` entries fits `c_h3_level() · (cost_log2(n) + 1)`.
@@ -67,14 +94,8 @@ pub proof fn lemma_ht_cost<V>(t: Tree<V>, c: nat, n: nat)
     ensures
         c * (ht(t) + 1) <= c_h3_level() * (cost_log2(n) + 1),
 {
-    lemma_h3_cost_values();
     lemma_ht_log(t);
-    lemma_cost_log2_mono(seq(t).len(), n);
-    let l = cost_log2(n);
-    assert(ht(t) + 1 <= 2 * l + 4);
-    vstd::arithmetic::mul::lemma_mul_inequality(c as int, 64, (ht(t) + 1) as int);
-    vstd::arithmetic::mul::lemma_mul_inequality((ht(t) + 1) as int, (2 * l + 4) as int, 64);
-    assert(64 * (2 * l + 4) <= 256 * (l + 1)) by (nonlinear_arith);
+    lemma_h_cost(ht(t), seq(t).len(), c, n);
 }
 
 } // verus!

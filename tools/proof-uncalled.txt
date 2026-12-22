@@ -96,21 +96,9 @@ ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover 
 ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
-h3::lemma_ht_of	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_no_w_req	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_no_writes_le	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_req_buf_cap_tied	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_send_open_kept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_split_err	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::sat_H3Api	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_ctrl_preamble	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_goaway_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_headers_fold	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::theorem_wf	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-h3::lemma_split_step	uncalled since the gate came: quic::lemma_split_step (sent.rs, deleted by QC-6b) shared its name and counted as its caller (carryover sc-proof-uncalled: a name match is not a call)
+h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
+h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
 quic::lemma_amp_ok_prefixes	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_batch_has	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_batch_of_held	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
