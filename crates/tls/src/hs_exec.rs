@@ -1755,11 +1755,10 @@ impl<'a> ServerHandshake<'a> {
             },
             old(b).n() - final(b).n() <= x_flight(),
     {
-        let none: [u8; 0] = [];
         let peer: &[u8] = if o.share_ok {
             o.share.as_slice()
         } else {
-            none.as_slice()
+            &[]
         };
         let peer_tp = self.p1.kept().tp();
         assert(MAX_HS_BODY == 0x1_0000) by (compute);
