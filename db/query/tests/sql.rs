@@ -301,6 +301,23 @@ fn comparisons_that_are_no_operator() {
 }
 
 #[test]
+fn default() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE d (id INT PRIMARY KEY, n INT NOT NULL DEFAULT -1, s TEXT DEFAULT 'x' NOT NULL, b BOOL DEFAULT TRUE, z INT DEFAULT NULL UNIQUE)");
+    db.rows("INSERT INTO d (id) VALUES (1), (2)");
+    db.rows("INSERT INTO d (id, s, b) VALUES (3, 'y', NULL)");
+    assert_eq!(db.rows("SELECT * FROM d"), "1,-1,x,true,null;2,-1,x,true,null;3,-1,y,null,null");
+    assert_eq!(db.err("INSERT INTO d (id, n) VALUES (4, NULL)"), "not null");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY DEFAULT 'a')"), "type");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY DEFAULT 9223372036854775808)"), "range");
+    db.rows("CREATE TABLE e (id INT DEFAULT -9223372036854775808 PRIMARY KEY, n INT)");
+    db.rows("INSERT INTO e (n) VALUES (1)");
+    assert_eq!(db.rows("SELECT * FROM e"), "-9223372036854775808,1");
+    assert_eq!(db.err("CREATE TABLE f (id INT PRIMARY KEY DEFAULT 1 DEFAULT 2)"), "syntax");
+    assert_eq!(db.err("CREATE TABLE f (id INT PRIMARY KEY DEFAULT 1 + 1)"), "syntax");
+}
+
+#[test]
 fn left_join() {
     let mut db = Db::new(T);
     db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");

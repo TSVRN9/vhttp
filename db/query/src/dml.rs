@@ -213,17 +213,22 @@ proof fn lemma_eval_rows_err(rs: Seq<Seq<SRExpr>>, i: int)
     }
 }
 
-/// `sem::place`: `keep` says what a column not named becomes, itself (UPDATE) or NULL (INSERT).
-fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, keep: bool, Ghost(rest): Ghost<spec_fn(int) -> SRExpr>) -> (r: Vec<
+/// What a column not named becomes: itself (UPDATE), or its DEFAULT (INSERT).
+pub open spec fn rest_of(defs: Option<&Vec<Col>>, j: int) -> SRExpr {
+    match defs {
+        None => RExpr::Col(j as usize),
+        Some(cs) => RExpr::Lit(colsv(cs@)[j].default),
+    }
+}
+
+/// `sem::place`
+fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, defs: Option<&Vec<Col>>, Ghost(rest): Ghost<spec_fn(int) -> SRExpr>) -> (r: Vec<
     XExpr,
 >)
     requires
         es@.len() == cols@.len(),
-        forall|j: int| 0 <= j < n ==> #[trigger] rest(j) == if keep {
-            RExpr::Col(j as usize)
-        } else {
-            RExpr::<Seq<u8>>::Lit(Val::Null)
-        },
+        forall|j: int| 0 <= j < n ==> #[trigger] rest(j) == rest_of(defs, j),
+        defs matches Some(cs) ==> cs@.len() == n,
     ensures
         rvs(r@) == place(cols@, rvs(es@), n as nat, rest),
         r@.len() == n,
@@ -235,11 +240,8 @@ fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, keep: bool, Ghost(re
         invariant
             j <= n,
             es@.len() == cols@.len(),
-            forall|j: int| 0 <= j < n ==> #[trigger] rest(j) == if keep {
-                RExpr::Col(j as usize)
-            } else {
-                RExpr::<Seq<u8>>::Lit(Val::Null)
-            },
+            defs matches Some(cs) ==> cs@.len() == n,
+            forall|j: int| 0 <= j < n ==> #[trigger] rest(j) == rest_of(defs, j),
             w == place(cols@, rvs(es@), n as nat, rest),
             out@.len() == j,
             forall|i: int| 0 <= i < j ==> rv(#[trigger] out@[i]) == w[i],
@@ -249,10 +251,11 @@ fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, keep: bool, Ghost(re
         assert(rest(j as int) == rest(j as int));
         let e: XExpr = if p < cols.len() {
             copy_expr(&es[p])
-        } else if keep {
-            RExpr::Col(j)
         } else {
-            RExpr::Lit(Val::Null)
+            match defs {
+                None => RExpr::Col(j),
+                Some(cs) => RExpr::Lit(cs[j].default.copy()),
+            }
         };
         assert(rv(e) == w[j as int]);
         out.push(e);
@@ -303,7 +306,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     assert(scopev(none@) =~= Seq::empty());
     let env = Env { scope: &none, params, group: None };
     let bound = bind_rows_exec(rws, &cs, &sc.cols, &env)?;
-    let ghost rest = |j: int| RExpr::<Seq<u8>>::Lit(Val::Null);
+    let ghost rest = |j: int| RExpr::<Seq<u8>>::Lit(sc@.cols[j].default);
     let ghost w = rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest));
     let ghost want = plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@));
     assert(want == eval_rows(w));
@@ -315,12 +318,13 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     assert(rows(out@) =~= Seq::empty());
     while i < bound.len()
         invariant
+            n == sc.cols@.len(),
             i <= bound@.len(),
             want == plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)),
             want == eval_rows(w),
             vals(empty@) == Seq::<SVal>::empty(),
             forall|i: int| 0 <= i < bound@.len() ==> (#[trigger] bound@[i])@.len() == cs@.len(),
-            rest == |j: int| RExpr::<Seq<u8>>::Lit(Val::Null),
+            rest == |j: int| RExpr::<Seq<u8>>::Lit(sc@.cols[j].default),
             w == rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest)),
             wide(out@, n as nat),
             eval_rows(w.take(i as int)) == Ok::<Seq<SRow>, SqlErr>(rows(out@)),
@@ -329,7 +333,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
         assert(w.take(i + 1).drop_last() =~= w.take(i as int));
         assert(rvss(bound@)[i as int] == rvs(bound@[i as int]@));
         assert(w.take(i + 1).last() == place(cs@, rvs(bound@[i as int]@), n as nat, rest));
-        let es = place_exec(&cs, &bound[i], n, false, Ghost(rest));
+        let es = place_exec(&cs, &bound[i], n, Some(&sc.cols), Ghost(rest));
         match eval_all_exec(&es, &empty) {
             Err(e) => {
                 proof {
@@ -417,7 +421,7 @@ pub fn bind_update_exec(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wher: 
     let vs = bind_vals_exec(&es, &cs, &sc.cols, &env)?;
     let p = bind_plain(wher, &env)?;
     let ghost rest = |j: int| RExpr::<Seq<u8>>::Col(j as usize);
-    let out = place_exec(&cs, &vs, sc.cols.len(), true, Ghost(rest));
+    let out = place_exec(&cs, &vs, sc.cols.len(), None, Ghost(rest));
     Ok((p, out))
 }
 

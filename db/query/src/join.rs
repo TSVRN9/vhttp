@@ -123,7 +123,10 @@ fn mates_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Step, st: &Stage, tab: &Vec<T
         assert(tab_rows(tab@, db).skip(0) =~= seq![db[s.table@].rows]);
         assert(tab_tables(tab@, db).skip(0) =~= seq![db[s.table@]]);
     }
-    scan(m, st, &mut sink, tab, 0, &mut row, Ghost(db))?;
+    match scan(m, st, &mut sink, tab, 0, &mut row, Ghost(db)) {
+        Ok(_) => {},
+        Err(e) => return Err(e),
+    }
     let ghost n = sink.rows@.len();
     let mut found = match sink.done() {
         Err(e) => {

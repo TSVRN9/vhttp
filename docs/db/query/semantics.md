@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -38,6 +38,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
+| A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. `VALUES (DEFAULT)` is not there: leave the column out |
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
 | SUM fails only if the total does not fit | independent of row order |
@@ -140,5 +141,5 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `COUNT(DISTINCT)`, `AVG`,
+`CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `COUNT(DISTINCT)`, `AVG`,
 other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

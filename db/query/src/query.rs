@@ -402,7 +402,10 @@ fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, e: Ending, Ghost(q): 
     hide(unrepeated);
     hide(finish);
     hide(first_stage);
-    let rs = grouped_exec(m, rs, e.group, &e.last, Ghost(q))?;
+    let rs = match grouped_exec(m, rs, e.group, &e.last, Ghost(q)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
     last_rows(m, rs, &e.desc, &e.win, e.distinct, e.width, Ghost(q))
 }
 
@@ -567,7 +570,10 @@ fn first_exec<M: OrderedMap>(m: &mut Meter<M>, b: Beginning, tabs: &Vec<Tab>, mo
     if b.steps.len() == 0 {
         return pass_exec(m, &b.first, tabs, Ghost(ts), Ghost(db));
     }
-    let ws = pass_exec(m, &b.base, tabs, Ghost(ts), Ghost(db))?;
+    let ws = match pass_exec(m, &b.base, tabs, Ghost(ts), Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
     let src = match join_steps_exec(m, ws, &b.steps, more, 0, Ghost(db)) {
         Err(e) => return Err(DbErr::Store(e)),
         Ok(Err(e)) => return Err(DbErr::Sql(e)),
@@ -629,7 +635,10 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
     hide(more_ok);
     let ghost sq = q@;
     let (first, end, cols) = stages(q);
-    let rs = first_exec(m, first, tabs, more, Ghost(sq), Ghost(db))?;
+    let rs = match first_exec(m, first, tabs, more, Ghost(sq), Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
     assert(rows(rs@).len() == rs@.len());
     match end_exec(m, rs, end, Ghost(sq)) {
         Ok(r) => Ok((cols, r)),

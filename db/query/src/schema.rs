@@ -11,13 +11,14 @@ pub struct Col {
     pub name: Vec<u8>,
     pub ty: Ty,
     pub not_null: bool,
+    pub default: Value,
 }
 
 impl View for Col {
     type V = SCol;
 
     open spec fn view(&self) -> SCol {
-        SCol { name: self.name@, ty: self.ty, not_null: self.not_null }
+        SCol { name: self.name@, ty: self.ty, not_null: self.not_null, default: self.default@ }
     }
 }
 
@@ -63,13 +64,14 @@ pub struct ScopeCol {
     pub name: Vec<u8>,
     pub ty: Ty,
     pub not_null: bool,
+    pub default: Value,
 }
 
 impl View for ScopeCol {
     type V = SScopeCol;
 
     open spec fn view(&self) -> SScopeCol {
-        SScopeCol { table: self.table@, col: SCol { name: self.name@, ty: self.ty, not_null: self.not_null } }
+        SScopeCol { table: self.table@, col: SCol { name: self.name@, ty: self.ty, not_null: self.not_null, default: self.default@ } }
     }
 }
 
@@ -95,7 +97,7 @@ pub fn push_scope(out: &mut Vec<ScopeCol>, t: &Vec<u8>, cols: &Vec<Col>)
     {
         let c = &cols[i];
         let ghost prev = out@;
-        let x = ScopeCol { table: copy_bytes(t.as_slice()), name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null };
+        let x = ScopeCol { table: copy_bytes(t.as_slice()), name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null, default: c.default.copy() };
         out.push(x);
         assert(x@ == w[i as int]);
         assert(scopev(out@) =~= scopev(prev).push(x@));
@@ -387,7 +389,129 @@ pub open spec fn defsv(s: Seq<ColDef>) -> Seq<SColDef> {
     s.map_values(|x: ColDef| x@)
 }
 
-fn has_con(cons: &Vec<ColCon>, c: ColCon) -> (r: bool)
+fn col_has(c: &ColDef, x: ColCon) -> (r: bool)
+    ensures
+        r == has_con(c@, x),
+{
+    list_has(&c.cons, x) || match &c.def {
+        Some(d) => list_has(&d.cons, x),
+        None => false,
+    }
+}
+
+/// `sem::lit_val`
+fn lit_val_exec(l: &Lit<Vec<u8>>, t: Ty) -> (r: Result<Value, SqlErr>)
+    ensures
+        ({
+            let want = lit_val(
+                match *l {
+                    Lit::Null => Lit::Null,
+                    Lit::Bool(b) => Lit::Bool(b),
+                    Lit::Num(n) => Lit::Num(n),
+                    Lit::Neg(n) => Lit::Neg(n),
+                    Lit::Str(s) => Lit::Str(s@),
+                },
+                t,
+            );
+            match r {
+                Ok(v) => want == Ok::<SVal, SqlErr>(v@),
+                Err(e) => want == Err::<SVal, SqlErr>(e),
+            }
+        }),
+{
+    let max = i64::MAX as u64;
+    match l {
+        Lit::Null => Ok(Val::Null),
+        Lit::Bool(b) => if t == Ty::Bool {
+            Ok(Val::Bool(*b))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+        Lit::Num(n) => if t != Ty::Int {
+            Err(SqlErr::WrongType)
+        } else if *n > max {
+            Err(SqlErr::OutOfRange)
+        } else {
+            Ok(Val::Int(*n as i64))
+        },
+        Lit::Neg(n) => if t != Ty::Int {
+            Err(SqlErr::WrongType)
+        } else if *n > max + 1 {
+            Err(SqlErr::OutOfRange)
+        } else if *n == max + 1 {
+            Ok(Val::Int(i64::MIN))
+        } else {
+            Ok(Val::Int(-(*n as i64)))
+        },
+        Lit::Str(s) => if t == Ty::Text {
+            Ok(Val::Text(copy_bytes(s.as_slice())))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    }
+}
+
+proof fn lemma_defaults_err(cols: Seq<SColDef>, i: int)
+    requires
+        0 <= i <= cols.len(),
+        defaults(cols.take(i)) is Err,
+    ensures
+        defaults(cols) == defaults(cols.take(i)),
+    decreases cols.len(),
+{
+    if i == cols.len() {
+        assert(cols.take(i) =~= cols);
+    } else {
+        assert(cols.drop_last().take(i) =~= cols.take(i));
+        lemma_defaults_err(cols.drop_last(), i);
+    }
+}
+
+/// `sem::defaults`
+fn defaults_exec(cols: &Vec<ColDef>) -> (r: Result<Vec<Value>, SqlErr>)
+    ensures
+        match r {
+            Ok(v) => defaults(defsv(cols@)) == Ok::<Seq<SVal>, SqlErr>(vals(v@)) && v@.len() == cols@.len(),
+            Err(e) => defaults(defsv(cols@)) == Err::<Seq<SVal>, SqlErr>(e),
+        },
+{
+    let ghost w = defsv(cols@);
+    let mut out: Vec<Value> = Vec::new();
+    let mut i = 0;
+    assert(w.take(0) =~= Seq::empty());
+    assert(vals(out@) =~= Seq::empty());
+    while i < cols.len()
+        invariant
+            i <= cols@.len(),
+            out@.len() == i,
+            w == defsv(cols@),
+            defaults(w.take(i as int)) == Ok::<Seq<SVal>, SqlErr>(vals(out@)),
+        decreases cols@.len() - i,
+    {
+        assert(w.take(i + 1).drop_last() =~= w.take(i as int));
+        assert(w.take(i + 1).last() == cols@[i as int]@);
+        let ghost prev = out@;
+        let v = match &cols[i].def {
+            None => Val::Null,
+            Some(d) => match lit_val_exec(&d.lit, cols[i].ty) {
+                Ok(v) => v,
+                Err(e) => {
+                    proof {
+                        lemma_defaults_err(w, i + 1);
+                    }
+                    return Err(e);
+                },
+            },
+        };
+        out.push(v);
+        assert(vals(out@) =~= vals(prev).push(v@));
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    Ok(out)
+}
+
+fn list_has(cons: &Vec<ColCon>, c: ColCon) -> (r: bool)
     ensures
         r == cons@.contains(c),
 {
@@ -424,7 +548,7 @@ fn col_pks_exec(cols: &Vec<ColDef>) -> (r: Vec<&Vec<u8>>)
     {
         assert(w.take(i + 1).drop_last() =~= w.take(i as int));
         assert(w.take(i + 1).last() == cols@[i as int]@);
-        if has_con(&cols[i].cons, ColCon::PrimaryKey) {
+        if col_has(&cols[i], ColCon::PrimaryKey) {
             let ghost prev = out@;
             out.push(&cols[i].name);
             assert(rnames(out@) =~= rnames(prev).push(cols@[i as int].name@));
@@ -545,7 +669,7 @@ fn uniqs_exec(cols: &Vec<ColDef>, cons: &Vec<TabCon>) -> (r: Vec<Vec<Vec<u8>>>)
     {
         assert(d.take(i + 1).drop_last() =~= d.take(i as int));
         assert(d.take(i + 1).last() == cols@[i as int]@);
-        if has_con(&cols[i].cons, ColCon::Unique) {
+        if col_has(&cols[i], ColCon::Unique) {
             let ghost o = lists_v(out@);
             let mut one: Vec<Vec<u8>> = Vec::new();
             one.push(copy_bytes(cols[i].name.as_slice()));
@@ -720,20 +844,22 @@ fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Sch
     } else {
         own
     };
-    let ghost pc = plain_cols(defsv(cols@));
+    let ds = defaults_exec(cols)?;
+    let ghost pc = plain_cols(defsv(cols@), vals(ds@));
     let mut plain: Vec<Col> = Vec::new();
     let mut i = 0;
     while i < cols.len()
         invariant
             i <= cols@.len(),
-            pc == plain_cols(defsv(cols@)),
+            ds@.len() == cols@.len(),
+            pc == plain_cols(defsv(cols@), vals(ds@)),
             plain@.len() == i,
             forall|j: int| 0 <= j < i ==> #[trigger] plain@[j]@ == pc[j],
         decreases cols@.len() - i,
     {
         let c = &cols[i];
         assert(defsv(cols@)[i as int] == c@);
-        plain.push(Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: has_con(&c.cons, ColCon::NotNull) });
+        plain.push(Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: col_has(c, ColCon::NotNull), default: ds[i].copy() });
         i += 1;
     }
     assert(colsv(plain@) =~= pc);
@@ -765,7 +891,7 @@ fn make_base_exec(cols: &Vec<ColDef>, pks: &Vec<Vec<Vec<u8>>>) -> (r: Result<Sch
         let c = &plain[i];
         assert(pc[i as int] == c@);
         full.push(
-            Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null || pos_of_exec(&k, i) < k.len() },
+            Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null || pos_of_exec(&k, i) < k.len(), default: c.default.copy() },
         );
         i += 1;
     }

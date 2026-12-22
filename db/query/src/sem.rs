@@ -67,6 +67,8 @@ pub ghost struct SCol {
     pub ty: Ty,
     /// Set for primary-key columns too.
     pub not_null: bool,
+    /// What INSERT takes for a column it does not name.
+    pub default: SVal,
 }
 
 /// A secondary index: column numbers, most significant first. Its name is the table's own, as in MySQL. A UNIQUE one restricts the
@@ -1983,7 +1985,7 @@ pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<S
         Err(e) => Err(e),
         Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), params, group: None }) {
             Err(e) => Err(e),
-            Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(Val::Null)))),
+            Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(tc[j].default)))),
         },
     }
 }
@@ -2039,7 +2041,7 @@ pub open spec fn col_pks(cols: Seq<SColDef>) -> Seq<Name>
         Seq::empty()
     } else {
         let s = col_pks(cols.drop_last());
-        if cols.last().cons.contains(ColCon::PrimaryKey) {
+        if has_con(cols.last(), ColCon::PrimaryKey) {
             s.push(cols.last().name)
         } else {
             s
@@ -2051,8 +2053,51 @@ pub open spec fn distinct_names(cols: Seq<SColDef>) -> bool {
     forall|i: int, j: int| 0 <= i < j < cols.len() ==> (#[trigger] cols[i]).name != (#[trigger] cols[j]).name
 }
 
-pub open spec fn plain_cols(cols: Seq<SColDef>) -> Seq<SCol> {
-    cols.map_values(|c: SColDef| SCol { name: c.name, ty: c.ty, not_null: c.cons.contains(ColCon::NotNull) })
+/// The constraints of a column, those after its DEFAULT too.
+pub open spec fn has_con(c: SColDef, x: ColCon) -> bool {
+    c.cons.contains(x) || (c.def matches Some(d) && d.cons.contains(x))
+}
+
+/// The value of a literal for a column of type `t`.
+pub open spec fn lit_val(l: Lit<Name>, t: Ty) -> Res<SVal> {
+    let v: SVal = match l {
+        Lit::Null => Val::Null,
+        Lit::Bool(b) => Val::Bool(b),
+        Lit::Num(n) => Val::Int(n as i64),
+        Lit::Neg(n) => Val::Int((-(n as int)) as i64),
+        Lit::Str(s) => Val::Text(s),
+    };
+    if ty_of(v) is Some && ty_of(v) != Some(t) {
+        Err(SqlErr::WrongType)
+    } else if (l matches Lit::Num(n) && n > i64::MAX) || (l matches Lit::Neg(n) && n > i64::MAX + 1) {
+        Err(SqlErr::OutOfRange)
+    } else {
+        Ok(v)
+    }
+}
+
+/// The DEFAULT of each column, NULL without one.
+pub open spec fn defaults(cols: Seq<SColDef>) -> Res<Seq<SVal>>
+    decreases cols.len(),
+{
+    if cols.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match defaults(cols.drop_last()) {
+            Err(e) => Err(e),
+            Ok(s) => match cols.last().def {
+                None => Ok(s.push(Val::Null)),
+                Some(d) => match lit_val(d.lit, cols.last().ty) {
+                    Err(e) => Err(e),
+                    Ok(v) => Ok(s.push(v)),
+                },
+            },
+        }
+    }
+}
+
+pub open spec fn plain_cols(cols: Seq<SColDef>, ds: Seq<SVal>) -> Seq<SCol> {
+    Seq::new(cols.len(), |i: int| SCol { name: cols[i].name, ty: cols[i].ty, not_null: has_con(cols[i], ColCon::NotNull), default: ds[i] })
 }
 
 /// The names in the PRIMARY KEY clauses.
@@ -2080,20 +2125,24 @@ pub open spec fn make_base(cols: Seq<SColDef>, pks: Seq<Seq<Name>>) -> Res<SSche
     } else if own.len() + pks.len() != 1 || (pks.len() == 1 && pks[0].len() == 0) {
         Err(SqlErr::PrimaryKey)
     } else {
-        let pc = plain_cols(cols);
-        match bind_cols(scope_of(Seq::empty(), pc), if pks.len() > 0 { pks[0] } else { own }) {
+        match defaults(cols) {
             Err(e) => Err(e),
-            Ok(k) => Ok(
-                SSchema {
-                    cols: Seq::new(
-                        pc.len(),
-                        |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] },
-                    ),
-                    pk: k,
-                    idx: Seq::empty(),
-                },
-            ),
+            Ok(ds) => key_cols(plain_cols(cols, ds), if pks.len() > 0 { pks[0] } else { own }),
         }
+    }
+}
+
+/// The schema with the primary key `key`: its columns are NOT NULL.
+pub open spec fn key_cols(pc: Seq<SCol>, key: Seq<Name>) -> Res<SSchema> {
+    match bind_cols(scope_of(Seq::empty(), pc), key) {
+        Err(e) => Err(e),
+        Ok(k) => Ok(
+            SSchema {
+                cols: Seq::new(pc.len(), |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] }),
+                pk: k,
+                idx: Seq::empty(),
+            },
+        ),
     }
 }
 
@@ -2105,7 +2154,7 @@ pub open spec fn col_uniqs(cols: Seq<SColDef>) -> Seq<Seq<Name>>
         Seq::empty()
     } else {
         let s = col_uniqs(cols.drop_last());
-        if cols.last().cons.contains(ColCon::Unique) {
+        if has_con(cols.last(), ColCon::Unique) {
             s.push(seq![cols.last().name])
         } else {
             s

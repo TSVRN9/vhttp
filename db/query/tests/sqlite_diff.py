@@ -152,6 +152,8 @@ def change():
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"
     if k == 3:
+        if rnd.random() < 0.4:
+            return f"INSERT INTO u (a) VALUES ({value()})"
         return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"
     if k == 4:
         return f"DELETE FROM {rnd.choice('tuv')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
@@ -160,7 +162,7 @@ def change():
 
 setup = [
     "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
-    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT)",
+    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT DEFAULT -2)",
     "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, UNIQUE (d, c))",
 ]
 stmts = [(s, True) for s in setup] + [select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)]

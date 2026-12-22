@@ -133,7 +133,7 @@ fn encode_fix(sc: &Schema) -> (v: Vec<Value>)
         invariant
             j <= n <= MAX_COLS,
             n == sc.cols@.len(),
-            v@.len() == 1 + 3 * j,
+            v@.len() == 1 + 4 * j,
             forall|i: int| 0 <= i < v@.len() ==> #[trigger] v@[i]@ == schema_val(sc@, i),
         decreases n - j,
     {
@@ -142,6 +142,7 @@ fn encode_fix(sc: &Schema) -> (v: Vec<Value>)
         v.push(Val::Text(copy_bytes(c.name.as_slice())));
         v.push(Val::Int(ty_code_exec(c.ty)));
         v.push(Val::Bool(c.not_null));
+        v.push(c.default.copy());
         j += 1;
     }
     v.push(Val::Int(sc.pk.len() as i64));
@@ -150,7 +151,7 @@ fn encode_fix(sc: &Schema) -> (v: Vec<Value>)
         invariant
             j <= sc.pk@.len(),
             n == sc.cols@.len(),
-            v@.len() == 2 + 3 * n + j,
+            v@.len() == 2 + 4 * n + j,
             forall|i: int| 0 <= i < v@.len() ==> #[trigger] v@[i]@ == schema_val(sc@, i),
             schema_wf(sc@),
         decreases sc.pk@.len() - j,
@@ -178,7 +179,7 @@ fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
         assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx));
     }
     let (cols, pk) = decode_fix(&v, Ghost(sc));
-    let idx = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()));
+    let idx = decode_idx(&v, 2 + 4 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()));
     Schema { cols, pk, idx }
 }
 
@@ -203,33 +204,34 @@ fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<u
         invariant
             j <= n <= MAX_COLS,
             n == sc.cols.len(),
-            v@.len() >= 2 + 3 * n,
-            forall|i: int| 0 <= i < 1 + 3 * n ==> #[trigger] v@[i]@ == schema_val(sc, i),
+            v@.len() >= 2 + 4 * n,
+            forall|i: int| 0 <= i < 1 + 4 * n ==> #[trigger] v@[i]@ == schema_val(sc, i),
             cols@.len() == j,
             forall|i: int| 0 <= i < j ==> #[trigger] cols@[i]@ == sc.cols[i],
         decreases n - j,
     {
-        assert(v@[1 + 3 * j]@ == schema_val(sc, 1 + 3 * j));
-        assert(v@[2 + 3 * j]@ == schema_val(sc, 2 + 3 * j));
-        assert(v@[3 + 3 * j]@ == schema_val(sc, 3 + 3 * j));
-        let name = match &v[1 + 3 * j] {
+        assert(v@[1 + 4 * j]@ == schema_val(sc, 1 + 4 * j));
+        assert(v@[2 + 4 * j]@ == schema_val(sc, 2 + 4 * j));
+        assert(v@[3 + 4 * j]@ == schema_val(sc, 3 + 4 * j));
+        assert(v@[4 + 4 * j]@ == schema_val(sc, 4 + 4 * j));
+        let name = match &v[1 + 4 * j] {
             Val::Text(t) => copy_bytes(t.as_slice()),
             _ => Vec::new(),
         };
-        let ty = match &v[2 + 3 * j] {
+        let ty = match &v[2 + 4 * j] {
             Val::Int(0) => Ty::Bool,
             Val::Int(1) => Ty::Int,
             _ => Ty::Text,
         };
-        let not_null = match &v[3 + 3 * j] {
+        let not_null = match &v[3 + 4 * j] {
             Val::Bool(b) => *b,
             _ => false,
         };
-        cols.push(Col { name, ty, not_null });
+        cols.push(Col { name, ty, not_null, default: v[4 + 4 * j].copy() });
         j += 1;
     }
-    assert(v@[1 + 3 * n]@ == schema_val(sc, 1 + 3 * n));
-    let np = match &v[1 + 3 * n] {
+    assert(v@[1 + 4 * n]@ == schema_val(sc, 1 + 4 * n));
+    let np = match &v[1 + 4 * n] {
         Val::Int(p) => *p as usize,
         _ => 0,
     };
@@ -239,13 +241,13 @@ fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<u
             schema_wf(sc),
             n == sc.cols.len(),
             np == sc.pk.len(),
-            v@.len() >= 2 + 3 * n + np,
-            forall|i: int| 0 <= i < 2 + 3 * n + np ==> #[trigger] v@[i]@ == schema_val(sc, i),
+            v@.len() >= 2 + 4 * n + np,
+            forall|i: int| 0 <= i < 2 + 4 * n + np ==> #[trigger] v@[i]@ == schema_val(sc, i),
             pk@.len() <= np,
             forall|j: int| 0 <= j < pk@.len() ==> pk@[j] == sc.pk[j],
         decreases np - pk@.len(),
     {
-        let i = 2 + 3 * n + pk.len();
+        let i = 2 + 4 * n + pk.len();
         assert(v@[i as int]@ == schema_val(sc, i as int));
         assert(sc.pk[pk@.len() as int] < sc.cols.len());
         pk.push(

@@ -248,10 +248,126 @@ pub open spec fn tok_ty(t: STok) -> Option<Ty> {
     }
 }
 
+pub open spec fn p_lit(s: Seq<STok>) -> Option<(Lit<Name>, int)> {
+    if s.len() == 0 {
+        None
+    } else {
+        match s[0] {
+            Tok::K(K::Null) => Some((Lit::Null, 1)),
+            Tok::K(K::True) => Some((Lit::Bool(true), 1)),
+            Tok::K(K::False) => Some((Lit::Bool(false), 1)),
+            Tok::Num(n) => Some((Lit::Num(n), 1)),
+            Tok::Str(b) => Some((Lit::Str(b), 1)),
+            Tok::K(K::Minus) => if s.len() > 1 && s[1] is Num {
+                Some((Lit::Neg(s[1]->Num_0), 2))
+            } else {
+                None
+            },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn p_def(s: Seq<STok>) -> Option<(SDef, Seq<STok>)> {
+    match p_lit(s) {
+        None => None,
+        Some((lit, n)) => match p_cat::<ColCon>(Seq::empty(), s.skip(n)) {
+            Some((cons, r)) => Some((SDef { lit, cons }, r)),
+            None => None,
+        },
+    }
+}
+
+impl Syn for Def {
+    type V = SDef;
+
+    open spec fn vw(self) -> SDef {
+        self@
+    }
+
+    open spec fn y(v: SDef) -> Seq<STok> {
+        y_def(v)
+    }
+
+    open spec fn wf(v: SDef) -> bool {
+        true
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(SDef, Seq<STok>)> {
+        p_def(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        ColCon::begins(t)
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        if let Some((v, r)) = p_def(s) {
+            let f = |x: ColCon| y_con(x);
+            let n = (p_lit(s)->0).1;
+            lemma_cat_sound::<ColCon>(Seq::empty(), s.skip(n), f);
+            assert(y_cat(Seq::<ColCon>::empty(), f) + s.skip(n) =~= s.skip(n));
+            assert(s =~= y_lit(v.lit) + s.skip(n));
+            lemma_assoc(y_lit(v.lit), y_cat(v.cons, f), r);
+        }
+    }
+
+    proof fn complete(v: SDef, r: Seq<STok>) {
+        let f = |x: ColCon| y_con(x);
+        let s = y_def(v) + r;
+        lemma_assoc(y_lit(v.lit), y_cat(v.cons, f), r);
+        assert(s[0] == y_lit(v.lit)[0]);
+        if v.lit is Neg {
+            assert(s[1] == y_lit(v.lit)[1]);
+        }
+        assert(s.skip(y_lit(v.lit).len() as int) =~= y_cat(v.cons, f) + r);
+        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, r, f);
+        assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        if i >= t.len() {
+            return None;
+        }
+        let ghost s = rest(t@, i as int);
+        assert(s[0] == t@[i as int]@);
+        assert(s.skip(1) == rest(t@, i + 1));
+        let (lit, j) = match &t[i] {
+            Tok::K(K::Null) => (Lit::Null, i + 1),
+            Tok::K(K::True) => (Lit::Bool(true), i + 1),
+            Tok::K(K::False) => (Lit::Bool(false), i + 1),
+            Tok::Num(n) => (Lit::Num(*n), i + 1),
+            Tok::Str(b) => (Lit::Str(copy_bytes(b.as_slice())), i + 1),
+            Tok::K(K::Minus) => {
+                if t.len() - i < 2 {
+                    return None;
+                }
+                assert(s[1] == t@[i + 1]@);
+                assert(s.skip(2) == rest(t@, i + 2));
+                match &t[i + 1] {
+                    Tok::Num(n) => (Lit::Neg(*n), i + 2),
+                    _ => return None,
+                }
+            },
+            _ => return None,
+        };
+        match parse_cat::<ColCon>(t, j) {
+            Some((c, q)) => {
+                assert(vws(c@) =~= c@);
+                Some((Def { lit, cons: c }, q))
+            },
+            None => None,
+        }
+    }
+}
+
 pub open spec fn p_coldef(s: Seq<STok>) -> Option<(SColDef, Seq<STok>)> {
     if s.len() >= 2 && s[0] is Id && tok_ty(s[1]) is Some {
         match p_cat::<ColCon>(Seq::empty(), s.skip(2)) {
-            Some((c, r)) => Some((SColDef { name: s[0]->Id_0, ty: tok_ty(s[1])->0, cons: c }, r)),
+            Some((c, r)) => match p_opt::<Def>(K::Default, r) {
+                Some((d, u)) => Some((SColDef { name: s[0]->Id_0, ty: tok_ty(s[1])->0, cons: c, def: d }, u)),
+                None => None,
+            },
             None => None,
         }
     } else {
@@ -279,7 +395,7 @@ impl Syn for ColDef {
     }
 
     open spec fn ext(t: STok) -> bool {
-        ColCon::begins(t)
+        ColCon::begins(t) || t == Tok::<Name>::K(K::Default)
     }
 
     proof fn sound(s: Seq<STok>) {
@@ -288,15 +404,27 @@ impl Syn for ColDef {
             lemma_cat_sound::<ColCon>(Seq::empty(), s.skip(2), f);
             assert(y_cat(Seq::<ColCon>::empty(), f) + s.skip(2) =~= s.skip(2));
             assert(s =~= seq![s[0], s[1]] + s.skip(2));
-            lemma_assoc(seq![s[0], s[1]], y_cat(v.cons, f), r);
+            let g = |d: SDef| y_def(d);
+            let u = (p_cat::<ColCon>(Seq::empty(), s.skip(2))->0).1;
+            lemma_opt_sound::<Def>(K::Default, u, g);
+            let e = y_opt(k(K::Default), v.def, g);
+            lemma_assoc(y_cat(v.cons, f), e, r);
+            lemma_assoc(seq![s[0], s[1]], y_cat(v.cons, f) + e, r);
         }
     }
 
     proof fn complete(v: SColDef, r: Seq<STok>) {
         let f = |x: ColCon| y_con(x);
         let s = y_coldef(v) + r;
-        assert(s.skip(2) =~= y_cat(v.cons, f) + r);
-        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, r, f);
+        let g = |d: SDef| y_def(d);
+        let e = y_opt(k(K::Default), v.def, g);
+        lemma_assoc(y_cat(v.cons, f), e, r);
+        assert(s.skip(2) =~= y_cat(v.cons, f) + (e + r));
+        if v.def is None {
+            assert(e + r =~= r);
+        }
+        lemma_cat_complete::<ColCon>(Seq::empty(), v.cons, e + r, f);
+        lemma_opt_complete::<Def>(K::Default, v.def, r, g);
         assert(Seq::<ColCon>::empty() + v.cons =~= v.cons);
     }
 
@@ -317,7 +445,9 @@ impl Syn for ColDef {
             assert(s.skip(2) == rest(t@, i + 2));
             if let Some((c, j)) = parse_cat::<ColCon>(t, i + 2) {
                 assert(vws(c@) =~= c@);
-                return Some((ColDef { name: copy_bytes(n.as_slice()), ty, cons: c }, j));
+                if let Some((d, q)) = parse_opt::<Def>(K::Default, t, j) {
+                    return Some((ColDef { name: copy_bytes(n.as_slice()), ty, cons: c, def: d }, q));
+                }
             }
         }
         None

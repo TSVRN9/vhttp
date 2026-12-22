@@ -8,7 +8,7 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
+    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
     In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
@@ -147,17 +147,39 @@ pub enum STabCon {
     Unique(Seq<Name>),
 }
 
-/// `name type [NOT NULL | PRIMARY KEY | UNIQUE]*`
+/// A literal; `Neg` has a `-` before the number.
+pub enum Lit<B> {
+    Null,
+    Bool(bool),
+    Num(u64),
+    Neg(u64),
+    Str(B),
+}
+
+/// `DEFAULT literal`, and the constraints after it.
+pub struct Def {
+    pub lit: Lit<Vec<u8>>,
+    pub cons: Vec<ColCon>,
+}
+
+pub struct SDef {
+    pub lit: Lit<Name>,
+    pub cons: Seq<ColCon>,
+}
+
+/// `name type con* [DEFAULT literal con*]`, `con` being NOT NULL, PRIMARY KEY or UNIQUE
 pub struct ColDef {
     pub name: Vec<u8>,
     pub ty: Ty,
     pub cons: Vec<ColCon>,
+    pub def: Option<Def>,
 }
 
 pub struct SColDef {
     pub name: Name,
     pub ty: Ty,
     pub cons: Seq<ColCon>,
+    pub def: Option<SDef>,
 }
 
 /// `[table.]column`, in GROUP BY.
@@ -330,11 +352,31 @@ pub open spec fn exprs(s: Seq<PExpr>) -> Seq<SExpr> {
     s.map_values(|e: PExpr| ev(e))
 }
 
+impl View for Def {
+    type V = SDef;
+
+    open spec fn view(&self) -> SDef {
+        SDef {
+            lit: match self.lit {
+                Lit::Null => Lit::Null,
+                Lit::Bool(b) => Lit::Bool(b),
+                Lit::Num(n) => Lit::Num(n),
+                Lit::Neg(n) => Lit::Neg(n),
+                Lit::Str(s) => Lit::Str(s@),
+            },
+            cons: self.cons@,
+        }
+    }
+}
+
 impl View for ColDef {
     type V = SColDef;
 
     open spec fn view(&self) -> SColDef {
-        SColDef { name: self.name@, ty: self.ty, cons: self.cons@ }
+        SColDef { name: self.name@, ty: self.ty, cons: self.cons@, def: match self.def {
+            Some(d) => Some(d@),
+            None => None,
+        } }
     }
 }
 

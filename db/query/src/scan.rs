@@ -330,7 +330,10 @@ fn scan_row<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, s: &mut Sink, tabs: &Vec
     let ghost x0 = x@;
     row.append(&mut x);
     assert(vals(row@) =~= vals(row0) + vals(x0));
-    scan(m, q, s, tabs, d, row, Ghost(db))?;
+    match scan(m, q, s, tabs, d, row, Ghost(db)) {
+        Ok(_) => {},
+        Err(e) => return Err(e),
+    }
     row.truncate(len);
     assert(row@ =~= row0);
     Ok(())
@@ -693,7 +696,10 @@ fn scan_pk<M: OrderedMap>(
                     let rest = rows_cost(q@, steps(q@, a, cross(w + rs[i], rt.skip(1))), w, sel_j, ts);
                     lemma_on_way(b0, b, m.work(), more, c, rest, all, n0, n1, s.rows@.len(), r is Ok, one);
                 }
-                r?;
+                match r {
+                    Ok(_) => {},
+                    Err(e) => return Err(e),
+                }
                 from = k;
                 let ghost k0 = from@;
                 from.push(0);
@@ -852,7 +858,10 @@ fn scan_ix<M: OrderedMap>(
     proof {
         lemma_index_read(b0, b0, far, sel.len(), all, n0);
     }
-    let ks = read_index(m, &t.head, &t.schema, p, j, Ghost(n), Ghost(db))?;
+    let ks = match read_index(m, &t.head, &t.schema, p, j, Ghost(n), Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
     proof {
         assert(rows(ks@).len() == ks@.len());
         lemma_index_read(b0, m.work(), far, sel.len(), all, n0);
@@ -922,7 +931,10 @@ fn scan_ix<M: OrderedMap>(
             lemma_way_fails(b1, b, more, rows_cost(q@, a, w, sel.skip(l as int), ts), all, n0, n1);
             assert(rows(ks@)[l as int] == vals(ks@[l as int]@));
         }
-        let x = fetch_row(m, &t.head, &ks[l], Ghost(n), Ghost(i), Ghost(db))?;
+        let x = match fetch_row(m, &t.head, &ks[l], Ghost(n), Ghost(i), Ghost(db)) {
+            Ok(x) => x,
+            Err(e) => return Err(e),
+        };
         let r = scan_row(m, q, s, tabs, d + 1, row, x, Ghost(db));
         proof {
             let c = scan_cost(q@, a, w + rs[i], ts.skip(1));
@@ -930,7 +942,10 @@ fn scan_ix<M: OrderedMap>(
             let rest = rows_cost(q@, steps(q@, a, cross(w + rs[i], rt.skip(1))), w, sel.skip(l + 1), ts);
             lemma_on_way(b1, b, m.work(), more, c, rest, all, n0, n1, s.rows@.len(), r is Ok, one);
         }
-        r?;
+        match r {
+            Ok(_) => {},
+            Err(e) => return Err(e),
+        }
         l += 1;
     }
     proof {
@@ -1015,7 +1030,10 @@ pub fn collect_scan<M: OrderedMap>(m: &mut Meter<M>, q: &Stage, tabs: &Vec<Tab>,
     assert(tab_rows(tabs@, db).skip(0) =~= tab_rows(tabs@, db));
     assert(tab_tables(tabs@, db).skip(0) =~= tab_tables(tabs@, db));
     let ghost b0 = m.work();
-    scan(m, q, &mut s, tabs, 0, &mut row, Ghost(db))?;
+    match scan(m, q, &mut s, tabs, 0, &mut row, Ghost(db)) {
+        Ok(_) => {},
+        Err(e) => return Err(e),
+    }
     let ghost n = s.rows@.len();
     assert(rows_of(tab_tables(tabs@, db)) =~= tab_rows(tabs@, db));
     assert(rows(s.rows@).len() == n);

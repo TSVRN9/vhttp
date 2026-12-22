@@ -247,8 +247,22 @@ pub open spec fn wf_tabcon(c: STabCon) -> bool {
     }
 }
 
+pub open spec fn y_lit(l: Lit<Name>) -> Seq<STok> {
+    match l {
+        Lit::Null => k(K::Null),
+        Lit::Bool(b) => k(if b { K::True } else { K::False }),
+        Lit::Num(n) => seq![Tok::Num(n)],
+        Lit::Neg(n) => seq![Tok::K(K::Minus), Tok::Num(n)],
+        Lit::Str(s) => seq![Tok::Str(s)],
+    }
+}
+
+pub open spec fn y_def(d: SDef) -> Seq<STok> {
+    y_lit(d.lit) + y_cat(d.cons, |x: ColCon| y_con(x))
+}
+
 pub open spec fn y_coldef(c: SColDef) -> Seq<STok> {
-    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + y_cat(c.cons, |x: ColCon| y_con(x))
+    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + (y_cat(c.cons, |x: ColCon| y_con(x)) + y_opt(k(K::Default), c.def, |d: SDef| y_def(d)))
 }
 
 pub open spec fn y_colref(c: SColRef) -> Seq<STok> {
