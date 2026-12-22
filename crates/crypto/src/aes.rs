@@ -94,7 +94,26 @@ pub open spec fn rcon(j: nat) -> u8
     }
 }
 
-/// FIPS 197 §5.2, Algorithm 2 (Nk = 4): word w[i] of the expanded key.
+/// FIPS 197 §5.2: SubWord(RotWord([w0, w1, w2, w3])) xor [rc, 0, 0, 0], one word's step of the key schedule (split from
+// expand_key for the rlimit).
+#[verifier::spinoff_prover]
+#[ct::secret(w0, w1, w2, w3)]
+fn g_word(w0: u8, w1: u8, w2: u8, w3: u8, rc: u8) -> (r: ((u8, u8, u8, u8), Ghost<nat>))
+    ensures
+        seq![r.0.0, r.0.1, r.0.2, r.0.3] == xor_bytes(sub_word(rot_word(seq![w0, w1, w2, w3])), seq![rc, 0u8, 0u8, 0u8]),
+        r.1@ == 4 * c_sbox(),
+{
+    hide(sbox);
+    let (s1, Ghost(v1)) = sbox_ct(w1);
+    let (s2, Ghost(v2)) = sbox_ct(w2);
+    let (s3, Ghost(v3)) = sbox_ct(w3);
+    let (s0, Ghost(v0)) = sbox_ct(w0);
+    let t = (s1 ^ rc, s2 ^ 0, s3 ^ 0, s0 ^ 0);
+    assert(seq![t.0, t.1, t.2, t.3] =~= xor_bytes(sub_word(rot_word(seq![w0, w1, w2, w3])), seq![rc, 0u8, 0u8, 0u8]));
+    (t, Ghost(v0 + v1 + v2 + v3))
+}
+
+// FIPS 197 §5.2, Algorithm 2 (Nk = 4): word w[i] of the expanded key.
 pub open spec fn key_word(key: Seq<u8>, i: nat) -> Seq<u8>
     decreases i,
 {
@@ -751,18 +770,12 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
         }
         // FIPS 197 §5.2: temp = SubWord(RotWord(temp)) xor Rcon[i/Nk] when i mod Nk = 0.
         let (t0, t1, t2, t3) = if i % 4 == 0 {
-            let (s1, Ghost(v1)) = sbox_ct(w1);
-            let a1 = s1 ^ rc;
-            let (s2, Ghost(v2)) = sbox_ct(w2);
-            let a2 = s2 ^ 0;
-            let (s3, Ghost(v3)) = sbox_ct(w3);
-            let a3 = s3 ^ 0;
-            let (s0, Ghost(v0)) = sbox_ct(w0);
-            let a0 = s0 ^ 0;
+            let (t, Ghost(v)) = g_word(w0, w1, w2, w3, rc);
             proof {
-                work = work + v0 + v1 + v2 + v3;
+                assert(prev =~= seq![w0, w1, w2, w3]);
+                work = work + v;
             }
-            (a1, a2, a3, a0)
+            t
         } else {
             (w0, w1, w2, w3)
         };
