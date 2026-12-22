@@ -911,6 +911,7 @@ pub open spec fn c_ob(o: Option<bool>) -> u8 {
 pub struct ExtIn {
     pub ext_bad: bool,
     pub sn: u8,
+    pub sn2: bool,
     pub sg: u8,
     pub sa: u8,
     pub al: u8,
@@ -927,7 +928,7 @@ pub struct ExtIn {
 
 impl ExtIn {
     pub open spec fn of(&self, i: ChIn) -> bool {
-        &&& self.ext_bad == i.ext_bad && self.sn == c_oo(i.sn) && self.sg == c_oo(i.sg) && self.sa == c_oo(i.sa)
+        &&& self.ext_bad == i.ext_bad && self.sn == c_oo(i.sn) && self.sn2 == i.sn2 && self.sg == c_oo(i.sg) && self.sa == c_oo(i.sa)
         &&& self.al == c_oo(i.al) && self.pk == c_ob(i.pk) && self.ed == c_ob(i.ed) && self.sv == c_oo(i.sv)
         &&& self.sv13 == i.sv13 && self.ck == c_ob(i.ck) && self.pm == c_oo(i.pm) && self.sc == c_oo(i.sc)
         &&& self.ks == c_oo(i.ks) && self.tp == (i.tp is Some)
@@ -937,6 +938,7 @@ impl ExtIn {
     pub open spec fn of_slots(&self, m: Map<u16, BodyS>, flag: bool) -> bool {
         &&& self.ext_bad == flag
         &&& self.sn == c_oo(sn_of(slot(m, EXT_SERVER_NAME)))
+        &&& self.sn2 == sn2_of(slot(m, EXT_SERVER_NAME))
         &&& self.sg == c_oo(l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)))
         &&& self.sa == c_oo(l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)))
         &&& self.al == c_oo(alpn_of(slot(m, EXT_ALPN)))
@@ -980,6 +982,15 @@ impl XExt {
     {
         proof { self.lemma_slot_body(T_SN); assert(self.slot_wf(T_SN)); assert(tag_ty(T_SN) == EXT_SERVER_NAME); }
         match &self.sn { None => 0, Some(x) => if x.res() == 0 { 2 } else { 1 } }
+    }
+
+    /// server_name names two hosts.
+    pub fn code_sn2(&self) -> (c: bool)
+        requires self.wf(), self.at_end(),
+        ensures c == sn2_of(slot(self.bodies@, EXT_SERVER_NAME)),
+    {
+        proof { self.lemma_slot_body(T_SN); assert(self.slot_wf(T_SN)); assert(tag_ty(T_SN) == EXT_SERVER_NAME); }
+        match &self.sn { None => false, Some(x) => x.twice() }
     }
 
     pub fn code_sg(&self) -> (c: u8)
@@ -1086,7 +1097,7 @@ impl XExt {
     {
         let sv = self.code_sv();
         ExtIn {
-            ext_bad: self.flag, sn: self.code_sn(), sg: self.code_sg(), sa: self.code_sa(), al: self.code_al(),
+            ext_bad: self.flag, sn: self.code_sn(), sn2: self.code_sn2(), sg: self.code_sg(), sa: self.code_sa(), al: self.code_al(),
             pk: self.code_pk(), ed: self.code_ed(), sv: sv.0, sv13: sv.1, ck: self.code_ck(), pm: self.code_pm(),
             sc: self.code_sc(), ks: self.code_ks(), tp: self.has_tp(),
         }

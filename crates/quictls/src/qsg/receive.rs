@@ -773,6 +773,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(qs_kp_glue(v3c, v));
             assert(SpecQuicServer { stash: v.stash, ..v3c } == v4);
             assert(receive_mid_kp(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3, v3c));
+            lemma_receive_tls(v0, d@, path, now, qs_rand(*r), v, ev@, mid.0, mid.1, mid.2, v3, v3c);
         }
         ev
     }

@@ -153,6 +153,15 @@ pub open spec fn rfc_tls13_only_server_version_abort(x: Seq<SpecExt>) -> bool {
     spec_find(x, EXT_SUPPORTED_VERSIONS) matches Some(d) ==> rfc_versions(d) matches Some(v) && !v.contains(TLS13)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+/// RFC 6066 §3: "The ServerNameList MUST NOT contain more than one name of the same name_type", whatever the version.
+pub open spec fn rfc_any_version_ch_two_host_names_abort(x: Seq<SpecExt>) -> bool {
+    ch_two_hosts(x)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# If a
 //# TLS 1.3 ClientHello is received with any other value in this
@@ -247,6 +256,7 @@ pub open spec fn rfc_server_ch_fields_abort(f: SpecChFields, e: u64) -> bool {
         ||| rfc_any_version_ch_dup_ext_abort(x)
         ||| rfc_server_psk_not_last_abort(x)
         ||| rfc_ch_oid_filters_abort(x)
+        ||| rfc_any_version_ch_two_host_names_abort(x)
         ||| rfc_tls13_ch_compression_abort(x, f.compression)
         ||| rfc_tls13_cookieless_server_cookie_abort(x)
     }

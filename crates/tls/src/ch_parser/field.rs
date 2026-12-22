@@ -580,6 +580,7 @@ pub fn pick(x: &ExtIn, ver: u16, comp_ok: bool, sid_n: u32, Ghost(i): Ghost<ChIn
     if x.ext_bad { Some(ALERT_ILLEGAL_PARAMETER) }
     else if x.sn == 2 || x.sg == 2 || x.sa == 2 || x.al == 2 || x.pk == 2 || x.ed == 2 || x.sv == 2 || x.ck == 2
         || x.pm == 2 || x.sc == 2 || x.ks == 2 { Some(ALERT_DECODE_ERROR) }
+    else if x.sn2 { Some(ALERT_ILLEGAL_PARAMETER) }
     else if ver <= SSL30 { Some(ALERT_PROTOCOL_VERSION) }
     else if x.sv == 0 || !x.sv13 { Some(ALERT_PROTOCOL_VERSION) }
     else if !comp_ok { Some(ALERT_ILLEGAL_PARAMETER) }

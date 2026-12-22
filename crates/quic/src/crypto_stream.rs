@@ -447,14 +447,6 @@ impl CryptoStream {
         rfc_received(self.hist@)
     }
 
-    /// `arrived`'s offsets are `received`'s; `history` is all it reads.
-    pub proof fn lemma_arrived(&self)
-        ensures
-            forall|p: nat| #[trigger] self.arrived().contains_key(p) == self.received(p),
-            self.arrived() == rfc_received(self.history()),
-    {
-    }
-
     /// The next `n` in-order bytes, as `read` hands them over, are those that arrived.
     pub proof fn lemma_read_arrived(&self, n: nat)
         requires

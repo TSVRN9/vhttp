@@ -260,6 +260,7 @@ pub proof fn lemma_accepted_ok(
     ensures
         accepted_ok(d, path, now, r, tp, Some(q), ev),
 {
+    lemma_accept_tls(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accepted_ok);
 }
 

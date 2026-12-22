@@ -545,6 +545,7 @@ mod crates/quictls/src/qsg/mod.rs pub paths ;
 mod crates/quictls/src/qsg/mod.rs pub pipe ;
 mod crates/quictls/src/qsg/mod.rs pub pump ;
 mod crates/quictls/src/qsg/mod.rs pub receive ;
+mod crates/quictls/src/qsg/mod.rs pub rx ;
 mod crates/quictls/src/qsg/mod.rs pub settle ;
 mod crates/quictls/src/qsg/mod.rs pub steps ;
 mod crates/quictls/src/qsg/mod.rs pub tls_step ;

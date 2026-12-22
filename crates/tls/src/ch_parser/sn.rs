@@ -11,6 +11,8 @@ pub struct XSnl {
     pub nm: Ghost<Seq<u8>>,
     pub has_host: bool,
     pub host: Ghost<Option<Seq<u8>>>,
+    /// A second host_name was read whole.
+    pub twice: bool,
     pub d: Ghost<nat>,
     pub bad: bool,
     pub rf: Ghost<Seq<u8>>,
@@ -22,7 +24,7 @@ pub struct XSnl {
 impl View for XSnl {
     type V = SnL;
     open spec fn view(&self) -> SnL {
-        SnL { e: self.e@, nm: self.nm@, host: self.host@, d: self.d@, bad: self.bad, rf: self.rf@, hc: self.hc@ }
+        SnL { e: self.e@, nm: self.nm@, host: self.host@, dup: self.twice, d: self.d@, bad: self.bad, rf: self.rf@, hc: self.hc@ }
     }
 }
 
@@ -33,14 +35,14 @@ impl XSnl {
         &&& self.e@.hv.k == 0 ==> self.e@.lv == vc_init() && self.nm@ == Seq::<u8>::empty()
         &&& self.has_host == (self.host@ is Some)
         &&& self.rf@.len() < u32::MAX
-        &&& self.kc@ == (if self.e@.hv.k >= 1 && self.e@.hv.n == 0 { self.nm@ } else { host_or(self.host@) })
+        &&& self.kc@ == (if self.e@.hv.k >= 1 && self.e@.hv.n == 0 && self.host@ is None { self.nm@ } else { host_or(self.host@) })
     }
 
     pub fn new(Ghost(rf): Ghost<Seq<u8>>) -> (r: XSnl)
         requires rf.len() < u32::MAX,
         ensures r.wf(), r@ == snl_init(rf),
     {
-        XSnl { e: XEc::new(), nm: Ghost(Seq::empty()), has_host: false, host: Ghost(None), d: Ghost(0), bad: false, rf: Ghost(rf), hc: XCm::new(), kc: Ghost(Seq::empty()) }
+        XSnl { e: XEc::new(), nm: Ghost(Seq::empty()), has_host: false, host: Ghost(None), twice: false, d: Ghost(0), bad: false, rf: Ghost(rf), hc: XCm::new(), kc: Ghost(Seq::empty()) }
     }
 
     pub fn ok(&self) -> (r: bool)
@@ -54,7 +56,7 @@ impl XSnl {
         ensures r as nat == if self@.hc.n < u32::MAX as nat { self@.hc.n } else { u32::MAX as nat },
     { self.hc.cnt() }
 
-    /// `snl_step`; the result says `b` is a host_name content byte (CH1's kept copy takes it).
+    /// `snl_step`; the result says `b` is a content byte of the first host_name (CH1's kept copy takes it).
     pub fn step(&mut self, b: u8, ra: Option<u8>) -> (emit: bool)
         requires
             old(self).wf(),
@@ -62,13 +64,14 @@ impl XSnl {
         ensures
             final(self).wf(),
             final(self)@ == snl_step(old(self)@, b),
-            emit == (!old(self).bad && ec_body(old(self)@.e, 1) && old(self)@.e.hv.n == 0 && !final(self).bad),
+            emit == (!old(self).bad && ec_body(old(self)@.e, 1) && old(self)@.e.hv.n == 0 && old(self)@.host is None
+                && !final(self).bad),
             emit ==> final(self).kc@ == old(self).kc@.push(b),
             !emit ==> final(self).kc@ == old(self).kc@,
     {
         if self.bad { return false; }
         let body = self.e.body(1);
-        let host_name = self.e.hv.n == 0;
+        let host_name = self.e.hv.n == 0 && !self.has_host;
         let mut e2 = self.e.dup();
         e2.step(b, 1);
         let ghost nm2 = if body { self.nm@.push(b) } else { self.nm@ };
@@ -79,9 +82,7 @@ impl XSnl {
         }
         let emit = body && host_name;
         let ghost kc2 = if emit { self.kc@.push(b) } else { self.kc@ };
-        if self.e.hv.kis(0) && b == 0 && self.has_host {
-            self.bad = true;
-        } else if e2.hv.kge(1) && e2.hv.n == 0 && e2.lv.kis(2) && e2.lv.n < 1 {
+        if e2.hv.kge(1) && e2.hv.n == 0 && e2.lv.kis(2) && e2.lv.n < 1 {
             self.bad = true;
         } else if e2.done(1) {
             proof {
@@ -90,14 +91,18 @@ impl XSnl {
                 assert(body == ec_body(self.e@, 1));
                 if e2.hv.n == 0 {
                     assert(e2@.lv.n >= 1);
-                    assert(body && host_name);
+                    assert(body && (host_name || self.has_host));
                 } else {
                     assert(!emit);
                 }
             }
             if e2.hv.n == 0 {
-                self.has_host = true;
-                self.host = Ghost(Some(nm2));
+                if self.has_host {
+                    self.twice = true;
+                } else {
+                    self.has_host = true;
+                    self.host = Ghost(Some(nm2));
+                }
             }
             self.d = Ghost(self.d@ + e2.hv.k.val());
             self.e = XEc::new();
@@ -115,7 +120,7 @@ impl XSnl {
             assert(self.e.wf() && self.hc.wf());
             assert(self.e@.hv.k == 0 ==> self.e@.lv == vc_init());
             assert(self.has_host == (self.host@ is Some));
-            assert(self.kc@ == (if self.e@.hv.k >= 1 && self.e@.hv.n == 0 { self.nm@ } else { host_or(self.host@) }));
+            assert(self.kc@ == (if self.e@.hv.k >= 1 && self.e@.hv.n == 0 && self.host@ is None { self.nm@ } else { host_or(self.host@) }));
         }
         emit && !self.bad
     }
@@ -177,6 +182,11 @@ impl XSn {
             if self.l.has_host { 2 } else { 1 }
         } else { 0 }
     }
+
+    pub fn twice(&self) -> (r: bool)
+        requires self.wf(),
+        ensures r == sn_twice(self@),
+    { self.res() != 0 && self.l.twice }
 }
 
 } // verus!
