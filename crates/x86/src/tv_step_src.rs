@@ -99,9 +99,9 @@ pub open spec fn next_of(s: MState, l: u64) -> MState { at_rip(s, wrap(s.rip + l
 
 /// What `finish` promises of one state: writing `v`'s value succeeds, and if that write with the flags `f` that `fl` describes, after
 /// the reads `rd` and `rd2`, is what `i` does, then the step holds.
-pub open spec fn finished(n0: Seq<Node>, m0: MS, n1: Seq<Node>, n2: Seq<Node>, m2: MS, stk: u64, i: Instr, l: u64, dst: Opnd, w: Width,
+pub open spec fn finished(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, n2: Seq<Node>, m2: MS, stk: u64, i: Instr, l: u64, dst: Opnd, w: Width,
     v: usize, fl: SFl, rd: Option<usize>, rd2: Option<usize>, vt: Option<Vec<usize>>, ev: Seq<SL>, q: Rho, lay: Layout, s0: MState, s: MState) -> bool {
-    pre(n0, q, lay, s0, m0, stk, s) ==> {
+    q.gs == gs && facts_ok(n0, q, fs) && pre(n0, q, lay, s0, m0, stk, s) ==> {
         let s1 = next_of(s, l);
         &&& rel(n1, q, lay, s0, m0, stk, s1)
         &&& write_opnd(s1, dst, w, val(n1, q, v), s1.rip) matches Some((s2, wl))
@@ -125,15 +125,15 @@ proof fn lemma_vals_ext(a: Arena, b: Arena, q: Rho, xs: Seq<usize>)
 
 /// The end of a step that writes `v` to `dst`, sets the flags to `fl` and goes on. `a0`: the arena at the step's start.
 #[verifier::spinoff_prover]
-pub fn finish(a: &mut Arena, stk: u64, m: &mut MS, dst: Opnd, w: Width, v: usize, fl: SFl, rd: Option<usize>, rd2: Option<usize>, l: u64,
+pub fn finish(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, dst: Opnd, w: Width, v: usize, fl: SFl, rd: Option<usize>, rd2: Option<usize>, l: u64,
     Ghost(a0): Ghost<Arena>, Ghost(i): Ghost<Instr>, Ghost(vt): Ghost<Option<Vec<usize>>>) -> (r: Option<Vec<SL>>)
     requires
-        old(a).wf(), ext(a0, *old(a)), ms_in(a0.ns@, stk, *old(m)), old(a).has(v), !(w is W16), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+        old(a).wf(), ext(a0, *old(a)), ms_in(a0.ns@, stk, *old(m)), facts_in(a0.ns@, fs@), old(a).has(v), !(w is W16), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
         ad_in(old(a).ns@, rd), ad_in(old(a).ns@, rd2), vt matches Some(t) ==> ids_in(old(a).ns@, t@),
         forall|b: u64| #[trigger] rebased(b, i) == i,
     ensures
         r matches Some(ev) ==> kept(a0, *final(a), stk, *final(m), Go::On, vt, ev@)
-            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(a0.ns@, *old(m), old(a).ns@, final(a).ns@, *final(m), stk,
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(gs@, fs@, a0.ns@, *old(m), old(a).ns@, final(a).ns@, *final(m), stk,
                 i, l, dst, w, v, fl, rd, rd2, vt, ev@, q, lay, s0, s),
 {
     hide(mrel);
@@ -148,8 +148,8 @@ pub fn finish(a: &mut Arena, stk: u64, m: &mut MS, dst: Opnd, w: Width, v: usize
     hide(fl_ok);
     let ghost a1 = *a;
     let ghost m0 = *m;
-    proof { lemma_rel_ext(a0, a1, stk, m0); }
-    let wr = sym_write(a, stk, m, dst, w, v)?;
+    proof { lemma_rel_ext(a0, a1, stk, m0); lemma_facts_ext(a0, a1, fs@); }
+    let wr = crate::tv_step_dst::sym_dst(a, stk, gs, fs, m, dst, w, v)?;
     let ghost m1 = *m;
     m.fl = fl;
     m.pc = m.pc + l;
@@ -162,9 +162,9 @@ pub fn finish(a: &mut Arena, stk: u64, m: &mut MS, dst: Opnd, w: Width, v: usize
     }
     let ev = evs2(rd, rd2, wr, n, Ghost(a.ns@));
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(a0.ns@, m0, a1.ns@, a.ns@, *m, stk,
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] finished(gs@, fs@, a0.ns@, m0, a1.ns@, a.ns@, *m, stk,
             i, l, dst, w, v, fl, rd, rd2, vt, ev@, q, lay, s0, s) by {
-            if pre(a0.ns@, q, lay, s0, m0, stk, s) {
+            if q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && pre(a0.ns@, q, lay, s0, m0, stk, s) {
                 let s1 = next_of(s, l);
                 lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
                 assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));

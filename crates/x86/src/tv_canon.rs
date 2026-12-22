@@ -1,6 +1,9 @@
 //! One term for all orders and groupings of an `|`, a `^` or an `&` (docs/x86/design.md §8.4). Compiled code groups a chain as the registers
 //! suit it. `canon` flattens each chain into its operands, sorts them by their id and folds them again; the low bytes of a chain are the
-//! chain of the low bytes. A sum is collected the same way (`tv_lin::as_sum`). Two terms are compared by it once `simp` found them different (`tv_mx::eq_under`).
+//! chain of the low bytes. A sum is collected the same way, and its carries (`tv_carry`). Two terms are compared by it once `simp` found them different (`tv_mx::eq_under`).
+use crate::tv_carry::{carries, mm_new, Mm};
+#[cfg(verus_keep_ghost)]
+use crate::tv_carry::{lemma_mm_ext, mm_ok};
 use crate::tv_term::*;
 use vstd::prelude::*;
 
@@ -198,9 +201,9 @@ fn is_n(n: u8) -> (r: bool)
 
 /// Puts the operands of the low `n` bytes of `x` into the chain `s`.
 #[verifier::spinoff_prover]
-fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<(usize, usize)>, fuel: u16)
-    requires old(a).wf(), old(a).has(x), all_in(old(a).ns@, old(s)@), chain(op), n == 1 || n == 2 || n == 4 || n == 8, same_ok(old(a).ns@, old(c)@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), all_in(final(a).ns@, final(s)@), more(old(a).ns@, op, old(s)@, final(a).ns@, final(s)@, n, x), same_ok(final(a).ns@, final(c)@),
+fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<(usize, usize)>, fuel: u16, mm: &mut Mm)
+    requires old(a).wf(), old(a).has(x), all_in(old(a).ns@, old(s)@), chain(op), n == 1 || n == 2 || n == 4 || n == 8, same_ok(old(a).ns@, old(c)@), mm_ok(old(a).ns@, *old(mm)),
+    ensures final(a).wf(), ext(*old(a), *final(a)), all_in(final(a).ns@, final(s)@), more(old(a).ns@, op, old(s)@, final(a).ns@, final(s)@, n, x), same_ok(final(a).ns@, final(c)@), mm_ok(final(a).ns@, *final(mm)),
     decreases fuel, 1nat,
 {
     hide(op_val);
@@ -209,9 +212,9 @@ fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<
     if fuel > 0 {
         match a.ns[x] {
             Node::Bin(o, u, v) => if same_op(o, op) {
-                gath(a, op, n, u, s, c, fuel - 1);
+                gath(a, op, n, u, s, c, fuel - 1, mm);
                 let ghost (a1, s1) = (*a, s@);
-                gath(a, op, n, v, s, c, fuel - 1);
+                gath(a, op, n, v, s, c, fuel - 1, mm);
                 proof {
                     lemma_ext_trans(a0, a1, *a);
                     lemma_node_bin(a0, x, op, u, v);
@@ -228,7 +231,7 @@ fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<
             },
             Node::Low(m, u) => if is_n(m) {
                 let k = if n < m { n } else { m };
-                gath(a, op, k, u, s, c, fuel - 1);
+                gath(a, op, k, u, s, c, fuel - 1, mm);
                 proof {
                     assert forall|q: Rho| #[trigger] folded(a.ns@, q, op, s@) == op_val(op, folded(a0.ns@, q, op, s0), (val(a0.ns@, q, x) as nat % bmod(n)) as u64) by { lemma_low_low(n, m, val(a0.ns@, q, u)); }
                 }
@@ -237,12 +240,12 @@ fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<
             _ => {},
         }
     }
-    let y = if fuel == 0 { x } else if n == 8 { canon1(a, x, fuel - 1, c) } else {
+    let y = if fuel == 0 { x } else if n == 8 { canon1(a, x, fuel - 1, c, mm) } else {
         // a chain of another kind: its low bytes are a chain too
         let l = low(a, n, x);
         let ghost a1 = *a;
-        proof { lemma_same_ext(a0, a1, c@); }
-        let y = canon1(a, l, fuel - 1, c);
+        proof { lemma_same_ext(a0, a1, c@); lemma_mm_ext(a0, a1, *mm); }
+        let y = canon1(a, l, fuel - 1, c, mm);
         proof {
             lemma_ext_trans(a0, a1, *a);
             assert forall|q: Rho| #[trigger] val(a.ns@, q, y) as nat % bmod(n) == val(a0.ns@, q, x) as nat % bmod(n) by {
@@ -256,7 +259,7 @@ fn gath(a: &mut Arena, op: Op, n: u8, x: usize, s: &mut Vec<usize>, c: &mut Vec<
     let y = low(a, n, y);
     proof {
         lemma_ext_trans(a0, a1, *a);
-        lemma_same_ext(a1, *a, c@);
+        lemma_same_ext(a1, *a, c@); lemma_mm_ext(a1, *a, *mm);
         assert forall|j: int| 0 <= j < s@.len() implies #[trigger] s@[j] < a.ns@.len() by { assert(s@[j] < a0.ns@.len()); }
     }
     put(a, op, s, y);
@@ -279,7 +282,7 @@ pub open spec fn same_ok(ns: Seq<Node>, c: Seq<(usize, usize)>) -> bool {
 
 pub const CM: usize = 4096;
 
-proof fn lemma_same_ext(a: Arena, b: Arena, c: Seq<(usize, usize)>)
+pub proof fn lemma_same_ext(a: Arena, b: Arena, c: Seq<(usize, usize)>)
     requires ext(a, b), same_ok(a.ns@, c),
     ensures same_ok(b.ns@, c),
 {
@@ -294,16 +297,16 @@ proof fn lemma_same_ext(a: Arena, b: Arena, c: Seq<(usize, usize)>)
 
 pub open spec fn eqv(a: Arena, x: usize, b: Arena, y: usize) -> bool { forall|q: Rho| #[trigger] val(b.ns@, q, y) == val(a.ns@, q, x) }
 
-fn canon1(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
-    requires old(a).wf(), old(a).has(x), same_ok(old(a).ns@, old(c)@),
-    ensures grew(*old(a), *final(a), r), eqv(*old(a), x, *final(a), r), same_ok(final(a).ns@, final(c)@),
+fn canon1(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>, mm: &mut Mm) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), same_ok(old(a).ns@, old(c)@), mm_ok(old(a).ns@, *old(mm)),
+    ensures grew(*old(a), *final(a), r), eqv(*old(a), x, *final(a), r), same_ok(final(a).ns@, final(c)@), mm_ok(final(a).ns@, *final(mm)),
     decreases fuel, 3nat,
 {
     let ghost a0 = *a;
     proof { lemma_ext(a0, a0); }
     let e = c[x % CM];
     if e.0 == x && x != usize::MAX { return e.1; }
-    let r = canon2(a, x, fuel, c);
+    let r = canon2(a, x, fuel, c, mm);
     let ghost c1 = c@;
     c.set(x % CM, (x, r));
     proof {
@@ -358,9 +361,9 @@ fn chain_of(a: &mut Arena, op: Op, s: &Vec<usize>) -> (r: usize)
 }
 
 #[verifier::spinoff_prover]
-fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
-    requires old(a).wf(), old(a).has(x), same_ok(old(a).ns@, old(c)@),
-    ensures grew(*old(a), *final(a), r), eqv(*old(a), x, *final(a), r), same_ok(final(a).ns@, final(c)@),
+fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>, mm: &mut Mm) -> (r: usize)
+    requires old(a).wf(), old(a).has(x), same_ok(old(a).ns@, old(c)@), mm_ok(old(a).ns@, *old(mm)),
+    ensures grew(*old(a), *final(a), r), eqv(*old(a), x, *final(a), r), same_ok(final(a).ns@, final(c)@), mm_ok(final(a).ns@, *final(mm)),
     decreases fuel, 2nat,
 {
     hide(op_val);
@@ -372,12 +375,12 @@ fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r
             proof { lemma_node_bin(a0, x, op, u, v); }
             if matches!(op, Op::Or | Op::Xor | Op::And) {
                 let mut s: Vec<usize> = Vec::new();
-                gath(a, op, 8, x, &mut s, c, fuel);
+                gath(a, op, 8, x, &mut s, c, fuel, mm);
                 let ghost a1 = *a;
                 let r = chain_of(a, op, &s);
                 proof {
                     lemma_ext_trans(a0, a1, *a);
-                    lemma_same_ext(a1, *a, c@);
+                    lemma_same_ext(a1, *a, c@); lemma_mm_ext(a1, *a, *mm);
                     assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) by {
                         let w = val(a0.ns@, q, x);
                         assert(folded(a1.ns@, q, op, s@) == op_val(op, folded(a0.ns@, q, op, Seq::<usize>::empty()), (w as nat % bmod(8)) as u64));
@@ -387,13 +390,14 @@ fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r
                 }
                 return r;
             }
-            let y = canon1(a, u, fuel - 1, c);
+            let y = canon1(a, u, fuel - 1, c, mm);
             let ghost a1 = *a;
-            let z = canon1(a, v, fuel - 1, c);
+            let z = canon1(a, v, fuel - 1, c, mm);
             let ghost a2 = *a;
             let r = bin(a, op, y, z, 8);
             let ghost a3 = *a;
-            let r = crate::tv_lin::as_sum(a, r);
+            proof { lemma_mm_ext(a2, a3, *mm); }
+            let r = carries(a, mm, r);
             proof {
                 lemma_ext_trans(a0, a1, a2);
                 lemma_ext_trans(a0, a2, a3);
@@ -409,12 +413,12 @@ fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r
                 let p = match a.ns[u] { Node::Bin(p, _, _) => p, _ => Op::Eq };
                 if matches!(p, Op::Or | Op::Xor | Op::And) {
                     let mut s: Vec<usize> = Vec::new();
-                    gath(a, p, n, u, &mut s, c, fuel - 1);
+                    gath(a, p, n, u, &mut s, c, fuel - 1, mm);
                     let ghost a1 = *a;
                     let r = chain_of(a, p, &s);
                     proof {
                         lemma_ext_trans(a0, a1, *a);
-                        lemma_same_ext(a1, *a, c@);
+                        lemma_same_ext(a1, *a, c@); lemma_mm_ext(a1, *a, *mm);
                         assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, x) by {
                             assert(folded(a1.ns@, q, p, s@) == op_val(p, folded(a0.ns@, q, p, Seq::<usize>::empty()), (val(a0.ns@, q, u) as nat % bmod(n)) as u64));
                             lemma_ac(p, val(a0.ns@, q, x), 0, 0);
@@ -423,21 +427,22 @@ fn canon2(a: &mut Arena, x: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r
                     return r;
                 }
             }
-            let y = canon1(a, u, fuel - 1, c);
+            let y = canon1(a, u, fuel - 1, c, mm);
             let ghost a1 = *a;
             let r = low(a, n, y);
-            proof { lemma_ext_trans(a0, a1, *a); lemma_same_ext(a1, *a, c@); }
+            proof { lemma_ext_trans(a0, a1, *a); lemma_same_ext(a1, *a, c@); lemma_mm_ext(a1, *a, *mm); }
             r
         },
         _ => x,
     }
 }
 
-/// `x` with every chain in it sorted.
-pub fn canon(a: &mut Arena, x: usize) -> (r: usize)
-    requires old(a).wf(), old(a).has(x),
-    ensures grew(*old(a), *final(a), r), eqv(*old(a), x, *final(a), r),
+/// `x` and `y` with every chain in them sorted and every sum by its representative, the same for both.
+pub fn canon(a: &mut Arena, x: usize, y: usize) -> (r: (usize, usize))
+    requires old(a).wf(), old(a).has(x), old(a).has(y),
+    ensures grew(*old(a), *final(a), r.0), final(a).has(r.1), eqv(*old(a), x, *final(a), r.0), eqv(*old(a), y, *final(a), r.1),
 {
+    let ghost a0 = *a;
     let mut c: Vec<(usize, usize)> = Vec::with_capacity(CM);
     while c.len() < CM
         invariant c.len() <= CM, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,
@@ -445,7 +450,12 @@ pub fn canon(a: &mut Arena, x: usize) -> (r: usize)
     {
         c.push((usize::MAX, 0));
     }
-    canon1(a, x, 2048, &mut c)
+    let mut m = mm_new(a);
+    let u = canon1(a, x, 2048, &mut c, &mut m);
+    let ghost a1 = *a;
+    let v = canon1(a, y, 2048, &mut c, &mut m);
+    proof { lemma_ext_trans(a0, a1, *a); lemma_ext(a0, a1); lemma_ext(a1, *a); }
+    (u, v)
 }
 
 } // verus!

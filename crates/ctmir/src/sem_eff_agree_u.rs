@@ -208,7 +208,8 @@ pub proof fn lemma_term_assert(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, b: Body, 
         },
         oper(m, e, b, mem, f, x) matches Ok(v) ==> np(int_val(v.bs)),
 {
-    hide(oper);
+    hide(oper); hide(at); hide(stop); hide(int_val); hide(ret); hide(place); hide(drop); hide(opers); hide(target_of); hide(call); hide(pick); hide(dec);
+    if let Ok(v) = oper(m, e, b, mem, f, x) { assert(np(int_val(v.bs))) by { reveal(int_val); } }
 }
 
 /// What a completed entry ran.

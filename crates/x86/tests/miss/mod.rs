@@ -16,7 +16,7 @@ pub fn miss(rk: &RK, a: &mut Arena, fs: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v: &SV
         RM::One(n) => Sr::Reg { n, w: m.g[0] },
         RM::Two(n0, o1, _) => Sr::Regs { n0, w0: m.g[0], o1, w1: m.g[2] },
         RM::Area => {
-            let Some(k) = x_area(gs, rk) else { return vec!["no area".into()] };
+            let Some(k) = x_area(gs, rk.slots, rk.z) else { return vec!["no area".into()] };
             let p = intern(a, Node::Var(V_GPR + gs[k].p));
             let r = simp(a, fs, m.g[0], 32);
             if r != p { return vec![format!("rax is {} for the area {}", t(a, r), t(a, p))]; }
@@ -31,9 +31,9 @@ pub fn miss(rk: &RK, a: &mut Arena, fs: &Vec<Fact>, gs: &Vec<Rg>, m: &MS, v: &SV
 fn go(a: &mut Arena, fs: &Vec<Fact>, h: &Sh, v: &SV, s: &Sr, o: usize, out: &mut Vec<String>) {
     if x_holds(a, fs, h, v, s, o) { return; }
     let n = out.len();
-    let at = |a: &mut Arena, k: usize, n: u8| match x_bytes(a, s, k, n) { None => "bytes not known".to_string(), Some(x) => { let x = simp(a, fs, x, 32); let x = x86::tv_canon::canon(a, x); t(a, x) } };
+    let at = |a: &mut Arena, k: usize, n: u8| match x_bytes(a, s, k, n) { None => "bytes not known".to_string(), Some(x) => { let x = simp(a, fs, x, 32); t(a, x) } };
     match (h, v) {
-        (Sh::Int(n, max), SV::Int(x)) => { let y = simp(a, fs, *x, 32); let y = x86::tv_canon::canon(a, y); if let Some(z) = x_bytes(a, s, o, *n) { let z = simp(a, fs, z, 32); let z = x86::tv_canon::canon(a, z); crate::differ(a, z, y); } let w = at(a, o, *n); out.push(format!("{o}/{n} up to {max:x}: machine {w}; MIR {}", t(a, y))) },
+        (Sh::Int(n, max), SV::Int(x)) => { let y = simp(a, fs, *x, 32); if let Some(z) = x_bytes(a, s, o, *n) { let z = simp(a, fs, z, 32); let (z, y) = x86::tv_canon::canon(a, z, y); crate::differ(a, z, y); } let w = at(a, o, *n); out.push(format!("{o}/{n} up to {max:x}: machine {w}; MIR {}", t(a, y))) },
         (Sh::Tup(f), SV::Tup(x)) => for ((d, h), v) in f.iter().zip(x) { go(a, fs, h, v, s, o + d, out); },
         (Sh::Adt(ks), SV::Adt(k, x)) => {
             match &ks[*k].tg {

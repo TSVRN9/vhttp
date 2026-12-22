@@ -532,10 +532,10 @@ fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ends, Vec<Rg>,
 {
     let en = match entry_of(m, tb, r.inst) { Some(en) => en, None => return None };
     let ghost en0 = en;
-    let (a, args, facts, rk, ends, gs) = (en.a, en.args, en.facts, en.rk, en.ends, en.gs);
+    let (a, args, sls, facts, rk, ends, gs) = (en.a, en.args, en.sls, en.facts, en.rk, en.ends, en.gs);
     let mut a = a;
     let ghost a0 = a;
-    let f = match sym_entry(m, tb, r.inst, &mut a, args) { Some(f) => f, None => return None };
+    let f = match sym_entry(m, tb, r.inst, &a, args, sls) { Some(f) => f, None => return None };
     let ghost a1 = a;
     let mut g: Vec<usize> = Vec::new();
     let mut fl: Vec<bool> = Vec::new();
@@ -587,8 +587,7 @@ proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
         c.bb == 0, c.src@.len() == 0, c.m.pc == r.sym, c.m.stk@.len() == 0, c.m.log@.len() == 0, c.m.x@.len() == 0, c.m.g@.len() == 16, sf_in(a1.ns@, c.f),
         c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }),
         forall|i: int, q: Rho| 0 <= i < 16 ==> #[trigger] val(c.a.ns@, q, c.m.g@[i]) == val1(q, reg_var(i)),
-        forall|q: Rho, sl: Seq<Val>| sl.len() == en.args@.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
-            sframe(a1.ns@, q, c.f) == #[trigger] mir_entry(m, r.inst as nat, svals(en.a.ns@, q, en.args@), sl),
+        a1 == en.a, crate::tv_mir_term::entry_of(m, r.inst as nat, en.a, en.args@, en.sls@, c.f),
     ensures cut0_ok(m, r, c),
 {
     lemma_facts_ext(en.a, c.a, en.facts@);

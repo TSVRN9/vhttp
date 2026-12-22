@@ -104,16 +104,15 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
 | Work | Files | Needs |
 |---|---|---|
-| CALL to another row, direct and through a GOT slot: done for callees with a scalar result that write through no reference | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
-| CALL: regions that are a part of the caller's or lie on its stack, exclusive regions, aggregate results, tail jumps, `mem`'s routines | the same | the shapes of phase-x86-tvtypes |
+| CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters: done. Left: `mem`'s routines, tail jumps (`calls.md` §3) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area: done (design §8.5) but for arguments past the sixth register | `tv_layout.rs`, `tv_exact.rs`, `tv_par.rs`, `tv_entry_at.rs`, `tv_ret.rs`, `tv_res.rs`, `tv_fork.rs` | |
-| `Box`, `Vec`, raw pointers, `&mut` to structs, drops: rows over byte memory | `bytes.md` | `eff.rs` |
+| `Box`, `Vec`, raw pointers, drops: rows over byte memory | `bytes.md` | `eff.rs` |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
 | SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
 | Done (design §8.4): DIV, `/` and `%`, LLVM's multiplications for them, shifts of `u128` by a variable and by CL, checked `u128` `*` | `tv_step_div.rs`, `tv_rule_div.rs`, `tv_mir_div.rs`, `tv_step_shcl.rs`, `tv_wide_sh.rs`, `tv_wide_mul.rs` | |
-| `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
-| `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
+| `&mut` parameters and stores outside the stack: done but for stores at an index only bounded | `tv_mem.rs`, `tv_shape.rs`, `tv_mir_loc.rs`, `tv_step_wr.rs`, `tv_step_rmw.rs`, `tv_log.rs`, `tv_entry*.rs`, `tv_ret.rs` | |
+| `eff` rows, over `sem_eff` (`calls.md` §2) | new files | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |
 
 **What the checker takes of the static executable** (`tests/tv_forms.rs` by instruction, every state known, so a refusal is of the form;
@@ -125,8 +124,7 @@ those three either. Of all 798 functions of `.text` it is 793 and 642: the other
 number, for the result area the parameter count) and `len` `One` for a single int. `en_ok` must give `rgs_ok`, so also that an exclusive region is
 writable, off the return address and apart from every other. Initial slots are terms over `Rho::mem`, the entry's memory there. `En::ends` names
 the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok` to derive `exit_rel` from. `SV::Sel` is a value that depends on a term
-(an enum parameter's variant), `SV::Upd` an array with one element replaced. `tv_entry` sets neither regions with `x` nor `ends` yet, and
-`tv_mx::ret_ok` refuses non-empty `ends`.
+(an enum parameter's variant), `SV::Upd` an array with one element replaced.
 
 ## Around the model
 

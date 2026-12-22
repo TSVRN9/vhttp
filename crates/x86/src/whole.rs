@@ -10,16 +10,16 @@
 //! (`runs_exactly`). After a panic the machine may only write to stderr and exit with 101, as the panic handler does (`rt::sys::die`): so a run that goes on
 //! to serve is not excused by a panic, nor by an allocation the placement lets fail.
 #[cfg(verus_keep_ghost)]
-use crate::abi::{off_image, World};
+use crate::abi::off_image;
 #[cfg(verus_keep_ghost)]
 use crate::decode::dec;
 #[cfg(verus_keep_ghost)]
 use crate::eff::{call_in, io_in, io_of};
 use crate::eff::{Io, MirEnv};
 #[cfg(verus_keep_ghost)]
-use crate::eff_abi::{EffRow, Known};
+use crate::ef_begin::{begin_ok, stepped, theorem_begin};
 #[cfg(verus_keep_ghost)]
-use crate::eff_whole::{main_row, theorem_main};
+use crate::ef_sim::{simulated, theorem_main as theorem_sim_main};
 use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::elf::{code_of, loaded};
@@ -41,6 +41,8 @@ use crate::state::{le_bytes, mapped, state_ok, wrap, writable};
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, env_ok, run, step, window};
 use crate::step::{Ctx, Env};
+#[cfg(verus_keep_ghost)]
+use crate::whole_keep::{file_keeps, grows, keeps, theorem_keeps};
 use ctmir::mir::{InstanceDef, MirCrate};
 use ctmir::sem_eff::{EEnv, Mem, OKind, Obj, Place3, AB, EOut, EV};
 #[cfg(verus_keep_ghost)]
@@ -143,12 +145,15 @@ pub open spec fn made(f: MachIo, o: EOut) -> bool {
     }
 }
 
+/// The exchanges `io` are allowed by a run of `rt_start`'s body, of some fuel.
+pub open spec fn some_run(m: MirCrate, i: nat, e: EEnv, at: nat, mode: u64, io: Io) -> bool { exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), io) }
+
 /// With its objects as `pl` says, `rt_start`'s MIR body and the machine make the same exchanges.
 pub open spec fn fits(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, me: MirEnv, pl: Places) -> bool {
     let e = env_of(me, pl);
     &&& honest(pl)
     &&& mem_apart(main_mem(m, e, at))
-    &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n))
+    &&& forall|n: nat| some_run(m, i, e, at, mode, #[trigger] f(n))
     &&& forall|fuel: nat| made(f, #[trigger] main_out(m, i, e, at, mode, fuel))
 }
 
@@ -237,7 +242,7 @@ proof fn lemma_prefix_cons<T>(a: T, p: Seq<T>, q: Seq<T>)
 }
 
 /// More steps only add system calls.
-proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat, m: nat)
+pub proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat, m: nat)
     ensures prefix(run(ctx, e, s, ret, rsp0, k, n).calls, run(ctx, e, s, ret, rsp0, k, n + m).calls),
     decreases n,
 {
@@ -274,7 +279,7 @@ proof fn lemma_prefix_trans<T>(a: Seq<T>, b: Seq<T>, c: Seq<T>)
 }
 
 /// So their exchanges are a prefix too.
-proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
+pub proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
     requires prefix(p, q),
     ensures prefix(io_of(p), io_of(q)),
     decreases q.len(),
@@ -289,6 +294,17 @@ proof fn lemma_io_prefix(p: Seq<(MState, MState)>, q: Seq<(MState, MState)>)
         lemma_io_prefix(p, d);
         assert(io_of(q).take(io_of(d).len() as int) =~= io_of(d));
         lemma_prefix_trans(io_of(p), io_of(d), io_of(q));
+    }
+}
+
+/// More steps only add exchanges.
+pub proof fn lemma_grows(img: Image, x: Start, ret: u64, rsp0: u64)
+    ensures grows(mach_io(img, x, ret, rsp0)),
+{
+    let (f, ctx) = (mach_io(img, x, ret, rsp0), Ctx { fs: x.fs, code: code_of(img, x.base) });
+    assert forall|a: nat, b: nat| a <= b implies prefix(#[trigger] f(a), #[trigger] f(b)) by {
+        lemma_more(ctx, x.e, x.s, ret, rsp0, 0, a, (b - a) as nat);
+        lemma_io_prefix(run(ctx, x.e, x.s, ret, rsp0, 0, a).calls, run(ctx, x.e, x.s, ret, rsp0, 0, b).calls);
     }
 }
 
@@ -346,8 +362,9 @@ proof fn lemma_same_io(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, g: Ma
         }
         let pl = choose|pl: Places| #[trigger] fits(m, i, at, mode, g, me, pl);
         let e = env_of(me, pl);
-        assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), #[trigger] f(n)) by {
+        assert forall|n: nat| some_run(m, i, e, at, mode, #[trigger] f(n)) by {
             assert(prefix(f(n), g(n)));
+            assert(some_run(m, i, e, at, mode, g(n)));
             let fuel = choose|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), g(n));
             lemma_allowed_less(main_out(m, i, e, at, mode, fuel), f(n), g(n));
         }
@@ -438,31 +455,14 @@ proof fn lemma_started_sat(img: Image, t: Boot, stk: nat)
     assert(started(img, t, stk, x));
 }
 
-/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; so too from a row with effects (`eff_whole`); exactly, if the
-/// MIR is defined. And there is a start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
+/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; the row, once its MIR body can begin (`ef_begin::check_begin`) and goes in step with its code (`ef_begin::stepped`); exactly, if the
+/// MIR is defined; and then the file keeps what every run of the MIR keeps. And there is a start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
 pub open spec fn start_right(img: Image, t: Boot) -> bool {
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) ==> runs_as_mir(img, m, t, i, stk)
-    &&& forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) ==>
-        runs_as_mir(img, w.m, t, r.inst as nat, stk)
+    &&& forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk)
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk)
+    &&& forall|m: MirCrate, i: nat, stk: nat, p: spec_fn(Io) -> bool| #[trigger] runs_as_mir(img, m, t, i, stk) && #[trigger] keeps(m, i, p) ==> file_keeps(img, t, stk, p)
     &&& forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(img, t, stk)
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_by_row(img: Image, t: Boot)
-    requires boot_ok(img, t),
-    ensures forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) ==>
-        runs_as_mir(img, w.m, t, r.inst as nat, stk),
-{
-    hide(main_row);
-    hide(main_refines);
-    hide(runs_as_mir);
-    hide(boot_ok);
-    assert forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) implies
-        runs_as_mir(img, w.m, t, r.inst as nat, stk) by {
-        theorem_main(w, t, kn, r, stk);
-        theorem_whole(img, w.m, t, r.inst as nat, stk);
-    }
 }
 
 proof fn lemma_right_whole(img: Image, t: Boot)
@@ -472,11 +472,32 @@ proof fn lemma_right_whole(img: Image, t: Boot)
     assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) implies runs_as_mir(img, m, t, i, stk) by { theorem_whole(img, m, t, i, stk); }
 }
 
+proof fn lemma_right_sim(img: Image, t: Boot)
+    ensures forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk),
+{
+    hide(begin_ok);
+    hide(stepped);
+    hide(simulated);
+    hide(main_refines);
+    assert forall|m: MirCrate, i: nat, stk: nat| begin_ok(m, t, i) && #[trigger] stepped(img, m, t, i, stk) implies main_refines(img, m, t, i, stk) by {
+        theorem_begin(img, m, t, i, stk);
+        theorem_sim_main(img, m, t, i, stk);
+    }
+}
+
 proof fn lemma_right_exact(img: Image, t: Boot)
     ensures forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk),
 {
     assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) implies runs_exactly(img, m, t, i, stk) by {
         theorem_exact(img, m, t, i, stk);
+    }
+}
+
+proof fn lemma_right_keeps(img: Image, t: Boot)
+    ensures forall|m: MirCrate, i: nat, stk: nat, p: spec_fn(Io) -> bool| #[trigger] runs_as_mir(img, m, t, i, stk) && #[trigger] keeps(m, i, p) ==> file_keeps(img, t, stk, p),
+{
+    assert forall|m: MirCrate, i: nat, stk: nat, p: spec_fn(Io) -> bool| #[trigger] runs_as_mir(img, m, t, i, stk) && #[trigger] keeps(m, i, p) implies file_keeps(img, t, stk, p) by {
+        theorem_keeps(img, m, t, i, stk, p);
     }
 }
 
@@ -493,8 +514,9 @@ proof fn lemma_start_right(img: Image, t: Boot)
     ensures start_right(img, t),
 {
     lemma_right_whole(img, t);
-    lemma_by_row(img, t);
+    lemma_right_sim(img, t);
     lemma_right_exact(img, t);
+    lemma_right_keeps(img, t);
     lemma_right_start(img, t);
 }
 

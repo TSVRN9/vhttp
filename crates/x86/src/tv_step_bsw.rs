@@ -257,11 +257,11 @@ proof fn lemma_bsw_exec(fs: u64, w: Width, dst: Opnd, s: MState, u: u64, n: nat,
 }
 
 #[verifier::spinoff_prover]
-pub fn sym_bsw(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<Seq<Fact>>, m: &mut MS, w: Width, dst: Opnd, l: u64)
+pub fn sym_bsw(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, w: Width, dst: Opnd, l: u64)
     -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
     ensures
-        r matches Some((vt, ev)) ==> done_x(gs, fs, *old(a), *old(m), *final(a), *final(m), stk, Instr::Un { op: Unary::Bswap, w, dst }, l as nat, vt, ev@),
+        r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Un { op: Unary::Bswap, w, dst }, l as nat, vt, ev@),
 {
     hide(op_val);
     hide(mrel);
@@ -282,11 +282,11 @@ pub fn sym_bsw(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gh
     let ghost a2 = *a;
     proof { lemma_ext_trans(a0, a1, a2); }
     let fl = m.fl;
-    let ev = finish(a, stk, m, dst, w, v, fl, None, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
+    let ev = finish(a, stk, gs, fs, m, dst, w, v, fl, None, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(a0.ns@, q, fs)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
-            assert(finished(a0.ns@, m0, a2.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, None, None, None, ev@, q, lay, s0, s));
+            assert(finished(gs@, fs@, a0.ns@, m0, a2.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, None, None, None, ev@, q, lay, s0, s));
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));

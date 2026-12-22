@@ -1,5 +1,6 @@
 //! Masks made of a bit (docs/x86/design.md §8.4). For `b` at most 1: `1 - b` and `b ^ 1` are `b == 0`; `b & 1` is `b`; `(b == 0) - 1` and
 //! `(b - 1) ^ -1` are `0 - b`; `0 - (b == 0)` and `(0 - b) ^ -1` are `b - 1`. So each mask has one of the two forms `0 - b` and `b - 1`.
+//! For any `x`, `-1 - x` is `x ^ -1`.
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 use crate::tv_term::*;
@@ -41,6 +42,13 @@ proof fn lemma_masks(b: u64)
     assert(wrap(m - 1) == u64::MAX && wrap(m) == 0 && wrap(-1) == u64::MAX && wrap(0) == 0) by { vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(-1, m, -1, m - 1); }
 }
 
+proof fn lemma_not(b: u64)
+    ensures wrap(u64::MAX - b) == b ^ u64::MAX,
+{
+    assert(sub(0xffff_ffff_ffff_ffff, b) == b ^ 0xffff_ffff_ffff_ffff) by (bit_vector);
+    vstd::arithmetic::div_mod::lemma_small_mod((u64::MAX - b) as nat, 0x1_0000_0000_0000_0000);
+}
+
 pub fn r_bool(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
@@ -65,6 +73,13 @@ pub fn r_bool(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
                     Some(Rw::Bc(Op::Add, b, u64::MAX))
                 },
                 None => None,
+            },
+            Some(u64::MAX) => {
+                proof {
+                    lemma_node_const(*a, x, u64::MAX);
+                    assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Xor, y, u64::MAX)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { reveal(op_val); lemma_not(val(a.ns@, q, y)); }
+                }
+                Some(Rw::Bc(Op::Xor, y, u64::MAX))
             },
             _ => None,
         },
