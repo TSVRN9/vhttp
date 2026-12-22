@@ -444,7 +444,6 @@ none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupport
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
-none quic::conn::timers::rs_lost Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
