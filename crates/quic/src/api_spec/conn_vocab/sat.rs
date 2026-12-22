@@ -415,6 +415,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
     &&& crate::rfc_conn::conn_cids_fresh(z)
+    &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -760,6 +761,16 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_tied(w.za),
 {
     use crate::rfc_conn::*;
+    // Every view has the first one's CRYPTO streams, all empty.
+    assert forall|z: SpecConn| z.crypto == w.zp.crypto implies #[trigger] levels_fresh(crate::conn::rxq_of(z)) by {
+        assert forall|k: PacketKind| (#[trigger] crate::conn::rxq_of(z).crx(k)).wf() && crate::conn::rxq_of(z).crx(k).inserted_frames().len() == 0 by {
+            assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
+        }
+    }
+    assert(levels_fresh(crate::conn::rxq_of(w.zq)) && levels_fresh(crate::conn::rxq_of(w.zo)) && levels_fresh(crate::conn::rxq_of(w.zy)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zs)) && levels_fresh(crate::conn::rxq_of(w.zr)) && levels_fresh(crate::conn::rxq_of(w.ze)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zb)) && levels_fresh(crate::conn::rxq_of(w.zw)) && levels_fresh(crate::conn::rxq_of(w.zt)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zu)));
     lemma_fresh_tied(w.zp);
     lemma_fresh_tied(w.zq);
     lemma_fresh_tied(w.zo);

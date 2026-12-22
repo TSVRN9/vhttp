@@ -405,16 +405,20 @@ impl Connection {
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
     {
-        c0.lemma_cids_ok();
+        c0.lemma_rx_ok();
     }
 
-    /// `wf` of both records of connection IDs, over the view.
-    pub proof fn lemma_cids_ok(&self)
+    /// `wf` of both records of connection IDs and of the CRYPTO streams, over the view.
+    pub proof fn lemma_rx_ok(&self)
         requires
             self.wf(),
         ensures
             conn_cids_ok(self.view_spec()),
+            conn_crx_ok(self.view_spec()),
+            // Completion discarded both handshake levels (RFC 9001 §4.9).
+            self.view_spec().live.complete ==> !self.view_spec().live.live_i && !self.view_spec().live.live_h,
     {
+        reveal(crate::crx::crx_ok);
         reveal(parts::wf_parts);
         reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();

@@ -585,6 +585,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            conn_ins_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_crypto_read(old(self).view_spec(), final(self).view_spec()),
             conn_close_kept(old(self).view_spec(), final(self).view_spec()),
@@ -611,6 +612,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            conn_ins_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
             Self::backlog_step_ensures_b(*old(self), *final(self)),
@@ -639,7 +641,7 @@ impl Connection {
                 Connection::lemma_rec_step_w(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); self.lemma_cids_ok(); o_rk.lemma_cids_ok(); }
+        proof { lemma_rs_kept_view(o_rk, *self); self.lemma_rx_ok(); o_rk.lemma_rx_ok(); }
         r_rk
     }
 
@@ -854,6 +856,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            Connection::ins_kept(*old(self), *final(self)),
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
@@ -959,6 +962,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            Connection::ins_kept(*old(self), *final(self)),
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
@@ -1002,6 +1006,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_bstep(),
         ensures
+            Connection::ins_kept(*old(self), *final(self)),
             // The frame (G2): the delivery, the teardown and the recovery pump's fields only.
             *final(self) == (Connection {
                 streams: final(self).streams,
@@ -1121,6 +1126,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= B_PUMP,
         ensures
+            Connection::ins_kept(*old(self), *final(self)),
             // The frame (G2): only the CRYPTO teardown slots and `dead` move.
             *final(self) == (Connection {
                 crx_i: final(self).crx_i,
@@ -1183,6 +1189,7 @@ impl Connection {
             old(bud).n() >= B_PUMP,
             old(self).crx_i.td_nodes() > 0 || old(self).crx_h.td_nodes() > 0 || old(self).crx_1.td_nodes() > 0,
         ensures
+            Connection::ins_kept(*old(self), *final(self)),
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(

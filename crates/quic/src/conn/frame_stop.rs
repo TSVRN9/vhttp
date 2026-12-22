@@ -34,6 +34,9 @@ pub ghost struct RxQ {
     pub crx_i: CryptoStream,
     pub crx_h: CryptoStream,
     pub crx_1: CryptoStream,
+    /// Initial and Handshake not discarded (RFC 9001 §4.9).
+    pub live_i: bool,
+    pub live_h: bool,
     pub streams: Option<Streams>,
     pub local_cids: LocalCids,
     pub peer_cids: PeerCids,
@@ -56,6 +59,15 @@ impl RxQ {
             PacketKind::OneRtt => self.crx_1,
         }
     }
+
+    /// Frames of level `k` may still come.
+    pub open spec fn opens(self, k: PacketKind) -> bool {
+        match k {
+            PacketKind::Initial => self.live_i,
+            PacketKind::Handshake => self.live_h,
+            PacketKind::OneRtt => true,
+        }
+    }
 }
 
 /// `RxQ` of a connection's view.
@@ -67,6 +79,8 @@ pub open spec fn rxq_of(v: SpecConn) -> RxQ {
         crx_i: v.crypto.crx_i,
         crx_h: v.crypto.crx_h,
         crx_1: v.crypto.crx_1,
+        live_i: v.live.live_i,
+        live_h: v.live.live_h,
         streams: v.streams.streams,
         local_cids: v.cids.local_cids,
         peer_cids: v.cids.peer_cids,
@@ -193,11 +207,28 @@ pub open spec fn frame_stop(q: RxQ, k: PacketKind, dcid: Seq<u8>, f: SpecFrame) 
 
 /// The CRYPTO frame at `offset` joins those received, unless it is empty or all of it was read before.
 pub open spec fn crypto_moves(s: CryptoStream, offset: u64, data: Seq<u8>, s2: CryptoStream) -> bool {
-    if offset + data.len() <= s.base_spec() || data.len() == 0 {
+    &&& s2.wf()
+    &&& if offset + data.len() <= s.base_spec() || data.len() == 0 {
         s2 == s
     } else {
         s2.inserted_frames() == s.inserted_frames().push((offset as nat, data)) && s2.base_spec() == s.base_spec()
     }
+}
+
+/// No CRYPTO frame received at any level: TLS may have read, and a teardown slot been freed.
+pub open spec fn conn_ins_kept(o: SpecConn, c: SpecConn) -> bool {
+    &&& c.crypto.crx_i.inserted_frames() == o.crypto.crx_i.inserted_frames()
+    &&& c.crypto.crx_h.inserted_frames() == o.crypto.crx_h.inserted_frames()
+    &&& c.crypto.crx_1.inserted_frames() == o.crypto.crx_1.inserted_frames()
+}
+
+pub open spec fn conn_crx_ok(v: SpecConn) -> bool {
+    v.crypto.crx_i.wf() && v.crypto.crx_h.wf() && v.crypto.crx_1.wf()
+}
+
+/// A CRYPTO frame is refused only past §7.5's floor.
+pub open spec fn past_floor(q: RxQ, k: PacketKind, f: SpecFrame) -> bool {
+    f matches SpecFrame::Crypto { offset, data } ==> crate::crypto_stream::crypto_floor_exceeded(q.crx(k), offset, data)
 }
 
 /// A STREAM-layer frame `f` that broke no rule: its stream takes it, no other receives anything, and no limit we sent
@@ -264,6 +295,7 @@ pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFr
     &&& frames_run(q, k, dcid, fs.take(n), m)
     &&& frame_stop(m, k, dcid, fs[n]) == x
     &&& crate::frame::frame_wf(fs[n])
+    &&& x is Some ==> past_floor(m, k, fs[n])
     &&& x is None ==> fs[n] is ConnectionClose || fs[n] is NewConnectionId
 }
 
@@ -309,7 +341,8 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
 /// What the end of a packet of kind `k` leaves of `q`: migration may change the connection IDs in use, and a client's
 /// first Handshake packet discards the Initial level (RFC 9001 §4.9.1), whose CRYPTO stream then judges nothing.
 pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
-    &&& q2 == (RxQ { local_cids: q2.local_cids, peer_cids: q2.peer_cids, crx_i: if k is Handshake { q2.crx_i } else { q.crx_i }, ..q })
+    &&& q2 == (RxQ { local_cids: q2.local_cids, peer_cids: q2.peer_cids, crx_i: q2.crx_i, live_i: q2.live_i, ..q })
+    &&& q2.crx_i == q.crx_i && q2.live_i == q.live_i || k is Handshake && !q2.live_i
     &&& local_moves(q.local_cids, q2.local_cids)
     &&& peer_uses(q.peer_cids, q2.peer_cids)
 }
@@ -481,6 +514,8 @@ impl Connection {
             crx_i: self.crx_i,
             crx_h: self.crx_h,
             crx_1: self.crx_1,
+            live_i: self.live_i,
+            live_h: self.live_h,
             streams: self.streams,
             local_cids: self.local_cids,
             peer_cids: self.peer_cids,
@@ -492,6 +527,13 @@ impl Connection {
         ensures
             rxq_of(self.view_spec()) == self.rxq(),
     {
+    }
+
+    /// `conn_ins_kept` of the connection.
+    pub(super) open(super) spec fn ins_kept(o: Connection, c: Connection) -> bool {
+        &&& c.crx_i.inserted_frames() == o.crx_i.inserted_frames()
+        &&& c.crx_h.inserted_frames() == o.crx_h.inserted_frames()
+        &&& c.crx_1.inserted_frames() == o.crx_1.inserted_frames()
     }
 
     /// An op on the paths and the peer's connection IDs: the CRYPTO received and the CIDs issued are left alone.
@@ -510,6 +552,7 @@ impl Connection {
         &&& crate::frame::frame_wf(f)
         // An error's close is the caller's, unless the frame's own handler made it.
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
+        &&& r is Err ==> past_floor(o.rxq(), k, f)
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
         &&& r is Ok && !(c.phase_spec() is Open) ==> f is ConnectionClose || f is NewConnectionId
     }
@@ -539,6 +582,7 @@ impl Connection {
             r is Ok ==> c == (Connection { crx_i: c.crx_i, crx_h: c.crx_h, crx_1: c.crx_1, ..o }) && crypto_moves(o.rxq().crx(k), offset, data, c.rxq().crx(k))
                 && (forall|j: PacketKind| j != k ==> #[trigger] c.rxq().crx(j) == o.rxq().crx(j)),
             r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing,
+            r is Err ==> crate::crypto_stream::crypto_floor_exceeded(o.crx_spec(k), offset, data),
             r is Ok ==> c.phase_spec() is Open,
         ensures
             forall|d: Seq<u8>| #[trigger] Connection::frame_judged(o, c, k, d, SpecFrame::Crypto { offset, data }, r),

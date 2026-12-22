@@ -422,6 +422,7 @@ mod crates/quic/src/lib.rs pub recv_stream ;
 mod crates/quic/src/lib.rs pub rfc_cids ;
 mod crates/quic/src/lib.rs pub rfc_close ;
 mod crates/quic/src/lib.rs pub rfc_conn ;
+mod crates/quic/src/lib.rs pub rfc_crypto ;
 mod crates/quic/src/lib.rs pub ring ;
 mod crates/quic/src/lib.rs pub route ;
 mod crates/quic/src/lib.rs pub send_stream ;

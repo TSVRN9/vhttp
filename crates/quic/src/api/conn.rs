@@ -1324,6 +1324,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
             assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         }
+        assert(crate::rfc_conn::levels_fresh(crate::conn::rxq_of(zp)));
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));

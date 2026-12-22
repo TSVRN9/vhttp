@@ -59,6 +59,7 @@ impl Connection {
     /// What every op of `on_datagram`'s chain keeps: the clock, and the fields of ConnApi's `frame_on_datagram`
     /// (`dgram_frame`), among them the peer's parameters (QC6-LIFT's max_ack_delay) and the handshake path.
     pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
+        &&& c.ids == o.ids
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.hs_dl == o.hs_dl
