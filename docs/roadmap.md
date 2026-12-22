@@ -129,6 +129,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-neverstuck | Typed roots never get Stuck in the cost evaluator (`typed_x`); calls with no return target run their operands and callee | merged | 8 | edb55992 |
 | cl-budget | Every shipped fn that takes the Budget is a cost root with a pinned verdict (3 unpaid, capped); `label_1` in place of the HKDF label buffers | merged | 8 | 6e5fe7a7 |
 | cl-turnaround | `scripts/prepush.sh` and `scripts/cloud-setup.sh`: a cloud session runs the merge checks itself before it pushes | merged | 8 | 5a7468b1 |
+| cl-pollmerge | `poll_transmit` terminates (cl-pollterm) and the burst limit resets when nothing is in flight or a timer fires (cl-burst); sc-cf-poll-termination and aud-s4 closed; the exec-callers gate | merged | 8 | 86b14ab3 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
