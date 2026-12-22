@@ -1,7 +1,7 @@
 //! Runs `tv_mir` over a shipped dump: every path of `varint_len` and its callees, printing what is refused.
 //! `TV_MIR_DUMP=<mir-wire.json> cargo test -p x86 --test tv_mir -- --nocapture`; `TV_MIR_MANIFEST` overrides the policy.
 //! Skipped when the variable is unset or the file is missing.
-//! With `TV_MIR_BIN=<the release os binary that has `varint_len`>` as well, `tv_entry` accepts it; a call is found once the
+//! With `TV_OS=<the release os binary that has `varint_len`>` as well, `tv_entry` accepts it; a call is found once the
 //! glibc relocations are dropped.
 use ctmir::eval_tab::{tabs, t_int_ty, Tabs};
 use ctmir::json::parse;
@@ -140,7 +140,7 @@ fn opn(op: x86::tv_term::Op) -> &'static str {
 
 #[test]
 fn varint_len_entry() {
-    let (Ok(path), Ok(bin)) = (std::env::var("TV_MIR_DUMP"), std::env::var("TV_MIR_BIN")) else { return };
+    let (Ok(path), Ok(bin)) = (std::env::var("TV_MIR_DUMP"), std::env::var("TV_OS")) else { return };
     let (Ok(bytes), Ok(elf)) = (std::fs::read(&path), std::fs::read(&bin)) else { return };
     let man = std::env::var("TV_MIR_MANIFEST")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt").into());
@@ -189,7 +189,7 @@ fn load_be64_paths() {
     assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.n, en.rk.slots), (2, 0, 1, 8, 2));
     let g = en.gs[0];
     assert!((g.arg, g.p, g.w) == (0, 7, 1) && matches!(g.len, RLen::Reg(6)));
-    let Ok(bin) = std::env::var("TV_MIR_BIN") else { return };
+    let Ok(bin) = std::env::var("TV_OS") else { return };
     let Ok(elf) = std::fs::read(&bin) else { return };
     let mut img = read_image(&elf).expect("image");
     img.rels.retain(|r| r.kind == RelKind::Relative);

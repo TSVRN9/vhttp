@@ -105,24 +105,6 @@ proof fn lemma_meets_ext(a: Arena, b: Arena, z: Fix, cx: Cx, cuts: Seq<Cut>, q: 
     }
 }
 
-/// From `m` over the smaller arena, and to a larger.
-proof fn lemma_att_ext(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, m: MS, t: MT, w: PT)
-    requires
-        ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), ms_in(a0.ns@, cx.stk, m), mt_in(a2.ns@, t), pt_in(a2.ns@, w),
-        att_right(cx, cuts, a1.ns@, facts, m, t, a2.ns@, w),
-    ensures att_right(cx, cuts, a0.ns@, facts, m, t, a3.ns@, w),
-{
-    hide(meets);
-    lemma_facts_ext(a0, a1, facts);
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && facts_ok(a0.ns@, q, facts) && #[trigger] msim(a0.ns@, q, lay, s0, m, s)
-        implies pleaf(a3.ns@, q, w).0 == mend(a3.ns@, q, t).0 && meets(z, cx, cuts, a3.ns@, q, lay, s0, mend(a3.ns@, q, t).1, pleaf(a3.ns@, q, w).1, s) by {
-        lemma_mrel_ext(a0, a1, cx.stk, m, q, lay, s0, s);
-        assert(msim(a1.ns@, q, lay, s0, m, s));
-        assert(facts_ok(a1.ns@, q, facts));
-        lemma_meets_ext(a2, a3, z, cx, cuts, q, lay, s0, t, w, s);
-    }
-}
-
 proof fn lemma_att_leaf(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>, m: MS, g: SF, at: Option<usize>, t: MT, n1: Seq<Node>, x: XT)
     requires mx_right(cx, cuts, n0, facts, m, g, at, n1, x), t == (match at { Some(bb) => MT::At(bb, g), None => MT::Ret(g) }),
     ensures att_right(cx, cuts, n0, facts, m, t, n1, PT::X(x)),

@@ -571,22 +571,6 @@ pub proof fn lemma_ok_ext(m: MirCrate, pol: Policy, b: Body, a1: Arena, a2: Aren
     }
 }
 
-/// A claim over `a1` to `a2`, as one over `a0` to `a3`.
-proof fn lemma_mt_right_ext(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT, lt: bool)
-    requires ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a2.ns@, t), mt_right(m, pol, b, bb, a1.ns@, facts, f, a2.ns@, t, lt),
-    ensures mt_right(m, pol, b, bb, a0.ns@, facts, f, a3.ns@, t, lt),
-{
-    hide(mt_ok);
-    lemma_facts_ext(a0, a1, facts);
-    lemma_sframe_ext(a0, a1, f);
-    assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
-        mt_ok(m, pol, b, a3.ns@, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f), fuel), fuel, lt) by {
-        assert(facts_ok(a1.ns@, q, facts));
-        assert(sframe(a1.ns@, q, f) == sframe(a0.ns@, q, f));
-        lemma_ok_ext(m, pol, b, a2, a3, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(a1.ns@, q, f), fuel), fuel, lt);
-    }
-}
-
 proof fn lemma_sw_right_ext(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64, usize)>, other: usize, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT)
     requires
         ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), d < a0.ns@.len(), mt_in(a2.ns@, t),

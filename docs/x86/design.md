@@ -290,14 +290,19 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 - **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
   reachable from the entry point lies in an accepted row or a byte routine.
 
+**Accepted so far**, on the bytes of the shipped binary: `wire::varint::varint_len`, `crypto::bignum::ct_mask` and
+`crypto::mont::load_be64`, the read under every P-256 conversion, each with a leakage function of public words and the MIR trace.
+
 ### 8.1 What the checker refuses
 
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
 - **Types with no layout row.** `tests/tv_survey.rs` looks at the functions of `wire`, `crypto`, `h3`, `quic`, `tls` and `os` that are symbols of
   their own: 253 have a signature that is not integers only, and 210 of those have a type whose layout is in none of the dumps.
-- **CALL**, direct and through the GOT; jump tables; SSE; ADC, SBB, DIV; reads of the image's constants.
-- **MIR**: 128-bit integers, DIV and REM, `&mut` and by-value aggregates as parameters, results that are not one integer, writes through references.
+- **CALL**, direct and through the GOT, unless only panicking paths reach it; jump tables; SSE; ADC, SBB, DIV; reads of the image's constants.
+- **MIR**: 128-bit integers, DIV and REM, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
+  references to slices and arrays of integers.
+- Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
 

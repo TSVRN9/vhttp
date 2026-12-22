@@ -936,11 +936,10 @@ impl Harness {
 
 #[test]
 fn step_x_matches_the_cpu() {
-    let start = std::time::Instant::now();
     let ro = setup();
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let encs = enumerate(&mut rng);
-    eprintln!("enumerated: {} encodings in {:?}", encs.len(), start.elapsed());
+    eprintln!("enumerated: {} encodings", encs.len());
     let flags = Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None };
     let model = XState { rip: AT, gpr: [0; 16], xmm: [0; 16], flags, df: false, base: WIN, mem: vec![0; WLEN], wlo: 0, whi: PAGE };
     let pool: Vec<u8> = (0..1 << 16).map(|_| rng.next() as u8).collect();
@@ -964,8 +963,8 @@ fn step_x_matches_the_cpu() {
     }
 
     let t = &h.tally;
-    eprintln!("{} cases over {} forms: {} compared, {} fault on both sides, {:?}", t.cases, by_key.len(), t.compared,
-        t.both_fault, start.elapsed());
+    eprintln!("{} cases over {} forms: {} compared, {} fault on both sides", t.cases, by_key.len(), t.compared,
+        t.both_fault);
     eprintln!("divisions compared by form: {:?}", t.divided);
     let idle: Vec<_> = by_key.keys().filter(|f| !t.forms.contains(*f)).collect();
     eprintln!("forms decoded and never compared: {idle:?}");
