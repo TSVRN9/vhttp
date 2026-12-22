@@ -103,7 +103,7 @@ none <quic::route::table::RouteTable as quic::api::route::RouteApi>::lookup Unsu
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::new Unsupported
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::remove_conn Unsupported
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::reset_owner Unsupported
-none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unsupported
+none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unresolved
 none <tls::recorded::TlsServer<'_> as tls::api::TlsApi<'_>>::new Unsupported
 none <tls::recorded::TlsServer<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
 none byteq::arena::Arena::push_b Unsupported
@@ -258,6 +258,10 @@ none quic::ack_track::RecvPns::on_packet_b Unresolved
 none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
+none quic::api_spec::evict::sat_conn_evicts Unresolved
+none quic::cid::PeerCids::evict_cid Unsupported
+none quic::cid::PeerCids::evict_entry Unsupported
+none quic::cid_evict::EvictedCids::retire Unsupported
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved
@@ -385,7 +389,9 @@ none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
+none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
+none quic::conn::timers::rs_pto_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unsupported
@@ -481,6 +487,7 @@ none quic::key_phase::ack_has Unresolved
 none quic::key_phase::acks_through_e Unresolved
 none quic::key_phase::seal_into Unsupported
 none quic::path::Paths::evict_at Unresolved
+none quic::path::Paths::replace_path Unsupported
 none quic::pipeline::accept_datagram_b Unsupported
 none quic::pipeline::open_first_b Unsupported
 none quic::pipeline::open_for_b Unsupported
@@ -730,6 +737,13 @@ none quic::tp_ids::Words::set Unsupported
 none quictls::keys::initial_keys_b UnpaidCycle
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved
+none shell::handler::answer Unresolved
+none shell::handler::authority_covered Unresolved
+none shell::handler::method_known Unresolved
+none shell::handler::method_served Unresolved
+none shell::handler::name_is Unresolved
+none shell::handler::precondition Unresolved
+none shell::handler::value_is Unresolved
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved
