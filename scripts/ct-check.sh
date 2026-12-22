@@ -348,20 +348,23 @@ xi=$ct/expected-budget-inst.txt
 budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p'; }
 { echo 'translate-crate verus_builtin'; budget_roots < "$xb"; } > "$b/manifest.txt"
 [ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
-# each dump's manifest: the items' roots (the binary has none of its own) and that dump's instances
+# each dump's manifest: the items' roots and that dump's instances
 bc='byteq wire h3 quic quictls tls shell os-bin'
 for c in $bc; do
-    case $c in
-        os-bin) echo 'translate-crate verus_builtin' ;;
-        *) cat "$b/manifest.txt" ;;
-    esac > "$b/manifest-$c.txt"
+    cp "$b/manifest.txt" "$b/manifest-$c.txt"
     sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
 done
 [ "$(for c in $bc; do sed -n "s/^$c //p" "$xi"; done | budget_roots | wc -l)" -eq "$(wc -l < "$xi")" ] || fail "expected-budget-inst.txt: a line is neither 'DUMP cost-rel NAME' nor 'DUMP none NAME KIND'"
+# The callees off the Budget whose steps their callers tick (counted-budget.txt), for ctmir::paid_loops; a line that names no fn
+# of a dump is stale.
+cb=$ct/counted-budget.txt
+sed -n 's/^counted //p' "$cb" | while read -r k; do
+    grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
+done
 # one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
 for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest-$c.txt" &
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0
