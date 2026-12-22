@@ -105,9 +105,10 @@ pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
     }
 }
 
+/// A store of a sized value; a place with metadata is unsized.
 pub open spec fn set(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>) -> Result<Mem, Er> {
     match szal(m, pl.ty) {
-        Some((n, al)) => if bs.len() != n { Err(Er::Unsup) } else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else {
+        Some((n, al)) => if bs.len() != n || pl.meta is Some { Err(Er::Unsup) } else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else {
             match store(e.strict, mem, pl.p, bs, al) {
                 Ok(m1) => if e.strict && !gd_ok(m, m1, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { Ok(m1) },
                 Err(r) => Err(r),
@@ -183,11 +184,21 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
 
 pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
 
+pub open spec fn is_union(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Union }
+
 /// A type whose fields are reached without a variant: a tuple, a closure or a struct.
 pub open spec fn one_var(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Adt ==> adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Struct) }
 
 /// A place without metadata is of a sized type.
 pub open spec fn thin_ok(m: MirCrate, pl: Pl) -> bool { pl.meta is None ==> szal(m, pl.ty) is Some }
+
+/// The layout has no room for variant `k`: another is its only inhabited one, or none is. No value is of that variant
+/// (Reference, "Behavior considered undefined": an invalid value, such as one of an uninhabited type).
+pub open spec fn absent(l: LayoutShape, k: nat) -> bool { match l.variants { VariantsShape::Single { index } => index != k, VariantsShape::Empty => true, _ => false } }
+
+/// A field of layout `fl` in a packed struct of layout `l` may be at an address its own type is not aligned to. An access
+/// through the field needs only the struct's alignment, which a place does not carry: no meaning, and not a misaligned one.
+pub open spec fn packed(l: LayoutShape, fl: LayoutShape) -> bool { fl.abi_align > l.abi_align }
 
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
@@ -197,21 +208,22 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
             let off = match pl.var {
                 Some(k) => match var_offs(l, k) { Some(os) => off_at(os, i), None => None },
                 None => match l.fields {
-                    FieldsShape::Union(_) => Some(0nat),
+                    FieldsShape::Union(_) => if is_union(m, pl.ty) { Some(0nat) } else { None },
                     // an enum's fields are reached through a variant
                     FieldsShape::Arbitrary { .. } => if !one_var(m, pl.ty) || !(l.variants is Single) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
                     _ => None,
                 },
             };
             match (off, layout(m, ft)) {
-                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
+                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) || packed(l, fl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
                     Ok((_, al)) => match shift(mem, match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p }, round(o, al) as int) {
                         Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None }),
                         Err(r) => Err(r),
                     },
                     Err(r) => Err(r),
                 } },
-                _ => Err(Er::Unsup),
+                // a field of a variant no value holds
+                _ => Err(if pl.var matches Some(k) && absent(l, k) { Er::Ub(Uk::Invalid) } else { Er::Unsup }),
             }
         },
         None => Err(Er::Unsup),
@@ -248,13 +260,21 @@ pub open spec fn pl_active(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<nat
     }
 }
 
+/// The value of type `q` that `p` points to lies in a live object (checked under `strict` when a pointer is followed).
+pub open spec fn covers(m: MirCrate, mem: Mem, q: Ty, p: PV, meta: Option<PV>) -> bool {
+    dsz(m, mem, q, meta, tfuel(m)) matches Ok((n, _)) && (n > 0 ==> target(mem, p, n) is Some)
+}
+
 /// One projection. Pointer arithmetic is in bounds (`shift`); `Index` past the end is undefined, as rustc's check before
 /// it has failed.
 pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, pe: ProjectionElem) -> Result<Pl, Er> {
     match pe {
         ProjectionElem::Deref => match pointee(m, pl.ty) {
             Some(q) => match get(m, e, mem, pl) {
-                Ok(v) => match split_ptr(v.bs) { Ok((p, meta)) => Ok(Pl { p, meta, ty: q, var: None }), Err(r) => Err(r) },
+                Ok(v) => match split_ptr(v.bs) {
+                    Ok((p, meta)) => if e.strict && !covers(m, mem, q, p, meta) { Err(Er::Ub(Uk::Pointer)) } else { Ok(Pl { p, meta, ty: q, var: None }) },
+                    Err(r) => Err(r),
+                },
                 Err(r) => Err(r),
             },
             None => Err(Er::Unsup),
@@ -335,6 +355,12 @@ pub open spec fn const_ev(m: MirCrate, e: EEnv, c: ConstOperand) -> Result<EV, E
     }
 }
 
+/// `bool`'s row in `tys`.
+pub open spec fn bool_ty(m: MirCrate) -> Option<Ty> { match find(m.tys@, |r: TyRow| r.kind == TyKind::RigidTy(RigidTy::Bool)) { Some(k) => Some(m.tys@[k as int].id), None => None } }
+
+/// `RuntimeChecks::UbChecks`.
+pub open spec fn ub_checks(j: Json) -> bool { j matches Json::Str(s) && s@ == b"UbChecks"@ }
+
 /// `Copy` and `Move` both read the place; a moved-from place keeps its bytes. `RuntimeChecks(UbChecks)` is false: the
 /// shipped build has no debug assertions.
 pub open spec fn oper(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Operand) -> Result<EV, Er> {
@@ -342,6 +368,7 @@ pub open spec fn oper(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Opera
         Operand::Copy(p) => match place(m, e, b, mem, fr, p) { Ok(pl) => get(m, e, mem, pl), Err(r) => Err(r) },
         Operand::Move(p) => match place(m, e, b, mem, fr, p) { Ok(pl) => get(m, e, mem, pl), Err(r) => Err(r) },
         Operand::Constant(c) => const_ev(m, e, c),
+        Operand::RuntimeChecks(j) => match bool_ty(m) { Some(t) => if ub_checks(j) { Ok(EV { ty: t, bs: enc(0, 1, None) }) } else { Err(Er::Unsup) }, None => Err(Er::Unsup) },
         _ => Err(Er::Unsup),
     }
 }
@@ -431,10 +458,13 @@ pub open spec fn rchecked(m: MirCrate, op: BinOp, x: EV, y: EV, dt: Ty) -> Resul
     }
 }
 
-/// `dt` is `(t, bool)`.
+/// `dt` is `(t, bool)`, and the dump has a layout of its `bool`.
 pub open spec fn pair_of(m: MirCrate, dt: Ty, t: Ty) -> bool {
-    rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool)
+    rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool) && szal(m, ts@[1]) is Some
 }
+
+/// A slice or `str`: its metadata is a length.
+pub open spec fn has_len(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Slice || rigid(m, t)->Some_0 is Str) }
 
 pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>, Er> {
     match op {
@@ -449,7 +479,8 @@ pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>,
             _ => Err(Er::Unsup),
         },
         // the metadata: a length, a vtable, or `()` of a thin pointer
-        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
+        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if has_len(m, pointee(m, x.ty)->Some_0) && !(x.bs.len() == 16 && prim(m, dt) == Some(CTy::Usize)) { Err(Er::Unsup) }
+            else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
             else if x.bs.len() == 8 { Ok(seq![]) } else { Err(Er::Unsup) },
         UnOp::Unknown(_) => Err(Er::Unsup),
     }
@@ -555,12 +586,12 @@ pub open spec fn typed(m: MirCrate, t: Ty, k: nat, vs: Seq<EV>) -> bool {
     fld_tys(m, t, k) matches Some(ts) && ts.len() == vs.len() && forall|i: int| 0 <= i < vs.len() ==> (#[trigger] vs[i]).ty == ts[i]
 }
 
-/// `dt` is a type of `ak`'s kind.
+/// `dt` is a type of `ak`'s kind; a union's one field is named (`act`).
 pub open spec fn agg_of(m: MirCrate, ak: AggregateKind, dt: Ty) -> bool {
     match rigid(m, dt) {
         Some(RigidTy::Tuple(_)) => ak is Tuple,
         Some(RigidTy::Closure(_, _)) => ak is Closure,
-        Some(RigidTy::Adt(_, _)) => ak is Adt,
+        Some(RigidTy::Adt(_, _)) => ak is Adt && !is_union(m, dt),
         _ => false,
     }
 }
@@ -583,7 +614,7 @@ pub open spec fn ragg(m: MirCrate, ak: AggregateKind, vs: Seq<EV>, dt: Ty) -> Re
                     Some(os) => if os.len() == vs.len() && typed(m, dt, k as nat, vs) && agg_of(m, ak, dt) {
                         match build(os, vs, n, vs.len()) { Ok(x) => set_tag(m, dt, k as nat, x), Err(r) => Err(r) }
                     } else { Err(Er::Unsup) },
-                    None => Err(Er::Unsup),
+                    None => if absent(l, k as nat) { Err(Er::Ub(Uk::Invalid)) } else { Err(Er::Unsup) },
                 },
             },
             AggregateKind::RawPtr(_, _) => if vs.len() == 2 && vs[0].bs.len() == 8 && 8 + vs[1].bs.len() == n { Ok(vs[0].bs + vs[1].bs) } else { Err(Er::Unsup) },
@@ -608,7 +639,7 @@ pub open spec fn build_arr(z: nat, vs: Seq<EV>, n: nat, k: nat) -> Result<Seq<AB
 /// `Discriminant`, at the destination's integer type; 0 for a type without variants.
 pub open spec fn rdiscr(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, dt: Ty) -> Result<Seq<AB>, Er> {
     match (prim(m, dt), adt_row(m, pl.ty)) {
-        (Some(it), Some(row)) => if row.kind is Enum {
+        (Some(it), Some(row)) => if !(rigid(m, pl.ty) is Some && rigid(m, pl.ty)->Some_0 is Adt) { Err(Er::Unsup) } else if row.kind is Enum {
             match pl_active(m, e, mem, pl) {
                 Ok(k) => if k < row.variants@.len() && row.variants@[k as int].discr is Some && dec(enc_int(it, row.variants@[k as int].discr->Some_0)) == Some(row.variants@[k as int].discr->Some_0 as nat) { Ok(enc_int(it, row.variants@[k as int].discr->Some_0)) } else { Err(Er::Unsup) },
                 Err(r) => Err(r),
@@ -626,7 +657,7 @@ pub open spec fn rref(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, shared: bool, dt: 
         _ => pl.p,
     };
     let out = match pl.meta { Some(d) => enc_pv(p) + enc_pv(d), None => enc_pv(p) };
-    if !(rigid(m, dt) matches Some(RigidTy::Ref(_, q, mu)) && q == pl.ty && (mu is Not) == shared) { Err(Er::Unsup) }
+    if !(rigid(m, dt) matches Some(RigidTy::Ref(_, q, mu)) && q == pl.ty && (if shared { mu is Not } else { mu is Mut })) { Err(Er::Unsup) }
     else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) }
     else { match dsz(m, mem, pl.ty, pl.meta, tfuel(m)) {
         Ok((n, al)) => if pl.p.addr == 0 { Err(Er::Ub(Uk::Invalid)) } else {
@@ -651,7 +682,10 @@ pub open spec fn rval(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rval
             (Err(r), _) => Err(r),
             (_, Err(r)) => Err(r),
         },
-        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) },
+        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) {
+            Ok(v) => if e.strict && op is PtrMetadata && (split_ptr(v.bs) matches Ok((p, _)) && !gd_ok(m, mem, p)) { Err(Er::Ub(Uk::Inactive)) } else { runary(m, op, v, dt) },
+            Err(r) => Err(r),
+        },
         Rvalue::Cast(ck, x, to) => if to != dt { Err(Er::Unsup) } else { match oper(m, e, b, mem, fr, x) { Ok(v) => rcast(m, e, ck, v, to), Err(r) => Err(r) } },
         Rvalue::Aggregate(ak, ops) => match opers(m, e, b, mem, fr, ops@, ops@.len()) { Ok(vs) => ragg(m, ak, vs, dt), Err(r) => Err(r) },
         Rvalue::Repeat(x, k) => match (oper(m, e, b, mem, fr, x), arr_len(m, dt), elem(m, dt), szal(m, dt)) {

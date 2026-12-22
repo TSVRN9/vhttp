@@ -44,17 +44,19 @@ pub open spec fn new_locals(m: MirCrate, e: EEnv, mem: Mem, b: Body, args: Seq<S
 }
 
 /// The values of the parameters of `b`, typed at their declarations. A body with a `spread_arg` takes the arguments from
-/// there on as one tuple.
+/// there on as one tuple. Arguments that do not fit that tuple are a call at another signature, which is undefined (Reference,
+/// "Behavior considered undefined": calling a function with the wrong call ABI).
 pub open spec fn params(m: MirCrate, b: Body, vs: Seq<EV>) -> Result<Seq<EV>, Er> {
     match b.spread_arg {
         None => Ok(vs),
-        Some(l) => if !(1 <= l <= vs.len() + 1) || l >= b.locals@.len() || l != b.arg_count { Err(Er::Unsup) } else {
+        Some(l) => if l == 0 || l >= b.locals@.len() || l != b.arg_count { Err(Er::Unsup) } else if l > vs.len() + 1 { Err(Er::Ub(Uk::Abi)) } else {
             let t = b.locals@[l as int].ty;
             let rest = vs.subrange(l - 1, vs.len() as int);
             match (szal(m, t), layout(m, t)) {
                 (Some((n, _)), Some(y)) => match offs_of(y.fields) {
                     Some(os) => if os.len() == rest.len() {
-                        match build(os, rest, n, rest.len()) { Ok(bs) => Ok(vs.take(l - 1).push(EV { ty: t, bs })), Err(r) => Err(r) }
+                        match build(os, rest, n, rest.len()) { Ok(bs) => Ok(vs.take(l - 1).push(EV { ty: t, bs })),
+                            Err(r) => if forall|k: nat| k < os.len() ==> (#[trigger] off_at(os, k)) is Some { Err(Er::Ub(Uk::Abi)) } else { Err(r) } }
                     } else { Err(Er::Ub(Uk::Abi)) },
                     None => Err(Er::Unsup),
                 },
@@ -107,12 +109,20 @@ pub open spec fn muts_ok(m: MirCrate, mem: Mem, ps: Seq<Option<PV>>) -> bool {
     forall|i: int| 0 <= i < ps.len() ==> ((#[trigger] ps[i]) matches Some(p) ==> gd_ok(m, mem, p))
 }
 
+/// What a `&mut` parameter points to is there (checked under `strict`; Reference, "Behavior considered undefined": a
+/// dangling reference).
+pub open spec fn args_cover(m: MirCrate, mem: Mem, b: Body, ps: Seq<EV>) -> bool {
+    forall|i: int| 0 <= i < ps.len() && crate::sem::is_mut_ref(m, #[trigger] b.locals@[i + 1].ty) ==> (split_ptr(ps[i].bs) matches Ok((p, d))
+        ==> covers(m, mem, pointee(m, b.locals@[i + 1].ty)->Some_0, p, d))
+}
+
 /// A frame for `insts[j]` on the arguments `vs`.
 pub open spec fn enter(m: MirCrate, e: EEnv, mem: Mem, j: nat, b: Body, vs: Seq<EV>, dest: Option<Pl>, next: Option<nat>) -> Result<(Mem, EFr), Er> {
     match params(m, b, vs) {
         Ok(ps) => if ps.len() != b.arg_count || b.arg_count >= b.locals@.len() { Err(Er::Ub(Uk::Abi)) }
             else if e.strict && !args_apart(m, mem, ps) { Err(Er::Ub(Uk::Alias)) }
             else if e.strict && !muts_ok(m, mem, muts_of(m, b, ps)) { Err(Er::Ub(Uk::Inactive)) }
+            else if e.strict && !args_cover(m, mem, b, ps) { Err(Er::Ub(Uk::Pointer)) }
             else {
                 match param_bytes(m, b, ps, ps.len()) {
                     Ok(args) => match new_locals(m, e, mem, b, args, b.locals@.len()) {

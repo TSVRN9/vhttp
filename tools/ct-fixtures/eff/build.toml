@@ -1,0 +1,8 @@
+# The dump's build: core, alloc and std from source, every body in the metadata, none inlined.
+[unstable]
+profile-rustflags = true
+build-std = ["std", "panic_abort"]
+
+[profile.release]
+panic = "abort"
+rustflags = ["-Zinline-mir=no", "-Zalways-encode-mir", "-Awarnings"]

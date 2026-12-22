@@ -17,6 +17,7 @@ extern crate rustc_ast_pretty;
 extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
+extern crate rustc_symbol_mangling;
 #[macro_use]
 extern crate rustc_public;
 extern crate rustc_public_bridge;

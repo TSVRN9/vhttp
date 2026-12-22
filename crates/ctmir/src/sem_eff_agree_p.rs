@@ -111,7 +111,9 @@ pub proof fn lemma_step_in(m: MirCrate, r: Rg, p: PE)
                 assert(ts[i as int] == c.ty);
                 if r.len is Some { assert(false); }
                 assert(szal(m, r.ty) is Some);
-                assert(rg_offs(m, r.ty, r.var)->Some_0 == var_offs(layout(m, r.ty)->Some_0, k)->Some_0);
+                if r.var is None && is_union(m, r.ty) {
+                    assert(szal(m, fld_tys(m, r.ty, 0)->Some_0[i as int]) is Some);
+                } else { assert(rg_offs(m, r.ty, r.var)->Some_0 == var_offs(layout(m, r.ty)->Some_0, k)->Some_0); }
             },
             PE::Index(i) => {
                 let z = elem(m, r.ty)->Some_0.1;
@@ -201,7 +203,7 @@ pub proof fn lemma_down_fld(m: MirCrate, mem: Mem, am: AMap, v: Val, r: Rg, b2: 
 
 /// A struct's value is of variant 0.
 pub proof fn lemma_struct_k(m: MirCrate, t: Ty, k: nat, bs: Seq<AB>, w: Seq<bool>)
-    requires layout(m, t) matches Some(l) && tag_rep(m, t, l, k, bs, w), rg_offs(m, t, None) is Some, fld_tys(m, t, 0) is Some, rigid(m, t)->Some_0 is Adt,
+    requires layout(m, t) matches Some(l) && tag_rep(m, t, l, k, bs, w), rg_offs(m, t, None) is Some, fld_tys(m, t, 0) is Some, rigid(m, t)->Some_0 is Adt, !is_union(m, t),
     ensures k == 0,
 {
 }
