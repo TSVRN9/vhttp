@@ -1,6 +1,7 @@
 //! T4 over the run (`closes_ok`, a conjunct of `server_ok`): a connection that has ended keeps the close it recorded,
 //! every datagram the server sends for it afterwards is that close and nothing else, at the highest key level it holds,
-//! and a datagram with a packet in error ends the connection it reaches with that error's code. Each clause follows
+//! and a datagram with a packet in error, or with CRYPTO bytes TLS refuses, ends the connection it reaches with that
+//! error's code. Each clause follows
 //! from the run alone (`lemma_closes`): it is the connection's own theorem (quictls closing.rs) at each unit.
 use vstd::prelude::*;
 
@@ -29,6 +30,10 @@ use quictls::closing::{
     accept_error_ok, close_sent, has_ended, lemma_accept_error, lemma_close_dgram, lemma_close_kept, lemma_pump_error,
     lemma_receive_error, pump_error_ok, receive_error_ok,
 };
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quictls::closing_tls::{
+    accept_tls_ok, lemma_accept_tls, lemma_pump_tls, lemma_receive_tls, pump_tls_ok, receive_tls_ok,
+};
 
 verus! {
 
@@ -55,6 +60,12 @@ pub open spec fn error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr,
     ) && path_of(old.slots[c], from, path, new.slots[c])
 }
 
+/// The datagram `d` delivered to the open connection of slot `c`: what TLS refused of its CRYPTO bytes ended the
+/// connection with the alert's code, or RFC 9001 §4.1.3's or RFC 9000 §7.4's (`receive_tls_ok`).
+pub open spec fn tls_error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    exists|path: PathId| #[trigger] receive_tls_ok(old.slots[c].q, d, path, now, rnd, new.slots[c].q)
+}
+
 /// One unit's half of T4.
 pub open spec fn unit_closes(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& u matches Unit::Transmit { slot, now } ==> forall|x: (bool, u64, Seq<u8>)| #[trigger] has_ended(
@@ -69,13 +80,13 @@ pub open spec fn unit_closes(old: SpecServer, u: Unit, new: SpecServer) -> bool 
         now,
         rnd,
         new,
-    ) ==> error_ended(old, c, d, from, now, new)
+    ) ==> error_ended(old, c, d, from, now, new) && tls_error_ended(old, c, d, now, rnd, new)
     // the datagram that opened a connection
-    &&& u matches Unit::Datagram { d, .. } ==> forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
-        ==> accept_error_ok(d, 0, new.slots[c].q)
+    &&& u matches Unit::Datagram { d, from, now, rnd } ==> forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
+        ==> accept_error_ok(d, 0, new.slots[c].q) && accept_tls_ok(d, 0, now, rnd, old.cfg.params, new.slots[c].q)
     // a datagram stashed until TLS completed
     &&& u matches Unit::Pump { now, rnd } ==> forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c)
-        ==> pump_error_ok(old.slots[c].q, now, new.slots[c].q)
+        ==> pump_error_ok(old.slots[c].q, now, new.slots[c].q) && pump_tls_ok(old.slots[c].q, now, new.slots[c].q)
 }
 
 /// The recorded close is kept over one unit, for a slot held before and after it.
@@ -168,26 +179,29 @@ proof fn lemma_unit_closes(old: SpecServer, u: Unit, new: SpecServer)
         },
         Unit::Datagram { d, from, now, rnd } => {
             assert forall|c: ConnId| #[trigger] delivered(old, c, d, from, now, rnd, new) implies error_ended(
-                old, c, d, from, now, new) by {
+                old, c, d, from, now, new) && tls_error_ended(old, c, d, now, rnd, new) by {
                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                     path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
                         old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+                lemma_receive_tls(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
                 if old.slots[c].q.v_conn_spec().v_phase_spec() is Open {
                     lemma_receive_error(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
                 }
             }
             assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
-                implies accept_error_ok(d, 0, new.slots[c].q) by {
+                implies accept_error_ok(d, 0, new.slots[c].q) && accept_tls_ok(d, 0, now, rnd, old.cfg.params, new.slots[c].q) by {
                 assert(dispatch_ok(old, d, from, now, rnd, new));
                 let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(k)
                     && !old.slots.contains_key(k) && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params,
                     Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
+                lemma_accept_tls(d, 0, now, rnd, old.cfg.params, new.slots[k].q, ev);
                 lemma_accept_error(d, 0, now, rnd, old.cfg.params, new.slots[k].q, ev);
             }
         },
         Unit::Pump { now, rnd } => {
             assert forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c)
-                implies pump_error_ok(old.slots[c].q, now, new.slots[c].q) by {
+                implies pump_error_ok(old.slots[c].q, now, new.slots[c].q) && pump_tls_ok(old.slots[c].q, now, new.slots[c].q) by {
+                lemma_pump_tls(old.slots[c].q, now, new.slots[c].q);
                 lemma_pump_error(old.slots[c].q, now, new.slots[c].q);
             }
         },

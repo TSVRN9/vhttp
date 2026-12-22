@@ -467,7 +467,7 @@ proof fn lemma_pump_refeed_error(
 }
 
 /// After the pipeline's step a receive keeps a close it made.
-proof fn lemma_after_pipe(
+pub proof fn lemma_after_pipe(
     old: SpecQuicServer,
     d: Seq<u8>,
     path: PathId,
@@ -485,6 +485,8 @@ proof fn lemma_after_pipe(
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
         conn_close_kept(s1.h3s.conn, new.h3s.conn),
+        conn_close_kept(s2.h3s.conn, new.h3s.conn),
+        conn_close_kept(s3.h3s.conn, new.h3s.conn),
 {
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         lemma_refeed_cids(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp,
