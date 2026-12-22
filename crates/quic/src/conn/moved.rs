@@ -176,6 +176,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.owe == o.owe
         &&& c.tls_out == o.tls_out
         // N9: a datagram polls nothing.
         &&& c.add_mark == o.add_mark

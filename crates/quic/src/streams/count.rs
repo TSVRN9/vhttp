@@ -162,7 +162,7 @@ pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
-    &&& grants_kept(s0, s1)
+    &&& grants_still(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     // ruling RSF-R2: no stream's RESET_STREAM or STOP_SENDING pending moves (a part owing a frame is not removed).
     &&& forall|x: u64| #[trigger] s1.reset_pending(x) == s0.reset_pending(x)
@@ -177,7 +177,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s0.wf(),
         s2.wf(),
         qs4_rx_kept(s0, s2),
-        grants_kept(s0, s2),
+        grants_still(s0, s2),
         s2.fins == s0.fins,
         s2.resets == s0.resets,
         s2.failed == s0.failed,
@@ -1362,8 +1362,8 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         qs4_kept(s0, s2),
         qs4_kept(s2, s1),
         s1.resets == s0.resets,
-        grants_kept(s0, s2),
-        grants_kept(s2, s1),
+        grants_still(s0, s2),
+        grants_still(s2, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s2.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
@@ -1402,7 +1402,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     requires
         s1.wf(),
         qs4_kept(s0, s1),
-        grants_kept(s0, s1),
+        grants_still(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
@@ -1422,7 +1422,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
     requires
         s1.wf(),
         qs4_kept(s0, s1),
-        grants_kept(s0, s1),
+        grants_still(s0, s1),
         s1.resets == s0.resets,
         forall|j: u64| j != id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.rx_trace(id) == s0.rx_trace(id) || s1.rx_trace(id) == s0.rx_trace(id).push(SpecRecvIn::Stop),
@@ -1447,7 +1447,7 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
 /// callers' contexts stay small; `lemma_peer_quiet` opens it.
 #[verifier::opaque]
 pub open spec fn peer_quiet(s0: Streams, s1: Streams) -> bool {
-    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && grants_kept(s0, s1)
+    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1) && grants_still(s0, s1)
 }
 
 pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
@@ -1456,7 +1456,7 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
     ensures
         peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
         peer_limits_kept(s0, s1),
-        grants_kept(s0, s1),
+        grants_still(s0, s1),
 {
     reveal(peer_quiet);
 }
@@ -1466,7 +1466,7 @@ pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
 /// (`lemma_peer_app` opens it).
 #[verifier::opaque]
 pub open spec fn peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>) -> bool {
-    peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst) && peer_limits_kept(s0, s1) && grants_kept(s0, s1)
+    peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst) && peer_limits_kept(s0, s1) && grants_still(s0, s1)
 }
 
 pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Option<u64>)
@@ -1475,7 +1475,7 @@ pub proof fn lemma_peer_app(s0: Streams, s1: Streams, fin: Option<u64>, rst: Opt
     ensures
         peer_step_by(s0, s1, Seq::<SpecStreamEvent>::empty(), fin, rst),
         peer_limits_kept(s0, s1),
-        grants_kept(s0, s1),
+        grants_still(s0, s1),
 {
     reveal(peer_app);
 }
@@ -1513,7 +1513,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     requires
         s1.wf(),
         qs4_rx_kept(s0, s1),
-        grants_kept(s0, s1),
+        grants_still(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         s0.fins@.subset_of(s1.fins@),

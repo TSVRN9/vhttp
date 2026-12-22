@@ -430,7 +430,9 @@ impl Connection {
                         assert(p[i] == x);
                     }
                 }
+                let ghost b = *self;
                 self.polled = Ghost(p);
+                proof { Connection::lemma_sent_told(b, *self); }
             }
             proof { lemma_no_data_push(sf0, fs@, SpecFrame::HandshakeDone); }
         }
@@ -972,6 +974,7 @@ impl Connection {
         }
         self.pend = Ghost(np);
         let ghost p = self.polled@ + frames_view(fs@).skip(out0.len() as int);
+        let ghost w = self.owe@ + frames_view(fs@).skip(out0.len() as int);
         proof {
             assert forall|x: SpecFrame| self.polled@.contains(x) implies p.contains(x) by {
                 let i = choose|i: int| 0 <= i < self.polled@.len() && self.polled@[i] == x;
@@ -979,6 +982,12 @@ impl Connection {
             }
         }
         self.polled = Ghost(p);
+        self.owe = Ghost(w);
+        proof {
+            let fresh = frames_view(fs@).skip(out0.len() as int);
+            assert(fresh =~= frames_view(fs@.skip(out0.len() as int)));
+            Connection::lemma_sent_polled(*old(self), *self, fresh);
+        }
     }
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's

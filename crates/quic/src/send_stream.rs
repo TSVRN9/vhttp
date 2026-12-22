@@ -906,6 +906,7 @@ pub open spec fn chunk_ok(
     &&& c.data.len() <= max_len
     &&& c.new_bytes <= conn_avail
     &&& s2.sent_end_spec() == s1.sent_end_spec() + c.new_bytes
+    &&& c.new_bytes > 0 ==> end == s2.sent_end_spec()
     &&& end <= s2.sent_end_spec()
     &&& s1.next_off_spec() == Some(c.off)
     &&& !(s2.state() is Ready)

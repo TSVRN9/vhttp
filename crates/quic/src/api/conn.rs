@@ -134,6 +134,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // §12.3, §4: over every datagram ever sent, no packet number twice in a space, and no stream data past the credit.
     &&& crate::api_spec::sent_log::pns_once(v)
     &&& crate::api_spec::sent_log::sent_within(v)
+    &&& crate::api_spec::sent_log::resets_exact(v)
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.

@@ -45,6 +45,7 @@ impl Connection {
     /// `rx_kept_g` but for `pend`.
     pub(super) open(super) spec fn rx_core_g(&self, o: Connection, g: nat) -> bool {
         &&& self.out_log@ == o.out_log@
+        &&& self.owe == o.owe
         &&& self.recv_i == o.recv_i
         &&& self.recv_h == o.recv_h
         &&& self.recv_1 == o.recv_1
@@ -76,6 +77,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.owe == o.owe
         &&& c.tls_out == o.tls_out
         // N9: an rx op polls nothing.
         &&& c.add_mark == o.add_mark
@@ -1009,6 +1011,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
             final(self).pend@ == pend_empty(),
+            final(self).owe@.len() == 0,
             // The first Handshake packet still owes the Initial space's discard (`initial_done`).
             !(k is Handshake) || !old(self).live_i ==> final(self).settled(),
             final(self).paths == old(self).paths,
@@ -1863,6 +1866,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).pend@ == pend_empty(),
+            old(self).owe@.len() == 0,
             old(bud).n() >= c_disc(),
         ensures
             final(self).local_cids == old(self).local_cids,

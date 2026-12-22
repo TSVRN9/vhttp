@@ -161,6 +161,7 @@ impl Connection {
         &&& self.live_h == o.live_h
         &&& self.streams == o.streams
         &&& self.polled == o.polled
+        &&& self.owe == o.owe
     }
 
     /// `sends_kept_but`, and every `sent`.
@@ -175,7 +176,7 @@ impl Connection {
         requires
             s0.wf(),
             s0.paths.has(q),
-            *self == (Connection { paths: self.paths, out_log: self.out_log, ..s0 }),
+            *self == (Connection { paths: self.paths, out_log: self.out_log, owe: self.owe, ..s0 }),
             crate::path::kept(s0.paths, self.paths, q),
             self.paths.path(q) == (SpecPath {
                 amp_trace: self.paths.path(q).amp_trace,
@@ -234,6 +235,8 @@ impl Connection {
             d@.path == q,
             // §4.1: the stream data in it is counted by the streams.
             within_limits(old(self).streams, d@.packets),
+            // It carries every stream frame polled and not yet logged.
+            old(self).owe@.len() == 0 || polled_placed(old(self).polled@, d@),
             out_datagram_sized(d@),
             out_datagram_len(d@) <= old(self).paths.budget_spec(q),
             out_datagram_len(d@) <= MAX_DATAGRAM,
@@ -264,6 +267,7 @@ impl Connection {
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             final(self).streams == old(self).streams,
+            final(self).owe@.len() == 0,
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
@@ -271,6 +275,7 @@ impl Connection {
         let n = datagram_len(d);
         self.paths.on_sent(q, n as u64);
         self.out_log = Ghost(self.out_log@.push(d@));
+        self.owe = Ghost(Seq::empty());
         proof {
             self.lemma_committed(s0, q, d@);
             Connection::lemma_ends_sent(s0, *self, d@);

@@ -26,7 +26,7 @@ impl Connection {
             old(self).wf_ev() ==> final(self).wf_ev(),
     {
         let ghost o = *self;
-        proof { reveal(parts::wf_ev); reveal(parts::wf_ends); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_ends); reveal(parts::wf_sent); }
         if let Some(s) = self.streams.take() {
             proof {
                 assert(o.streams == Some(s));
@@ -604,7 +604,8 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).pend@ == pend_empty(),
-            old(self).settled() || k is Initial ==> final(self).settled(),
+            old(self).settled() || k is Initial && old(self).owe@.len() == 0 ==> final(self).settled(),
+            final(self).owe == old(self).owe,
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,

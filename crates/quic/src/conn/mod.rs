@@ -356,6 +356,9 @@ pub struct Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
+    /// Those of them no logged datagram carries yet; none at every pub call's start and end (`settled`).
+    #[allow(dead_code)]
+    owe: Ghost<Seq<SpecFrame>>,
     /// The bytes TLS wrote per encryption level (api_spec/crypto_log.rs): `crypto_write` alone moves it.
     #[allow(dead_code)]
     tls_out: Ghost<SpecTlsOut>,
@@ -1167,6 +1170,12 @@ impl Connection {
     }
 
     closed spec fn wf_ev(&self) -> bool {
+        &&& self.wf_evs()
+        &&& parts::wf_sent(self.streams, self.out_log@, self.polled@, self.owe@, self.peer_tp is None)
+    }
+
+    /// `wf_ev` but `wf_sent`, which a stream poll re-establishes only once its frames are in `owe`.
+    closed spec fn wf_evs(&self) -> bool {
         &&& parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None)
         &&& parts::wf_ends(self.streams, self.out_log@, self.peer_tp is None)
     }
@@ -1921,6 +1930,7 @@ impl Connection {
     /// `Connection` across calls carries it (`H3Server::wf`, pipeline.rs; re-review F4).
     pub closed spec fn settled(&self) -> bool {
         &&& self.pend@ == pend_empty()
+        &&& self.owe@.len() == 0
         &&& self.initial_done()
     }
 

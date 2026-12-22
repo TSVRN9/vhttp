@@ -810,6 +810,7 @@ impl Streams {
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
+            s1.entries@[i as int].send->0.lemma_wf();
             lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
             lemma_same_rx_limits(s1, *self, id);
             lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);
@@ -1295,6 +1296,7 @@ fn poll_stream_b(
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
+        reached(old(p).sent_end_spec(), final(p).sent_end_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
         *final(room) <= *old(room),
         old(bud).n() - final(bud).n() <= c_poll_it() + (c_poll_it() + 1) * (*old(room) - *final(room)),
         // ruling POLLC-R1: nothing sent, nothing changed; and owed data, or new bytes with `FLOOR` of connection
@@ -1346,6 +1348,7 @@ fn poll_stream_b(
             out@.subrange(0, o0.len() as int) == o0,
             streamed(out@, o0.len() as int, id, p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
+            reached(p0.sent_end_spec(), p.sent_end_spec(), frames_view(out@.skip(o0.len() as int)), id),
             *room <= r0,
             cc == c_poll_it(),
             b0 == old(bud).n(),
@@ -1395,6 +1398,7 @@ fn poll_stream_b(
             lemma_gained_trans(p0.flight_spec(), pf, p.flight_spec(), frames_view(ob.skip(o0.len() as int)), seq![
                 out@.last()@,
             ], id);
+            lemma_reached_trans(p0.sent_end_spec(), ps, p.sent_end_spec(), frames_view(ob.skip(o0.len() as int)), seq![out@.last()@], id);
         }
     }
 }
@@ -1457,6 +1461,7 @@ fn poll_chunk_b(
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
             && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
+        sent ==> reached(old(p).sent_end_spec(), final(p).sent_end_spec(), seq![final(out)@.last()@], id),
         !sent ==> *final(room) == *old(room),
         old(bud).n() - final(bud).n() <= c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + (*old(room)
             - *final(room)),
@@ -1500,6 +1505,7 @@ fn poll_chunk_b(
                 assert(out@.drop_last() =~= ob);
                 p0.lemma_wf();
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
+                lemma_reached_one(p0.sent_end_spec(), p.sent_end_spec(), out@.last()@, id);
             }
             true
         },
@@ -2504,6 +2510,7 @@ impl Streams {
             lemma_swap_kept(s0, s1, *self, i as int, ne);
             lemma_tx_grows(s1, *self, i as int, pre.len() as int, o0);
             lemma_part_at(*self, i as int);
+            s1.entries@[i as int].send->0.lemma_wf();
             lemma_out_tx_stream(*self, pre.len() as int, o0, out@, id);
             lemma_same_rx_limits(s1, *self, id);
             lemma_credit_tx_other(s0, s1, *self, pre.len() as int, o0, out@);

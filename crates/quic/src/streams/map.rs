@@ -207,7 +207,7 @@ impl Streams {
             final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& forall|j: u64| #[trigger]
@@ -331,7 +331,7 @@ impl Streams {
             final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& forall|j: u64| #[trigger]

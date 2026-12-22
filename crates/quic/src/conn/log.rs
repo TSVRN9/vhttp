@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, rfc_high};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::sent_log::{reset_of, resets_ok};
 
 verus! {
 
@@ -277,6 +279,190 @@ pub proof fn lemma_within_high(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u
         }
         lemma_high_le(fs, id, sent_on(st, id));
         lemma_high_cat(pkts_frames(q), fs, id);
+    }
+}
+
+/// Every RESET_STREAM of `fs` is of a stream `st` has reset.
+#[verifier::opaque]
+pub open spec fn resets_of(st: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, .. } ==> (st matches Some(s) && s.send_reset(
+        stream_id,
+    )))
+}
+
+/// A frame of one of the packets is a frame of theirs.
+pub proof fn lemma_pkts_has(s: Seq<SpecOutPacket>, m: int, n: int) -> (i: int)
+    requires
+        0 <= m < s.len(),
+        0 <= n < s[m].frames.len(),
+    ensures
+        0 <= i < pkts_frames(s).len(),
+        pkts_frames(s)[i] == s[m].frames[n],
+    decreases s.len(),
+{
+    let q = s.drop_last();
+    if m == s.len() - 1 {
+        pkts_frames(q).len() + n
+    } else {
+        assert(q[m] == s[m]);
+        lemma_pkts_has(q, m, n)
+    }
+}
+
+/// `within_limits` of each frame of the packets.
+pub proof fn lemma_pkts_within(st: Option<Streams>, s: Seq<SpecOutPacket>)
+    requires
+        within_limits(st, s),
+    ensures
+        frames_within(st, pkts_frames(s)),
+    decreases s.len(),
+{
+    reveal(frames_within);
+    if s.len() > 0 {
+        let q = s.drop_last();
+        assert(within_limits(st, q)) by {
+            reveal(within_limits);
+            assert forall|i: int| 0 <= i < q.len() implies frames_within(st, (#[trigger] q[i]).frames) by {
+                assert(q[i] == s[i]);
+            }
+        }
+        lemma_pkts_within(st, q);
+        assert(frames_within(st, s[s.len() - 1].frames)) by {
+            reveal(within_limits);
+        }
+    }
+}
+
+/// The largest offset grows with the frames.
+proof fn lemma_high_take(fs: Seq<SpecFrame>, i: int, id: u64)
+    requires
+        0 <= i <= fs.len(),
+    ensures
+        rfc_high(fs.take(i), id) <= rfc_high(fs, id),
+{
+    assert(fs.take(i) + fs.skip(i) =~= fs);
+    lemma_high_cat(fs.take(i), fs.skip(i), id);
+}
+
+/// `parts::wf_sent` over a datagram logged with every frame owed. A reset stream sent no data since the last one, so its
+/// RESET_STREAM's final size, the bytes sent, is how far the log reaches.
+pub(super) proof fn lemma_sent_push(
+    st: Option<Streams>,
+    log: Seq<SpecOutDatagram>,
+    d: SpecOutDatagram,
+    polled: Seq<SpecFrame>,
+    owe: Seq<SpecFrame>,
+    polled1: Seq<SpecFrame>,
+    owe1: Seq<SpecFrame>,
+    no_peer_tp: bool,
+)
+    requires
+        parts::wf_sent(st, log, polled, owe, no_peer_tp),
+        parts::wf_ends(st, log, no_peer_tp),
+        st matches Some(s) ==> s.wf(),
+        within_limits(st, d.packets),
+        owe.len() == 0 || polled_placed(polled, d),
+        owe1.len() == 0,
+    ensures
+        parts::wf_sent(st, log.push(d), polled1, owe1, no_peer_tp),
+{
+    reveal(parts::wf_sent);
+    reveal(parts::wf_ends);
+    reveal(resets_of);
+    let (a, b) = (log_frames(log), pkts_frames(d.packets));
+    let fs = log_frames(log.push(d));
+    assert(log.push(d).drop_last() =~= log);
+    assert(fs == a + b);
+    lemma_pkts_within(st, d.packets);
+    reveal(frames_within);
+    if let Some(s) = st {
+        s.lemma_send_limits();
+        // A STREAM frame owed is in the datagram.
+        assert forall|j: u64, m: nat| #[trigger] data_to(owe, j, m) implies data_to(b, j, m) by {
+            let i = choose|i: int| 0 <= i < owe.len() && (#[trigger] owe[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id
+                == j && m <= offset + data.len());
+            let q = choose|q: int| 0 <= q < polled.len() && polled[q] == owe[i];
+            assert(frame_in_datagram(d, polled[q]));
+            let (x, y) = choose|x: int, y: int|
+                0 <= x < d.packets.len() && 0 <= y < d.packets[x].frames.len() && #[trigger] d.packets[x].frames[y] == polled[q];
+            let k = lemma_pkts_has(d.packets, x, y);
+            assert(b[k] == owe[i]);
+        }
+        assert forall|j: u64| #[trigger] sent_up_to(s, j) <= rfc_high(fs, j) by {
+            lemma_high_cat(a, b, j);
+            if data_to(owe, j, sent_up_to(s, j)) {
+                assert(data_to(b, j, sent_up_to(s, j)));
+                lemma_data_high(b, j, sent_up_to(s, j));
+            }
+        }
+        assert forall|i: int| 0 <= i < fs.len() implies (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> final_size
+            == rfc_high(fs.take(i), stream_id)) by {
+            if i < a.len() {
+                assert(fs[i] == a[i] && fs.take(i) =~= a.take(i));
+            } else if let SpecFrame::ResetStream { stream_id: id, final_size, .. } = fs[i] {
+                let k = i - a.len();
+                assert(fs[i] == b[k]);
+                assert(tx_ok(s, b[k]));
+                assert(s.tx_part(id) is Some ==> s.ends_spec().contains_key(id));
+                assert(final_size == sent_up_to(s, id));
+                // No data owed: a STREAM frame in the datagram is of a stream not reset.
+                if data_to(owe, id, sent_up_to(s, id)) {
+                    assert(data_to(b, id, sent_up_to(s, id)));
+                    let z = choose|z: int| 0 <= z < b.len() && (#[trigger] b[z] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id
+                        == id && sent_up_to(s, id) <= offset + data.len());
+                    assert(tx_ok(s, b[z]));
+                }
+                assert(fs.take(i) =~= a + b.take(k));
+                lemma_high_cat(a, b.take(k), id);
+                lemma_high_take(b, k, id);
+                lemma_within_high(st, d.packets, id);
+                assert(rfc_high(a, id) <= sent_on(st, id));
+            }
+        }
+        assert forall|i: int, k: int| 0 <= k < i < fs.len() implies (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, .. } ==> !reset_of(
+            #[trigger] fs[k],
+            stream_id,
+        )) by {
+            if i < a.len() {
+                assert(fs[i] == a[i] && fs[k] == a[k]);
+            } else if let SpecFrame::Stream { stream_id: id, .. } = fs[i] {
+                assert(tx_ok(s, b[i - a.len()]));
+                if k < a.len() {
+                    assert(fs[k] == a[k]);
+                } else {
+                    assert(tx_ok(s, b[k - a.len()]));
+                }
+            }
+        }
+        assert forall|i: int| 0 <= i < fs.len() implies (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, .. } ==> s.send_reset(stream_id)) by {
+            if i < a.len() {
+                assert(fs[i] == a[i]);
+            } else {
+                assert(tx_ok(s, b[i - a.len()]));
+            }
+        }
+    } else {
+        assert forall|i: int| a.len() <= i < fs.len() implies !(#[trigger] fs[i] is ResetStream) && !(fs[i] is Stream) by {
+            assert(fs[i] == b[i - a.len()]);
+        }
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] fs[i] == a[i] && fs.take(i) =~= a.take(i) by {}
+    }
+}
+
+/// A frame that reaches `m` puts the largest offset there.
+proof fn lemma_data_high(fs: Seq<SpecFrame>, j: u64, m: nat)
+    requires
+        data_to(fs, j, m),
+    ensures
+        m <= rfc_high(fs, j),
+    decreases fs.len(),
+{
+    let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == j && m
+        <= offset + data.len());
+    let q = fs.drop_last();
+    if i < q.len() {
+        assert(q[i] == fs[i]);
+        lemma_data_high(q, j, m);
     }
 }
 

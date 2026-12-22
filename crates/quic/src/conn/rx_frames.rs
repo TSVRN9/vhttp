@@ -342,6 +342,8 @@ impl Connection {
             self.paths == o.paths,
             self.rs == o.rs,
             self.out_log@ == o.out_log@,
+            self.polled == o.polled,
+            self.owe == o.owe,
             self.wf_parts(),
             self.wf_streams(),
             self.wf_pn(),

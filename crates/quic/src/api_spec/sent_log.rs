@@ -1,8 +1,9 @@
 //! What `conn_inv` says of every datagram sent (`out_log`), in the RFC's terms, whatever happened to the streams since: the
-//! packet numbers, and the client's credit. Spec only; `Connection::lemma_sent_log` (conn/ev.rs) proves both from `wf`.
+//! packet numbers, the client's credit, and where a stream was reset. Spec only; `Connection::lemma_sent_log` (conn/ev.rs) proves them from `wf`.
 use vstd::prelude::*;
 
 use super::conn_view::*;
+use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use super::grants::*;
 #[cfg(verus_keep_ghost)]
@@ -38,6 +39,34 @@ pub open spec fn sent_within(v: SpecConn) -> bool {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.4
+//# Final Size:  A variable-length integer indicating the final size of
+//# the stream by the RESET_STREAM sender, in units of bytes; see
+//# Section 4.5.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.3
+//# A sender MUST NOT send a STREAM or
+//# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
+//# any terminal state -- that is, after sending a RESET_STREAM frame.
+/// Of the frames `fs`, in the order sent: a RESET_STREAM's final size is exactly how far its stream was sent, and no STREAM
+/// frame follows its stream's RESET_STREAM (§3.3; this server sends no STREAM_DATA_BLOCKED).
+pub open spec fn resets_ok(fs: Seq<SpecFrame>) -> bool {
+    &&& forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> final_size
+        == rfc_high(fs.take(i), stream_id))
+    &&& forall|i: int, k: int| 0 <= k < i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, .. } ==> !reset_of(#[trigger] fs[k], stream_id))
+}
+
+/// `f` resets stream `id`.
+pub open spec fn reset_of(f: SpecFrame, id: u64) -> bool {
+    f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id
+}
+
+/// `resets_ok` of every frame ever sent, streams since removed included.
+#[verifier::opaque]
+pub open spec fn resets_exact(v: SpecConn) -> bool {
+    resets_ok(log_frames(v.out_log))
+}
+
 /// Nothing sent.
 pub proof fn lemma_sent_none(v: SpecConn)
     requires
@@ -45,7 +74,9 @@ pub proof fn lemma_sent_none(v: SpecConn)
     ensures
         pns_once(v),
         sent_within(v),
+        resets_exact(v),
 {
+    reveal(resets_exact);
     reveal(pns_once);
     reveal(sent_within);
     reveal_with_fuel(log_pns, 1);

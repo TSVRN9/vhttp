@@ -66,7 +66,7 @@ impl Streams {
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             r.0 == rx_outcome(*old(self), f@),
             r.0 is Err ==> final(ev)@ == old(ev)@,
             r.0 is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -199,7 +199,7 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             Self::deliver_some_ensures(*old(self), *final(self), budget, old(ev)@, final(ev)@, r),
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
@@ -273,7 +273,7 @@ impl Streams {
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
@@ -825,7 +825,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             c@ <= c_swap() + c_gc(),
     {
@@ -1006,7 +1006,7 @@ impl Streams {
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             r == rx_outcome(*old(self), f@),
             r is Err ==> final(ev)@ == old(ev)@,
             r is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -1127,7 +1127,7 @@ impl Streams {
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
@@ -1638,7 +1638,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
             opened_kept(*old(self), *final(self)),
@@ -1665,7 +1665,7 @@ impl Streams {
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             // §4.1, §4.6: the credit record stands.
-            grants_kept(*old(self), *final(self)),
+            grants_still(*old(self), *final(self)),
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
                 + c_dmap() + c_rempty() + c_sfree(),

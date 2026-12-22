@@ -66,6 +66,7 @@ impl Connection {
             chal_used: _,
             out_log: _,
             polled: _,
+            owe: _,
             tls_out: _,
             rs,
             pend: _,
@@ -294,6 +295,7 @@ impl Connection {
             chal_used: _,
             out_log: _,
             polled: _,
+            owe: _,
             rs,
             pend: _,
         } = *self;

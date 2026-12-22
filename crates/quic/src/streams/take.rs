@@ -42,7 +42,7 @@ pub open spec fn poll_step(s0: Streams, s1: Streams, e: SpecStreamEvent) -> bool
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
-    &&& grants_kept(s0, s1)
+    &&& grants_still(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()
@@ -131,7 +131,7 @@ proof fn lemma_poll_post(s0: Streams, s2: Streams, e: SpecStreamEvent)
         s0.wf(),
         s2.wf(),
         qs4_kept(s0, s2),
-        grants_kept(s0, s2),
+        grants_still(s0, s2),
         s2.resets == s0.resets,
         s2.failed == s0.failed,
         s2.measure() <= s0.measure(),
@@ -350,13 +350,13 @@ proof fn lemma_take_facts(s0: Streams, s1: Streams, s2: Streams, e: SpecStreamEv
         s2.failed == s1.failed,
         s2.fins == s1.fins,
         qs4_kept(s1, s2),
-        grants_kept(s1, s2),
+        grants_still(s1, s2),
         s2.measure() == s1.measure(),
         forall|j: u64| #[trigger] s2.is_removed(j) == (s1.is_removed(j) || (j == ne.id && s2.is_removed(ne.id))),
         tx_kept_but(s1, s2, None),
     ensures
         qs4_kept(s0, s2),
-        grants_kept(s0, s2),
+        grants_still(s0, s2),
         s2.resets == s0.resets,
         s2.failed == s0.failed,
         s2.measure() <= s0.measure(),
@@ -705,7 +705,7 @@ pub open spec fn poll_steps(s0: Streams, s1: Streams, q: Seq<SpecStreamEvent>) -
     &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
     &&& peer_limits_kept(s0, s1)
     &&& inits_kept(s0, s1)
-    &&& grants_kept(s0, s1)
+    &&& grants_still(s0, s1)
     &&& tx_kept_but(s0, s1, None)
     &&& s1.failed_spec() == s0.failed_spec()
     &&& s1.measure() <= s0.measure()

@@ -144,6 +144,7 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
+            owe: Ghost(Seq::empty()),
             tls_out: Ghost(SpecTlsOut::none()),
             rs,
             pend: Ghost(pend_empty()),

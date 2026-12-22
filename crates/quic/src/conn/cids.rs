@@ -2100,6 +2100,8 @@ impl Connection {
         requires
             o.wf_ev(),
             c.out_log@ == o.out_log@,
+            c.polled == o.polled,
+            c.owe == o.owe,
             o.wf_cidq(),
             c.streams == o.streams,
             c.dead == o.dead,

@@ -896,7 +896,8 @@ impl Connection {
             old(bud).n() >= 3 * c_tx_com(),
         ensures
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty() && final(self).initial_done(),
+            final(self).owe == old(self).owe,
             Connection::pass_kept(*old(self), *final(self), now),
             built_sizes(final(self).rs, d@.packets),
             Connection::flight_counted(*old(self), *final(self), d@.packets),

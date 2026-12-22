@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{lemma_high_all, lemma_high_cat, rfc_high};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{pns_once, sent_within};
+use crate::api_spec::sent_log::{pns_once, resets_exact, resets_ok, sent_within};
 
 verus! {
 
@@ -32,14 +32,122 @@ impl Connection {
         }
     }
 
-    /// `conn_inv`'s two facts of the log: `wf_pn` and `wf_ends`, with `Streams::lemma_send_limits`.
+    /// An op that sends nothing: the streams' sent bytes, the log and the frames polled as they were.
+    pub open(super) spec fn nothing_sent(o: Connection, c: Connection) -> bool {
+        &&& c.out_log@ == o.out_log@
+        &&& c.polled@ == o.polled@
+        &&& c.owe@ == o.owe@
+        &&& c.peer_tp == o.peer_tp
+        &&& o.streams is None ==> c.streams is None
+        &&& c.streams matches Some(s1) ==> ends_same(o.streams->0, s1) && forall|x: u64| #[trigger] o.streams->0.send_reset(x)
+            ==> s1.send_reset(x)
+    }
+
+    /// `wf_sent` over such an op.
+    pub(super) proof fn lemma_sent_moved(o: Connection, c: Connection)
+        requires
+            o.wf_ev(),
+            Connection::nothing_sent(o, c),
+        ensures
+            parts::wf_sent(c.streams, c.out_log@, c.polled@, c.owe@, c.peer_tp is None),
+    {
+        reveal(parts::wf_sent);
+        reveal(parts::wf_ev);
+        reveal(resets_of);
+        if let Some(s1) = c.streams {
+            let s0 = o.streams->0;
+            let fs = log_frames(o.out_log@);
+            assert forall|j: u64| #[trigger] sent_up_to(s1, j) <= rfc_high(fs, j) || data_to(c.owe@, j, sent_up_to(s1, j)) by {
+                assert(s1.ends_spec().contains_key(j) ==> sent_up_to(s1, j) <= sent_up_to(s0, j));
+                assert(s0.ends_spec().contains_key(j) ==> s1.ends_spec().contains_key(j));
+                assert(sent_up_to(s1, j) == sent_up_to(s0, j));
+            }
+        }
+    }
+
+    /// `wf_sent` once `fresh`, what a stream poll returned, is owed to the next datagram.
+    pub(super) proof fn lemma_sent_polled(o: Connection, c: Connection, fresh: Seq<SpecFrame>)
+        requires
+            o.wf_ev(),
+            c.wf_evs(),
+            c.out_log@ == o.out_log@,
+            c.peer_tp == o.peer_tp,
+            c.polled@ == o.polled@ + fresh,
+            c.owe@ == o.owe@ + fresh,
+            match (o.streams, c.streams) {
+                (Some(s0), Some(s1)) => tx_gained(s0, s1, fresh) && forall|x: u64| #[trigger] s1.send_reset(x) == s0.send_reset(x),
+                (None, None) => true,
+                _ => false,
+            },
+        ensures
+            c.wf_ev(),
+    {
+        reveal(parts::wf_sent);
+        reveal(resets_of);
+        assert forall|i: int| 0 <= i < c.owe@.len() implies c.polled@.contains(#[trigger] c.owe@[i]) by {
+            if i < o.owe@.len() {
+                assert(c.owe@[i] == o.owe@[i]);
+                let q = choose|q: int| 0 <= q < o.polled@.len() && o.polled@[q] == o.owe@[i];
+                assert(c.polled@[q] == o.owe@[i]);
+            } else {
+                assert(c.polled@[o.polled@.len() + (i - o.owe@.len())] == c.owe@[i]);
+            }
+        }
+        if let Some(s1) = c.streams {
+            let s0 = o.streams->0;
+            let fs = log_frames(o.out_log@);
+            assert forall|j: u64| #[trigger] sent_up_to(s1, j) <= rfc_high(fs, j) || data_to(c.owe@, j, sent_up_to(s1, j)) by {
+                let (m0, m1) = (sent_up_to(s0, j), sent_up_to(s1, j));
+                if m1 <= m0 {
+                    if data_to(o.owe@, j, m0) {
+                        assert(data_to(o.owe@, j, m1));
+                        lemma_data_to_cat(o.owe@, fresh, j, m1);
+                    }
+                } else {
+                    lemma_data_to_cat(o.owe@, fresh, j, m1);
+                }
+            }
+        }
+    }
+
+    /// Nothing polled, nothing owed.
+    pub(super) proof fn lemma_owe_none(&self)
+        requires
+            self.wf(),
+            self.polled@.len() == 0,
+        ensures
+            self.owe@.len() == 0,
+    {
+        reveal(parts::wf_sent);
+        assert(self.wf_ev());
+        if self.owe@.len() > 0 {
+            assert(self.polled@.contains(self.owe@[0]));
+        }
+    }
+
+    /// `wf_sent` once more frames are polled that carry no stream data.
+    pub(super) proof fn lemma_sent_told(o: Connection, c: Connection)
+        requires
+            o.wf_ev(),
+            c == (Connection { polled: c.polled, hs_done: c.hs_done, ..o }),
+            forall|x: SpecFrame| #[trigger] o.polled@.contains(x) ==> c.polled@.contains(x),
+        ensures
+            c.wf_ev(),
+    {
+        reveal(parts::wf_sent);
+    }
+
+    /// `conn_inv`'s facts of the log: `wf_pn`, `wf_ends` and `wf_sent`, with `Streams::lemma_send_limits`.
     pub(super) proof fn lemma_sent_log(&self)
         requires
             self.wf(),
         ensures
             pns_once(self.view_spec()),
             sent_within(self.view_spec()),
+            resets_exact(self.view_spec()),
     {
+        reveal(resets_exact);
+        reveal(parts::wf_sent);
         reveal(pns_once);
         reveal(sent_within);
         reveal(parts::wf_pn);
@@ -76,9 +184,16 @@ impl Connection {
             c.peer_tp == o.peer_tp,
             c.out_log@ == o.out_log@.push(d),
             within_limits(o.streams, d.packets),
+            o.owe@.len() == 0 || polled_placed(o.polled@, d),
+            c.owe@.len() == 0,
         ensures
             parts::wf_ends(c.streams, c.out_log@, c.peer_tp is None),
+            parts::wf_sent(c.streams, c.out_log@, c.polled@, c.owe@, c.peer_tp is None),
     {
+        assert(o.streams matches Some(s) ==> s.wf()) by {
+            reveal(parts::wf_streams);
+        }
+        lemma_sent_push(o.streams, o.out_log@, d, o.polled@, o.owe@, c.polled@, c.owe@, o.peer_tp is None);
         reveal(parts::wf_ends);
         reveal(parts::wf_streams);
         assert(c.out_log@.drop_last() =~= o.out_log@);
@@ -120,8 +235,12 @@ impl Connection {
             Connection::ev_moved(o, c, fin, rst),
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
+        if Connection::nothing_sent(o, c) {
+            Connection::lemma_sent_moved(o, c);
+        }
         reveal(parts::wf_ev);
         reveal(parts::wf_streams);
         reveal(peer_step_by);
@@ -158,7 +277,8 @@ impl Connection {
             c.out_log@ == o.out_log@,
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
         let e = o.events@;
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -178,7 +298,8 @@ impl Connection {
             c.out_log@ == o.out_log@,
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
         reveal(parts::wf_streams);
         let e = o.events@;
@@ -207,7 +328,8 @@ impl Connection {
             c.out_log@ == o.out_log@,
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
         reveal(parts::wf_streams);
         let e = o.events@;
@@ -235,8 +357,12 @@ impl Connection {
             c.out_log@ == o.out_log@,
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
+        if Connection::nothing_sent(o, c) {
+            Connection::lemma_sent_moved(o, c);
+        }
         reveal(parts::wf_ev);
         Connection::lemma_ends_moved(o, c);
         if let Some(s0) = o.streams {
@@ -262,7 +388,8 @@ impl Connection {
             },
             Connection::dead_kept(o, c),
         ensures
-            c.wf_ev(),
+            c.wf_evs(),
+            Connection::nothing_sent(o, c) ==> c.wf_ev(),
     {
         let n = ev_pushed(o.events@, c.events@);
         if c.events@ == o.events@ {
@@ -294,11 +421,15 @@ impl Connection {
             c.streams matches Some(s) ==> s.wf() && (forall|x: u64| #[trigger] s.rx_trace(x) == Seq::<SpecRecvIn>::empty())
                 && (forall|x: u64| !#[trigger] s.send_reset(x)),
             Connection::dead_kept(o, c),
+            c.polled@ == o.polled@,
+            c.owe@ == o.owe@,
         ensures
             c.wf_ev(),
     {
         reveal(parts::wf_ev);
         reveal(parts::wf_ends);
+        reveal(parts::wf_sent);
+        reveal(resets_of);
         assert forall|id: u64| #[trigger] rfc_high(log_frames(c.out_log@), id) <= sent_on(c.streams, id) by {
             assert(rfc_high(log_frames(o.out_log@), id) <= sent_on(o.streams, id));
         }
@@ -346,6 +477,7 @@ impl Connection {
         assert(o.wf_ev());
         assert(o.wf_streams());
         Connection::lemma_ends_moved(o, c);
+        Connection::lemma_sent_moved(o, c);
         if let Some(s0) = o.streams {
             let s1 = c.streams->0;
             lemma_poll_steps_all(s0, s1, event_views(o.events@));
@@ -366,9 +498,12 @@ impl Connection {
             c.dead is None,
             c.events@.len() == 0,
             c.out_log@.len() == 0,
+            c.owe@.len() == 0,
         ensures
             c.wf_ev(),
     {
+        reveal(parts::wf_sent);
+        reveal(resets_of);
         reveal(parts::wf_ev);
         reveal(parts::wf_ends);
         assert(event_views(c.events@) =~= Seq::<SpecStreamEvent>::empty());

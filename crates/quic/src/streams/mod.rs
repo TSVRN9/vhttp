@@ -50,7 +50,7 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::multiset::Multiset;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::grants::{ends_sum, granted, lemma_ends_insert, is_grant, lemma_grants_none, rfc_max_data, rfc_max_stream_data, rfc_max_streams};
+use crate::api_spec::grants::{ends_sum, granted, is_grant, lemma_ends_insert, lemma_grants_none, rfc_max_data, rfc_max_stream_data, rfc_max_streams};
 use crate::codes::*;
 use crate::flow::*;
 use crate::frame::*;
@@ -474,7 +474,7 @@ pub open spec fn post_rest(
     // D10 (b): no unreset stream's flight changes; a STOP_SENDING's stream is reset, a new one's flight empty.
     &&& tx_kept_but(s0, s1, None)
     // §4.1, §4.6: an accepted credit frame joins the record, and nothing else does.
-    &&& ends_up(s0, s1)
+    &&& ends_same(s0, s1)
     &&& s1.grants_spec() == if r is Ok { grants_after(s0.grants_spec(), f) } else { s0.grants_spec() }
     // E5: a closed peer stream is re-credited only as its entry is removed.
     &&& forall|b: bool| #[trigger]
@@ -560,6 +560,32 @@ pub open spec fn tx_gained(s0: Streams, s1: Streams, new: Seq<SpecFrame>) -> boo
         )
     &&& forall|q: (u64, u64)| #[trigger] frame_pieces(new).count((None, q)) == 0
     &&& forall|k: Option<u64>| #[trigger] frame_pieces(new).count((k, bad_piece())) == 0
+    // §19.8: no stream's bytes sent reach past what they were and `new`'s frames.
+    &&& forall|j: u64| #[trigger] sent_up_to(s1, j) <= sent_up_to(s0, j) || data_to(new, j, sent_up_to(s1, j))
+}
+
+/// A STREAM frame of `fs` reaches offset `m` of stream `j`.
+pub open spec fn data_to(fs: Seq<SpecFrame>, j: u64, m: nat) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == j && m <= offset
+        + data.len())
+}
+
+/// The frames of `a`, then of `b`.
+pub proof fn lemma_data_to_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, j: u64, m: nat)
+    requires
+        data_to(a, j, m) || data_to(b, j, m),
+    ensures
+        data_to(a + b, j, m),
+{
+    if data_to(a, j, m) {
+        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == j && m
+            <= offset + data.len());
+        assert((a + b)[i] == a[i]);
+    } else {
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == j && m
+            <= offset + data.len());
+        assert((a + b)[a.len() + i] == b[i]);
+    }
 }
 
 /// A STREAM frame with data whose part `s` has not reset: its piece is in flight there, and in range (D10 (b)).
@@ -654,6 +680,35 @@ spec fn gained(f0: Set<(u64, u64)>, f1: Set<(u64, u64)>, new: Seq<SpecFrame>, id
     &&& forall|k: Option<u64>| #[trigger] frame_pieces(new).count((k, bad_piece())) == 0
 }
 
+/// The bytes sent on stream `id`, `e0` before `new`'s frames and `e1` after them, reach no further than those frames.
+spec fn reached(e0: u64, e1: u64, new: Seq<SpecFrame>, id: u64) -> bool {
+    e1 <= e0 || data_to(new, id, e1 as nat)
+}
+
+/// `a`'s frames, then `b`'s.
+proof fn lemma_reached_trans(e0: u64, e1: u64, e2: u64, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    requires
+        reached(e0, e1, a, id),
+        reached(e1, e2, b, id),
+    ensures
+        reached(e0, e2, a + b, id),
+{
+    if e2 > e0 {
+        assert(e2 > e1 || data_to(a, id, e2 as nat));
+        lemma_data_to_cat(a, b, id, e2 as nat);
+    }
+}
+
+/// One STREAM frame, that ends where the bytes sent do unless it sent no new one.
+proof fn lemma_reached_one(e0: u64, e1: u64, g: SpecFrame, id: u64)
+    requires
+        g matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && (e1 > e0 ==> offset + data.len() == e1),
+    ensures
+        reached(e0, e1, seq![g], id),
+{
+    assert(seq![g][0] == g);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_gained_empty(f: Set<(u64, u64)>, id: u64)
     ensures
@@ -740,6 +795,13 @@ proof fn lemma_tx_gained_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<Spe
     assert forall|k: Option<u64>| #[trigger] frame_pieces(a + b).count((k, bad_piece())) == 0 by {
         assert(frame_pieces(a).count((k, bad_piece())) == 0 && frame_pieces(b).count((k, bad_piece())) == 0);
     }
+    assert forall|j: u64| #[trigger] sent_up_to(s2, j) <= sent_up_to(s0, j) || data_to(a + b, j, sent_up_to(s2, j)) by {
+        assert(sent_up_to(s1, j) <= sent_up_to(s0, j) || data_to(a, j, sent_up_to(s1, j)));
+        if sent_up_to(s2, j) > sent_up_to(s0, j) {
+            assert(sent_up_to(s2, j) > sent_up_to(s1, j) || data_to(a, j, sent_up_to(s2, j)));
+            lemma_data_to_cat(a, b, j, sent_up_to(s2, j));
+        }
+    }
 }
 
 /// Entry `i`'s sending part gained `new`'s pieces; every other entry as before.
@@ -754,9 +816,13 @@ proof fn lemma_tx_gained_at(s1: Streams, s2: Streams, i: int, ne: Entry, new: Se
         s1.entries@[i].send is Some,
         ne.send is Some,
         gained(s1.entries@[i].send->0.flight_spec(), ne.send->0.flight_spec(), new, ne.id),
+        s2.ends@ == s1.ends@.insert(ne.id, ne.send->0.sent_end_spec() as nat),
+        reached(s1.entries@[i].send->0.sent_end_spec(), ne.send->0.sent_end_spec(), new, ne.id),
     ensures
         tx_gained(s1, s2, new),
 {
+    reveal(wf_grants);
+    assert(sent_up_to(s1, ne.id) == s1.entries@[i].send->0.sent_end_spec());
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -1068,6 +1134,7 @@ proof fn lemma_tx_gained_same(s0: Streams, s1: Streams, new: Seq<SpecFrame>)
     requires
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
         frame_pieces(new) == Multiset::<PieceKey>::empty(),
+        ends_same(s0, s1),
     ensures
         tx_gained(s0, s1, new),
 {
@@ -2164,6 +2231,40 @@ pub open spec fn grants_kept(s0: Streams, s1: Streams) -> bool {
     s1.grants_spec() == s0.grants_spec() && ends_up(s0, s1)
 }
 
+/// `grants_kept`, and nothing was sent.
+pub open spec fn grants_still(s0: Streams, s1: Streams) -> bool {
+    s1.grants_spec() == s0.grants_spec() && ends_same(s0, s1)
+}
+
+/// The bytes sent on stream `j`, removed or not; none before it opens.
+pub open spec fn sent_up_to(s: Streams, j: u64) -> nat {
+    if s.ends_spec().contains_key(j) {
+        s.ends_spec()[j]
+    } else {
+        0
+    }
+}
+
+/// Nothing was sent on any stream in between.
+pub open spec fn ends_same(s0: Streams, s1: Streams) -> bool {
+    &&& ends_up(s0, s1)
+    &&& forall|j: u64| #[trigger] s1.ends_spec().contains_key(j) ==> s1.ends_spec()[j] <= sent_up_to(s0, j)
+}
+
+pub proof fn lemma_ends_same_trans(a: Streams, b: Streams, c: Streams)
+    requires
+        ends_same(a, b),
+        ends_same(b, c),
+    ensures
+        ends_same(a, c),
+{
+    lemma_ends_up_trans(a, b, c);
+    assert forall|j: u64| #[trigger] c.ends_spec().contains_key(j) implies c.ends_spec()[j] <= sent_up_to(a, j) by {
+        assert(c.ends_spec()[j] <= sent_up_to(b, j));
+        assert(b.ends_spec().contains_key(j) ==> b.ends_spec()[j] <= sent_up_to(a, j));
+    }
+}
+
 pub proof fn lemma_ends_up_trans(a: Streams, b: Streams, c: Streams)
     requires
         ends_up(a, b),
@@ -2184,8 +2285,12 @@ pub proof fn lemma_grants_trans(a: Streams, b: Streams, c: Streams)
         grants_kept(b, c),
     ensures
         grants_kept(a, c),
+        grants_still(a, b) && grants_still(b, c) ==> grants_still(a, c),
 {
     lemma_ends_up_trans(a, b, c);
+    if grants_still(a, b) && grants_still(b, c) {
+        lemma_ends_same_trans(a, b, c);
+    }
 }
 
 /// The send limit a stream of ours starts with (§18.2).
@@ -2256,6 +2361,7 @@ proof fn lemma_grants_update(s0: Streams, s1: Streams, i: int, ne: Entry)
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
         ends_up(s0, s1),
+        s1.ends == s0.ends ==> ends_same(s0, s1),
 {
     reveal(wf_grants);
     let (a, t) = (s0.entries@, s1.entries@);
@@ -2305,7 +2411,7 @@ proof fn lemma_grants_insert(s0: Streams, s1: Streams, r: int, e: Entry)
         e.send is Some ==> created(s1.ids, e.id) && (e.id % 4 == 0 || e.id % 4 == 3),
     ensures
         wf_grants(s1.entries@, s1.ids, s1.conn_send, s1.tx_bidi, s1.tx_uni, s1.grants@, s1.ends@),
-        ends_up(s0, s1),
+        ends_same(s0, s1),
 {
     reveal(wf_grants);
     let (a, t) = (s0.entries@, s1.entries@);
@@ -3290,7 +3396,7 @@ impl Streams {
         &&& self.fins == o.fins
         &&& self.released == o.released
         &&& self.grants == o.grants
-        &&& ends_up(o, *self)
+        &&& ends_same(o, *self)
         &&& self.gone == o.gone
         &&& self.tx_gone == o.tx_gone
         &&& self.q == o.q
@@ -4678,7 +4784,7 @@ spec fn equiv(a: Streams, b: Streams) -> bool {
     &&& a.conn_recv == b.conn_recv
     &&& a.conn_counted == b.conn_counted
     &&& a.grants == b.grants
-    &&& ends_up(a, b)
+    &&& ends_same(a, b)
 }
 
 proof fn lemma_post_refl(s: Streams, f: SpecFrame, ev: Seq<SpecStreamEvent>, r: Result<(), u64>)
@@ -4828,7 +4934,7 @@ proof fn lemma_post_gc(
         s2.same_traces(s1),
         s2.resets == s1.resets,
         s2.grants == s1.grants,
-        ends_up(s1, s2),
+        ends_same(s1, s2),
         forall|j: u64| #[trigger]
             s2.is_removed(j) == (s1.is_removed(j) || (j == id && s2.is_removed(id))),
         s2.is_removed(id) ==> !s1.is_removed(id) && (id % 4 == 0 || id % 4 == 2),
@@ -4935,6 +5041,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
     reveal(wf_send_buf);
     reveal(wf_entries);
     assert(forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j));
+    lemma_ends_same_trans(s0, s1, s2);
 }
 
 /// `poll_max_streams` committed this direction's MAX_STREAMS (`s1` to `s2`, only `ids`
@@ -5000,6 +5107,7 @@ proof fn lemma_max_streams_kept(
     lemma_grants_same(s1, s2);
     lemma_ids_frame(s1, s2);
     assert(forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j));
+    lemma_ends_same_trans(s0, s1, s2);
 }
 
 /// QS-4b: entry `i` replaced by `ne` (same id), the reset and FIN records only grown: `wf_fins` holds if `ne`'s FIN,
@@ -5655,11 +5763,12 @@ pub proof fn lemma_frames_bytes_push(fs: Seq<SpecFrame>, f: SpecFrame)
 pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, .. } => match s.tx_part(stream_id) {
-            Some(q) => offset + data.len() <= q.sent_end_spec() && q.sent_end_spec() <= q.max_spec(),
+            // §3.1: no data after a reset.
+            Some(q) => offset + data.len() <= q.sent_end_spec() && q.sent_end_spec() <= q.max_spec() && !s.send_reset(stream_id),
             None => false,
         },
         SpecFrame::ResetStream { stream_id, final_size, .. } => match s.tx_part(stream_id) {
-            Some(q) => final_size == q.sent_end_spec(),
+            Some(q) => final_size == q.sent_end_spec() && s.send_reset(stream_id),
             None => false,
         },
         _ => true,
@@ -5670,7 +5779,7 @@ pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
 spec fn tx_inv(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, .. } => match s.tx_part(stream_id) {
-            Some(q) => offset + data.len() <= q.sent_end_spec(),
+            Some(q) => offset + data.len() <= q.sent_end_spec() && q.reset_spec() is None,
             None => false,
         },
         SpecFrame::ResetStream { stream_id, error_code, final_size } => match s.tx_part(
@@ -5790,6 +5899,7 @@ proof fn lemma_out_tx_stream(s: Streams, n: int, o0: Seq<Frame>, out: Seq<Frame>
         out.len() >= o0.len(),
         out.subrange(0, o0.len() as int) == o0,
         s.tx_part(id) is Some,
+        s.tx_part(id)->0.reset_spec() is None,
         streamed(out, o0.len() as int, id, s.tx_part(id)->0.sent_end_spec()),
     ensures
         out_tx(s, n, out),
@@ -5884,6 +5994,8 @@ proof fn lemma_out_tx_final(s: Streams, pre: Seq<Frame>, out: Seq<Frame>)
         };
         if (f is Stream || f is ResetStream) && s.tx_part(id) is Some {
             s.tx_part(id)->0.lemma_wf();
+            let j = choose|j: int| 0 <= j < s.entries@.len() && (#[trigger] s.entries@[j]).id == id;
+            lemma_part_at(s, j);
         }
     }
 }
@@ -6150,6 +6262,7 @@ fn poll_stream(
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
+        reached(old(p).sent_end_spec(), final(p).sent_end_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
 {
     hide(out_ok);
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -6186,6 +6299,7 @@ fn poll_stream(
             out@.subrange(0, o0.len() as int) == o0,
             streamed(out@, o0.len() as int, id, p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
+            reached(p0.sent_end_spec(), p.sent_end_spec(), frames_view(out@.skip(o0.len() as int)), id),
         decreases *room,
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -6221,6 +6335,7 @@ fn poll_stream(
             lemma_gained_trans(p0.flight_spec(), pf, p.flight_spec(), frames_view(ob.skip(o0.len() as int)), seq![
                 out@.last()@,
             ], id);
+            lemma_reached_trans(p0.sent_end_spec(), ps, p.sent_end_spec(), frames_view(ob.skip(o0.len() as int)), seq![out@.last()@], id);
         }
     }
 }
@@ -6277,6 +6392,7 @@ fn poll_chunk(
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
             && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
+        sent ==> reached(old(p).sent_end_spec(), final(p).sent_end_spec(), seq![final(out)@.last()@], id),
 {
     hide(out_ok);
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -6317,6 +6433,7 @@ fn poll_chunk(
                 assert(out@.drop_last() =~= ob);
                 p0.lemma_wf();
                 lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
+                lemma_reached_one(p0.sent_end_spec(), p.sent_end_spec(), out@.last()@, id);
             }
             true
         },
@@ -6351,6 +6468,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
         assert(s2.rx_window(j) == s1.rx_window(j));
     }
     let fresh = frames_view(o1.skip(o0.len() as int));
+    assert forall|j: u64| #[trigger] sent_up_to(s2, j) == sent_up_to(s1, j) by {}
     assert(tx_gained(s0, s2, fresh));
     lemma_credits_sent_same(s0, s1, s2, fresh);
     assert forall|k: int| 0 <= k < o1.skip(o0.len() as int).len() implies tx_ok(s2, (#[trigger] o1.skip(o0.len() as int)[k])@) by {
@@ -6410,6 +6528,7 @@ spec fn sends_same(s0: Streams, s: Streams) -> bool {
         0 <= k < s.entries@.len() ==> sstate(#[trigger] s.entries@[k]) == sstate(s0.entries@[k])
     &&& forall|k: int|
         0 <= k < s.entries@.len() ==> sflight(#[trigger] s.entries@[k]) == sflight(s0.entries@[k])
+    &&& ends_same(s0, s)
 }
 
 /// No frame of `out` from `n` on has a piece: the control frames (D10 (b)).
@@ -6579,6 +6698,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     ensures
         s1.wf(),
         ends_up(s0, s1),
+        s1.ends == s0.ends ==> ends_same(s0, s1),
         s1.tx_held() == s0.tx_held() - val(s0.entries@[i], 9) + val(ne, 9),
         s1.td_weight() == s0.td_weight() - val(s0.entries@[i], 11) + val(ne, 11),
         forall|j: u64| j != ne.id ==> #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
@@ -6793,7 +6913,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         s2.tx_held() <= s1.tx_held(),
     ensures
         kept(s0, s2),
-        sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i])
+        sends_same(s0, s1) && s2.ends == s1.ends && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i])
             ==> sends_same(s0, s2),
 {
     reveal(wf_limits);
@@ -6821,7 +6941,8 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
             assert(s1.rx_spec(j) == s1.entries@[i].recv->0.rfc());
         }
     }
-    if sends_same(s0, s1) && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i]) {
+    if sends_same(s0, s1) && s2.ends == s1.ends && sstate(ne) == sstate(s1.entries@[i]) && sflight(ne) == sflight(s1.entries@[i]) {
+        lemma_ends_same_trans(s0, s1, s2);
         assert forall|k: int| 0 <= k < s2.entries@.len() implies sstate(#[trigger] s2.entries@[k])
             == sstate(s0.entries@[k]) by {
             if k != i {
@@ -7182,7 +7303,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         s1 == (Streams { entries: s1.entries, ids: s1.ids, fins: s1.fins, ends: Ghost(s0.ends@.insert(e.id, 0)), ..s0 }),
     ensures
         s1.wf(),
-        ends_up(s0, s1),
+        ends_same(s0, s1),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.tx_held() == s0.tx_held() + val(e, 9),
         s1.td_weight() == s0.td_weight() + val(e, 11),
