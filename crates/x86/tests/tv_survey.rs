@@ -1,6 +1,7 @@
 //! The census of the shipped `.text`: which function symbols the segment checker accepts without cuts, and what stops the others.
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
+//! `TV_SYMS` may be `image.txt` of `scripts/static-build.sh dump` instead, whose fourth column is the id of the symbol's instance: no name is compared then.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
@@ -43,14 +44,17 @@ fn all() {
     // no row's head is made of an executable that imports from libc
     img.rels.retain(|r| r.kind == RelKind::Relative);
     let mut syms: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
+    let sy = std::fs::read_to_string(sy).unwrap();
+    let by_id = sy.lines().all(|l| l.split(' ').nth(3).is_some_and(|x| x == "-" || x.bytes().all(|c| c.is_ascii_digit())));
     // address -> (how far it got, reason, line)
     let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
-    for l in std::fs::read_to_string(sy).unwrap().lines() {
+    for l in sy.lines() {
         let p: Vec<&str> = l.splitn(4, ' ').collect();
-        if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
+        if p.len() < 4 || !by_id && !p[2].eq_ignore_ascii_case("t") { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
-        best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
-        syms.entry(canon(p[3])).or_default().push((at, size));
+        let (key, name) = if by_id { (p[3].to_string(), p[2]) } else { (canon(p[3]), p[3]) };
+        best.entry(at).or_insert((0, "no MIR body".into(), format!("{name} ({size:#x} bytes)")));
+        syms.entry(key).or_default().push((at, size));
     }
     let outs0: BTreeMap<u64, (Vec<u64>, u64)> = syms.values().flatten().map(|&(at, size)| (at, outs(&img, at, size))).collect();
     let mut memo = BTreeMap::new();
@@ -66,7 +70,7 @@ fn all() {
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&canon(&name)) else { continue };
+            let Some(ats) = syms.get(&if by_id { inst.id.to_string() } else { canon(&name) }) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
