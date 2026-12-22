@@ -2469,6 +2469,8 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
             }
             // at any depth: the loop before this one may have joined its head often, and two points meet once
             line_links(c, b, j, cap, &mut out);
+            slice_links(&rc, c, &rb, b, j, &mut out, fuel);
+            slice_links(&rb, b, &rc, c, j, &mut out, fuel);
         }
         now += 1;
     }
@@ -2547,6 +2549,41 @@ fn end_link(ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, x: &AbsState, y: &AbsStat
     ts.push((v, a));
     let f = GF { ts, c };
     if sm(c) && out.fs.len() < cap && means(v, x, y, j) && !has_fact(&out.fs, &f.ts, f.c) && by_class(ry, cy, &f) { out.fs.push(f); }
+}
+
+/// `p + n <= L(k)` at a join of a whole view with a part of it: `x` holds the view's address (a point `o`) in `p` and
+/// its length plus `q` in `n`, `o + q <= 0`, and `y`'s rows give the same of its own `p` and `n` (rsasp1's
+/// `copy_at(.., &c[c.len() - k..], k)` beside `copy_at(.., c, c.len())`).
+fn slice_links(rx: &Vec<Row>, x: &AbsState, ry: &Vec<Row>, y: &AbsState, j: &AbsState, out: &mut GRel, fuel: &mut u64) {
+    if x.gpr.len() != 16 || y.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    let mut p = 0;
+    while p < 16
+        invariant p <= 16, x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+        decreases 16 - p,
+    {
+        let (v, w) = (x.gpr[p], y.gpr[p]);
+        let k: Option<u64> = match v.kind { Kind::Ptr(Region::View(k)) => if crate::taint_ops::eq_kind(v.kind, w.kind) && v.range.lo == v.range.hi && w.range.lo != w.range.hi { Some(k) } else { None }, _ => None };
+        if let Some(k) = k {
+            let mut n = 0;
+            while n < 16
+                invariant n <= 16, p < 16, x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+                decreases 16 - n,
+            {
+                let z = x.gpr[n];
+                let whole = match z.kind { Kind::Ptr(Region::Len(q)) => q == k && -LIM < v.range.hi && v.range.hi < LIM && z.range.hi < LIM && v.range.hi + z.range.hi <= 0, _ => false };
+                if whole {
+                    let mut ts: Vec<(Var, i128)> = Vec::new();
+                    ts.push((Var::G(crate::decode_core::gpr_of_x(p as u8)), 1));
+                    ts.push((Var::G(crate::decode_core::gpr_of_x(n as u8)), 1));
+                    ts.push((Var::L(k), -1));
+                    let g = GF { ts, c: 0 };
+                    if tgt_ok_x(x, j, &g.ts) && tgt_ok_x(y, j, &g.ts) && !has_fact(&out.fs, &g.ts, 0) && ent(ry, &g, fuel) && ent(rx, &g, fuel) { out.fs.push(g); }
+                }
+                n += 1;
+            }
+        }
+        p += 1;
+    }
 }
 
 /// The equality `x = L(k) + o` (both facts), where both sides give it, of each `x` that is view `k`'s length plus `o` on
@@ -2836,6 +2873,19 @@ fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
     None
 }
 
+/// `v`'s upper or lower end in `j`, `ws` its register windows (`wins` names a slot only when `j.rel` does).
+fn var_end(j: &AbsState, ws: &Vec<Row>, v: Var, up: bool) -> Option<i128> {
+    match v {
+        Var::S(o) => match crate::taint_ops::slot_at_x(&j.stk, o) {
+            Some(w) => if !matches!(w.kind, Kind::Ptr(Region::Len(_))) && -LIM < w.range.lo && w.range.lo <= w.range.hi && w.range.hi < LIM {
+                Some(if up { w.range.hi } else { w.range.lo })
+            } else { None },
+            None => None,
+        },
+        _ => end_of(ws, EV::Post(v), up),
+    }
+}
+
 /// The widened `j`'s windows (a pointer's too: memset's end `rdi <= s + 3`) pulled in to the ends its kept one-term facts, or two-term ones and the other term's window, give, where
 /// those are beyond the join `jn`'s: thresholds like the function's constants (`thr2_x`), which no `cmp $K` names (a
 /// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it).
@@ -2865,7 +2915,7 @@ fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
                         else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1, f.ts[0].1)) } else { None };
                     if let Some((y, a, b)) = p {
                         // `a·x + b·y + c <= 0`: `a·x` at most `-c` less the least `b·y`
-                        if let Some(h) = end_of(&wj, EV::Post(y), b != 1) {
+                        if let Some(h) = var_end(&j, &wj, y, b != 1) {
                             if -LIM < h && h < LIM {
                                 let m = if b == 1 { -h } else { h };
                                 let t = if a == 1 { m - f.c } else { f.c - m };
@@ -3116,6 +3166,15 @@ fn top_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64
     }
 }
 
+/// `top_of`, else the sum of each term's end by a row of its own or by another variable's (`ends`: `src + (len - k)`,
+/// `len - k` between 0 by the branch and a length's end by its window; rsasp1's `c.len() - k`).
+fn top_or(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    match top_of(rows, ts) {
+        Some(x) => Some(x),
+        None => match ends(rows, ts) { Some((h, l, e)) => Some((true, h, l, e)), None => None },
+    }
+}
+
 /// SUB-NB: the equality three unit terms make when `ts ≡ r (mod 2^64)` and a row on two of them leaves one multiple of
 /// 2^64 (RNG-WRAP: or two unit terms by their windows: `x = q - 513` with `x >= 2^64 - 512` is `x = q - 513 + 2^64`, the
 /// compiled `1 <= q && q <= 512`): `n = b - a` with no borrow holds as `n + a <= 2^64 - 1` and `n + a ≡ b`, so `n + a = b` (`&oct[a..b]` in
@@ -3131,8 +3190,8 @@ fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option
         k += 1;
     }
     let ng = match ev_comb(ts, -1, ts, 0) { Some(x) => x, None => return None };
-    let (p1, hi, lh, eh) = match top_of(rows, ts) { Some(x) => x, None => return None };
-    let (p2, lo, ll, el) = match top_of(rows, &ng) { Some(x) => x, None => return None };
+    let (p1, hi, lh, eh) = match top_or(rows, ts) { Some(x) => x, None => return None };
+    let (p2, lo, ll, el) = match top_or(rows, &ng) { Some(x) => x, None => return None };
     if (ts.len() == 3 && !p1 && !p2) || lo == i128::MIN { return None; }
     match snap_ends(ts, 64, r, cw, false, (hi, lh, eh), (-lo, ll, el)) {
         Some(j) => if j.lo2 == j.hi2 { Some(j) } else { None },
