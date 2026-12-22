@@ -984,11 +984,6 @@ pub open spec fn rec_step_app_limited(old: SpecRecovery, new: SpecRecovery, q: P
     new == SpecRecovery { cc: old.cc.insert(q, SpecPathCc { app_limited: limited, ..old.cc[q] }), ..old }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
-//# If
-//# no additional data can be sent, the server's PTO timer MUST NOT be
-//# armed until datagrams have been received from the client because
-//# packets sent on PTO count against the anti-amplification limit.
 /// D9, P-amp: a probe of space `k` can be sent and recorded: a record is free, and the §8.1 `budget` of the path it
 /// goes on fits `min_len`, the space's smallest ack-eliciting packet, unless the path is validated.
 pub open spec fn probe_ok_spec(v: SpecRecovery, budget: u64, min_len: u64, validated: bool) -> bool {
