@@ -62,6 +62,11 @@ its key, when versions are dropped too early, and when a read uses the wrong und
 - Several lives: `init()` of a database is what recovery returned, and `crash_consistent` says how that relates to the life
   before; the chain over many crashes is `kvdb`'s theorem to state.
 - Progress: a writer can conflict for ever. Time and memory have no proved bound. A long-open transaction keeps every
-  version since its snapshot in memory, and its commit costs (ranges read) x (commits since) x log(writes).
+  version since its snapshot in memory, and its commit costs (disjoint ranges read) x (commits since) x log(writes).
+- Reads at an old snapshot: `get` looks in the undo record of every commit since, `seek` in each at every step, and `scan`
+  merges each with the whole range. An index from key to versions would replace the list without changing a statement.
+- `append` reads the old value of every key it writes, whether a snapshot is open or not.
+- The read set keeps disjoint ranges in key order (`range::spread`), so it is as large as what was read, not as the number of
+  calls; a read that adds a range in the middle moves the ranges after it.
 - `put` into a write set is a sorted-vector insert: linear in the transaction's size unless keys arrive in order.
 - `scan` returns the whole range at once; use `seek` for a cursor.

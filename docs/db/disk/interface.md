@@ -38,6 +38,7 @@ state alone, so a crash state of the pair is a crash state of the one in motion 
 - `sync(&mut self) -> Result<(), IoError>`: on `Ok` every buffered record is synced. All of a batch or none of it survives a
   crash (group commit), so one batch is also an atomic unit.
 - `reset(&mut self) -> Result<(), IoError>`: empties the log atomically, after a checkpoint. Keeps `buffered`.
+- `free()` is `room()`, the blocks no synced record uses; `open` says what it is, too.
 - `fits(n)` (spec) says when `append` accepts a record of `n` bytes; `sync` and `reset` say how `room()` changes.
 - Crash: during `sync`, recovery yields `synced` or `synced + buffered`; during `reset`, `synced` or nothing; otherwise
   `synced` (`lemma_quiet`). These are `wal_yields(img, a, b)` over `steps`.
@@ -45,9 +46,9 @@ state alone, so a crash state of the pair is a crash state of the one in motion 
 
 ## The theorem: `db_disk::history`
 
-- `run(&mut wal, &ops)`: for any `ops` (append, sync, reset), every state of the device during operation `k` promises
-  `legal(history before k, ops[k])`: recovery succeeds and yields a prefix of the records appended that includes every one a returned
-  `sync` covered. Only a crash during a reset may find the acknowledged records gone, and then all of them.
+- `run(&mut wal, &ops)`: for any `ops` (append, sync, reset), every state of the device in which operation `k` begins or which it
+  passes through promises `legal`: recovery succeeds and yields exactly the acknowledged records; if a sync was under way, those
+  or all appended ones; if a reset was, those or none.
 - `recover(dev, m, l)`: `dev` is the device after a crash in state `m`, from which `l` was promised. It returns records `l` allows, fails
   only if the device is faulty, and keeps the promise at every step, so any number of crashes during recovery are covered.
 
@@ -56,3 +57,11 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 ## Files: `db_disk_file::FileDisk` (unverified)
 
 `FileDisk::create(path, blocks)` and `FileDisk::open(path)`. `create` returns with the zeros and the directory entry durable.
+`open` takes the length under the lock and refuses an empty file, so it cannot see a file `create` is still making.
+
+`open` flushes, then has the kernel drop the file's cached pages, so a page whose write-back failed earlier is read from the drive,
+not from the cache. After a failed write or flush the device refuses every call, reads too.
+
+`FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database of two
+files: remove leftovers of the temporary names, create and format both under those, publish the page file, then the log. On
+opening, a missing log means that creation did not finish: remove the page file and begin again.
