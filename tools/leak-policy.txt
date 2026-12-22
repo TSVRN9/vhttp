@@ -1,0 +1,28 @@
+# What the noninterference theorem (ctmir::leak_xd::x_secrets) is told of the server: nothing else decides what is secret.
+#   secret FN   what the kernel gives FN (the bytes of read and getrandom, while FN runs) is secret
+#   release FN  FN's result is public although it is made from secrets
+# The key file (RFC 8446 section 4.4.3: the certificate's private key) and the draws that make keys, nonces and salts.
+secret shell::host::read_key
+secret shell::host::draw_secret
+# crypto: each site's bit is proved to be the site's rule (crates/crypto/src/ct.rs, TRUSTED.md's ct-declassify rows).
+release crypto::ct::declassify
+# Each value is proved to be what its rule states, and the rule cites why it is public (crates/*/src/rules.rs).
+release byteq::release::release::<loader::load::rules::DerShape>
+release byteq::release::release::<loader::load::rules::Exponent>
+release byteq::release::release::<loader::load::rules::Modulus>
+release byteq::release::release::<loader::load::rules::PemShape>
+release byteq::release::release::<quic::rules::Opened>
+release byteq::release::release::<quic::rules::Sealed>
+release byteq::release::release::<quic::rules::TokenMac>
+release byteq::release::release::<tls::rules::EcdsaRs>
+release byteq::release::release::<tls::rules::PublicPoint>
+release byteq::release::value::<loader::load::rules::ArePrime>
+release byteq::release::value::<loader::load::rules::IsB64>
+release byteq::release::value::<loader::load::rules::IsKey>
+release byteq::release::value::<loader::load::rules::IsRsa>
+release byteq::release::value::<loader::load::rules::Pads>
+release byteq::release::value::<quic::rules::OpenedFirst>
+release byteq::release::value::<quic::rules::OpenedPn>
+release byteq::release::value::<quic::rules::TokenOk>
+release byteq::release::value::<quic::rules::TokenWord>
+release byteq::release::value::<tls::rules::FinishedOk>

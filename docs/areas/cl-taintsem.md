@@ -49,15 +49,24 @@ and speaks of every prefix of a run:
   equal in both. So each rule has a lemma on two runs over the classes, and one on a single run over the labels.
 - **A release is a scalar** returned by a named fn (`crypto::ct::declassify*`), so no memory changes its label.
 
-Measured with a prototype (not a gate) on the static dump, key file and ECDHE secret as sources: two sinks are left, the Finished check's accept bit and
-`flight_kx_b`'s; three enums (`TlsEvent`, two `Result`s) and four structs (`HsSecrets`, `KeyPair`, `ServerHandshake`, `QuicServerG`) mix secrets with public data.
+## The policy
+
+`tools/leak-policy.txt` is all the theorem is told of the server.
+
+- **Two sources**: what the kernel gives while `shell::host::read_key` or `shell::host::draw_secret` runs. The draws that are sent in
+  clear (the ServerHello random, connection IDs, PATH_CHALLENGE data, the server's reset tokens) are drawn apart, by a fn that is no
+  source. The server's reset tokens are thus public to the theorem; RFC 9000 section 10.3 keeps them from others until the connection ends.
+- **A release for each rule**: `byteq::release::release::<R>` and `value::<R>` take a proof that the value is what rule `R` states, a spec
+  fn of the protocol. The rules are in `crates/*/src/rules.rs`, each with the RFC text that makes its value public. An unlisted rule is
+  not released, so a new one needs a line here. `crypto::ct::declassify` is the same with its rules in `ct.rs`.
+- **The attacker** is the client: a packet it made is public once opened, and what the server seals is public once sealed.
 
 ## Order
 
 1. **Done.** The label theorem over `sem`: the rules, and the proof method (one labelling per fn instance, control never on a secret).
 2. A search for the byte labels over the static dump, to settle the rules on the real program; the source changes it asks for.
-3. The rules and the theorem over `sem_eff`, rule by rule.
-4. The verified exec check of a certificate, with the entry's labels, the sources and the releases fixed by its statement.
-5. Sources where the bytes enter (`Io::random` split by what is sent in clear, the key file) and releases by proof: the
-   released value is the RFC's function of what was opened or sealed (COORD-CT174; bind-retry's token key as a source).
+3. **Done.** The rules and the theorem over `sem_eff`, rule by rule.
+4. **Done** (`leak_xd::x_secrets`)**.** The verified exec check of a certificate, with the entry's labels, the sources and the releases fixed by its statement.
+5. **Done.** Sources where the bytes enter and releases by proof (COORD-CT174): the policy above. bind-retry's token key is one of
+   `draw_secret`'s bytes.
 6. ct-check runs it in place of the taint tables; `taint.txt`, its ratchet, `taint*.rs`'s tables and the theorem over `sem` go.
