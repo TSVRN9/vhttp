@@ -1095,18 +1095,6 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
     }
 
-    /// `read_same`'s consequences.
-    pub proof fn lemma_read_same(c: Connection, o: Connection)
-        requires
-            c.read_same(o),
-        ensures
-            c.hs_known_same(o),
-            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
-            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
-    {
-        reveal(Connection::read_same);
-    }
-
     /// A completed, open connection has the peer's parameters and its stream table (`wf`).
     pub proof fn lemma_complete_known(c: Connection)
         requires
@@ -1864,23 +1852,6 @@ impl Connection {
         );
     }
 
-/// Every view `pieces_ok` reads, and `pend`, unchanged: it carries over (for fns that hide `wf_pieces`).
-    #[verifier::spinoff_prover]
-    proof fn lemma_views_same(c0: Connection, c1: Connection)
-        requires
-            c0.wf_pieces(),
-            c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
-            c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            c1.pend == c0.pend,
-        ensures
-            c1.wf_pieces(),
-    {
-        reveal(parts::wf_pieces);
-    }
-
     /// The conjunction of the opaque parts (design §8.1 form C): open to `conn` and its child modules, where an op that
     /// leaves a part's fields alone keeps it by argument equality; outside `conn` the fields are private, so it is closed.
     pub open(self) spec fn wf(&self) -> bool {
@@ -1972,33 +1943,6 @@ impl Connection {
             n.streams is None,
             n.dead == o.dead || (o.streams is Some && (n.dead matches Some(d) && d.wf())),
             !(n.lc.phase_spec() is Open),
-        ensures
-            n.wf_streams(),
-    {
-        reveal(parts::wf_streams);
-    }
-
-    /// `stream_write`, `stream_reset`, `stream_stop_sending`: only `streams` moved, and it stays well formed.
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_parts(o: Connection, n: Connection)
-        requires
-            o.wf_parts(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is Some ==> n.streams is Some,
-        ensures
-            n.wf_parts(),
-    {
-        reveal(parts::wf_parts);
-    }
-
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_streams(o: Connection, n: Connection)
-        requires
-            o.wf_streams(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is None ==> n.streams is None,
-            n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
-            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
         ensures
             n.wf_streams(),
     {

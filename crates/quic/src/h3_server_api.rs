@@ -1256,7 +1256,22 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
 /// around an accepted one; every other method by the lemmas above, each from its connection step. Assembled here for
 /// one connection step per method; `ConnApi`'s witness (Task 20) supplies the premises.
 #[allow(non_snake_case)]
-pub proof fn sat_H3ServerApi(c: SpecConn, cp: SpecConn, ct: SpecConn, now: u64, rand: Seq<u8>, resp: SpecResponse)
+pub proof fn sat_H3ServerApi(
+    c: SpecConn,
+    cp: SpecConn,
+    ct: SpecConn,
+    now: u64,
+    rand: Seq<u8>,
+    resp: SpecResponse,
+    cd: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    cr: SpecConn,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    d: Seq<u8>,
+)
     requires
         h3s_conn_refl(c),
         conn_step_poll_transmit(c, cp, now, None),
@@ -1277,7 +1292,22 @@ pub proof fn sat_H3ServerApi(c: SpecConn, cp: SpecConn, ct: SpecConn, now: u64, 
             Seq::empty(),
         ),
         h3s_step_shutdown(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
+        // `on_datagram` and `refeed`, wherever the connection's relation is met.
+        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+        PacketKind::OneRtt) && cd.v_phase_spec() is Open) ==> h3s_step_on_datagram(
+            h3s_around(c), h3s_around(cd), path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty(),
+        ),
+        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) ==> h3s_step_refeed(
+            h3s_around(c), keys, d, path, now, rand, h3s_around(cr),
+        ),
 {
+    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+        PacketKind::OneRtt) && cd.v_phase_spec() is Open) {
+        let _ = sat_h3s_on_datagram(c, cd, path, datagram_len, packets, error, now, rand);
+    }
+    if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) {
+        let _ = sat_h3s_refeed(c, keys, d, path, now, rand, cr);
+    }
     sat_h3s_fresh(c);
     sat_h3s_pump(c);
     sat_h3s_transmit(c, cp, now, None);

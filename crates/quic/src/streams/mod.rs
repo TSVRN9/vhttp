@@ -1222,22 +1222,6 @@ proof fn lemma_sum_insert(s: Seq<Entry>, r: int, e: Entry, q: int)
     lemma_sum_remove(s.insert(r, e), r, q);
 }
 
-/// The sums a sending-part update moves (`apply_send`): `lemma_sum_update` at each.
-proof fn lemma_sums_send(s: Seq<Entry>, i: int, e: Entry)
-    requires
-        0 <= i < s.len(),
-    ensures
-        forall|q: int| q == 0 || q == 1 || q == 4 || q == 6 || q == 8 || q == 9 ==> #[trigger] sum(s.update(i, e), q)
-            == sum(s, q) - val(s[i], q) + val(e, q),
-{
-    lemma_sum_update(s, i, e, 0);
-    lemma_sum_update(s, i, e, 1);
-    lemma_sum_update(s, i, e, 4);
-    lemma_sum_update(s, i, e, 6);
-    lemma_sum_update(s, i, e, 8);
-    lemma_sum_update(s, i, e, 9);
-}
-
 proof fn lemma_sum_update(s: Seq<Entry>, i: int, e: Entry, q: int)
     requires
         0 <= i < s.len(),
@@ -1754,32 +1738,6 @@ proof fn lemma_qinv_remove(s: Seq<Entry>, i: int, qv: Seq<u64>)
     }
 }
 
-/// An entry pushed unqueued with nothing to deliver.
-proof fn lemma_qinv_push(s: Seq<Entry>, e: Entry, qv: Seq<u64>)
-    requires
-        qinv(s, qv),
-        !e.queued,
-        !eready(e),
-        !etd(e),
-    ensures
-        qinv(s.push(e), qv),
-{
-    reveal(qinv);
-    let t = s.push(e);
-    assert(t.drop_last() =~= s);
-    assert forall|k: int| 0 <= k < qv.len() implies qd(t, #[trigger] qv[k]) by {
-        assert(qd(s, qv[k]));
-        let j = choose|j: int| 0 <= j < s.len() && (#[trigger] s[j]).id == qv[k] && s[j].queued;
-        assert(t[j] == s[j]);
-    }
-    assert forall|k: int| 0 <= k < t.len() implies ((#[trigger] t[k]).queued ==> t[k].recv is Some || etd(t[k])) && (
-    eready(t[k]) ==> t[k].queued) && (etd(t[k]) ==> t[k].queued) by {
-        if k < s.len() {
-            assert(t[k] == s[k]);
-        }
-    }
-}
-
 /// An entry inserted unqueued with nothing to deliver.
 proof fn lemma_qinv_insert(s: Seq<Entry>, r: int, e: Entry, qv: Seq<u64>)
     requires
@@ -2203,25 +2161,6 @@ proof fn lemma_send_pre(s0: Streams, i: int)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-}
-
-/// Entry `i` replaced by `ne`, same id and flag: the release record holds.
-#[verifier::spinoff_prover]
-proof fn lemma_rel_same(s0: Streams, i: int, ne: Entry)
-    requires
-        s0.wf(),
-        0 <= i < s0.entries@.len(),
-        ne.id == s0.entries@[i].id,
-        ne.released == s0.entries@[i].released,
-    ensures
-        wf_rel(s0.entries@.update(i, ne), s0.removed@, s0.released@),
-{
-    reveal(wf_limits);
-    reveal(wf_flow);
-    reveal(wf_send_buf);
-    reveal(wf_entries);
-    lemma_rel_flag(s0.entries@, i, s0.removed@, s0.released@);
-    lemma_rel_update(s0.entries@, i, ne, s0.removed@, s0.released@, s0.released@);
 }
 
 /// An entry's flag is in the set.

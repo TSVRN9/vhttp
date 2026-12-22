@@ -1214,22 +1214,6 @@ pub proof fn lemma_deliver_fields(id: u64, s: SpecRecv, max: nat)
     reveal(recv_deliver);
 }
 
-/// A delivery of at least one byte's room makes progress: while bytes or the FIN are left after it,
-/// it delivered bytes, which leave `recv_pending`; it never raises it.
-pub proof fn lemma_deliver_progress(id: u64, s: SpecRecv, max: nat)
-    requires
-        recv_inv(id, s),
-        max >= 1,
-    ensures
-        recv_pending(recv_deliver(id, s, max)) <= recv_pending(s),
-        recv_ready(recv_deliver(id, s, max)) ==> recv_pending(recv_deliver(id, s, max)) < recv_pending(s),
-{
-    reveal(recv_deliver);
-    let m = rfc_received(s.ins);
-    lemma_contiguous_exists(m);
-    lemma_contiguous_le(m, s.high);
-}
-
 /// A delivery never raises the delivery weight, and leaves nothing ready: it emitted an event (so the part waits
 /// for `poll_stream_events`), or there was nothing to deliver.
 pub proof fn lemma_deliver_wt(id: u64, s: SpecRecv, max: nat)
