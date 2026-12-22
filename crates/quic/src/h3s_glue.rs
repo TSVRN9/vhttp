@@ -16,6 +16,8 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::lemma_v_room_fresh;
 use crate::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_ensures::h3s_h3_told;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
@@ -190,6 +192,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Ruling H34F5-R3: the queue's sizes.
         &&& self.goaways <= 2
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
+        // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
+        &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
@@ -466,6 +470,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
+    }
+
+    /// Whether h3 has started (our control stream and SETTINGS are out): before it, `shutdown` has nothing to tell.
+    pub fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().started,
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            lemma_conn_cost_values();
+        }
+        tick(Tracked(b), 1);
+        self.started
     }
 
     pub fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
