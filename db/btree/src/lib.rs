@@ -6,5 +6,5 @@ pub mod mem;
 pub mod node;
 pub mod order;
 pub mod store;
-//pub mod tree;
+pub mod tree;
 //pub mod update;
