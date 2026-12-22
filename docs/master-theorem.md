@@ -58,9 +58,9 @@ not), **missing**.
 | E4 every datagram is taken up | `received_ok`, `all_opened` | `rfc_unprotect` | shell: `dispatch_ok`; quictls: no packet that opens is dropped | cl-live | partial |
 | E6 no connection is passed over for ever | `moves`, `stall_turns` | | shell: a due timer now always goes before the backlog, and the backlog before a datagram, so an overload can starve the later ones; the ring is fair | cl-live | missing |
 | E5 a connection that has ended is dropped | `gone_ok`, `end_at`, `idle_at` | | quic: `conn_droppable` and the closing timer | cl-live | partial |
-| T one clock, and one use of each random draw | `clock_ok`, `was_drawn`, `fresh_ok`, `rand_apart` | | shell: `units_frame` over `last_now`, every unit's `now` and `rnd` tied to the turn's `Clock` and `Rand` | cl-live | partial |
-| F memory | `mem_bounded` | | shell: `mem_len` as the sum over the slots | membound | partial: the total is ensured; the parts are proved below it |
-| G time | `cost_ok` | | shell: each turn's `last_used`, kept for all turns, at `n_max` | costcid, costtls | partial: the last turn's bound is ensured |
+| T one clock, and one use of each random draw | `clock_ok`, `was_drawn`, `fresh_ok`, `rand_apart` | | shell: `unit_tied` (every unit runs at the turn's clock, on its own `Rand`) is proved over the run; the sentence over the history is next | cl-live | partial |
+| F memory | `mem_bounded` | | shell: `mem_len` as the sum over the slots | membound | proved (`Server::boot` and `turn` ensure it); membound lowers the numbers |
+| G time | `cost_ok` | | shell: each turn's `last_used`, kept for all turns, at `n_max` | costcid, costtls | proved (`Server::boot` and `turn` ensure it); the constants are too large to say much (MC-7) |
 | H witness, and one bad history per clause | | | master.rs | cl-live | missing |
 
 ## Choices

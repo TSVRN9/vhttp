@@ -445,6 +445,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
+        pool_drawn(old(u).view().hist, old(pool)@),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -568,6 +570,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     requires
         old(u).wf(),
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures

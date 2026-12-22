@@ -257,6 +257,7 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
         timeout_step(v0.slots[cc].q, now, rs.conn, s1.slots[cc].q, ev),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -294,6 +295,7 @@ proof fn lemma_pump_end(
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
         s1.slots[cc].started == v0.slots[cc].started,
+        s1.slots[cc].addrs == v0.slots[cc].addrs,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -398,6 +400,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& v0.slots[c as u64].q == g.q.view()
                 &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.slots[c as u64].started == base0.slots[c as u64].started
+                &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.route == base0.route
                 &&& v0.hist == base0.hist
                 &&& units_frame(a.v@, v0, Some(c as u64))
@@ -640,6 +643,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& v0.slots[c as u64].q == qs[0]
                 &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.slots[c as u64].started == base0.slots[c as u64].started
+                &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
                 &&& v0.route == base0.route
                 &&& v0.hist == base0.hist
                 &&& units_frame(a.v@, v0, Some(c as u64))
