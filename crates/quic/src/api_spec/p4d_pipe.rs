@@ -436,11 +436,15 @@ pub open spec fn h3s_step_refeed_kp(
 
 // ---- packet numbers ------------------------------------------------------------------------------------------------
 
-/// Every packet ever sent took a number of its own, in order and below the next one, and no space is past its cap
-/// (`pn_cap`: for Initial and Handshake their keys' confidentiality limit, RFC 9001 §6.6). A conjunct of `conn_inv`.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of encrypted packets with the same key
+//# exceeds the confidentiality limit for the selected AEAD, the endpoint
+//# MUST stop using those keys.
+/// Every packet ever sent took a number of its own, in order and below the next one, and no space is past its end
+/// (`pn_end`: for Initial and Handshake their keys' confidentiality limit; a 1-RTT key's count is `ku_at`'s). A conjunct of `conn_inv`.
 #[verifier::opaque]
 pub open spec fn pn_inv(v: SpecConn) -> bool {
-    forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k) && pns_ok(
+    forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_end(k) && pns_ok(
         log_pns(v.v_out_log(), k),
         v.v_sent(k).next_pn_spec(),
     )
@@ -450,7 +454,7 @@ pub open spec fn pn_inv(v: SpecConn) -> bool {
 pub proof fn lemma_pn_inv_empty(v: SpecConn)
     requires
         v.out_log.len() == 0,
-        forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k),
+        forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_end(k),
     ensures
         pn_inv(v),
 {
@@ -470,6 +474,7 @@ pub open spec fn count_1rtt(ps: Seq<SpecOutPacket>) -> nat {
 //# keys.  If the total number of encrypted packets with the same key
 //# exceeds the confidentiality limit for the selected AEAD, the endpoint
 //# MUST stop using those keys.
+/// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// `protect_keyed` with the key phase: a keyed 1-RTT packet is protected under the current keys and Key Phase bit
 /// and steps the key phase (`kp_tx_next`), only while one more packet stays under the confidentiality limit
 /// (`KeyPhaseApi::can_seal`); one that does not is not on the wire, as an unkeyed packet.

@@ -26,6 +26,8 @@ use crate::master_proof::*;
 use crate::theorem::*;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cost::mem_shipped;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
@@ -105,9 +107,18 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
     /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
-    /// 32 are the Retry token key (`initial_ok`). The
-    /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
-    #[allow(unused_variables)]  // `df` is recorded in the ghost history only
+    /// 32 are the Retry token key (`initial_ok`). The history records both:
+    /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
+    ///
+    /// Without the DF bit there is no server: a failed request (`!df`) is refused here, so every history a turn extends
+    /// has `DfRequested { ok: true }` (`turn` keeps the prefix). That the kernel then sets the bit on each datagram, and
+    /// does not fragment, is TRUSTED.md premise (iii).4. quinn-udp keeps running and records `may_fragment`; refusing
+    /// needs no second mode whose datagrams may be fragmented.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# UDP datagrams MUST NOT be fragmented at the IP layer.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14
+    //# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
+    //# prevent fragmentation on the path.
     pub fn boot<I: Io>(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
@@ -118,10 +129,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
-                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
+                &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 // T, F and G of the master statement (`crate::master`)
                 &&& one_clock(s.hist())
@@ -134,7 +146,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 )->Some_0.chains
             },
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
+            !df ==> r is None,
     {
+        if !df {
+            return None;
+        }
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
         let mut key: [u8; 16] = [
@@ -204,6 +220,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement (`crate::master`), for every turn so far

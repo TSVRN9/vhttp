@@ -16,7 +16,7 @@ use quic::api_spec::p4d::kp_bit;
 use quic::cid::LOCAL_CID_LEN;
 use quic::codes::KEY_UPDATE_ERROR;
 #[cfg(verus_keep_ghost)]
-use quic::conn::crypto_of;
+use quic::conn::crypto_chunks;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -60,7 +60,7 @@ pub open spec fn got_crypto(log: Seq<TlsCall>, k: PacketKind) -> Seq<(nat, Seq<u
         Seq::empty()
     } else {
         got_crypto(log.drop_last(), k) + match log.last() {
-            TlsCall::Got { p, .. } if p.kind == k => crypto_of(p.frames),
+            TlsCall::Got { p, .. } if p.kind == k => crypto_chunks(p.frames),
             _ => Seq::empty(),
         }
     }
@@ -192,7 +192,7 @@ pub open spec fn no_rx(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
 }
 
 pub open spec fn is_tls(e: TlsCall) -> bool {
-    e is Fed || e is KeyChange || e is Installed
+    e is Fed || e is KeyChange || e is Installed || e is Sent
 }
 
 pub proof fn lemma_no_rx_refl(a: Seq<TlsCall>)
@@ -265,7 +265,7 @@ pub proof fn lemma_got_push(a: Seq<TlsCall>, e: TlsCall)
         forall|k: PacketKind, pn: u64| #[trigger] was_got(a.push(e), k, pn) <==> was_got(a, k, pn) || got_is(e, k, pn),
         !(e is Got) ==> forall|k: PacketKind| #[trigger] got_crypto(a.push(e), k) == got_crypto(a, k),
         e matches TlsCall::Got { p, .. } ==> forall|k: PacketKind| #[trigger]
-            got_crypto(a.push(e), k) == got_crypto(a, k) + if p.kind == k { crypto_of(p.frames) } else { Seq::empty() },
+            got_crypto(a.push(e), k) == got_crypto(a, k) + if p.kind == k { crypto_chunks(p.frames) } else { Seq::empty() },
 {
     reveal(was_got);
     let b = a.push(e);

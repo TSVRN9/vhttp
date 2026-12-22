@@ -2,6 +2,10 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use crate::sent::RecFrame;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -33,12 +37,12 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
-    // RFC 9001 §4.1.3: a packet goes under a level whose send keys exist, and its CRYPTO frames are that level's bytes. The
-    // 1-RTT level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
+    // RFC 9001 §4.1.3, §4.9.1: a packet goes under a level whose send keys exist (a discarded one sends nothing). The 1-RTT
+    // level may open in this very step (half_rtt.rs), so it is `c`'s that counts.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> o.tx_live((#[trigger] d.packets[i]).kind) || (d.packets[i].kind is OneRtt && c.tx_open())
-    &&& forall|i: int|
-        0 <= i < d.packets.len() ==> crypto_in((#[trigger] d.packets[i]).frames, o.crypto_written_spec(d.packets[i].kind))
+    // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
+    &&& dgram_crypto(d, c.tls_out())
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -66,17 +70,17 @@ pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
     }
 }
 
-/// Every packet of a datagram `transmit_ok` accepts has a packet number below its space's `pn_cap`: P4
+/// Every packet of a datagram `transmit_ok` accepts has a packet number below its space's `pn_end`: P4
 /// puts it below its space's `next_pn`, which `wf_pn` bounds by it.
 pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     requires
         c.wf(),
         transmit_ok(o, c, d),
     ensures
-        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < pn_cap(d.packets[i].kind),
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < pn_end(d.packets[i].kind),
 {
     reveal(parts::wf_parts);
-    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < pn_cap(d.packets[i].kind) by {
+    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < pn_end(d.packets[i].kind) by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
         reveal(parts::wf_pn);
@@ -228,6 +232,89 @@ pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
         0 <= m < d.packets.len() && 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# *  The HANDSHAKE_DONE frame MUST be retransmitted until it is
+//#    acknowledged.
+/// What a report of an acknowledged or lost record does to HANDSHAKE_DONE's state: an owed frame stays owed unless a copy
+/// of it was acknowledged, a sent one is sent, lost (owed again) or acknowledged, an acknowledged one stays so.
+pub open spec fn done_kept(o: HsDone, c: HsDone) -> bool {
+    match o {
+        HsDone::No => true,
+        // The send-only 1-RTT level stays open (half_rtt.rs).
+        HsDone::Early => !(c is No),
+        HsDone::Pending => c is Pending || c is Acked,
+        HsDone::Sent => !(c is No),
+        HsDone::Acked => c is Acked,
+    }
+}
+
+/// One of `fs`'s first `n` descriptors is a HANDSHAKE_DONE.
+#[verifier::opaque]
+pub open spec fn done_rec_to(fs: Seq<RecFrame>, n: int) -> bool {
+    exists|i: int| 0 <= i < n && #[trigger] fs[i] is HandshakeDone
+}
+
+/// A record of frames `fs` carried HANDSHAKE_DONE.
+pub open spec fn done_rec(fs: Seq<RecFrame>) -> bool {
+    done_rec_to(fs, fs.len() as int)
+}
+
+pub(super) proof fn lemma_done_rec_step(fs: Seq<RecFrame>, n: int)
+    requires
+        0 <= n < fs.len(),
+    ensures
+        !done_rec_to(fs, 0),
+        done_rec_to(fs, n + 1) == (done_rec_to(fs, n) || fs[n] is HandshakeDone),
+{
+    reveal(done_rec_to);
+    if done_rec_to(fs, n) {
+        let i = choose|i: int| 0 <= i < n && #[trigger] fs[i] is HandshakeDone;
+        assert(0 <= i < n + 1 && fs[i] is HandshakeDone);
+    }
+}
+
+/// HANDSHAKE_DONE's state once the recovery reports record `r` (lost or acknowledged; none: as it was): a record that
+/// carried the frame owes it again when lost, unless a copy was acknowledged, and ends it when acknowledged.
+pub open spec fn done_report(o: HsDone, r: Option<(bool, SpecRecord)>) -> HsDone {
+    match r {
+        Some((lost, rec)) if done_rec(rec.frames) => if lost && !(o is Acked) {
+            HsDone::Pending
+        } else {
+            HsDone::Acked
+        },
+        _ => o,
+    }
+}
+
+/// The recovery holds a record that carried HANDSHAKE_DONE, acknowledged by the peer's ACK (RFC 9002 A.7) and not yet
+/// reported to the connection.
+#[verifier::opaque]
+pub open spec fn acked_done(v: Option<SpecRecovery>) -> bool {
+    v matches Some(v) && exists|i: int, j: int|
+        0 <= i < v.backlog.len() && !v.backlog[i].lost && v.backlog[i].next <= j < v.backlog[i].records.len()
+            && done_rec((#[trigger] v.backlog[i].records[j]).frames)
+}
+
+/// HANDSHAKE_DONE's state across some reports out of recovery `v`: as it was, a sent one lost (owed again), or one
+/// acknowledged by a record `v` held that carried it; or, before any, the level that will carry it opened.
+pub open spec fn done_moved(v: Option<SpecRecovery>, o: HsDone, c: HsDone) -> bool {
+    ||| c == o
+    ||| c is Pending && !(o is Acked)
+    // The send-only 1-RTT level opened (half_rtt.rs): nothing owed before or after.
+    ||| c is Early && o is No
+    ||| c is Acked && acked_done(v)
+}
+
+/// `done_sent`, with the evidence for an acknowledged one: `done_moved`, or sent in `d` and not acknowledged before.
+pub open spec fn done_polled(v: Option<SpecRecovery>, o: HsDone, c: HsDone, d: SpecOutDatagram) -> bool {
+    done_moved(v, o, c) || (c is Sent && !(o is Acked) && frame_in_datagram(d, SpecFrame::HandshakeDone))
+}
+
+/// `poll_transmit`'s on a sent `d`: an owed HANDSHAKE_DONE stays owed or acknowledged, or counts as sent with the frame in `d`.
+pub open spec fn done_sent(o: HsDone, c: HsDone, d: SpecOutDatagram) -> bool {
+    done_kept(o, c) || (c is Sent && frame_in_datagram(d, SpecFrame::HandshakeDone))
+}
+
 pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacket) -> bool {
     in_tail(polled, p.frames, 0)
 }
@@ -248,6 +335,8 @@ pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, 
     &&& spec_frames_bytes(sf).len() + left <= room
     // D19: every frame of the packet, ACK included, fits one record's descriptors.
     &&& sf.len() <= crate::sent::MAX_REC_FRAMES
+    // This server's TLS writes nothing at the 1-RTT level.
+    &&& k is OneRtt ==> forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Crypto)
 }
 
 /// No PATH_CHALLENGE or PATH_RESPONSE: `build_path_datagram` is their only sender.
@@ -360,6 +449,7 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         frame_permitted(spec_frame_type(f), k),
         ack_eliciting(spec_frame_type(f)),
         !(f is PathChallenge) && !(f is PathResponse),
+        k is OneRtt ==> !(f is Crypto),
         sf.len() < crate::sent::MAX_REC_FRAMES,
         left2 + spec_frame_bytes(f).len() <= left,
     ensures
@@ -377,6 +467,11 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         }
     }
     assert forall|i: int| 0 <= i < s2.len() implies !(#[trigger] s2[i] is PathChallenge) && !(s2[i] is PathResponse) by {
+        if i < sf.len() {
+            assert(s2[i] == sf[i]);
+        }
+    }
+    assert forall|i: int| k is OneRtt && 0 <= i < s2.len() implies !(#[trigger] s2[i] is Crypto) by {
         if i < sf.len() {
             assert(s2[i] == sf[i]);
         }
@@ -426,7 +521,6 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
         forall|k: int| 0 <= k < out1.len() - out0.len() ==> polled_rule(s0, (#[trigger] out1.skip(out0.len() as int)[k])@),
     ensures
         hd_ok(frames_view(out0), false) ==> hd_ok(frames_view(out1), false),
-        forall|w: Seq<u8>| #[trigger] crypto_in(frames_view(out0), w) ==> crypto_in(frames_view(out1), w),
 {
     let (a, b) = (frames_view(out0), frames_view(out1));
     let new = out1.skip(out0.len() as int);
@@ -438,20 +532,6 @@ pub(super) proof fn lemma_polled_no_hd(s0: Streams, out0: Seq<Frame>, out1: Seq<
             assert(new[i - out0.len()]@ == b[i]);
             assert(polled_rule(s0, new[i - out0.len()]@));
         }
-    }
-    assert(extends(a, b)) by {
-        assert(b.subrange(0, a.len() as int) =~= a) by {
-            assert forall|i: int| 0 <= i < a.len() implies b[i] == a[i] by {
-                assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
-            }
-        }
-    }
-    assert forall|i: int| a.len() <= i < b.len() implies !(#[trigger] b[i] is Crypto) by {
-        assert(new[i - out0.len()]@ == b[i]);
-        assert(polled_rule(s0, new[i - out0.len()]@));
-    }
-    assert forall|w: Seq<u8>| #[trigger] crypto_in(a, w) implies crypto_in(b, w) by {
-        lemma_crypto_in_extends(a, b, w);
     }
 }
 
@@ -851,6 +931,7 @@ pub(super) fn try_place(
         ack_eliciting(spec_frame_type(f@)),
         !(f@ is PathChallenge) && !(f@ is PathResponse),
         piece_of(f@) is None,
+        k is OneRtt ==> !(f@ is Crypto),
     ensures
         tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),

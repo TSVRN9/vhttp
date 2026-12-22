@@ -302,7 +302,7 @@ impl Connection {
 
     pub(super) proof fn lemma_unrec_empty(&self)
         ensures
-            self.settled() <==> self.unrec(Seq::<SpecOutPacket>::empty()),
+            self.pend@ == pend_empty() <==> self.unrec(Seq::<SpecOutPacket>::empty()),
     {
         reveal(Connection::unrec);
         assert(pend_of(self.pend@, PacketKind::Initial) == self.pend@.i);
@@ -363,6 +363,31 @@ impl Connection {
         assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
     }
 
+    /// `lemma_unrec_push`'s spaces without a packet: they hold no piece (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_unrec_push_pend(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
+        requires
+            o.unrec(s),
+            p.kind == k,
+            pend_kept_but(o.pend@, self.pend@, k),
+        ensures
+            forall|j: PacketKind| (forall|i: int| 0 <= i < s.push(p).len() ==> (#[trigger] s.push(p)[i]).kind != j)
+                ==> #[trigger] pend_of(self.pend@, j) == Multiset::<PieceKey>::empty(),
+    {
+        reveal(Connection::unrec);
+        let t = s.push(p);
+        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
+            self.pend@,
+            j,
+        ) == Multiset::<PieceKey>::empty() by {
+            assert(t[s.len() as int].kind != j);
+            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
+                assert(t[i] == s[i]);
+            }
+            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+        }
+    }
+
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
@@ -402,16 +427,7 @@ impl Connection {
                 assert(t.take(i) =~= s);
             }
         }
-        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
-            self.pend@,
-            j,
-        ) == Multiset::<PieceKey>::empty() by {
-            assert(t[s.len() as int].kind != j);
-            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
-                assert(t[i] == s[i]);
-            }
-            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
-        }
+        self.lemma_unrec_push_pend(o, s, p, k);
     }
 
     /// `add_built_b`'s packet `v` joined `s`: `lemma_unrec_push` with its number above every logged one.
@@ -454,9 +470,10 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
-        assert(self.written_same(c) && self.tx_open() == c.tx_open()) by {
+        assert(self.tx_open() == c.tx_open()) by {
             reveal(Connection::tx_frame);
         }
+        Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
@@ -776,7 +793,7 @@ impl Connection {
             Connection::rec_mid(o, c, s, s.len() as int),
             recorded(c.rs, s, s.len() as int),
         ensures
-            c.settled(),
+            c.pend@ == pend_empty(),
             Connection::flight_counted(o, c, s),
     {
         reveal(Connection::unrec);
@@ -846,7 +863,7 @@ impl Connection {
         if is_ack_eliciting(p.frames.as_slice()) {
             let ghost c = *self;
             proof {
-                Connection::lemma_tx_frame_live(o, c);
+                Connection::lemma_tx_levels(o, c);
                 c.lemma_active_flight();
                 Connection::lemma_mid_ready(o, c, s, i as int);
             }
@@ -900,6 +917,7 @@ impl Connection {
     pub(super) fn record_built_b(&mut self, d: &OutDatagram, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(self).initial_done(),
             old(self).unrec(d@.packets),
             d@.packets.len() <= 3,
             old(bud).n() >= 3 * c_tx_com(),
@@ -955,6 +973,7 @@ impl Connection {
                     i <= 3,
             ;
             Connection::lemma_mid_end(o, *self, s);
+            Connection::lemma_tx_levels(o, *self);
         }
     }
 }

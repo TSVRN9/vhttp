@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index f2767940..d025843b 100644
+index e65f73be..8593eb52 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -1584,7 +1584,6 @@ impl Connection {
+@@ -1597,7 +1597,6 @@ impl Connection {
          proof { reveal(parts::wf_parts); }
          // ALPN first: §8.1's close is owed whatever else is wrong.
          if let Err(c) = check_alpn(alpn) {

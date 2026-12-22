@@ -299,7 +299,7 @@ proof fn lemma_moved_keys(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n
         key_hist_ok(b, n),
 {
     if a == b {
-        quic::api_spec::p4d_order::lemma_kp_reach_refl(h);
+        lemma_same_keys(a, h);
         return h;
     }
     quictls::api::lemma_key_step(a, b);
@@ -338,9 +338,10 @@ proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     reveal(keys_ok);
     let old = run.last();
     let r2 = run.push(new);
-    assert forall|c: ConnId| exists|hs: Seq<KpHist>| #[trigger] conn_keys(r2, c, hs) by {
+    assert forall|c: ConnId| #[trigger] has_keys(r2, c) by {
+        assert(has_keys(run, c));
         let hs = choose|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs);
-        assert(old.slots.contains_key(c) ==> key_hist_ok(old.slots[c].q, hs[run.len() - 1]));
+        assert(view_keys(old, c, hs[run.len() - 1]));
         let n = if !new.slots.contains_key(c) {
             arbitrary()
         } else if old.slots.contains_key(c) {
@@ -351,36 +352,6 @@ proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
             choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n)
         };
         lemma_conn_keys_push(run, new, c, hs, n);
-    }
-}
-
-proof fn lemma_conn_keys_push(run: Seq<SpecServer>, new: SpecServer, c: ConnId, hs: Seq<KpHist>, n: KpHist)
-    requires
-        run.len() > 0,
-        conn_keys(run, c, hs),
-        new.slots.contains_key(c) ==> key_hist_ok(new.slots[c].q, n),
-        new.slots.contains_key(c) && run.last().slots.contains_key(c) ==> key_moved(
-            run.last().slots[c].q, hs.last(), new.slots[c].q, n),
-    ensures
-        conn_keys(run.push(new), c, hs.push(n)),
-{
-    hide(key_hist_ok);
-    hide(key_moved);
-    let (r2, h2) = (run.push(new), hs.push(n));
-    assert forall|i: int| #![trigger h2[i]] 0 <= i < r2.len() && r2[i].slots.contains_key(c) implies key_hist_ok(
-        r2[i].slots[c].q, h2[i]) by {
-        if i < run.len() {
-            assert(h2[i] == hs[i]);
-        }
-    }
-    assert forall|i: int|
-        #![trigger h2[i + 1]]
-        0 <= i < r2.len() - 1 && r2[i + 1].slots.contains_key(c) && r2[i].slots.contains_key(c) implies key_moved(
-            r2[i].slots[c].q, h2[i], r2[i + 1].slots[c].q, h2[i + 1]) by {
-        assert(h2[i] == hs[i]);
-        if i + 1 < run.len() {
-            assert(h2[i + 1] == hs[i + 1]);
-        }
     }
 }
 

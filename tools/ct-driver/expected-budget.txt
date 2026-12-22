@@ -59,6 +59,7 @@ cost-rel h3::uni::UniStream::determine_b
 cost-rel h3::uni::UniStream::discard_b
 cost-rel h3::uni::UniStream::top_up_b
 cost-rel quic::ack_track::RecvPns::is_duplicate
+cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
@@ -259,9 +260,40 @@ none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
 none quic::api_spec::evict::sat_conn_evicts Unresolved
+none quic::cid::LocalCids::ever_has Unsupported
+none quic::cid::LocalCids::find_cid Unsupported
+none quic::cid::LocalCids::find_seq Unsupported
+none quic::cid::LocalCids::is_active Unresolved
+none quic::cid::LocalCids::issue Unsupported
+none quic::cid::LocalCids::on_frame_lost Unresolved
+none quic::cid::LocalCids::on_retire Unresolved
+none quic::cid::LocalCids::pending_frame Unresolved
+none quic::cid::LocalCids::seq_of Unresolved
+none quic::cid::LocalCids::unpend Unsupported
+none quic::cid::PeerCids::add_fresh Unsupported
+none quic::cid::PeerCids::current Unsupported
+none quic::cid::PeerCids::current_idx Unsupported
 none quic::cid::PeerCids::evict_cid Unsupported
 none quic::cid::PeerCids::evict_entry Unsupported
+none quic::cid::PeerCids::fix_current Unsupported
+none quic::cid::PeerCids::gone_raise Unsupported
+none quic::cid::PeerCids::insert_entry Unsupported
+none quic::cid::PeerCids::is_active Unsupported
+none quic::cid::PeerCids::on_new_cid Unsupported
+none quic::cid::PeerCids::repeat_raise Unsupported
+none quic::cid::PeerCids::retire_acked Unsupported
+none quic::cid::PeerCids::retire_lost Unsupported
+none quic::cid::PeerCids::retire_prefix Unsupported
+none quic::cid::PeerCids::use_next Unsupported
+none quic::cid::contains_q Unresolved
+none quic::cid::contains_u64 Unresolved
+none quic::cid::count_prefix Unsupported
+none quic::cid::index_of_q Unsupported
+none quic::cid::index_of_u64 Unsupported
+none quic::cid::match_scan Unsupported
+none quic::cid_evict::EvictedCids::prune Unsupported
 none quic::cid_evict::EvictedCids::retire Unsupported
+none quic::cid_evict::EvictedCids::settle Unresolved
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved
@@ -330,14 +362,25 @@ none quic::conn::app::<impl quic::conn::Connection>::stream_write_part_b Unsuppo
 none quic::conn::app::<impl quic::conn::Connection>::write_in_room_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::acked_retire_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::after_one_rtt Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::assign_dcid Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::assign_owed Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::cur_taken Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::fresh_dcid Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::is_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_crypto_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_other_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::lost_stream_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::note_peer_used Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_other_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
@@ -379,16 +422,22 @@ none quic::conn::rx::<impl quic::conn::Connection>::on_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_packet_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::record_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::validate_hs_path_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::on_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_rec::sat_cack_r1 Unresolved
+none quic::conn::timers::<impl quic::conn::Connection>::fail_paths Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::fall_back_to Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_body_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_ends Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_quiet Unsupported
 none quic::conn::timers::rs_loss_all Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
 none quic::conn::timers::rs_pto_pass Unsupported
@@ -411,6 +460,7 @@ none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_body_b Unsupported
+none quic::conn::tls::<impl quic::conn::Connection>::issue_cids Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_body_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::read_crx_b Unsupported
@@ -432,9 +482,12 @@ none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_datagram Uns
 none quic::conn::tx_build::<impl quic::conn::Connection>::send_path_packet Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_frames_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::collect_others_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::control_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_frame_b Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::crypto_poll_b Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::new_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::rec_room Unsupported
+none quic::conn::tx_collect::<impl quic::conn::Connection>::retire_cid_frames Unsupported
 none quic::conn::tx_collect::<impl quic::conn::Connection>::stream_frames_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::build_space_packet_b Unsupported
 none quic::conn::tx_commit::<impl quic::conn::Connection>::commit_record_b Unsupported

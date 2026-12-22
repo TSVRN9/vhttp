@@ -655,10 +655,10 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
-/// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
+/// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_stream()
+        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
@@ -779,7 +779,7 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!

@@ -173,7 +173,7 @@ impl Connection {
     /// One sound event that owes nothing else.
     pub(super) proof fn lemma_work_one(a: Connection, b: Connection, e: RxRecEv, cx: RxCx)
         requires
-            rx_rec_ev_ok(a.rs_view()->0, b.rs_view()->0, e, cx.path, cx.packets, cx.now, cx.mad),
+            rx_rec_ev_ok(a.rs_view()->0, b.rs_view()->0, e, cx.path, cx.packets, cx.now, cx.tp),
             !(e is Burst) && !(e is DiscardInitial),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
@@ -224,14 +224,14 @@ impl Connection {
         requires
             Connection::rx_work(a, b, e, cx),
         ensures
-            rx_rec_steps(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.mad, b.rx_rec_req(a, cx.path)),
             b.crypto_came(a, cx.packets),
+            rx_rec_steps(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path)),
     {
         reveal(Connection::rx_work);
         let (o, n) = (a.rs_view()->0, b.rs_view()->0);
         let t = choose|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(o, n, e, t, cx);
-        assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.mad, b.rx_rec_req(a, cx.path)));
-        lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.mad, b.rx_rec_req(a, cx.path));
+        assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path)));
+        lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path));
     }
 
     /// `on_datagram`'s relation from `arrive`'s count (`a` to `b`, no event) and the work after it (`b` to `c`).
@@ -249,8 +249,8 @@ impl Connection {
             b.amp_grew(a),
             b.hs_path == a.hs_path,
         ensures
-            rx_rec_steps(a.rs_view(), c.rs_view(), cx.path, cx.packets, cx.now, cx.mad, c.rx_rec_req(a, cx.path)),
             c.crypto_came(a, cx.packets),
+            rx_rec_steps(a.rs_view(), c.rs_view(), cx.path, cx.packets, cx.now, cx.tp, c.rx_rec_req(a, cx.path)),
     {
         let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx);
         Connection::lemma_still_struct(a, b, cx.path);
@@ -354,7 +354,7 @@ impl Connection {
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
             cx.packets[i].frames[j] == SpecFrame::Ack(aa),
-            crate::conn::rx_rec::rec_ack_step(a.rs_view()->0, b.rs_view()->0, cx.packets[i].kind, aa, cx.now, cx.mad),
+            crate::conn::rx_rec::rec_ack_step(a.rs_view()->0, b.rs_view()->0, cx.packets[i].kind, aa, cx.now, cx.tp),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
         ensures
@@ -582,7 +582,7 @@ impl Connection {
                 }
             }
             assert(rec_step_discard(w, bv, PacketKind::Initial, n));
-            assert(rx_rec_ev_ok(w, bv, g, cx.path, cx.packets, cx.now, cx.mad));
+            assert(rx_rec_ev_ok(w, bv, g, cx.path, cx.packets, cx.now, cx.tp));
             lemma_sound_one(av, w, e, cx);
             lemma_sound_one(w, bv, g, cx);
             lemma_sound_cat(av, w, bv, seq![e], seq![g], cx);

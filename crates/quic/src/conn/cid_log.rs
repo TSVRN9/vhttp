@@ -388,7 +388,7 @@ impl Connection {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
         super::bridge::lemma_bridge_out_log();
-        Connection::lemma_crypto_step_same(c0, c1);
+        Connection::lemma_crypto_step(c0, c1);
     }
 
     /// `wf` gives N9's view invariant.

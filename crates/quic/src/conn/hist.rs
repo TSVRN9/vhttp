@@ -506,7 +506,7 @@ impl Connection {
         super::bridge::lemma_bridge_sent();
         crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
         assert(self.wf_pn());
-        assert forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k) && pns_ok(
+        assert forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_end(k) && pns_ok(
             log_pns(v.v_out_log(), k),
             v.v_sent(k).next_pn_spec(),
         ) by {

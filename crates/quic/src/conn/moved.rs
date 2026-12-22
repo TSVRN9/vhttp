@@ -110,25 +110,38 @@ impl Connection {
         &&& Connection::n9_kept(o, c)
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)
+        &&& Connection::done_tx(o, c)
+        &&& c.tls_out == o.tls_out
+        // RFC 9001 §4.9.1: a send processes no Handshake packet (`initial_done`).
+        &&& c.recv_h.received_pns() == o.recv_h.received_pns()
     }
 
-    pub(super) proof fn lemma_tx_frame_refl(a: Connection)
-        ensures
-            Connection::tx_frame(a, a),
-    {
-        reveal(Connection::tx_frame);
-    }
-
-    /// `tx_frame` keeps what `live` and `tx_live` read of the handshake.
-    pub(super) proof fn lemma_tx_frame_live(o: Connection, c: Connection)
+    /// What `tx_frame` keeps of the levels: TLS's bytes, and what `live` and `tx_live` read.
+    pub(super) proof fn lemma_tx_levels(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
         ensures
+            c.tls_out == o.tls_out,
+            c.initial_done() == o.initial_done(),
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,
             c.tx_open() == o.tx_open(),
             c.written_same(o),
+    {
+        reveal(Connection::tx_frame);
+    }
+
+    /// Within a send: an owed HANDSHAKE_DONE counts as sent only with its frame in `polled`, which the datagram carries
+    /// (`polled_placed`), and nothing else moves the state; `polled` keeps one it has.
+    pub open(super) spec fn done_tx(o: Connection, c: Connection) -> bool {
+        &&& c.hs_done == o.hs_done || (o.hs_done is Pending && c.hs_done is Sent && c.polled@.contains(SpecFrame::HandshakeDone))
+        &&& o.polled@.contains(SpecFrame::HandshakeDone) ==> c.polled@.contains(SpecFrame::HandshakeDone)
+    }
+
+    pub(super) proof fn lemma_tx_frame_refl(a: Connection)
+        ensures
+            Connection::tx_frame(a, a),
     {
         reveal(Connection::tx_frame);
     }
@@ -154,12 +167,14 @@ impl Connection {
         &&& c.peer_tp == o.peer_tp
         &&& c.complete == o.complete
         &&& c.hs_dl == o.hs_dl
+        &&& c.hs_done == o.hs_done
         &&& c.tls_left == o.tls_left
         &&& c.written_same(o)
         &&& c.hs_done == o.hs_done
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.tls_out == o.tls_out
         // N9: a datagram polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add

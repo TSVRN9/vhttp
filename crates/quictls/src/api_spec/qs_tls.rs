@@ -244,7 +244,18 @@ pub proof fn lemma_told_change(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<Spe
     ensures
         told_at(n, dv, i),
 {
-    let e = TlsCall::KeyChange { lower, unread: 0 };
+    lemma_told_log(o, n, dv, i, TlsCall::KeyChange { lower, unread: 0 });
+}
+
+/// An entry that is neither a call of TLS nor an install changes nothing of what TLS told.
+pub proof fn lemma_told_log(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int, e: TlsCall)
+    requires
+        told_at(o, dv, i),
+        e is KeyChange || e is Sent,
+        n == (SpecQuicServer { log: o.log.push(e), ..o }),
+    ensures
+        told_at(n, dv, i),
+{
     lemma_told_logged(o.log, e, o.tls);
     lemma_told_entry(o, n, e, Level::Initial, Seq::empty(), answers(o.log).len() - dv.len() + i);
 }

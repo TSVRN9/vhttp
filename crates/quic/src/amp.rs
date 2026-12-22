@@ -52,6 +52,11 @@ pub open spec fn validated_in(t: Seq<AmpEv>) -> bool
 //# Prior to validating the client address, servers MUST NOT send more
 //# than three times as many bytes as the number of bytes they have
 //# received.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8
+//# Therefore, after receiving packets from an address that is not yet
+//# validated, an endpoint MUST limit the amount of data it sends to the
+//# unvalidated address to three times the amount of data received from
+//# that address.
 /// §8.1 at every point of the trace: until validation, sent ≤ 3 × received.
 pub open spec fn amp_ok(t: Seq<AmpEv>) -> bool {
     forall|i: int|

@@ -22,6 +22,12 @@
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_mod_bound};
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, lemma_pow2_strictly_increases, pow2};
+#[cfg(verus_keep_ghost)]
+use vstd::bits::{lemma_u64_shl_is_mul, lemma_u64_shr_is_div};
 
 use super::cost::*;
 use crate::api_spec::conn_api::*;
@@ -259,6 +265,80 @@ pub open spec fn rec_has_backlog(v: SpecRecovery) -> bool {
 // RTT (RFC 9002 §5; D5)
 // =====================================================================================================================
 
+/// What the peer's transport parameters say of its ACK frames: `mad`, its max_ack_delay in microseconds, and `exp`, its
+/// ack_delay_exponent (RFC 9000 §18.2).
+#[derive(Clone, Copy)]
+pub struct AckTp {
+    pub mad: u64,
+    pub exp: u64,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.3
+//# It is decoded by
+//# multiplying the value in the field by 2 to the power of the
+//# ack_delay_exponent transport parameter sent by the sender of the
+//# ACK frame; see Section 18.2.
+/// The microseconds an ACK Delay field `field` stands for, at most `u64::MAX`.
+pub open spec fn ack_delay_us(field: u64, exp: u64) -> u64 {
+    if field * pow2(exp as nat) <= u64::MAX {
+        (field * pow2(exp as nat)) as u64
+    } else {
+        u64::MAX
+    }
+}
+
+/// `ack_delay_us`.
+pub fn decode_ack_delay(field: u64, exp: u64) -> (d: u64)
+    ensures
+        d == ack_delay_us(field, exp),
+{
+    if field == 0 {
+        assert(0 * pow2(exp as nat) == 0) by (nonlinear_arith);
+        return 0;
+    }
+    if exp >= 64 {
+        proof {
+            lemma2_to64();
+            if exp > 64 {
+                lemma_pow2_strictly_increases(64, exp as nat);
+            }
+            assert(field * pow2(exp as nat) >= pow2(exp as nat)) by (nonlinear_arith)
+                requires
+                    field >= 1,
+            ;
+        }
+        return u64::MAX;
+    }
+    let ghost p = pow2(exp as nat);
+    let top = u64::MAX >> exp;
+    proof {
+        lemma_pow2_pos(exp as nat);
+        lemma_u64_shr_is_div(u64::MAX, exp);
+        lemma_fundamental_div_mod(u64::MAX as int, p as int);
+        lemma_mod_bound(u64::MAX as int, p as int);
+    }
+    if field > top {
+        assert(field * p > u64::MAX) by (nonlinear_arith)
+            requires
+                field >= top + 1,
+                u64::MAX as int == p * top + (u64::MAX as int) % (p as int),
+                (u64::MAX as int) % (p as int) < p,
+        ;
+        u64::MAX
+    } else {
+        assert(field * p <= u64::MAX) by (nonlinear_arith)
+            requires
+                field <= top,
+                u64::MAX as int == p * top + (u64::MAX as int) % (p as int),
+                0 <= (u64::MAX as int) % (p as int),
+        ;
+        proof {
+            lemma_u64_shl_is_mul(field, exp);
+        }
+        field << exp
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
 //# *  MUST use the lesser of the acknowledgment delay and the peer's
 //# max_ack_delay after the handshake is confirmed; and
@@ -343,6 +423,10 @@ pub open spec fn pto_period_spec(v: SpecRecovery, active: PathId, k: PacketKind,
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# To avoid declaring packets as lost too early, this time threshold MUST
+//# be set to at least the local timer granularity, as indicated by the
+//# kGranularity constant.
 /// §6.1.2 with kTimeThreshold = 9/8, saturating (D6).
 pub open spec fn loss_delay_spec(r: SpecPathRtt) -> u64 {
     let m = max64(r.smoothed, r.latest);
@@ -551,6 +635,9 @@ pub open spec fn cc_on_acked(c: SpecPathCc, r: SpecRecord) -> SpecPathCc {
 //# threshold to half the value of the congestion window when loss is
 //# detected.  The congestion window MUST be set to the reduced value of
 //# the slow start threshold before exiting the recovery period.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# Upon detecting losses, a sender MUST take appropriate congestion
+//# control action.
 /// D8 `on_lost`, at `now`: the record leaves flight; a loss sent after the recovery period began (or with none) that
 /// is not a path datagram (OD6) and is of the slot's epoch enters recovery: `ssthresh = cwnd / 2`, `cwnd` reduced at
 /// once (the §7.3.2 MAY) to `max(ssthresh, kMinimumWindow)`.
@@ -571,6 +658,10 @@ pub open spec fn cc_on_lost(c: SpecPathCc, r: SpecRecord, now: u64) -> SpecPathC
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# These two packets MUST be ack-eliciting, since a receiver is required
+//# to acknowledge only ack-eliciting packets within its maximum
+//# acknowledgment delay; see Section 13.2 of [QUIC-TRANSPORT].
 /// §7.6.2's candidates on path `q`: ack-eliciting, not a path datagram, of the slot's epoch, sent after the path's
 /// first RTT sample (the SHOULD).
 pub open spec fn pc_eligible(r: SpecRecord, q: PathId, c: SpecPathCc, rt: SpecPathRtt) -> bool {
@@ -739,6 +830,11 @@ pub open spec fn rec_pto_fired(old: SpecRecovery, k: PacketKind, others: Seq<boo
 //# The sender MUST discard all recovery state
 //# associated with those packets and MUST remove them from the count of
 //# bytes in flight.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
+//# When Initial or Handshake keys are discarded, the PTO and loss
+//# detection timers MUST be reset, because discarding keys indicates
+//# forward progress and the loss detection timer might have been set for
+//# a now- discarded packet number space.
 /// D11: space `k`'s keys discarded: its bytes leave every path's flight at once with no congestion response, its
 /// records' count goes, its loss time, owed probe, ACK-only slot and mark are cleared, the backoff resets
 /// (Appendix B.9), its generation advances (its backlog entries are then freed unprocessed), and its store's `nodes`

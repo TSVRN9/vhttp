@@ -777,10 +777,9 @@ pub open spec fn res_of(pk: nat) -> nat {
 pub const STREAM_SEND_CAP: usize = 16384;
 
 /// A CRYPTO send context's queue capacity (`SendStream::with_cap`): the bytes TLS writes at one level, buffered until
-/// acknowledged. 128 KiB holds a handshake flight (EncryptedExtensions, CertificateVerify and Finished, under 0x1_1030
-/// bytes together) with a certificate chain of up to 60 KiB. TLS writes at most `TLS_SEND_MAX` bytes over a connection,
-/// less than this, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
-pub const CRYPTO_SEND_CAP: usize = 0x2_0000;
+/// acknowledged. TLS writes at most `TLS_SEND_MAX` (0x1_06FA) bytes over a connection, its certificate chain included;
+/// this is that, rounded up to a multiple of 256, so `Connection::crypto_write` requires the write to fit (`tls_left`) and drops none.
+pub const CRYPTO_SEND_CAP: usize = 0x1_0800;
 
 /// The most bytes a write may take into an application stream's queue of length `len` with `b` bytes of reservation
 /// to spend: the queue's room, when `b` covers its reservation.
@@ -1899,8 +1898,10 @@ impl SendStream {
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
-    //# The data at a given offset MUST NOT change if it is sent
-    //# multiple times
+    //# The data at a given offset MUST NOT change if it is sent multiple
+    //# times; an endpoint MAY treat receipt of different data at the same
+    //# offset within a stream as a connection error of type
+    //# PROTOCOL_VIOLATION.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
     //# Application data sent in STREAM frames is retransmitted in new STREAM
@@ -2714,6 +2715,9 @@ impl SendStream {
         self.reset_pending = false;
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+    //# The content of a RESET_STREAM frame MUST NOT change when it is sent
+    //# again.
     /// The frame carrying our RESET_STREAM was lost: send it again, unchanged (§13.3).
     pub fn on_reset_lost(&mut self)
         requires
@@ -3916,6 +3920,7 @@ impl SendStream {
             old(bud).n() >= c_sfree(),
         ensures
             final(self).cap_spec() == old(self).cap_spec(),
+            final(self).all_written() == old(self).all_written(),
             final(self).wf(),
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
             final(self).pending_reset_spec() is None,

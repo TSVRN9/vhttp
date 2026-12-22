@@ -200,6 +200,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_calls_ok(v0),
         qsg_log_ok(v1.log),
         fresh_ok(v1.log, v1.tls.hs.phase),
+        qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -258,6 +259,9 @@ proof fn lemma_called_state(v0: SpecQuicServer, v: SpecQuicServer, l: Level, dat
     lemma_log_fed(v0.log, l, v0.level, data, rand, e->Fed_out);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log.push(e), t0, l, data, rand);
+    assert(qsg_new_data_ok(v.log, v.tls)) by {
+        lemma_new_data_push(v0.log, v0.tls, v.tls, e);
+    }
     lemma_core_tls(v0, v);
     if kp_ok(v0) && !(l is OneRtt) {
         lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
@@ -288,6 +292,9 @@ proof fn lemma_called_events(v0: SpecQuicServer, v: SpecQuicServer, l: Level, da
     lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log.push(e), t0, l, data, rand);
+    theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data, rand);
+    assert(log_no_secrets(v0.log) ==> log_no_secrets(v.log));
+    reveal(qsg_new_data_ok);
     reveal(qsg_phase_ok);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);

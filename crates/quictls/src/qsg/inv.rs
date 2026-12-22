@@ -146,6 +146,85 @@ pub open spec fn qsg_log_ok(log: Seq<TlsCall>) -> bool {
         0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::KeyChange { unread, .. } ==> unread == 0)
 }
 
+/// TLS gave no packet keys.
+pub open spec fn log_no_secrets(log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> !(#[trigger] log[i] is Installed)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
+//# Though an endpoint might retain older keys, new data MUST be sent at
+//# the highest currently available encryption level.
+/// Over the whole connection, TLS's new bytes went to the highest level whose keys it had given: no `Sent` after a higher
+/// level's keys, and above Initial only after its own level's. No keys while TLS waits for a ClientHello.
+#[verifier::opaque]
+pub open spec fn qsg_new_data_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < j < log.len() ==> (#[trigger] log[i] matches TlsCall::Installed { level: a, .. } ==> (#[trigger] log[j] matches TlsCall::Sent {
+            level: b,
+        } ==> level_rank(a) <= level_rank(b)))
+    &&& forall|j: int|
+        0 <= j < log.len() ==> (#[trigger] log[j] matches TlsCall::Sent { level: b } ==> b is Initial || exists|i: int|
+            0 <= i < j && #[trigger] installs(log, i, b))
+    &&& spec_rank(t.hs.phase) > 1 ==> log_no_secrets(log)
+}
+
+/// `Sent { level: l }` may join `log`.
+pub open spec fn log_may_send(log: Seq<TlsCall>, l: Level) -> bool {
+    &&& forall|i: int|
+        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Installed { level: a, .. } ==> level_rank(a) <= level_rank(l))
+    &&& l is Initial || exists|i: int| 0 <= i < log.len() && #[trigger] installs(log, i, l)
+}
+
+/// `qsg_new_data_ok` as `c` joins the log and TLS goes on to `t1`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_data_push(log: Seq<TlsCall>, t0: SpecTls, t1: SpecTls, c: TlsCall)
+    requires
+        qsg_new_data_ok(log, t0),
+        spec_rank(t1.hs.phase) <= spec_rank(t0.hs.phase),
+        c matches TlsCall::Sent { level } ==> log_may_send(log, level),
+        c is Installed ==> spec_rank(t1.hs.phase) <= 1,
+    ensures
+        qsg_new_data_ok(log.push(c), t1),
+{
+    reveal(qsg_new_data_ok);
+    let l2 = log.push(c);
+    let n = log.len() as int;
+    assert(forall|i: int| 0 <= i < n ==> l2[i] == log[i]);
+    assert(l2[n] == c);
+    assert forall|i: int, j: int| 0 <= i < j < l2.len() implies (#[trigger] l2[i] matches TlsCall::Installed { level: a, .. }
+        ==> (#[trigger] l2[j] matches TlsCall::Sent { level: b } ==> level_rank(a) <= level_rank(b))) by {
+        assert(l2[i] == log[i]);
+    }
+    assert forall|j: int| 0 <= j < l2.len() implies (#[trigger] l2[j] matches TlsCall::Sent { level: b } ==> b is Initial
+        || exists|i: int| 0 <= i < j && #[trigger] installs(l2, i, b)) by {
+        if let TlsCall::Sent { level: b } = l2[j] {
+            if !(b is Initial) {
+                let i = if j < n {
+                    assert(log[j] == l2[j]);
+                    choose|i: int| 0 <= i < j && #[trigger] installs(log, i, b)
+                } else {
+                    choose|i: int| 0 <= i < n && #[trigger] installs(log, i, b)
+                };
+                assert(l2[i] == log[i]);
+                assert(installs(l2, i, b));
+            }
+        }
+    }
+}
+
+/// `qsg_log_ok` as an entry that is neither `Fed` nor `KeyChange` joins the log.
+pub proof fn lemma_log_push_other(log: Seq<TlsCall>, c: TlsCall)
+    requires
+        qsg_log_ok(log),
+        c is Installed || c is Sent,
+    ensures
+        qsg_log_ok(log.push(c)),
+{
+    reveal(qsg_log_ok);
+    let l2 = log.push(c);
+    assert(forall|i: int| 0 <= i < log.len() ==> l2[i] == log[i]);
+}
+
 /// TLS's receive level against `init_end` and the connection `init_rx` was when TLS left Initial.
 #[verifier::opaque]
 pub open spec fn qsg_init_ok(c: SpecConn, level: Level, init_end: u64, fed_i: u64, init_rx: SpecConn) -> bool {
@@ -267,6 +346,7 @@ pub proof fn lemma_upto_kept(o: SpecQuicServer, n: SpecQuicServer, m: int)
 pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
     &&& fresh_ok(v.log, v.tls.hs.phase)
+    &&& qsg_new_data_ok(v.log, v.tls)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)
     &&& qsg_phase_ok(v.h3s.conn, v.tls)

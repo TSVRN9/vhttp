@@ -15,15 +15,15 @@ use super::rfcq::packet_refused;
 verus! {
 
 /// The CRYPTO frames among `fs`: offset and data.
-pub open spec fn crypto_of(fs: Seq<SpecFrame>) -> Seq<(nat, Seq<u8>)>
+pub open spec fn crypto_chunks(fs: Seq<SpecFrame>) -> Seq<(nat, Seq<u8>)>
     decreases fs.len(),
 {
     if fs.len() == 0 {
         Seq::empty()
     } else {
         match fs.last() {
-            SpecFrame::Crypto { offset, data } => crypto_of(fs.drop_last()).push((offset as nat, data)),
-            _ => crypto_of(fs.drop_last()),
+            SpecFrame::Crypto { offset, data } => crypto_chunks(fs.drop_last()).push((offset as nat, data)),
+            _ => crypto_chunks(fs.drop_last()),
         }
     }
 }
@@ -37,7 +37,7 @@ pub open spec fn taken_crypto(ps: Seq<SpecPlain>, took: Seq<bool>, k: PacketKind
     } else {
         let n = took.len() - 1;
         let r = taken_crypto(ps, took.drop_last(), k);
-        if took[n] && ps[n].kind == k { r + crypto_of(ps[n].frames) } else { r }
+        if took[n] && ps[n].kind == k { r + crypto_chunks(ps[n].frames) } else { r }
     }
 }
 
@@ -97,30 +97,30 @@ pub proof fn lemma_also_known(o: Seq<(nat, Seq<u8>)>, e: (nat, Seq<u8>))
 
 pub proof fn lemma_crypto_of_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
     ensures
-        crypto_of(a + b) == crypto_of(a) + crypto_of(b),
+        crypto_chunks(a + b) == crypto_chunks(a) + crypto_chunks(b),
     decreases b.len(),
 {
     if b.len() == 0 {
         assert(a + b =~= a);
-        assert(crypto_of(a) + crypto_of(b) =~= crypto_of(a));
+        assert(crypto_chunks(a) + crypto_chunks(b) =~= crypto_chunks(a));
     } else {
         lemma_crypto_of_cat(a, b.drop_last());
         assert((a + b).drop_last() =~= a + b.drop_last());
         assert((a + b).last() == b.last());
-        assert(crypto_of(a + b) =~= crypto_of(a) + crypto_of(b));
+        assert(crypto_chunks(a + b) =~= crypto_chunks(a) + crypto_chunks(b));
     }
 }
 
 pub proof fn lemma_crypto_of_one(f: SpecFrame)
     ensures
-        crypto_of(seq![f]) == match f {
+        crypto_chunks(seq![f]) == match f {
             SpecFrame::Crypto { offset, data } => seq![(offset as nat, data)],
             _ => Seq::empty(),
         },
 {
     assert(seq![f].drop_last() =~= Seq::<SpecFrame>::empty());
-    assert(crypto_of(Seq::<SpecFrame>::empty()) =~= Seq::empty());
-    assert(crypto_of(seq![f]) =~= match f {
+    assert(crypto_chunks(Seq::<SpecFrame>::empty()) =~= Seq::empty());
+    assert(crypto_chunks(seq![f]) =~= match f {
         SpecFrame::Crypto { offset, data } => seq![(offset as nat, data)],
         _ => Seq::empty(),
     });
@@ -146,7 +146,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn got(&self, o: Connection, k: PacketKind, fs: Seq<SpecFrame>) -> bool {
         forall|j: PacketKind| carries_also(o.crypto_frames(j), #[trigger] self.crypto_frames(j), if j == k {
-            crypto_of(fs)
+            crypto_chunks(fs)
         } else {
             Seq::empty()
         })
@@ -204,12 +204,12 @@ impl Connection {
     pub(super) proof fn lemma_got_same(a: Connection, b: Connection, k: PacketKind, fs: Seq<SpecFrame>)
         requires
             b.frames_same(a),
-            crypto_of(fs).len() == 0,
+            crypto_chunks(fs).len() == 0,
         ensures
             b.got(a, k, fs),
     {
         reveal(Connection::got);
-        assert(crypto_of(fs) =~= Seq::empty());
+        assert(crypto_chunks(fs) =~= Seq::empty());
         assert forall|j: PacketKind| carries_also(a.crypto_frames(j), #[trigger] b.crypto_frames(j), Seq::empty()) by {
             assert(b.crypto_frames(j) == a.crypto_frames(j));
             lemma_also_nil(a.crypto_frames(j));
@@ -228,11 +228,11 @@ impl Connection {
         let e = Seq::<(nat, Seq<u8>)>::empty();
         assert(e + e =~= e);
         assert forall|j: PacketKind| carries_also(a.crypto_frames(j), #[trigger] c.crypto_frames(j), if j == k {
-            crypto_of(x + y)
+            crypto_chunks(x + y)
         } else {
             Seq::empty()
         }) by {
-            let (u, v) = if j == k { (crypto_of(x), crypto_of(y)) } else { (e, e) };
+            let (u, v) = if j == k { (crypto_chunks(x), crypto_chunks(y)) } else { (e, e) };
             assert(carries_also(a.crypto_frames(j), b.crypto_frames(j), u));
             lemma_also_cat(a.crypto_frames(j), b.crypto_frames(j), c.crypto_frames(j), u, v);
         }
@@ -497,7 +497,7 @@ impl Connection {
             lemma_also_known(o, e);
         }
         assert forall|j: PacketKind| carries_also(a.crypto_frames(j), #[trigger] b.crypto_frames(j), if j == k {
-            crypto_of(seq![SpecFrame::Crypto { offset, data }])
+            crypto_chunks(seq![SpecFrame::Crypto { offset, data }])
         } else {
             Seq::empty()
         }) by {
@@ -600,9 +600,9 @@ impl Connection {
         if c.phase_spec() is Open {
             reveal(Connection::got);
             let e = Seq::<(nat, Seq<u8>)>::empty();
-            assert(crypto_of(Seq::<SpecFrame>::empty()) == e);
+            assert(crypto_chunks(Seq::<SpecFrame>::empty()) == e);
             assert forall|k: PacketKind| carries_also(o.crypto_frames(k), #[trigger] c.crypto_frames(k), taken_crypto(ps, took2, k)) by {
-                let v = if k == p.kind { crypto_of(if t { p.frames } else { Seq::empty() }) } else { e };
+                let v = if k == p.kind { crypto_chunks(if t { p.frames } else { Seq::empty() }) } else { e };
                 let u = taken_crypto(ps, took, k);
                 assert(carries_also(o.crypto_frames(k), b.crypto_frames(k), u));
                 lemma_also_cat(o.crypto_frames(k), b.crypto_frames(k), c.crypto_frames(k), u, v);

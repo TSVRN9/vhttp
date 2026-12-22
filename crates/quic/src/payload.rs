@@ -494,18 +494,25 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
     false
 }
 
+/// `parse_payload`'s cost on `n` bytes, linear: the frame list's slots three times (made, cut to length or dropped), and
+/// per frame, which takes a byte at least, its type, its fields, its push and the free of its buffer.
+pub open spec fn c_payload(n: nat) -> nat {
+    120 * n + 100
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
-pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
+pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok(v) => rfc_payload(b@, k) == Ok::<Seq<SpecFrame>, u64>(frames_view(v@))
                 && v@.len() <= b@.len() && frames_received(frames_view(v@), k),
             Err(e) => rfc_payload(b@, k) == Err::<Seq<SpecFrame>, u64>(e) && (e
                 == FRAME_ENCODING_ERROR || e == PROTOCOL_VIOLATION),
         },
-        r matches Err(e) ==> allowed_payload_err(b@, k, e),
+        r.0 matches Err(e) ==> allowed_payload_err(b@, k, e),
+        r.1@ <= c_payload(b@.len()),
 {
     hide(rfc_varint_decode);
     hide(rfc_frame_body);
@@ -515,11 +522,12 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         theorem_payload_error_codes(b@, k);
     }
     if b.len() == 0 {
-        return Err(PROTOCOL_VIOLATION);
+        return (Err(PROTOCOL_VIOLATION), Ghost(0));
     }
     // An exact buffer (no growth): every frame takes at least one byte.
     let mut out: CapVec<Frame> = CapVec::new(b.len());
     let mut p: usize = 0;
+    let ghost mut work: nat = b@.len() + 1;
     proof {
         if let Ok(fs) = rfc_frames(b@, 0, k) {
             assert(frames_view(out@) + fs =~= fs);
@@ -531,6 +539,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             out.wf(),
             out.cap() == b.len(),
             out@.len() <= p,
+            work <= b@.len() + 1 + 102 * p,
             rfc_frames(b@, 0, k) == prepend(frames_view(out@), rfc_frames(b@, p as int, k)),
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
             rfc_payload(b@, k) matches Err(e) ==> e == FRAME_ENCODING_ERROR || e
@@ -541,26 +550,35 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         proof {
             assert(c@ =~= b@.skip(p as int));
         }
-        let (ty, n) = match parse_frame_type(c) {
+        let (x, Ghost(wt)) = parse_frame_type(c);
+        proof {
+            work = work + wt;
+        }
+        // On every error the list drops: its slots visited and its buffer freed (its frames' buffers are paid at the push).
+        let (ty, n) = match x {
             Ok(x) => x,
-            Err(e) => return Err(e),
+            Err(e) => return (Err(e), Ghost(work + b@.len() + 1)),
         };
         proof {
             lemma_decode_len_bounds(c@);
         }
         if ty > FRAME_HANDSHAKE_DONE {
-            return Err(FRAME_ENCODING_ERROR);
+            return (Err(FRAME_ENCODING_ERROR), Ghost(work + b@.len() + 1));
         }
         if !is_frame_permitted(ty, k) {
-            return Err(PROTOCOL_VIOLATION);
+            return (Err(PROTOCOL_VIOLATION), Ghost(work + b@.len() + 1));
         }
         let body = slice_subrange(c, n, c.len());
         proof {
             assert(body@ =~= c@.skip(n as int));
         }
-        let (f, m) = match parse_frame_body(ty, body) {
+        let (x, Ghost(wb)) = parse_frame_body(ty, body);
+        proof {
+            work = work + wb;
+        }
+        let (f, m) = match x {
             Ok(x) => x,
-            Err(e) => return Err(e),
+            Err(e) => return (Err(e), Ghost(work + b@.len() + 1)),
         };
         let ghost fv = f@;
         let ghost acc = frames_view(out@);
@@ -571,6 +589,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
                 out.push(f);
                 assert(out@ =~= o0.push(f));
             },
+        }
+        proof {
+            // the push, and the free of the frame's own buffer (at most its bytes: an ACK's ranges, or one free)
+            work = work + 1 + m as nat + 1;
         }
         p = p + n + m;
         proof {
@@ -584,7 +606,8 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
             }
         }
     }
-    Ok(out.into_vec())
+    // `into_vec` cuts the list to its length: its vacant slots visited
+    (Ok(out.into_vec()), Ghost(work + b@.len() + 1))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
@@ -597,7 +620,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
 //# in the application data packet number space.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.5
-//# All other frame types MUST only be sent in the application data
+//# * All other frame types MUST only be sent in the application data
 //# packet number space.
 /// Writes `frames` back to back as the payload of a packet of kind `k`: at least one frame,
 /// each one permitted in that packet type.

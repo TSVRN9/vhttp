@@ -893,7 +893,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// Carries out h3's outputs, in order; whether one of them was the CloseConnection. At most one is a write, and it
-    /// may join the queue (`h3s_outs_ok`).
+    /// may join the queue (`h3s_outs_ok`). `outs` drops here; `x_feed` pays its slots and its free (`feed_*`), since this
+    /// bound is nothing for an empty list.
     pub fn apply_outs(
         &mut self,
         outs: CapVec<Output>,
@@ -1076,8 +1077,8 @@ pub open spec fn ev_load(e: SpecStreamEvent) -> nat {
     }
 }
 
-/// `feed_event`'s bound: h3's call and the application of at most `MAX_OUTS` outputs, a byte of the event at most
-/// `c_h3s_byte`.
+/// `feed_event`'s bound: h3's call, the application of at most `MAX_OUTS` outputs and their list's drop, a byte of the
+/// event at most `c_h3s_byte`.
 pub open spec fn x_feed(l: nat) -> nat {
     0x1_0000 * l + 0x40_0000
 }
@@ -1367,6 +1368,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_feed_h3_bound(self.h3.mem_len(), 0);
                     }
                     self.held_sync(id, Tracked(b));
+                    // `outs` drops at the end of `apply_outs`: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+                    assert(outs.cap() == MAX_OUTS);
+                    tick(Tracked(b), MAX_OUTS as u64 + 1);
                     proof {
                         lemma_held_call(h0, h1, hv0, held_view(self.held), id);
                     }
@@ -1377,7 +1381,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost kk = outs@.len();
                     proof {
                         assert(b_pre - b_s <= x_h3_stream_data(data@.len() as nat, n_pre));
-                        assert(b_s - b_mid <= 0x8000);
+                        assert(b_s - b_mid <= 0x8000 + MAX_OUTS + 1);
                         assert(ev_load(ev) == data@.len() + 1);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
                     }
@@ -1520,6 +1524,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_feed_h3_bound(self.h3.mem_len(), 0);
                     }
                     self.held_sync(id, Tracked(b));
+                    // `outs` drops at the end of `apply_outs`: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+                    assert(outs.cap() == MAX_OUTS);
+                    tick(Tracked(b), MAX_OUTS as u64 + 1);
                     proof {
                         lemma_held_call(h0, h1, hv0, held_view(self.held), id);
                     }
@@ -1530,7 +1537,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost kk = outs@.len();
                     proof {
                         assert(b_pre - b_s <= x_h3_call(n_pre));
-                        assert(b_s - b_mid <= 0x8000);
+                        assert(b_s - b_mid <= 0x8000 + MAX_OUTS + 1);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
                     }
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
@@ -1683,6 +1690,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_feed_h3_bound(self.h3.mem_len(), 0);
                     }
                     self.held_sync(id, Tracked(b));
+                    // `outs` drops at the end of `apply_outs`: its slots visited and its buffer freed (`cap() + 1`, ruling 13).
+                    assert(outs.cap() == MAX_OUTS);
+                    tick(Tracked(b), MAX_OUTS as u64 + 1);
                     proof {
                         lemma_held_call(h0, h1, hv0, held_view(self.held), id);
                     }
@@ -1693,7 +1703,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost kk = outs@.len();
                     proof {
                         assert(b_pre - b_s <= x_h3_call(n_pre));
-                        assert(b_s - b_mid <= 0x8000);
+                        assert(b_s - b_mid <= 0x8000 + MAX_OUTS + 1);
                         lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
                     }
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
@@ -1773,10 +1783,27 @@ pub open spec fn x_rel() -> nat {
     0x5_0000
 }
 
+/// Event `k`'s cost in the batch: its feed and its release fit its share of `x_feedall` (split from `feed_all` for the
+/// rlimit).
+proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
+    requires
+        0 <= k < rest.len(),
+    ensures
+        ev_load(rest[k]) <= h3s_events_load(rest) - h3s_events_load(rest.take(k)),
+        h3s_events_load(rest.take(k + 1)) == h3s_events_load(rest.take(k)) + ev_load(rest[k]),
+        x_feed(ev_load(rest[k])) + x_rel() <= 0x1_0000 * ev_load(rest[k]) + 0x45_0000,
+        0x1_0000 * h3s_events_load(rest.take(k + 1)) + 0x45_0000 * (k + 1) <= x_feedall(rest),
+{
+    lemma_load_take_step(rest, k);
+    lemma_load_take_mono(rest, k + 1, rest.len() as int);
+    assert(rest.take(rest.len() as int) =~= rest);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
     /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
     /// are terminal, H34-R1).
+    #[verifier::spinoff_prover]
     pub fn feed_all(
         &mut self,
         evs: CapVec<StreamEvent>,
@@ -1871,11 +1898,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 assert(rk[0] == rest[k as int]);
                 assert(e@ == rest[k as int]);
-                lemma_load_take_step(rest, k as int);
-                lemma_load_take_mono(rest, k as int + 1, m as int);
-                assert(rest.take(m as int) =~= rest);
-                assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
-                assert(x_feed(ev_load(e@)) + x_rel() <= 0x1_0000 * ev_load(e@) + 0x45_0000);
+                lemma_feed_cost(rest, k as int);
             }
             // Ruling H34F-R18: whether h3 tracked the stream a STOP_SENDING names, to release it if h3 drops it.
             let tr0 = if stop && id_t % 4 == 0 && !self.h3_closed {
@@ -2054,7 +2077,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 /// h3's calls cost at most their bytes and a fixed charge on any state h3 holds.
 pub proof fn lemma_feed_h3_bound(n: nat, d: nat)
     requires
-        n <= 0x84_0000,
+        n <= 0x40_0000,
     ensures
         x_h3_stream_data(d, n) <= 0x100 * (d + 1) + 0x5A00,
         x_h3_call(n) <= 0x5A00,

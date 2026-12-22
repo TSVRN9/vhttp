@@ -179,12 +179,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             forall|t: SpecTls, x: Seq<SpecTlsEvent>| #[trigger]
                 secrets_new(old(self).view().log, t, x) ==> secrets_new(final(self).view().log, t, x),
+            log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
     {
         let ghost va = self.view();
         let ghost e = TlsCall::KeyChange { lower, unread: 0 };
         self.log = Ghost(self.log@.push(e));
         proof {
             lemma_log_key_change(va.log, lower);
+            lemma_new_data_push(va.log, va.tls, va.tls, e);
             crate::api_spec::qs_tls::lemma_told_change(va, self.view(), dv, 0, lower);
             lemma_kp_logged(va, self.view(), e);
             lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
@@ -196,7 +198,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
-    // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: `ev` is what TLS returned for such a frame.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+    //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:
@@ -230,6 +233,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_step(old(self).view(), final(self).view()),
             forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger]
                 secrets_new(old(self).view().log, t, dv) ==> secrets_new(final(self).view().log, t, dv),
+            log_no_secrets(old(self).view().log) ==> log_no_secrets(final(self).view().log),
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
                 Level::Initial,

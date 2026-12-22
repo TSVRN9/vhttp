@@ -14,7 +14,7 @@ impl Connection {
     pub(super) fn commit_pn(&mut self, k: PacketKind)
         requires
             old(self).wf(),
-            old(self).sent(k).next_pn_spec() < pn_cap(k),
+            old(self).sent(k).next_pn_spec() < pn_end(k),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -167,6 +167,34 @@ impl Connection {
         &&& Connection::pns_kept(*self, o)
     }
 
+    /// `commit_datagram` moves no timer earlier (split from it for the rlimit): only path `q`'s budget and trace, and the log, move.
+    #[verifier::spinoff_prover]
+    proof fn lemma_commit_timers(&self, s0: Connection, q: PathId, d: SpecOutDatagram)
+        requires
+            s0.wf(),
+            s0.paths.has(q),
+            *self == (Connection { paths: self.paths, out_log: self.out_log, ..s0 }),
+            crate::path::kept(s0.paths, self.paths, q),
+            self.paths.path(q) == (SpecPath {
+                amp_trace: self.paths.path(q).amp_trace,
+                budget: self.paths.path(q).budget,
+                ..s0.paths.path(q)
+            }),
+            self.paths.path(q).budget <= s0.paths.path(q).budget,
+        ensures
+            forall|t: u64| #[trigger] self.tx_timers(s0, t),
+    {
+        self.lemma_blocked_less(s0);
+        reveal(Connection::tx_timers);
+        assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
+            assert forall|r: PathId|
+                #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
+                    == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
+                assert(s0.paths.path(r).owed == self.paths.path(r).owed);
+            }
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
     //# Prior to validating the client address, servers MUST NOT send more
     //# than three times as many bytes as the number of bytes they have
@@ -217,6 +245,8 @@ impl Connection {
             super::sizes::built_sizes(old(self).rs, d@.packets),
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
+            // RFC 9001 §4.9.
+            dgram_crypto(d@, old(self).tls_out@),
         ensures
             final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
@@ -239,6 +269,8 @@ impl Connection {
         self.out_log = Ghost(self.out_log@.push(d@));
         proof {
             self.lemma_committed(s0, q, d@);
+            reveal(parts::wf_written);
+            lemma_log_push(s0.out_log@, s0.tls_out@, d@);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
             assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
             Connection::lemma_validated_grew(s0.paths, self.paths, q);
@@ -247,15 +279,7 @@ impl Connection {
             lemma_pn_step(s0.out_log@, d@, PacketKind::Handshake, s0.sent(PacketKind::Handshake).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::OneRtt, s0.sent(PacketKind::OneRtt).next_pn_spec());
             super::sizes::lemma_sizes_ok_log(s0.out_log@, d@, s0.rs);
-            assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
-            reveal(Connection::tx_timers);
-            assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
-                assert forall|r: PathId|
-                    #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                        == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || t <= self.paths.path(r).challenge.unwrap().1) by {
-                    assert(s0.paths.path(r).owed == self.paths.path(r).owed);
-                }
-            }
+            self.lemma_commit_timers(s0, q, d@);
         }
     }
 
@@ -418,7 +442,7 @@ impl Connection {
                 #[trigger] ack_contains(a, pn) ==> self.recv(p.kind).seen().contains(pn))
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.tx_live(p.kind)
-        &&& self.crypto_sent_ok(p.frames, p.kind)
+        &&& crypto_of(p.frames, p.kind, self.tls_out@)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -430,7 +454,7 @@ impl Connection {
         &&& self.tx_open() == o.tx_open()
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
-        &&& self.written_same(o)
+        &&& self.tls_out == o.tls_out
         &&& self.out_log@ == o.out_log@
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
@@ -518,7 +542,6 @@ impl Connection {
             c.complete || forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             p.kind is OneRtt ==> c.complete || s.len() == 0,
             hd_ok(p.frames, c.complete),
-            c.crypto_sent_ok(p.frames, p.kind),
             self.written_same(c),
             self.tx_open() == c.tx_open(),
             p.pn == c.sent(p.kind).next_pn_spec(),
@@ -526,6 +549,8 @@ impl Connection {
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             no_path_frames(p.frames),
+            crypto_of(p.frames, p.kind, c.tls_out@),
+            self.tls_out == c.tls_out,
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,
@@ -569,7 +594,6 @@ impl Connection {
         assert forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone implies o.complete by {
             assert(p.frames[j] is HandshakeDone ==> c.complete);
         }
-        c.lemma_written_same(o);
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -698,6 +722,18 @@ impl Connection {
         }
     }
 
+    /// A built datagram's CRYPTO frames are its levels' bytes.
+    pub(super) proof fn lemma_built_crypto(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+        ensures
+            dgram_crypto(d, self.tls_out@),
+    {
+        assert forall|i: int| 0 <= i < d.packets.len() implies crypto_of((#[trigger] d.packets[i]).frames, d.packets[i].kind, self.tls_out@) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -705,6 +741,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
             self.complete == c.complete,
+            self.tls_out == c.tls_out,
             o.wf(),
             self.wf(),
             d.path == o.paths.active_spec(),
@@ -715,6 +752,7 @@ impl Connection {
             self.path_rules(o, d),
     {
         self.lemma_built_rules(c, o, d);
+        c.lemma_built_crypto(o, d);
         assert forall|i: int| 0 <= i < d.packets.len() implies out_packet_wf(
             #[trigger] d.packets[i],
             self.sent(d.packets[i].kind).largest_acked_spec(),
@@ -745,8 +783,7 @@ impl Connection {
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
             assert(o.packet_built(d.packets[i]));
         }
-        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) && crypto_in(
-            d.packets[i].frames, o.crypto_written_spec(d.packets[i].kind)) by {
+        assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_live((#[trigger] d.packets[i]).kind) by {
             assert(o.packet_built(d.packets[i]));
         }
         c.lemma_built_dcid(o, d);
@@ -1045,6 +1082,25 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// What `commit_record_b` leaves alone: it moves only `rs`, `pend` and `idle` (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_commit_kept(c0: Connection, c1: Connection)
+        requires
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
+            rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),
+        ensures
+            Connection::tx_frame(c0, c1),
+            c1.sends_kept(c0),
+            c1.seen_kept(c0),
+            forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
+            Connection::streams_cut(c0, c1),
+            Connection::pns_kept(c1, c0),
+    {
+        reveal(Connection::tx_frame);
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
@@ -1114,7 +1170,7 @@ impl Connection {
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
-            assert(Connection::tx_frame(c0, *self)) by { reveal(Connection::tx_frame); }
+            Connection::lemma_commit_kept(c0, *self);
             super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
             self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
@@ -1135,7 +1191,7 @@ impl Connection {
             old(self).wf(),
             p@.kind == k,
             p@.pn == old(self).sent(k).next_pn_spec(),
-            p@.pn < pn_cap(k),
+            p@.pn < pn_end(k),
             p@.frames.len() >= 1,
             ack_ok(p@.frames, old(self).recv(k)),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
@@ -1217,6 +1273,7 @@ impl Connection {
         &&& c.live_h == o.live_h
         &&& c.tx_open() == o.tx_open()
         &&& c.written_same(o)
+        &&& c.tls_out == o.tls_out
         &&& forall|j: PacketKind| j != k ==> #[trigger] c.sent(j).next_pn_spec()
             == o.sent(j).next_pn_spec()
         &&& forall|j: PacketKind| #[trigger] c.sent(j).largest_acked_spec()
@@ -1242,7 +1299,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(self).tx_live(k),
             old(self).polled@.len() == 0,
-            old(self).sent(k).next_pn_spec() < pn_cap(k),
+            old(self).sent(k).next_pn_spec() < pn_end(k),
             room <= MAX_DATAGRAM,
             // `room_for`'s reservation within a datagram: the packet fits `MAX_DATAGRAM` (its record's size, §14).
             forall|n: nat|
@@ -1252,9 +1309,7 @@ impl Connection {
             // Ruling P6F3-R1: room for an eliciting Initial's Length padding (at most 114 bytes).
             k is Initial && can_pad ==> room + old(self).header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
         ensures
-            !(final(self).phase_spec() is Open) ==> final(self).hs_done == old(self).hs_done,
             r matches Some((p, _, _)) ==> p@.kind == k,
-            final(self).done_by(*old(self), r matches Some((p, _, _)) && p@.kind is OneRtt && has_done(p@.frames)),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1280,7 +1335,7 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> final(self).out_clear(),
+                + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
             r matches Some((p, eliciting, _)) ==> Connection::packet_added(*old(self), *final(self), k, room as nat, can_pad, n as nat, p@, eliciting),
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),

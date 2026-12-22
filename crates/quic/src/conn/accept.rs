@@ -148,10 +148,12 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
+            tls_out: Ghost(SpecTlsOut::none()),
             rs,
             pend: Ghost(pend_empty()),
         };
         proof {
+            reveal(parts::wf_written);
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);

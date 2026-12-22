@@ -475,11 +475,12 @@ impl KeyPhaseApi for KeyPhase {
         hide(rfc_decode_pn);
         let ghost v = self.v();
         let (mut old, lim) = self.old_keys();
-        let (res, _) = open_ct_kp(pkt, o, &self.cur.rx, &self.next.rx, &old, self.phase, lim, largest);
+        let (res, Ghost(w)) = open_ct_kp(pkt, o, &self.cur.rx, &self.next.rx, &old, self.phase, lim, largest);
         old.wipe();
         assert(old@ == keys_zero());
-        // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
-        tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
+        // `c_open_pkt`: the CT root's work and the payload's parse
+        tick(Tracked(b), 1421 * (pkt.len() as u64) + 240100);
+        assert(w + crate::payload::c_payload(pkt.len() as nat) <= 1421 * pkt.len() + 240100);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
         let ghost sk = kp_choice(v.phase, lim, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
         let ghost sel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
@@ -508,7 +509,14 @@ impl KeyPhaseApi for KeyPhase {
                 //# PROTOCOL_VIOLATION.
                 let r = match opened_plain(b0, false, &pt, Ghost(rfc_open_ct(pkt@, o as nat, ks, largest)->Some_0.2)) {
                     None => Err(PROTOCOL_VIOLATION),
-                    Some(p) => parse_payload(p, PacketKind::OneRtt),
+                    Some(p) => {
+                        let (r, Ghost(wp)) = parse_payload(p, PacketKind::OneRtt);
+                        // AEAD opens `p` to fewer bytes than the packet has: within the parse paid above.
+                        assert(wp <= crate::payload::c_payload(pkt.len() as nat)) by {
+                            lemma_open_ct_len(pkt@, o as nat, ks, largest);
+                        }
+                        r
+                    },
                 };
                 let ku = match sel {
                     KeySel::Next => self.unacked_update.is_some(),

@@ -167,6 +167,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
+            // the same in numbers, each connection's share included
+            crate::cost::mem_shipped(self.view(), self.mem_len()),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
     ;

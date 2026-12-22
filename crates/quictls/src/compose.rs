@@ -166,18 +166,28 @@ pub proof fn lemma_qs_cost_covers()
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
-    assert(h3::api::cost_log2(0x164_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0xce_0000) == 23) by (compute);
 }
 
-/// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own (the
-/// stash's datagram, the key slots, the transport parameters' parser, the TLS call log: 1 MiB).
+/// T7: what the glue holds besides its connection and TLS: the parsed transport parameters (`TlsTp::lemma_wf`), its own
+/// fields, and the stash's datagram. Their parser is not here: it lives only before there are streams, in their share
+/// (`H3ServerApi::lemma_mem_early`).
+pub open spec fn qsg_own_max() -> nat {
+    quic::tp::tp_mem_max() + crate::qsg::QSG_OWN_BYTES as nat + quic::aead::MAX_UDP_PAYLOAD as nat
+}
+
+/// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own.
 pub proof fn lemma_qs_mem_parts()
     ensures
-        mem_h3s() + tls::api::mem_tls() + 0x10_0000 <= crate::api::mem_qs(),
+        qsg_own_max() == 67_643,
+        quic::tp_ids::mem_ids() + quic::tp::tp_mem_max() <= quic::streams::STREAMS_MEM_CAP,
+        mem_h3s() + tls::api::mem_tls() + qsg_own_max() <= crate::api::mem_qs(),
 {
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
+    assert(qsg_own_max() == 67_643) by (compute);
+    assert(quic::tp_ids::mem_ids() + quic::tp::tp_mem_max() <= quic::streams::STREAMS_MEM_CAP) by (compute);
 }
 
 } // verus!

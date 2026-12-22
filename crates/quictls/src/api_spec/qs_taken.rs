@@ -11,7 +11,7 @@ use super::qs_view::*;
 use quic::api_spec::conn_vocab::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{crypto_of, packet_refused, taken_crypto, took_pn};
+use quic::conn::{crypto_chunks, packet_refused, taken_crypto, took_pn};
 use quic::aead::SpecKeyPair;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
@@ -260,8 +260,8 @@ pub proof fn lemma_took_run(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
             lemma_got_push(c, e);
             lemma_gots_push(a, c, d, e);
             assert forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(a, k) + taken_crypto(ps, took, k) by {
-                assert(got_crypto(a, k) + taken_crypto(ps, t, k) + crypto_of(p.frames) =~= got_crypto(a, k) + (taken_crypto(ps, t, k)
-                    + crypto_of(p.frames)));
+                assert(got_crypto(a, k) + taken_crypto(ps, t, k) + crypto_chunks(p.frames) =~= got_crypto(a, k) + (taken_crypto(ps, t, k)
+                    + crypto_chunks(p.frames)));
                 assert(got_crypto(c, k) + Seq::<(nat, Seq<u8>)>::empty() =~= got_crypto(c, k));
             }
         }

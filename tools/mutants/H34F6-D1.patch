@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
-index 5351714a..376e4d8f 100644
+index 504fef5d..03a28fdc 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
-@@ -219,13 +219,13 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
-             }
+@@ -227,13 +227,13 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+         Err(code) => {
              let now = g.conn.now(Tracked(b));
              let none: Vec<u8> = Vec::new();
 -            g.conn.close(code, true, none.as_slice(), now, Tracked(b));

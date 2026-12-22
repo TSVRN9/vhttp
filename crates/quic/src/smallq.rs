@@ -2,9 +2,10 @@
 //! O(1) (the head index moves, no element does), a push is O(1), nothing is allocated after `new`. The queues that
 //! held a `Vec` with `remove(0)`, `split_off` or `insert(0, ..)` on the front (a `Paths` response list, the CID
 //! lists) use it. `insert` and `remove` at an inner position rotate the ring by pops and pushes, O(len) in the
-//! queue's proved capacity, as the `Vec` versions were.
+//! queue's proved capacity, as the `Vec` versions were, and tick one unit an element moved.
 use vstd::prelude::*;
 use vstd::pervasive::unreached;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -313,12 +314,14 @@ impl<T> SmallQ<T> {
         }
     }
 
-    /// Removes the first `k` elements. O(k).
-    pub fn drop_front(&mut self, k: usize)
+    /// Removes the first `k` elements, one unit each.
+    pub fn drop_front(&mut self, k: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             k <= old(self)@.len(),
+            old(bud).n() >= k,
         ensures
+            old(bud).n() - final(bud).n() == k,
             final(self).wf(),
             final(self)@ == old(self)@.skip(k as int),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -331,8 +334,11 @@ impl<T> SmallQ<T> {
                 self.wf(),
                 self@ == old(self)@.skip(j as int),
                 self.cap_spec() == old(self).cap_spec(),
+                old(bud).n() >= k,
+                old(bud).n() - bud.n() == j,
             decreases k - j,
         {
+            tick(Tracked(bud), 1);
             let _ = self.pop_front();
             j += 1;
             proof {
@@ -358,12 +364,14 @@ impl<T> SmallQ<T> {
         self.push(x);
     }
 
-    /// Rotates left by `j`: the first `j` elements move to the back, in order. O(j).
-    fn rotate(&mut self, j: usize)
+    /// Rotates left by `j`: the first `j` elements move to the back, in order, one unit each.
+    fn rotate(&mut self, j: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             j <= old(self)@.len(),
+            old(bud).n() >= j,
         ensures
+            old(bud).n() - final(bud).n() == j,
             final(self).wf(),
             final(self)@ == old(self)@.skip(j as int) + old(self)@.take(j as int),
             final(self).cap_spec() == old(self).cap_spec(),
@@ -376,8 +384,11 @@ impl<T> SmallQ<T> {
                 self.wf(),
                 self@ == old(self)@.skip(i as int) + old(self)@.take(i as int),
                 self.cap_spec() == old(self).cap_spec(),
+                old(bud).n() >= j,
+                old(bud).n() - bud.n() == i,
             decreases j - i,
         {
+            tick(Tracked(bud), 1);
             self.rotate1();
             i += 1;
             proof {
@@ -386,44 +397,50 @@ impl<T> SmallQ<T> {
         }
     }
 
-    /// Inserts `x` at position `pos`. O(len), as `Vec::insert` was.
-    pub fn insert(&mut self, pos: usize, x: T)
+    /// Inserts `x` at position `pos`: one unit an element, the new one among them.
+    pub fn insert(&mut self, pos: usize, x: T, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= old(self)@.len() + 1,
             pos <= old(self)@.len(),
             old(self)@.len() < old(self).cap_spec(),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.insert(pos as int, x),
+            old(bud).n() - final(bud).n() == old(self)@.len() + 1,
             final(self).cap_spec() == old(self).cap_spec(),
     {
         let n = self.len;
-        self.rotate(pos);
+        self.rotate(pos, Tracked(bud));
+        tick(Tracked(bud), 1);
         self.push(x);
         let ghost s1 = self@;
-        self.rotate(n - pos);
+        self.rotate(n - pos, Tracked(bud));
         proof {
             assert(s1.len() == n + 1);
             assert(self@ =~= old(self)@.insert(pos as int, x));
         }
     }
 
-    /// Removes and returns the element at `i`. O(len), as `Vec::remove` was.
-    pub fn remove(&mut self, i: usize) -> (r: T)
+    /// Removes and returns the element at `i`: one unit an element, the removed one among them.
+    pub fn remove(&mut self, i: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: T)
         requires
             old(self).wf(),
+            old(bud).n() >= old(self)@.len(),
             i < old(self)@.len(),
         ensures
             final(self).wf(),
             r == old(self)@[i as int],
             final(self)@ == old(self)@.remove(i as int),
+            old(bud).n() - final(bud).n() == old(self)@.len(),
             final(self).cap_spec() == old(self).cap_spec(),
     {
         let n = self.len;
-        self.rotate(i);
+        self.rotate(i, Tracked(bud));
+        tick(Tracked(bud), 1);
         let r = self.pop_front();
         let ghost s1 = self@;
-        self.rotate(n - 1 - i);
+        self.rotate(n - 1 - i, Tracked(bud));
         proof {
             assert(self@ =~= old(self)@.remove(i as int));
         }

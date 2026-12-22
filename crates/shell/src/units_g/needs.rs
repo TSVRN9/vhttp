@@ -48,8 +48,8 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 verus! {
 
 /// The held events' load at a call (`qs_events`), `QuicServerApi::lemma_wf`'s `qs_events_cap`: one unit per event
-/// (`EV_CAP`, 612) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
-pub const QS_EVENTS_CAP: u64 = 0x10_0264;
+/// (`EV_CAP`, 336) and their data bytes (`EV_DATA_CAP`, 0x10_0000).
+pub const QS_EVENTS_CAP: u64 = 0x10_0150;
 
 /// The CID log one poll takes, at most `CID_UPDATES_CAP` (`QuicServerApi::lemma_wf`).
 pub const UPDATES_CAP: u64 = 34;

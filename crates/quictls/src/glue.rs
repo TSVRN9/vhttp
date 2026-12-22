@@ -57,6 +57,8 @@ pub enum TlsCall {
     Got { d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain },
     /// That packet, `p` its header and number, closed the connection with `code`.
     Bad { d: Seq<u8>, off: nat, gen: nat, seen: nat, code: u64, p: SpecPlain },
+    /// TLS's new bytes went to `level`'s CRYPTO stream.
+    Sent { level: Level },
 }
 
 /// The most CRYPTO bytes one `feed` hands TLS: at least a UDP payload, so a datagram's own bytes always fit.

@@ -64,7 +64,7 @@ use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
-use quic::pipeline::initial_dcid;
+use quic::header::initial_dcid;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
@@ -195,6 +195,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_log_ok);
     reveal(fresh_ok);
     reveal(installed);
+    reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -220,7 +221,7 @@ pub proof fn lemma_ledger_accept(d: nat)
         d <= MAX_UDP_PAYLOAD,
     ensures
         x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + x_accept_run(d) + 1
-            <= x_qs_accept(d),
+            + (d + 24) <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -254,7 +255,8 @@ pub proof fn lemma_tls_new_mono(a: nat, c: nat)
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 <= x_qs_accept(d),
+        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + quic::protect::x_open_datagram(d) + 1 + (d + 24)
+            <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -512,8 +514,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
+            lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let mut keys = match Self::first_keys(d, Tracked(b)) {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        // the header's parse, `c_header(d)`
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        let mut keys = match Self::first_keys(Ghost(d@), dcid, Tracked(b)) {
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);
@@ -543,22 +553,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         (Some(q), ev)
     }
 
-    /// The key slots of the connection a client Initial `d` opens: its Destination Connection ID's Initial keys. None if
+    /// The key slots of the connection a client Initial `d` opens: its Destination Connection ID `dcid`'s Initial keys. None if
     /// `d` is no Initial or its connection ID is too long.
-    fn first_keys(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (k: Option<[Option<KeyPair>; 3]>)
+    fn first_keys(Ghost(d): Ghost<Seq<u8>>, dcid: Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (k: Option<[Option<KeyPair>; 3]>)
         requires
+            dcid matches Some(c) ==> crate::cids::initial_od(d) == Some(c@),
             old(b).n() >= x_initial_keys(MAX_CID_LEN as nat),
         ensures
             k matches Some(k) ==> k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None
-                && accept_keys_ok(d@, k.deep_view()),
+                && accept_keys_ok(d, k.deep_view()),
             old(b).n() - final(b).n() <= if k is Some {
                 x_initial_keys(MAX_CID_LEN as nat)
             } else {
                 0
             },
     {
-        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
-        let dcid = initial_dcid(d)?;
+        let dcid = dcid?;
         if dcid.len() > MAX_CID_LEN {
             return None;
         }
