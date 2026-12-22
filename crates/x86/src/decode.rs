@@ -140,6 +140,17 @@ pub fn decode(s: &[u8], at: u64) -> (r: Option<(Instr, usize)>)
     requires s@.len() < usize::MAX,
     ensures r matches Some((i, l)) ==> dec(s@, at) == Some((i, l as nat)),
 {
+    hide(prefixes);
+    hide(dec_alu);
+    hide(dec_mov);
+    hide(dec_ctl);
+    hide(dec_shift);
+    hide(dec_arith);
+    hide(dec_flag);
+    hide(dec_sse);
+    hide(dec_str);
+    hide(dec_atomic);
+    hide(fam);
     let (p, n) = match prefixes_x(s) { Some(v) => v, None => return None };
     let (i, l) = match match fam_x(s, p, n) {
         Fam::Alu => dec_alu_x(s, p, n), Fam::Mov => dec_mov_x(s, p, n), Fam::Ctl => dec_ctl_x(s, p, n),

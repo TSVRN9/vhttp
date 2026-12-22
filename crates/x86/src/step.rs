@@ -130,6 +130,15 @@ pub fn exec_instr_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         final(s).wf(),
         match exec_instr(fs, *i, old(s)@) { Some((s2, _)) => r && final(s)@ == s2, None => !r },
 {
+    hide(exec_alu);
+    hide(exec_mov);
+    hide(exec_ctl);
+    hide(exec_shift);
+    hide(exec_arith);
+    hide(exec_flag);
+    hide(exec_sse);
+    hide(exec_str);
+    hide(exec_atomic);
     match i {
         Instr::Alu { .. } => exec_alu_x(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov_x(fs, i, s),
@@ -154,6 +163,8 @@ pub fn step_x(fs: u64, code: &[u8], s: &mut XState) -> (r: bool)
         final(s).wf(),
         r ==> (dec(code@, old(s).rip) matches Some((i, l)) && (step_instr(fs, i, l, old(s)@) matches Some((s2, _)) && final(s)@ == s2)),
 {
+    hide(dec);
+    hide(exec_instr);
     match decode(code, s.rip) {
         Some((i, l)) => {
             let ghost s0 = s@;
