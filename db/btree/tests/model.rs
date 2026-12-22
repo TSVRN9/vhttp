@@ -105,7 +105,7 @@ fn run(seed: u64, ops: u64, keys: u64, max_key: u64, max_val: u64) {
             s.fuse = Some(g.below(12));
         }
         let (r0, w0) = (s.reads, s.writes);
-        let v = put.then(|| { let n = g.below(max_val.min(1019 - k.len() as u64) + 1); g.bytes(n) });
+        let v = put.then(|| { let n = g.below(max_val.min(1018 - k.len() as u64) + 1); g.bytes(n) });
         let r = match &v {
             Some(v) => t.put(&mut s, &k, v.clone()).map_err(|_| ()),
             None => t.delete(&mut s, &k),
@@ -143,7 +143,7 @@ fn small_entries() {
 
 #[test]
 fn largest_entries() {
-    run(2, 6_000, 1_500, 511, 1019);
+    run(2, 6_000, 1_500, 511, 1018);
 }
 
 #[test]

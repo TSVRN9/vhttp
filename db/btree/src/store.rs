@@ -6,7 +6,7 @@ verus! {
 
 /// Bytes of a page the tree may use. The proofs need only `node`'s `lemma_consts` inequalities, so a lower layer that
 /// keeps a header of its own in a physical page changes this one number.
-pub const PAGE: usize = 4096;
+pub const PAGE: usize = 4092;
 
 pub trait PageTxn: Sized {
     type Err;

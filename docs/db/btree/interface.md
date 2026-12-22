@@ -5,7 +5,7 @@ frozen target, filled bottom-up (node codec, ghost tree, update, btree).
 
 ## Below: `store::PageTxn` (the transaction layer implements it)
 
-Pages of `PAGE` = 4096 bytes by `u64` id, inside one transaction. Spec state: `wf()`, `pages() -> Map<u64, Seq<u8>>`,
+Pages of `PAGE` = 4092 bytes (what `db-disk` leaves of a block) by `u64` id, inside one transaction. Spec state: `wf()`, `pages() -> Map<u64, Seq<u8>>`,
 ghost counters `reads()` and `writes()`. Ops: `read`, `write`, `alloc`, `free`; exact contracts in `src/store.rs`.
 A lower layer that keeps a header of its own in the physical page changes the one constant `PAGE`; `node::lemma_consts` then
 re-checks the arithmetic. The tree never sees a torn or corrupt page: `read` returns what was written, or an error.
@@ -29,7 +29,7 @@ re-checks the arithmetic. The tree never sees a torn or corrupt page: `read` ret
 
 `n` is the number of entries, `lg(0) = 0`, `lg(n) = floor(log2 n)`. The bounds hold on the error paths too.
 
-* Keys: at most `MAX_KEY` = 511 bytes, memcmp order. Key and value together: at most `MAX_ENTRY` = 1019 bytes. Outside that,
+* Keys: at most `MAX_KEY` = 511 bytes, memcmp order. Key and value together: at most `MAX_ENTRY` = 1018 bytes. Outside that,
   `put` returns `Error::TooBig` (exactly then) and changes nothing. Longer values: the layer above splits them over keys.
 * `scan` returns `(entries, next)`: exactly the entries of `[from, min(to, next))`, sorted; `next` is `None` when the range is
   done, else it is above `from` and `entries` is not empty. Go on with `from = next`.

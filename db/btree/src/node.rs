@@ -13,18 +13,18 @@ verus! {
 pub const HDR: usize = 4;
 
 /// Bytes for cells in a page.
-pub const CAP: usize = 4092;
+pub const CAP: usize = 4088;
 
 pub const MAX_KEY: usize = 511;
 
 /// The largest cell, its 4 length bytes included.
-pub const MAX_CELL: usize = 1023;
+pub const MAX_CELL: usize = 1022;
 
 /// Key and value bytes of an entry together.
-pub const MAX_ENTRY: usize = 1019;
+pub const MAX_ENTRY: usize = 1018;
 
 /// Every node but the root holds at least this many bytes of cells.
-pub const MIN_FILL: usize = 1023;
+pub const MIN_FILL: usize = 1022;
 
 /// All the proofs use of the numbers.
 pub proof fn lemma_consts()
