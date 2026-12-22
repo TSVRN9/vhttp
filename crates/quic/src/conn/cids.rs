@@ -1615,9 +1615,19 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
+            path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 4
+                ==> final(self).paths.path(path).owed,
     {
         proof { lemma_marks_refl(self.peer_cids); }
         if path == self.paths.active() {
+            // `on_path_response` starts the second validation unless this datagram's challenge draws were spent
+            // (`chal_used`): then it starts here, with the next packet on the path. So does the next probe of a path
+            // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
+            proof { reveal(parts::wf_parts); }
+            if self.paths.needs_mtu_probe(path) {
+                self.challenge_path(path, now, rand);
+            }
             return;
         }
         self.assign_dcid(path, rand);
