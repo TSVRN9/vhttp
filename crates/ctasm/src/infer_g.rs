@@ -11,7 +11,7 @@
 //!   checker's own `farkas_x`/`cwit_x`/`dead_x`; a fact some edge cannot witness is dropped and the pass repeats.
 use crate::elf::Image;
 use crate::gdom::*;
-use crate::gdom_cert::{cpost_x, lpost_x, tgt_ok_x, wnar_x};
+use crate::gdom_cert::{cpost_x, ctgt_ok_x, lpost_x, tgt_ok_x, wnar_x};
 use crate::gdom_check_x::{cwit_x, dead_x, farkas_x, j2_prem_x, jprem_x};
 use crate::gdom_edge_x::{ne_lin_x, p_bound_x};
 use crate::gdom_prem_x::gprem_x;
@@ -2356,7 +2356,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases g.cs.len() - k,
     {
         let x = &g.cs[k];
-        if tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && cent(&f.cs, x, fuel) { out.cs.push(clone_gc(x)); }
+        if ctgt_ok_x(c, j, &x.ts) && ctgt_ok_x(b, j, &x.ts) && cent(&f.cs, x, fuel) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
     let mut k = 0;
@@ -2365,7 +2365,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases f.cs.len() - k,
     {
         let x = &f.cs[k];
-        if !has_cong(&out.cs, x) && tgt_ok_x(c, j, &x.ts) && tgt_ok_x(b, j, &x.ts) && cent(&g.cs, x, fuel) { out.cs.push(clone_gc(x)); }
+        if !has_cong(&out.cs, x) && ctgt_ok_x(c, j, &x.ts) && ctgt_ok_x(b, j, &x.ts) && cent(&g.cs, x, fuel) { out.cs.push(clone_gc(x)); }
         k += 1;
     }
     // a register's or stack slot's congruence joined: points or single-term congruences, to their common power of
@@ -2566,7 +2566,7 @@ fn cjoin(out: &mut GRel, c: &AbsState, b: &AbsState, j: &AbsState, v: Var, x1: O
                 let mut ts: Vec<(Var, i128)> = Vec::new();
                 ts.push((v, 1));
                 let gc = GC { ts, t, r: rr };
-                if tgt_ok_x(c, j, &gc.ts) && tgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
+                if ctgt_ok_x(c, j, &gc.ts) && ctgt_ok_x(b, j, &gc.ts) && !has_cong(&out.cs, &gc) { out.cs.push(gc); }
             }
         },
         _ => {},
@@ -3729,7 +3729,7 @@ fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bo
         decreases g.cs.len() - k,
     {
         // a point's congruence `gjoin` kept is covered by the incoming windows, or the loop never settles
-        if !(tgt_ok_x(b, c, &g.cs[k].ts) && (cent(&f.cs, &g.cs[k], fuel) || cwin(b, &g.cs[k]))) { return false; }
+        if !(ctgt_ok_x(b, c, &g.cs[k].ts) && (cent(&f.cs, &g.cs[k], fuel) || cwin(b, &g.cs[k]))) { return false; }
         k += 1;
     }
     true
@@ -3752,7 +3752,7 @@ fn keep_ok(f: &GRel, b: &AbsState, c: &AbsState) -> GRel {
         invariant k <= f.cs.len(), b.gpr.len() == 16, c.gpr.len() == 16,
         decreases f.cs.len() - k,
     {
-        if tgt_ok_x(b, c, &f.cs[k].ts) { out.cs.push(clone_gc(&f.cs[k])); }
+        if ctgt_ok_x(b, c, &f.cs[k].ts) { out.cs.push(clone_gc(&f.cs[k])); }
         k += 1;
     }
     out
@@ -4135,7 +4135,7 @@ fn cover(q: &PremX, rows: &Vec<Row>, crs: &Vec<CRow>, b: &AbsState, c: &AbsState
     {
         let x = &gt.cs[k];
         let mut got = false;
-        if tgt_ok_x(b, c, &x.ts) {
+        if ctgt_ok_x(b, c, &x.ts) {
             let ts = post_of(&x.ts);
             let lc = cpost_x(x);
             let mut z = 0;

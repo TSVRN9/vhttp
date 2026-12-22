@@ -15,7 +15,7 @@ use crate::isa::Instr;
 use crate::judge_x::insn_at_x;
 use crate::post_x::{post_x, ranges_ok_x};
 use crate::rel::{Fact, NumRel, Var};
-use crate::rel_x::compat_x;
+use crate::rel_x::{compat_x, var_av_x};
 use crate::taint_ops::le_base_x;
 use crate::gdom::*;
 use crate::seed::Seed;
@@ -32,7 +32,7 @@ use crate::isa::gpr_index;
 #[cfg(verus_keep_ghost)]
 use crate::judge_post::post;
 #[cfg(verus_keep_ghost)]
-use crate::rel::{compat, NumRelS};
+use crate::rel::{compat, var_av, NumRelS};
 #[cfg(verus_keep_ghost)]
 use crate::post_x::succ_v;
 #[cfg(verus_keep_ghost)]
@@ -45,12 +45,27 @@ pub open spec fn tgt_ok(b: AbsSt, c: AbsSt, ts: Seq<(Var, int)>) -> bool {
     forall|q: int| 0 <= q < ts.len() ==> compat(b.gpr, b.stk, c.gpr, c.stk, (#[trigger] ts[q]).0)
 }
 
+/// `x` and `y` read one value mod 2^64: two numbers, or two offsets into one region, whatever their windows (CONG-MOD).
+pub open spec fn same_mod(x: AbsVal, y: AbsVal) -> bool {
+    match (x.kind, y.kind) { (Kind::Num, Kind::Num) => true, (Kind::Ptr(r), Kind::Ptr(q)) => r == q, _ => false }
+}
+
+/// Every variable of a congruence means in `c` what it means in `b`, mod 2^64: a window that changes a number's
+/// representative (`dec` past 0) moves it by a multiple of 2^64, which no congruence (`t <= 64`) sees.
+pub open spec fn ctgt_ok(b: AbsSt, c: AbsSt, ts: Seq<(Var, int)>) -> bool {
+    forall|q: int| 0 <= q < ts.len() ==> cmp_mod(b, c, (#[trigger] ts[q]).0)
+}
+
+pub open spec fn cmp_mod(b: AbsSt, c: AbsSt, v: Var) -> bool {
+    compat(b.gpr, b.stk, c.gpr, c.stk, v) || same_mod(var_av(b.gpr, b.stk, v), var_av(c.gpr, c.stk, v))
+}
+
 /// Entry `k2`'s facts and congruences follow from `p` by `fw` and `cw`, over variables meaning the same in `b` and in
 /// its state `c`.
 pub open spec fn tgt_cov(p: Prem, b: AbsSt, c: AbsSt, gt: GRelS, fw: Seq<FWit>, cw: Seq<CWit>) -> bool {
     &&& fw.len() == gt.fs.len() && cw.len() == gt.cs.len()
     &&& forall|q: int| 0 <= q < gt.fs.len() ==> tgt_ok(b, c, (#[trigger] gt.fs[q]).ts) && farkas_ok(p, fw[q], lpost(gt.fs[q]))
-    &&& forall|q: int| 0 <= q < gt.cs.len() ==> tgt_ok(b, c, (#[trigger] gt.cs[q]).ts) && cwit_ok(p, cw[q], cpost(gt.cs[q]))
+    &&& forall|q: int| 0 <= q < gt.cs.len() ==> ctgt_ok(b, c, (#[trigger] gt.cs[q]).ts) && cwit_ok(p, cw[q], cpost(gt.cs[q]))
 }
 
 /// J's window use (COORD-CT57): `w` bounds the successor `b`'s number `r` by premises `q` to a window in `[0, 2^64)`.
@@ -220,6 +235,33 @@ pub fn tgt_ok_x(b: &AbsState, c: &AbsState, ts: &Vec<(Var, i128)>) -> (r: bool)
     true
 }
 
+/// `ctgt_ok`.
+pub fn ctgt_ok_x(b: &AbsState, c: &AbsState, ts: &Vec<(Var, i128)>) -> (r: bool)
+    requires b.gpr@.len() == 16, c.gpr@.len() == 16,
+    ensures r == ctgt_ok(b@, c@, tsv(ts@)),
+{
+    let mut x = 0;
+    while x < ts.len()
+        invariant b.gpr@.len() == 16, c.gpr@.len() == 16, x <= ts@.len(), forall|q: int| 0 <= q < x ==> cmp_mod(b@, c@, (#[trigger] tsv(ts@)[q]).0),
+        decreases ts.len() - x,
+    {
+        let v = ts[x].0;
+        if !compat_x(&b.gpr, &b.stk, &c.gpr, &c.stk, v) {
+            let ok = match (var_av_x(&b.gpr, &b.stk, v).kind, var_av_x(&c.gpr, &c.stk, v).kind) {
+                (Kind::Num, Kind::Num) => true,
+                (Kind::Ptr(r), Kind::Ptr(q)) => crate::taint_ops::eq_region(r, q),
+                _ => false,
+            };
+            if !ok {
+                assert(!cmp_mod(b@, c@, tsv(ts@)[x as int].0));
+                return false;
+            }
+        }
+        x += 1;
+    }
+    true
+}
+
 /// `tgt_cov`.
 pub fn tgt_cov_x(q: &PremX, b: &AbsState, c: &AbsState, gt: &GRel, fw: &Vec<FWit>, cw: &Vec<CWit>) -> (r: bool)
     requires b.gpr@.len() == 16, c.gpr@.len() == 16,
@@ -241,11 +283,11 @@ pub fn tgt_cov_x(q: &PremX, b: &AbsState, c: &AbsState, gt: &GRel, fw: &Vec<FWit
     let mut x = 0;
     while x < gt.cs.len()
         invariant b.gpr@.len() == 16, c.gpr@.len() == 16, x <= gt.cs@.len(), cw@.len() == gt.cs@.len(),
-            forall|q2: int| 0 <= q2 < x ==> tgt_ok(b@, c@, (#[trigger] gt@.cs[q2]).ts) && cwit_ok(q@, cw@[q2], cpost(gt@.cs[q2])),
+            forall|q2: int| 0 <= q2 < x ==> ctgt_ok(b@, c@, (#[trigger] gt@.cs[q2]).ts) && cwit_ok(q@, cw@[q2], cpost(gt@.cs[q2])),
         decreases gt.cs.len() - x,
     {
         assert(gt@.cs[x as int] == gt.cs@[x as int]@);
-        if !tgt_ok_x(b, c, &gt.cs[x].ts) { return false; }
+        if !ctgt_ok_x(b, c, &gt.cs[x].ts) { return false; }
         let lc = cpost_x(&gt.cs[x]);
         if !cwit_x(q, &cw[x], &lc) { return false; }
         x += 1;

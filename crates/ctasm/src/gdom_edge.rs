@@ -170,6 +170,101 @@ pub proof fn lemma_gmean()
     }
 }
 
+/// Two readings of one value `x` under `same_mod` claims differ by a multiple of 2^64.
+proof fn lemma_same_mod(f: Frame, p: AbsVal, q: AbsVal, x: u64) -> (k: int)
+    requires crate::gdom_cert::same_mod(p, q),
+    ensures crate::rel::rep(f, p, x) - crate::rel::rep(f, q, x) == two64() * k,
+{
+    let m = two64();
+    let bs: int = match p.kind { Kind::Ptr(r) => base(f, r), _ => 0 };
+    let (zp, zq) = (x as int - bs - p.range.lo, x as int - bs - q.range.lo);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(zp, m);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(zq, m);
+    let k = zq / m - zp / m;
+    assert(m * k == m * (zq / m) - m * (zp / m)) by (nonlinear_arith) requires k == zq / m - zp / m;
+    k
+}
+
+spec fn m64(u: int, v: int) -> bool { exists|z: int| u - v == #[trigger] (two64() * z) }
+
+/// A form over `Post` and over `Var` whose variables agree mod 2^64 agree mod 2^64.
+proof fn lemma_glin_mod(n2: spec_fn(EV) -> int, n: spec_fn(Var) -> int, ts: Seq<(Var, int)>) -> (k: int)
+    requires forall|q: int| 0 <= q < ts.len() ==> m64(n2(EV::Post((#[trigger] ts[q]).0)), n(ts[q].0)),
+    ensures glin(n2, post_ts(ts)) - glin(n, ts) == two64() * k,
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        let d = ts.drop_last();
+        assert(post_ts(ts).drop_last() =~= post_ts(d));
+        assert forall|q: int| 0 <= q < d.len() implies m64(n2(EV::Post((#[trigger] d[q]).0)), n(d[q].0)) by {
+            assert(d[q] == ts[q]);
+        }
+        let k0 = lemma_glin_mod(n2, n, d);
+        let l = ts[ts.len() - 1];
+        assert(m64(n2(EV::Post(l.0)), n(l.0)));
+        let z = choose|z: int| n2(EV::Post(l.0)) - n(l.0) == #[trigger] (two64() * z);
+        let (u, v, w) = (n2(EV::Post(l.0)), n(l.0), l.1);
+        assert(post_ts(ts).last() == (EV::Post(l.0), w));
+        let m = two64();
+        assert(w * u - w * v + m * k0 == m * (k0 + w * z)) by (nonlinear_arith) requires u - v == m * z;
+        k0 + w * z
+    }
+}
+
+/// CONG-MOD: a congruence over `Post` means the same of the target entry's variables when they are `ctgt_ok`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_cong_mean(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, c: AbsSt, t: MState, g: LC<Var>)
+    requires desc(e, f, b, t), crate::gdom_cert::ctgt_ok(b, c, g.ts), gcong(nu2(e, f, a, s, b, t), cpost(g)),
+    ensures gcong(nu(e, f, c, t), g),
+{
+    let n2 = nu2(e, f, a, s, b, t);
+    let n = nu(e, f, c, t);
+    assert forall|q: int| 0 <= q < g.ts.len() implies m64(n2(EV::Post((#[trigger] g.ts[q]).0)), n(g.ts[q].0)) by {
+        let v = g.ts[q].0;
+        assert(crate::gdom_cert::cmp_mod(b, c, v));
+        if crate::rel::compat(b.gpr, b.stk, c.gpr, c.stk, v) {
+            lemma_val_eq(e, f, b, b, c, t, v);
+            assert(n2(EV::Post(v)) - n(v) == two64() * 0);
+        } else {
+            lemma_var_mod(e, f, b, c, t, v);
+        }
+    }
+    let k = lemma_glin_mod(n2, n, g.ts);
+    let p = vstd::arithmetic::power2::pow2(g.t) as int;
+    vstd::arithmetic::power2::lemma_pow2_pos(g.t);
+    vstd::arithmetic::power2::lemma_pow2_adds(g.t, (64 - g.t) as nat);
+    vstd::arithmetic::power2::lemma2_to64();
+    let h = vstd::arithmetic::power2::pow2((64 - g.t) as nat) as int;
+    let (x, y) = (glin(n2, post_ts(g.ts)) - g.r, glin(n, g.ts) - g.r);
+    assert(x == p * (h * k) + y) by (nonlinear_arith) requires x - y == two64() * k, two64() == p * h;
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(h * k, y, p);
+}
+
+/// `val` of a variable under `same_mod` claims.
+proof fn lemma_var_mod(e: Env, f: Frame, b: AbsSt, c: AbsSt, t: MState, v: Var)
+    requires crate::gdom_cert::same_mod(crate::rel::var_av(b.gpr, b.stk, v), crate::rel::var_av(c.gpr, c.stk, v)),
+    ensures m64(val(e, f, b, t, v), val(e, f, c, t, v)),
+{
+    let (p, q) = (crate::rel::var_av(b.gpr, b.stk, v), crate::rel::var_av(c.gpr, c.stk, v));
+    match v {
+        Var::G(r) => {
+            let k = lemma_same_mod(f, p, q, t.gpr[gpr_index(r) as int]);
+            assert(val(e, f, b, t, v) - val(e, f, c, t, v) == two64() * k);
+        },
+        Var::S(o) => {
+            let k = lemma_same_mod(f, p, q, read64(t, addr(f, Region::Stack, o as int))->Some_0);
+            if crate::rel::in_slot(e, f, o as int) {
+                assert(val(e, f, b, t, v) - val(e, f, c, t, v) == two64() * k);
+            } else {
+                assert(val(e, f, b, t, v) - val(e, f, c, t, v) == two64() * 0);
+            }
+        },
+        Var::L(k) => assert(val(e, f, b, t, v) - val(e, f, c, t, v) == two64() * 0),
+    }
+}
+
 // ---- L7: the edge ----
 
 /// `p r q` over `Post` holds when the relation holds of the two values.

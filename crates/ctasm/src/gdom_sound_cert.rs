@@ -102,9 +102,9 @@ pub proof fn lemma_tgt(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, c: AbsSt
         assert(glin(n2, post_ts(gt.fs[q2].ts)) == glin(nc, gt.fs[q2].ts));
     }
     assert forall|q2: int| 0 <= q2 < gt.cs.len() implies gcong(nc, #[trigger] gt.cs[q2]) by {
-        assert(tgt_ok(b, c, gt.cs[q2].ts) && cwit_ok(q, cw[q2], cpost(gt.cs[q2])));
+        assert(ctgt_ok(b, c, gt.cs[q2].ts) && cwit_ok(q, cw[q2], cpost(gt.cs[q2])));
         assert(gcong(n2, cpost(gt.cs[q2])));
-        assert(glin(n2, post_ts(gt.cs[q2].ts)) == glin(nc, gt.cs[q2].ts));
+        crate::gdom_edge::lemma_cong_mean(e, f, a, s, b, c, t, gt.cs[q2]);
     }
 }
 
