@@ -93,6 +93,13 @@ pub proof fn lemma_ext_val(a: Arena, b: Arena, r: Rho, i: usize)
     }
 }
 
+pub proof fn lemma_ext_trans(a: Arena, b: Arena, c: Arena)
+    requires ext(a, b), ext(b, c),
+    ensures ext(a, c),
+{
+    assert forall|i: int| 0 <= i < a.ns@.len() implies a.ns@[i] == #[trigger] c.ns@[i] by { assert(a.ns@[i] == b.ns@[i]); }
+}
+
 /// `lemma_ext_val` for every valuation and id.
 pub proof fn lemma_ext(a: Arena, b: Arena)
     requires ext(a, b),
