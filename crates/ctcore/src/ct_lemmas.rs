@@ -24,46 +24,6 @@ pub proof fn lemma_shape_refl(a: Val)
     }
 }
 
-pub proof fn lemma_shape_sym(a: Val, b: Val)
-    requires shape_eq(a, b),
-    ensures shape_eq(b, a),
-    decreases a,
-{
-    match a {
-        Val::Tup(xs) => if let Val::Tup(ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Adt(_, xs) => if let Val::Adt(_, ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Arr(xs) => if let Val::Arr(ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Shr(x) => if let Val::Shr(y) = b { lemma_shape_sym(*x, *y); },
-        _ => {},
-    }
-}
-
-pub proof fn lemma_shape_trans(a: Val, b: Val, c: Val)
-    requires shape_eq(a, b), shape_eq(b, c),
-    ensures shape_eq(a, c),
-    decreases a,
-{
-    match a {
-        Val::Tup(xs) => if let Val::Tup(ys) = b { if let Val::Tup(zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Adt(_, xs) => if let Val::Adt(_, ys) = b { if let Val::Adt(_, zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Arr(xs) => if let Val::Arr(ys) = b { if let Val::Arr(zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Shr(x) => if let Val::Shr(y) = b { if let Val::Shr(z) = c { lemma_shape_trans(*x, *y, *z); } },
-        _ => {},
-    }
-}
-
 /// `val_rel` at either label implies `shape_eq`.
 pub proof fn lemma_rel_shape(s: bool, a: Val, b: Val)
     requires val_rel(s, a, b),
@@ -193,7 +153,9 @@ pub proof fn lemma_read_loc_mut(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, l
         no_mut(read_loc(fr, loc)) || (loc.path.len() == 0 && (root_local(loc.root) matches Some(x)
             && x < fr.locals.len() && read_loc(fr, loc) == fr.locals[x as int] && fr.locals[x as int] is Mut)),
 {
+    hide(read_loc);
     let v = root_cell(fr, loc.root);
+    lemma_loc_cell(fr, loc, Val::Unit);
     lemma_plc_cell(p, ls, f, fr, loc.root);
     if !(v is Mut) {
         lemma_read_at_no_mut(v, loc.path);
@@ -365,8 +327,11 @@ pub proof fn lemma_write_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Fram
     requires agree(p, ls, f, fr1, fr2), val_rel(root_lab(ls[f as int], l.root), w1, w2),
     ensures agree(p, ls, f, write_loc(fr1, l, w1), write_loc(fr2, l, w2)),
 {
+    hide(write_loc);
     let s = root_lab(ls[f as int], l.root);
     let (o1, o2) = (root_cell(fr1, l.root), root_cell(fr2, l.root));
+    lemma_loc_cell(fr1, l, w1);
+    lemma_loc_cell(fr2, l, w2);
     lemma_agree_cell(p, ls, f, fr1, fr2, l.root);
     if s { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
     lemma_agree_put(p, ls, f, fr1, fr2, l.root, write_at(o1, l.path, w1), write_at(o2, l.path, w2));
@@ -693,8 +658,10 @@ pub proof fn lemma_write_loc_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, 
     requires plc(p, ls, f, fr), no_mut(w),
     ensures plc(p, ls, f, write_loc(fr, loc, w)),
 {
+    hide(write_loc);
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     let g = write_loc(fr, loc, w);
+    lemma_loc_cell(fr, loc, w);
     lemma_plc_write_cell(p, ls, f, fr, loc.root, loc.path, w);
     lemma_root_put(fr, loc.root, write_at(root_cell(fr, loc.root), loc.path, w), g);
     if root_live(fr, loc.root) { lemma_root_cell(fr, loc.root); }

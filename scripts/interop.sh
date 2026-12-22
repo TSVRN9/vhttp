@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # interop.sh ROOT: runs crates/os/tests/interop.rs's ignored tests (the shipped binary `os` against each client) for each external HTTP/3 client that is present, with
@@ -10,11 +10,12 @@ root=${1:?root}
 die() { echo "interop: $*" >&2; exit 1; }
 fail() { die "$@"; }
 [ -f "$root/crates/os/tests/interop.rs" ] || die "no crates/os/tests/interop.rs under $root"
+# shellcheck source=scripts/ct-lib.sh
 . "$(dirname "$0")/ct-lib.sh"
 T=$root/target/interop
 qs="skipped (no client)"
 cs="skipped (no HTTP3)"
-if curl --version 2>/dev/null | grep -q HTTP3; then cs=ok; fi
+case $(curl --version 2>/dev/null) in *HTTP3*) cs=ok ;; esac
 q=${QUICHE_CLIENT:-}
 if [ -z "$q" ]; then
     gc=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die "cannot find the git common dir of $root"
@@ -31,7 +32,7 @@ run() { # run NAME: the test must print `test NAME ... ok`
     rm -rf "$T/mir" # the dumper never overwrites a dump: a crate cargo recompiles writes a fresh one
     out=$(cd "$root" && INTEROP_STRICT=1 QUICHE_CLIENT=$q shipped "$drv" "$T/mir" "$shipped_crates" test --release --locked \
         -p os --test interop --target-dir "$T" -- --ignored --exact "$1" 2>&1) || { printf '%s\n' "$out" >&2; die "$1 failed"; }
-    printf '%s\n' "$out" | grep -q "^test $1 \.\.\. ok" || { printf '%s\n' "$out" >&2; die "$1 did not print ok"; }
+    printf '%s\n' "$out" | grep "^test $1 \.\.\. ok" > /dev/null || { printf '%s\n' "$out" >&2; die "$1 did not print ok"; }
 }
 [ "$cs" != ok ] || { run curl_fetches; run curl_two_requests; }
 [ "$qs" != ok ] || run quiche_fetches

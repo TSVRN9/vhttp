@@ -22,7 +22,7 @@ impl Connection {
     pub open(super) spec fn view_spec(&self) -> SpecConn {
         SpecConn {
             now: self.now,
-            hs: SpecHs { hs_path: self.hs_path, ids: self.ids, local_tp: self.local_tp, peer_tp: self.peer_tp, hs_done: self.hs_done },
+            hs: SpecHs { hs_path: self.hs_path, ids: self.ids, local_tp: self.local_tp, peer_tp: self.peer_tp, hs_done: self.hs_done, hs_dl: self.hs_dl },
             paths: SpecPaths { paths: self.paths, chal_used: self.chal_used, spin: self.spin },
             lc: SpecLifecycle { lc: self.lc, idle: self.idle },
             spaces: SpecSpaces { recv_i: self.recv_i, recv_h: self.recv_h, recv_1: self.recv_1, sent_i: pns_of(self.rs.store(PacketKind::Initial)), sent_h: pns_of(self.rs.store(PacketKind::Handshake)), sent_1: pns_of(self.rs.store(PacketKind::OneRtt)) },
@@ -34,17 +34,6 @@ impl Connection {
             polled: self.polled@,
             rs: Some(self.rs.view()),
         }
-    }
-}
-
-/// `v_sent` is `sent` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_sent()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
-{
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
-        lemma_unfold_v_sent(cn.view_spec(), k);
     }
 }
 
@@ -77,7 +66,6 @@ pub(super) proof fn lemma_bridge_room_spec()
     ensures
         forall|cn: Connection, k: PacketKind, left: nat| #![trigger cn.view_spec().v_room_spec(k, left)] #![trigger cn.room_spec(k, left)] cn.view_spec().v_room_spec(k, left) == cn.room_spec(k, left),
 {
-    lemma_bridge_sent();
     lemma_bridge_header_bytes_spec();
     assert forall|cn: Connection, k: PacketKind, left: nat| #![trigger cn.view_spec().v_room_spec(k, left)] #![trigger cn.room_spec(k, left)] cn.view_spec().v_room_spec(k, left) == cn.room_spec(k, left) by {
         lemma_unfold_v_room_spec(cn.view_spec(), k, left);
@@ -190,6 +178,181 @@ pub(super) proof fn lemma_bridge_budget_at()
     }
 }
 
+/// `v_phase_spec` is `phase_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_phase_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec() by {
+        lemma_unfold_v_phase_spec(cn.view_spec());
+    }
+}
+
+/// `v_burst_live` is `burst_live` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_burst_live()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_burst_live()] #![trigger cn.burst_live()] cn.view_spec().v_burst_live() == cn.burst_live(),
+{
+    lemma_bridge_phase_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_burst_live()] #![trigger cn.burst_live()] cn.view_spec().v_burst_live() == cn.burst_live() by {
+        lemma_unfold_v_burst_live(cn.view_spec());
+    }
+}
+
+/// `v_peer_mad_spec` is `peer_mad_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_mad_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_mad_spec()] #![trigger cn.peer_mad_spec()] cn.view_spec().v_peer_mad_spec() == cn.peer_mad_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_mad_spec()] #![trigger cn.peer_mad_spec()] cn.view_spec().v_peer_mad_spec() == cn.peer_mad_spec() by {
+        lemma_unfold_v_peer_mad_spec(cn.view_spec());
+    }
+}
+
+/// `v_rec_deadline` is `rec_deadline` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_deadline()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k) by {
+        lemma_unfold_v_rec_deadline(cn.view_spec(), k);
+    }
+}
+
+/// `v_probe_owed_spec` is `probe_owed_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_probe_owed_spec()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k) by {
+        lemma_unfold_v_probe_owed_spec(cn.view_spec(), k);
+    }
+}
+
+/// `v_burst_armed` is `burst_armed` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_burst_armed()
+    ensures
+        forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_burst_armed(r)] #![trigger cn.burst_armed(r)] cn.view_spec().v_burst_armed(r) == cn.burst_armed(r),
+{
+    lemma_bridge_phase_spec();
+    lemma_bridge_burst_live();
+    lemma_bridge_live();
+    lemma_bridge_rec_deadline();
+    lemma_bridge_probe_owed_spec();
+    lemma_bridge_amp_blocked_spec();
+    assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_burst_armed(r)] #![trigger cn.burst_armed(r)] cn.view_spec().v_burst_armed(r) == cn.burst_armed(r) by {
+        lemma_unfold_v_burst_armed(cn.view_spec(), r);
+    }
+}
+
+/// `v_now_spec` is `now_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_now_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_now_spec()] #![trigger cn.now_spec()] cn.view_spec().v_now_spec() == cn.now_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_now_spec()] #![trigger cn.now_spec()] cn.view_spec().v_now_spec() == cn.now_spec() by {
+        lemma_unfold_v_now_spec(cn.view_spec());
+    }
+}
+
+/// `v_pto_spec` is `pto_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_pto_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec(),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec() by {
+        lemma_unfold_v_pto_spec(cn.view_spec());
+    }
+}
+
+/// `v_idle_term` is `idle_term` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_idle_term()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_idle_term()] #![trigger cn.idle_term()] cn.view_spec().v_idle_term() == cn.idle_term(),
+{
+    lemma_bridge_pto_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_idle_term()] #![trigger cn.idle_term()] cn.view_spec().v_idle_term() == cn.idle_term() by {
+        lemma_unfold_v_idle_term(cn.view_spec());
+    }
+}
+
+/// `v_hs_term` is `hs_term` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hs_term()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term() by {
+        lemma_unfold_v_hs_term(cn.view_spec());
+    }
+}
+
+/// `v_rec_due` is `rec_due` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_due()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k),
+{
+    lemma_bridge_live();
+    lemma_bridge_amp_blocked_spec();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k) by {
+        lemma_unfold_v_rec_due(cn.view_spec(), k);
+    }
+}
+
+/// `v_rs_term` is `rs_term` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rs_term()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k),
+{
+    lemma_bridge_rec_due();
+    lemma_bridge_rec_deadline();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k) by {
+        lemma_unfold_v_rs_term(cn.view_spec(), k);
+    }
+}
+
+/// `v_timers_later` is `timers_later` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_timers_later()
+    ensures
+        forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now),
+{
+    lemma_bridge_idle_term();
+    lemma_bridge_hs_term();
+    lemma_bridge_rs_term();
+    lemma_bridge_pto_spec();
+    assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
+        lemma_unfold_v_timers_later(cn.view_spec(), now);
+    }
+}
+
+/// `v_burst_timed` is `burst_timed` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_burst_timed()
+    ensures
+        forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_burst_timed(o.view_spec(), now)] #![trigger cn.burst_timed(o, now)] cn.view_spec().v_burst_timed(o.view_spec(), now) == cn.burst_timed(o, now),
+{
+    lemma_bridge_now_spec();
+    lemma_bridge_phase_spec();
+    lemma_bridge_timers_later();
+    assert forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_burst_timed(o.view_spec(), now)] #![trigger cn.burst_timed(o, now)] cn.view_spec().v_burst_timed(o.view_spec(), now) == cn.burst_timed(o, now) by {
+        lemma_unfold_v_burst_timed(cn.view_spec(), o.view_spec(), now);
+    }
+}
+
 /// `v_challenges_recorded` is `challenges_recorded` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_challenges_recorded()
@@ -266,17 +429,6 @@ pub(super) proof fn lemma_bridge_closed_retired()
     lemma_bridge_crypto_held();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_closed_retired()] #![trigger cn.closed_retired()] cn.view_spec().v_closed_retired() == cn.closed_retired() by {
         lemma_unfold_v_closed_retired(cn.view_spec());
-    }
-}
-
-/// `v_phase_spec` is `phase_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_phase_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec() by {
-        lemma_unfold_v_phase_spec(cn.view_spec());
     }
 }
 
@@ -614,6 +766,18 @@ pub(super) proof fn lemma_bridge_dead_view()
     }
 }
 
+/// `v_deadline_passed` is `deadline_passed` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_deadline_passed()
+    ensures
+        forall|cn: Connection, t: u64| #![trigger cn.view_spec().v_deadline_passed(t)] #![trigger cn.deadline_passed(t)] cn.view_spec().v_deadline_passed(t) == cn.deadline_passed(t),
+{
+    lemma_bridge_idle_term();
+    assert forall|cn: Connection, t: u64| #![trigger cn.view_spec().v_deadline_passed(t)] #![trigger cn.deadline_passed(t)] cn.view_spec().v_deadline_passed(t) == cn.deadline_passed(t) by {
+        lemma_unfold_v_deadline_passed(cn.view_spec(), t);
+    }
+}
+
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -683,6 +847,17 @@ pub(super) proof fn lemma_bridge_has_path()
     }
 }
 
+/// `v_hs_dl_spec` is `hs_dl_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hs_dl_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_hs_dl_spec()] #![trigger cn.hs_dl_spec()] cn.view_spec().v_hs_dl_spec() == cn.hs_dl_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_hs_dl_spec()] #![trigger cn.hs_dl_spec()] cn.view_spec().v_hs_dl_spec() == cn.hs_dl_spec() by {
+        lemma_unfold_v_hs_dl_spec(cn.view_spec());
+    }
+}
+
 /// `v_hs_known_same` is `hs_known_same` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_hs_known_same()
@@ -691,93 +866,6 @@ pub(super) proof fn lemma_bridge_hs_known_same()
 {
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_hs_known_same(o.view_spec())] #![trigger cn.hs_known_same(o)] cn.view_spec().v_hs_known_same(o.view_spec()) == cn.hs_known_same(o) by {
         lemma_unfold_v_hs_known_same(cn.view_spec(), o.view_spec());
-    }
-}
-
-/// `v_peer_mad_spec` is `peer_mad_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_peer_mad_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_peer_mad_spec()] #![trigger cn.peer_mad_spec()] cn.view_spec().v_peer_mad_spec() == cn.peer_mad_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_mad_spec()] #![trigger cn.peer_mad_spec()] cn.view_spec().v_peer_mad_spec() == cn.peer_mad_spec() by {
-        lemma_unfold_v_peer_mad_spec(cn.view_spec());
-    }
-}
-
-/// `v_pto_spec` is `pto_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_pto_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec(),
-{
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec() by {
-        lemma_unfold_v_pto_spec(cn.view_spec());
-    }
-}
-
-/// `v_idle_term` is `idle_term` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_idle_term()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_idle_term()] #![trigger cn.idle_term()] cn.view_spec().v_idle_term() == cn.idle_term(),
-{
-    lemma_bridge_pto_spec();
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_idle_term()] #![trigger cn.idle_term()] cn.view_spec().v_idle_term() == cn.idle_term() by {
-        lemma_unfold_v_idle_term(cn.view_spec());
-    }
-}
-
-/// `v_rec_due` is `rec_due` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_rec_due()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k),
-{
-    lemma_bridge_live();
-    lemma_bridge_amp_blocked_spec();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k) by {
-        lemma_unfold_v_rec_due(cn.view_spec(), k);
-    }
-}
-
-/// `v_rec_deadline` is `rec_deadline` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_rec_deadline()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k),
-{
-    lemma_bridge_peer_mad_spec();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k) by {
-        lemma_unfold_v_rec_deadline(cn.view_spec(), k);
-    }
-}
-
-/// `v_rs_term` is `rs_term` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_rs_term()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k),
-{
-    lemma_bridge_rec_due();
-    lemma_bridge_rec_deadline();
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k) by {
-        lemma_unfold_v_rs_term(cn.view_spec(), k);
-    }
-}
-
-/// `v_timers_later` is `timers_later` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_timers_later()
-    ensures
-        forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now),
-{
-    lemma_bridge_idle_term();
-    lemma_bridge_rs_term();
-    lemma_bridge_pto_spec();
-    assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
-        lemma_unfold_v_timers_later(cn.view_spec(), now);
     }
 }
 
@@ -854,17 +942,6 @@ pub(super) proof fn lemma_bridge_mtu_failed_frames()
     }
 }
 
-/// `v_now_spec` is `now_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_now_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_now_spec()] #![trigger cn.now_spec()] cn.view_spec().v_now_spec() == cn.now_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_now_spec()] #![trigger cn.now_spec()] cn.view_spec().v_now_spec() == cn.now_spec() by {
-        lemma_unfold_v_now_spec(cn.view_spec());
-    }
-}
-
 /// `v_odcid_spec` is `odcid_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_odcid_spec()
@@ -909,6 +986,17 @@ pub(super) proof fn lemma_bridge_paths_kept()
     }
 }
 
+/// `v_poll_left` is `poll_left` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_poll_left()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_poll_left()] #![trigger cn.poll_left()] cn.view_spec().v_poll_left() == cn.poll_left(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_poll_left()] #![trigger cn.poll_left()] cn.view_spec().v_poll_left() == cn.poll_left() by {
+        lemma_unfold_v_poll_left(cn.view_spec());
+    }
+}
+
 /// `v_polled` is `polled` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_polled()
@@ -917,6 +1005,17 @@ pub(super) proof fn lemma_bridge_polled()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_polled()] #![trigger cn.polled()] cn.view_spec().v_polled() == cn.polled() by {
         lemma_unfold_v_polled(cn.view_spec());
+    }
+}
+
+/// `v_sent` is `sent` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_sent()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_sent(k)] #![trigger cn.sent(k)] cn.view_spec().v_sent(k) == cn.sent(k) by {
+        lemma_unfold_v_sent(cn.view_spec(), k);
     }
 }
 
@@ -932,17 +1031,6 @@ pub(super) proof fn lemma_bridge_probe_fits()
     lemma_bridge_left_for_ack();
     assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_fits(k)] #![trigger cn.probe_fits(k)] cn.view_spec().v_probe_fits(k) == cn.probe_fits(k) by {
         lemma_unfold_v_probe_fits(cn.view_spec(), k);
-    }
-}
-
-/// `v_probe_owed_spec` is `probe_owed_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_probe_owed_spec()
-    ensures
-        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k),
-{
-    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k) by {
-        lemma_unfold_v_probe_owed_spec(cn.view_spec(), k);
     }
 }
 
@@ -1138,6 +1226,7 @@ pub(super) proof fn lemma_bridge_timed_out()
 {
     lemma_bridge_pto_spec();
     lemma_bridge_idle_term();
+    lemma_bridge_deadline_passed();
     assert forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_timed_out(o.view_spec(), now)] #![trigger cn.timed_out(o, now)] cn.view_spec().v_timed_out(o.view_spec(), now) == cn.timed_out(o, now) by {
         lemma_unfold_v_timed_out(cn.view_spec(), o.view_spec(), now);
     }
@@ -1150,6 +1239,7 @@ pub(super) proof fn lemma_bridge_timers_cover()
         forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r),
 {
     lemma_bridge_idle_term();
+    lemma_bridge_hs_term();
     lemma_bridge_ack_term();
     lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
@@ -1200,6 +1290,7 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     requires
         Connection::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
         conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+        conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     ensures
         conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
 {
@@ -1212,6 +1303,8 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_streams_view();
     lemma_bridge_dead_view();
     lemma_bridge_events_spec();
+    lemma_bridge_hs_dl_spec();
+    lemma_bridge_live();
 }
 
 /// `backlog_step_ensures`'s ensures over the views is `conn_step_backlog_step`.
@@ -1265,6 +1358,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
     lemma_bridge_events_spec();
     lemma_bridge_keeps_later();
     lemma_bridge_crypto_same();
+    lemma_bridge_poll_left();
 }
 
 /// `crypto_read_ensures`'s ensures over the views is `conn_step_crypto_read`.
@@ -1482,6 +1576,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     lemma_bridge_now_spec();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+    lemma_bridge_burst_timed();
 }
 
 /// `on_tls_alert_ensures`'s ensures over the views is `conn_step_on_tls_alert`.
@@ -1569,9 +1664,12 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_live();
     lemma_bridge_sent();
     lemma_bridge_timers_later();
+    lemma_bridge_now_spec();
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_poll_left();
+    lemma_bridge_burst_live();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
 }

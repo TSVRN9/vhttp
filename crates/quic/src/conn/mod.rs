@@ -8,8 +8,8 @@
 //!   bounded by proof (`wf_ev`: at most `EV_CAP` events, reserved once at `accept`), so a caller that polls late
 //!   stalls its streams but never grows memory. `H3Server::pump` polls after every input.
 //! - After `on_timeout(now)`, poll `poll_transmit` to None before sleeping until `next_timeout`:
-//!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. That the
-//!   poll loop ends is not proved (carryover sc-cf-poll-termination), so cap the polls per wake, as the tests' `drain` does at 1024.
+//!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. The poll loop
+//!   ends: every datagram lowers `poll_left`, at most `MAX_POLL_DGRAMS` in any state (conn/poll_term.rs).
 //! - Apply each `poll_cid_updates` output to the `CidTable`, in order, before routing the next
 //!   datagram. Then the table holds only tokens of CIDs we have used and never those of retired
 //!   CIDs (§10.3.1), each connection registers at most `PEER_CID_CAP` tokens, and
@@ -69,7 +69,13 @@ use crate::amp::*;
 use wire::varint::*;
 
 mod parts;
+// COORD-CT121: records' sizes against the logged packets.
+mod sizes;
 mod log;
+// C8: the wire trace, the refusals stated over it (docs/design/rfcq-verus.md).
+mod rfcq;
+#[allow(unused_imports)]
+pub use rfcq::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]
@@ -84,6 +90,8 @@ mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
 mod tx_commit;
+mod tx_record;
+pub use tx_record::*;
 mod tx_build;
 mod tx_close;
 mod getters;
@@ -91,6 +99,7 @@ mod helpers;
 mod rx;
 mod rx_frames;
 mod cids;
+mod hist;
 mod close;
 pub use close::*;
 mod tls;
@@ -110,7 +119,10 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+mod poll_term;
+pub use poll_term::*;
 mod rec_ack;
+mod ack_exact;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
 #[allow(unused_imports)]
@@ -138,7 +150,7 @@ mod test_support;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
 /// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
@@ -273,7 +285,7 @@ proof fn lemma_frame_unit(f: SpecFrame)
 proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
     requires
         cf <= c_unit() * fl,
-        cd <= c_disc(),
+        cd <= c_after(),
         pl == 1 + fl,
     ensures
         cf <= c_unit() * pl,
@@ -346,6 +358,9 @@ pub struct Connection {
     paths: Paths,
     lc: Lifecycle,
     idle: IdleTimer,
+    /// When an unfinished handshake ends (`hs_deadline` of the accept time). `accept` sets it and nothing
+    /// writes it after, so no packet refreshes it.
+    hs_dl: u64,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
@@ -626,11 +641,11 @@ impl Connection {
         assert(max_entries() * (2058 * kw()) <= max_entries() * (1 + 2058 * kw()) + 1) by (nonlinear_arith);
         assert(max_entries() * (1 + 2058 * kw()) + 1 >= 0) by (nonlinear_arith);
         if let Some(s) = self.streams {
-            s.lemma_measure();
+            Streams::lemma_measure(&s);
             assert(self.dead is None);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         } else if let Some(d) = self.dead {
-            d.lemma_measure();
+            DeadStreams::lemma_measure(&d);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         }
         self.ctx_i.lemma_weight_max();
@@ -797,6 +812,7 @@ impl Connection {
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
+        &&& self.hs_dl == o.hs_dl
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1091,18 +1107,6 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
     }
 
-    /// `read_same`'s consequences.
-    pub proof fn lemma_read_same(c: Connection, o: Connection)
-        requires
-            c.read_same(o),
-        ensures
-            c.hs_known_same(o),
-            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
-            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
-    {
-        reveal(Connection::read_same);
-    }
-
     /// A completed, open connection has the peer's parameters and its stream table (`wf`).
     pub proof fn lemma_complete_known(c: Connection)
         requires
@@ -1188,7 +1192,7 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.rs, self.live_i, self.live_h, self.paths.ids())
+        parts::wf_pn(self.out_log@, self.rs, self.live_i, self.live_h, self.complete, self.paths.ids())
     }
 
     /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).
@@ -1202,6 +1206,21 @@ impl Connection {
 
     closed spec fn wf_epoch(&self) -> bool {
         parts::wf_epoch(self.rs, self.paths)
+    }
+
+    closed spec fn wf_hist(&self) -> bool {
+        parts::wf_hist(
+            self.paths,
+            self.peer_cids.entries(),
+            self.peer_cids.received_cids(),
+            self.lc.phase_spec() is Closed,
+            self.hs_path,
+            self.ids@.client_scid,
+        )
+    }
+
+    closed spec fn wf_solo(&self) -> bool {
+        parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
     }
 
     closed spec fn wf_dcids(&self) -> bool {
@@ -1227,6 +1246,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
     }
 
@@ -1306,10 +1327,13 @@ impl Connection {
             c1.rs.wf(),
             forall|k: PacketKind| #[trigger] c1.rs.store(k).next_pn_spec() == c0.rs.store(k).next_pn_spec(),
             forall|k: PacketKind| #[trigger] c1.rs.pieces(k) == c0.rs.pieces(k),
+            // Nothing new in flight.
+            forall|k: PacketKind| c0.rs.store(k).ents().len() == 0 ==> (#[trigger] c1.rs.store(k)).ents().len() == 0,
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             timers::lt_ok(c1.rs),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {
@@ -1393,13 +1417,14 @@ impl Connection {
 
     /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
     /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
-    /// after, with `pend` empty.
+    /// after, with `pend`'s space `k` empty.
     #[verifier::spinoff_prover]
     proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf(),
+            c0.live(k),
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
-            c1.pend@ == pend_empty(),
+            c1.pend@ == pend_with(c0.pend@, k, Multiset::empty()),
             c1.rs.wf(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
@@ -1409,11 +1434,11 @@ impl Connection {
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             c1.rs.view().loss_time == c0.rs.view().loss_time,
-            pend_kept_but(pend_empty(), c0.pend@, k),
             c1.rs.pieces(k) == msum(c0.rs.pieces(k), pend_of(c0.pend@, k)),
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.pieces(j)
                 == c0.rs.pieces(j),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {
@@ -1452,6 +1477,17 @@ impl Connection {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
             }
             assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
+            assert forall|j: PacketKind| !c0.live(j) implies (#[trigger] r1.store(j)).ents().len() == 0 by {
+                assert(crate::api::recovery::sp(j) != crate::api::recovery::sp(k)) by {
+                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+                assert(r1.store(j) == r0.store(j));
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+            assert(!c1.live_i ==> !c0.live(i) && r1.store(i).ents().len() == 0);
+            assert(!c1.live_h ==> !c0.live(h) && r1.store(h).ents().len() == 0);
+            assert(!c1.complete ==> !c0.live(o) && r1.store(o).ents().len() == 0);
         }
         assert(c0.pieces_with(c0.pend@));
         assert(c1.pieces_with(c1.pend@));
@@ -1859,23 +1895,6 @@ impl Connection {
         );
     }
 
-/// Every view `pieces_ok` reads, and `pend`, unchanged: it carries over (for fns that hide `wf_pieces`).
-    #[verifier::spinoff_prover]
-    proof fn lemma_views_same(c0: Connection, c1: Connection)
-        requires
-            c0.wf_pieces(),
-            c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
-            c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            c1.pend == c0.pend,
-        ensures
-            c1.wf_pieces(),
-    {
-        reveal(parts::wf_pieces);
-    }
-
     /// The conjunction of the opaque parts (design §8.1 form C): open to `conn` and its child modules, where an op that
     /// leaves a part's fields alone keeps it by argument equality; outside `conn` the fields are private, so it is closed.
     pub open(self) spec fn wf(&self) -> bool {
@@ -1887,6 +1906,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
         &&& self.wf_pieces()
     }
@@ -1954,6 +1975,8 @@ impl Connection {
             n == (Connection { now: n.now, lc: n.lc, streams: None, dead: n.dead, polled: n.polled, ..o }),
             n.lc.wf(),
             !(n.lc.phase_spec() is Open),
+            // Closed is final (§10.2).
+            o.lc.phase_spec() is Closed ==> n.lc.phase_spec() is Closed,
         ensures
             n.wf_parts(),
     {
@@ -1967,33 +1990,6 @@ impl Connection {
             n.streams is None,
             n.dead == o.dead || (o.streams is Some && (n.dead matches Some(d) && d.wf())),
             !(n.lc.phase_spec() is Open),
-        ensures
-            n.wf_streams(),
-    {
-        reveal(parts::wf_streams);
-    }
-
-    /// `stream_write`, `stream_reset`, `stream_stop_sending`: only `streams` moved, and it stays well formed.
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_parts(o: Connection, n: Connection)
-        requires
-            o.wf_parts(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is Some ==> n.streams is Some,
-        ensures
-            n.wf_parts(),
-    {
-        reveal(parts::wf_parts);
-    }
-
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_streams(o: Connection, n: Connection)
-        requires
-            o.wf_streams(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is None ==> n.streams is None,
-            n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
-            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
         ensures
             n.wf_streams(),
     {
@@ -2043,6 +2039,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // The handshake's deadline, set here once (every other op's frame keeps it).
+        &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
 
     /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2088,6 +2086,8 @@ impl Connection {
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_mad_spec(), new.rx_rec_req(old, path))
+        // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+        &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2127,12 +2127,18 @@ impl Connection {
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
+        // An open connection's clock is at least `now` (its closing period and a key update start from it).
+        &&& new.phase_spec() is Open ==> now <= new.now_spec()
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // Every datagram lowers `poll_left`, so polling until None ends.
+        &&& r is Some ==> new.poll_left() < old.poll_left()
+        // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
+        &&& old.burst_live() ==> new.burst_live()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
             0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX
@@ -2150,6 +2156,7 @@ impl Connection {
         &&& now <= new.now_spec()
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
+        &&& new.burst_timed(old, now)
     }
 
     /// `close`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2172,6 +2179,8 @@ impl Connection {
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
         &&& new.crypto_same(old)
+        // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
+        &&& new.poll_left() <= old.poll_left()
     }
 
     /// `discard_closed`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2693,6 +2702,8 @@ impl Connection {
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_mad_spec(), new.rx_rec_req(old, path))
+        // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+        &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
     }
 }
 

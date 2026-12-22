@@ -20,9 +20,62 @@ use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]
-use tls::server::spec_rank;
+use tls::server::{spec_rank, SpecPhase};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_no_revival;
 
 verus! {
+
+/// TLS is past its ClientHello phases and has not failed: it has given the client's transport parameters.
+pub open spec fn past_hello(p: SpecPhase) -> bool {
+    p is WaitFinished || p is Complete
+}
+
+/// The connection holds the client's transport parameters and the stream table they install.
+pub open spec fn tp_known(c: SpecConn) -> bool {
+    c.v_peer_tp_known_spec() && c.v_streams_known_spec()
+}
+
+/// Once TLS is past its ClientHello phases, an open connection holds the client's transport parameters and its streams.
+/// Not so between TLS's step and the application of the `PeerParams` it returned (`qsg_batch_ok`).
+#[verifier::opaque]
+pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
+    c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
+}
+
+/// A step that neither reopens the connection nor loses the parameters or the streams of one still open.
+pub open spec fn tp_kept(c: SpecConn, o: SpecConn) -> bool {
+    c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+}
+
+/// `tp_kept` from what the connection's steps state: the parameters unchanged, no streams lost while open.
+pub proof fn lemma_tp_kept_of(c: SpecConn, o: SpecConn)
+    requires
+        c.hs.peer_tp == o.hs.peer_tp,
+        conn_no_revival(o, c),
+    ensures
+        tp_kept(c, o),
+{
+    lemma_unfold_v_peer_tp_known_spec(c);
+    lemma_unfold_v_peer_tp_known_spec(o);
+    lemma_unfold_v_streams_known_spec(c);
+    lemma_unfold_v_streams_known_spec(o);
+}
+
+/// `tp_kept` from a step that leaves the handshake, the streams and the phase alone.
+pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
+    requires
+        c.hs.peer_tp == o.hs.peer_tp,
+        c.streams.streams == o.streams.streams,
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+    ensures
+        tp_kept(c, o),
+{
+    lemma_unfold_v_peer_tp_known_spec(c);
+    lemma_unfold_v_peer_tp_known_spec(o);
+    lemma_unfold_v_streams_known_spec(c);
+    lemma_unfold_v_streams_known_spec(o);
+}
 
 /// The TLS-call log: §4.1.3, never fed a level TLS has left, and nothing unread at a key change.
 #[verifier::opaque]
@@ -79,6 +132,12 @@ pub open spec fn qsg_keys_ok(v: SpecQuicServer) -> bool {
 /// `qsg_conn_ok` less the held bound, which a datagram's CRYPTO frames may break until TLS reads them (D6): what the
 /// steps inside `receive`, `accept` and `pump_backlog` carry.
 pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_batch_ok(v)
+    &&& qsg_known_ok(v.h3s.conn, v.tls)
+}
+
+/// `qsg_core_ok` less `qsg_known_ok`: what holds while the events of TLS's last step are being applied.
+pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)
@@ -96,6 +155,7 @@ pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
 pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
     &&& qsg_keys_ok(v)
+    &&& crate::api_spec::qs_kp::qs_kp_inv(v)
 }
 
 /// `v_crypto_kept` opened over the vocabulary: the Initial read offset and end do not go back, the Initial history
@@ -173,16 +233,16 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     }
 }
 
-/// A connection step that keeps the CRYPTO state keeps `qsg_core_ok`.
+/// A connection step that keeps the CRYPTO state keeps `qsg_batch_ok`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
+pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
-        qsg_core_ok(v0),
+        qsg_batch_ok(v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
         v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
-        qsg_core_ok(v1),
+        qsg_batch_ok(v1),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
@@ -195,6 +255,21 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     assert(qsg_phase_ok(c, v0.tls));
 }
 
+/// `lemma_batch_kept` for `qsg_core_ok`: the step keeps the transport parameters and the streams too.
+pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
+    requires
+        qsg_core_ok(v0),
+        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
+        v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        tp_kept(v1.h3s.conn, v0.h3s.conn),
+        conn_inv(v1.h3s.conn),
+    ensures
+        qsg_core_ok(v1),
+{
+    lemma_batch_kept(v0, v1);
+    reveal(qsg_known_ok);
+}
+
 /// A connection step that keeps the CRYPTO state (`v_crypto_kept`) keeps every part but the key slots; the new
 /// connection's invariant (`ConnApi::lemma_wf`, through `H3ServerApi::lemma_wf`) gives the read offset's bound.
 #[verifier::spinoff_prover]
@@ -203,6 +278,7 @@ pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_conn_ok(v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
         v1.h3s.conn.v_crypto_kept(v0.h3s.conn),
+        tp_kept(v1.h3s.conn, v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
         qsg_conn_ok(v1),
@@ -341,6 +417,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
         v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_crypto_base_spec(crate::glue::level_kind(l))
             == v0.h3s.conn.v_crypto_base_spec(crate::glue::level_kind(l)) + n,
         !(v0.h3s.conn.v_phase_spec() is Open) ==> n == 0,
+        tp_kept(v1.h3s.conn, v0.h3s.conn),
         conn_inv(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
@@ -352,6 +429,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_known_ok);
     assert(c.v_crypto_base_spec(PacketKind::Initial) <= c.v_crypto_end_spec(PacketKind::Initial));
     assert(o.v_crypto_base_spec(PacketKind::Initial) <= o.v_crypto_end_spec(PacketKind::Initial));
     assert(v1.fed_i <= c.v_crypto_end_spec(PacketKind::Initial)) by {
@@ -449,18 +527,18 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
     }
 }
 
-/// `lemma_core_kept` from `v_crypto_kept_base`: the peer's parameters may appear, while TLS is past its ClientHello
+/// `lemma_batch_kept` from `v_crypto_kept_base`: the peer's parameters may appear, while TLS is past its ClientHello
 /// phases.
 #[verifier::spinoff_prover]
-pub proof fn lemma_core_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
+pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
-        qsg_core_ok(v0),
+        qsg_batch_ok(v0),
         v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
         v1.h3s.conn.v_crypto_kept_base(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
         spec_rank(v0.tls.hs.phase) <= 1,
     ensures
-        qsg_core_ok(v1),
+        qsg_batch_ok(v1),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
@@ -478,7 +556,7 @@ pub proof fn lemma_core_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
 #[verifier::spinoff_prover]
 pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Level)
     requires
-        qsg_core_ok(v0),
+        qsg_batch_ok(v0),
         v0.level is Initial,
         !(l is Initial),
         conn_inv(v0.h3s.conn),
@@ -492,7 +570,7 @@ pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Leve
             ..v0
         }),
     ensures
-        qsg_core_ok(v1),
+        qsg_batch_ok(v1),
 {
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
@@ -503,12 +581,12 @@ pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Leve
 /// TLS's level moves up from Handshake to 1-RTT on a completed connection.
 pub proof fn lemma_level_up(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
-        qsg_core_ok(v0),
+        qsg_batch_ok(v0),
         !(v0.level is Initial),
         v0.h3s.conn.v_live(PacketKind::OneRtt),
         v1 == (SpecQuicServer { level: Level::OneRtt, ..v0 }),
     ensures
-        qsg_core_ok(v1),
+        qsg_batch_ok(v1),
 {
     reveal(qsg_init_ok);
 }

@@ -896,20 +896,6 @@ proof fn lemma_desc_pieces_empty()
     reveal(bl_pieces_s);
 }
 
-/// QC6A-R2, R5 (RFC 9002 A.10: one space per `on_timeout` call): one space's loss pass (`on_lost_b`, `loss_time_b` and
-/// a `loss_delay`) and a PTO (`pto_period`, `probe_ok`, `on_pto_fired_b`, a `loss_delay`) cost at most `0x8000`, an
-/// eighth of `x_conn(0)`, which leaves the rest of the call its timers and paths.
-pub proof fn lemma_timeout_room()
-    ensures
-        (c_st_lost() + x_rec(0)) + (c_st_first() + x_rec(0)) + x_rec(0) + 4 * x_rec(0) <= 0x8000,
-        x_conn(0) == 0x4_0000,
-{
-    lemma_rec_cost_values();
-    lemma_conn_cost_values();
-    assert(c_st_lost() == 1408) by (compute);
-    assert(c_st_first() == 22) by (compute);
-}
-
 // =====================================================================================================================
 // The per-space workers: one store and the recovery state, borrowed apart
 // =====================================================================================================================
@@ -1506,6 +1492,7 @@ impl RecSpaces {
             forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();
+        self.rec.lemma_api_wf();
         assert forall|k: PacketKind| #[trigger] self.store(k).wf() by {
             match k {
                 PacketKind::Initial => {},
@@ -2398,6 +2385,68 @@ impl RecSpaces {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    /// OD3: a new burst allowance (an authenticated packet processed, or a due timer fired). O(1).
+    pub fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= x_rec(0),
+        ensures
+            rec_weight(final(self).view()) == rec_weight(old(self).view()),
+            final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_burst_reset(old(self).view(), final(self).view()),
+            burst_ok(final(self).view()),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        self.rec.burst_reset(Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            lemma_burst_open(w);
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+    }
+
+    /// A space's records in flight are the ones its store holds.
+    pub proof fn lemma_flight_store(&self, k: PacketKind)
+        requires
+            self.wf(),
+        ensures
+            rec_flight(self.view(), k) == (self.store(k).ents().len() > 0),
+    {
+        self.lemma_wf();
+        assert(store_link(self.view(), k, recs_view(self.store(k).ents())));
+        assert(recs_view(self.store(k).ents()).len() == self.store(k).ents().len());
+    }
+
+    /// An op that opens no allowance and empties no store keeps the burst gate live.
+    pub proof fn lemma_burst_stores(a: RecSpaces, b: RecSpaces)
+        requires
+            a.wf(),
+            b.wf(),
+            b.view().burst_sent <= a.view().burst_sent,
+            forall|k: PacketKind| #[trigger] a.store(k).ents().len() > 0 ==> b.store(k).ents().len() > 0,
+        ensures
+            burst_kept(a.view(), b.view()),
+    {
+        assert forall|k: PacketKind| #[trigger] rec_flight(a.view(), k) implies rec_flight(b.view(), k) by {
+            a.lemma_flight_store(k);
+            b.lemma_flight_store(k);
+        }
+        lemma_burst_flight(a.view(), b.view());
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
     //# If packets sent prior to the largest acknowledged packet cannot yet
     //# be declared lost, then a timer SHOULD be set for the remaining time.
@@ -2580,18 +2629,20 @@ impl RecSpaces {
         }
     }
 
-    /// Whether space `k` owes a probe, and whether a record can be taken (`Recovery::probe_state_core`).
-    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+    /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are
+    /// (`Recovery::probe_state_core`).
+    pub fn probe_state_core(&self, k: PacketKind, n: u64) -> (r: (bool, bool))
         requires
             self.wf(),
+            n <= 3,
         ensures
             r.0 == (self.view().probes_owed[sp(k)] > 0),
-            r.1 == (self.view().records_total < MAX_RECORDS),
+            r.1 == (self.view().records_total + n < if r.0 { MAX_RECORDS } else { N_DATA }),
     {
-        self.rec.probe_state_core(k)
+        self.rec.probe_state_core(k, n)
     }
 
-    /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,
+    /// The recovery state, for its `&self` queries (`window_room`, `probe_ok`, `loss_delay`, `pto_period`,
     /// `has_backlog`).
     pub fn rec(&self) -> (r: &Recovery)
         ensures

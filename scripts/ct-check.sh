@@ -1,23 +1,21 @@
-#!/bin/sh
+#!/bin/bash --posix
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
 # dump build is the shipped build's configuration (ct-lib.sh `shipped`, .cargo/shipped.toml), and the
 # crypto, parser and E9 real-tree dumps come from the shipped build itself (`-p shell -p os`, run `shipped`):
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
-# the real tree's E9 report against tools/ct-driver/expected-e9.txt; the selftest vectors
-# (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
-# fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
-# (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
-# (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
-# negative control (--cfg ct_negative; exactly its one reject); the glue roots of tls, quictls and quic (9t3) and
-# shell's RSA key checks (SH-CT), each crate's in its own run, all ok, their `checked` lines pinned by
-# tools/ct-driver/expected-labels-glue.txt, each with a vector; and the semconf conformance check:
-# its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against vectors.txt,
-# and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the
-# verified evaluator) within a MIR step budget; finally every dump
-# must parse and decode with no `Unknown` (ctmir's `dumps` tests). Every ct-front run
-# is under a CPU-time hang guard and must exit 0 and write its report into a freshly emptied run dir. Target
+# the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
+# roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
+# the coverage join); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
+# tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
+# the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
+# vectors.txt, and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the verified evaluator)
+# within a MIR step budget; finally every dump must parse and decode with no `Unknown` (ctmir's `dumps` tests). What this
+# script still decides is about tests of the checker (fixtures, controls, semconf), how the dumps are built and, not yet moved to
+# claim (sc-budget-unticked), the budget verdicts' comparison and cap. Every ct-front
+# run is under a CPU-time hang guard and must exit 0 and write its report into a freshly emptied run dir. Target
 # dirs live under CT_TARGET_DIR (default $root/target/ct), one subdir per run; dumps and reports
 # under $CT_OUT/<run>.
 set -eu
@@ -76,7 +74,6 @@ ct=$root/tools/ct-driver
 fx=$root/tools/ct-fixtures
 cm=$ct/manifest.txt
 pm=$ct/manifest-parsers.txt
-st=$ct/selftest.txt
 # The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
 shipped_check "$root/.cargo/shipped.toml" "$pm"
 dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
@@ -84,6 +81,7 @@ dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfg
 # E9's argument witnesses (review round 4, I4-1): rp_argfile compiled through an `@file` of arguments, e9cattr with an
 # injected `-Zcrate-attr` (cargo rustc: the flag reaches that crate's compile only); both under the shipped config
 # (a subshell: an assignment before a shell function call outlives the call in POSIX sh)
+# shellcheck disable=SC2030 # the change is meant to stay in the subshell
 (export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
 rm -rf "${CT_OUT:?}/e9cattr"
 cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
@@ -95,28 +93,24 @@ zarr=crypto,wire,byteq,h3,quic
 dump shipped "$shipped_crates" -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
-rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
-mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
 # which no config here sets).
+# shellcheck disable=SC2031 # a fresh assignment; e9arg's subshell value above is not wanted here
 export RUSTFLAGS='--cfg ct_negative'
 dump negative crypto -p crypto
 unset RUSTFLAGS
 # No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
-# tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
-# both in ct-lib.sh. The crypto selftest runs every vector on ctmir::sem through the verified evaluator (p256_ecdsa_sign is
+# tools/ct-driver/expected-steps.txt and each run's total against tools/ct-driver/step-budget.txt (ctmir::claim; semconf's: ct-lib.sh
+# `budget`). The crypto selftest runs every vector on ctmir::sem through the verified evaluator (p256_ecdsa_sign is
 # 1.5e8 MIR steps), 8.3e8 steps in all. The CPU limits are hang guards only (`hang`, RLIMIT_CPU: waiting is not counted, and
 # the 10x margin below covers load inflating CPU time), each at least 10x the CPU time measured under load 10-20 for its run:
-# the other fronts take at most 3 s of CPU (the shell selftest 2.9 s at load 9, SH-CT; t=300), the crypto selftest 241 s
-# (cg=3000), semconf under 1 s (60), the ctmir eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
+# the other fronts take at most 3 s of CPU (t=300), `ct-front claim` 234 s, the crypto selftest most of it (cg=3000),
+# semconf under 1 s (60), the ctmir eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
 cg=3000
 
 front $t check "$CT_OUT/fixtures/mir-ct_fixtures.json" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/manifest.txt"
-got=$CT_OUT/fixtures/verdicts.txt
-verdicts "$CT_OUT/fixtures/report-ct_fixtures.txt" > "$got"
-no_missing "$fx/manifest.txt" "$got"
-diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expected.txt"
+fixture_stage fixtures "$fx/manifest.txt" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/expected.txt" "$CT_OUT/fixtures/verdicts.txt"
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
 
@@ -147,10 +141,10 @@ front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/
 # A member listed as external (e9up, whose source is under a member-dir) is a hard error: exit 1, no report.
 rm -f "$CT_OUT/e9fix/e9-bad.txt"
 e9rc=0
-# shellcheck disable=SC2086 # as above, less e9up's
+# shellcheck disable=SC2046,SC2086 # as above, less e9up's
 hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
     $(printf '%s\n' $e9dumps | grep -v '/mir-e9up.json$') 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
+{ [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null; } \
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
 # The budget marker's crate (carryover fd6-marker-crate): a crate named byteq whose root source is not crates/byteq (here
 # an external at another path, added to e9fix's crate table) is a hard error: exit 1, no report.
@@ -164,7 +158,7 @@ e9rc=0
 # shellcheck disable=SC2086 # as above
 hang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
     $e9dumps 2> "$CT_OUT/e9fix/e9-byteq.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
+{ [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null; } \
     || fail "e9: a crate named byteq outside crates/byteq was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
@@ -251,72 +245,28 @@ fe test-support test-support 1 '^ct-front: e9: DevFeature: the shipped compile e
 fe spaced x 1 '^ct-front: e9: CfgArg: the shipped compile passes a --cfg value not in canonical form .* in crate e9feat$'
 fe none argfile 1 '^ct-front: e9: CfgArg: a Verus-configuration record holds an @file argument or a --cfg value not in canonical form .*: e9feat$'
 echo "ct-check: e9 feature witnesses 10/10"
-# The real tree: E9 over the shipped build's dumps (os's lib and bin and its 8 workspace crates) under
-# tools/ct-driver/e9-crates.txt. It holds since the shell cutover (fd6-e9-server closed): the culprit lines (every non-`ok`
-# line, and every `e9-entry` line) equal tools/ct-driver/expected-e9.txt, ct-front exits 0 exactly when that file holds
-# `e9-entry` lines alone (3 otherwise: a pinned culprit), and every verified workspace crate has at least one `ok` root
-# (E9 ran over each dump; os, the adapter and E9's one exception (design §5.5), has its lines and its e9-entry line).
-# Its run manifest is tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`):
-# every crate directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus
-# invocation in scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
-# holds none.
-grep_hits '^verus-args' "$ct/e9-crates.txt" > /dev/null && fail "tools/ct-driver/e9-crates.txt holds a verus-args line"
+# The shipped build's claims, all decided by verified code (ctmir::claim, whose `claim_ok` states them): which dumps are read
+# and which reports are made from them (the selftests, the step bounds, the CT checks of crypto and of the glue, E9 and the
+# secret-reach check), that they equal the pins under tools/ct-driver, and the coverage join (every CT root and every
+# bounded cost root has a vector that completes). This script builds its three generated inputs: E9's run manifest, i.e.
+# tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`) of every crate
+# directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus invocation in
+# scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together); and the `label` lines of the
+# crates crypto and the glue call (ct_labels). ct-front writes the reports under $CT_OUT and prints the summary; it exits 0 only when
+# every claim holds, and 1 with the reason (and the reports it had) otherwise.
 vrun "$driver" "$CT_OUT/vrun" "$CT_TARGET_DIR/vrun" "$(for d in crates/*/; do printf '%s,' "$(basename "$d")"; done)" @table crates/*/
 cat "$ct/e9-crates.txt" "$CT_OUT/vrun"/*.txt > "$CT_OUT/shipped/e9-run.txt"
-r=$CT_OUT/shipped/e9.txt
-rm -f "$r"
-e9rc=0
-# shellcheck disable=SC2046 # the dump paths have no spaces
-hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-os-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
-    printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
-e9want=0
-grep_hits -v '^e9-entry ' "$ct/expected-e9.txt" > /dev/null && e9want=3
-[ "$e9rc" -eq "$e9want" ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc ($e9want expected from tools/ct-driver/expected-e9.txt)"
-awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
-diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
-for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
-    if [ "$c" = os ]; then # the adapter (design §5.5): outside verus! by design, E9's one exception; E9 must still cover it
-        grep_hits '^e9 .*os::' "$r" > /dev/null && grep_hits '^e9-entry os::main ' "$r" > /dev/null \
-            || fail "e9 real tree: no os line or no e9-entry line for os::main"
-        continue
-    fi
-    grep_hits "^e9 <?$c::.* ok\$" "$r" > /dev/null || fail "e9 real tree: no ok root in crate $c"
-done
-ok=$(grep -c '^e9 .* ok$' "$r" || true)
-echo "ct-check: e9 real tree $ok roots ok, $(wc -l < "$ct/expected-e9.txt" | tr -d ' ') culprit lines (pinned)"
-
-# Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
-r=$CT_OUT/crypto/selftest-crypto.txt
-front $cg "selftest=$st" "$shp/mir-crypto.json" "$r" "$cm"
-grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
-budget crypto "$ct/step-budget.txt" "$r"
-steps_diff crypto "$ct/expected-steps.txt" "$r"
-v=$(grep -c '^crypto::' "$st")
-p=$(grep -c "^pass " "$r" || true)
-[ "$p" -eq "$v" ] || fail "selftest: $p of $v vectors passed"
-echo "ct-check: selftest $p/$v"
-
-for c in wire h3 quic; do
-    front $t "selftest=$st" "$shp/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
-    grep_hits -v '^pass ' "$CT_OUT/parsers/selftest-$c.txt" >&2 && fail "selftest parsers ($c): vectors failed (above)"
-    budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
-    steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
-done
-r=$CT_OUT/parsers/selftest.txt
-cat "$CT_OUT/parsers/selftest-wire.txt" "$CT_OUT/parsers/selftest-h3.txt" "$CT_OUT/parsers/selftest-quic.txt" > "$r"
-grep_hits -v '^pass ' "$r" >&2 && fail "selftest parsers: vectors failed (above)"
-v=$(grep -c -E '^(wire|h3|quic)::' "$st")
-p=$(grep -c "^pass " "$r" || true)
-[ "$p" -eq "$v" ] || fail "selftest parsers: $p of $v vectors passed"
-echo "ct-check: selftest parsers $p/$v"
+rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers" "${CT_OUT:?}/glue" "${CT_OUT:?}/taint.txt" "${CT_OUT:?}/shipped/e9.txt"
+mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers" "$CT_OUT/glue"
+ct_labels "$shp/mir-byteq.json" > "$CT_OUT/crypto/labels-byteq.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" > "$CT_OUT/glue/labels-crypto.txt"
+ct_labels "$shp/mir-byteq.json" "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$CT_OUT/glue/labels-crypto-tls.txt"
+hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claims do not hold (above; or ct-front hit its $cg s CPU hang guard)"
 
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
-cost_no_missing "$fx/cost-manifest.txt" "$r"
-got=$CT_OUT/fixtures/cost-verdicts.txt
-cost_verdicts "$r" > "$got"
-diff -u "$fx/expected-cost.txt" "$got" || fail "cost fixtures: verdicts differ from expected-cost.txt"
+cost_stage "cost fixtures" "$fx/cost-manifest.txt" "$r" "$fx/expected-cost.txt" "$CT_OUT/fixtures/cost-verdicts.txt"
 n=$(wc -l < "$fx/expected-cost.txt" | tr -d ' ')
 echo "ct-check: cost fixtures $n/$n"
 
@@ -335,10 +285,7 @@ diff -u "$fx/expected-cost-rel.txt" "$got" || fail "costrel fixtures: lines diff
 n=$(wc -l < "$fx/expected-cost-rel.txt" | tr -d ' ')
 r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
-got=$CT_OUT/rel/verdicts.txt
-verdicts "$r" > "$got"
-no_missing "$rx/manifest-ct.txt" "$got"
-diff -u "$fx/expected-rel-ct.txt" "$got" || fail "rel CT fixture: verdicts differ from expected-rel-ct.txt"
+fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
@@ -363,93 +310,47 @@ LC_ALL=C sort "$r" > "$CT_OUT/rel-turn/costrel-lines.txt"
 diff -u "$fx/expected-cost-rel-turn.txt" "$CT_OUT/rel-turn/costrel-lines.txt" || fail "rel-turn fixture: lines differ from expected-cost-rel-turn.txt"
 echo "ct-check: turn-root fixture $(wc -l < "$fx/expected-cost-rel-turn.txt" | tr -d ' ')"
 
-# The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
-# header index moves with any edit to the function, so NotCounted payloads are stripped here (the
-# fixtures keep theirs); the gate is about verdicts and the atoms of each bound. Any difference
-# fails. Re-recording expected-cost.txt cannot hide a lost bound: every `# predicted: bounded`
-# target must still be bounded, and the root count is the pre-registered 36 plus 9b3's sort_ids_w (37).
-for c in wire h3 quic; do
-    front $t cost "$shp/mir-$c.json" "$CT_OUT/parsers/cost-$c.txt" "$cm" "$pm" "$ct/cost-targets.txt"
-done
-reports="$CT_OUT/parsers/cost-wire.txt $CT_OUT/parsers/cost-h3.txt $CT_OUT/parsers/cost-quic.txt"
-# shellcheck disable=SC2086 # $reports is a list of paths without spaces
-cost_no_missing "$ct/cost-targets.txt" $reports
-got=$CT_OUT/parsers/cost-verdicts.txt
-# shellcheck disable=SC2086 # $reports is a list of paths without spaces
-cat $reports | sed -E 's/ NotCounted\([0-9]+\)$/ NotCounted/' > "$CT_OUT/parsers/cost-all.txt"
-cost_verdicts "$CT_OUT/parsers/cost-all.txt" atoms > "$got"
-diff -u "$ct/expected-cost.txt" "$got" || fail "cost parsers: verdicts differ from tools/ct-driver/expected-cost.txt"
-if grep_hits -v '^[[:space:]]*(#|$|cost-root[[:space:]])' "$ct/cost-targets.txt" > /dev/null; then
-    fail "cost-targets.txt holds a line that is not a cost-root line (the selftest and the cost run must share one cpol)"
-fi
-nt=$(grep -c -E '^[[:space:]]*cost-root[[:space:]]' "$ct/cost-targets.txt")
-[ "$nt" -eq 37 ] || fail "cost targets: $nt roots, the pre-registered denominator is 37 (36 + 9b3's sort_ids_w)"
-for p in $(sed -nE 's/^[[:space:]]*cost-root[[:space:]]+([^ ]+)[[:space:]]+# predicted: bounded.*/\1/p' "$ct/cost-targets.txt"); do
-    grep -q "^bounded $p deg=" "$got" || fail "lost a bound the targets file predicts: $p"
-done
-nb=$(grep -c '^bounded ' "$got" || true)
-echo "ct-check: cost $nb/$nt bounded"
-
-# Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
-# F = distinct checked fns, R = manifest roots, D = declassify sites. verify.sh reads this report.
-report=$CT_OUT/crypto/report-crypto.txt
-front $t check "$shp/mir-crypto.json" "$report" "$cm"
-CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$report" "$cm" "$ct/expected-labels.txt" "$CT_OUT/crypto" || exit 1
-f=$(awk '$1 == "checked" { print $2 }' "$report" | LC_ALL=C sort -u | wc -l | tr -d ' ')
-r=$(grep -c '^root ' "$cm")
-d=$(grep -c '^declassify ' "$report" || true)
-echo "ct-check: crypto ok ($f fns, $r roots, $d declassify)"
-
-# Glue (9t3): the CT roots of tls, quictls, quic and loader (manifest-parsers.txt; shell's RSA key checks since SH-CT),
-# each crate's in a run of its own over its
-# shipped dump (roots_for keeps that crate's roots, which are the only ones ct-front checks there), with the label lines
-# of the crates it calls (ct_labels: a foreign fn has no items entry in the caller's dump, so its ct:: attributes reach
-# the run only so; the run translates each such body and checks it under them). Every root ok, no reject, the checked
-# lines pinned per run (tools/ct-driver/expected-labels-glue.txt, `<run> checked ..`), and every declassify site one of
-# crypto's (crypto::ct::declassify is crate-private, so no other crate adds a site).
-g=$CT_OUT/glue
-rm -rf "${g:?}"
-mkdir -p "$g"
-ct_labels "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
-ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
-awk '$1 == "declassify" { print $2, $3 }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
-gr=0
-# every `root` of manifest-parsers.txt is one of these runs' (the taint run's `verdict` entries rest on it)
-glue_covered "$pm" tls quictls quic loader
-for c in tls quictls quic loader; do
-    case $c in quictls) l=$g/labels-crypto-tls.txt ;; *) l=$g/labels-crypto.txt ;; esac
-    roots_for "$c" "$pm" > "$g/manifest-$c.txt"
-    front $t check "$shp/mir-$c.json" "$g/report-$c.txt" "$cm" "$g/manifest-$c.txt" "$l"
-    awk -v r="$c" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$ct/expected-labels-glue.txt" > "$g/expected-labels-$c.txt"
-    CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$g/report-$c.txt" "$g/manifest-$c.txt" "$g/expected-labels-$c.txt" "$g/$c" "glue $c" || exit 1
-    awk '$1 == "declassify" { print $2, $3 }' "$g/report-$c.txt" | LC_ALL=C sort -u > "$g/declassify-$c.txt"
-    extra=$(LC_ALL=C comm -23 "$g/declassify-$c.txt" "$g/declassify-crypto.txt")
-    [ -z "$extra" ] || fail "glue $c: declassify sites crypto's report does not hold: $extra"
-    awk '$1 == "root" && $3 == "ok" { print $2 }' "$g/report-$c.txt" >> "$g/ok-roots.txt"
-    gr=$((gr + $(grep -c '^root ' "$g/manifest-$c.txt")))
-done
-echo "ct-check: glue ok ($gr roots: tls, quictls, quic, loader)"
-
-# The glue selftests: tls's, quictls's and loader's vectors on their dumps (quic's run with the parsers' above), pinned
-# like the others.
-for c in tls quictls loader; do
-    front $t "selftest=$st" "$shp/mir-$c.json" "$g/selftest-$c.txt" "$cm" "$pm"
-    grep_hits -v '^pass ' "$g/selftest-$c.txt" >&2 && fail "selftest glue ($c): vectors failed (above)"
-    budget $c "$ct/step-budget.txt" "$g/selftest-$c.txt"
-    steps_diff $c "$ct/expected-steps.txt" "$g/selftest-$c.txt"
-    v=$(grep -c "^$c::" "$st")
-    p=$(grep -c "^pass " "$g/selftest-$c.txt" || true)
-    [ "$p" -eq "$v" ] || fail "selftest glue ($c): $p of $v vectors passed"
+# The coverage control: the same run without one budgeted fn's cost-root must be refused, naming it (budget_cover::uncovered):
+# rel_alloc takes `Tracked<&mut Budget>`; the rel_held_* take it behind a reference, in a tuple and in a struct's field.
+for f in rel_alloc rel_held_ref rel_held_tuple rel_held_field; do
+    u=$CT_OUT/rel/uncovered-$f
+    grep -v "^cost-root ct_rel::$f\$" "$rx/manifest.txt" > "$u.manifest"
+    if hang $t "$front_bin" costrel "$CT_OUT/rel/mir-ct_rel.json" "$u.txt" "$u.manifest" 2> "$u.log"; then
+        fail "costrel: $f takes the Budget, is no cost-root and was accepted"
+    fi
+    grep -qF "a fn that takes the Budget is no cost-root: ct_rel::$f" "$u.log" || fail "costrel: the run without $f failed for another reason: $(cat "$u.log")"
 done
 
-# The secret-reach check (crates/ctmir/src/taint_vd.rs; docs/rca/2026-12-07-ct-scope-unlisted-reach.md): each `source` of tools/ct-driver/taint.txt
-# (the key file's bytes) followed through every shipped dump (calls, drops, assignments, writes through non-free locals);
-# every fn it reaches must be a root of the manifests, reached only at its secret parameters, or an `exclude` entry of
-# taint.txt with its reason, and no entry may be stale. ct-front exits 0 when that holds, 3 when the report holds a failure,
-# 1 when there is no report. A reached fn with a body whose flows are clean (`taint::flow_ok`) is followed rather than
-# listed. First the fixtures (tools/ct-fixtures/taint): the passing input exits 0, and with one exclusion dropped (a fn
-# that indexes by a secret) it must exit 3 naming that fn (the live negative control; scripts/gate-demos.sh demos the
-# other failures).
+# Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
+# The verified pipeline refuses a crate with a budgeted item that is no cost-root (budget_cover::budget_covered), so a new
+# one must be added to expected-budget.txt, whose lines are both the roots and their pinned verdicts: `cost-rel <path>`
+# (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
+# or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
+# `Unpaid*` work no tick pays. The unpaid lines are capped at three, today's count: tick the work, never raise the cap.
+xb=$ct/expected-budget.txt
+b=$CT_OUT/budget
+rm -rf "${b:?}"
+mkdir -p "$b"
+{ echo 'translate-crate verus_builtin'; sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p' "$xb"; } > "$b/manifest.txt"
+[ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
+# one front per crate, side by side (quic's is the longest, 95 s of CPU)
+pids=
+for c in byteq wire h3 quic quictls tls shell; do
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest.txt" &
+    pids="$pids $!"
+done
+bad=0
+for p in $pids; do wait "$p" || bad=1; done
+[ "$bad" -eq 0 ] || fail "budget: a costrel run failed (above)"
+cat "$b/byteq.txt" "$b/wire.txt" "$b/h3.txt" "$b/quic.txt" "$b/quictls.txt" "$b/tls.txt" "$b/shell.txt" | sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' | LC_ALL=C sort > "$b/verdicts.txt"
+diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
+nu=$(grep -c ' Unpaid[A-Za-z]*$' "$xb" || true)
+[ "$nu" -le 3 ] || fail "budget: $nu unpaid fns, at most 3 allowed"
+echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid)"
+
+# The secret-reach check's fixtures (tools/ct-fixtures/taint; the shipped dumps' own run is one of claim's): the passing input
+# exits 0, and with one exclusion dropped (a fn that indexes by a secret) ct-front must exit 3 naming that fn (the live
+# negative control; scripts/gate-demos.sh demos the other failures).
 tx=$fx/taint
 dump taintfx ct_taint --manifest-path "$tx/Cargo.toml"
 # taintrun <out> <taint file> <manifests, comma-separated> <dump>..: ct-front's taint mode under the hang guard; sets $trc.
@@ -472,51 +373,10 @@ grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unl
     || fail "taint fixtures: an unlisted reached fn was not reported"
 # The reviewed entries (`exclude`, `public`, `length`, `fresh`, `verdict`) only fall: their counts equal tools/ct-driver/taint-ratchet.txt's pins.
 "$root/scripts/taint-ratchet.sh" "$root" || fail "taint: an exclude, public, length, fresh or verdict count is off its pin (above)"
-# The shipped dumps, all of them: a source in any crate, and a secret reaching any crate, are followed.
-tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-loader.json' | LC_ALL=C sort)
-# shellcheck disable=SC2086 # $tdumps is the list of dump paths (no spaces)
-taintrun "$CT_OUT/taint.txt" "$ct/taint.txt" "$cm,$pm" "$shp/mir-loader.json" $tdumps
-[ "$trc" -eq 0 ] || { grep_hits -v '^reach ' "$CT_OUT/taint.txt" >&2; fail "taint: the secret reaches fns that are neither roots nor excluded, or taint.txt is stale (above)"; }
-echo "ct-check: taint ok ($(tail -n 1 "$CT_OUT/taint.txt" | sed 's/^taint: //'))"
-
-# Coverage (8d): every crypto `root .. ok` and every parser `bounded` root has a `pass <path> steps=<n>`
-# line, i.e. (report_sound's pass_ok) a vector on which mir_run reaches Done. The join is on the path,
-# awk `$2`, so a premise is checked first and the run fails closed if it breaks: no root, bounded or
-# pass line carries a path with a space (such a path would shift the fields and drop out of the awk
-# selections below). The reports line up because the selftest and the check/cost runs read the same
-# dump under the same cpol (cost-targets.txt holds only `cost-root` lines, and cpol reads only
-# declassify and ghost lines, so adding it to the selftest's manifests changes nothing).
-# cover <label> <paths file> <selftest report>..: the number of paths, failing unless each has a pass line.
-cover() {
-    label=$1 paths=$2
-    shift 2
-    cat "$@" > "$paths.sel"
-    awk '$1 == "pass" && NF != 3 { bad = 1 } END { exit bad }' "$paths.sel" || fail "$label: a pass line is not 3 fields (a path with a space?)"
-    awk '$1 == "pass" && $3 ~ /^steps=[0-9]+$/ { print $2 }' "$paths.sel" | LC_ALL=C sort -u > "$paths.pass"
-    LC_ALL=C sort -u "$paths" > "$paths.sorted"
-    missing=$(LC_ALL=C comm -23 "$paths.sorted" "$paths.pass")
-    [ -z "$missing" ] || fail "$label: no vector reaches Done (a 'pass .. steps=' line) for: $missing"
-    wc -l < "$paths.sorted" | tr -d ' '
-}
-awk '$1 == "root" && NF != 3 { bad = 1 } END { exit bad }' "$report" || fail "coverage: a crypto root line is not 3 fields (a path with a space?)"
-awk '$1 == "bounded" && $3 !~ /^deg=[0-9]+$/ { bad = 1 } END { exit bad }' "$CT_OUT/parsers/cost-all.txt" || fail "coverage: a bounded line has a path with a space"
-awk '$1 == "root" && $3 == "ok" { print $2 }' "$report" > "$CT_OUT/crypto/ok-roots.txt"
-awk '$1 == "bounded" { print $2 }' "$CT_OUT/parsers/cost-all.txt" > "$CT_OUT/parsers/bounded-roots.txt"
-R=$(wc -l < "$CT_OUT/crypto/ok-roots.txt" | tr -d ' ')
-B=$(wc -l < "$CT_OUT/parsers/bounded-roots.txt" | tr -d ' ')
-a=$(cover "coverage crypto" "$CT_OUT/crypto/ok-roots.txt" "$CT_OUT/crypto/selftest-crypto.txt") || exit 1
-b=$(cover "coverage parsers" "$CT_OUT/parsers/bounded-roots.txt" "$CT_OUT/parsers/selftest.txt") || exit 1
-G=$(wc -l < "$g/ok-roots.txt" | tr -d ' ')
-gc=$(cover "coverage glue" "$g/ok-roots.txt" "$g/selftest-tls.txt" "$g/selftest-quictls.txt" "$CT_OUT/parsers/selftest-quic.txt" \
-    "$g/selftest-loader.txt") || exit 1
-[ "$R" -gt 0 ] && [ "$B" -gt 0 ] && [ "$G" -gt 0 ] || fail "coverage: no root or bounded lines in the reports"
-[ "$a" -eq "$R" ] && [ "$b" -eq "$B" ] && [ "$gc" -eq "$G" ] || fail "coverage: $a of $R ok roots, $b of $B bounded roots, $gc of $G glue roots have a vector"
-echo "ct-check: done roots $a/$R, bounded $b/$B, glue $gc/$G"
-
 # Negative control: crypto::ct_negative::secret_branch (compiled only with --cfg ct_negative) is
 # the one reject, as SecretSwitch; every manifest.txt root stays ok.
 report=$CT_OUT/negative/report-crypto.txt
-front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$ct/manifest-negative.txt"
+front $t check "$CT_OUT/negative/mir-crypto.json" "$report" "$cm" "$CT_OUT/crypto/labels-byteq.txt" "$ct/manifest-negative.txt"
 rj=$(grep '^reject ' "$report" || true)
 case $rj in
     "reject crypto::ct_negative::secret_branch SecretSwitch "*) ;;
@@ -541,12 +401,7 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
-grep_hits -v '^pass ' "$got" >&2 && fail "semconf: vectors failed (above)"
-budget semconf "$ct/step-budget.txt" "$got"
-v=$(grep -c '^semconf::' "$sc/vectors.txt")
-p=$(grep -c '^pass ' "$got" || true)
-[ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
-echo "ct-check: semconf $p/$v"
+semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step

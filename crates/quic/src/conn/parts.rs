@@ -40,6 +40,10 @@ pub(crate) open spec fn wf_parts(
     &&& recv_i.wf() && recv_i.kind_spec() is Initial
     &&& recv_h.wf() && recv_h.kind_spec() is Handshake
     &&& recv_1.wf() && recv_1.kind_spec() is OneRtt
+    // A live space's receive state was never discarded, so a packet it accepts is new to its history (§12.3).
+    &&& live_i ==> recv_i.whole()
+    &&& live_h ==> recv_h.whole()
+    &&& !(lc.phase_spec() is Closed) ==> recv_1.whole()
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
@@ -115,14 +119,15 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
     &&& no_peer_tp ==> events.len() == 0 && streams is None
 }
 
-/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.
+/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
+/// owed, number at most the datagrams received.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|
         #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
             out_log,
             q,
-        )
+        ) && crate::api_spec::p6::resp_ok(out_log, paths.path(q), q)
 }
 
 /// §12.3: each space's store allocates its packet numbers (`RecSpaces::take_pn_at`), never going back, so every packet
@@ -134,6 +139,7 @@ pub(crate) open spec fn wf_pn(
     r: RecSpaces,
     live_i: bool,
     live_h: bool,
+    complete: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
@@ -142,12 +148,31 @@ pub(crate) open spec fn wf_pn(
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+    // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
+    &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
+    &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
+    &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
     // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
     // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
     &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
     &&& r.view().cc.dom().len() == path_ids.len()
     // No loss time without a record in its store.
     &&& super::timers::lt_ok(r)
+    // COORD-CT121: every record whose packet is logged has that packet's length.
+    &&& sizes_ok(out_log, r)
+}
+
+/// Sent sizes (docs/rca/2026-12-20-sent-size-before-padding.md): every record of store `k` (`e`) whose number a
+/// logged kind-`k` packet carries has that packet's length, so `bytes_in_flight` counts every byte sent (RFC 9002 §2).
+#[verifier::opaque]
+pub(crate) open spec fn wf_size(out_log: Seq<SpecOutDatagram>, k: PacketKind, e: Seq<(u64, SentRecord)>) -> bool {
+    forall|i: int| #![trigger out_log[i]] 0 <= i < out_log.len() ==> super::sizes::sizes_k(out_log[i].packets, k, e)
+}
+
+pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) -> bool {
+    &&& wf_size(out_log, PacketKind::Initial, r.store(PacketKind::Initial).ents())
+    &&& wf_size(out_log, PacketKind::Handshake, r.store(PacketKind::Handshake).ents())
+    &&& wf_size(out_log, PacketKind::OneRtt, r.store(PacketKind::OneRtt).ents())
 }
 
 
@@ -166,7 +191,33 @@ pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths) -> bool {
 /// What lets `Paths::insert` add an id whose filtered log is empty.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
-    forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    &&& forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+    // §9.5: every packet went under a CID its path was given.
+    &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
+}
+
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
+/// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
+/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
+#[verifier::opaque]
+pub(crate) open spec fn wf_hist(
+    paths: Paths,
+    entries: Seq<crate::cid::PeerEntry>,
+    received: super::hist::CidRec,
+    closed: bool,
+    hs_path: PathId,
+    client_scid: Seq<u8>,
+) -> bool {
+    &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& !closed ==> super::hist::hist_open(paths, entries, received)
+}
+
+/// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
+/// Source Connection ID, go nowhere else.
+#[verifier::opaque]
+pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId) -> bool {
+    !complete ==> forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

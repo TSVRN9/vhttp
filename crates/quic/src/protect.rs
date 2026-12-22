@@ -53,7 +53,7 @@ verus! {
 //# padded so that the combined lengths of the encoded packet number and
 //# protected payload is at least 4 bytes longer than the sample required
 //# for header protection.
-/// A packet `protect` accepts: `out_packet_wf` without the `pn_len_ok` minimality clauses,
+/// A packet `protect` accepts: `out_packet_wf` without the clauses that fix the packet number length,
 /// plus a packet number within `PN_MAX` (the nonce's domain). With the 16-byte tag, the
 /// `MIN_PN_AND_PAYLOAD` clause makes the packet number and protected payload 20 bytes: the
 /// 4 bytes assumed for the packet number and the 16-byte sample.
@@ -113,6 +113,49 @@ pub open spec fn rfc_protect(p: SpecOutPacket, k: SpecKeys) -> Seq<u8> {
     let o = (h.len() - p.pn_len) as nat;
     let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
     rfc_hp_apply(w, o, rfc_hp_mask(k.hp, rfc_sample(w, o)))
+}
+
+/// The unprotected header under Key Phase bit `kp` (RFC 9000 §17.3.1; a long header has none): Phase 4d's 1-RTT
+/// header, `spec_header_bytes` at `kp == false`.
+pub open spec fn spec_header_bytes_kp(p: SpecOutPacket, kp: bool) -> Seq<u8> {
+    if p.kind is OneRtt {
+        spec_short_header_bytes(p.dcid, kp, p.spin, p.pn, p.pn_len)
+    } else {
+        spec_header_bytes(p)
+    }
+}
+
+/// `rfc_protect` under Key Phase bit `kp` (Phase 4d's key update; RFC 9001 §6).
+pub open spec fn rfc_protect_g(p: SpecOutPacket, k: SpecKeys, kp: bool) -> Seq<u8> {
+    let h = spec_header_bytes_kp(p, kp);
+    let o = (h.len() - p.pn_len) as nat;
+    let w = h + spec_gcm_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
+    rfc_hp_apply(w, o, rfc_hp_mask(k.hp, rfc_sample(w, o)))
+}
+
+/// `rfc_protect_g` is `rfc_protect` at phase 0 and `p4d::rfc_protect_kp` on a 1-RTT packet; the bit leaves the
+/// header's length alone.
+pub proof fn lemma_protect_g(p: SpecOutPacket, k: SpecKeys, kp: bool)
+    ensures
+        rfc_protect_g(p, k, false) == rfc_protect(p, k),
+        spec_header_bytes_kp(p, kp).len() == spec_header_bytes(p).len(),
+        p.kind is OneRtt ==> rfc_protect_g(p, k, kp) == crate::api_spec::p4d::rfc_protect_kp(p, k, kp),
+{
+    assert(spec_header_bytes_kp(p, false) =~= spec_header_bytes(p));
+}
+
+/// `rfc_protect_g` writes exactly `out_packet_len` bytes.
+pub proof fn lemma_rfc_protect_g_len(p: SpecOutPacket, k: SpecKeys, kp: bool)
+    requires
+        protect_ok(p),
+    ensures
+        rfc_protect_g(p, k, kp).len() == out_packet_len(p),
+{
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    lemma_header_len(p);
+    lemma_protect_g(p, k, kp);
+    lemma_gcm_open_seal(k.key, rfc_nonce(k.iv, p.pn), spec_header_bytes_kp(p, kp), spec_plaintext(p));
 }
 
 /// Every packet of `ps` has keys in its space.
@@ -283,20 +326,20 @@ pub(crate) proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>
 }
 
 /// `lemma_long_prefix` for a short header.
-pub(crate) proof fn lemma_short_prefix(dcid: Seq<u8>, spin: bool, pn: u64, n: u8)
+pub(crate) proof fn lemma_short_prefix(dcid: Seq<u8>, kp: bool, spin: bool, pn: u64, n: u8)
     requires
         1 <= n <= 4,
     ensures
-        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last() == seq![spec_short_first_byte(false, spin, 1)] + dcid,
-        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last()[0] & 3 == 0,
-        hdr_pn_len(spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last(), n as nat) + pn_be(pn, n as nat)
-            == spec_short_header_bytes(dcid, false, spin, pn, n),
+        spec_short_header_bytes(dcid, kp, spin, 0, 1).drop_last() == seq![spec_short_first_byte(kp, spin, 1)] + dcid,
+        spec_short_header_bytes(dcid, kp, spin, 0, 1).drop_last()[0] & 3 == 0,
+        hdr_pn_len(spec_short_header_bytes(dcid, kp, spin, 0, 1).drop_last(), n as nat) + pn_be(pn, n as nat)
+            == spec_short_header_bytes(dcid, kp, spin, pn, n),
 {
     reveal_with_fuel(pn_be, 2);
-    let h1 = spec_short_header_bytes(dcid, false, spin, 0, 1);
-    assert(h1.drop_last() =~= seq![spec_short_first_byte(false, spin, 1)] + dcid);
-    bv_first_bytes(0, false, spin, n);
-    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= seq![spec_short_first_byte(false, spin, n)] + dcid);
+    let h1 = spec_short_header_bytes(dcid, kp, spin, 0, 1);
+    assert(h1.drop_last() =~= seq![spec_short_first_byte(kp, spin, 1)] + dcid);
+    bv_first_bytes(0, kp, spin, n);
+    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= seq![spec_short_first_byte(kp, spin, n)] + dcid);
 }
 
 /// The unprotected header of `p` through the byte before its Packet Number field, with the packet number length
@@ -322,7 +365,7 @@ fn header_prefix(p: &OutPacket, pt_len: usize) -> (r: Vec<u8>)
             serialize_short_header(p.dcid.as_slice(), false, p.spin, 0, 1, &mut h);
             proof {
                 assert(h@ =~= spec_short_header_bytes(pv.dcid, false, pv.spin, 0, 1));
-                lemma_short_prefix(pv.dcid, pv.spin, pv.pn, p.pn_len);
+                lemma_short_prefix(pv.dcid, false, pv.spin, pv.pn, p.pn_len);
             }
         },
         PacketKind::Initial => {
@@ -587,7 +630,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 /// The packets of one received datagram, in order: those that decrypted and parsed, the first
 /// connection error (which stops the datagram), and the last 16 bytes when the first packet
 /// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
@@ -861,7 +904,7 @@ pub(crate) proof fn lemma_header_bounds(b: Seq<u8>)
 
 /// What every `rfc_open` result satisfies: a packet number within `PN_MAX`, frames as
 /// `parse_payload` returns them, and an error code of FRAME_ENCODING_ERROR or PROTOCOL_VIOLATION.
-proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
         !pn_exhausted(largest),
@@ -1373,7 +1416,7 @@ pub proof fn theorem_unprotect_protect(
 /// HP removal, packet number recovery and AEAD on the packet `pkt`: the CT root `pkt_ct::open_ct` (RFC 9001
 /// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
 #[verifier::spinoff_prover]
-fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
+pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
     (Option<(u64, Result<Vec<Frame>, u64>)>, Ghost<nat>))
     requires
         o >= 1,
@@ -1770,3 +1813,12 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 }
 
 } // verus!
+
+/// Test builds only; never prints the candidate reset token.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for Rx {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error)
+            .field("reset_tail", &self.reset_tail.is_some().then_some("redacted")).finish()
+    }
+}

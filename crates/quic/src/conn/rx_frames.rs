@@ -4,27 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
-
-/// QC6A2-R6 (RFC 9000 §19.3; RFC 9002 A.7): an ACK frame's recovery work on the budgeted chain fits one frame's
-/// `c_unit()` (its `frame_load` is 1 whatever its ranges): the Largest Acknowledged check (one unit), the First ACK
-/// Range and the next `MAX_ACK_RANGES_IN` (`RecSpaces::on_ack_range_b` each), the RTT sample (a `get_le` lookup and
-/// `on_sample_b`), and the loss pass (`on_lost_b`, `loss_time_b`, a `loss_delay`). The acknowledged frames' own work is
-/// the backlog's, drained by `backlog_step_b` (ruling L-QC-1).
-pub proof fn lemma_ack_frame_room()
-    ensures
-        1 + (crate::sent::MAX_ACK_RANGES_IN + 1) * (crate::sent_store::c_st_range() + crate::api::cost::x_rec(0))
-            + (byteq::avl::c_get() * (crate::sent_store::h_st() + 1) + crate::api::cost::x_rec(0))
-            + (crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0))
-            + (crate::sent_store::c_st_first() + crate::api::cost::x_rec(0)) + crate::api::cost::x_rec(0) <= c_unit(),
-{
-    crate::sent_store::lemma_st_costs();
-    crate::api::cost::lemma_rec_cost_values();
-    assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
-    let r = crate::sent_store::c_st_range() + crate::api::cost::x_rec(0);
-    assert(r == 2434);
-    assert((crate::sent::MAX_ACK_RANGES_IN + 1) * r == 65 * 2434);
-}
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -70,6 +50,8 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -139,6 +121,10 @@ impl Connection {
             o.wf(),
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
+            crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
+            self.closed_spec() == o.closed_spec(),
+            self.hs_path == o.hs_path,
+            self.complete == o.complete,
             self.paths == o.paths,
             self.rs == o.rs,
             self.out_log@ == o.out_log@,
@@ -156,6 +142,9 @@ impl Connection {
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
+        self.peer_cids.lemma_wf();
+        super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
+            self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
         Connection::lemma_epoch_kept(o, *self);
         reveal(parts::wf_ev);
         assert(o.wf_ev());
@@ -197,6 +186,8 @@ impl Connection {
             // FLOOR-R3: the room `on_datagram_b` requires.
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
+            // C8: a close carries the error returned (docs/design/rfcq-verus.md).
+            final(self).close_carried(r),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -288,12 +279,20 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            // C8: a close carries the error returned (docs/design/rfcq-verus.md).
+            final(self).close_carried(r),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
+            // RFC 9000 §4.1, §4.5: a STREAM or RESET_STREAM frame breaks the final size or a limit we sent iff the
+            // connection fails with that error, and its close carries the code.
+            old(self).streams->0.fc_judged(f@) ==> stream_fc_post(old(self).streams->0, f@, r),
+            r matches Err(c) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
+                (false, c, Seq::<u8>::empty()),
+            ),
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
             Connection::rs_kept(*old(self), *final(self)),
@@ -312,6 +311,11 @@ impl Connection {
             None => Ok(()),
         };
         proof {
+            if s0.fc_judged(f@) {
+                s0.theorem_stream_fc(f@);
+            }
+        }
+        proof {
             // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
             Connection::lemma_ev_plain(*old(self), *self);
         }
@@ -320,6 +324,9 @@ impl Connection {
                 lemma_frame_err(s0, f@, r);
             }
             let none: Vec<u8> = Vec::new();
+            proof {
+                assert(none@.take(0) =~= Seq::<u8>::empty());
+            }
             self.lc.enter_closing(now, pto, false, c, none.as_slice());
             self.bury_streams();
             proof {

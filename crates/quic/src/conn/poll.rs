@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -328,6 +328,7 @@ impl Connection {
             final(self).settled(),
             r.wf(),
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
+            old(self).burst_live() ==> final(self).burst_live(),
             old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
     {
         let ghost o = *self;
@@ -364,6 +365,7 @@ impl Connection {
             r.wf(),
             r@.len() <= old(self).updates_spec().len() + 2 * PEER_CID_CAP,
             crate::api_spec::conn_step::conn_step_poll_cid_updates(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
+            old(self).burst_live() ==> final(self).burst_live(),
             old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
     {
         let ghost o = *self;

@@ -214,7 +214,7 @@ pub fn tok_step_b(
             let ghost te = tok@.take(0);
             assert(te =~= Seq::<u8>::empty());
             match req_header_error(ph, ty, len) {
-                Some(e) => {
+                Err(e) => {
                     proof {
                         assert forall|t: Seq<u8>, f: bool| #[trigger]
                             rest2(SMode::Frames, q, *ph, acc, t1 + t, f).1 == Some(e) by {
@@ -224,7 +224,7 @@ pub fn tok_step_b(
                     }
                     Err(e)
                 },
-                None => {
+                Ok(()) => {
                     *mode = if ty == FRAME_DATA {
                         if len == 0 {
                             SMode::Frames
@@ -402,9 +402,7 @@ pub fn data_step_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `credit`
-                tick(Tracked(bud), (r.len() + more) as u64);
-                tick(Tracked(bud), 1);
-                CapVec::new(r.len() + more)
+                CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };
         let Ghost(_w) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));

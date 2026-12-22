@@ -1,68 +1,20 @@
-//! ct-front (TRUSTED, I/O only): reads the dump and manifest files, calls the verified
-//! `ctmir::pipeline::pipeline` once, and writes its `Ok` report to the out-file, or its `Err` to
-//! stderr with exit 1. It decides nothing.
-//!
-//! Usage: `ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>...`, or
-//! `ct-front e9=<manifest> <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`:
-//! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report), or
-//! `ct-front taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>...` (the secret-reach check over one
-//! run's dumps, `ctmir::taint_vd::taint_pipeline`: exit 0 when it holds, 3 when the report holds a failure, 1 on no report).
-use ctmir::pipeline::{pipeline, Mode};
-use std::process::exit;
+//! ct-front (TRUSTED, forwarding only): `ctmir::fmain::Os` over std, each method one std operation, and the exit. What is read,
+//! written and printed, in what order, and the exit code are the verified `ctmir::fmain::main_x`'s; the usage is
+//! `ctmir::front`'s.
+use std::ffi::OsStr;
+use std::io::Write;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-fn die(msg: &str) -> ! {
-    eprintln!("ct-front: {msg}");
-    exit(1)
+struct Std;
+
+fn why<T>(r: std::io::Result<T>) -> Result<T, Vec<u8>> { r.map_err(|e| e.to_string().into_bytes()) }
+
+impl ctmir::fmain::Os for Std {
+    fn args(&mut self) -> Vec<Vec<u8>> { std::env::args_os().skip(1).map(OsStringExt::into_vec).collect() }
+    fn read(&mut self, p: &Vec<u8>) -> Result<Vec<u8>, Vec<u8>> { why(std::fs::read(OsStr::from_bytes(p))) }
+    fn write(&mut self, p: &Vec<u8>, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::fs::write(OsStr::from_bytes(p), b)) }
+    fn out(&mut self, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::io::stdout().write_all(b).and_then(|()| std::io::stdout().flush())) }
+    fn err(&mut self, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::io::stderr().write_all(b)) }
 }
 
-fn read(path: &str) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|e| die(&format!("{path}: {e}")))
-}
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 4 && !(args.len() == 3 && (args[0].starts_with("e9=") || args[0].starts_with("taint="))) {
-        die("usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
-    }
-    if let Some(man) = args[0].strip_prefix("e9=") {
-        let (man, dumps) = (read(man), std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>());
-        match ctmir::e9_run::e9_pipeline(&dumps, &man) {
-            Ok((report, all)) => {
-                std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
-                // E9 incomplete (a failing root, static, entry stub or global asm): the report says which
-                if !all { exit(3) }
-            }
-            Err(e) => die(&String::from_utf8_lossy(&e)),
-        }
-        return;
-    }
-    if let Some(files) = args[0].strip_prefix("taint=") {
-        let mut files = files.split(',');
-        let tfile = read(files.next().unwrap_or_else(|| die("taint= needs a taint file")));
-        let manifests: Vec<Vec<u8>> = files.map(|p| read(p)).collect();
-        let dumps = std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>();
-        match ctmir::taint_vd::taint_pipeline(&dumps, &tfile, &manifests) {
-            Ok((report, ok)) => {
-                std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
-                if !ok { exit(3) }
-            }
-            Err(e) => die(&String::from_utf8_lossy(&e)),
-        }
-        return;
-    }
-    let mode = match args[0].as_str() {
-        "check" => Mode::Check,
-        "cost" => Mode::Cost,
-        "costrel" => Mode::CostRel,
-        m => match m.strip_prefix("selftest=") {
-            Some(v) => Mode::Selftest(read(v)),
-            None => die(&format!("unknown mode {m:?}")),
-        },
-    };
-    let dump = read(&args[1]);
-    let manifests: Vec<Vec<u8>> = args[3..].iter().map(|p| read(p)).collect();
-    match pipeline(&dump, &manifests, &mode) {
-        Ok(report) => std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2]))),
-        Err(e) => die(&String::from_utf8_lossy(&e)),
-    }
-}
+fn main() { std::process::exit(i32::from(ctmir::fmain::main_x(Std).0)) }

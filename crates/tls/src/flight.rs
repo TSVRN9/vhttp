@@ -817,19 +817,22 @@ fn flight_kx(
     //# but the remaining bytes MUST be random.
     // The ServerHello random is rand[0..32]; ch.random is never read.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# TLS 1.3 servers which negotiate TLS 1.2 or below in
     //# response to a ClientHello MUST set the last 8 bytes of their Random
     //# value specially in their ServerHello.
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
     //# their Random value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
     let random = take32(rand, 0);
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
@@ -1163,7 +1166,7 @@ pub fn build_flight(
     // Sized from bounds, not from the transcript's length: `t0` (<= 0x2_0000) and the ServerHello (<= 0x1000) by their
     // bounds, EncryptedExtensions and Certificate by the config (`local_tp`, the chain), then room for the largest
     // CertificateVerify and Finished; its zero-fill (ruling R8), once per handshake, is constant in the state. No cost
-    // is stated on this path (cat-C15-stream-parse, cat-C15-9b4-chain).
+    // is stated on this path: no entry point calls it (the server's flight is `flight_s::build_flight_s_b`, costed).
     let mut t: CapVec<u8> = CapVec::new(0x2_0000 + 0x1000 + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());

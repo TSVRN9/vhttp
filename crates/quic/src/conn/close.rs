@@ -7,7 +7,7 @@ use crate::api_spec::conn_step::frame_close;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// Leaving Open: the streams move whole to `dead` in O(1), freed by `backlog_step` (D13). Its measure takes at
@@ -196,6 +196,7 @@ impl Connection {
         crate::api::recovery_inv::lemma_weight_discard(a.view(), b.view(), k, a.store(k).ents().len());
         super::timers::lemma_discard_tie(a, b, k);
         assert(rs_dropped(c0.rs, c1.rs, k));
+        super::sizes::lemma_sizes_ok_drop(c0.out_log@, a, b, k);
         Connection::lemma_drop_one_rtt(c0, c1);
         Connection::lemma_epoch_kept(c0, c1);
     }
@@ -294,6 +295,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).poll_left() <= old(self).poll_left(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -656,6 +658,7 @@ impl Connection {
         proof {
             super::timers::lemma_discard_tie(r0, self.rs, k);
             assert(rs_dropped(r0, self.rs, k));
+            super::sizes::lemma_sizes_ok_drop(old(self).out_log@, r0, self.rs, k);
             Connection::lemma_epoch_kept(*old(self), *self);
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             Connection::lemma_drop_conn(*old(self), *self, k);
@@ -667,6 +670,8 @@ impl Connection {
             }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+            // The discard may take the last record out of flight, so it opens a new burst allowance.
+            crate::api::recovery::lemma_burst_open(self.rs.view());
         }
     }
 }

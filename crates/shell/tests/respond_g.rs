@@ -3,6 +3,7 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
+use quic::ack::AckFrame;
 use quic::aead::{open_packet, KeyPair};
 use quic::datagram::OutPacket;
 use quic::frame::{parse_frame_body, parse_frame_type, Frame};
@@ -108,7 +109,7 @@ fn rustls_client(pad: usize) -> (ClientConnection, Arc<Log>) {
         .unwrap()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Verifier {
-            schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256],
+            schemes: vec![SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PSS_SHA256],
             algs,
         }))
         .with_no_client_auth();
@@ -477,6 +478,10 @@ struct MockIo {
     now: u64,
     draws: u64,
     idle: u32,
+    /// Every `send` fails, as a full or unreachable socket's does.
+    down: bool,
+    /// The clock and the deadline of each wait nothing arrived in.
+    waits: Vec<(u64, Option<u64>)>,
 }
 
 impl Io for MockIo {
@@ -488,6 +493,7 @@ impl Io for MockIo {
             },
             None => {
                 // Nothing arrives: the wait runs to its deadline, at most 50 ms (the idle timeout stays far off).
+                self.waits.push((self.now, wait_until));
                 self.now = wait_until.map_or(self.now, |w| w.min(self.now + 50_000).max(self.now));
                 self.idle += 1;
                 None
@@ -495,6 +501,9 @@ impl Io for MockIo {
         }
     }
     fn send(&mut self, d: &[u8], to: Addr) -> bool {
+        if self.down {
+            return false;
+        }
         self.out.push((d.to_vec(), to));
         true
     }
@@ -529,9 +538,13 @@ impl Rig {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
-        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0 };
+        let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new() };
         let s = Server::boot(&args, &files, true, &mut io, cfg)?;
         Some(Rig { s: Some(s), io })
+    }
+
+    fn turn(&mut self) {
+        self.s = Some(Server::turn(self.s.take().unwrap(), &mut self.io));
     }
 
     /// Feeds `ds` from `from`, then turns until a turn reads nothing and sends nothing three times running; returns the
@@ -599,7 +612,7 @@ fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {
 }
 
 fn check_response(w: &[u8]) {
-    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w) else { panic!("no HEADERS") };
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w).0 else { panic!("no HEADERS") };
     let end = hdr_len + len as usize;
     let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
     assert_eq!(fields.len(), 2);
@@ -886,4 +899,119 @@ fn unknown_version_gets_one_vn() {
 fn small_unknown_version_dropped() {
     let mut r = Rig::new();
     assert!(r.exchange(addr(1), vec![unknown_version(1199)]).is_empty());
+}
+
+/// Turns until the server waits with nothing due, then returns that wait's deadline.
+fn sleep_deadline(r: &mut Rig) -> Option<u64> {
+    let n = r.io.waits.len();
+    for _ in 0..100 {
+        r.turn();
+        if r.io.waits.len() > n {
+            return r.io.waits[n].1;
+        }
+    }
+    panic!("the server never waited");
+}
+
+/// A datagram for no connection costs one turn that sends nothing and touches no connection, and a datagram
+/// for one connection leaves the other alone.
+#[test]
+fn datagram_touches_only_its_connection() {
+    let mut r = Rig::new();
+    let (a, b) = (addr(50001), addr(50002));
+    let (mut ca, mut cb, mut got) = (Client::with_odcid([0xa1; 8]), Client::with_odcid([0xb2; 8]), Vec::new());
+    handshake(&mut r, &mut ca, &a, &mut got);
+    handshake(&mut r, &mut cb, &b, &mut got);
+    let before = sleep_deadline(&mut r);
+    assert!(before.is_some());
+    for i in 0..50u8 {
+        // a short header packet with a DCID nobody holds
+        let mut junk = vec![0xee ^ i; 60];
+        junk[0] = 0x40;
+        let waits = r.io.waits.len();
+        r.io.inq.push_back((junk, a.clone()));
+        r.turn();
+        assert!(r.io.inq.is_empty() && r.io.out.is_empty() && r.io.waits.len() == waits);
+    }
+    // no timer moved
+    assert_eq!(sleep_deadline(&mut r), before);
+    for d in ca.datagrams(Some(vec![Frame::Ping])) {
+        r.io.inq.push_back((d, a.clone()));
+    }
+    while !r.io.inq.is_empty() || r.io.out.is_empty() {
+        r.turn();
+    }
+    assert!(r.io.out.iter().all(|(_, to)| to.b == a.b));
+}
+
+/// A wait is never until a time already past, and a woken server is back waiting after a few turns.
+#[test]
+fn timers_wake_the_server_without_a_spin() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    // the server's flight goes unacknowledged, so its PTO, then its idle timer, fire
+    let ds = c.datagrams(None);
+    r.exchange(addr(1), ds);
+    let mut turns = 0;
+    while r.io.waits.last().map_or(true, |w| w.1.is_some()) {
+        r.turn();
+        turns += 1;
+        assert!(turns < 10_000, "the connection never timed out");
+    }
+    let waits = r.io.waits.len();
+    assert!(waits > 4, "no timer ran");
+    assert!(r.io.waits.iter().all(|(now, w)| w.map_or(true, |w| w > *now)));
+    assert!(turns <= 4 * waits, "{turns} turns for {waits} waits");
+}
+
+/// A failed send is a lost datagram (RFC 9002 §6.2): the connection's PTO sends the flight again.
+#[test]
+fn failed_sends_are_retransmitted() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(1);
+    let mut got = Vec::new();
+    r.io.down = true;
+    let ds = c.datagrams(None);
+    assert!(r.exchange(from.clone(), ds).is_empty());
+    assert!(r.io.waits.len() > 0);
+    r.io.down = false;
+    // The failed sends count against the amplification limit and the PTO probes are PINGs, so the client probes and
+    // acknowledges as RFC 9002 §6.2.2.1 has it: the acknowledgement marks the lost flight.
+    for _ in 0..200 {
+        if !c.handshaking() {
+            return;
+        }
+        let mut parts = c.crypto_parts();
+        for (i, l) in [Level::Initial, Level::Handshake].into_iter().enumerate() {
+            let ack = c.largest[i].map(|largest| Frame::Ack(AckFrame { largest, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None }));
+            if c.keys[i].is_some() {
+                let frames = ack.into_iter().chain([Frame::Ping]);
+                match parts.iter_mut().find(|p| p.0 == l) {
+                    Some(p) => p.1.extend(frames),
+                    None => parts.push((l, frames.collect())),
+                }
+            }
+        }
+        let ds = vec![c.dgram(parts)];
+        step(&mut r, &mut c, from.clone(), ds, &mut got);
+    }
+    panic!("the flight never came again");
+}
+
+/// RFC 8446 §9.1: the shipped server boots on an RSA key with its primality certificate, and a client that
+/// checks the CertificateVerify signature (rsa_pss_rsae_sha256) completes the handshake and is answered.
+#[test]
+fn rsa_key_boots_and_signs() {
+    let f = |n: &str| std::fs::read(format!("{}/../loader/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut r = Rig::with(&f("rsa-cert.pem"), &f("rsa-key.pem")).expect("the RSA key boots");
+    let mut c = Client::new();
+    let from = addr(50000);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    step(&mut r, &mut c, from, ds, &mut got);
+    check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response").1);
 }

@@ -409,7 +409,7 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
-    pub fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+    pub fn window_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf_r(),
             self.v().cc.contains_key(q),
@@ -570,17 +570,18 @@ impl Recovery {
         (self.probes_owed[0] > 0 || self.probes_owed[1] > 0 || self.probes_owed[2] > 0, self.records_total > MAX_RECORDS - 3)
     }
 
-    /// Whether space `k` owes a probe (D7), and whether a record can be taken (`records_total < MAX_RECORDS`), on no
-    /// budget: two field reads.
-    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+    /// Whether space `k` owes a probe (D7), and whether a record can be taken once `n` more are (`N_DATA` for data, the
+    /// rest kept for probes, D9), on no budget: two field reads.
+    pub fn probe_state_core(&self, k: PacketKind, n: u64) -> (r: (bool, bool))
         requires
             self.wf_r(),
+            n <= 3,
         ensures
             r.0 == (self.v().probes_owed[sp(k)] > 0),
-            r.1 == (self.v().records_total < MAX_RECORDS),
+            r.1 == (self.v().records_total + n < if r.0 { MAX_RECORDS } else { N_DATA }),
     {
-        let x = Self::idx(k);
-        (self.probes_owed[x] > 0, self.records_total < MAX_RECORDS)
+        let owed = self.probes_owed[Self::idx(k)] > 0;
+        (owed, self.records_total < (if owed { MAX_RECORDS } else { N_DATA }) - n)
     }
 
     pub fn pto_period(&self, k: PacketKind, active: PathId, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)

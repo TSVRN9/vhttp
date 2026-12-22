@@ -577,8 +577,7 @@ pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) ->
 {
     if status == 421 {
         // The allocation and its 6 zero-filled bytes (ruling R8).
-        tick(Tracked(bud), 7);
-        let mut d: CapVec<u8> = CapVec::new(6);
+        let mut d: CapVec<u8> = CapVec::with_slots_b(6, Tracked(bud));
         let _ = d.push_slice_b(&ANSWER_421, Tracked(bud));
         proof {
             lemma_answer_421();
@@ -586,8 +585,7 @@ pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) ->
         d.into_vec()
     } else {
         // The allocation and its 10 zero-filled bytes (ruling R8).
-        tick(Tracked(bud), 11);
-        let mut d: CapVec<u8> = CapVec::new(10);
+        let mut d: CapVec<u8> = CapVec::with_slots_b(10, Tracked(bud));
         let _ = d.push_slice_b(&ANSWER_501, Tracked(bud));
         proof {
             lemma_answer_501();

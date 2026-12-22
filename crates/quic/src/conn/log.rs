@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The `Sent` sizes of an amplification trace, in order.
 pub open spec fn sent_entries(t: Seq<AmpEv>) -> Seq<nat>

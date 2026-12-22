@@ -1,9 +1,11 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
-# mutants.sh check|run [--out FILE] [id..]|verify: the mutant registry (C6 MUST ONLY TEST-PINNED). tools/mutants.tsv rows are
+# mutants.sh check|registry|run [--out FILE] [id..]|verify: the mutant registry (C6 MUST ONLY TEST-PINNED). tools/mutants.tsv rows are
 # `id crate module fn tests regex origin` (tab-separated); tools/mutants/<id>.patch is one deliberate bug.
-#   check   every row is well formed and has a patch touching only crates/<crate>/ and its path dependencies, no orphan
+#   check   registry, then types (tools/mutants.py types): every patch, applied to this tree, passes `cargo check`; no Verus.
+#           A few cargo runs, none when nothing they read has changed since the last pass.
+#   registry  every row is well formed and has a patch touching only crates/<crate>/ and its path dependencies, no orphan
 #           patch, no duplicate id,
 #           the tsv is non-empty, and every patch `git apply --check`s against this tree.
 #   run     in throwaway `git worktree`s of HEAD (never the caller's tree; MUTANTS_JOBS of them, default 4, each taking
@@ -38,7 +40,7 @@ out=${MUTANTS_OUT:-$root/target/mutants}
 mpy() { python3 -I "$root/tools/mutants.py" "$@"; }
 fail() { echo "mutants: $*" >&2; exit 1; }
 
-check() {
+registry() {
     [ -f "$tsv" ] || fail "no $tsv"
     [ -d "$pdir" ] || fail "no $pdir"
     rows=$(mpy rows "$root" "$tsv" "$pdir") || exit 1
@@ -47,11 +49,16 @@ check() {
     for id in $(printf '%s\n' "$rows" | cut -f1); do
         e=$(git -C "$root" apply --check -v "$pdir/$id.patch" 2>&1) || fail "$id.patch does not apply to this tree (regenerate it with git diff): $e"
         # a hunk found at another line may be an identical-looking spot (T6-M2 has three near-identical hunks)
-        if printf '%s\n' "$e" | grep -qiE 'offset|fuzz'; then fail "$id.patch applies only with an offset (regenerate it with git diff): $e"; fi
+        case $e in *[Oo]ffset* | *[Ff]uzz*) fail "$id.patch applies only with an offset (regenerate it with git diff): $e" ;; esac
         n=$((n + 1))
     done
     [ "$n" -gt 0 ] || fail "no rows"
-    echo "mutants: check ok ($n mutants, every patch applies exactly with its recorded changed lines, every allowed_*err predicate has a row)"
+    echo "mutants: registry ok ($n mutants, every patch applies exactly with its recorded changed lines, every allowed_*err predicate has a row)"
+}
+
+check() {
+    registry
+    mpy types "$root" "$tsv" "$pdir" "$out/types" "${MUTANTS_TARGET_DIR:-$out/types}/check-target" || exit 1
 }
 
 # one BASE CRATE MODULE FN: run Verus on FN alone in the worktree; its JSON goes to BASE.json, its stderr to BASE.log.
@@ -62,7 +69,7 @@ one() {
     vf=$("$root/scripts/verus-features.sh" "$2") || { echo "verus-features.sh $2 failed" > "$1.log"; : > "$1.json"; return 0; }
     # a method (Type::m) matches by its end, so a budgeted twin Type::m_b is no second match; a free fn is a unique substring
     case $4 in *::*) vfn="*$4" ;; *) vfn=$4 ;; esac
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $vf is a word list
     (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$vfn" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
@@ -74,7 +81,7 @@ deps() {
     for d in $(printf '%s\n' "$2" | tr ',' ' '); do
         (cd "$wt" && cargo clean -q -p "$d" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.dep-$d.clean-cargo.log" 2>&1 || { echo "cargo clean -p $d failed"; return 1; }
         vf=$("$root/scripts/verus-features.sh" "$d") || return 1
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # $vf is a word list
         (cd "$wt/crates/$d" && cargo verus focus $vf -- --no-cheating --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
         mpy depok "$1.dep-$d" "$d" 2>&1 || return 1
     done
@@ -92,7 +99,7 @@ tests() {
     done
 }
 
-# worker WT ROWS RES: each row of file ROWS in worktree WT (one, deps and tests read $wt), one `<id> pass|fail <patch blob>`
+# worker WT ROWS RES: each row of file ROWS in worktree WT (one, deps and tests read $wt), one `<id> pass|fail|nocompile <patch blob>`
 # line per row appended to RES. run starts each as `mutants.sh worker ..` in its own session (setsid), as its direct child
 # (MUTANTS_RUN is run's pid): a setsid that forked would leave run waiting on the wrong pid and killing the wrong group.
 worker() {
@@ -102,8 +109,8 @@ worker() {
     tab=$(printf '\t')
     while IFS=$tab read -r id crate mod fn tst dep rx; do
         t0=$(date +%s)
-        git -C "$wt" reset -q --hard HEAD && git -C "$wt" clean -fdq -- crates || fail "cannot reset the worktree $wt"
-        why=
+        { git -C "$wt" reset -q --hard HEAD && git -C "$wt" clean -fdq -- crates; } || fail "cannot reset the worktree $wt"
+        why='' verdict=fail
         one "$out/$id.clean" "$crate" "$mod" "$fn"
         if ! why=$(mpy clean "$out/$id.clean" "$crate" "$mod" "$fn" 2>&1); then :
         elif ! why=$(tests "$out/$id.clean" "$crate" "$tst" ok); then why="unmutated: $why"
@@ -111,7 +118,10 @@ worker() {
         elif ! why=$(deps "$out/$id" "$dep"); then why="dependency: $why"
         else
             one "$out/$id" "$crate" "$mod" "$fn"
-            if ! why=$(mpy killed "$out/$id" "$crate" "$mod" "$fn" "$rx" 2>&1); then :
+            krc=0
+            why=$(mpy killed "$out/$id" "$crate" "$mod" "$fn" "$rx" 2>&1) || krc=$?
+            if [ "$krc" -eq 3 ]; then verdict=nocompile
+            elif [ "$krc" -ne 0 ]; then :
             elif ! why=$(tests "$out/$id" "$crate" "$tst" FAILED); then why="mutant: $why"
             else why=; fi
         fi
@@ -120,8 +130,8 @@ worker() {
             echo "mutants: $id: killed ($crate $mod::$fn, $(($(date +%s) - t0))s)"
             echo "$id pass $blob" >> "$3"
         else
-            echo "mutants: $id: FAILED: $why" >&2
-            echo "$id fail $blob" >> "$3"
+            echo "mutants: $id: $([ "$verdict" = fail ] && echo FAILED || echo 'DOES NOT COMPILE'): $why" >&2
+            echo "$id $verdict $blob" >> "$3"
         fi
     done < "$2"
 }
@@ -146,6 +156,7 @@ drain() {
 
 # stop (run's EXIT trap): a stopped run stops the sessions of its unreaped workers (pids) before their worktrees go, else a
 # cargo or Verus still writing in one makes its removal fail. A second signal must not cut it short.
+# shellcheck disable=SC2329 # invoked by run's EXIT trap
 stop() {
     trap '' INT TERM HUP
     for p in $pids; do kill -- "-$p" 2> /dev/null || true; done
@@ -164,7 +175,7 @@ run() {
         dest=$2
         shift 2
     fi
-    check > /dev/null
+    registry > /dev/null
     st=$(git -C "$root" status --porcelain -- crates tools/mutants tools/mutants.tsv tools/mutants.py tools/verus-pin.txt scripts/mutants.sh) || fail "git status failed"
     [ -z "$st" ] || fail "crates/, the registry or the mutants tools have uncommitted changes; the run uses HEAD, so commit first"
     # VERUS_HOME is env-overridable and a missing one falls back to PATH; tools/mutants.py checks each JSON's verus object too
@@ -183,7 +194,7 @@ run() {
     parent=$(dirname "$common")/.worktrees
     mkdir -p "$parent"
     rev=$(git -C "$root" rev-parse HEAD) || fail "git rev-parse HEAD failed"
-    wts= pids=
+    wts='' pids=''
     trap stop EXIT
     trap 'exit 1' INT TERM HUP
     # MUTANTS_JOBS workers (default 4), each with its own worktree of one HEAD and its own target dir, take every
@@ -285,12 +296,14 @@ rekey() {
     bad=0 n=0
     for p in "$root"/tools/mutants/*.patch; do
         e=$(git -C "$root" apply --check -v "$p" 2>&1) || { echo "mutants.sh rekey: $(basename "$p") does not apply; regenerate it by hand" >&2; bad=1; continue; }
-        printf '%s\n' "$e" | grep -qiE 'offset|fuzz' || continue
+        case $e in *[Oo]ffset* | *[Ff]uzz*) ;; *) continue ;; esac
         fs=$(sed -n 's|^+++ b/||p' "$p")  # every file the patch touches (paths carry no spaces)
         for f in $fs; do cp "$root/$f" "$root/$f.rekey"; done
         # diff against the files as they were before the patch (a temporary index holding them), not against HEAD's copy
         idx=$(mktemp) && cp "$(git -C "$root" rev-parse --git-path index)" "$idx"
+        # shellcheck disable=SC2086 # $fs is a list of paths without spaces
         GIT_INDEX_FILE=$idx git -C "$root" add -- $fs
+        # shellcheck disable=SC2086 # as above
         git -C "$root" apply "$p" && GIT_INDEX_FILE=$idx git -C "$root" diff -- $fs > "$p.new"
         rm -f "$idx"
         for f in $fs; do mv "$root/$f.rekey" "$root/$f"; done
@@ -307,11 +320,12 @@ rekey() {
 {
     case ${1:-} in
     check) check ;;
+    registry) registry ;;
     run) shift; run "$@" ;;
     worker) [ $# -eq 4 ] || fail "usage: mutants.sh worker WT ROWS RES (run's own)"; shift; worker "$@" ;;
     verify) verify ;;
     rekey) rekey ;;
-    *) fail "usage: mutants.sh check | rekey | run [--out FILE] [id..] | verify" ;;
+    *) fail "usage: mutants.sh check | registry | rekey | run [--out FILE] [id..] | verify" ;;
     esac
     exit
 }

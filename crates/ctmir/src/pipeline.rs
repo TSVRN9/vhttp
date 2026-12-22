@@ -9,10 +9,13 @@
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
-//!   `lemma_entry_premises`).
+//!   `lemma_entry_premises`), every run on more fuel than that returns, panics or gets stuck (`total_mir`,
+//!   `crate::total`), and a run gets stuck only if it met UB (`crate::typed_x::stuck_ub`).
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
+#[cfg(verus_keep_ghost)]
+use crate::schema_fun::{dump_crate, lemma_dump_crate};
 #[allow(unused_imports)]
 use crate::json::*;
 use crate::lower::{FnInfo, Reject};
@@ -85,14 +88,14 @@ pub open spec fn ct_runs(lab: Seq<bool>, r1: Res, r2: Res) -> bool {
     r1 is Some && r2 is Some ==> ct_out(lab, r1->Some_0, r2->Some_0)
 }
 
-/// **CT over MIR**: two completed runs of `insts[i]` from the same fuel, on well-typed arguments
+/// **CT over MIR**: two completed runs of `insts[i]`, each from its own fuel, on well-typed arguments
 /// that agree on `lab`'s public parameters, leak the same trace, take the same steps and agree on
 /// `lab`'s public outputs, or their traces first differ at two different declassify events.
 pub open spec fn ct_mir(m: MirCrate, cp: CallPolicy, i: nat, lab: Seq<bool>) -> bool {
-    forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, fuel: nat|
-        #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), fuel)]
+    forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, n1: nat, n2: nat|
+        #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), n2)]
         wt_args(m, i, a1, s1) && wt_args(m, i, a2, s2) && pub_agree(m, i, lab, a1, a2, s1, s2) ==>
-            ct_runs(lab, mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), fuel))
+            ct_runs(lab, mir_run_fn(m, cp, i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cp, i, mir_entry(m, i, a2, s2), n2))
 }
 
 /// **Cost over MIR**: every completed run of `insts[i]` on well-typed arguments takes at most
@@ -101,6 +104,20 @@ pub open spec fn cost_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool 
     forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, args, slots), fuel)]
         wt_args(m, i, args, slots) ==>
             (mir_run_fn(m, cp, i, mir_entry(m, i, args, slots), fuel) matches Some((f, t, n)) ==> n <= poly_val(mir_entry(m, i, args, slots), b))
+}
+
+/// **Termination over MIR**: a run of `insts[i]` on well-typed arguments, on more fuel than `b`'s value at its entry
+/// frame, returns, panics or gets stuck (`Out::Stuck`): it neither runs out of fuel nor leaves the subset, so `cost_mir`
+/// is not vacuous for want of a completed run except by a panic or a stuck state.
+pub open spec fn total_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool {
+    forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) && poly_val(mir_entry(m, i, args, slots), b) < fuel
+        ==> #[trigger] run_ends(m, cp, i, args, slots, fuel)
+}
+
+/// The run of `insts[i]` from its entry frame at `fuel` returns, panics or gets stuck.
+pub open spec fn run_ends(m: MirCrate, cp: CallPolicy, i: nat, args: Seq<Val>, slots: Seq<Val>, fuel: nat) -> bool {
+    let o = mir_run(m, cp, i, mir_entry(m, i, args, slots), fuel);
+    o is Done || o is Panic || o is Stuck
 }
 
 /// **Relative cost over MIR** (design §6.3, Task 16 F2): every completed run of `insts[i]` on well-typed arguments takes
@@ -279,11 +296,11 @@ pub open spec fn secrets_in(dec: Option<Option<Seq<bool>>>, lab: Seq<bool>) -> b
 
 /// What a `bounded ..` line claims: it is `bounded <path> deg=<d> steps <= <text>` for a root
 /// `insts[i]` and a bound `b` with `<text> == poly_text_spec(b)` in the root's parameter names,
-/// `<d> == deg_spec(b)`, and the cost theorem holds.
+/// `<d> == deg_spec(b)`, the cost and termination theorems hold, and a run gets stuck only by UB (`stuck_ub`).
 pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
     exists|path: Seq<u8>, i: nat, b: Poly| #![trigger root_of(m, path, i), cost_mir(m, cpol(pol), i, b)]
-        root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b)
-        && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
+        root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b) && total_mir(m, cpol(pol), i, b)
+        && crate::typed_x::stuck_ub(m, cpol(pol), i) && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
 }
 
 /// A line's first word is one of the report's: `root`, `bounded`, `reject`, `checked`,
@@ -330,9 +347,8 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 /// **The report is sound.**
 /// - The dump is `print(j)` of a JSON value `j`, and `j` is the only one: any `j2` that prints
 ///   the dump is `j` up to views (`jeq`; `print` is injective, `json_inj::theorem_print_injective`).
-/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`. `decode_crate` is *not* proved
-///   functional: the claims are about the crate the pipeline decoded, which a TRUSTED row (Task 9)
-///   takes to be the one the schema mirror spec gives.
+/// - `j` decodes (by the schema spec `decode_crate`) to crate `m`, and `m` is the only one: any crate that a value
+///   printing the dump decodes to is `m` up to views (`dump_crate`; `schema_fun::theorem_dump_crate`).
 /// - The manifests say policy `pol` (`policy_of`, determined by the bytes).
 /// - The report is a sequence of lines, each `line_ok`. A line holds no `\n` before its last byte,
 ///   so the lines are the report's `\n`-terminated pieces. A `declassify` line occurs once, so each declassify
@@ -342,7 +358,7 @@ pub open spec fn line_ok(m: MirCrate, pol: Policy, l: Seq<u8>, lines: Seq<Seq<u8
 pub open spec fn report_sound(dump: Seq<u8>, manifests: Seq<Vec<u8>>, mode: Mode, out: Seq<u8>) -> bool {
     exists|j: Json, m: MirCrate, pol: Policy, lines: Seq<Seq<u8>>|
         print(j) == dump && (forall|j2: Json| #[trigger] print(j2) == dump ==> jeq(j2, j))
-        && decode_crate(j, m) && policy_of(views(manifests), pol) && out == lines.flatten()
+        && decode_crate(j, m) && dump_crate(dump, m) && policy_of(views(manifests), pol) && out == lines.flatten()
         && forall|k: int| 0 <= k < lines.len() ==> line_ok(m, pol, #[trigger] lines[k], lines)
         && decl_once(lines)
 }
@@ -420,10 +436,27 @@ pub proof fn theorem_ct_mir(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Progr
     let i = infos[0].inst as nat;
     let lab = ls[0].locals@;
     lemma_root_shape(m, pol, root, p, infos);
-    assert forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, fuel: nat|
+    assert forall|a1: Seq<Val>, a2: Seq<Val>, s1: Seq<Val>, s2: Seq<Val>, n1: nat, n2: nat|
         wt_args(m, i, a1, s1) && wt_args(m, i, a2, s2) && pub_agree(m, i, lab, a1, a2, s1, s2) implies
-            #[trigger] ct_runs(lab, mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a1, s1), fuel), mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a2, s2), fuel)) by {
-        lemma_ct_pair(m, pol, root, p, infos, ls, a1, a2, s1, s2, fuel);
+            #[trigger] ct_runs(lab, mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a1, s1), n1), mir_run_fn(m, cpol(pol), i, mir_entry(m, i, a2, s2), n2)) by {
+        let n = if n1 <= n2 { n2 } else { n1 };
+        lemma_ct_pair(m, pol, root, p, infos, ls, a1, a2, s1, s2, n);
+        lemma_ct_fuels(m, cpol(pol), i, lab, mir_entry(m, i, a1, s1), mir_entry(m, i, a2, s2), n1, n2, n);
+    }
+}
+
+/// `ct_runs` at a common fuel gives it at any two smaller ones: a completed run is the same run on more fuel.
+proof fn lemma_ct_fuels(m: MirCrate, cp: CallPolicy, i: nat, lab: Seq<bool>, e1: Frame, e2: Frame, n1: nat, n2: nat, n: nat)
+    requires n1 <= n, n2 <= n, ct_runs(lab, mir_run_fn(m, cp, i, e1, n), mir_run_fn(m, cp, i, e2, n)),
+    ensures ct_runs(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2)),
+{
+    hide(mir_run_fn);
+    hide(ct_runs);
+    if mir_run_fn(m, cp, i, e1, n1) is Some && mir_run_fn(m, cp, i, e2, n2) is Some {
+        crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e1, n1, n);
+        crate::fuel::lemma_mir_run_fn_fuel(m, cp, i, e2, n2, n);
+    } else {
+        lemma_ct_none(lab, mir_run_fn(m, cp, i, e1, n1), mir_run_fn(m, cp, i, e2, n2));
     }
 }
 
@@ -597,16 +630,25 @@ proof fn lemma_cost_run(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, 
         theorem_sim(m, pol, root, p, infos, 0, args, slots, fuel);
         lemma_entry_premises(m, pol, root, p, infos, 0, args, slots);
         ctcore::cost::theorem_cost(p, ls, certs, sums, 0, args, slots, fuel, b);
-        let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
-        lemma_entry(m, pol, ords(infos), i, p, 0, rs[0], args, slots);
-        let fm = mir_entry(m, i, args, slots);
-        let fc = ctcore::sem::init_entry(p, 0, args, slots);
-        let bm = inst_body(m, i)->Some_0;
-        assert forall|x: nat| #[trigger] nth(fm.locals, x) == nth(fc.locals, x) by {
-            if x < fm.locals.len() { assert(fm.locals[x as int] == fc.locals[x as int]); }
-        }
-        lemma_monos_same(fm, fc, b.monos@);
+        lemma_entry_poly(m, pol, root, p, infos, b, args, slots);
     }
+}
+
+/// `b`'s value at the root's MIR entry frame is its value at core's.
+pub proof fn lemma_entry_poly(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, b: Poly, args: Seq<Val>, slots: Seq<Val>)
+    requires lowers(m, pol, root, p, infos), wt_args(m, infos[0].inst as nat, args, slots),
+    ensures poly_val(mir_entry(m, infos[0].inst as nat, args, slots), b) == poly_val(ctcore::sem::init_entry(p, 0, args, slots), b),
+{
+    let i = infos[0].inst as nat;
+    let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
+    lemma_entry(m, pol, ords(infos), i, p, 0, rs[0], args, slots);
+    let fm = mir_entry(m, i, args, slots);
+    let fc = ctcore::sem::init_entry(p, 0, args, slots);
+    let bm = inst_body(m, i)->Some_0;
+    assert forall|x: nat| #[trigger] nth(fm.locals, x) == nth(fc.locals, x) by {
+        if x < fm.locals.len() { assert(fm.locals[x as int] == fc.locals[x as int]); }
+    }
+    lemma_monos_same(fm, fc, b.monos@);
 }
 
 // ------------------------------------------------------------------ the report's lines, exec
@@ -1365,8 +1407,8 @@ fn none_line(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, acc: &mut Vec
 }
 
 /// One cost root's line. `Err` is a hard error: no fn for the root, an ambiguous key, or no reason.
-fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>) -> (res: Result<(), Vec<u8>>)
-    requires acc_ok(*m, *pol, old(acc)@),
+fn cost_root(m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut Vec<Vec<u8>>) -> (res: Result<(), Vec<u8>>)
+    requires tabs_ok(*m, *tb), acc_ok(*m, *pol, old(acc)@),
     ensures res is Ok ==> acc_ok(*m, *pol, final(acc)@),
 {
     let (p, infos) = match lower(m, pol, r.as_slice(), keys) {
@@ -1399,9 +1441,11 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
     let (sums, _certs, whys) = ctcore::analyze(&p);
     if sums.len() > 0 {
         if let Some(poly) = &sums[0] {
+            if !crate::typed_x::typed_root(m, tb, pol, &infos, Ghost(r@), Ghost(p)) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"MirNotTyped"); }
             proof {
                 lemma_root_claim(*m, *pol, r@, p, infos@, _ls@);
                 theorem_cost_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
+                crate::total::theorem_total_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
             }
             let ghost i = infos@[0].inst as nat;
             let mut l = Vec::new();
@@ -1425,6 +1469,7 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
                 assert(l@.subrange(0, 8) =~= b"bounded "@);
                 assert(line_kind(l@));
                 assert(l@.drop_last() =~= body);
+                assert(cost_mir(*m, cpol(*pol), i, *poly) && total_mir(*m, cpol(*pol), i, *poly));
                 assert(bounded_ok(*m, *pol, l@));
                 lemma_acc_mono(*m, *pol, acc@, l);
             }
@@ -2149,7 +2194,13 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
 /// distinct, as the old driver's, except in selftest mode, which keeps one line per vector in file
 /// order; the ensures does not state the order.)
 pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Result<Vec<u8>, Vec<u8>>)
-    ensures r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
+    ensures
+        r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
+        // a relative-cost run leaves no budgeted item out
+        r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
+            #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
+            print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
+                && crate::budget_cover::budget_covered(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
@@ -2184,24 +2235,28 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             if !any { return Err(cat(b"no manifest root for analysed crate ", m.crate_name.as_slice())); }
         },
         Mode::Cost => {
+            let tb = match tabs(&m) { Some(t) => t, None => return Err(cat(b"dump: a table id past ID_CAP", b"")) };
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
-                invariant acc_ok(m, pol, acc@),
+                invariant acc_ok(m, pol, acc@), tabs_ok(m, tb),
                 decreases pol.cost_roots.len() - k,
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) {
-                    cost_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
+                    cost_root(&m, &tb, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;
             }
         },
         Mode::CostRel => {
+            if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
+                return Err(cat(b"a fn that takes the Budget is no cost-root: ", m.insts[q].key.as_slice()));
+            }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
                 invariant acc_ok(m, pol, acc@),
                 decreases pol.cost_roots.len() - k,
             {
-                if has_prefix_root(&pol.cost_roots[k], &m.crate_name) {
+                if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
                     cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;
@@ -2231,6 +2286,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
                     crate::json_inj::theorem_print_injective(j2, jj);
                 }
+                lemma_dump_crate(jj, m);
                 assert(report_sound(dump@, manifests@, *mode, out@));
             }
             return Ok(out);
@@ -2277,6 +2333,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         assert forall|j2: Json| #[trigger] print(j2) == dump@ implies jeq(j2, jj) by {
             crate::json_inj::theorem_print_injective(j2, jj);
         }
+        lemma_dump_crate(jj, m);
         assert(report_sound(dump@, manifests@, *mode, out@));
     }
     Ok(out)

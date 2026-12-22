@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index 9f58d712..c033ccd4 100644
+index 7937c9fd..3e870c97 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
-@@ -126,7 +126,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
+@@ -141,7 +141,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
          && tp.active_connection_id_limit <= PEER_CID_CAP && tp.disable_active_migration
          && tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW
          && tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW

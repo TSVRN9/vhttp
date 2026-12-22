@@ -2,6 +2,10 @@
 //! receive.rs, ops.rs, pump.rs), which carries the trait's exact signature and ensures.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use quic::api::p4d::{H3sKpApi};
+#[allow(unused_imports)]
+use super::kp::*;
 
 use super::*;
 use crate::api::*;
@@ -20,7 +24,7 @@ use tls::config::ServerConfig;
 
 verus! {
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> for QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for QuicServerG<'a, C, T, H, S> {
     open spec fn view(&self) -> SpecQuicServer {
         QuicServerG::<'a, C, T, H, S>::view(self)
     }

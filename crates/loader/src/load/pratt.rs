@@ -2119,12 +2119,16 @@ fn lucas_factors(
             f0 <= k < f1 ==> factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), #[trigger] fview(fs@)[k])),
         r.1@ == c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
 {
+    hide(factor_ok);
+    hide(c_lucas_step);
+    hide(shape);
+    hide(nodes_view);
     let ghost mut work: nat = 0;
     let ghost sh = shape(ns@, fs@, nf);
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let mut ok = true;
     let mut k = f0;
-    proof {
+    assert(ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int)) by {
         reveal(factors_ok_to);
     }
     while k < f1
@@ -2155,7 +2159,7 @@ fn lucas_factors(
         }
         k += 1;
     }
-    proof {
+    assert(ok == (forall|j: int| f0 <= j < f1 ==> factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]))) by {
         reveal(factors_ok_to);
     }
     (ok, Ghost(work))
@@ -2374,6 +2378,11 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         r.0 == nodes_ok(nodes_view(ns@, fs@, nf@)),
         r.1@ == c_check_nodes(shape(ns@, fs@, nf@)),
 {
+    hide(node_ok);
+    hide(nodes_ok);
+    hide(c_check_node);
+    hide(shape);
+    hide(nodes_view);
     let ghost mut work: nat = 0;
     let ghost sh = shape(ns@, fs@, nf@);
     let ghost sv = nodes_view(ns@, fs@, nf@);
@@ -2381,11 +2390,15 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
     let mut i: usize = 0;
     proof {
         lemma_ok_upto_ends(sv);
+        assert(sv.len() == ns@.len()) by {
+            reveal(nodes_view);
+        }
     }
     while i < ns.len()
         invariant
             layout_wf(ns@, fs@, nf@),
             sv == nodes_view(ns@, fs@, nf@),
+            sv.len() == ns@.len(),
             i <= ns@.len(),
             ok == ok_upto(sv, i as int),
             sh == shape(ns@, fs@, nf@),
@@ -2401,7 +2414,6 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         i += 1;
     }
     proof {
-        assert(sv.len() == ns@.len());
         lemma_ok_upto_ends(sv);
         lemma_shape_q_len(ns@, fs@, nf@);
     }

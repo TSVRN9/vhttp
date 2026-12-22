@@ -12,6 +12,7 @@ use crate::codes::*;
 use crate::pl::*;
 use crypto::hkdf::*;
 use crypto::bytes::copy_at;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -193,23 +194,10 @@ pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -
         r.0@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
         r.1@ <= c_expand_label(label@.len(), context@.len(), 32) + 32,
 {
-    let (v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32);
-    let vs = v.as_slice();
-    let mut r = [0u8; 32];
-    let mut i: usize = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            v@.len() == 32,
-            vs@ == v@,
-            forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
-        decreases 32 - i,
-    {
-        r[i] = vs[i];
-        i += 1;
-    }
-    assert(r@ =~= v@);
-    (r, Ghost(we + 32))
+    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32);
+    let (r, Ghost(wt)) = take32(&mut v);
+    assert(v@ == zeroed(32));
+    (r, Ghost(we + wt))
 }
 
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]

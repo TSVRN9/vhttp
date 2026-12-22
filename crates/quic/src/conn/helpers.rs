@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
@@ -291,6 +291,7 @@ pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
         disable_active_migration: t.disable_active_migration,
         active_connection_id_limit: t.active_connection_id_limit,
         initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
+        retry_source_connection_id: copy_opt(&t.retry_source_connection_id),
     }
 }
 
@@ -484,30 +485,6 @@ pub open spec fn rec_frames(s: Seq<SentPacket>) -> nat
     }
 }
 
-pub proof fn lemma_rec_frames_take(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i < s.len(),
-    ensures
-        rec_frames(s.take(i + 1)) == rec_frames(s.take(i)) + s[i].frames@.len(),
-{
-    assert(s.take(i + 1).drop_last() =~= s.take(i));
-}
-
-pub proof fn lemma_rec_frames_le(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i <= s.len(),
-    ensures
-        rec_frames(s.take(i)) <= rec_frames(s),
-    decreases s.len() - i,
-{
-    if i == s.len() {
-        assert(s.take(i) =~= s);
-    } else {
-        lemma_rec_frames_take(s, i);
-        lemma_rec_frames_le(s, i + 1);
-    }
-}
-
 /// Before a call in an ACK loop: what is left covers its `f` worker calls and its removal room.
 pub proof fn lemma_ack_room(b0: nat, u0: nat, n_old: nat, n0: nat, cg: nat, cp: nat, tot: nat, p: nat, f: nat)
     requires
@@ -678,6 +655,11 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
+/// What follows a packet's frames (`after_frames_b`): the new burst allowance and at most the Initial discard.
+pub open spec fn c_after() -> nat {
+    crate::api::cost::x_rec(0) + c_disc()
+}
+
 /// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
@@ -699,7 +681,7 @@ pub open spec fn c_tx_com() -> nat {
         + crate::api::cost::x_rec(0)
 }
 
-/// One packet of space `k`: collected, then recorded.
+/// One packet of space `k`: collected, and recorded once its datagram is padded.
 pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     c_tx_col(k) + c_tx_com()
 }
@@ -707,6 +689,21 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
 /// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most.
 pub open spec fn c_tx_pkts() -> nat {
     c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+}
+
+/// The windows of the paths owed a PATH frame, each read once (`choose_path`).
+pub open spec fn c_paths() -> nat {
+    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+}
+
+/// One datagram: a path datagram, or one of data once no path datagram fits.
+pub open spec fn c_tx_one() -> nat {
+    c_paths() + c_tx_pkts()
+}
+
+/// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
+pub open spec fn c_tx_cols() -> nat {
+    c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake) + c_tx_col(PacketKind::OneRtt)
 }
 
 /// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record evicted as lost (`RecSpaces::evict_b`) and
@@ -728,7 +725,7 @@ pub open spec fn c_free() -> nat {
 
 /// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets.
 pub open spec fn c_tx() -> nat {
-    c_free() + c_tx_pkts()
+    c_free() + c_tx_one()
 }
 
 /// The record's part as a number.

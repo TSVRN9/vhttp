@@ -3,10 +3,11 @@
 //! No exporter or resumption secret is derived.
 //
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.5
+//= type=exception
+//= reason=Vacuous: no exporter is offered; QUIC (RFC 9001) uses none
 //# Implementations MUST use the
 //# exporter_master_secret unless explicitly specified by the
 //# application.
-// vacuous: no exporter is offered; QUIC (RFC 9001) uses none
 //
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.5
 //= type=exception
@@ -49,6 +50,7 @@
 //                 +-----> Derive-Secret(., "s ap traffic", ClientHello...server Finished)
 // "0" is "the 0-value consisting of a string of Hash.length bytes set to zeros".
 use byteq::capvec::CapVec;
+use byteq::wipe::*;
 use crate::codes::*;
 use crate::hkdf_label::*;
 use crypto::hkdf::*;
@@ -152,17 +154,6 @@ fn zeros() -> (r: [u8; 32])
     r
 }
 
-/// RFC 8446 §6's "forget" for a 32-byte secret: every byte overwritten with zero before the buffer is dropped (tr-43).
-/// That the zeros survive the optimiser (a dead store before a drop) is the CPU/compiler premise, not stated here.
-#[ct::secret(a)]
-pub fn wipe32(a: &mut [u8; 32])
-    ensures
-        final(a)@ == zeros32(),
-{
-    *a = [0u8; 32];
-    assert(a@ =~= zeros32());
-}
-
 /// `th` is Transcript-Hash(ClientHello...ServerHello).
 #[ct::secret(ecdhe)] #[ct::public(th)]
 pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
@@ -179,6 +170,7 @@ pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
     let server = derive_secret(&hs, &LABEL_S_HS, th);
     wipe32(&mut early);
     wipe32(&mut salt);
+    assert(early@ == zeroed(32) && salt@ == zeroed(32));
     HsSecrets { hs, client, server }
 }
 
@@ -191,6 +183,7 @@ pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
     let mut salt = derived(hs);
     let r = hkdf_extract(salt.as_slice(), z.as_slice());
     wipe32(&mut salt);
+    assert(salt@ == zeroed(32));
     r
 }
 
@@ -223,6 +216,7 @@ pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
     let mut k = finished_key(base);
     let r = hmac_sha256(k.as_slice(), th.as_slice());
     wipe32(&mut k);
+    assert(k@ == zeroed(32));
     r
 }
 

@@ -11,7 +11,7 @@ translate-crate vest_lib
 ghost vest_lib::prelude::Ghost::assume_new_fallback
 # CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
 # protection (RFC 9001 §9.5) and reset-token compares (RFC 9000 §10.3.1). scripts/ct-check.sh checks each crate's
-# roots in a run of its own (ct-lib.sh roots_for), with the label lines of the crates it calls (ct-lib.sh ct_labels);
+# roots in a run of its own (ctmir::claim), with the label lines of the crates it calls (ct-lib.sh ct_labels);
 # crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
 translate-crate crypto
 translate-crate tls
@@ -25,11 +25,22 @@ root tls::schedule::finished_key
 root tls::schedule::verify_data
 root quictls::keys::packet_keys
 root quictls::keys::initial_keys
+# quictls's key handling on the budget: a level's pair as `QuicServerG` installs it, and the key update's secret and keys.
+root quictls::keys::packet_keys_b
+root quictls::keys::initial_keys_b
+root quictls::keys::key_pair_b
+root quictls::keys::next_secret
+root quictls::keys::next_keys
 root quic::pkt_ct::seal_ct
 root quic::pkt_ct::open_ct
-root quic::pn::pn_len_sel
+# The packet number length sent is 4 bytes, a constant (RFC 9001 §9.5): whether they cover the range, and the padding to a
+# minimum span.
+root quic::pn::pn_fits
+root quic::pn::pad_to
 root quic::cid::reset_scan
 root quic::route::ct_eq_token
+# the Retry token's MAC compare (RFC 9000 §8.1.4): the MAC and the token's bytes secret
+root quic::admission::mac_eq
 # shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq
 # secret, the certificate's shape (node count, octet lengths, each node's factor range) public. shell is the dumped
 # crate of its run; it calls crypto::rsa::rsasp1 (crypto's labels, ct-lib.sh ct_labels).

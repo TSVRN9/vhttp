@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -112,9 +112,10 @@ impl SpecConn {
         self.paths.paths.path(self.paths.paths.active_spec()).dcid->0
     }
 
-    /// Sending on the handshake path is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then).
+    /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
+    /// `api_spec::p6::amp_blocked_active`).
     pub closed spec fn v_amp_blocked_spec(&self) -> bool {
-        !(self.paths.paths.state_spec(self.hs.hs_path) is Validated) && self.paths.paths.budget_spec(self.hs.hs_path) == 0
+        !(self.paths.paths.state_spec(self.paths.paths.active_spec()) is Validated) && self.paths.paths.budget_spec(self.paths.paths.active_spec()) == 0
     }
 
     /// Path `q`'s amplification trace: its receives, sends and validation, in order (§8.1).
@@ -125,6 +126,36 @@ impl SpecConn {
     /// How many bytes path `q` may be sent.
     pub closed spec fn v_budget_at(&self, q: PathId) -> u64 {
         self.paths.paths.budget_spec(q)
+    }
+
+    /// The burst gate's wake-up (RFC 9002 §7.7): while the burst limit leaves an Open connection no room for a packet, a
+    /// record is in flight in a live space and `r` is armed no later than its deadline, where `on_timeout` opens a new
+    /// allowance. Two exceptions, each with its own event: the client's next bytes (§8.1 blocks every send), or a probe
+    /// owed, which the limit does not gate and the next `poll_transmit` sends.
+    pub open spec fn v_burst_armed(&self, r: Option<u64>) -> bool {
+        self.v_phase_spec() is Open && self.v_burst_live() && (self.rs matches Some(v) && crate::api::recovery::burst_spent(v))
+            ==> exists|k: PacketKind| #[trigger] self.v_live(k) && crate::api::recovery::rec_flight(self.rs->0, k)
+                && ((r is Some && r->0 <= self.v_rec_deadline(k)) || self.v_probe_owed_spec(k) || self.v_amp_blocked_spec())
+    }
+
+    /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
+    /// packet, a record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
+    /// is not Open sends nothing the limit gates.
+    pub open spec fn v_burst_live(&self) -> bool {
+        self.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
+    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
+        let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
+            o.rs->0.burst_sent
+        } else {
+            0
+        })
     }
 
     /// §8.2.1 at the send: every PATH_CHALLENGE in `d` carries the data `self` owed on `d`'s path,
@@ -314,6 +345,7 @@ impl SpecConn {
         &&& self.crypto.crx_h == o.crypto.crx_h
         &&& self.crypto.crx_1 == o.crypto.crx_1
         &&& self.live.complete == o.live.complete
+        &&& self.hs.hs_dl == o.hs.hs_dl
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
@@ -357,6 +389,16 @@ impl SpecConn {
     /// A closed connection's streams, until the teardown reaps them (`drop_dead`).
     pub closed spec fn v_dead_view(&self) -> Option<DeadStreams> {
         self.streams.dead
+    }
+
+    /// A deadline that ends the connection has passed at `t`: the idle timeout (§10.1), the handshake's (`hs_dl`) while
+    /// it is not complete, or the closing or draining period's end (§10.2).
+    pub closed spec fn v_deadline_passed(&self, t: u64) -> bool {
+        match self.lc.lc.phase_spec() {
+            Phase::Open => (self.v_idle_term() is Some && t >= self.v_idle_term()->0) || (!self.live.complete && t >= self.hs.hs_dl),
+            Phase::Closing | Phase::Draining => self.lc.lc.deadline_spec() is Some && t >= self.lc.lc.deadline_spec()->0,
+            Phase::Closed => false,
+        }
     }
 
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
@@ -413,12 +455,26 @@ impl SpecConn {
         }
     }
 
+    /// The handshake's deadline, `hs_deadline` of the accept time, for the connection's life.
+    pub closed spec fn v_hs_dl_spec(&self) -> u64 {
+        self.hs.hs_dl
+    }
+
     /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids == o.hs.ids
         &&& self.hs.peer_tp == o.hs.peer_tp
         &&& self.streams.streams is Some <==> o.streams.streams is Some
+    }
+
+    /// When the handshake must have completed; none once it has.
+    pub closed spec fn v_hs_term(&self) -> Option<u64> {
+        if self.live.complete {
+            None
+        } else {
+            Some(self.hs.hs_dl)
+        }
     }
 
     /// §10.1's deadline: `effective_idle_us` after `idle.last`.
@@ -517,6 +573,11 @@ impl SpecConn {
 
     pub closed spec fn v_phase_spec(&self) -> Phase {
         self.lc.lc.phase_spec()
+    }
+
+    /// The datagrams `poll_transmit` may still return before anything else happens to the connection.
+    pub closed spec fn v_poll_left(&self) -> nat {
+        rec_left(self.rs->0) + acks_left(self.spaces.recv_i, self.spaces.recv_h, self.spaces.recv_1) + one_if(self.lc.lc.close_left())
     }
 
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames`: each counts as sent,
@@ -652,30 +713,16 @@ impl SpecConn {
         reset_match(self.cids.peer_cids.entries(), tail)
     }
 
-    /// P12 (§8.2.2): every PATH_RESPONSE in `d` is the oldest response `o` owed on `d`'s path, now
+    /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.
     pub closed spec fn v_responses_echoed(&self, o: SpecConn, d: SpecOutDatagram) -> bool {
-        &&& one_response_at_most(d)
-        &&& forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathResponse(
-                x,
-            ) ==> {
-                let a = o.paths.paths.path(d.path);
-                let b = self.paths.paths.path(d.path);
-                &&& a.responses.len() > 0
-                &&& x == a.responses[0]@
-                &&& b.responses == a.responses.drop_first()
-                &&& b.responses_taken == a.responses_taken.push(a.responses[0])
-            })
+        responses_from(o.paths.paths.path(d.path), self.paths.paths.path(d.path), d)
     }
 
     /// The frame room `room_for` gives a packet of space `k` in `left` bytes.
     pub closed spec fn v_room_spec(&self, k: PacketKind, left: nat) -> Option<nat> {
-        let pn = self.v_sent(k).next_pn_spec();
-        let la = self.v_sent(k).largest_acked_spec();
-        let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
-        let need = self.v_header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
+        let need = self.v_header_bytes_spec(k) + 4 + AEAD_TAG_LEN + 3;
         if left < need { None } else { Some((left - need) as nat) }
     }
 
@@ -797,9 +844,19 @@ impl SpecConn {
         // §10.1.
         &&& o.lc.lc.phase_spec() is Open && o.v_idle_term() is Some && now >= o.v_idle_term()->0 ==> !(
         self.lc.lc.phase_spec() is Open)
+        // An unfinished handshake ends at its deadline, whatever the client sent meanwhile.
+        &&& o.lc.lc.phase_spec() is Open && !o.live.complete && now >= o.hs.hs_dl ==> self.lc.lc.phase_spec() is Closed
         // §10.2.
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
+        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
+        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
+            && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
+        // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
+        // revert to.
+        &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
+            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
+            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
     }
 
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that
@@ -808,6 +865,7 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
+                &&& covers(r, self.v_hs_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
@@ -833,6 +891,7 @@ impl SpecConn {
         match self.lc.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
+                &&& later(self.v_hs_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(

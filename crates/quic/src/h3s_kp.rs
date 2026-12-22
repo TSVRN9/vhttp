@@ -1,0 +1,230 @@
+//! `impl H3sKpApi for H3ServerG<C, H>` (fill P4D-H3SKP): the glue's pipeline with the 1-RTT key phase (RFC 9001 §6).
+//! `receive_kp` and `refeed_kp` are h3s_rx.rs's `receive` and `refeed` with the datagram opened by
+//! `protect_kp::open_datagram_kp_b`; the connection's half (`receive_rx`, `refeed_rx`) is shared.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::aead::{KeyPair, PacketKeys};
+use crate::api::conn::ConnApi;
+use crate::api::cost::*;
+use crate::api::p4d::*;
+use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_vocab::*;
+use crate::api_spec::h3s_compose::*;
+use crate::api_spec::p4d::*;
+use crate::api_spec::p4d_pipe::*;
+use crate::conn::RAND_LEN;
+#[cfg(verus_keep_ghost)]
+use crate::crypto_count::{plains_crypto, plains_load};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+use crate::datagram::{OutDatagram, PathId};
+use crate::h3_server_api::*;
+use crate::h3s_glue::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_rx::lemma_rx_fits;
+use crate::h3s_rx::{one_rtt_only, refeed_gate};
+use crate::header::*;
+use crate::key_phase::KeyPhase;
+use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::pipe_step::*;
+use crate::pipeline::gate_keys;
+#[cfg(verus_keep_ghost)]
+use crate::pipeline::rx_keys;
+use crate::protect::*;
+use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b};
+use crate::tp::TransportParams;
+use byteq::budget::Budget;
+use byteq::capvec::CapVec;
+use h3::api::H3Api;
+use wire::varint::VARINT_MAX;
+
+verus! {
+
+/// `h3s_rx::open_gen` with the key phase: the datagram opened for the connection (`rx_of_kp`).
+fn open_gen_kp<C: ConnKpApi>(
+    conn: &C,
+    d: &[u8],
+    keys: &[Option<KeyPair>; 3],
+    kp: &mut Option<KeyPhase>,
+    f: &mut u64,
+    nn: &KeyPair,
+    now: u64,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (rx: Rx)
+    requires
+        conn.wf(),
+        opt_kp_wf(*old(kp)),
+        opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
+        // five conn reads, and the datagram's opening (AEAD-COST)
+        old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
+    ensures
+        opt_kp_wf(*final(kp)),
+        (rx@, opt_kp_view(*final(kp)), *final(f) as nat) == rx_of_kp(
+            conn.view(),
+            keys.deep_view(),
+            opt_kp_view(*old(kp)),
+            *old(f) as nat,
+            nn@,
+            d@,
+            now,
+        ),
+        plains_load(rx@.packets) <= d@.len(),
+        plains_crypto(rx@.packets) <= d@.len(),
+        d@.len() > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(rx@.packets) == 0,
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
+{
+    hide(rfc_open_datagram_kp);
+    let ghost kp0 = opt_kp_view(*kp);
+    let ghost f0 = *f as nat;
+    let largest = [
+        conn.largest_pn(PacketKind::Initial, Tracked(b)),
+        conn.largest_pn(PacketKind::Handshake, Tracked(b)),
+        conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
+    ];
+    let complete = conn.handshake_complete(Tracked(b));
+    let pto = conn.pto(Tracked(b));
+    let gk = gate_keys(keys, complete);
+    let rx = open_datagram_kp_b(d, &gk, kp, f, &largest, nn, now, pto, Tracked(b));
+    proof {
+        assert(largest@ =~= largest3(conn.view()));
+        lemma_open_datagram_kp_load(d@, gk.deep_view(), kp0, f0, largest@, nn@, now, pto);
+        lemma_open_datagram_kp_crypto(d@, gk.deep_view(), kp0, f0, largest@, nn@, now, pto);
+    }
+    rx
+}
+
+/// The accepting datagram opened once (Initial keys only, nothing received before) with its authentication failures
+/// (`accept_failed`): the walk with no key phase, which reads neither `nn` nor the times
+/// (`lemma_open_datagram_kp_none_eq`).
+pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, u64))
+    requires
+        d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
+        old(b).n() >= x_open_datagram(d@.len()),
+    ensures
+        r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
+        r.1 as nat == accept_failed(d@, keys.deep_view()),
+        forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
+{
+    hide(rfc_open_datagram_kp);
+    hide(rfc_open_datagram);
+    let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+    let nn = KeyPair { rx: z, tx: z };
+    let gk = gate_keys(keys, false);
+    let largest: [Option<u64>; 3] = [None, None, None];
+    let mut kp: Option<KeyPhase> = None;
+    let mut f: u64 = 0;
+    let rx = open_datagram_kp_b(d, &gk, &mut kp, &mut f, &largest, &nn, 0, 0, Tracked(b));
+    proof {
+        assert(largest@ =~= seq![None, None, None]);
+        lemma_open_datagram_kp_none(d@, gk.deep_view(), 0, largest@, nn@, 0, 0);
+        lemma_open_datagram_kp_none_eq(d@, gk.deep_view(), 0, largest@, nn@, 0, 0, keys.deep_view()[0]->Some_0, 0, 0);
+    }
+    (rx, f)
+}
+
+impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
+    fn accept_kp(
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        tp: &TransportParams,
+        keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<(Self, u64)>) {
+        H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b))
+    }
+
+    fn receive_kp(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        nn: &KeyPair,
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+        }
+        let ghost c0 = self.conn.view();
+        let rx = open_gen_kp(&self.conn, d, keys, kp, f, nn, now, Tracked(b));
+        proof {
+            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
+        }
+        self.receive_rx(rx, d, path, now, rand, Tracked(b));
+        proof {
+            reveal(h3s_step_receive_kp);
+        }
+    }
+
+    fn refeed_kp(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        nn: &KeyPair,
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+            reveal(h3s_step_refeed_kp);
+        }
+        let ghost c0 = self.conn.view();
+        let hdr = match refeed_gate(&self.conn, d, Tracked(b)) {
+            Some(h) => h,
+            None => return,
+        };
+        let first = match &hdr {
+            Header::Long { dcid, .. } => dcid,
+            Header::Short { dcid, .. } => dcid,
+            Header::UnsupportedVersion { dcid, .. } => dcid,
+        };
+        proof {
+            assert(first@ == header_dcid(hdr@));
+        }
+        let k1 = one_rtt_only(keys);
+        let rx = open_gen_kp(&self.conn, d, &k1, kp, f, nn, now, Tracked(b));
+        proof {
+            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
+        }
+        self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+    }
+
+    fn protect_kp(
+        d: &OutDatagram,
+        keys: &[Option<KeyPair>; 3],
+        kp: &mut Option<KeyPhase>,
+        out: &mut CapVec<u8>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        protect_datagram_kp_b(d, keys, kp, out, Tracked(b))
+    }
+
+    fn kp_inputs(&self, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<u64>, u64)) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+        }
+        let live = self.conn.handshake_complete(Tracked(b));
+        let acked = self.conn.largest_acked_1rtt(Tracked(b));
+        (live, acked, self.conn.pto(Tracked(b)))
+    }
+}
+
+} // verus!

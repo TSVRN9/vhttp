@@ -12,18 +12,6 @@ use crate::payload::*;
 
 verus! {
 
-// ACK ranges read per incoming frame (D4); older ranges are ignored and those packets later count as lost (carryover sc-cf-ack-process).
-pub const MAX_ACK_RANGES_IN: usize = 64;
-
-/// `a` acknowledges `pn` in its First ACK Range or one of the next `MAX_ACK_RANGES_IN`.
-pub open spec fn ack_contains_capped(a: SpecAck, pn: u64) -> bool {
-    exists|i: int|
-        -1 <= i < vstd::math::min(a.ranges.len() as int, MAX_ACK_RANGES_IN as int) && (#[trigger] ack_range(
-            a,
-            i,
-        )).0 <= pn <= ack_range(a, i).1
-}
-
 /// One ack-eliciting packet in flight. `frames` holds only the retransmittable frames: every
 /// frame but PADDING, PING, ACK, CONNECTION_CLOSE, PATH_CHALLENGE and PATH_RESPONSE. `size`
 /// is the packet's length on the wire (`out_packet_len`).
@@ -68,13 +56,13 @@ pub open spec fn ascending(s: Seq<SentPacket>) -> bool {
     forall|i: int, j: int| 0 <= i < j < s.len() ==> (#[trigger] s[i]).pn < (#[trigger] s[j]).pn
 }
 
-/// The records of `s` that `a` acknowledges (within the range cap), in order.
+/// The records of `s` that `a` acknowledges, in order.
 pub open spec fn acked_of(a: SpecAck, s: Seq<SentPacket>) -> Seq<SentPacket>
     decreases s.len(),
 {
     if s.len() == 0 {
         s
-    } else if ack_contains_capped(a, s.last().pn) {
+    } else if ack_contains(a, s.last().pn) {
         acked_of(a, s.drop_last()).push(s.last())
     } else {
         acked_of(a, s.drop_last())
@@ -87,7 +75,7 @@ pub open spec fn unacked_of(a: SpecAck, s: Seq<SentPacket>) -> Seq<SentPacket>
 {
     if s.len() == 0 {
         s
-    } else if ack_contains_capped(a, s.last().pn) {
+    } else if ack_contains(a, s.last().pn) {
         unacked_of(a, s.drop_last())
     } else {
         unacked_of(a, s.drop_last()).push(s.last())
@@ -177,11 +165,13 @@ pub struct SentRecord {
 }
 
 impl SentRecord {
-    /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors.
+    /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors; and only an ack-eliciting packet is
+    /// recorded (RFC 9002 §5.1: an RTT sample comes from a record; `sizes::rec_of` ties the flag to the packet).
     pub open spec fn rec_ok(&self) -> bool {
         &&& self.frames.wf()
         &&& self.frames.cap() == self.frames@.len()
         &&& self.frames@.len() <= MAX_REC_FRAMES
+        &&& self.ack_eliciting
     }
 }
 

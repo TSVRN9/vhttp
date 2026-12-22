@@ -1,10 +1,23 @@
 //! Accept.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api_spec::p10a::hs_deadline;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+
+/// How long a client has to finish the handshake (`hs_timeout_us`).
+const HS_TIMEOUT_US: u64 = 10_000_000;
+
+/// The handshake deadline of a connection accepted at `now`.
+fn hs_deadline_at(now: u64) -> (r: u64)
+    ensures
+        r == hs_deadline(now),
+{
+    crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
+}
 
 impl Connection {
 
@@ -28,8 +41,10 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
+            conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
             //# a mismatch between values received from a peer in these transport
             //# parameters and the value sent in the corresponding Destination or
@@ -71,7 +86,7 @@ impl Connection {
         proof {
             assert(paths.ids()[0] == path);
         }
-        paths.set_dcid(path, Some(first.scid.as_slice()));
+        paths.set_dcid(path, Some(first.scid.as_slice()), Ghost(true));
         // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
@@ -97,6 +112,7 @@ impl Connection {
             paths,
             lc: Lifecycle::new(),
             idle: IdleTimer::new(now),
+            hs_dl: hs_deadline_at(now),
             recv_i: RecvPns::new(PacketKind::Initial),
             recv_h: RecvPns::new(PacketKind::Handshake),
             recv_1: RecvPns::new(PacketKind::OneRtt),
@@ -165,8 +181,15 @@ impl Connection {
                 assert(c.local_cids.active_spec() =~= seq![c.local_cids.active_spec()[0]]);
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
-            assert(c.wf_amp());
+            super::sizes::lemma_sizes_ok_new(rs);
+            assert(c.wf_amp()) by {
+                reveal(crate::api_spec::p6::resp_ok);
+            }
             assert(c.wf_dcids());
+            assert(c.wf_solo()) by { reveal(parts::wf_solo); }
+            assert(c.wf_hist()) by {
+                super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
+            }
             assert(c.wf_pieces());
             assert(rs.view().cc.dom() =~= set![path]);
             assert forall|q: PathId| #[trigger] c.paths.ids().contains(q) <==> rs.view().cc.contains_key(q) by {
@@ -210,15 +233,19 @@ impl Connection {
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             // N9 (conn/cid_log.rs): the one CID issued is the draw's first; none polled; the original DCID's `Add` waits.
             r matches Some(c) ==> conn_accept_cids(first@, rand@, c.view_spec()),
+            // RFC 9002 §7.7: the first allowance is whole.
+            r matches Some(c) ==> c.burst_live(),
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));
         match r {
             Some(r) => {
                 tick(Tracked(bud), 2);
                 proof {
+                    crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);
                         if q == path {

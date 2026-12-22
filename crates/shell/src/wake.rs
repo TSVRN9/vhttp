@@ -1,0 +1,267 @@
+//! The wake contract (docs/rca/catalog.md C9), the composition of `on_timeout`, the transmit loop and `next_timeout` through
+//! the shell's units. Each connection contract is proved on its own; here they are joined over the server's view:
+//! - `timers_armed`: the timer index holds, for every slot, a `next_timeout` of its connection as it is now
+//!   (`qs_next_timeout_kp`: it covers every deadline the connection and its key phase act on), so a wait until the earliest timer sleeps
+//!   past no deadline;
+//! - `woke_ok`: a turn with a timer due runs `on_timeout` on a due slot and leaves that slot's timer later than the
+//!   turn's clock, so the wait cannot spin, unless the turn sent `MAX_POLLS` datagrams (one transmit unit sends at most
+//!   `MAX_POLL_DGRAMS`, fewer: quic's conn/poll_term.rs) or its random pool gave no fresh connection IDs (`starved`; the
+//!   next turn draws again).
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[allow(unused_imports)]
+use quic::route::ConnId;
+#[allow(unused_imports)]
+use quictls::api_spec::qs_view::SpecQuicServer;
+
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_step_transmit;
+#[cfg(verus_keep_ghost)]
+use quic::datagram::SpecOutDatagram;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::lemma_keeps_later_timers;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::{qs_aead_close, qs_initiate, qs_kp_deadline, qs_next_timeout_kp, qs_tx_kp};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_phase_spec, lemma_unfold_v_timers_later};
+#[cfg(verus_keep_ghost)]
+use quic::conn::later;
+#[allow(unused_imports)]
+use quic::datagram::PathId;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]
+use quictls::api::{qs_poll_cids_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::kp::lemma_protect_keeps;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::{respond_step, timeout_step, transmit_step};
+
+verus! {
+
+/// Slot `c`'s timer.
+pub open spec fn timer_of(s: SpecServer, c: ConnId) -> Option<u64> {
+    if s.timers.contains_key(c) {
+        Some(s.timers[c])
+    } else {
+        None
+    }
+}
+
+/// Slot `c`'s timer is its connection's `next_timeout`.
+pub open spec fn armed(s: SpecServer, c: ConnId) -> bool {
+    qs_next_timeout_kp(s.slots[c].q, timer_of(s, c))
+}
+
+pub open spec fn timers_armed(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> armed(s, c)
+}
+
+/// Every timer but the ACKs' is later than `now`: the connection's and the key phase's (RFC 9001 §6.5's previous keys).
+pub open spec fn all_later(q: SpecQuicServer, now: u64) -> bool {
+    &&& q.v_conn_spec().v_timers_later(now)
+    &&& later(qs_kp_deadline(q), now)
+}
+
+/// `on_timeout(now)` ran and nothing since moved a timer back.
+pub open spec fn woken(q: SpecQuicServer, now: u64) -> bool {
+    &&& now <= q.v_conn_spec().v_now_spec()
+    &&& all_later(q, now)
+}
+
+/// `woken` for a transmit: only an open connection's clock matters (its close or key update starts from it).
+pub open spec fn ready(q: SpecQuicServer, now: u64) -> bool {
+    &&& q.v_conn_spec().v_phase_spec() is Open ==> now <= q.v_conn_spec().v_now_spec()
+    &&& all_later(q, now)
+}
+
+/// A timer unit at `now` ran the due slot `c`, still there, its timers but the ACKs' later than `now`.
+pub open spec fn timer_ran(old: SpecServer, now: u64, r: Option<ConnId>, new: SpecServer) -> bool {
+    r matches Some(c) && old.timers.contains_key(c) && old.timers[c] <= now && new.slots.contains_key(c)
+        && ready(new.slots[c].q, now)
+}
+
+/// What a transmit unit adds: with every other timer later than `now`, a loop that ended (fewer than `MAX_POLLS`
+/// sends) leaves the slot's timer later too.
+pub open spec fn sent_later(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
+    now < u64::MAX && ready(old.slots[slot].q, now) && new.hist.len() < old.hist.len() + MAX_POLLS
+        ==> later(timer_of(new, slot), now)
+}
+
+/// Slot `c` was due at the turn's clock and is not any more.
+pub open spec fn timer_served(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
+    &&& v0.timers.contains_key(c) && v0.timers[c] <= v1.last_now
+    &&& later(timer_of(v1, c), v1.last_now)
+}
+
+/// A turn from `v0` to `v1` with a timer due (the module doc).
+pub open spec fn woke_ok(v0: SpecServer, v1: SpecServer) -> bool {
+    let n = v0.hist.len() as int;
+    ||| exists|c: ConnId| #[trigger] timer_served(v0, v1, c)
+    ||| v1.hist.len() >= n + 2 + MAX_POLLS
+    ||| v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
+}
+
+pub proof fn lemma_timeout_woken(a: SpecQuicServer, now: u64, rand: Seq<u8>, b: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(a, now, rand, b, ev),
+        now < u64::MAX,
+    ensures
+        woken(b, now),
+{
+    reveal(timeout_step);
+}
+
+/// The CID poll and a response keep every timer later (`v_keeps_later`).
+pub proof fn lemma_shell_woken(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        (exists|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)) || (exists|
+            id: u64,
+            resp: h3::message::SpecResponse,
+            fin: bool,
+            ev: Seq<AppEvent>,
+            r: Result<(), quic::h3_server_api::SendError>,
+        | #[trigger]
+            respond_step(a, id, resp, fin, b, ev, r)),
+    ensures
+        forall|t: u64| t < u64::MAX && #[trigger] woken(a, t) ==> woken(b, t),
+{
+    reveal(qs_poll_cids_step);
+    reveal(respond_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_send_response);
+    assert(b.v_conn_spec().v_keeps_later(a.v_conn_spec()));
+    assert forall|t: u64| t < u64::MAX && #[trigger] woken(a, t) implies woken(b, t) by {
+        lemma_keeps_later_timers(b.v_conn_spec(), a.v_conn_spec(), t);
+    }
+}
+
+/// A Closed connection has no timer, and its retiring moves no key-phase deadline.
+pub proof fn lemma_retire_later(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_retire_step(a, b),
+        a.v_conn_spec().v_phase_spec() is Closed,
+    ensures
+        forall|t: u64| #[trigger] woken(a, t) ==> ready(b, t),
+{
+    lemma_unfold_v_phase_spec(b.v_conn_spec());
+    assert forall|t: u64| #[trigger] woken(a, t) implies ready(b, t) by {
+        lemma_unfold_v_timers_later(b.v_conn_spec(), t);
+    }
+}
+
+/// `conn_inv`'s floor on the probe timeout (RFC 9002 §6.2.1).
+proof fn lemma_pto_pos(c: SpecConn)
+    requires
+        conn_inv(c),
+    ensures
+        c.v_pto_spec() > 0,
+{
+}
+
+/// A key update keeps the timers later: the previous keys' deadline is three PTOs from `now` (RFC 9001 §6.5).
+proof fn lemma_initiate_later(a: SpecQuicServer, now: u64)
+    requires
+        now < u64::MAX,
+        a.v_conn_spec().v_pto_spec() > 0,
+        ready(a, now),
+    ensures
+        ready(qs_initiate(a, now), now),
+{
+}
+
+/// The AEAD limit's close keeps them later, and leaves the key phase.
+proof fn lemma_aead_close_later(i: SpecQuicServer, m: SpecQuicServer, now: u64)
+    requires
+        now < u64::MAX,
+        ready(i, now),
+        qs_aead_close(i, m, now),
+    ensures
+        ready(m, now),
+{
+    if m != i {
+        lemma_keeps_later_timers(m.v_conn_spec(), i.v_conn_spec(), now);
+    }
+}
+
+/// The poll's own facts: the clock, the timers, and the ACK timers once nothing is left to send.
+proof fn lemma_poll_later(m: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, b, p, out),
+    ensures
+        b.v_conn_spec().v_phase_spec() is Open ==> now <= b.v_conn_spec().v_now_spec(),
+        now < u64::MAX && m.v_conn_spec().v_timers_later(now) ==> b.v_conn_spec().v_timers_later(now),
+        p is None ==> b.v_conn_spec().v_acks_later(now),
+{
+    reveal(qs_tx_kp);
+    reveal(h3s_step_transmit);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, b.h3s, now, dg) && (p is Some <==> dg is Some)
+        && (dg matches Some(x) ==> p == Some(x.path));
+    assert(h3s_step_transmit(m.h3s, b.h3s, now, dg));
+}
+
+/// Sealing leaves the previous keys and their deadline (or the key phase goes with the 1-RTT keys).
+proof fn lemma_seal_later(m: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, b, p, out),
+        later(qs_kp_deadline(m), now),
+    ensures
+        later(qs_kp_deadline(b), now),
+{
+    reveal(qs_tx_kp);
+    if p is Some {
+        lemma_protect_keeps(b.v_conn_spec().v_out_log().last(), m.keys, m.kp);
+    }
+}
+
+/// `transmit_step`'s state before the poll.
+proof fn lemma_transmit_mid(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>) -> (m: SpecQuicServer)
+    requires
+        transmit_step(a, now, b, p, out),
+    ensures
+        qs_aead_close(qs_initiate(a, now), m, now),
+        qs_tx_kp(m, now, b, p, out),
+{
+    reveal(transmit_step);
+    choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(a, now), m, now) && qs_tx_kp(m, now, b, p, out)
+}
+
+/// The key update and the close, both.
+proof fn lemma_open_later(a: SpecQuicServer, m: SpecQuicServer, now: u64)
+    requires
+        now < u64::MAX,
+        a.v_conn_spec().v_pto_spec() > 0,
+        ready(a, now),
+        qs_aead_close(qs_initiate(a, now), m, now),
+    ensures
+        ready(m, now),
+{
+    lemma_initiate_later(a, now);
+    lemma_aead_close_later(qs_initiate(a, now), m, now);
+}
+
+/// One transmit (`transmit_step`: a key update when due, then the AEAD limit's close when due, then the poll): the timers
+/// stay later, the key phase's too; the call that finds nothing to send leaves the ACK timers later too.
+pub proof fn lemma_transmit_later(a: SpecQuicServer, now: u64, b: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(a, now, b, p, out),
+        conn_inv(a.v_conn_spec()),
+    ensures
+        now < u64::MAX && ready(a, now) ==> ready(b, now),
+        p is None ==> b.v_conn_spec().v_acks_later(now),
+{
+    let m = lemma_transmit_mid(a, now, b, p, out);
+    lemma_poll_later(m, now, b, p, out);
+    if now < u64::MAX && ready(a, now) {
+        lemma_pto_pos(a.v_conn_spec());
+        lemma_open_later(a, m, now);
+        lemma_seal_later(m, now, b, p, out);
+    }
+}
+
+} // verus!

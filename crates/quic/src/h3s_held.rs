@@ -351,6 +351,7 @@ pub fn held_first<'a>(t: &'a Held, Tracked(bud): Tracked<&mut Budget>) -> (r: Op
     ensures
         (r is Some) == (held_view(*t).dom().len() > 0),
         r matches Some(p) ==> held_view(*t).contains_key(p.0) && held_view(*t)[p.0] == p.1@ && p.1.wf(),
+        r matches Some(p) ==> forall|k: u64| #[trigger] held_view(*t).contains_key(k) ==> p.0 <= k,
         old(bud).n() - final(bud).n() <= c_held_op(),
 {
     proof {
@@ -358,6 +359,12 @@ pub fn held_first<'a>(t: &'a Held, Tracked(bud): Tracked<&mut Budget>) -> (r: Op
         if seq(*t).len() > 0 {
             lemma_wf_sorted(*t);
             lemma_mview_at(seq(*t), 0);
+            assert forall|k: u64| #[trigger] held_view(*t).contains_key(k) implies seq(*t)[0].0 <= k by {
+                assert(tv(*t).contains_key(k));
+                lemma_mview_has(seq(*t), k);
+                let i = choose|i: int| 0 <= i < seq(*t).len() && (#[trigger] seq(*t)[i]).0 == k;
+                assert(seq(*t)[0].0 <= seq(*t)[i].0);
+            }
         }
     }
     match first_b(t, Tracked(bud)) {

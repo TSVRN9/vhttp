@@ -1310,8 +1310,8 @@ impl<'a> ServerHandshake<'a> {
     {
         // our transport parameters into an exact buffer: made and zero-filled (`len + 1`), the caller's `Vec` freed
         // (1), then copied (`len`)
-        tick(Tracked(b), (local_tp.len() + 2) as u64);
-        let mut tp: CapVec<u8> = CapVec::new(local_tp.len());
+        tick(Tracked(b), 1);
+        let mut tp: CapVec<u8> = CapVec::with_slots_b(local_tp.len(), Tracked(b));
         tp.push_slice_b(local_tp.as_slice(), Tracked(b));
         let tp = tp.into_vec();
         assert(tp@ =~= local_tp@);
@@ -4095,7 +4095,7 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 
     proof fn lemma_wf(&self) {
         ServerHandshake::lemma_wf(self);
-        crate::api::lemma_tls_cost_values();
+        crate::api::lemma_mem_tls_parts();
     }
 
     fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
@@ -4130,6 +4130,8 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
             ) by {}
             crate::send_bound::theorem_send_bound(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
             crate::send_bound::theorem_params_fit(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
+            crate::send_bound::theorem_send_pot(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
+            crate::rfc_scope::theorem_tls_err_in_scope(self.cfg@, self.local_tp@, View::view(self), level, data@, rand@);
         }
         let r = self.on_crypto_cv_b(level, data, rand, Tracked(b));
         proof {

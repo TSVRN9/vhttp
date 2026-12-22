@@ -192,7 +192,7 @@ pub proof fn lemma_plains_crypto_take(ps: Seq<SpecPlain>, i: int)
 
 
 /// A packet `rfc_open` opens carries at most its bytes as CRYPTO data.
-proof fn lemma_open_crypto(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_crypto(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
     ensures
@@ -307,9 +307,18 @@ pub open spec fn frame_bytes(f: SpecFrame) -> nat {
     }
 }
 
-/// One frame's load: its type byte and its data.
+/// The ACK Ranges frame `f` carries past its First ACK Range: one unit each, so an ACK's range walk is charged to the
+/// frame's bytes (each range takes at least two, RFC 9000 §19.3.1; `ack::lemma_ack_ranges_len`).
+pub open spec fn frame_ranges(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Ack(a) => a.ranges.len(),
+        _ => 0,
+    }
+}
+
+/// One frame's load: its type byte, its data and its ACK Ranges.
 pub open spec fn frame_load(f: SpecFrame) -> nat {
-    1 + frame_bytes(f)
+    1 + frame_bytes(f) + frame_ranges(f)
 }
 
 /// The frames' load.
@@ -363,8 +372,11 @@ pub proof fn lemma_body_bytes(ty: u64, b: Seq<u8>)
         ty <= FRAME_HANDSHAKE_DONE,
     ensures
         rfc_frame_body(ty, b) matches Ok((f, m)) ==> frame_bytes(f) <= m && frame_bytes(f) <= b.len(),
+        rfc_frame_body(ty, b) matches Ok((f, m)) ==> frame_bytes(f) + frame_ranges(f) <= m && frame_bytes(f)
+            + frame_ranges(f) <= b.len(),
 {
     lemma_frame_body_received(ty, b);
+    crate::ack::lemma_ack_ranges_len(ty, b);
     if let Ok((f, m)) = rfc_frame_body(ty, b) {
         if f is Crypto {
             assert(ty == FRAME_CRYPTO);
@@ -396,10 +408,12 @@ pub proof fn lemma_frames_load_len(b: Seq<u8>, p: int, k: PacketKind)
             if ty <= FRAME_HANDSHAKE_DONE && frame_permitted(ty, k) {
                 lemma_body_bytes(ty, c.skip(n as int));
                 if let Ok((f, m)) = rfc_frame_body(ty, c.skip(n as int)) {
-                    // A frame takes its type byte and holds its data: `1 + bytes <= n + m`, and its data lies
+                    // A frame takes its type byte and holds its data and ranges: `1 + bytes + ranges <= n + m`, and its data lies
                     // past the type, within what is left.
                     assert(1 <= n);
                     assert(frame_bytes(f) <= c.len() - n);
+                    assert(frame_load(f) <= n + m);
+                    assert(frame_load(f) <= c.len());
                     lemma_frames_load_len(b, p + n + m, k);
                     if let Ok(fs) = rfc_frames(b, p + n + m, k) {
                         if !(f is Padding) {
@@ -471,7 +485,7 @@ pub proof fn lemma_plains_load_take(ps: Seq<SpecPlain>, i: int)
 }
 
 /// A packet `rfc_open` opens loads less than its bytes: its plaintext is 16 bytes shorter than its ciphertext.
-proof fn lemma_open_load(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+pub(crate) proof fn lemma_open_load(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),
     ensures

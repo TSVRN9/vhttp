@@ -4,7 +4,7 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
 - every tsv row has exactly the 6 header columns, none empty; ids are unique; every owner is a roadmap id;
 - status is open (evidence `-`) or closed, and a closed row's evidence resolves: `fn:N` (`fn N` in a tracked .rs file under
   crates/ or tools/ct-fixtures/, never a gate-demos fixture), `test:N` (the same, with `#[test]` above the fn), `doc:PATH`
-  (a tracked path), `commit:SHA` (`git cat-file -e SHA^{commit}`);
+  (a tracked path), `commit:SHA` (an ancestor of HEAD: a commit only another local branch holds is in no fresh clone);
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
   HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`
@@ -22,6 +22,9 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   phase-9b4 merge brought row ct-drop-capvec), so an unknown token of theirs fails only after the cue `carryover`,
   `carryovers` or `carryover:`, directly or later in a list (`carryovers a, b and x-c`).
   This is a docs-integrity check, not a cost guarantee.
+- every `mutant:ID` in a tracked docs/**/*.md, TRUSTED.md or the tsv (how a plan or a ruling names a mutation: docs/conventions.md, "Planned
+  mutations") is `<roadmap id>-<name>`, and is a row of tools/mutants.tsv or named by an open tsv row; a closed row's must be a row of
+  the registry. So a planned mutation left out of the registry keeps its row open, and no phase merges with an open row.
 A missing file, an empty table or tsv, or a git error fails. Row deletion and un-merging are checked by scripts/carryovers.sh."""
 import os, re, subprocess, sys
 
@@ -31,6 +34,7 @@ UNTRACKED = re.compile(r'\.worktrees/|\.superpowers/|/tmp/|vt-[^/\s`]*-evidence'
 EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 PROSE = {'x', 'cost', 'ct'}
+MUTANT = re.compile(r'\bmutant:([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])')
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
 CUE = re.compile(r'carryovers?\s*:?\s*(?:`?[A-Za-z0-9-]+`?\s*(?:,|\band\b|\bor\b)\s*)*`?$')
 
@@ -44,6 +48,11 @@ def git(root, *a):
     if p.returncode:
         raise Fail('git %s failed: %s' % (' '.join(a), p.stderr.decode(errors='replace').strip()))
     return p.stdout.decode('utf-8')
+
+
+def is_ancestor(root, sha):
+    """Whether sha names a commit in HEAD's history."""
+    return subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', sha, 'HEAD'], capture_output=True).returncode == 0
 
 
 def read(root, rel):
@@ -89,7 +98,7 @@ def rs_text(root, tracked):
 
 def fn_found(text, kind, name):
     """`fn NAME` in text; for kind `test`, with `#[test]` (and other attributes) above it."""
-    pat = r'\bfn %s\b' % re.escape(name)
+    pat = r'fn %s\b(?<=\bfn %s)' % (re.escape(name), re.escape(name))  # a literal first, so `re` can skip to it: 25x faster
     if kind == 'test':
         pat = r'#\[test\]\s*(?:#\[[^\]\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?' + pat
     return re.search(pat, text) is not None
@@ -105,9 +114,7 @@ def check(root):
         raise Fail('git ls-files lists nothing in %s' % root)
     phases, merge_cell = roadmap(root)
     for pid, st in sorted(phases.items()):
-        if st == 'merged' and not any(subprocess.run(['git', '-C', root, 'merge-base', '--is-ancestor', sha, 'HEAD'],
-                                                     capture_output=True).returncode == 0
-                                      for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
+        if st == 'merged' and not any(is_ancestor(root, sha) for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
             raise Fail('docs/roadmap.md: phase %s is merged but its plan / merge cell names no commit that is an ancestor of HEAD' % pid)
     for l in git(root, 'log', '--first-parent', '--merges', '--format=%h %s', 'HEAD').splitlines():
         # a parenthetical (`Merge phase-sc (65e471bb) into phase-sc-x`) may stand between the branch and `into`
@@ -168,11 +175,21 @@ def check(root):
             if val not in tracked:
                 raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a tracked path' % (i, rid, ev))
         elif kind == 'commit':
-            if not re.match(r'^[0-9a-f]{7,40}$', val) or subprocess.run(
-                    ['git', '-C', root, 'cat-file', '-e', val + '^{commit}'], capture_output=True).returncode:
-                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a commit' % (i, rid, ev))
+            if not re.match(r'^[0-9a-f]{7,40}$', val) or not is_ancestor(root, val):
+                raise Fail('docs/carryovers.tsv:%d: %s: evidence %s is not a commit in HEAD\'s history' % (i, rid, ev))
         else:
             raise Fail('docs/carryovers.tsv:%d: %s: evidence %r is not test:, fn:, doc: or commit:' % (i, rid, ev))
+
+    named = [(rid, f'docs/carryovers.tsv: {rid}', m) for rid, l in ((l.split('\t')[0], l) for l in rows[1:]) for m in MUTANT.findall(l)]
+    owed = {m for rid, _, m in named if status_of[rid] == 'open'}
+    named += [(None, '%s:%d' % (f, i), m) for f in sorted(tracked) if f == 'TRUSTED.md' or (f.startswith('docs/') and f.endswith('.md'))
+              for i, l in enumerate(read(root, f).splitlines(), 1) for m in MUTANT.findall(l)]
+    have = {l.split('\t')[0] for l in read(root, 'tools/mutants.tsv').split('\n') if l and l[0] != '#'} if named else set()
+    for rid, where, m in named:
+        if not any(m.startswith(p + '-') for p in phases):
+            raise Fail('%s: mutant:%s does not start with a roadmap id and `-`' % (where, m))
+        if m not in have and (status_of.get(rid) == 'closed' or m not in owed):
+            raise Fail('%s: mutant:%s is no row of tools/mutants.tsv%s' % (where, m, '' if rid else ', nor named by an open row of docs/carryovers.tsv'))
 
     trows, head = 0, None
     for i, l in enumerate(read(root, 'TRUSTED.md').splitlines(), 1):

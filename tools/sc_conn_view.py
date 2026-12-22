@@ -31,7 +31,7 @@ DOMAIN = {
     'now': 'now',  # top-level
     'hs_path': 'hs', 'ids': 'hs', 'local_tp': 'hs', 'peer_tp': 'hs', 'hs_done': 'hs',
     'paths': 'paths', 'chal_used': 'paths', 'spin': 'paths',
-    'lc': 'lc', 'idle': 'lc',
+    'lc': 'lc', 'idle': 'lc', 'hs_dl': 'hs',
     'recv_i': 'spaces', 'recv_h': 'spaces', 'recv_1': 'spaces',
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',
@@ -111,6 +111,9 @@ def read_src(p):
     return open(p).read()
 
 
+TWICE = set()  # spec fn names defs_of met more than once: it keeps the first, so main refuses one it would transcribe
+
+
 def defs_of(lines):
     d = {}
     i = 0
@@ -134,7 +137,9 @@ def defs_of(lines):
                 break
             j += 1
         method = len(m.group(1)) > 0
-        if name not in d:
+        if name in d:
+            TWICE.add(name)
+        else:
             d[name] = (method, lines[a:j + 1], m.group(3) is not None and m.group(4) is None)
         i = j + 1
     return d
@@ -142,7 +147,7 @@ def defs_of(lines):
 
 def closure(d):
     # the op relations, and the API-level relations' extra vocabulary (next_timeout's)
-    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed']
+    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed', 'burst_armed']
     seen, st = set(), list(roots)
     while st:
         n = st.pop()
@@ -281,7 +286,7 @@ for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_tear
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
 # N7 (ruling COORD-R3, api_spec/conn_paths.rs): the paths held. Every other op's frame keeps `paths` whole.
 PATHS_STEP = {
-    'accept': ['conn_accept_paths(r, path)'],
+    'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
@@ -800,6 +805,8 @@ def main():
     FIELDS_ALL.update(re.findall(r'^    (\w+):', st[i:st.index('\n}', i)], re.M))
     d = defs_of(lines)
     closure_all = closure(d)
+    if TWICE & closure_all:
+        sys.exit('sc_conn_view: more than one spec fn named %s in %s: a call by name cannot say which to transcribe' % (', '.join(sorted(TWICE & closure_all)), src))
     keep = sorted(n for n in closure_all if not n.endswith('_ensures'))
     methods, frees = [], []
     for n in keep:

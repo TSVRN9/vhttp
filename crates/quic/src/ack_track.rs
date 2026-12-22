@@ -12,7 +12,8 @@ use crate::payload::*;
 
 verus! {
 
-// Ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3; carryover sc-cf-ack-process).
+// Ranges we *generate*; older ranges are forgotten and their PNs refused below a minimum that only rises, which is
+// RFC 9000 §13.2.3's "minimum packet number that increases as ranges are discarded" (proved at the MUST below).
 pub const MAX_ACK_RANGES: usize = 32;
 
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
@@ -153,6 +154,11 @@ impl RecvPns {
     /// call that records a packet and then discards its space still shows it (ruling CACK-R1; `rx_rec_req`).
     pub closed spec fn received_pns(&self) -> Set<u64> {
         self.received@
+    }
+
+    /// The space was never discarded: every packet number it ever processed is one it can still tell (`is_duplicate`).
+    pub open spec fn whole(&self) -> bool {
+        self.received_pns() == self.seen()
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -846,6 +852,7 @@ impl RecvPns {
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
             !final(self).has_new_spec(),
+            !final(self).ack_only_allowed_spec(),
             final(self).eliciting_rcvd() == old(self).eliciting_rcvd(),
             final(self).ack_only_sent() == old(self).ack_only_sent() + (if ack_only {
                 1nat
