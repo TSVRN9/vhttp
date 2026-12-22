@@ -482,14 +482,14 @@ impl ValX {
                 proof {
                     assert(line_sum_ok(f, a as int, sa));
                 }
-                sec.value_len(a) > 0 && sa.no_at
+                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sa.no_at
             },
             (None, Some(h)) => {
                 let sh = sec.sum(h);
                 proof {
                     assert(line_sum_ok(f, h as int, sh));
                 }
-                sec.value_len(h) > 0 && sh.no_at
+                sec.value_len(h) > 0 && sec.value_byte(h, 0) != 58 && sh.no_at
             },
             (Some(a), Some(h)) => {
                 let sa = sec.sum(a);
@@ -507,7 +507,7 @@ impl ValX {
                     lemma_find_take(f, lit_authority(), a as int, h as int);
                     lemma_class(f[h as int].0);
                 }
-                sec.value_len(a) > 0 && sh.eq_prev && sa.no_at
+                sec.value_len(a) > 0 && sec.value_byte(a, 0) != 58 && sh.eq_prev && sa.no_at
             },
         }
     }

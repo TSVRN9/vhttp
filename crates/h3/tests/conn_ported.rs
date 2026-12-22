@@ -481,6 +481,20 @@ fn non_http_scheme_gets_421() {
     assert_eq!(status_of(&fr), b"421");
 }
 
+/// RFC 9110 §4.2.2: `:443` names no host; the stream machine's fold refuses it like the whole-section check.
+#[test]
+fn empty_host_resets() {
+    for (n, a) in [(":authority", ":443"), ("host", ":443"), (":authority", ":"), ("host", ":")] {
+        let mut c = ready(&[]);
+        let mut out = Vec::new();
+        let mut f = vec![fl(":method", "GET"), fl(":scheme", "https"), fl(":path", "/")];
+        f.push(fl(n, a));
+        data(&mut c, 0, &headers(&f), false, &mut out);
+        assert_eq!(out.len(), 2, "{n} {a}");
+        assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
+    }
+}
+
 #[test]
 fn stream_error_resets() {
     let mut c = ready(&[]);

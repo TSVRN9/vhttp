@@ -739,6 +739,14 @@ pub open spec fn trailing_digits(s: Seq<u8>) -> nat
     }
 }
 
+// RFC 9110 §4.2.1, §4.2.2: `authority` is `uri-host [ ":" port ]` (RFC 3986 §3.2; userinfo is `no_at`'s), and a
+// `uri-host` holds no `:` outside an IP-literal's brackets, so the host is empty exactly when nothing precedes the port's
+// `:` or there is nothing at all.
+/// The authority `a` has an empty host: it is empty, or starts with the `:` of its port.
+pub open spec fn empty_host(a: Seq<u8>) -> bool {
+    a.len() == 0 || a[0] == 58u8
+}
+
 // RFC 9110 §9.3.6 / §7.1: a CONNECT request-target is authority-form, `uri-host ":" port`, and
 // the deprecated userinfo is excluded. `port` is `1*DIGIT` here: a tunnel needs a port.
 /// `uri-host ":" port` with a non-empty host, a non-empty all-digit port and no `@`. The port is
@@ -758,12 +766,19 @@ pub open spec fn authority_form(a: Seq<u8>) -> bool {
 //# The authority MUST NOT include the
 //# deprecated userinfo subcomponent for URIs of scheme "http" or
 //# "https".
+//= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1
+//# A recipient that processes such a URI
+//# reference MUST reject it as invalid.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2
+//# A recipient that processes such a URI
+//# reference MUST reject it as invalid.
+/// An empty host identifier is refused with or without a port (`empty_host`).
 pub open spec fn authority_ok(scheme: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>) -> bool {
     !(eq_ci(scheme, lit_http()) || eq_ci(scheme, lit_https())) || match (a, h) {
         (None, None) => false,
-        (Some(x), None) => x.len() > 0 && no_at(x),
-        (None, Some(y)) => y.len() > 0 && no_at(y),
-        (Some(x), Some(y)) => x.len() > 0 && x == y && no_at(x),
+        (Some(x), None) => !empty_host(x) && no_at(x),
+        (None, Some(y)) => !empty_host(y) && no_at(y),
+        (Some(x), Some(y)) => !empty_host(x) && x == y && no_at(x),
     }
 }
 
@@ -1780,19 +1795,19 @@ fn authority_ok_x(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (boo
     }
     match (a, h) {
         (None, None) => (false, Ghost(w)),
-        (Some(x), None) => if x.len() > 0 {
+        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
             let (na, Ghost(wn)) = no_at_x(x);
             (na, Ghost(w + wn))
         } else {
             (false, Ghost(w))
         },
-        (None, Some(y)) => if y.len() > 0 {
+        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
             let (na, Ghost(wn)) = no_at_x(y);
             (na, Ghost(w + wn))
         } else {
             (false, Ghost(w))
         },
-        (Some(x), Some(y)) => if x.len() > 0 {
+        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
             let (eq, Ghost(we)) = eq_bytes_w(x, y);
             if eq {
                 let (na, Ghost(wn)) = no_at_x(x);
@@ -2385,15 +2400,24 @@ spec fn request_allowed_err(
 }
 
 /// `request_allowed_err` is not vacuous: `GET https /` with `:authority` `a` is never refused, nor is any code but
-/// H3_MESSAGE_ERROR; the same request with an empty `:path` may be refused.
+/// H3_MESSAGE_ERROR; the same request with an empty `:path` may be refused. `a:` (an empty port) is never refused, `:1`
+/// (an empty host) is, and so is every http or https request whose authority has an empty host.
 proof fn lemma_request_allowed_err_rejects()
     ensures
         !request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
         !request_allowed_err(Seq::empty(), Seq::empty(), Seq::empty(), None, None, crate::codes::H3_FRAME_ERROR),
         request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), Seq::empty(), Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        !request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![97u8, 58u8]), None, H3_MESSAGE_ERROR),
+        request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![58u8, 49u8]), None, H3_MESSAGE_ERROR),
+        // RFC 9110 §4.2.1, §4.2.2: an http or https authority with an empty host is refused whatever the rest is.
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, x: Seq<u8>, h: Option<Seq<u8>>|
+            http_scheme(s) && empty_host(x) ==> #[trigger] request_allowed_err(m, s, p, Some(x), h, H3_MESSAGE_ERROR),
+        forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, y: Seq<u8>|
+            http_scheme(s) && empty_host(y) ==> #[trigger] request_allowed_err(m, s, p, None, Some(y), H3_MESSAGE_ERROR),
 {
     assert(eq_ci(lit_https(), lit_https()));
     assert(no_at(seq![97u8]));
+    assert(no_at(seq![97u8, 58u8]));
 }
 
 /// A non-CONNECT request's head, given its method, scheme and path lines and the `:authority` and `host` values: the
@@ -3340,17 +3364,17 @@ fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(b
     }
     match (a, h) {
         (None, None) => false,
-        (Some(x), None) => if x.len() > 0 {
+        (Some(x), None) => if x.len() > 0 && x[0] != 58 {
             no_at_x_b(x, Tracked(bud))
         } else {
             false
         },
-        (None, Some(y)) => if y.len() > 0 {
+        (None, Some(y)) => if y.len() > 0 && y[0] != 58 {
             no_at_x_b(y, Tracked(bud))
         } else {
             false
         },
-        (Some(x), Some(y)) => if x.len() > 0 {
+        (Some(x), Some(y)) => if x.len() > 0 && x[0] != 58 {
             let eq = eq_bytes_w_b(x, y, Tracked(bud));
             if eq {
                 no_at_x_b(x, Tracked(bud))
