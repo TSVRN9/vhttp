@@ -509,9 +509,9 @@ fn e_leaf_write(m: &MirCrate, pol: &Policy, b: &Body, a: &Arena, f: &mut SF, t: 
     ensures term_done(*m, *pol, *b, *t, a0, *old(f), es@, *a, *final(f), es@, r),
 {
     let ghost f0 = *f;
-    let TerminatorKind::Call { destination, .. } = t else { return None };
+    let TerminatorKind::Call { destination: d, .. } = t else { return None };
     proof { lemma_sframe_ext(a0, *a, f0); }
-    if !e_write(Ghost(a.ns@), f, destination, w) { return None; }
+    if !e_write(Ghost(a.ns@), f, d, w) { return None; }
     let st = ST::To { to, fact: None };
     proof {
         assert(evs_in(a.ns@, es@));
