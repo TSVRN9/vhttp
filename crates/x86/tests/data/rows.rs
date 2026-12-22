@@ -13,3 +13,13 @@ pub fn swap(p: &mut (u64, u64)) { let t = p.0; p.0 = p.1; p.1 = t; }
 pub fn cond(p: &mut P, x: u32) { if x > p.b { p.b = x; p.c = true; } }
 #[inline(never)]
 pub fn set(a: &mut [u8; 16], i: usize, v: u8) { if i < 16 { a[i] = v; } }
+#[inline(never)]
+pub fn via(p: &mut P, x: u64) -> u64 { let o = put(p, x); o ^ p.a }
+#[inline(never)]
+pub fn local(x: u64, y: u64) -> u64 { let mut t = (x, y); swap(&mut t); t.0.wrapping_sub(t.1) }
+#[inline(never)]
+pub fn both(p: &mut P, x: u64) -> u64 { let mut q = x; two(p, &mut q); q ^ p.c as u64 }
+#[inline(never)]
+pub fn adds(p: &mut P, q: &mut u64) { *q = q.wrapping_add(p.a); p.c = *q == 0; }
+#[inline(never)]
+pub fn both2(p: &mut P, x: u64) -> u64 { let mut q = x; adds(p, &mut q); q ^ p.c as u64 }

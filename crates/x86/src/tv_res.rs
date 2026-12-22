@@ -40,6 +40,32 @@ pub open spec fn res_ok(rk: RK, ns: Seq<Node>, cg: SF, g0: usize, g2: usize, ar:
     }
 }
 
+pub proof fn lemma_res_ext(rk: RK, a: Arena, b: Arena, cg: SF, g0: usize, g2: usize, ar: Wd)
+    requires res_ok(rk, a.ns@, cg, g0, g2, ar), ext(a, b), sf_in(a.ns@, cg), wd_in(a.ns@, ar),
+    ensures res_ok(rk, b.ns@, cg, g0, g2, ar),
+{
+    let v = cg.locals@[0];
+    assert(sv_in(a.ns@, v));
+    match rk.at {
+        RM::Ignore => {},
+        RM::Area => {
+            let z = ar->Vars_z;
+            assert forall|q: Rho, x: Val, rd: spec_fn(int) -> u8| #[trigger] holds(rk.sh, x, rd, 0) && #[trigger] agree(rd, wd_rd(b.ns@, q, ar), z as int) implies x == sval(b.ns@, q, v) by {
+                assert(wd_rd(b.ns@, q, ar) == wd_rd(a.ns@, q, ar));
+                lemma_sval_ext(a, b, q, v);
+            }
+        },
+        _ => {
+            assert forall|q: Rho, x: Val| #[trigger] holds(rk.sh, x, res_rd(rk.at, b.ns@, q, g0, g2), 0) implies x == sval(b.ns@, q, v) by {
+                lemma_ext_val(a, b, q, g0);
+                lemma_ext_val(a, b, q, g2);
+                lemma_sval_ext(a, b, q, v);
+                assert(res_rd(rk.at, b.ns@, q, g0, g2) == res_rd(rk.at, a.ns@, q, g0, g2));
+            }
+        },
+    }
+}
+
 pub fn result(a: &mut Arena, rk: &RK, g0: usize, g2: usize, ar: Wd) -> (r: Option<SF>)
     requires old(a).wf(), old(a).has(g0), old(a).has(g2), wd_in(old(a).ns@, ar),
     ensures r matches Some(cg) ==> final(a).wf() && ext(*old(a), *final(a)) && sf_in(final(a).ns@, cg) && res_ok(*rk, final(a).ns@, cg, g0, g2, ar),

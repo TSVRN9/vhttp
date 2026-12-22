@@ -347,9 +347,12 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                         .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
                     let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
                     let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let Some(sl) = x86::tv_back::back_slots(cx.x, &c.ks, a, sg, &s.ps, v + 16) else { why.push("call: what `&mut` arguments hold after it".into()); return say(a, &m, "back".into()) };
                     let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let cg = x86::tv_sym::SF { locals: cg.locals, slots: sl };
                     let mut fs2: Vec<Fact> = with(0, 0);
                     fs2.pop();
+                    fs2.append(&mut x86::tv_back::told_x(a, sg, proof_off(), proof_off(), &cg));
                     let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
                     leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
                     return;

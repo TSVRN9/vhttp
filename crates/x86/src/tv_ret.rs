@@ -202,27 +202,91 @@ proof fn lemma_put_dom(m: Map<u64, u8>, a: u64, n: nat, v: nat)
     }
 }
 
-/// Write `i - 1`, `c` bytes into the area: what it does to byte `k`.
-proof fn lemma_log_step(ns: Seq<Node>, q: Rho, p: usize, z: u64, log: Seq<Wr>, i: int, c: u64, k: int)
+/// A write that has no byte at `x`, wherever it wraps around, leaves the byte there.
+proof fn lemma_put_clear(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
+    requires forall|j: int| 0 <= j < n ==> #[trigger] wrap(a + j) != x,
+    ensures put_bytes(m, a, n, v)[x] == m[x],
+    decreases n,
+{
+    broadcast use vstd::map::group_map_lemmas;
+    if n > 0 {
+        assert(wrap(a + 0) == a);
+        let a1 = wrap(a + 1);
+        assert forall|j: int| 0 <= j < n - 1 implies #[trigger] wrap(a1 + j) != x by { assert(wrap(a1 + j) == wrap(a + (j + 1))); }
+        lemma_put_clear(m.insert(a, (v % 0x100) as u8), a1, (n - 1) as nat, v / 0x100, x);
+    }
+}
+
+proof fn lemma_clear(b: u64, c: u64, j: int, k: int)
+    requires 0 <= j, c + j < 0x1_0000_0000_0000_0000, 0 <= k, b + k <= u64::MAX, c + j != k,
+    ensures wrap(wrap(b + c) + j) != b + k,
+{
+}
+
+/// Write `i - 1` starts `c` bytes past `p` and ends, going up, before it comes round to `p`: byte `k` is not among them.
+proof fn lemma_log_miss(ns: Seq<Node>, q: Rho, p: usize, log: Seq<Wr>, i: int, c: u64, k: int)
     requires
-        0 < i <= log.len(), log_in(ns, log), c + log[i - 1].n <= z, 0 <= k < z,
-        val(ns, q, p) + z <= 0x1_0000_0000_0000_0000, forall|a: u64| val(ns, q, p) <= a < val(ns, q, p) + z ==> #[trigger] q.mem.dom().contains(a),
-        val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
-    ensures
-        lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == if c <= k < c + log[i - 1].n { byte_of(val(ns, q, log[i - 1].t), k - c) }
-            else { lmem(ns, q, log.take(i - 1))[(val(ns, q, p) + k) as u64] },
+        0 < i <= log.len(), c + log[i - 1].n <= 0x1_0000_0000_0000_0000, 0 <= k < c || c + log[i - 1].n <= k,
+        val(ns, q, p) + k <= u64::MAX, val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
+    ensures lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == lmem(ns, q, log.take(i - 1))[(val(ns, q, p) + k) as u64],
 {
     let (w, b) = (log[i - 1], val(ns, q, p));
-    assert(wr_in(ns, w));
     assert(log.take(i).last() == w && log.take(i).drop_last() =~= log.take(i - 1));
-    let m = lmem(ns, q, log.take(i - 1));
     let at = val(ns, q, w.at);
-    vstd::arithmetic::div_mod::lemma_small_mod((b + c) as nat, 0x1_0000_0000_0000_0000);
-    assert(at == b + c);
-    lemma_log_dom(ns, q, log.take(i - 1));
-    assert forall|j: int| at <= j < at + w.n implies m.dom().contains(#[trigger] (j as u64)) by { assert(q.mem.dom().contains(j as u64)); }
-    lemma_put_off(m, at, w.n as nat, val(ns, q, w.t) as nat);
-    if c <= k < c + w.n { lemma_put_byte(m, at, w.n as nat, val(ns, q, w.t), (k - c) as nat); }
+    let x = (b + k) as u64;
+    assert forall|j: int| 0 <= j < w.n implies #[trigger] wrap(at + j) != x by { lemma_clear(b, c, j, k); }
+    lemma_put_clear(lmem(ns, q, log.take(i - 1)), at, w.n as nat, val(ns, q, w.t) as nat, x);
+}
+
+/// Byte `j` of a write is where it was put, wherever the write wraps around.
+proof fn lemma_put_has(m: Map<u64, u8>, a: u64, n: nat, v: u64, j: int)
+    requires 0 <= j < n <= 8,
+    ensures put_bytes(m, a, n, v as nat)[wrap(a + j)] == byte_of(v, j),
+    decreases n,
+{
+    broadcast use vstd::map::group_map_lemmas;
+    reveal_with_fuel(byte_of, 2);
+    let a1 = wrap(a + 1);
+    let m1 = m.insert(a, (v as nat % 0x100) as u8);
+    assert((v as nat / 0x100) as u64 == v / 256);
+    if j == 0 {
+        assert(wrap(a + 0) == a);
+        assert forall|i: int| 0 <= i < n - 1 implies #[trigger] wrap(a1 + i) != a by { lemma_clear(a, 1, i, 0); }
+        lemma_put_clear(m1, a1, (n - 1) as nat, v as nat / 0x100, a);
+    } else {
+        lemma_put_has(m1, a1, (n - 1) as nat, v / 256, j - 1);
+        assert(wrap(a1 + (j - 1)) == wrap(a + j));
+    }
+}
+
+proof fn lemma_turn(b: u64, c: u64, d: int, k: int)
+    requires 0 <= d < 8, wrap(c + d) == k, b + k <= u64::MAX,
+    ensures wrap(wrap(b + c) + d) == b + k,
+{
+}
+
+/// `s` is `off - c` modulo 2^64.
+proof fn lemma_back_turn(off: u64, c: u64, s: u64, k: int)
+    requires s == if off >= c { off - c } else { off - c + 0x1_0000_0000_0000_0000 }, 0 <= k, s + k < 8, off + k <= u64::MAX,
+    ensures wrap(c + (s + k)) == off + k,
+{
+}
+
+/// Write `i - 1` starts `c` bytes past `p`, modulo 2^64: byte `k` past `p` is its byte `d`.
+proof fn lemma_log_hit(ns: Seq<Node>, q: Rho, p: usize, log: Seq<Wr>, i: int, c: u64, k: int, d: int)
+    requires
+        0 < i <= log.len(), 0 <= d < log[i - 1].n <= 8, 0 <= k, wrap(c + d) == k, val(ns, q, p) + k <= u64::MAX,
+        val(ns, q, log[i - 1].at) == wrap(val(ns, q, p) + c),
+    ensures lmem(ns, q, log.take(i))[(val(ns, q, p) + k) as u64] == byte_of(val(ns, q, log[i - 1].t), d),
+{
+    hide(wrap);
+    hide(byte_of);
+    hide(put_bytes);
+    let (w, b) = (log[i - 1], val(ns, q, p));
+    assert(log.take(i).last() == w && log.take(i).drop_last() =~= log.take(i - 1));
+    let at = val(ns, q, w.at);
+    lemma_turn(b, c, d, k);
+    lemma_put_has(lmem(ns, q, log.take(i - 1)), at, w.n as nat, val(ns, q, w.t), d);
 }
 
 /// The `n` bytes at `off` of the area: the last write over them, if it covers them, or those of the last cut, if none meets them.
@@ -251,34 +315,35 @@ pub fn x_log(a: &mut Arena, p: usize, z: u64, log: &Vec<Wr>, off: usize, n: u8) 
         let w = log[i - 1];
         proof { assert(wr_in(a0.ns@, log@[i - 1])); }
         let c = match x_off(a, w.at, p) { Some(c) => c, None => return None };
-        if c > z || w.n as u64 > z - c { return None; }
-        if c + w.n as u64 <= off as u64 || off as u64 + n as u64 <= c {
+        if c as u128 + w.n as u128 <= off as u128 || off as u64 + n as u64 <= c && c as u128 + w.n as u128 <= 0x1_0000_0000_0000_0000 {
             proof {
                 assert forall|q: Rho, k: int| val(a0.ns@, q, p) + z <= 0x1_0000_0000_0000_0000 && (forall|x: u64| val(a0.ns@, q, p) <= x < val(a0.ns@, q, p) + z ==> #[trigger] q.mem.dom().contains(x)) && off <= k < off + n
                     implies #[trigger] lmem(a0.ns@, q, log@)[(val(a0.ns@, q, p) + k) as u64] == lmem(a0.ns@, q, log@.take(i - 1))[(val(a0.ns@, q, p) + k) as u64] by {
                     assert(val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, p) + c));
-                    lemma_log_step(a0.ns@, q, p, z, log@, i as int, c, k);
+                    lemma_log_miss(a0.ns@, q, p, log@, i as int, c, k);
                 }
             }
             i = i - 1;
-        } else if c <= off as u64 && off as u64 + n as u64 <= c + w.n as u64 {
-            let s = off - c as usize;
-            let t = x_sub(a, w.t, s, n);
+            continue;
+        }
+        let s = (off as u64).wrapping_sub(c);
+        if s as u128 + n as u128 <= w.n as u128 {
+            let t = x_sub(a, w.t, s as usize, n);
             proof {
                 assert forall|q: Rho, rd: spec_fn(int) -> u8| #[trigger] sr_is(a0.ns@, q, Sr::Mem { p, z, log: *log }, rd) implies val(a.ns@, q, t) == rd_le(rd, off as int, n as nat) by {
                     let v = val(a0.ns@, q, w.t);
                     assert(val(a0.ns@, q, w.at) == wrap(val(a0.ns@, q, p) + c));
                     assert forall|k: int| 0 <= k < n implies #[trigger] rd(off + k) == byte_of(v, (s as nat + k) as int) by {
-                        lemma_log_step(a0.ns@, q, p, z, log@, i as int, c, off + k);
+                        lemma_back_turn(off as u64, c, s, k);
+                        lemma_log_hit(a0.ns@, q, p, log@, i as int, c, off + k, s + k);
                         assert(lmem(a0.ns@, q, log@)[(val(a0.ns@, q, p) + (off + k)) as u64] == lmem(a0.ns@, q, log@.take(i as int))[(val(a0.ns@, q, p) + (off + k)) as u64]);
                     }
                     lemma_part(rd, v, off as int, s as nat, n);
                 }
             }
             return Some(t);
-        } else {
-            return None;
         }
+        return None;
     }
     let u = if off == 0 { p } else { bin_c(a, Op::Add, p, off as u64, 8) };
     let ghost a1 = *a;
