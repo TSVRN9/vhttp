@@ -116,6 +116,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-kpclose | qt-pump-kp: `pump_step` states the key phase across a pump; RFC 9001 §6.1's MUST retain old keys until a packet under the new ones is opened (RCA old-keys-dropped-early) | merged | 8 | `ae8f97c1` |
 | cl-depsgate | x-dep-bump, x-dev-deps: deps-gate allow-lists dev- and build-dependencies and pins version, source and checksum of every package in Cargo.lock and the CT tools' locks | merged | 8 | `296400a9` |
 | cl-pathevict | sc-cf-validated-history closed: path eviction and validated-path history proved (`PathEvictApi`, not wired; sc-cf-path-evict, aud-s6 stay open) | merged | 8 | `953609bb` |
+| cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

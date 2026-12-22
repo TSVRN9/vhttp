@@ -20,6 +20,7 @@ use crate::api_spec::p10a::*;
 use crate::datagram::{PathId, SpecOutDatagram};
 use crate::path::Paths;
 use byteq::budget::Budget;
+use byteq::capvec::CapVec;
 
 verus! {
 
@@ -76,7 +77,6 @@ pub trait AdmissionApi: Sized {
     /// A client Initial that matches no connection, carrying `token`, from `addr` (the address bytes the token binds):
     /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admission_spec`'s; a valid token's original
     /// DCID is returned for the transport parameters (RFC 9000 §7.3: original_destination_connection_id).
-    // SC-STUB: bind-retry
     fn decide(
         &self,
         hs: u64,
@@ -106,9 +106,9 @@ pub trait AdmissionApi: Sized {
             old(b).n() - final(b).n() <= x_conn((token.len() + addr.len()) as nat),
     ;
 
-    /// The Retry packet for a client Initial (RFC 9000 §17.2.5, RFC 9001 §5.8), appended to `out`: to the client's
-    /// SCID `dcid`, from our new `scid`, its token binding `addr` and the original DCID `odcid` for `retry_ttl_us`.
-    // SC-STUB: bind-retry
+    /// The Retry packet for a client Initial (RFC 9000 §17.2.5, RFC 9001 §5.8), appended to `out`'s free slots: to
+    /// the client's SCID `dcid`, from our new `scid`, its token binding `addr` and the original DCID `odcid` (not `scid`:
+    /// `retry_token`) for `retry_ttl_us`.
     fn retry(
         &self,
         dcid: &[u8],
@@ -116,7 +116,7 @@ pub trait AdmissionApi: Sized {
         odcid: &[u8],
         addr: &[u8],
         now: u64,
-        out: &mut Vec<u8>,
+        out: &mut CapVec<u8>,
         Tracked(b): Tracked<&mut Budget>,
     )
         requires
@@ -126,8 +126,12 @@ pub trait AdmissionApi: Sized {
             odcid.len() <= 20,
             addr.len() <= 32,
             now <= u64::MAX - retry_ttl_us(),
+            old(out).wf(),
+            old(out)@.len() + retry_packet_len(dcid@, scid@, odcid@) <= old(out).cap(),
             old(b).n() >= x_conn(256),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
             final(out)@ == old(out)@ + rfc_retry_packet(
                 dcid@,
                 scid@,

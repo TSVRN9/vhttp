@@ -291,6 +291,7 @@ pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
         disable_active_migration: t.disable_active_migration,
         active_connection_id_limit: t.active_connection_id_limit,
         initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
+        retry_source_connection_id: copy_opt(&t.retry_source_connection_id),
     }
 }
 
