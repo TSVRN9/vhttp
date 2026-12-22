@@ -335,6 +335,10 @@ pub fn pow_w_into(
     let Ghost(w0) = pad_into(&one, w, acc);
     proof { work = work + w0; }
     let mut ov = false;
+    // the widths' checks, once: left in the loop, LLVM puts them past it with a copy of the products before each panic
+    let _ = acc[w - 1];
+    let _ = sq[w - 1];
+    let _ = mb[w - 1];
     let ev: u32 = e as u32;
     let mut b: u32 = 16;
     proof {

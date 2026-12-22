@@ -1236,7 +1236,7 @@ fn by_wins(rows: &Vec<Row>, ones: &Vec<usize>, res: &Vec<(EV, i128)>, need: i128
 /// (three terms at most, each set of terms once unless with a smaller need), the first term cancelled first and the
 /// last terms by the windows. `chain` at any depth, without its repeats: a span's `p + i + 32 <= L` over
 /// `i + 32 <= m`, `m <= n`, `p = q`, `q + n - L - z <= 0` and `z`'s window among 200 rows.
-fn walk(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
+pub fn walk(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
     let mut ones: Vec<usize> = Vec::new();
     let mut k = 0;
     while k < rows.len()

@@ -30,7 +30,7 @@ rustflags = [
     "-Zplt=yes",
     # No vectorized epilogue: LLVM enters one by a mask test (`test $0x1c, n; je`), so its `!=` loop ends only by a fact
     # about n's bits, which CT-ASM's linear facts do not state (RCA 2026-12-22-ctasm-epilogue).
-    "-Cllvm-args=-enable-epilogue-vectorization=false",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false",
 ]
 
 # verus_builtin registers its tools and enables its features itself under verus_keep_ghost (a second registration or
@@ -52,7 +52,7 @@ rustflags = [
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
     "-Aunexpected_cfgs", "-Zplt=yes",
-    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Zalways-encode-mir",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.crypto]
@@ -63,7 +63,7 @@ rustflags = [
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
     "-Aunexpected_cfgs", "-Zplt=yes",
-    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Zalways-encode-mir",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.tls]
@@ -74,7 +74,7 @@ rustflags = [
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
     "-Aunexpected_cfgs", "-Zplt=yes",
-    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Zalways-encode-mir",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.vest_lib]
@@ -85,7 +85,7 @@ rustflags = [
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
     "-Aunexpected_cfgs", "-Zplt=yes",
-    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Zalways-encode-mir",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false", "-Zalways-encode-mir",
 ]
 
 [profile.release.package.wire]
@@ -96,7 +96,7 @@ rustflags = [
     "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
     "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
     "-Aunexpected_cfgs", "-Zplt=yes",
-    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Zalways-encode-mir",
+    "-Cllvm-args=-enable-epilogue-vectorization=false", "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-unroll-allow-peeling=false", "-Zalways-encode-mir",
 ]
 
 # The std crates build-std compiles (crates of the toolchain's library workspace, none of them a dependency of the

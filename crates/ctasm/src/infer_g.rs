@@ -890,6 +890,8 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { pass_rows(&p, &zone_marks(ga, &pass), &mut s.ri); pass_crows(&p, &passc, &mut s.rc); }
     if s.dead.is_none() { drop_dead(&mut s, crate::infer_norm::dead_lo(b), CAP); *fuel = s.fuel; }
     if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
+    #[cfg(not(verus_keep_ghost))]
+    if std::env::var("CT_ROWS").ok().and_then(|x| u64::from_str_radix(&x, 16).ok()) == Some(pc) { eprintln!("ROWS d{}", a.depth); for r in &s.ri { eprintln!("   {} + {}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.c); } }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -3005,7 +3007,11 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
     (q, js, ws, nb)
 }
 
-/// `0 <= v` as two rows of `rows`, `-v + r + c <= 0` and `-r + d <= 0` with `c + d >= 0`.
+/// `two_low`'s fuel for `walk`: it runs for a window that reaches below 0 alone.
+const WALK_LOW: u64 = 50_000;
+
+/// `0 <= v` as two rows of `rows`, `-v + r + c <= 0` and `-r + d <= 0` with `c + d >= 0`, or as a chain of more (`walk`:
+/// the rows are not yet in their classes' names, `v = r0 + 1 - k`, `r0 + 1 = n`, `k <= n`).
 fn two_low(rows: &Vec<Row>, v: EV) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>)> {
     let mut k = 0;
     while k < rows.len()
@@ -3027,7 +3033,10 @@ fn two_low(rows: &Vec<Row>, v: EV) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>
         }
         k += 1;
     }
-    None
+    let mut t: Vec<(EV, i128)> = Vec::new();
+    t.push((v, -1));
+    let mut fuel = WALK_LOW;
+    match crate::infer_gfm::walk(rows, &t, 0, &mut fuel) { Some((li, le, 1)) => Some((li, le)), _ => None }
 }
 
 /// NUMB2: each signed window of `b` (narrower than 2^64) that `rows` bound to `[lo, hi]` with `lo >= 0` narrows to it,
@@ -3580,6 +3589,24 @@ fn keep_ok(f: &GRel, b: &AbsState, c: &AbsState) -> GRel {
     out
 }
 
+/// `j` with a number's window that fell below 0 from the entry `c`'s taken as any number: `widen_range` stops a falling
+/// end at 0 alone, so a counter that ends below it (`rax = n - 1 - i` past `n`) fell by one a visit, for ever.
+fn below_zero(j: AbsState, c: &AbsState) -> AbsState {
+    let mut j = j;
+    let mut k = 0;
+    while k < j.gpr.len() && k < c.gpr.len()
+        invariant k <= j.gpr.len(),
+        decreases j.gpr.len() - k,
+    {
+        let v = j.gpr[k];
+        if matches!(v.kind, Kind::Num) && v.range.lo < 0 && v.range.lo < c.gpr[k].range.lo {
+            j.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffffi128, lt: None } });
+        }
+        k += 1;
+    }
+    j
+}
+
 /// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
 fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, f: GRel) {
     let b = crate::infer_norm::live_x(b);
@@ -3606,6 +3633,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
             if dd >= 3 {
                 let jn = join_x(&st.at[k].1, &s, false);
                 j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
+                j = below_zero(j, &st.at[k].1);
             }
             j = crate::infer_norm::wide_x(j);
             j.rel = none();

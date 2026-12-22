@@ -2,7 +2,7 @@
 use crate::taint::*;
 use crate::gdom::*;
 use crate::rel::Var;
-fn vs(v: &Var) -> String { match v { Var::G(r) => format!("r{}", crate::taint_ops::gi(*r)), Var::S(o) => format!("s{}", o), Var::L(i) => format!("L{}", i) } }
+pub fn vs(v: &Var) -> String { match v { Var::G(r) => format!("r{}", crate::taint_ops::gi(*r)), Var::S(o) => format!("s{}", o), Var::L(i) => format!("L{}", i) } }
 fn rg(r: &Region) -> String { match r { Region::View(k) => format!("V{}", k), Region::Stack => "Stk".into(), Region::Image => "Img".into(), Region::Len(k) => format!("Len{}", k) } }
 pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
     eprintln!("DUMP pc {:x} depth {}", pc, a.depth);
