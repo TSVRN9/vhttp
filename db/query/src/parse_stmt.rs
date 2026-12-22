@@ -1452,6 +1452,27 @@ pub open spec fn p_drop(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
+pub open spec fn p_create_index(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Create) && starts(s.skip(1), K::Index) && s.len() > 4 && s[2] is Id && starts(s.skip(3), K::On)
+        && s[4] is Id {
+        match p_paren::<Vec<u8>>(s.skip(5)) {
+            Some((cols, r)) => Some((SStmt::CreateIndex { name: s[2]->Id_0, table: s[4]->Id_0, cols }, r)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_drop_index(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Drop) && starts(s.skip(1), K::Index) && s.len() > 4 && s[2] is Id && starts(s.skip(3), K::On)
+        && s[4] is Id {
+        Some((SStmt::DropIndex { name: s[2]->Id_0, table: s[4]->Id_0 }, s.skip(5)))
+    } else {
+        None
+    }
+}
+
 /// From VALUES on.
 pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Values) {
@@ -1509,8 +1530,16 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
         None
     } else {
         match s[0] {
-            Tok::K(K::Create) => p_create(s),
-            Tok::K(K::Drop) => p_drop(s),
+            Tok::K(K::Create) => if starts(s.skip(1), K::Index) {
+                p_create_index(s)
+            } else {
+                p_create(s)
+            },
+            Tok::K(K::Drop) => if starts(s.skip(1), K::Index) {
+                p_drop_index(s)
+            } else {
+                p_drop(s)
+            },
             Tok::K(K::Insert) => p_insert(s),
             Tok::K(K::Select) => match p_select(s) {
                 Some((q, r)) => Some((SStmt::Select(q), r)),
@@ -1703,12 +1732,19 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
     hide(wf_select);
     if let Some((q, r)) = p_stmt(s) {
         match s[0] {
-            Tok::K(K::Create) => lemma_create_sound(s),
+            Tok::K(K::Create) => if starts(s.skip(1), K::Index) {
+                lemma_create_index_sound(s);
+            } else {
+                lemma_create_sound(s);
+            },
             Tok::K(K::Insert) => lemma_insert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
             Tok::K(K::Select) => lemma_select_sound(s),
             Tok::K(K::Drop) => {
                 assert(s.skip(1)[0] == s[1]);
+                if starts(s.skip(1), K::Index) {
+                    assert(s.skip(3)[0] == s[3]);
+                }
                 assert(s =~= y_stmt(q) + r);
             },
             Tok::K(K::Delete) => {
@@ -1724,6 +1760,47 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
             _ => {},
         }
     }
+}
+
+proof fn lemma_create_index_sound(s: Seq<STok>)
+    ensures
+        p_create_index(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_paren);
+    if let Some((q, r)) = p_create_index(s) {
+        assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+        lemma_paren_sound::<Vec<u8>>(s.skip(5), |n: Name| y_name(n));
+        let (cols, _) = p_paren::<Vec<u8>>(s.skip(5))->0;
+        let h: Seq<STok> = seq![s[0], s[1], s[2], s[3], s[4]];
+        assert(s =~= h + s.skip(5));
+        lemma_assoc(h, y_names(cols), r);
+    }
+}
+
+proof fn lemma_create_index_complete(name: Name, table: Name, cols: Seq<Name>, z: Seq<STok>)
+    requires
+        cols.len() > 0,
+    ensures
+        p_create_index(y_stmt(SStmt::CreateIndex { name, table, cols }) + z) == Some(
+            (SStmt::CreateIndex { name, table, cols }, z),
+        ),
+        starts((y_stmt(SStmt::CreateIndex { name, table, cols }) + z).skip(1), K::Index),
+{
+    hide(p_paren);
+    let s = y_stmt(SStmt::CreateIndex { name, table, cols }) + z;
+    assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+    assert(s.skip(5) =~= y_names(cols) + z);
+    lemma_paren_complete::<Vec<u8>>(cols, z, |n: Name| y_name(n));
+}
+
+proof fn lemma_drop_index_complete(name: Name, table: Name, z: Seq<STok>)
+    ensures
+        p_drop_index(y_stmt(SStmt::DropIndex { name, table }) + z) == Some((SStmt::DropIndex { name, table }, z)),
+        starts((y_stmt(SStmt::DropIndex { name, table }) + z).skip(1), K::Index),
+{
+    let s = y_stmt(SStmt::DropIndex { name, table }) + z;
+    assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
+    assert(s.skip(5) =~= z);
 }
 
 proof fn lemma_drop_complete(name: Name, z: Seq<STok>)
@@ -1761,15 +1838,25 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     hide(p_select);
     hide(p_delete);
     hide(p_drop);
+    hide(p_create_index);
+    hide(p_drop_index);
     hide(wf_select);
     hide(y_select);
     let s = y_stmt(q) + z;
     match q {
         SStmt::Create { name, cols, pk } => {
             lemma_create_complete(name, cols, pk, z);
+            assert(s.skip(1)[0] == s[1]);
+        },
+        SStmt::CreateIndex { name, table, cols } => {
+            lemma_create_index_complete(name, table, cols, z);
+        },
+        SStmt::DropIndex { name, table } => {
+            lemma_drop_index_complete(name, table, z);
         },
         SStmt::Drop { name } => {
             lemma_drop_complete(name, z);
+            assert(s.skip(1)[0] == s[1]);
         },
         SStmt::Insert { table, cols, rows } => {
             lemma_insert_complete(table, cols, rows, z);
@@ -1859,6 +1946,47 @@ fn parse_create(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
         Some((Stmt::Create { name, cols, pk }, j + 1))
     } else {
         None
+    }
+}
+
+/// `CREATE INDEX name ON table (cols)`, or `DROP INDEX name ON table`.
+fn parse_index(t: &Vec<Token>, i: usize, drop: bool) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        ({
+            let s = rest(t@, i as int);
+            let p = if drop { p_drop_index(s) } else { p_create_index(s) };
+            match r {
+                Some((v, j)) => i <= j <= t@.len() && p == Some((v@, rest(t@, j as int))),
+                None => p is None,
+            }
+        }),
+{
+    let ghost s = rest(t@, i as int);
+    let a = if drop { K::Drop } else { K::Create };
+    if !at(t, i, a) || !at(t, i + 1, K::Index) || !(i + 2 < t.len()) || !at(t, i + 3, K::On) || !(i + 4 < t.len()) {
+        return None;
+    }
+    assert(s[2] == t@[i + 2]@);
+    assert(s[4] == t@[i + 4]@);
+    let name = match &t[i + 2] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    let table = match &t[i + 4] {
+        Tok::Id(n) => copy_bytes(n.as_slice()),
+        _ => return None,
+    };
+    if drop {
+        return Some((Stmt::DropIndex { name, table }, i + 5));
+    }
+    match parse_paren::<Vec<u8>>(t, i + 5) {
+        Some((cols, j)) => {
+            assert(vws(cols@) =~= names(cols@));
+            Some((Stmt::CreateIndex { name, table, cols }, j))
+        },
+        None => None,
     }
 }
 
@@ -1974,8 +2102,16 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
     assert(toks(t@)[0] == t@[0]@);
     match &t[0] {
         Tok::K(kw) => match *kw {
-            K::Create => parse_create(t, 0),
-            K::Drop => parse_drop_delete(t, 0, false),
+            K::Create => if at(t, 1, K::Index) {
+                parse_index(t, 0, false)
+            } else {
+                parse_create(t, 0)
+            },
+            K::Drop => if at(t, 1, K::Index) {
+                parse_index(t, 0, true)
+            } else {
+                parse_drop_delete(t, 0, false)
+            },
             K::Insert => parse_insert(t, 0),
             K::Select => match parse_select(t, 0) {
                 Some((q, j)) => Some((Stmt::Select(q), j)),

@@ -53,6 +53,10 @@ fn err(e: SqlErr) -> &'static str {
         SqlErr::WrongType => "type",
         SqlErr::NoSuchParam => "param",
         SqlErr::NoSuchTable => "table",
+        SqlErr::NoSuchColumn => "column",
+        SqlErr::DuplicateColumn => "duplicate",
+        SqlErr::IndexExists => "index exists",
+        SqlErr::NoSuchIndex => "no index",
         SqlErr::NotGrouped => "not grouped",
         SqlErr::OutOfRange => "range",
         SqlErr::DivisionByZero => "zero",
@@ -141,4 +145,71 @@ fn deep_nesting_is_a_syntax_error_and_not_a_crash() {
     assert_eq!(db.rows(&nest(50)), "1");
     assert_eq!(db.err(&nest(100_000)), "syntax");
     assert_eq!(db.err(&format!("SELECT {}1", "NOT ".repeat(100_000))), "syntax");
+}
+
+#[test]
+fn indexes_are_kept() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("CREATE INDEX i ON t (n, id)"), "done");
+    assert_eq!(db.rows("CREATE INDEX j ON t (n)"), "done");
+    assert_eq!(db.rows("INSERT INTO t VALUES (9, 20), (8, 20), (4, -5)"), "3");
+    // rows come in primary-key order, whatever they are found by
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 20"), "2;8;9");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n < 20"), "1;4");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n <= 20 AND n > -5"), "1;2;8;9");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n IS NULL"), "3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n IS NOT NULL LIMIT 2"), "1;2");
+    assert_eq!(db.rows("UPDATE t SET n = 30 WHERE n = 20 AND id > 2"), "2");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 20"), "2");
+    assert_eq!(db.rows("DELETE FROM t WHERE n = 30"), "2");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n >= 20"), "2");
+    assert_eq!(db.err("UPDATE t SET id = 1, n = 77 WHERE n = 20"), "unique");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 77"), "");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 20"), "2");
+    assert_eq!(db.rows("DROP TABLE t"), "done");
+    db.rows("CREATE TABLE t (id INT PRIMARY KEY, n INT)");
+    db.rows("CREATE INDEX i ON t (n)");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 20"), "");
+}
+
+#[test]
+fn index_definitions() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE e (a INT PRIMARY KEY, b TEXT)");
+    db.rows("CREATE INDEX i ON t (n)");
+    db.rows("CREATE INDEX i ON e (b, a)"); // names are the table's own
+    assert_eq!(db.err("CREATE INDEX i ON t (id)"), "index exists");
+    assert_eq!(db.err("CREATE INDEX k ON t (x)"), "column");
+    assert_eq!(db.err("CREATE INDEX k ON t (n, n)"), "duplicate");
+    assert_eq!(db.err("CREATE INDEX k ON x (n)"), "table");
+    assert_eq!(db.err("CREATE INDEX k ON t ()"), "syntax");
+    assert_eq!(db.err("DROP INDEX k ON t"), "no index");
+    assert_eq!(db.rows("DROP INDEX i ON t"), "done");
+    assert_eq!(db.err("DROP INDEX i ON t"), "no index");
+    db.rows("INSERT INTO e VALUES (1, 'x'), (2, NULL)");
+    assert_eq!(db.rows("SELECT a FROM e WHERE b = 'x'"), "1");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n = 10"), "1");
+}
+
+#[test]
+fn joins_by_an_index() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE e (k INT PRIMARY KEY, a INT)");
+    db.rows("INSERT INTO e VALUES (1, 2), (2, NULL), (3, 1), (4, 2)");
+    let q = "SELECT id, k FROM t JOIN e ON a = id WHERE n IS NOT NULL";
+    let before = db.rows(q);
+    db.rows("CREATE INDEX i ON e (a)");
+    assert_eq!(db.rows(q), before);
+    assert_eq!(before, "1,3;2,1;2,4");
+}
+
+/// Whether there is an index never shows, in errors either.
+#[test]
+fn a_null_conjunct_hides_an_error_with_an_index_or_without() {
+    let mut db = Db::new(T);
+    for _ in 0..2 {
+        assert_eq!(db.rows("SELECT id FROM t WHERE 1 / (id - 3) < 5 AND n > 0"), "1;2");
+        assert_eq!(db.err("SELECT id FROM t WHERE 1 / (id - 2) < 5 AND n > 0"), "zero");
+        let _ = db.run("CREATE INDEX i ON t (n)", vec![]);
+    }
 }

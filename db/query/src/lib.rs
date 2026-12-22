@@ -3,13 +3,18 @@
 pub mod agg;
 pub mod ast;
 pub mod bind;
+#[cfg(verus_only)]
+pub mod blind;
 pub mod cases;
 pub mod change;
 pub mod codec;
 pub mod dml;
+pub mod entries;
 pub mod eval;
 pub mod exec;
 pub mod grammar;
+pub mod index;
+pub mod ixscan;
 pub mod layout;
 pub mod lex;
 pub mod map;

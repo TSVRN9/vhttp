@@ -200,4 +200,55 @@ pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
     hide(with_rows);
 }
 
+pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(SStmt::CreateIndex { name, table, cols }, params, db) == if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match make_index(db[table].schema, table, name, cols) {
+                Err(e) => Err(e),
+                Ok(x) => Ok((with_idx(db, table, db[table].schema.idx.push(x)), SOut::Done)),
+            }
+        },
+{
+    hide(make_schema);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(run_delete);
+    hide(collect);
+    hide(with_rows);
+    hide(make_index);
+    hide(with_idx);
+}
+
+pub proof fn lemma_sem_drop_index(name: Name, table: Name, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(SStmt::DropIndex { name, table }, params, db) == if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else if ix_pos(db[table].schema.idx, name) >= db[table].schema.idx.len() {
+            Err(SqlErr::NoSuchIndex)
+        } else {
+            Ok((with_idx(db, table, db[table].schema.idx.remove(ix_pos(db[table].schema.idx, name))), SOut::Done))
+        },
+{
+    hide(make_schema);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(run_delete);
+    hide(collect);
+    hide(with_rows);
+    hide(ix_pos);
+    hide(with_idx);
+}
+
 } // verus!

@@ -70,7 +70,18 @@ def select():
     return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False
 
 
+def index():
+    t = rnd.choice("tu")
+    n = f"{t}{rnd.randrange(3)}"  # SQLite's index names are global, ours the table's own
+    if rnd.random() < 0.4:
+        return f"DROP INDEX {n} ON {t}"
+    cols = rnd.sample(COLS[t], rnd.randrange(1, len(COLS[t]) + 1))
+    return f"CREATE INDEX {n} ON {t} ({', '.join(cols)})"
+
+
 def change():
+    if rnd.random() < 0.1:
+        return index()
     k = rnd.randrange(6)
     if k < 3:
         rows = ", ".join(f"({value()}, {value()}, '{rnd.choice(['', 'a', 'ab', 'b', 'c'])}')" for _ in range(rnd.randrange(1, 4)))
@@ -100,18 +111,20 @@ def show(v):
 kinds, bad = {}, 0
 for (sql, ordered), got in zip(stmts, ours):
     try:
-        cur = db.execute(sql)
+        cur = db.execute(sql.split(" ON ")[0] if sql.startswith("DROP") else sql)
         if cur.description:
             rows = [",".join(map(show, r)) for r in cur.fetchall()]
             want = "rows " + ";".join(rows if ordered else sorted(rows))
             if not ordered and got.startswith("rows "):
                 got = "rows " + ";".join(sorted(got[5:].split(";"))) if got[5:] else got
         else:
-            want = "done" if sql.startswith("CREATE") else f"count {cur.rowcount}"
+            want = "done" if sql.startswith(("CREATE", "DROP")) else f"count {cur.rowcount}"
     except sqlite3.IntegrityError as e:
         want = "error Unique" if "UNIQUE" in str(e) else "error NotNull"
         if got in ("error Unique", "error NotNull"):
             got = want  # which of a row's faults is named first differs
+    except sqlite3.OperationalError as e:
+        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else str(e)
     kinds[got.split()[0]] = kinds.get(got.split()[0], 0) + 1
     if got != want:
         bad += 1

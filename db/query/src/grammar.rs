@@ -316,6 +316,20 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
             seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(pk)
         }) + k(K::RParen))),
         SStmt::Drop { name } => seq![Tok::K(K::Drop), Tok::K(K::Table), Tok::Id(name)],
+        SStmt::CreateIndex { name, table, cols } => seq![
+            Tok::K(K::Create),
+            Tok::K(K::Index),
+            Tok::Id(name),
+            Tok::K(K::On),
+            Tok::Id(table),
+        ] + y_names(cols),
+        SStmt::DropIndex { name, table } => seq![
+            Tok::K(K::Drop),
+            Tok::K(K::Index),
+            Tok::Id(name),
+            Tok::K(K::On),
+            Tok::Id(table),
+        ],
         SStmt::Insert { table, cols, rows } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
             Seq::empty()
         } else {
@@ -336,6 +350,7 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
 pub open spec fn wf_stmt(s: SStmt) -> bool {
     match s {
         SStmt::Create { name, cols, pk } => cols.len() > 0,
+        SStmt::CreateIndex { name, table, cols } => cols.len() > 0,
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
         SStmt::Select(q) => wf_select(q),

@@ -46,6 +46,8 @@ fn name(e: db_query::sem::SqlErr) -> &'static str {
         Syntax => "Syntax",
         NoSuchTable => "NoSuchTable",
         TableExists => "TableExists",
+        IndexExists => "IndexExists",
+        NoSuchIndex => "NoSuchIndex",
         DuplicateTable => "DuplicateTable",
         NoSuchColumn => "NoSuchColumn",
         AmbiguousColumn => "AmbiguousColumn",

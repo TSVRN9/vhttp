@@ -8,7 +8,7 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    And, As, Asc, Begin, Boolean, By, Commit, Count, Create, Delete, Desc, Drop, False, From, Group, Having, Insert, Integer,
+    And, As, Asc, Begin, Boolean, By, Commit, Count, Create, Delete, Desc, Drop, False, From, Group, Having, Index, Insert, Integer,
     Into, Is, Join, Key, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback, Select, Set, Sum, Table, Text,
     True, Update, Values, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
@@ -238,6 +238,8 @@ pub struct SSelect {
 pub enum Stmt {
     Create { name: Vec<u8>, cols: Vec<ColDef>, pk: Vec<Vec<u8>> },
     Drop { name: Vec<u8> },
+    CreateIndex { name: Vec<u8>, table: Vec<u8>, cols: Vec<Vec<u8>> },
+    DropIndex { name: Vec<u8>, table: Vec<u8> },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
     Select(Select),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
@@ -251,6 +253,8 @@ pub enum Stmt {
 pub enum SStmt {
     Create { name: Name, cols: Seq<SColDef>, pk: Seq<Name> },
     Drop { name: Name },
+    CreateIndex { name: Name, table: Name, cols: Seq<Name> },
+    DropIndex { name: Name, table: Name },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
     Select(SSelect),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
@@ -375,6 +379,8 @@ impl View for Stmt {
                 pk: names(pk@),
             },
             Stmt::Drop { name } => SStmt::Drop { name: name@ },
+            Stmt::CreateIndex { name, table, cols } => SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@) },
+            Stmt::DropIndex { name, table } => SStmt::DropIndex { name: name@, table: table@ },
             Stmt::Insert { table, cols, rows } => SStmt::Insert {
                 table: table@,
                 cols: names(cols@),

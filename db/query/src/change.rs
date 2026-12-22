@@ -341,38 +341,36 @@ pub open spec fn at_table(db: SDb, n: Name, sc: SSchema, hd: Seq<u8>) -> bool {
 }
 
 /// Puts the row `r`, whose key is new, into the table, whose rows are `cur`.
-fn put_one<M: OrderedMap>(m: &mut M, key: &Vec<u8>, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
+fn put_one<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
     Seq<SRow>,
 >) -> (x: Result<(), M::Error>)
     requires
         ready(*old(m), with_rows(db, n, cur)),
-        db.dom().contains(n),
-        key@ == row_key(n, key_of(db[n].schema, vals(r@))),
-        row_ok(db[n].schema, vals(r@)),
-        !has_key(db[n].schema, cur, key_of(db[n].schema, vals(r@))),
+        at_table(db, n, sc@, hd@),
+        row_ok(sc@, vals(r@)),
+        !has_key(sc@, cur, key_of(sc@, vals(r@))),
     ensures
         final(m).base() == old(m).base(),
         match x {
-            Ok(_) => ready(*final(m), with_rows(db, n, insert_key(db[n].schema, cur, vals(r@)))),
+            Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, cur, vals(r@)))),
             Err(_) => broken(*final(m)),
         },
 {
     proof {
-        lemma_with_rows_again(db, n, cur, insert_key(db[n].schema, cur, vals(r@)));
+        lemma_with_rows_again(db, n, cur, insert_key(sc@, cur, vals(r@)));
     }
-    put_row(m, key, r, Ghost(n), Ghost(with_rows(db, n, cur)))
+    put_row(m, hd, sc, r, Ghost(n), Ghost(with_rows(db, n, cur)))
 }
 
-fn del_one<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(r): Ghost<SRow>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
+fn del_one<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>, Ghost(cur): Ghost<
     Seq<SRow>,
 >) -> (x: Result<(), M::Error>)
     requires
-        ready(*old(m), with_rows(db, n, insert_key(db[n].schema, cur, r))),
-        db_wf(db),
-        db.dom().contains(n),
-        table_wf(tbl(db[n].schema, cur)),
-        key@ == row_key(n, key_of(db[n].schema, r)),
-        !has_key(db[n].schema, cur, key_of(db[n].schema, r)),
+        ready(*old(m), with_rows(db, n, insert_key(sc@, cur, vals(r@)))),
+        at_table(db, n, sc@, hd@),
+        table_wf(tbl(sc@, cur)),
+        r@.len() == sc@.cols.len(),
+        !has_key(sc@, cur, key_of(sc@, vals(r@))),
     ensures
         final(m).base() == old(m).base(),
         match x {
@@ -381,10 +379,10 @@ fn del_one<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(r): Ghost<SRow>, Ghost
         },
 {
     proof {
-        lemma_with_rows_again(db, n, cur, insert_key(db[n].schema, cur, r));
+        lemma_with_rows_again(db, n, cur, insert_key(sc@, cur, vals(r@)));
         lemma_with_rows(db, n, cur);
     }
-    del_row(m, key, Ghost(r), Ghost(n), Ghost(with_rows(db, n, cur)))
+    del_row(m, hd, sc, r, Ghost(n), Ghost(with_rows(db, n, cur)))
 }
 
 /// Takes the first `k` rows of `hs` out again, last first.
@@ -424,8 +422,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
             lemma_grow_step(sc@, base, w, i as int);
             lemma_grow_wf(sc@, base, w.take(i as int));
         }
-        let key = row_key_exec(hd, sc, &hs[i], Ghost(n));
-        del_one(m, &key, Ghost(w[i as int]), Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
+        del_one(m, hd, sc, &hs[i], Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
     }
     assert(w.take(0) =~= Seq::empty());
     Ok(())
@@ -465,8 +462,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
             lemma_fresh_take(sc@, base, w, i + 1);
             lemma_grow_step(sc@, base, w, i as int);
         }
-        let key = row_key_exec(hd, sc, &hs[i], Ghost(n));
-        put_one(m, &key, &hs[i], Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
+        put_one(m, hd, sc, &hs[i], Ghost(n), Ghost(db), Ghost(grow(sc@, base, w.take(i as int))))?;
         i += 1;
     }
     assert(w.take(i as int) =~= w);
@@ -510,7 +506,7 @@ fn insert_one<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghos
     match has_key_exec(m, &key, Ghost(n), Ghost(key_of(sc@, vals(r@))), Ghost(with_rows(db, n, cur))) {
         Err(e) => Err(DbErr::Store(e)),
         Ok(true) => Err(DbErr::Sql(SqlErr::Unique)),
-        Ok(false) => match put_one(m, &key, r, Ghost(n), Ghost(db), Ghost(cur)) {
+        Ok(false) => match put_one(m, hd, sc, r, Ghost(n), Ghost(db), Ghost(cur)) {
             Err(e) => Err(DbErr::Store(e)),
             Ok(_) => Ok(()),
         },
@@ -598,9 +594,9 @@ proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i: int
 }
 
 /// Takes out every row, then the table itself.
-pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(sc): Ghost<SSchema>, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
-        at_table(db, name@, sc, head(true, name@)),
+        at_table(db, name@, sc@, head(true, name@)),
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
@@ -618,8 +614,8 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(sc): Ghost<SSch
     }
     loop
         invariant
-            at_table(db, n, sc, hd@),
-            table_wf(tbl(sc, cur)),
+            at_table(db, n, sc@, hd@),
+            table_wf(tbl(sc@, cur)),
             ready(*m, with_rows(db, n, cur)),
             m.base() == old(m).base(),
         ensures
@@ -636,17 +632,17 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(sc): Ghost<SSch
             assert(crate::codec::enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
             assert(row_key(n, Seq::empty()) =~= hd@);
             if i > 0 {
-                assert(row_cmp(Seq::empty(), key_of(sc, cur[0])) != Ordering::Greater);
+                assert(row_cmp(Seq::empty(), key_of(sc@, cur[0])) != Ordering::Greater);
             }
         }
         match next_row(m, &hd, &hd, Ghost(n), Ghost(0), Ghost(d2)) {
             Err(e) => return Err(e),
             Ok(None) => break,
-            Ok(Some((k, _))) => {
+            Ok(Some((_, r))) => {
                 proof {
-                    lemma_first(sc, cur);
+                    lemma_first(sc@, cur);
                 }
-                del_one(m, &k, Ghost(cur[0]), Ghost(n), Ghost(db), Ghost(cur.skip(1)))?;
+                del_one(m, &hd, sc, &r, Ghost(n), Ghost(db), Ghost(cur.skip(1)))?;
                 proof {
                     cur = cur.skip(1);
                 }

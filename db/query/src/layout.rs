@@ -37,7 +37,8 @@ pub open spec fn ty_code(t: Ty) -> i64 {
     }
 }
 
-/// A schema as a row: the number of columns; the name, type and NOT NULL of each; the primary key's column numbers.
+/// The first values of a schema's row: the number of columns; the name, type and NOT NULL of each; the length of the primary
+/// key; its column numbers.
 pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
     let n = sc.cols.len();
     if i == 0 {
@@ -51,13 +52,34 @@ pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
         } else {
             Val::Bool(c.not_null)
         }
+    } else if i == 3 * n + 1 {
+        Val::Int(sc.pk.len() as i64)
     } else {
-        Val::Int(sc.pk[i - 1 - 3 * n] as i64)
+        Val::Int(sc.pk[i - 2 - 3 * n] as i64)
+    }
+}
+
+pub open spec fn schema_fix(sc: SSchema) -> SRow {
+    Seq::new(2 + 3 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
+}
+
+/// An index in a schema's row: its name, how many columns, and their numbers.
+pub open spec fn index_row(x: SIndex) -> SRow {
+    seq![Val::Text(x.name), Val::Int(x.cols.len() as i64)] + x.cols.map_values(|c: usize| Val::<Seq<u8>>::Int(c as i64))
+}
+
+pub open spec fn idx_row(idx: Seq<SIndex>) -> SRow
+    decreases idx.len(),
+{
+    if idx.len() == 0 {
+        Seq::empty()
+    } else {
+        index_row(idx[0]) + idx_row(idx.skip(1))
     }
 }
 
 pub open spec fn schema_row(sc: SSchema) -> SRow {
-    Seq::new(1 + 3 * sc.cols.len() + sc.pk.len(), |i: int| schema_val(sc, i))
+    schema_fix(sc) + idx_row(sc.idx)
 }
 
 pub open spec fn has_entry(m: Map<Bytes, Bytes>, k: Bytes, v: Bytes) -> bool {
@@ -77,12 +99,53 @@ pub open spec fn known_key(db: SDb, b: Bytes) -> bool {
     ||| exists|n: Name, i: int| #[trigger] row_at(db, n, i) && b == key_at(db, n, i)
 }
 
-/// The map `m` holds the database `db`, and nothing else.
-pub open spec fn stores(m: Map<Bytes, Bytes>, db: SDb) -> bool {
+/// `m` holds the schemas and rows of `db`, and nothing else.
+pub open spec fn stores_rows(m: Map<Bytes, Bytes>, db: SDb) -> bool {
     &&& db_wf(db)
     &&& forall|n: Name| #[trigger] db.dom().contains(n) ==> has_entry(m, cat_key(n), enc_vals(schema_row(db[n].schema)))
     &&& forall|n: Name, i: int| #[trigger] row_at(db, n, i) ==> has_entry(m, key_at(db, n, i), enc_vals(db[n].rows[i]))
     &&& forall|b: Bytes| #[trigger] m.dom().contains(b) ==> known_key(db, b)
+}
+
+/// What the keys of the index `x` of table `n` start with. NULL as the kind keeps them before every other key.
+pub open spec fn ix_head(n: Name, x: Name) -> Bytes {
+    enc_vals(seq![Val::Null, Val::Text(n), Val::Text(x)])
+}
+
+/// What an index entry says of the row `r`: the indexed columns, then the primary key.
+pub open spec fn ix_vals(sc: SSchema, x: SIndex, r: SRow) -> SRow {
+    x.cols.map_values(|c: usize| r[c as int]) + key_of(sc, r)
+}
+
+pub open spec fn ix_key(n: Name, sc: SSchema, x: SIndex, r: SRow) -> Bytes {
+    ix_head(n, x.name) + enc_vals(ix_vals(sc, x, r))
+}
+
+/// `x` is an index of table `n`, and `r` a row.
+pub open spec fn ix_of(db: SDb, n: Name, x: SIndex, r: SRow) -> bool {
+    db.dom().contains(n) && db[n].schema.idx.contains(x) && db[n].rows.contains(r)
+}
+
+pub open spec fn ix_known(db: SDb, b: Bytes) -> bool {
+    exists|n: Name, x: SIndex, r: SRow| #[trigger] ix_of(db, n, x, r) && b == ix_key(n, db[n].schema, x, r)
+}
+
+/// `m` holds one entry, without a value, for each index of a table and each row of it, and nothing else.
+pub open spec fn stores_idx(m: Map<Bytes, Bytes>, db: SDb) -> bool {
+    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) <==> ix_known(db, b)
+    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) ==> m[b] == Seq::<u8>::empty()
+}
+
+/// The entries whose key starts with the byte `t`: with 2, schemas and rows; with 1, indexes.
+pub open spec fn part(m: Map<Bytes, Bytes>, t: u8) -> Map<Bytes, Bytes> {
+    Map::new(m.dom().filter(|b: Bytes| b.len() > 0 && b[0] == t), |b: Bytes| m[b])
+}
+
+/// The map `m` holds the database `db`, and nothing else.
+pub open spec fn stores(m: Map<Bytes, Bytes>, db: SDb) -> bool {
+    &&& stores_rows(part(m, 2), db)
+    &&& stores_idx(part(m, 1), db)
+    &&& forall|b: Bytes| #[trigger] m.dom().contains(b) ==> b.len() > 0 && (b[0] == 2 || b[0] == 1)
 }
 
 /// The empty map is the empty database.
@@ -90,6 +153,9 @@ pub proof fn lemma_stores_empty()
     ensures
         stores(Map::empty(), Map::empty()),
 {
+    let e = Map::<Bytes, Bytes>::empty();
+    assert(part(e, 2) =~= e);
+    assert(part(e, 1) =~= e);
 }
 
 // ---- keys ----
@@ -203,10 +269,10 @@ pub proof fn lemma_next_key(k: Bytes, j: Bytes)
 }
 
 /// `db` and `m` determine each other.
-pub proof fn lemma_stores_map(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb)
+pub proof fn lemma_rows_map(m: Map<Bytes, Bytes>, w: Map<Bytes, Bytes>, db: SDb)
     requires
-        stores(m, db),
-        stores(w, db),
+        stores_rows(m, db),
+        stores_rows(w, db),
     ensures
         m == w,
 {
@@ -320,7 +386,7 @@ pub proof fn lemma_insert_ok(t: STable, r: SRow)
 
 proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int, b: Bytes)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         db.dom().contains(n),
         0 <= p <= db[n].rows.len(),
         b == row_key(n, key_of(db[n].schema, r)) || m.dom().contains(b),
@@ -359,12 +425,12 @@ proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int
 /// `m` with the row `r` holds `db` with the row `r`.
 pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         db.dom().contains(n),
         row_ok(db[n].schema, r),
         !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
     ensures
-        stores(
+        stores_rows(
             m.insert(row_key(n, key_of(db[n].schema, r)), enc_vals(r)),
             with_rows(db, n, insert_key(db[n].schema, db[n].rows, r)),
         ),
@@ -415,10 +481,11 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         db_wf(db),
         db.dom().contains(n),
         !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
-        stores(m, with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
+        stores_rows(m, with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
     ensures
-        stores(m.remove(row_key(n, key_of(db[n].schema, r))), db),
+        stores_rows(m.remove(row_key(n, key_of(db[n].schema, r))), db),
 {
+    hide(idx_wf);
     let sc = db[n].schema;
     let s = db[n].rows;
     let k = key_of(sc, r);
@@ -479,11 +546,11 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
 
 pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         !db.dom().contains(n),
         schema_wf(sc),
     ensures
-        stores(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
+        stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {
     let d2 = db.insert(n, STable { schema: sc, rows: Seq::empty() });
     let m2 = m.insert(cat_key(n), enc_vals(schema_row(sc)));
@@ -521,11 +588,11 @@ pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema
 
 pub proof fn lemma_del_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         db.dom().contains(n),
         db[n].rows.len() == 0,
     ensures
-        stores(m.remove(cat_key(n)), db.remove(n)),
+        stores_rows(m.remove(cat_key(n)), db.remove(n)),
 {
     let d2 = db.remove(n);
     let m2 = m.remove(cat_key(n));
