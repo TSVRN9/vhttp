@@ -1,5 +1,6 @@
 //! A set of octet strings with a lookup linear in the string looked up, whatever the set's size: a binary trie over the
 //! strings' bits. `load::names` keeps the certificate's names in one.
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -254,11 +255,13 @@ impl Trie {
     }
 
     /// `k` is one of the strings; the work is `k`'s bits.
-    pub fn has(&self, k: &[u8]) -> (r: (bool, Ghost<nat>))
+    pub fn has(&self, k: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Ghost<nat>))
         requires
+            old(bud).n() >= 8 * k@.len(),
             self.wf(),
             k@.len() <= 0x1000_0000,
         ensures
+            old(bud).n() - final(bud).n() <= r.1@,
             r.0 == self@.contains(k@),
             r.1@ <= 8 * k@.len(),
     {
@@ -271,6 +274,8 @@ impl Trie {
         }
         while i < n
             invariant
+                old(bud).n() - bud.n() <= i,
+                old(bud).n() >= 8 * k@.len(),
                 self.wf(),
                 k@.len() <= 0x1000_0000,
                 n == 8 * k@.len(),
@@ -280,6 +285,7 @@ impl Trie {
                 walk(self.nodes@, p.take(i as int)) == Some(at as int),
             decreases n - i,
         {
+            tick(Tracked(bud), 1);
             let c = bit_x(k, i);
             let nd = self.nodes[at];
             let j = if c { nd.k1 } else { nd.k0 };

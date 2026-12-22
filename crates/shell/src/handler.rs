@@ -700,8 +700,7 @@ fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut B
     proof {
         assert(a@ =~= req@.authority);
     }
-    tick(Tracked(b), 0x4000);
-    let (r, _) = names.covers(a.as_slice());
+    let (r, _) = names.covers(a.as_slice(), Tracked(b));
     r
 }
 

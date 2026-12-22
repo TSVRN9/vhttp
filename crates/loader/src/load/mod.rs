@@ -806,18 +806,23 @@ pub fn listen(argv: &[Vec<u8>]) -> (r: (Option<Addr>, Ghost<nat>))
         },
         r.1@ <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
+    // its own, as `load`'s: called once, at start
+    let Tracked(mut bud) = mint(Ghost(4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4));
     let (a, Ghost(w0)) = args(argv);
     match a {
         None => (None, Ghost(w0)),
         Some(a) => {
-            let (x, Ghost(w1)) = listen_x(argv, &a);
+            let (x, Ghost(w1)) = listen_x(argv, &a, Tracked(&mut bud));
             (x, Ghost(w0 + w1))
         },
     }
 }
 
-fn listen_x(argv: &[Vec<u8>], a: &Args) -> (r: (Option<Addr>, Ghost<nat>))
+fn listen_x(argv: &[Vec<u8>], a: &Args, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<Addr>, Ghost<nat>))
+    requires
+        old(bud).n() >= 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
     ensures
+        old(bud).n() - final(bud).n() <= r.1@,
         r.0 == spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@),
         r.1@ <= 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
 {
@@ -829,7 +834,7 @@ fn listen_x(argv: &[Vec<u8>], a: &Args) -> (r: (Option<Addr>, Ghost<nat>))
                 assert(argv@.map_values(|v: Vec<u8>| v@)[i as int] == argv@[i as int]@);
                 lemma_tot_ge(argv@.map_values(|v: Vec<u8>| v@), i as int);
             }
-            addr(argv[i].as_slice())
+            addr(argv[i].as_slice(), Tracked(bud))
         } else {
             (None, Ghost(0))
         },
@@ -1696,6 +1701,13 @@ proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, 
 {
 }
 
+/// The arguments' part is within `c_load`.
+proof fn lemma_c_load_front(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>)
+    ensures
+        12 * sa.len() + 4 * tot(sa) + 4 <= c_load(sa, sf),
+{
+}
+
 proof fn lemma_c_load(
     sa: Seq<Seq<u8>>,
     sf: Seq<Seq<u8>>,
@@ -1786,8 +1798,11 @@ pub fn forget_files(fs: &mut Vec<Vec<u8>>) -> (w: Ghost<nat>)
 }
 
 /// `load`'s first part: the arguments, their count against the files', the listen address.
-fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), LoadErr>, Ghost<nat>))
+fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>], Tracked(bud): Tracked<&mut Budget>) -> (r: (Result<(Args, Addr), LoadErr>, Ghost<nat>))
+    requires
+        old(bud).n() >= 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
     ensures
+        old(bud).n() - final(bud).n() <= r.1@,
         match r.0 {
             Ok((a, listen)) => {
                 &&& spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@)
@@ -1808,7 +1823,7 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), 
     if files.len() != argv.len() || a.cert >= files.len() || a.key >= files.len() {
         return (Err(LoadErr::Usage), Ghost(w0));
     }
-    let (lr, Ghost(w1)) = listen_x(argv, &a);
+    let (lr, Ghost(w1)) = listen_x(argv, &a, Tracked(bud));
     match lr {
         None => (Err(LoadErr::Address), Ghost(w0 + w1)),
         Some(x) => (Ok((a, x)), Ghost(w0 + w1)),
@@ -1836,7 +1851,12 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = 0;
-    let (fr, Ghost(w0)) = load_front(argv, files);
+    // the loader's one budget, spent by the crates below it (byteq's `root`): `load` runs once, before the first turn
+    let Tracked(mut bud) = mint(Ghost(c_load(sa, sf)));
+    proof {
+        lemma_c_load_front(sa, sf);
+    }
+    let (fr, Ghost(w0)) = load_front(argv, files, Tracked(&mut bud));
     let (a, listen) = match fr {
         Err(e) => return (Err(e), Ghost(w0)),
         Ok(x) => x,
@@ -1850,8 +1870,6 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
         lemma_tot_ge(sf, a.cert as int);
         lemma_tot_ge(sf, a.key as int);
     }
-    // the loader's one budget, spent by the crates below it (byteq's `root`): `load` runs once, before the first turn
-    let Tracked(mut bud) = mint(Ghost(c_load(sa, sf)));
     proof {
         lemma_c_load(sa, sf, files@[a.cert as int]@.len(), 0, 0, 0, w0, 0, 24 * files@[a.cert as int]@.len(), 0, 0, 0, 0);
     }
@@ -2102,7 +2120,11 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         assert(chain.deep_view()[0] == chain@[0]@);
         assert(chain.deep_view()[0].len() <= 0xff_ffff);
     }
-    let (nm, Ghost(w7)) = names(chain[0].as_slice());
+    proof {
+        lemma_tot_ge(chain.deep_view(), 0);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + 11 * chain@[0]@.len(), 0);
+    }
+    let (nm, Ghost(w7)) = names(chain[0].as_slice(), Tracked(bud));
     proof {
         work = work + w7;
         lemma_tot_ge(chain.deep_view(), 0);
@@ -2308,7 +2330,7 @@ mod tests {
             "[2001:db8::1]", "[2001:DB8:0:0:0:0:0:1]:443",
         ];
         for a in yes {
-            assert!(l.names.covers(a.as_bytes()).0, "{a} refused");
+            assert!(l.names.covers(a.as_bytes(), Tracked::assume_new()).0, "{a} refused");
         }
         let no = [
             "", ":443", "cn.test", "localhost", "uri.test", "example.org", "example.co", "example.comm", "example.com.", "x.example.com",
@@ -2317,11 +2339,11 @@ mod tests {
             "[192.0.2.7]", "[2001:db8::2]", "2001:db8::1", "[2001:db8::1", "[2001:db8::1]x", "\0\u{0}\u{2}\u{7}",
         ];
         for a in no {
-            assert!(!l.names.covers(a.as_bytes()).0, "{a} covered");
+            assert!(!l.names.covers(a.as_bytes(), Tracked::assume_new()).0, "{a} covered");
         }
-        assert!(!l.names.covers(&[b'a'; 600]).0);
+        assert!(!l.names.covers(&[b'a'; 600], Tracked::assume_new()).0);
         let l = run(&[], CERT, KEY).unwrap_or_else(|_| panic!("p256 refused"));
-        assert!(l.names.covers(b"localhost:4433").0 && l.names.covers(b"127.0.0.1").0 && !l.names.covers(b"[::1]").0);
+        assert!(l.names.covers(b"localhost:4433", Tracked::assume_new()).0 && l.names.covers(b"127.0.0.1", Tracked::assume_new()).0 && !l.names.covers(b"[::1]", Tracked::assume_new()).0);
     }
 
     #[test]

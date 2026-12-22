@@ -212,7 +212,10 @@ fn unprotect_at_kp(
     assert(keys.deep_view()[si as int] == keys@[si as int].deep_view());
     let end = pkt.len();
     let k = match &keys[si] {
-        None => return Ok((None, end)),
+        None => {
+            tick(Tracked(b), 1);
+            return Ok((None, end));
+        },
         Some(pair) => &pair.rx,
     };
     let exhausted = match largest[si] {
@@ -223,6 +226,7 @@ fn unprotect_at_kp(
     //# An endpoint MUST discard packets that are not long enough to contain
     //# a complete sample.
     if end < o + 20 || exhausted {
+        tick(Tracked(b), 1);
         return Ok((None, end));
     }
     if let PacketKind::OneRtt = kind {
@@ -311,7 +315,10 @@ fn unprotect_kp(
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // 0-RTT is always rejected (RFC 9001 §4.6.2): dropped unprocessed.
-                LongType::ZeroRtt => return Ok((None, packet_end)),
+                LongType::ZeroRtt => {
+                    tick(Tracked(bud), 1);
+                    return Ok((None, packet_end));
+                },
                 LongType::Initial => PacketKind::Initial,
                 LongType::Handshake => PacketKind::Handshake,
             };
@@ -335,7 +342,10 @@ fn unprotect_kp(
             pto,
             Tracked(bud),
         ),
-        _ => Ok((None, b.len())),
+        _ => {
+            tick(Tracked(bud), 1);
+            Ok((None, b.len()))
+        },
     }
 }
 
