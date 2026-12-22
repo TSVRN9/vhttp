@@ -214,7 +214,7 @@ proof fn lemma_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState
 
 /// The answer that both sides give for a block.
 pub open spec fn given(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, w: MState, top: int, x: nat, id: nat, a: u64) -> bool {
-    &&& mem_rep(kn, mem2, l2, w) && whole_objs(mem2) && low(mem2, l2, top) && ptr_rep(kn, mem2, l2, obj_pv(x, id), a as nat)
+    &&& mem_rep(kn, mem2, l2, w) && l2.heap && whole_objs(mem2) && low(mem2, l2, top) && ptr_rep(kn, mem2, l2, obj_pv(x, id), a as nat)
     &&& forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, mem2, l2, p, y)
 }
 
