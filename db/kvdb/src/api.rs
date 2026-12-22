@@ -18,7 +18,9 @@ use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_eve
 use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
-use db_txn::key::copy;
+use db_txn::heard::*;
+use db_txn::key::{copy, succ_of};
+use db_txn::range::copy_opt;
 #[cfg(verus_only)]
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
@@ -503,6 +505,135 @@ impl<D: Disk> Database<D> {
         match r {
             Ok(o) => Ok(o),
             Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// `get`, by a shared reference: the database is told of it later (`tell`), from `h`.
+    pub(crate) fn look(&self, t: u64, k: &[u8], h: &mut Heard) -> (r: Result<Option<Vec<u8>>, Error>)
+        requires
+            self.whole() ==> old(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat)),
+        ensures
+            self.refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<Vec<u8>>, Error>(e) && *final(h) == *old(h),
+            self.refusal_of(t as nat) is None ==> {
+                &&& final(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat))
+                &&& r matches Ok(o) ==> {
+                    &&& val_view(o) == lookup(self.db().seen(t as nat), k@)
+                    &&& final(h)@ == old(h)@.push(TxEv::Get(k@, val_view(o)))
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+            },
+    {
+        let d = self.seen_by(t)?;
+        match d.look(t, k) {
+            Ok((o, own)) => {
+                h.got(k, own, Ghost(val_view(o)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
+                Ok(o)
+            },
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// `scan`, in the same way.
+    pub(crate) fn look_scan(&self, t: u64, lo: &[u8], hi: Option<&[u8]>, h: &mut Heard) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, Error>)
+        requires
+            self.whole() ==> old(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat)),
+        ensures
+            self.refusal_of(t as nat) matches Some(e) ==> r == Err::<Vec<(Vec<u8>, Vec<u8>)>, Error>(e) && *final(h) == *old(h),
+            self.refusal_of(t as nat) is None ==> {
+                &&& final(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat))
+                &&& r matches Ok(s) ==> {
+                    &&& is_scan(pairs_view(s@), self.db().seen(t as nat), lo@, opt_view(hi))
+                    &&& final(h)@ == old(h)@.push(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)))
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+            },
+    {
+        let d = self.seen_by(t)?;
+        match d.look_scan(t, lo, hi) {
+            Ok(s) => {
+                let top = match hi {
+                    Some(x) => Some(copy(x)),
+                    None => None,
+                };
+                h.scanned(copy(lo), top, Ghost(pairs_view(s@)), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
+                Ok(s)
+            },
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// `seek`, in the same way.
+    pub(crate) fn look_seek(&self, t: u64, from: &[u8], h: &mut Heard) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
+        requires
+            self.whole() ==> old(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat)),
+        ensures
+            self.refusal_of(t as nat) matches Some(e) ==> r == Err::<Option<(Vec<u8>, Vec<u8>)>, Error>(e) && *final(h) == *old(h),
+            self.refusal_of(t as nat) is None ==> {
+                &&& final(h).of(self.db().snapshot(t as nat), calls(self.db().history(), t as nat))
+                &&& r matches Ok(o) ==> {
+                    &&& is_seek(pair_view(o), self.db().seen(t as nat), from@)
+                    &&& final(h)@ == old(h)@.push(seek_event(from@, pair_view(o)))
+                }
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && *final(h) == *old(h) && self.db().faulty()
+            },
+    {
+        let d = self.seen_by(t)?;
+        match d.look_seek(t, from) {
+            Ok(o) => {
+                let top = match &o {
+                    Some(e) => Some(succ_of(&e.0)),
+                    None => None,
+                };
+                let ghost v = pair_view(o);
+                let ghost rows = match v {
+                    Some(e) => seq![e],
+                    None => Seq::empty(),
+                };
+                proof {
+                    db_txn::seek::lemma_seek_scan(v, d.seen(t as nat), from@);
+                }
+                h.scanned(copy(from), top, Ghost(rows), Ghost(d.snapshot(t as nat)), Ghost(calls(d.history(), t as nat)));
+                Ok(o)
+            },
+            Err(e) => Err(read_error(e)),
+        }
+    }
+
+    /// The database, for a look by `t`.
+    fn seen_by(&self, t: u64) -> (r: Result<&Db<D>, Error>)
+        ensures
+            r matches Err(e) ==> self.refusal_of(t as nat) == Some(e),
+            r matches Ok(d) ==> self.refusal_of(t as nat) is None && *d == self.db() && d.inv(),
+    {
+        proof {
+            use_type_invariant(self);
+        }
+        match &self.db {
+            None => Err(Error::Closed),
+            Some(d) => if d.is_dead() {
+                Err(Error::Closed)
+            } else if !d.is_active(t) {
+                Err(Error::NoTxn)
+            } else {
+                Ok(&**d)
+            },
+        }
+    }
+
+    /// `t` made the reads `h`.
+    pub(crate) fn tell(&mut self, t: u64, h: Heard)
+        requires
+            old(self).refusal_of(t as nat) is None,
+            h.of(old(self).db().snapshot(t as nat), calls(old(self).db().history(), t as nat)),
+        ensures
+            final(self).whole(),
+            read_only(&old(self).db(), &final(self).db(), t as nat),
+            final(self).db().history() == old(self).db().history() + events(t as nat, h@),
+            calls(final(self).db().history(), t as nat) == calls(old(self).db().history(), t as nat) + h@,
+    {
+        if let Ok(mut d) = self.enter_txn(t) {
+            d.tell(t, h);
+            *self = Self::of(d);
         }
     }
 

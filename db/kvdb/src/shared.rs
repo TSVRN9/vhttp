@@ -19,6 +19,7 @@ use db_disk::disk::Disk;
 use db_txn::batch::val_view;
 #[cfg(verus_only)]
 use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_event};
+use db_txn::heard::*;
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -399,6 +400,73 @@ proof fn booked_call<D: Disk>(
     }
 }
 
+/// Books the events `es`, which touched no device and left the committed state alone.
+proof fn say_all(tracked bk: &mut Books, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>, es: Seq<Event>)
+    requires
+        old(bk).say(n, h, now, hist),
+    ensures
+        final(bk).say(n, h + es, now, hist),
+        final(bk).txns == old(bk).txns,
+        old(bk).j.is_prefix_of(final(bk).j),
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        assert(h + es =~= h);
+    } else {
+        say_all(bk, n, h, now, hist, es.drop_last());
+        bk.say_one(n, h + es.drop_last(), now, hist, es.last(), now);
+        assert(h + es =~= (h + es.drop_last()).push(es.last()));
+    }
+}
+
+/// The handle `p` told the database of the reads `evs`.
+proof fn booked_heard<D: Disk>(
+    tracked bk: &mut Books,
+    tracked p: &mut GhostPointsTo<nat, Local>,
+    n: Names,
+    a: Db<D>,
+    b: Db<D>,
+    evs: Seq<TxEv>,
+) -> (tracked r: Past)
+    requires
+        b.inv(),
+        right(n, a, *old(bk)),
+        old(p).id() == n.txns,
+        quiet(&a, &b),
+        b.active(old(p).key()),
+        b.history() == a.history() + events(old(p).key(), evs),
+        calls(b.history(), old(p).key()) == calls(a.history(), old(p).key()) + evs,
+    ensures
+        right(n, b, *final(bk)),
+        old(bk).j.is_prefix_of(final(bk).j),
+        final(p).id() == n.txns,
+        final(p).key() == old(p).key(),
+        final(p).value() == (Local { snap: old(p).value().snap, calls: old(p).value().calls + evs }),
+        r.names() == n,
+        r.log() == final(bk).j,
+        r.history() == b.history(),
+{
+    let t = p.key();
+    let l = p.value();
+    p.agree(&bk.txns);
+    assert(owned(a, t, l));
+    let es = events(t, evs);
+    lemma_now(a, b);
+    say_all(bk, n, a.history(), now_of(a), a.hist(), es);
+    assert(born(a.history(), t));
+    let before = bk.txns@;
+    p.update(&mut bk.txns, Local { snap: l.snap, calls: l.calls + evs });
+    assert forall|u: nat| #[trigger] bk.txns@.contains_key(u) implies owned(b, u, bk.txns@[u]) by {
+        if u != t {
+            assert(before.contains_key(u) && bk.txns@[u] == before[u]);
+            assert(owned(a, u, before[u]));
+            lemma_others(a.history(), es, u);
+            assert(born(a.history(), u));
+        }
+    }
+    witness(bk, n, b)
+}
+
 /// The transaction of the handle `p` ended.
 proof fn booked_end<D: Disk>(
     tracked bk: &mut Books,
@@ -634,7 +702,7 @@ impl<D: Disk> Shared<D> {
                     db_txn::serial::lemma_unborn_calls(a.history(), t as nat);
                 }
                 h.release_write(c);
-                Ok(Txn { open: Some(Open { db: self.clone(), t, tok: Tracked(tok), past: Tracked(w) }) })
+                Ok(Txn { open: Some(Open { db: self.clone(), t, tok: Tracked(tok), past: Tracked(w), heard: Heard::new() }) })
             },
             Err(e) => {
                 if let Error::Closed = e {
@@ -705,6 +773,8 @@ struct Open<D: Disk> {
     t: u64,
     tok: Tracked<GhostPointsTo<nat, Local>>,
     past: Tracked<Past>,
+    /// The reads made under a shared lock, which the database does not know of yet.
+    heard: Heard,
 }
 
 impl<D: Disk> Open<D> {
@@ -714,26 +784,61 @@ impl<D: Disk> Open<D> {
         &&& self.past@.names() == self.db.names()
         &&& calls(self.past@.history(), self.t as nat) == self.tok@.value().calls
         &&& status(self.past@.history(), self.t as nat) is Active
+        &&& self.heard.of(self.tok@.value().snap, self.tok@.value().calls)
+    }
+
+    /// Reads change nothing in what it sees.
+    proof fn lemma_view(&self)
+        requires
+            self.ok(),
+        ensures
+            after(self.tok@.value().snap, self.tok@.value().calls + self.heard@) == after(self.tok@.value().snap, self.tok@.value().calls),
+    {
+        let l = self.tok@.value();
+        self.heard.lemma_of(l.snap, l.calls);
+        lemma_after_reads(l.snap, l.calls, self.heard@);
     }
 }
 
-/// Takes the lock for the transaction of `tok`. The database is out of it until `release_write`.
-fn enter<'a, D: Disk>(db: &'a Shared<D>, tok: &Tracked<GhostPointsTo<nat, Local>>, past: &Tracked<Past>) -> (r: (
-    Core<D>,
-    WriteHandle<'a, Core<D>, Names>,
-))
+/// Takes the lock for the transaction `t` of `tok`, and tells the database of the reads it does not know of, unless it is closed. The database
+/// is out of the lock until `release_write`.
+fn enter<'a, D: Disk>(
+    db: &'a Shared<D>,
+    t: u64,
+    tok: &mut Tracked<GhostPointsTo<nat, Local>>,
+    past: &mut Tracked<Past>,
+    heard: &mut Heard,
+) -> (r: (Core<D>, WriteHandle<'a, Core<D>, Names>))
     requires
-        tok@.id() == db.names().txns,
-        past@.names() == db.names(),
+        old(tok)@.id() == db.names().txns,
+        old(tok)@.key() == t,
+        old(past)@.names() == db.names(),
+        calls(old(past)@.history(), t as nat) == old(tok)@.value().calls,
+        status(old(past)@.history(), t as nat) is Active,
+        old(heard).of(old(tok)@.value().snap, old(tok)@.value().calls),
     ensures
         r.0.db.whole() ==> {
             &&& right(db.names(), r.0.db.db(), r.0.books@)
-            &&& owned(r.0.db.db(), tok@.key(), tok@.value())
-            &&& past@.log().is_prefix_of(r.0.books@.j)
+            &&& owned(r.0.db.db(), t as nat, final(tok)@.value())
+            &&& final(past)@.log().is_prefix_of(r.0.books@.j)
         },
         r.1.rwlock().pred() == db.names(),
+        r.0.db.closed() ==> *final(tok) == *old(tok) && *final(past) == *old(past) && *final(heard) == *old(heard),
+        !r.0.db.closed() ==> {
+            &&& final(heard)@.len() == 0
+            &&& forall|s: KvMap, d: Seq<TxEv>| #[trigger] final(heard).of(s, d)
+            &&& final(past)@.follows(old(past)@)
+        },
+        final(tok)@.id() == db.names().txns,
+        final(tok)@.key() == t,
+        final(tok)@.value().snap == old(tok)@.value().snap,
+        final(tok)@.value().calls + final(heard)@ == old(tok)@.value().calls + old(heard)@,
+        final(past)@.names() == db.names(),
+        calls(final(past)@.history(), t as nat) == final(tok)@.value().calls,
+        status(final(past)@.history(), t as nat) is Active,
+        final(heard).of(final(tok)@.value().snap, final(tok)@.value().calls),
 {
-    let (c, h) = db.lock.acquire_write();
+    let (mut c, h) = db.lock.acquire_write();
     proof {
         if c.db.whole() {
             let ghost d = c.db.db();
@@ -741,6 +846,28 @@ fn enter<'a, D: Disk>(db: &'a Shared<D>, tok: &Tracked<GhostPointsTo<nat, Local>
             c.books.borrow().lemma_knows(past.borrow(), db.names(), d.history(), now_of(d), d.hist());
         }
     }
+    if c.db.is_closed() || heard.is_empty() {
+        proof {
+            if heard@.len() == 0 {
+                heard.lemma_none(tok@.value().snap, tok@.value().calls);
+            }
+        }
+        return (c, h);
+    }
+    let mut hs = Heard::new();
+    core::mem::swap(heard, &mut hs);
+    let ghost evs = hs@;
+    let ghost a = c.db.db();
+    let ghost p0 = past@;
+    c.db.tell(t, hs);
+    let tracked w;
+    proof {
+        c.db.theorem();
+        w = booked_heard(c.books.borrow_mut(), tok.borrow_mut(), db.names(), a, c.db.db(), evs);
+        tok.borrow().agree(&c.books.borrow().txns);
+        assert(tok@.value().calls + heard@ =~= old(tok)@.value().calls + evs);
+    }
+    *past = Tracked(w);
     (c, h)
 }
 
@@ -790,7 +917,12 @@ impl<D: Disk> Txn<D> {
 
     /// What it asked and was answered.
     pub closed spec fn calls(&self) -> Seq<TxEv> {
-        self.open->0.tok@.value().calls
+        self.open->0.tok@.value().calls + self.open->0.heard@
+    }
+
+    /// Its `Past` has all its calls: no `read` since the last other call.
+    pub closed spec fn told(&self) -> bool {
+        self.open->0.heard@.len() == 0
     }
 
     /// What it knows to have happened, its own calls included.
@@ -806,6 +938,7 @@ impl<D: Disk> Txn<D> {
     /// Just begun, on the database `n`.
     pub open spec fn fresh(&self, n: Names) -> bool {
         &&& self.whole()
+        &&& self.told()
         &&& self.names() == n
         &&& self.calls() == Seq::<TxEv>::empty()
         &&& self.view() == self.snap()
@@ -826,7 +959,21 @@ impl<D: Disk> Txn<D> {
             Some(ev) => self.calls().push(ev),
             None => self.calls(),
         })
-        &&& ev matches Some(ev) ==> b.past().history().last() == (Event::Call { t: self.id(), ev })
+        &&& ev matches Some(ev) ==> b.told() && b.past().history().last() == (Event::Call { t: self.id(), ev })
+    }
+
+    /// The same, but the call stays with the handle: `b.past()` does not have it before the next call that is no `read`.
+    pub open spec fn read_on(&self, b: Self, ev: Option<TxEv>) -> bool {
+        &&& b.whole()
+        &&& b.names() == self.names()
+        &&& b.id() == self.id()
+        &&& b.snap() == self.snap()
+        &&& b.past() == self.past()
+        &&& b.view() == self.view()
+        &&& b.calls() == (match ev {
+            Some(ev) => self.calls().push(ev),
+            None => self.calls(),
+        })
     }
 
     /// `p` was known when `self` ended, and has all its calls.
@@ -858,7 +1005,8 @@ impl<D: Disk> Txn<D> {
             self.whole(),
         ensures
             self.past().names() == self.names(),
-            calls(self.past().history(), self.id()) == self.calls(),
+            self.told() ==> calls(self.past().history(), self.id()) == self.calls(),
+            calls(self.past().history(), self.id()).is_prefix_of(self.calls()),
             status(self.past().history(), self.id()) is Active,
     {
         use_type_invariant(self);
@@ -904,7 +1052,7 @@ impl<D: Disk> Txn<D> {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             *self = Self::of(o);
@@ -948,7 +1096,7 @@ impl<D: Disk> Txn<D> {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             *self = Self::of(o);
@@ -992,7 +1140,7 @@ impl<D: Disk> Txn<D> {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             *self = Self::of(o);
@@ -1020,6 +1168,141 @@ impl<D: Disk> Txn<D> {
         r
     }
 
+    /// `get` beside other threads: it takes the lock only for reading, so any number of reads run at once, and nobody else learns of it before
+    /// this handle writes, ends or calls `tell`. The answer is the same.
+    pub fn read(&mut self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(o) => {
+                    &&& val_view(o) == lookup(old(self).view(), k@)
+                    &&& old(self).read_on(*final(self), Some(TxEv::Get(k@, val_view(o))))
+                },
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let h = o.db.lock.acquire_read();
+        let c = h.borrow();
+        let ghost hs = o.heard@;
+        proof {
+            if c.db.whole() {
+                o.tok.borrow().agree(&c.books.borrow().txns);
+            }
+        }
+        let r = c.db.look(o.t, k, &mut o.heard);
+        h.release_read();
+        proof {
+            old(self).open->0.lemma_view();
+            o.lemma_view();
+            if r is Ok {
+                assert(o.tok@.value().calls + o.heard@ =~= (o.tok@.value().calls + hs).push(o.heard@.last()));
+            }
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// `scan`, in the same way.
+    pub fn read_scan(&mut self, lo: &[u8], hi: Option<&[u8]>) -> (r: Result<Vec<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(s) => {
+                    &&& is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi))
+                    &&& old(self).read_on(*final(self), Some(TxEv::Scan(lo@, opt_view(hi), pairs_view(s@))))
+                },
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let h = o.db.lock.acquire_read();
+        let c = h.borrow();
+        let ghost hs = o.heard@;
+        proof {
+            if c.db.whole() {
+                o.tok.borrow().agree(&c.books.borrow().txns);
+            }
+        }
+        let r = c.db.look_scan(o.t, lo, hi, &mut o.heard);
+        h.release_read();
+        proof {
+            old(self).open->0.lemma_view();
+            o.lemma_view();
+            if r is Ok {
+                assert(o.tok@.value().calls + o.heard@ =~= (o.tok@.value().calls + hs).push(o.heard@.last()));
+            }
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// `seek`, in the same way.
+    pub fn read_seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, Error>)
+        ensures
+            !old(self).whole() ==> r is Err && r->Err_0 is Closed && !final(self).whole(),
+            old(self).whole() ==> match r {
+                Ok(o) => {
+                    &&& is_seek(pair_view(o), old(self).view(), from@)
+                    &&& old(self).read_on(*final(self), Some(seek_event(from@, pair_view(o))))
+                },
+                Err(e) => (e is Closed || (e is Read || e is Corrupt) && old(self).names().faulty) && old(self).read_on(*final(self), None),
+            },
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let h = o.db.lock.acquire_read();
+        let c = h.borrow();
+        let ghost hs = o.heard@;
+        proof {
+            if c.db.whole() {
+                o.tok.borrow().agree(&c.books.borrow().txns);
+            }
+        }
+        let r = c.db.look_seek(o.t, from, &mut o.heard);
+        h.release_read();
+        proof {
+            old(self).open->0.lemma_view();
+            o.lemma_view();
+            if r is Ok {
+                assert(o.tok@.value().calls + o.heard@ =~= (o.tok@.value().calls + hs).push(o.heard@.last()));
+            }
+        }
+        *self = Self::of(o);
+        r
+    }
+
+    /// Books the reads made since the last other call: from here on `past()` has them.
+    pub fn tell(&mut self) -> (r: Result<(), Error>)
+        ensures
+            !old(self).whole() ==> r is Err && !final(self).whole(),
+            old(self).whole() ==> old(self).went_on(*final(self), None),
+            old(self).whole() && r is Ok ==> final(self).told(),
+            r matches Err(e) ==> e is Closed,
+    {
+        let mut o = match self.take() {
+            Some(o) => o,
+            None => return Err(Error::Closed),
+        };
+        let (c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
+        let shut = c.db.is_closed();
+        h.release_write(c);
+        *self = Self::of(o);
+        if shut {
+            Err(Error::Closed)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Stores `v` under `k`; no other transaction sees it before this one commits.
     pub fn put(&mut self, k: &[u8], v: &[u8]) -> (r: Result<(), Error>)
         ensures
@@ -1034,7 +1317,7 @@ impl<D: Disk> Txn<D> {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             *self = Self::of(o);
@@ -1081,7 +1364,7 @@ impl<D: Disk> Txn<D> {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             *self = Self::of(o);
@@ -1132,11 +1415,11 @@ impl<D: Disk> Txn<D> {
             },
     {
         let mut me = self;
-        let o = match me.take() {
+        let mut o = match me.take() {
             Some(o) => o,
             None => return Err(Failed { why: Error::Closed, past: None }),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             return Err(Failed { why: Error::Closed, past: None });
@@ -1204,11 +1487,11 @@ impl<D: Disk> Txn<D> {
             },
     {
         let mut me = self;
-        let o = match me.take() {
+        let mut o = match me.take() {
             Some(o) => o,
             None => return Err(Failed { why: Error::Closed, past: None }),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
         if !c.db.is_whole() {
             h.release_write(c);
             return Err(Failed { why: Error::Closed, past: None });
@@ -1252,7 +1535,8 @@ impl<D: Disk> Txn<D> {
         }
     }
 
-    /// Ends it and forgets its writes, also after the device failed.
+    /// Ends it and forgets its writes, also after the device failed; but then there is no evidence of the `read`s it was not told of, and with
+    /// such the answer is `Closed`.
     pub fn abort(self) -> (r: Result<Tracked<Past>, Error>)
         ensures
             !self.whole() ==> r is Err && r->Err_0 is Closed,
@@ -1262,12 +1546,12 @@ impl<D: Disk> Txn<D> {
             },
     {
         let mut me = self;
-        let o = match me.take() {
+        let mut o = match me.take() {
             Some(o) => o,
             None => return Err(Error::Closed),
         };
-        let (mut c, h) = enter(&o.db, &o.tok, &o.past);
-        if !c.db.is_whole() {
+        let (mut c, h) = enter(&o.db, o.t, &mut o.tok, &mut o.past, &mut o.heard);
+        if !c.db.is_whole() || !o.heard.is_empty() {
             h.release_write(c);
             return Err(Error::Closed);
         }
