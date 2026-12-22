@@ -1,5 +1,5 @@
 # <run> <pass line>: the per-vector `pass <path> steps=<n>` (or `panic`) lines of each selftest run, pinned exactly.
-# scripts/ct-lib.sh steps_diff diffs a run report against its lines here; re-pin (reason in the commit) only after reviewing
+# `ct-front claim` (ctmir::claim, `steps_pinned`) compares each run's report with its lines here; re-pin (reason in the commit) only after reviewing
 # a change. See step-budget.txt.
 crypto pass crypto::aes::aes128_encrypt_block steps=545880
 crypto pass crypto::sha256::sha256 steps=9614
@@ -17,9 +17,9 @@ crypto pass crypto::gcm::gf128_mul_exec steps=2571
 crypto pass crypto::mont::limbs_from_be steps=229
 crypto pass crypto::ecdsa::serialize_ecdsa_der steps=735
 crypto pass crypto::p256::p256_public_key steps=150440592
-crypto pass crypto::p256::p256_ecdh steps=150444521
+crypto pass crypto::p256::p256_ecdh steps=150444843
 crypto pass crypto::p256::p256_public_key steps=564
-crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151076558
+crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151076880
 crypto pass crypto::hkdf::hkdf_extract steps=39711
 crypto pass crypto::hkdf::hkdf_expand steps=81078
 crypto pass crypto::gcm::aes128_gcm_open steps=1448546
@@ -34,14 +34,14 @@ h3 pass h3::frame::parse_exact_varint steps=45
 h3 pass h3::frame::parse_exact_varint steps=46
 h3 pass h3::frame::settings_ok steps=34
 h3 pass h3::frame::settings_ok steps=40
-h3 pass h3::qpack::int::parse_prefix_int steps=88
-h3 pass h3::qpack::huffman::huffman_decode steps=7418
+h3 pass h3::qpack::int::parse_prefix_int steps=85
+h3 pass h3::qpack::huffman::huffman_decode steps=7415
 h3 pass h3::qpack::field_section::decode_field_line_bounded steps=784
 h3 pass h3::qpack::field_section::decode_field_line_bounded steps=149
 h3 pass h3::request::req_header_error steps=9
 h3 pass h3::request::req_header_error steps=29
 h3 pass h3::request::req_header_error steps=28
-h3 pass h3::frame::parse_frame_header steps=82
+h3 pass h3::frame::parse_frame_header steps=79
 h3 pass h3::qpack::huffman::feed_bit steps=51
 h3 pass h3::qpack::huffman::lookup steps=22
 quic pass quic::frame::vint_at steps=59

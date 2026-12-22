@@ -157,6 +157,15 @@ pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
     &&& v.held.dom().len() > 0
 }
 
+/// The order the application answers in: a request is due (so no earlier output waits: `send_response` won't be
+/// `Busy`), and `id` is the least held stream ID. While output waits no request is next, so none is answered past the
+/// one that waits; `send_response` refused `Busy` keeps every held head (`h3s_step_send_response`).
+pub open spec fn h3s_next_req(v: SpecH3Server, id: u64) -> bool {
+    &&& h3s_req_due(v)
+    &&& v.held.contains_key(id)
+    &&& forall|k: u64| #[trigger] v.held.contains_key(k) ==> id <= k
+}
+
 /// A response the glue cannot hold at once: its head (at most `fields_size + 2` bytes encoded) and first piece, with
 /// the frame headers, over `H3S_PIECE_CAP`.
 pub open spec fn h3s_resp_over(r: SpecResponse) -> bool {
@@ -498,6 +507,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_on_datagram(
                 old(self).view(),
                 final(self).view(),
@@ -540,6 +550,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -573,6 +584,7 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             r@.len() <= h3s_pump_ev_cap(),
+            r.cap() <= h3s_pump_ev_cap(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
@@ -604,6 +616,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
@@ -629,6 +642,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 0,
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
@@ -825,6 +839,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     ;
 
     /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
@@ -1246,7 +1261,22 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
 /// around an accepted one; every other method by the lemmas above, each from its connection step. Assembled here for
 /// one connection step per method; `ConnApi`'s witness (Task 20) supplies the premises.
 #[allow(non_snake_case)]
-pub proof fn sat_H3ServerApi(c: SpecConn, cp: SpecConn, ct: SpecConn, now: u64, rand: Seq<u8>, resp: SpecResponse)
+pub proof fn sat_H3ServerApi(
+    c: SpecConn,
+    cp: SpecConn,
+    ct: SpecConn,
+    now: u64,
+    rand: Seq<u8>,
+    resp: SpecResponse,
+    cd: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    cr: SpecConn,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    d: Seq<u8>,
+)
     requires
         h3s_conn_refl(c),
         conn_step_poll_transmit(c, cp, now, None),
@@ -1267,7 +1297,22 @@ pub proof fn sat_H3ServerApi(c: SpecConn, cp: SpecConn, ct: SpecConn, now: u64, 
             Seq::empty(),
         ),
         h3s_step_shutdown(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
+        // `on_datagram` and `refeed`, wherever the connection's relation is met.
+        conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+        PacketKind::OneRtt) && cd.v_phase_spec() is Open) ==> h3s_step_on_datagram(
+            h3s_around(c), h3s_around(cd), path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty(),
+        ),
+        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) ==> h3s_step_refeed(
+            h3s_around(c), keys, d, path, now, rand, h3s_around(cr),
+        ),
 {
+    if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && !(cd.v_live(
+        PacketKind::OneRtt) && cd.v_phase_spec() is Open) {
+        let _ = sat_h3s_on_datagram(c, cd, path, datagram_len, packets, error, now, rand);
+    }
+    if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) {
+        let _ = sat_h3s_refeed(c, keys, d, path, now, rand, cr);
+    }
     sat_h3s_fresh(c);
     sat_h3s_pump(c);
     sat_h3s_transmit(c, cp, now, None);

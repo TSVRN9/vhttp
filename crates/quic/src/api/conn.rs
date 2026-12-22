@@ -56,6 +56,8 @@ use crate::handshake::from_first;
 #[cfg(verus_keep_ghost)]
 use crate::lifecycle::{IdleTimer, Lifecycle};
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
 #[cfg(verus_keep_ghost)]
@@ -124,6 +126,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
     // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
     &&& crate::api_spec::p6::resp_ratio_ok(v)
+    // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
+    &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
+    // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
+    &&& v.v_pto_spec() > 0
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -323,6 +329,8 @@ pub trait ConnApi: Sized {
                 now,
                 rand@,
             ),
+            // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
+            crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
     ;
 
@@ -877,7 +885,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     };
     let ghost z = SpecConn {
         now: 0,
-        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
+        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No, hs_dl: hs_deadline(0) },
         paths: SpecPaths { paths, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
         spaces: SpecSpaces {
@@ -1223,7 +1231,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,
-        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
+        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No, hs_dl: hs_deadline(0) },
         paths: SpecPaths { paths: pa, chal_used: 0, spin: false },
         lc: SpecLifecycle { lc, idle },
         spaces: SpecSpaces {

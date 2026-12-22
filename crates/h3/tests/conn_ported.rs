@@ -166,7 +166,7 @@ fn resp(status: u16, h: &[(&str, &str)], body: &str) -> Response {
 fn frames(mut b: &[u8]) -> Vec<(u64, Vec<u8>)> {
     let mut v = Vec::new();
     while !b.is_empty() {
-        let FrameHeader::Complete { ty, len, hdr_len } = parse_frame_header(b) else {
+        let FrameHeader::Complete { ty, len, hdr_len } = parse_frame_header(b).0 else {
             panic!("incomplete frame header")
         };
         let end = hdr_len + len as usize;

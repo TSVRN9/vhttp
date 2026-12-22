@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rfc-quantity.sh [--root DIR] [--allow FILE] [--open FILE] [--old-open FILE] [--allow-digest HEX]: the RFC-quantity

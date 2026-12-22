@@ -9,7 +9,7 @@ use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_cr
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
 
@@ -640,6 +640,7 @@ impl Connection {
             old(bud).n() >= B_PUMP,
         ensures
             Self::free_teardown_ensures_b(*old(self), *final(self)),
+            crate::api_spec::conn_step::conn_step_free_teardown(old(self).view_spec(), final(self).view_spec()),
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -648,7 +649,10 @@ impl Connection {
         let r_rk = {
             self.free_teardown_body_b(Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
+        }
         r_rk
     }
 
@@ -754,6 +758,7 @@ impl Connection {
             assert forall|k: PacketKind| #[trigger] self.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec()
                 && self.rs.store(k).largest_acked_spec() == s0.rs.store(k).largest_acked_spec() by {
                 assert(s2.rs.store(k) == self.rs.store(k));
+                assert(s2.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec());
             }
             assert(s0 == *old(self));
             assert(Connection::pns_kept(*self, s0));
@@ -1650,6 +1655,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
+        proof { reveal(parts::wf_solo); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand);

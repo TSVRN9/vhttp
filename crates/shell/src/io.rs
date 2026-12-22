@@ -22,7 +22,7 @@ pub trait Io {
     /// its length and sender; `None` when nothing arrived.
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>);
 
-    /// Sends `d` to `to`; the result is recorded and trusted for nothing (aud-s3).
+    /// Sends `d` to `to`; the result is recorded and trusted for nothing: a failed send is a lost datagram.
     fn send(&mut self, d: &[u8], to: Addr) -> (r: bool);
 
     /// The time in µs; any value is accepted (`turn` makes it monotone).

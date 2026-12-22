@@ -208,10 +208,13 @@ pub(super) proof fn lemma_release_noop(s: Streams, id: u64)
     s.lemma_tx_history();
 }
 
-/// Both peer limits as in `s0` (every op but `poll_frames`, which commits a MAX_STREAMS).
+/// Both peer limits and the connection's data limit as in `s0` (every op but `poll_frames`, which commits a MAX_STREAMS
+/// and a MAX_DATA).
 pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.peer_limit(true) == s0.peer_limit(true)
     &&& s1.peer_limit(false) == s0.peer_limit(false)
+    // §4.1: nor does the MAX_DATA enforced move, so it is the one sent (`credits_sent`).
+    &&& s1.conn_recv_spec().limit_spec() == s0.conn_recv_spec().limit_spec()
 }
 
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
@@ -236,6 +239,7 @@ pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.rx_uni == s0.rx_uni
     &&& s1.ids.peer_limit_spec(true) == s0.ids.peer_limit_spec(true)
     &&& s1.ids.peer_limit_spec(false) == s0.ids.peer_limit_spec(false)
+    &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
 }
 
 /// QS-4b: an op that ends no sending part itself: the FIN records unchanged, the reset records grown only by a

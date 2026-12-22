@@ -1,5 +1,6 @@
 //! Phase 3d path table (RFC 9000 §8.2, §19.17).
 use quic::path::*;
+use vstd::prelude::Ghost;
 
 #[allow(non_snake_case)]
 fn D(x: u8) -> [u8; 8] {
@@ -214,9 +215,9 @@ fn cids_and_active() {
     let mut p = Paths::new(0);
     assert!(p.insert(7));
     assert_eq!(p.dcid(7), None);
-    p.set_dcid(7, Some(&[1, 2, 3]));
+    p.set_dcid(7, Some(&[1, 2, 3]), Ghost::assume_new());
     assert_eq!(p.dcid(7), Some(&[1u8, 2, 3][..]));
-    p.set_dcid(7, None);
+    p.set_dcid(7, None, Ghost::assume_new());
     assert_eq!(p.dcid(7), None);
     p.set_peer_used(7, &[4, 5]);
     assert_eq!(p.peer_used(7), Some(&[4u8, 5][..]));

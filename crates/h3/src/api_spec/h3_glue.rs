@@ -93,6 +93,10 @@ proof fn lemma_rs_answered(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>)
     ensures
         h3_resets_only(o, id),
 {
+    // Only that they are the same condition in both places matters (rlimit).
+    hide(fits_peer);
+    hide(fields_size);
+    hide(resp_fields);
     lemma_rs_stop(id, H3_NO_ERROR, cx.fin);
     lemma_rs_rejected(id, cx.fin);
     if cx.send_open && fits_peer(cx.peer, fields_size(resp_fields(empty_response(status)))) {

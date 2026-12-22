@@ -4,18 +4,18 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_api::SpecPathCc;
+use crate::api_spec::conn_api::{SpecPathCc, SpecRecovery};
 #[cfg(verus_keep_ghost)]
-use super::sizes::{built_sizes, log_below, sizes_k, Ents};
+use super::sizes::{built_sizes, log_below, rec_of, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The packet carries an ack-eliciting frame (RFC 9002 §2).
-pub(super) open spec fn elic(p: SpecOutPacket) -> bool {
+pub(crate) open spec fn elic(p: SpecOutPacket) -> bool {
     exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i]))
 }
 
@@ -33,6 +33,16 @@ pub(super) open spec fn lone_ack(p: SpecOutPacket) -> bool {
     &&& p.frames.len() == 1
     &&& p.frames[0] is Ack
     &&& p.padding == 0
+}
+
+/// One of the first `n` packets of `s` is an ack-eliciting one of space `k`: what an owed probe of `k` is spent on.
+pub(super) open spec fn probe_in(s: Seq<SpecOutPacket>, n: int, k: PacketKind) -> bool {
+    exists|j: int| 0 <= j < n && (#[trigger] s[j]).kind == k && elic(s[j])
+}
+
+/// From `v0` to `v1`, an owed probe was spent only on an ack-eliciting packet of its space, in `s` (RFC 9002 §6.2.4).
+pub(super) open spec fn probes_elicit(v0: SpecRecovery, v1: SpecRecovery, s: Seq<SpecOutPacket>) -> bool {
+    forall|k: PacketKind| v0.probes_owed[sp(k)] > 0 && v1.probes_owed[sp(k)] == 0 ==> #[trigger] probe_in(s, s.len() as int, k)
 }
 
 /// The packets of `s` to record.
@@ -64,7 +74,7 @@ pub(super) open spec fn kinds_to(s: Seq<SpecOutPacket>, x: int) -> bool {
 
 /// `e` holds packet `p`'s record, with its length.
 pub(super) open spec fn holds_rec(e: Ents, p: SpecOutPacket) -> bool {
-    exists|m: int| 0 <= m < e.len() && (#[trigger] e[m]).0 == p.pn && e[m].1.size == out_packet_len(p)
+    exists|m: int| 0 <= m < e.len() && (#[trigger] e[m]).0 == p.pn && rec_of(e[m].1, p)
 }
 
 /// The first `n` packets of `s` in flight each have their record.
@@ -78,7 +88,7 @@ pub(super) open spec fn rec_pushed(r0: RecSpaces, r1: RecSpaces, k: PacketKind, 
     &&& r1.others_same(r0, k)
     &&& r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last())
     &&& r1.store(k).ents().last().0 == p.pn
-    &&& r1.store(k).ents().last().1.size == out_packet_len(p)
+    &&& rec_of(r1.store(k).ents().last().1, p)
 }
 
 /// Store `k` gave out a packet number and nothing else moved.
@@ -116,6 +126,16 @@ pub(super) proof fn lemma_ack_spans(f: SpecFrame)
     theorem_serialize_matches_rfc(spec_frame_type(f));
     theorem_serialize_matches_rfc(a.largest);
     theorem_serialize_matches_rfc(a.delay);
+}
+
+proof fn lemma_probe_in(s: Seq<SpecOutPacket>, n: int, k: PacketKind)
+    ensures
+        probe_in(s, n, k) ==> probe_in(s, n + 1, k),
+{
+    if probe_in(s, n, k) {
+        let j = choose|j: int| 0 <= j < n && (#[trigger] s[j]).kind == k && elic(s[j]);
+        assert(s[j].kind == k);
+    }
 }
 
 pub(super) proof fn lemma_n_elic_step(s: Seq<SpecOutPacket>, i: int)
@@ -207,8 +227,7 @@ pub(super) proof fn lemma_built_push_rec(r0: RecSpaces, r1: RecSpaces, s: Seq<Sp
         reveal(sizes_k);
         assert forall|j: int, m: int|
             #![trigger s[j], f[m]]
-            0 <= j < s.len() && 0 <= m < f.len() && s[j].kind == k && s[j].pn == f[m].0 implies f[m].1.size
-            == out_packet_len(s[j]) by {
+            0 <= j < s.len() && 0 <= m < f.len() && s[j].kind == k && s[j].pn == f[m].0 implies rec_of(f[m].1, s[j]) by {
             if m < e.len() {
                 assert(f[m] == e[m]);
             } else {
@@ -241,7 +260,7 @@ proof fn lemma_recorded_step(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>
             if j == i {
                 assert(f[f.len() - 1].0 == s[i].pn);
             } else if s[j].kind == k {
-                let m = choose|m: int| 0 <= m < e.len() && (#[trigger] e[m]).0 == s[j].pn && e[m].1.size == out_packet_len(s[j]);
+                let m = choose|m: int| 0 <= m < e.len() && (#[trigger] e[m]).0 == s[j].pn && rec_of(e[m].1, s[j]);
                 assert(f[m] == e[m]);
             } else {
                 assert(sp(s[j].kind) != sp(k)) by {
@@ -487,8 +506,7 @@ impl Connection {
             let e = self.rs.store(k).ents();
             assert forall|j: int, m: int|
                 #![trigger s[j], e[m]]
-                0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 implies e[m].1.size
-                == out_packet_len(s[j]) by {
+                0 <= j < s.len() && 0 <= m < e.len() && s[j].kind == k && s[j].pn == e[m].0 implies rec_of(e[m].1, s[j]) by {
                 assert(self.unrec_at(s, j));
             }
         }
@@ -513,6 +531,7 @@ impl Connection {
             k,
         ) == Multiset::<PieceKey>::empty()
         &&& v1.probes_owed.len() == 3
+        &&& forall|k: PacketKind| #[trigger] v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, i, k)
         &&& v1.space_gen == v0.space_gen
         &&& v1.records_total == v0.records_total + n_elic(s.take(i))
         &&& cwnd_gate(v1, q) == cwnd_gate(v0, q)
@@ -558,6 +577,7 @@ impl Connection {
     pub(super) open(super) spec fn unrec_fits(&self, p: SpecOutPacket, q: PathId, pd: bool) -> bool {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
         &&& self.paths.has(q)
+        &&& elic(p)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM
         &&& p.frames.len() <= MAX_REC_FRAMES
@@ -599,6 +619,18 @@ impl Connection {
         let (v, w) = (c.rs.view(), n.rs.view());
         assert(w.backlog == v.backlog && w.space_gen == v.space_gen);
         assert(lost_pending(w) == lost_pending(v));
+        assert forall|j: PacketKind| #[trigger] w.probes_owed[sp(j)] == o.rs.view().probes_owed[sp(j)] || probe_in(s, i + 1, j) by {
+            if j == k {
+                assert(s[i].kind == j && elic(s[i]));
+            } else {
+                assert(sp(j) != sp(k)) by {
+                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+                assert(w.probes_owed[sp(j)] == v.probes_owed[sp(j)]);
+                lemma_probe_in(s, i, j);
+            }
+        }
         assert forall|j: int| i + 1 <= j < s.len() implies {
             &&& n.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
             &&& pend_of(n.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
@@ -634,6 +666,9 @@ impl Connection {
         assert(o.unrec_at(s, i));
         lemma_lone_ack(s[i]);
         lemma_n_elic_step(s, i);
+        assert forall|j: PacketKind| #[trigger] c.rs.view().probes_owed[sp(j)] == o.rs.view().probes_owed[sp(j)] || probe_in(s, i + 1, j) by {
+            lemma_probe_in(s, i, j);
+        }
         assert forall|j: PacketKind| (forall|m: int| i + 1 <= m < s.len() ==> (#[trigger] s[m]).kind != j) implies #[trigger] pend_of(
             c.pend@,
             j,
@@ -644,6 +679,9 @@ impl Connection {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# All probe packets sent on a PTO MUST be ack-eliciting.
+    //
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -651,7 +689,8 @@ impl Connection {
     //# when entering recovery (see Section 7.3.2).
     /// `c` counts the datagram `s` sent from `o`: every packet in flight has its record, with its length on the wire;
     /// the active path's `bytes_in_flight` grew by exactly their bytes; and unless a packet is an owed probe, the whole
-    /// datagram fit `o`'s window and burst room (§7.7) with its padding.
+    /// datagram fit `o`'s window and burst room (§7.7) with its padding. An owed probe is spent only on an ack-eliciting
+    /// packet of its space (§6.2.4).
     pub(super) open(super) spec fn flight_counted(o: Connection, c: Connection, s: Seq<SpecOutPacket>) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
         let q = o.paths.active_spec();
@@ -659,6 +698,7 @@ impl Connection {
         &&& v1.cc[q].bytes_in_flight == v0.cc[q].bytes_in_flight + flight_len(s)
         &&& forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) ==> packets_len(s)
             <= send_room_spec(v0, q)
+        &&& probes_elicit(v0, v1, s)
     }
 
     /// `flight_counted` for the path datagram `d` sent from `o` (RFC 9000 Table 3 counts PATH_CHALLENGE and PATH_RESPONSE
@@ -702,6 +742,14 @@ impl Connection {
         assert(pend_of(c.pend@, PacketKind::Initial) == c.pend@.i);
         assert(pend_of(c.pend@, PacketKind::Handshake) == c.pend@.h);
         assert(pend_of(c.pend@, PacketKind::OneRtt) == c.pend@.o);
+        let (v0, v1) = (o.rs.view(), c.rs.view());
+        assert forall|k: PacketKind| v0.probes_owed[sp(k)] > 0 && v1.probes_owed[sp(k)] == 0 implies #[trigger] probe_in(
+            s,
+            s.len() as int,
+            k,
+        ) by {
+            assert(v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
+        }
         assert forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) implies packets_len(s)
             <= send_room_spec(o.rs.view(), o.paths.active_spec()) by {
             assert(o.unrec_at(s, i));

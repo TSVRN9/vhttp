@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rfcq-shadow.sh: the rfc-quantity VIR resolver in shadow mode (9b4 Task 3; Task 4 deletes this and tools/rfcq_shadow.py
@@ -22,7 +22,7 @@ for c in quic quictls h3 tls; do
     cargo clean -q -p "$c" --target-dir "$tdir/verus-partial"
     t=$(date +%s)
     vf=$("$root/scripts/verus-features.sh" "$c") || exit 1
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $vf is a word list
     (cd "crates/$c" && nice cargo verus focus $vf -- --no-verify --log vir --log-dir "$d") > "$d.out" 2>&1 || { cat "$d.out" >&2; echo "rfcq-shadow: verus --log vir on $c failed" >&2; exit 1; }
     [ -s "$d/crate.vir" ] || { echo "rfcq-shadow: no $d/crate.vir written" >&2; exit 1; }
     echo "rfcq-shadow: logged $c ($(($(date +%s) - t)) s, $(wc -c < "$d/crate.vir") bytes)"

@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames`: each counts as sent,
@@ -38,6 +38,7 @@ impl Connection {
     pub(super) open(super) spec fn tx_kept(&self, o: Connection) -> bool {
         &&& self.events == o.events
         &&& self.idle == o.idle
+        &&& self.hs_dl == o.hs_dl
         &&& self.hs_path == o.hs_path
         &&& self.ids == o.ids
         &&& self.local_tp == o.local_tp

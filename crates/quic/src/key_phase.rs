@@ -532,6 +532,10 @@ impl KeyPhaseApi for KeyPhase {
         self.sent + 1 < 0x80_0000
     }
 
+    fn phase(&self) -> (r: bool) {
+        self.phase
+    }
+
     fn failed(&self) -> (r: u64) {
         self.failed
     }

@@ -165,11 +165,13 @@ pub struct SentRecord {
 }
 
 impl SentRecord {
-    /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors.
+    /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors; and only an ack-eliciting packet is
+    /// recorded (RFC 9002 §5.1: an RTT sample comes from a record; `sizes::rec_of` ties the flag to the packet).
     pub open spec fn rec_ok(&self) -> bool {
         &&& self.frames.wf()
         &&& self.frames.cap() == self.frames@.len()
         &&& self.frames@.len() <= MAX_REC_FRAMES
+        &&& self.ack_eliciting
     }
 }
 

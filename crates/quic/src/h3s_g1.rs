@@ -466,15 +466,6 @@ pub open spec fn h3s_batch_ok(es: Option<Streams>, rest: Seq<SpecStreamEvent>) -
     }
 }
 
-/// The events held in the connection are a batch: what the glue takes from `poll_stream_events`.
-pub proof fn lemma_batch_of_held(c: SpecConn, h: SpecH3, es: Option<Streams>)
-    requires
-        h3s_es_inv(c, h, es),
-    ensures
-        h3s_batch_ok(es, event_views(c.streams.events)),
-{
-}
-
 /// A connection op that leaves the events alone keeps the batch (`lemma_held_core` with nothing pushed).
 pub proof fn lemma_batch_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, rest: Seq<SpecStreamEvent>)
     requires

@@ -11,11 +11,17 @@ This is an experiment to write an http server from scratch proving its correctne
 AI generated text below:
 
 ## Design
-Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`.
+Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`. Names and RFC annotations: `docs/conventions.md`.
 
 ## Install Verus (pinned)
 
 Download `verus-0.2026.10.04.426d8b0-x86-linux.zip` from the GitHub release `release/0.2026.10.04.426d8b0` and unzip it into `~/.local/opt/verus/0.2026.10.04.426d8b0/`, so the binary is at `~/.local/opt/verus/0.2026.10.04.426d8b0/verus-x86-linux/verus`. Rust toolchain 1.98.1 must be installed via rustup. Override the location with `VERUS_HOME`, which must point at the `verus-x86-linux` directory that contains `verus` and `cargo-verus`.
+
+## Install ShellCheck (pinned)
+
+`scripts/lint-scripts.sh` (in quick.sh and verify.sh) fails without the ShellCheck version `tools/shellcheck-pin.txt` names. It needs no
+root: download `shellcheck-v0.11.0.linux.x86_64.tar.xz` from the GitHub release `v0.11.0` of `koalaman/shellcheck` (sha256
+`8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198`) and put its `shellcheck` on `PATH`, for example in `~/.local/bin`.
 
 ## Verify
 
@@ -36,6 +42,6 @@ builds it as `target/ct-binary/release/server`.
 ## Requirements coverage (Duvet)
 
     cargo install duvet --version 0.4.3 --locked
-    duvet report
+    scripts/duvet.sh
 
-The report is written to `.duvet/reports/report.html`.
+It fails on an unannotated MUST that `tools/duvet-open.txt` does not list. The report is written to `.duvet/reports/report.html`.
