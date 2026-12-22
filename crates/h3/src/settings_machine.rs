@@ -354,20 +354,6 @@ pub proof fn theorem_settings(p: Seq<u8>)
     }
 }
 
-pub proof fn theorem_set_run_concat(s: SetS, a: Seq<u8>, b: Seq<u8>)
-    ensures
-        set_run(s, a + b) == set_run(set_run(s, a), b),
-    decreases b.len(),
-{
-    if b.len() == 0 {
-        assert(a + b =~= a);
-    } else {
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        theorem_set_run_concat(s, a, b.drop_last());
-    }
-}
-
 // =============================================================================
 // The exec half (9b5 P11, D17): SETTINGS checked and folded one pair at a time.
 // =============================================================================

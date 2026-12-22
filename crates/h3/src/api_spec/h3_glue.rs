@@ -571,22 +571,6 @@ pub proof fn lemma_send_open_kept(old: SpecH3, new: SpecH3, id: u64, y: u64)
     }
 }
 
-/// A send keeps every stream other than `id` tracked as it was, and `id` is forgotten only with its FIN seen.
-pub proof fn lemma_send_kept(old: SpecH3, new: SpecH3, id: u64, y: u64)
-    requires
-        h3_send_step(old, new, id),
-        h3_kept(old, new, id, false),
-        old.v_req_known(y),
-        !new.v_closed(),
-    ensures
-        new.v_req_known(y) || (y == id && old.v_req_state(y)->0.fin_seen),
-        y != id ==> new.v_req_state(y) == old.v_req_state(y),
-{
-    if y != id {
-        assert(new.v_req_state(y) == old.v_req_state(y));
-    }
-}
-
 /// `send_response`'s write bound: the encoded section and body with their frame headers.
 pub proof fn lemma_resp_size(r: SpecResponse)
     ensures
