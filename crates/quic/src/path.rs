@@ -1092,8 +1092,11 @@ impl Paths {
         i
     }
 
-    fn fresh(id: PathId) -> (p: Path)
+    fn fresh(id: PathId, Tracked(b): Tracked<&mut Budget>) -> (p: Path)
+        requires
+            old(b).n() >= c_path_new(),
         ensures
+            old(b).n() - final(b).n() == c_path_new(),
             path_wf(p),
             p.id == id,
             p@ == fresh_path(id),
@@ -1106,7 +1109,7 @@ impl Paths {
             challenge_owed: false,
             mtu_ok: false,
             mtu_failed: false,
-            responses: SmallQ::new(MAX_RESPONSES),
+            responses: SmallQ::new(MAX_RESPONSES, Tracked(b)),
             dcid: None,
             peer_used: None,
             challenges_rcvd: Ghost(Seq::empty()),
@@ -1124,8 +1127,11 @@ impl Paths {
         p
     }
 
-    pub fn new(first: PathId) -> (r: Paths)
+    pub fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Paths)
+        requires
+            old(b).n() >= c_path_new(),
         ensures
+            old(b).n() - final(b).n() == c_path_new(),
             r.wf(),
             r.ids() == seq![first],
             r.active_spec() == first,
@@ -1136,7 +1142,7 @@ impl Paths {
             forall|s: PathId| s < MAX_PATHS && s != path_slot(first) ==> #[trigger] r.next_id(s) == 0,
     {
         let mut paths = Vec::new();
-        paths.push(Paths::fresh(first));
+        paths.push(Paths::fresh(first, Tracked(b)));
         let mut next = [0u64; MAX_PATHS];
         next[(first % MAX_PATHS as u64) as usize] = if first < u64::MAX { first + 1 } else { first };
         let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, next, retired: Ghost(Map::empty()) };
@@ -1202,11 +1208,13 @@ impl Paths {
     }
 
     /// Add a path; false when the table is full, or `id` is not fresh (its slot in use, or the ID used before).
-    pub fn insert(&mut self, id: PathId) -> (ok: bool)
+    pub fn insert(&mut self, id: PathId, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(b).n() >= c_path_new(),
             old(self).wf(),
             !old(self).has(id),
         ensures
+            old(b).n() - final(b).n() <= c_path_new(),
             final(self).wf(),
             ok == (old(self).ids().len() < MAX_PATHS && old(self).fresh_id(id)),
             ok ==> {
@@ -1233,7 +1241,7 @@ impl Paths {
             return false;
         }
         let ghost a = *self;
-        self.paths.push(Paths::fresh(id));
+        self.paths.push(Paths::fresh(id, Tracked(b)));
         self.next[(id % MAX_PATHS as u64) as usize] = id + 1;
         proof {
             let n = a.paths@.len() as int;
@@ -1456,7 +1464,7 @@ impl Paths {
                 }
             }
         }
-        let ok = self.insert(v + MAX_PATHS as u64);
+        let ok = self.insert(v + MAX_PATHS as u64, Tracked(b));
         assert(ok);
     }
 
@@ -2373,9 +2381,14 @@ impl crate::api::p10a::PathEvictApi for Paths {
     }
 }
 
-/// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), and `evict_at`.
+/// A fresh entry's: its response ring's slots.
+pub open spec fn c_path_new() -> nat {
+    MAX_RESPONSES as nat + 1
+}
+
+/// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), `evict_at` and the new entry.
 pub open spec fn c_replace_path() -> nat {
-    2 * MAX_PATHS as nat + c_evict_at()
+    2 * MAX_PATHS as nat + c_evict_at() + c_path_new()
 }
 
 /// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and

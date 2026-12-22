@@ -114,7 +114,7 @@ pub closed spec fn view_of(c: Connection) -> SpecConn {
 /// trait's cost ensures.
 pub proof fn lemma_api_costs()
     ensures
-        2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
+        2 + c_accept() <= crate::api::cost::x_conn(0),
         c_timeout() <= crate::api::cost::x_conn(0),
         2 * c_disc() <= crate::api::cost::x_conn(0),
         c_complete() <= crate::api::cost::x_conn(0),

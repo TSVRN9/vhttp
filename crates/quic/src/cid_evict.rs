@@ -103,8 +103,11 @@ impl EvictedCids {
         self.pending.lemma_drop_work();
     }
 
-    pub fn new() -> (r: EvictedCids)
+    pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: EvictedCids)
+        requires
+            old(b).n() >= EVICT_RETIRE_CAP + 2,
         ensures
+            old(b).n() - final(b).n() == EVICT_RETIRE_CAP + 2,
             r.wf(),
             r.owed() == 0,
             r.room_spec(),
@@ -112,7 +115,7 @@ impl EvictedCids {
     {
         EvictedCids {
             gone: Vec::with_capacity(EVICT_GONE_CAP),
-            pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
+            pending: SmallQ::new(EVICT_RETIRE_CAP + 1, Tracked(b)),
             unacked: Vec::with_capacity(EVICT_RETIRE_CAP),
         }
     }

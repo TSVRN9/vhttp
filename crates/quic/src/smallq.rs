@@ -94,23 +94,29 @@ impl<T> SmallQ<T> {
         self.len
     }
 
-    /// An empty queue of `cap` slots, all allocated now.
-    pub fn new(cap: usize) -> (r: SmallQ<T>)
+    /// An empty queue of `cap` slots, all allocated now: a unit for the allocation and one per slot.
+    pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: SmallQ<T>)
         requires
             0 < cap <= 0x1_0000,
+            old(b).n() >= cap + 1,
         ensures
+            old(b).n() - final(b).n() == cap + 1,
             r.wf(),
             r@ == Seq::<T>::empty(),
             r.cap_spec() == cap,
     {
+        tick(Tracked(b), 1);
         let mut buf: Vec<Option<T>> = Vec::with_capacity(cap);
         let mut i: usize = 0;
         while i < cap
             invariant
                 i <= cap,
+                old(b).n() >= cap + 1,
+                old(b).n() - b.n() == i + 1,
                 buf@.len() == i,
             decreases cap - i,
         {
+            tick(Tracked(b), 1);
             buf.push(None);
             i += 1;
         }

@@ -1235,11 +1235,13 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
 /// `sat_probe_paths_ok`'s witness, built by `Paths`' own ops (as `sat_ConnApi_open`). Never called; compiled only
 /// with `verus_keep_ghost`.
 #[cfg(verus_keep_ghost)]
-pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
+pub fn sat_probe_paths(Tracked(b): Tracked<&mut byteq::budget::Budget>) -> (r: Ghost<crate::path::Paths>)
+    requires
+        old(b).n() >= crate::path::c_path_new(),
     ensures
         sat_probe_paths_ok(r@),
 {
-    let mut paths = crate::path::Paths::new(0);
+    let mut paths = crate::path::Paths::new(0, Tracked(b));
     proof {
         assert(paths.ids()[0] == 0u64);
     }

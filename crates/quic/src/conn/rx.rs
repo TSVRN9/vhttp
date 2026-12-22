@@ -253,14 +253,16 @@ impl Connection {
     /// A path not in the table admitted (`ensure_path`) and the datagram counted on it (`count_recv`, §8.1); false at
     /// `MAX_PATHS`, nothing changed (split from `on_counted_one_b` and `close_on_error` for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn admit_count(&mut self, path: PathId, n: u64, Ghost(cx): Ghost<RxCx>) -> (ok: bool)
+    pub(super) fn admit_count(&mut self, path: PathId, n: u64, Ghost(cx): Ghost<RxCx>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= crate::path::c_path_new(),
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
             old(self).complete,
             cx.path == path,
         ensures
+            old(bud).n() - final(bud).n() <= crate::path::c_path_new(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -282,7 +284,7 @@ impl Connection {
             Connection::n9_kept(*old(self), *final(self)),
     {
         let ghost b0 = *self;
-        let ok = self.ensure_path(path);
+        let ok = self.ensure_path(path, Tracked(bud));
         if !ok {
             return false;
         }
@@ -314,9 +316,9 @@ impl Connection {
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
             code <= VARINT_MAX,
-            plain_wf(h@),
+            err_wf(h@),
         ensures
-            // The gate; the header's own frames (`count_challenges`: the opening hands none) and the close are not charged.
+            // The gate and the path it admits; the header has no frames (`err_wf`). The close is not charged.
             old(bud).n() - final(bud).n() <= c_gate(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -344,14 +346,14 @@ impl Connection {
             self.lemma_grew_same(*self);
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
-        if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(&h.frames), Tracked(bud))) {
+        if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, 0, Tracked(bud))) {
             return;
         }
         if !known {
             // §9: at `MAX_PATHS` the datagram is dropped uncounted.
             // §8.1: the whole datagram, as for a packet that admits the path.
             proof { self.lemma_solo(path); }
-            if !self.admit_count(path, len as u64, Ghost(cx)) {
+            if !self.admit_count(path, len as u64, Ghost(cx), Tracked(bud)) {
                 return;
             }
             proof { e_add = seq![RxRecEv::AddPath(path)]; }
@@ -369,12 +371,14 @@ impl Connection {
 
     /// `path` is known, or now added; false at `MAX_PATHS`.
     #[verifier::spinoff_prover]
-    pub(super) fn ensure_path(&mut self, path: PathId) -> (ok: bool)
+    pub(super) fn ensure_path(&mut self, path: PathId, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= crate::path::c_path_new(),
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
         ensures
+            old(bud).n() - final(bud).n() <= crate::path::c_path_new(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -407,20 +411,22 @@ impl Connection {
             }
             return true;
         }
-        let ok = self.admit_path(path);
+        let ok = self.admit_path(path, Tracked(bud));
         proof { reveal(Connection::dgram_frame); }
         ok
     }
 
     /// `ensure_path` for a path not in the table (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn admit_path(&mut self, path: PathId) -> (ok: bool)
+    pub(super) fn admit_path(&mut self, path: PathId, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
+            old(bud).n() >= crate::path::c_path_new(),
             old(self).wf(),
             old(self).settled(),
             !old(self).paths.has(path),
             old(self).complete,
         ensures
+            old(bud).n() - final(bud).n() <= crate::path::c_path_new(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -444,7 +450,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
-        if !self.paths.insert(path) {
+        if !self.paths.insert(path, Tracked(bud)) {
             return false;
         }
         // QC6A2-R4: the recovery's slot for the new path (`wf_pn`'s path tie).
@@ -864,9 +870,9 @@ impl Connection {
         requires
             self.wf(),
             challenges == count_ch(p.frames@),
-            old(bud).n() >= c_gate(),
+            old(bud).n() >= c_gate0(),
         ensures
-            old(bud).n() - final(bud).n() <= c_gate(),
+            old(bud).n() - final(bud).n() <= c_gate0(),
             ok == self.gate_spec(path, len, p),
     {
         proof { reveal(parts::wf_parts); }
@@ -1653,7 +1659,7 @@ impl Connection {
                 // §9: at `MAX_PATHS` the datagram is dropped uncounted; §8.1: else the whole datagram is counted,
                 // including packets the gate already dropped.
                 proof { self.lemma_solo(path); }
-                let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
+                let ok = self.admit_count(path, datagram_len as u64, Ghost(cx), Tracked(bud));
                 if !ok {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);

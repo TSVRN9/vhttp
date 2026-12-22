@@ -40,8 +40,13 @@ pub open spec fn c_frames(fs: Seq<SpecFrame>) -> nat
 
 /// The gate's cost before a packet is processed: its DCID among ours (`LocalCids::is_active`) and the duplicate check
 /// (`RecvPns::is_duplicate`).
-pub open spec fn c_gate() -> nat {
+pub open spec fn c_gate0() -> nat {
     crate::cid::c_lc_find() + c_rp_dup()
+}
+
+/// The gate, then the path the packet admits (`Paths::insert`).
+pub open spec fn c_gate() -> nat {
+    c_gate0() + crate::path::c_path_new()
 }
 
 /// What follows a packet's frames in space `k` (`after_frames_b`): its number's place in the received ranges, the new

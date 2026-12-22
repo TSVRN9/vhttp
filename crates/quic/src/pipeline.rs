@@ -165,7 +165,7 @@ pub fn accept_datagram_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Option<Connection>)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::conn::c_accept(),
     ensures
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
@@ -180,7 +180,7 @@ pub fn accept_datagram_b(
         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::conn::c_accept(),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
