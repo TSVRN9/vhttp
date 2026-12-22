@@ -1165,7 +1165,7 @@ impl Connection {
         f: &Frame,
         now: u64,
         rand: &[u8; RAND_LEN],
-    ) -> (r: Result<(), u64>)
+    )
         requires
             old(self).wf(),
             old(self).paths.has(path),
@@ -1181,12 +1181,11 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            r matches Err(c) ==> c <= VARINT_MAX,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            f@ is PathChallenge ==> Connection::rx_hush(*old(self), *final(self)),
             // §8.2.2, §19.17: the response is owed on the path the frame came on, with its data, once.
             f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
                 && kept(old(self).paths, final(self).paths, path),
@@ -1208,7 +1207,6 @@ impl Connection {
             },
             _ => {},
         }
-        Ok(())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
@@ -1232,6 +1230,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
@@ -1281,6 +1280,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
@@ -1364,6 +1364,7 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            paths_idle(old(self).paths, final(self).paths),
             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
             response_data(old(self).paths, final(self).paths, data),
             // C8: no close here (docs/design/rfcq-verus.md).

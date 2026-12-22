@@ -134,6 +134,11 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-ctstd | labels summarised per call site (`ctcore::infer`, `ctmir` lowering); `fe_from_be` and `sec1_decode_exec` declassify nothing | merged | 8 | 1317a170 |
 | cl-parsecost | the transport parameters are parsed in place while the ClientHello is read (`tp_exec`, `tp_ids`, `tls::tp_held`), their work charged per call | merged | 8 | f95f3268 |
 | cl-costroots | the receive path charges its frame, ACK-range and stream-table work where it is done (`rx_cost`); cat-C15-9b4 and sc-budget-roots stay open | merged | 8 | 18daa34f |
+| cl-accquic | every close of the receive path has an allowed predicate with a witness and its converse; 22 baseline lines gone, 4 matches left | merged | 7 | a3029978 |
+| cl-zeroise2 | the loader's key parsing and the packet keys' pairs wipe every freed copy | merged | 8 | 2c40a67d |
+| cl-duvethttp | the HTTP RFCs (9110, 9111, 9114): MUSTs cited, open list 495 to 291, ten gap rows `rfcgap-*` | merged | 7 | 911ff1ee |
+| cl-costsem | in `quic::frags`, `quic::reassembly` and `byteq` every loop and recursion on a Budget decreases it; cat-C5-insert closed | merged | 9 | 296f9160 |
+| cl-ubguards | ctmir refuses an unguarded read in a bounded root (`MirUnguarded`); all 25 bounded roots pass | merged | 8 | feda5da5 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

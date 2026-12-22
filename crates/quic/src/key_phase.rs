@@ -22,6 +22,10 @@ use crate::protect::*;
 use crate::protect_b::*;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
+#[cfg(verus_keep_ghost)]
+use crate::aead::{SpecKeyPair, SpecKeys};
 
 verus! {
 
@@ -375,6 +379,56 @@ impl KeyPhase {
     }
 }
 
+/// A direction's keys, zeroed (`PacketKeys::wipe`).
+pub open spec fn keys_zero() -> SpecKeys {
+    SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }
+}
+
+/// A retired phase's receive keys, zeroed before the slot empties (tr-43).
+fn retire(k: &mut Option<PacketKeys>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        p.wipe();
+        assert(p@ == keys_zero());
+    }
+    *k = None;
+}
+
+impl KeyPhase {
+    /// Every key the phase holds, zeroed.
+    fn wipe(&mut self)
+        ensures
+            final(self).v().cur == (SpecKeyPair { rx: keys_zero(), tx: keys_zero() }),
+            final(self).v().next == (SpecKeyPair { rx: keys_zero(), tx: keys_zero() }),
+            final(self).v().prev_rx is None,
+        opens_invariants none
+        no_unwind
+    {
+        self.cur.wipe();
+        self.next.wipe();
+        retire(&mut self.prev_rx);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Servers and
+//# clients MUST forget the secret values and keys established in failed
+//# connections, with the exception of the PSKs associated with session
+//# tickets, which SHOULD be discarded if possible.
+/// A key phase that goes (its connection closed or gone) is zeroed first (tr-43).
+impl Drop for KeyPhase {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        self.wipe();
+    }
+}
+
 impl KeyPhaseApi for KeyPhase {
     closed spec fn view(&self) -> SpecKeyPhase {
         self.v()
@@ -419,8 +473,10 @@ impl KeyPhaseApi for KeyPhase {
         hide(crate::payload::rfc_payload);
         hide(rfc_decode_pn);
         let ghost v = self.v();
-        let (old, lim) = self.old_keys();
+        let (mut old, lim) = self.old_keys();
         let (res, _) = open_ct_kp(pkt, o, &self.cur.rx, &self.next.rx, &old, self.phase, lim, largest);
+        old.wipe();
+        assert(old@ == keys_zero());
         // at most 0x4_0000 * 65535 + 1 < 2^35: the CT roots' work, as `open_datagram_b` pays it
         tick(Tracked(b), 0x4_0000 * (pkt.len() as u64) + 1);
         let ghost s = rfc_open_1rtt(pkt@, o as nat, v, largest);
@@ -517,7 +573,7 @@ impl KeyPhaseApi for KeyPhase {
 
     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
         if self.prev_rx.is_some() && self.first_rx.is_some() && now >= self.prev_until {
-            self.prev_rx = None;
+            retire(&mut self.prev_rx);
         }
     }
 

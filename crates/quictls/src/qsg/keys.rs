@@ -65,18 +65,18 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let live1 = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         let ph = self.s.phase(Tracked(b));
         if !live1 && !matches!(ph, Phase::Open) {
-            self.keys[2] = None;
+            forget_pair(&mut self.keys[2]);
         }
         if !self.s.is_live(PacketKind::Initial, Tracked(b)) {
-            self.keys[0] = None;
+            forget_pair(&mut self.keys[0]);
         }
         if !self.s.is_live(PacketKind::Handshake, Tracked(b)) {
-            self.keys[1] = None;
+            forget_pair(&mut self.keys[1]);
         }
         // RFC 8446 §6, RFC 9001 §6: the key phase goes with the 1-RTT keys.
         if self.keys[2].is_none() {
             self.kp = None;
-            self.sec = None;
+            forget_sec(&mut self.sec);
         }
         proof {
             let k1 = self.keys.deep_view();

@@ -158,6 +158,8 @@ mod rx_rec;
 pub use rx_rec::*;
 /// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
 mod rx_ev;
+mod rx_paths;
+pub use rx_paths::*;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
@@ -2109,6 +2111,9 @@ impl Connection {
             old.peer_mad_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2751,6 +2756,9 @@ impl Connection {
             old.peer_mad_spec(), new.rx_rec_req(old, path))
         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
         &&& rx_burst_step(old.rs_view(), new.rs_view(), new.rx_rec_req(old, path))
+        // RFC 9000 §8.2.2, §8.2.3, §19.17 (conn/rx_paths.rs): the PATH frames of the packets processed.
+        &&& new.phase_spec() is Open ==> exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took)
     }
 }
 

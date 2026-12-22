@@ -1,5 +1,6 @@
 //! The glue's shared vocabulary (CUTOVER: moved here from the deleted `quictls::server`): the shell's randomness per
 //! call, the TLS call log, the feed cap and the level maps.
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -21,6 +22,21 @@ pub struct Rand {
     pub refeed: [u8; RAND_LEN],
     pub complete: [u8; RAND_LEN],
     pub tls: [u8; TLS_RAND_LEN],
+}
+
+/// Each call's randomness (the ECDHE scalar and the PSS salt among it) is zeroed when the call is done (tr-43).
+impl Drop for Rand {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        wipe129(&mut self.conn);
+        wipe129(&mut self.refeed);
+        wipe129(&mut self.complete);
+        wipe96(&mut self.tls);
+        assert(self.conn@ == zeroed(129) && self.refeed@ == zeroed(129) && self.complete@ == zeroed(129));
+        assert(self.tls@ == zeroed(96));
+    }
 }
 
 /// The glue's TLS calls, logged (ghost).

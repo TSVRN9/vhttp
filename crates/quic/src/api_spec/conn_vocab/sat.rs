@@ -243,6 +243,40 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     crate::conn::lemma_rx_rec_steps_quiet(o.rs, path, packets, now, mad, req);
 }
 
+/// A datagram none of whose packets is recorded and which leaves the paths' challenges: no PATH frame taken.
+proof fn lemma_sat_took(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPlain>)
+    requires
+        n.spaces == o.spaces,
+        n.paths.paths.ids() == seq![0u64],
+        o.paths.paths.ids() == seq![0u64],
+        o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
+        crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
+        n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
+    ensures
+        exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] n.v_dgram_took(o, path, packets, took),
+{
+    let took = Seq::new(packets.len(), |i: int| false);
+    super::unfold::lemma_unfold_v_dgram_took(n, o, path, packets, took);
+    crate::conn::lemma_taken_none(packets, took);
+    assert(o.paths.paths.ids()[0] == 0u64);
+    assert forall|q: u64| #[trigger] o.paths.paths.has(q) implies q == 0 by {
+        assert(o.paths.paths.ids().contains(q));
+    }
+    assert forall|q: u64| #[trigger] n.paths.paths.has(q) implies q == 0 by {
+        assert(n.paths.paths.ids().contains(q));
+    }
+    crate::conn::lemma_took_idle_at(o.paths.paths, n.paths.paths, o.hs.hs_path, path);
+    assert forall|k: PacketKind| #[trigger] n.v_recv(k) == o.v_recv(k) by {
+        super::unfold::lemma_unfold_v_recv(n, k);
+        super::unfold::lemma_unfold_v_recv(o, k);
+    }
+    assert forall|k: PacketKind, pn: u64| #[trigger] n.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
+        || crate::conn::took_pn(packets, took, k, pn) by {
+        assert(n.v_recv(k) == o.v_recv(k));
+    }
+    assert(n.v_dgram_took(o, path, packets, took));
+}
+
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
 /// `on_timeout`, `on_reset_candidate`.
 proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
@@ -258,6 +292,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
+    lemma_sat_took(z, z, 1, Seq::empty());
     assert(!z.paths.paths.has(1));
     assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -861,6 +896,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0).challenge is None
+    &&& z.paths.paths.path(0).responses.len() == 0
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
     &&& z.cids.tokens_registered.len() == 0
@@ -1002,6 +1038,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
     }
     reveal(SpecConn::v_read_same);
+    lemma_sat_took(z, z, 1, Seq::empty());
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
@@ -1107,6 +1144,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zy, 0);
     assert(w.zy.paths.paths.ids()[0] == 0u64);
     lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_mad_spec());
+    lemma_sat_took(w.zy, w.zs, 0, seq![w.pkt]);
     // The send is the recovery's and HANDSHAKE_DONE's: `zd` is `zo` with it sent, and `zy` is `zd` but for `rs`, which no
     // accessor of the relation reads.
     let zd = SpecConn { hs: SpecHs { hs_done: crate::conn::HsDone::Sent, ..w.zo.hs }, ..w.zo };

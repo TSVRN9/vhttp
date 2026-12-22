@@ -187,10 +187,10 @@ crate.
     `--profile-all` reports only user-level quantifiers and misses it; for a fn that is costly with few user-level
     instantiations, log its query (`--log smt --log-dir DIR`), run `z3 -st smt.qi.profile=true` on the `.smt2` file and
     read the internal qids. Rule: prefer stage lemmas with normal-form ensures and keep each composer's hides to the ones
-    whose unfolding it really avoids. quic's `frags::lemma_merge_end` is likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
-    seeds 0-4); 9b4, which brings quic under the seed gate, owns fixing it at the source (one lemma per ensures): carryover
-    `rca-smt-quic-pinned`, which also owns extending `rlimit-seeds.sh` to every crate. Both are the scaffold's fill task
-    GT-2 (9b4 Task 4 maps to SH-1 and GT-2; ruling 2026-11-23, 9b3 final review B-I4).
+    whose unfolding it really avoids. quic's `frags::lemma_merge_end` was likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
+    seeds 0-4) and is fixed at the source: one lemma per ensures (`lemma_merge_ok`, `_view`, `_len`, `_hi`), no pin.
+    Extending `rlimit-seeds.sh` to every crate in verify.sh is still open: carryover `rca-smt-quic-pinned` (9b4; the
+    scaffold's fill task GT-2, ruling 2026-11-23, 9b3 final review B-I4).
 - **Evidence**:
   - Gate demos (`scripts/gate-demos.sh`): "rlimit-seeds: passes seed 0, FAIL row under seed 1", "rlimit-seeds: over
     the cap under seed 1 only", "rlimit-seeds: over its ceiling line", "rlimit-seeds: a malformed ceilings line",

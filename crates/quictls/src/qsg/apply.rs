@@ -31,6 +31,7 @@ use super::feed::lemma_log_installed;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
+use byteq::wipe::*;
 use crate::keys::key_pair_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
@@ -398,7 +399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
-        let kp = key_pair_b(client, server, Tracked(b));
+        let mut kp = key_pair_b(client, server, Tracked(b));
         self.log = Ghost(self.log@.push(TlsCall::Installed { level: l, client: client@, server: server@ }));
         proof {
             lemma_log_installed(v0.log, l, client@, server@);
@@ -412,15 +413,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
             Level::OneRtt => if self.kp.is_none() {
-                let (sn, next) = derive_next(client, server, &kp, Tracked(b));
+                let (mut sn, mut next) = derive_next(client, server, &kp, Tracked(b));
                 self.keys[2] = Some(kp);
                 self.sec = Some(sn);
                 self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
                 proof {
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
+                wipe32(&mut sn.0);
+                wipe32(&mut sn.1);
+                next.wipe();
+                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
             },
         }
+        // the slots hold the keys now
+        kp.wipe();
+        assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
             assert(v0.keys[2] == old(self).keys@[2].deep_view());

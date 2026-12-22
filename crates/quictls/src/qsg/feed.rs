@@ -626,9 +626,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         //# tickets, which SHOULD be discarded if possible.
         let ghost v0 = self.view();
         if !was {
-            self.keys[2] = None;
+            forget_pair(&mut self.keys[2]);
             self.kp = None;
-            self.sec = None;
+            forget_sec(&mut self.sec);
         }
         let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
         proof {
