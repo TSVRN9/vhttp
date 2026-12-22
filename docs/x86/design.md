@@ -333,10 +333,9 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, over the 1822 function symbols of the shipped `.text`, with every local's layout in the dump): 1047 have a
-  signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
-  in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
-  a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
+- **Census** (`tests/tv_survey.rs`, over the 851 function symbols of the static executable, each with the MIR body the build itself names; without cuts):
+  13 are accepted, with all they call. 651 stop at a signature: owners of heap memory (`Option<Box<_>>`, `Vec`, trees) and `&mut` to a struct lead. 104 stop on the MIR
+  side, 51 loop and need the producer's cuts, 21 stop at an instruction, a return or a callee without a row. 11 have no MIR body: the assembly and the allocator's shims.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
 - **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
