@@ -18,6 +18,7 @@ impl Connection {
                 self.sent(k).largest_acked_spec(),
                 n as nat,
             ),
+            r is None ==> self.pn_spent(k),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -209,6 +210,7 @@ impl Connection {
             self.close_spec() == Some((app, code, reason@)),
             spaces@.len() <= 2,
         ensures
+            r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
@@ -386,6 +388,7 @@ impl Connection {
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            Connection::ended(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -401,12 +404,19 @@ impl Connection {
         proof {
             self.lemma_spaces_ok(spaces@);
         }
+        let ghost s0 = *self;
         let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
             Some(ps) => ps,
             None => {
                 // A close needs a packet number: the space is out of them (§12.3), or the next one
                 // can't be encoded against `largest_acked`.
                 self.lc.close_silently();
+                proof {
+                    let i = choose|i: int| 0 <= i < spaces@.len() && s0.pn_spent(#[trigger] spaces@[i]);
+                    let k = spaces@[i];
+                    assert(self.live(k) == s0.live(k) && self.sent(k) == s0.sent(k));
+                    self.lemma_spent_ground(k);
+                }
                 return None;
             },
         };

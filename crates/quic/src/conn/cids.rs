@@ -750,6 +750,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).peer_used_kept(*old(self)),
+            Connection::no_new_home(*old(self), *final(self)),
             path == old(self).paths.active_spec() ==> final(self).paths.path(path).dcid == old(
                 self,
             ).paths.path(path).dcid,
@@ -784,6 +785,7 @@ impl Connection {
                 self.peer_cids == old(self).peer_cids,
                 self.paths.active_spec() == old(self).paths.active_spec(),
                 self.peer_used_kept(*old(self)),
+                Connection::no_new_home(*old(self), *self),
                 self.paths.path(self.paths.active_spec()).dcid is Some,
                 self.unused_unheld(),
                 self.pairs_except(path),
@@ -846,6 +848,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).peer_used_kept(*old(self)),
+            Connection::no_new_home(*old(self), *final(self)),
             final(self).paths.path(final(self).paths.active_spec()).dcid is Some,
             final(self).unused_unheld(),
             final(self).pairs_except(path),
@@ -1062,6 +1065,74 @@ impl Connection {
         &&& forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() ==> !self.is_home(q)
     }
 
+    /// No path but the active one came to be a path that may be sent on.
+    pub(super) open(super) spec fn no_new_home(o: Connection, c: Connection) -> bool {
+        &&& c.peer_cids == o.peer_cids
+        &&& c.paths.active_spec() == o.paths.active_spec()
+        &&& forall|q: PathId| #[trigger] c.paths.has(q) && q != c.paths.active_spec() ==> o.paths.has(q) && (c.is_home(q) ==> o.is_home(q))
+    }
+
+    /// Space `k` can number no packet more: its numbers are used up (RFC 9000 §12.3), or four bytes no longer tell the
+    /// next one from those the peer has not acknowledged (§17.1).
+    pub(super) open(super) spec fn pn_spent(&self, k: PacketKind) -> bool {
+        let s = self.sent(k);
+        s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4)
+    }
+
+    /// The states in which a connection may end without a word before any deadline: nowhere to send, or no number to
+    /// send under.
+    #[verifier::opaque]
+    pub(super) open(super) spec fn grounded(&self) -> bool {
+        self.stranded() || exists|k: PacketKind| #[trigger] self.live(k) && self.pn_spent(k)
+    }
+
+    /// An op that may close silently (every one but `on_timeout`, whose grounds are its deadlines) leaves a Closed
+    /// connection `grounded`, given that one already Closed was. It composes: a Closed connection keeps its ground.
+    pub(super) open(super) spec fn ended(o: Connection, c: Connection) -> bool {
+        c.phase_spec() is Closed && (o.phase_spec() is Closed ==> o.grounded()) ==> c.grounded()
+    }
+
+    pub(super) proof fn lemma_stranded_ground(&self)
+        ensures
+            self.stranded() ==> self.grounded(),
+    {
+        reveal(Connection::grounded);
+    }
+
+    pub(super) proof fn lemma_spent_ground(&self, k: PacketKind)
+        requires
+            self.live(k),
+            self.pn_spent(k),
+        ensures
+            self.grounded(),
+    {
+        reveal(Connection::grounded);
+        assert(self.live(k) && self.pn_spent(k));
+    }
+
+    /// An op that keeps the phase, and what the grounds read, ends nothing.
+    pub(super) proof fn lemma_ended_same(o: Connection, c: Connection)
+        requires
+            c.phase_spec() == o.phase_spec(),
+            c.paths == o.paths,
+            c.peer_cids == o.peer_cids,
+            Connection::pns_kept(c, o),
+            c.live_i == o.live_i,
+            c.live_h == o.live_h,
+            c.complete == o.complete,
+        ensures
+            Connection::ended(o, c),
+    {
+        reveal(Connection::grounded);
+        assert(forall|k: PacketKind| #[trigger] c.live(k) == o.live(k));
+        Connection::lemma_pns_sent(c, o);
+        assert(forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
+        if o.grounded() && !o.stranded() {
+            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.pn_spent(k);
+            assert(c.live(k) && c.pn_spent(k));
+        }
+    }
+
     /// Path `q` may be sent on: usable, with a connection ID the peer has not retired.
     pub(super) open(super) spec fn is_home(&self, q: PathId) -> bool {
         usable(self.paths.path(q)) && self.paths.path(q).dcid is Some && self.not_stale(q)
@@ -1141,7 +1212,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // It moves only to a path it may send on, and closes only when there is none.
             r != a ==> final(self).lc == old(self).lc && old(self).is_home(r),
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && old(self).stranded(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             (exists|i: int|
                 0 <= i < old(self).peer_cids.entries().len() && !(
                 #[trigger] old(self).peer_cids.entries()[i]).3) ==> kept(
@@ -1213,6 +1284,12 @@ impl Connection {
             }
             return v;
         }
+        proof {
+            assert(self.stranded()) by {
+                assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
+            }
+        }
+        let ghost s2 = *self;
         // Closed first: `cur` is never sent with here.
         self.lc.close_silently();
         let ghost cs = *self;
@@ -1230,9 +1307,16 @@ impl Connection {
                 assert(s0.pair_ok(q1, q2));
             }
         }
+        let ghost s3 = *self;
         self.repair_pairs(a, Tracked(bud));
         proof {
             assert(peer_has_cid(self.peer_cids.entries(), cur@));
+            assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {
+                assert(s3.paths.has(r));
+                assert(s2.paths.has(r));
+                assert(s3.paths.path(r) == s2.paths.path(r));
+                assert(!s2.is_home(r));
+            }
         }
         a
     }
@@ -1258,6 +1342,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             kept(old(self).paths, final(self).paths, q),
             final(self).not_stale(q),
+            old(self).phase_spec() is Closed && old(self).stranded() ==> final(self).stranded(),
             forall|x: Seq<u8>| #[trigger]
                 peer_has_cid(final(self).peer_cids.entries(), x) == peer_has_cid(
                     old(self).peer_cids.entries(),
@@ -1276,7 +1361,19 @@ impl Connection {
         proof {
             self.paths.lemma_wf();
         }
-        if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+        if self.is_closed() {
+            // Nothing is sent any more: the retired CID just goes.
+            let ghost s0 = *self;
+            self.hold_dcid(q, None);
+            proof {
+                if s0.stranded() {
+                    assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {
+                        assert(s0.paths.has(r));
+                        assert(!s0.is_home(r));
+                    }
+                }
+            }
+        } else if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
             let d = self.active_dcid(a);
             proof { self.lemma_may_share(q, a, d@); }
             self.hold_dcid(q, Some(d.as_slice()));
@@ -1302,7 +1399,7 @@ impl Connection {
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             // RFC 9000 §10: it closes only with no path left to send on.
-            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && old(self).stranded(),
+            final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1328,7 +1425,7 @@ impl Connection {
         while i < n
             invariant
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
-                self.lc == old(self).lc || self.phase_spec() is Closed && old(self).stranded(),
+                self.lc == old(self).lc || self.phase_spec() is Closed && self.stranded(),
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
