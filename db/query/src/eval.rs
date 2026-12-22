@@ -317,7 +317,21 @@ pub fn eval_exec(e: &XExpr, row: &Vec<Value>) -> (r: Result<Value, SqlErr>)
 pub fn holds_exec(e: &XExpr, row: &Vec<Value>) -> (r: Result<bool, SqlErr>)
     ensures
         r == holds(rv(*e), vals(row@)),
+    decreases e,
 {
+    if let RExpr::Bin(BinOp::And, a, b) = e {
+        let x = holds_exec(a, row);
+        if let Ok(false) = x {
+            return Ok(false);
+        }
+        let y = holds_exec(b, row);
+        return match (x, y) {
+            (_, Ok(false)) => Ok(false),
+            (Err(e), _) => Err(e),
+            (_, Err(e)) => Err(e),
+            _ => Ok(true),
+        };
+    }
     match eval_exec(e, row) {
         Ok(Val::Bool(b)) => Ok(b),
         Ok(Val::Null) => Ok(false),

@@ -1,0 +1,11 @@
+[package]
+name = "db-guard"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+db-disk = { path = "../disk" }
+dbkv = { path = "../kvdb" }
+
+[dev-dependencies]
+db-disk-file = { path = "../disk-file" }

@@ -1,20 +1,19 @@
 # Next: from here to a usable database
 
 Where it stands: disk, log, tree, pager, transactions and their composition are proved. `db/kvdb` is an embedded key-value database with
-strictly serializable transactions, crash-safe down to the disk premise by one theorem (`dbkv::db::theorem`), in one file. SQL is not on it yet.
+strictly serializable transactions, crash-safe down to the disk premise by one theorem (`dbkv::db::theorem`), in one file. `db/query` is proved to run
+SQL, with secondary indexes, on an ordered map, and `dbkv::sql` makes a transaction one; `sql-session` puts the two together.
 
 Each task is written out in `architecture.md` under its name; that section is what to hand over.
 
 | order | task | who | files | interface it fills |
 |---|---|---|---|---|
-| now | `sql-executor` | `phase-db-exec` | `db/query/src/*` | `execute` on `map::OrderedMap` |
 | now | `checked-api`, then `threads` | `phase-db-api` | `db/kvdb/src/{api,shared}.rs` | a database plain Rust can call without preconditions |
 | now | `open-any-file` | `phase-db-open` | `db/btree`, `db/pager/src/{check,kv,vol}.rs` | `open` without a precondition |
 | now | `page-table`, then `group-commit` | `phase-db-onefile` | `db/pager/src/*`, `db/disk` | contracts kept |
 | now | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
 | now | `costs`, integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager/src/{pager,redo}.rs`, `db/kvdb/src/{db,lives,example}.rs` | bounds in the `ensures` |
-| after `sql-executor` | `sql-session` | `phase-db-lead` | `db/kvdb/src/session.rs` | T4 over the whole stack: SQL text in, `sem` out |
-| after `sql-executor` | `secondary-indexes` | | `db/query/src/*` | none new |
+| now, `sql-executor` is done | `sql-session` | `phase-db-lead` | `db/kvdb/src/session.rs` | T4 over the whole stack: SQL text in, `sem` out |
 | after `checked-api` | `shell-and-bench` | | `db/cli` | the outside |
 | after these | `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |
 | any time | `large-values` | | `db/btree/src/*` | `BTree` with a larger `fits` |

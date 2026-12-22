@@ -1,5 +1,6 @@
 //! GROUP BY and aggregates, proved equal to `sem::group_rows`.
 use crate::ast::*;
+#[cfg(verus_only)]
 use crate::eval::*;
 use crate::sem::*;
 use crate::sort::*;

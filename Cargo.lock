@@ -227,6 +227,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "db-guard"
+version = "0.1.0"
+dependencies = [
+ "db-disk",
+ "db-disk-file",
+ "dbkv",
+]
+
+[[package]]
 name = "db-query"
 version = "0.1.0"
 dependencies = [
@@ -251,6 +260,7 @@ dependencies = [
  "db-txn",
  "dbpager",
  "dbspec",
+ "dbtree",
  "vstd",
 ]
 

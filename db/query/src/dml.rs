@@ -18,7 +18,7 @@ pub open spec fn rvss(s: Seq<Vec<XExpr>>) -> Seq<Seq<SRExpr>> {
     s.map_values(|e: Vec<XExpr>| rvs(e@))
 }
 
-fn copy_expr(e: &XExpr) -> (r: XExpr)
+pub fn copy_expr(e: &XExpr) -> (r: XExpr)
     ensures
         rv(r) == rv(*e),
     decreases e,

@@ -150,7 +150,7 @@ pub proof fn lemma_reopened(n: Media, ok: spec_fn(KvMap) -> bool)
 }
 
 /// If every state of opening after a crash at `m` is one of `ok`, so is every one after a crash at `n`, itself no worse.
-proof fn lemma_reopens(m: Media, n: Media, ok: spec_fn(KvMap) -> bool)
+pub proof fn lemma_reopens(m: Media, n: Media, ok: spec_fn(KvMap) -> bool)
     requires
         m.crashes_to(n),
         forall|r: Option<KvMap>| #[trigger] recovers_to(m).contains(r) ==> r is Some && ok(r->0),
@@ -173,6 +173,19 @@ pub proof fn lemma_past<D: Disk>(d: &Db<D>)
     d.store().lemma_kv();
     d.store().kv().lemma_hist();
     d.store().kv().lemma_dev();
+}
+
+/// No commit waits for a flush: what a crash leaves is the committed state, while no call has failed with `Io`.
+pub proof fn lemma_synced<D: Disk>(d: &Db<D>)
+    requires
+        d.inv(),
+        !d.dead(),
+    ensures
+        forall|s: KvMap| #[trigger] d.leaves(s) ==> s == d.state(),
+{
+    d.lemma_store();
+    d.store().lemma_kv();
+    d.lemma_leaves();
 }
 
 /// The claim, between any two calls: the committed transactions are strictly serializable, and if the machine stops now,

@@ -1,4 +1,5 @@
 //! Stable merge sort, proved equal to `sem::sort`, and what `sem::sort` guarantees.
+#[cfg(verus_only)]
 use crate::sem::*;
 use crate::val::*;
 use core::cmp::Ordering;

@@ -1,13 +1,17 @@
 //! Reading and writing schemas and rows in an `OrderedMap` that `stores` a database.
 use crate::ast::*;
 use crate::codec::*;
+use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
+#[cfg(verus_only)]
 use crate::lex::same;
 use crate::map::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
+#[cfg(verus_only)]
+use crate::syn::lemma_assoc;
 use crate::val::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
@@ -38,11 +42,74 @@ fn ty_code_exec(t: Ty) -> (r: i64)
     }
 }
 
-fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
+/// Appends the row of an index.
+fn push_index(v: &mut Vec<Value>, x: &Index)
+    ensures
+        vals(final(v)@) == vals(old(v)@) + index_row(x@),
+{
+    let ghost o = vals(v@);
+    let ghost w = index_row(x@);
+    v.push(Val::Text(copy_bytes(x.name.as_slice())));
+    v.push(Val::Int(x.cols.len() as i64));
+    let mut i = 0;
+    assert(vals(v@) =~= o + w.take(2));
+    while i < x.cols.len()
+        invariant
+            i <= x.cols@.len(),
+            w == index_row(x@),
+            vals(v@) == o + w.take(2 + i),
+        decreases x.cols@.len() - i,
+    {
+        let ghost prev = v@;
+        v.push(Val::Int(x.cols[i] as i64));
+        assert(vals(v@) =~= vals(prev).push(w[2 + i]));
+        assert(w.take(3 + i) =~= w.take(2 + i).push(w[2 + i]));
+        i += 1;
+    }
+    assert(w.take(2 + i) =~= w);
+}
+
+pub fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
     requires
         schema_wf(sc@),
     ensures
         r@ == enc_vals(schema_row(sc@)),
+{
+    hide(schema_wf);
+    let ghost fix = schema_fix(sc@);
+    let ghost idx = sc@.idx;
+    let mut v = encode_fix(sc);
+    let mut j = 0;
+    assert(vals(v@) =~= fix);
+    assert(idx.skip(0) =~= idx);
+    while j < sc.idx.len()
+        invariant
+            j <= sc.idx@.len(),
+            idx == idxv(sc.idx@),
+            vals(v@) + idx_row(idx.skip(j as int)) == fix + idx_row(idx),
+        decreases sc.idx@.len() - j,
+    {
+        let ghost prev = vals(v@);
+        push_index(&mut v, &sc.idx[j]);
+        proof {
+            let s = idx.skip(j as int);
+            assert(s[0] == sc.idx@[j as int]@);
+            assert(s.skip(1) =~= idx.skip(j + 1));
+            lemma_assoc(prev, index_row(s[0]), idx_row(s.skip(1)));
+        }
+        j += 1;
+    }
+    assert(vals(v@) + idx_row(idx.skip(j as int)) =~= vals(v@));
+    encode(&v)
+}
+
+/// `schema_fix`
+fn encode_fix(sc: &Schema) -> (v: Vec<Value>)
+    requires
+        schema_wf(sc@),
+    ensures
+        v@.len() == schema_fix(sc@).len(),
+        vals(v@) == schema_fix(sc@),
 {
     let n = sc.cols.len();
     let mut v: Vec<Value> = Vec::new();
@@ -63,12 +130,13 @@ fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
         v.push(Val::Bool(c.not_null));
         j += 1;
     }
+    v.push(Val::Int(sc.pk.len() as i64));
     let mut j = 0;
     while j < sc.pk.len()
         invariant
             j <= sc.pk@.len(),
             n == sc.cols@.len(),
-            v@.len() == 1 + 3 * n + j,
+            v@.len() == 2 + 3 * n + j,
             forall|i: int| 0 <= i < v@.len() ==> #[trigger] v@[i]@ == schema_val(sc@, i),
             schema_wf(sc@),
         decreases sc.pk@.len() - j,
@@ -77,24 +145,40 @@ fn encode_schema(sc: &Schema) -> (r: Vec<u8>)
         v.push(Val::Int(sc.pk[j] as i64));
         j += 1;
     }
-    assert(vals(v@) =~= schema_row(sc@));
-    encode(&v)
+    assert(vals(v@) =~= schema_fix(sc@));
+    v
 }
 
 fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
     requires
-        schema_wf(sc),
         b@ == enc_vals(schema_row(sc)),
+        schema_wf(sc),
     ensures
         r@ == sc,
 {
     let v = decode(b, Ghost(schema_row(sc)));
     proof {
-        assert forall|i: int| 0 <= i < v@.len() implies #[trigger] v@[i]@ == schema_val(sc, i) by {
+        assert forall|i: int| 0 <= i < schema_fix(sc).len() implies #[trigger] v@[i]@ == schema_val(sc, i) by {
             assert(vals(v@)[i] == schema_row(sc)[i]);
         }
-        assert(v@[0]@ == schema_val(sc, 0));
+        assert(vals(v@).skip(schema_fix(sc).len() as int) =~= idx_row(sc.idx));
     }
+    let (cols, pk) = decode_fix(&v, Ghost(sc));
+    let idx = decode_idx(&v, 2 + 3 * cols.len() + pk.len(), Ghost(sc.idx), Ghost(sc.cols.len()));
+    Schema { cols, pk, idx }
+}
+
+/// The columns and the primary key.
+fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<usize>))
+    requires
+        schema_wf(sc),
+        v@.len() >= schema_fix(sc).len(),
+        forall|i: int| 0 <= i < schema_fix(sc).len() ==> #[trigger] v@[i]@ == schema_val(sc, i),
+    ensures
+        colsv(r.0@) == sc.cols,
+        r.1@ == sc.pk,
+{
+    assert(v@[0]@ == schema_val(sc, 0));
     let n = match &v[0] {
         Val::Int(n) => *n as usize,
         _ => 0,
@@ -105,8 +189,8 @@ fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
         invariant
             j <= n <= MAX_COLS,
             n == sc.cols.len(),
-            v@.len() >= 1 + 3 * n,
-            forall|i: int| 0 <= i < v@.len() ==> #[trigger] v@[i]@ == schema_val(sc, i),
+            v@.len() >= 2 + 3 * n,
+            forall|i: int| 0 <= i < 1 + 3 * n ==> #[trigger] v@[i]@ == schema_val(sc, i),
             cols@.len() == j,
             forall|i: int| 0 <= i < j ==> #[trigger] cols@[i]@ == sc.cols[i],
         decreases n - j,
@@ -130,32 +214,139 @@ fn decode_schema(b: &[u8], Ghost(sc): Ghost<SSchema>) -> (r: Schema)
         cols.push(Col { name, ty, not_null });
         j += 1;
     }
+    assert(v@[1 + 3 * n]@ == schema_val(sc, 1 + 3 * n));
+    let np = match &v[1 + 3 * n] {
+        Val::Int(p) => *p as usize,
+        _ => 0,
+    };
     let mut pk: Vec<usize> = Vec::new();
-    let mut i = 1 + 3 * n;
-    while i < v.len()
+    while pk.len() < np
         invariant
             schema_wf(sc),
             n == sc.cols.len(),
-            1 + 3 * n <= i <= v@.len(),
-            v@.len() == 1 + 3 * n + sc.pk.len(),
-            forall|i: int| 0 <= i < v@.len() ==> #[trigger] v@[i]@ == schema_val(sc, i),
-            pk@.len() == i - 1 - 3 * n,
+            np == sc.pk.len(),
+            v@.len() >= 2 + 3 * n + np,
+            forall|i: int| 0 <= i < 2 + 3 * n + np ==> #[trigger] v@[i]@ == schema_val(sc, i),
+            pk@.len() <= np,
             forall|j: int| 0 <= j < pk@.len() ==> pk@[j] == sc.pk[j],
-        decreases v@.len() - i,
+        decreases np - pk@.len(),
     {
+        let i = 2 + 3 * n + pk.len();
         assert(v@[i as int]@ == schema_val(sc, i as int));
-        assert(sc.pk[i - 1 - 3 * n] < sc.cols.len());
+        assert(sc.pk[pk@.len() as int] < sc.cols.len());
         pk.push(
             match &v[i] {
                 Val::Int(p) => *p as usize,
                 _ => 0,
             },
         );
-        i += 1;
     }
     assert(colsv(cols@) =~= sc.cols);
     assert(pk@ =~= sc.pk);
-    Schema { cols, pk }
+    (cols, pk)
+}
+
+/// The indexes, from the value `p` on.
+fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n): Ghost<nat>) -> (r: Vec<Index>)
+    requires
+        p <= v@.len(),
+        vals(v@).skip(p as int) == idx_row(idx),
+        idx_wf(idx, n),
+        n <= MAX_COLS,
+    ensures
+        idxv(r@) == idx,
+{
+    let ghost w = vals(v@);
+    let mut out: Vec<Index> = Vec::new();
+    let mut p = p;
+    assert(idx.skip(0) =~= idx);
+    while p < v.len()
+        invariant
+            p <= v@.len(),
+            w == vals(v@),
+            idx_wf(idx, n),
+            n <= MAX_COLS,
+            out@.len() <= idx.len(),
+            forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == idx[i],
+            w.skip(p as int) == idx_row(idx.skip(out@.len() as int)),
+        decreases v@.len() - p,
+    {
+        let ghost s = idx.skip(out@.len() as int);
+        let ghost t = w.skip(p as int);
+        let ghost x = idx[out@.len() as int];
+        assert(t.len() > 0);
+        assert(s[0] == x);
+        assert(s.skip(1) =~= idx.skip(out@.len() + 1int));
+        let (y, q) = decode_index(v, p, Ghost(x), Ghost(idx_row(s.skip(1))));
+        out.push(y);
+        p = q;
+    }
+    proof {
+        let s = idx.skip(out@.len() as int);
+        if s.len() > 0 {
+            assert(index_row(s[0]).len() > 0);
+        }
+        assert(idxv(out@) =~= idx);
+    }
+    out
+}
+
+fn decode_index(v: &Vec<Value>, p: usize, Ghost(x): Ghost<SIndex>, Ghost(rest): Ghost<SRow>) -> (r: (Index, usize))
+    requires
+        p <= v@.len(),
+        vals(v@).skip(p as int) == index_row(x) + rest,
+        x.cols.len() <= MAX_COLS,
+        forall|k: int| 0 <= k < x.cols.len() ==> #[trigger] x.cols[k] < MAX_COLS,
+    ensures
+        r.0@ == x,
+        p < r.1 <= v@.len(),
+        vals(v@).skip(r.1 as int) == rest,
+{
+    let ghost t = vals(v@).skip(p as int);
+    let ghost w = index_row(x);
+    let _len = v.len(); // brings in `v.len() <= usize::MAX`
+    assert(w.len() == 2 + x.cols.len());
+    assert(t.len() == w.len() + rest.len());
+    assert forall|i: int| 0 <= i < w.len() implies v@[p + i]@ == #[trigger] w[i] by {
+        assert(t[i] == w[i]);
+    }
+    assert(v@[p + 0]@ == w[0]);
+    let name = match &v[p] {
+        Val::Text(t) => copy_bytes(t.as_slice()),
+        _ => Vec::new(),
+    };
+    assert(v@[p + 1]@ == w[1]);
+    let n = match &v[p + 1] {
+        Val::Int(n) => *n as usize,
+        _ => 0,
+    };
+    let mut cols: Vec<usize> = Vec::new();
+    while cols.len() < n
+        invariant
+            n == x.cols.len(),
+            w == index_row(x),
+            w.len() == 2 + n,
+            p + w.len() <= v@.len() <= usize::MAX,
+            forall|i: int| 0 <= i < w.len() ==> v@[p + i]@ == #[trigger] w[i],
+            forall|k: int| 0 <= k < x.cols.len() ==> #[trigger] x.cols[k] < MAX_COLS,
+            cols@.len() <= n,
+            forall|k: int| 0 <= k < cols@.len() ==> cols@[k] == x.cols[k],
+        decreases n - cols@.len(),
+    {
+        let k = cols.len();
+        assert(v@[p + (2 + k)]@ == w[2 + k]);
+        assert(x.cols[k as int] < MAX_COLS);
+        cols.push(
+            match &v[p + 2 + k] {
+                Val::Int(c) => *c as usize,
+                _ => 0,
+            },
+        );
+    }
+    assert(cols@ =~= x.cols);
+    assert(vals(v@).skip(p + 2 + n) =~= t.skip(w.len() as int));
+    assert(t.skip(w.len() as int) =~= rest);
+    (Index { name, cols }, p + 2 + n)
 }
 
 pub fn head_exec(kind: bool, n: &Vec<u8>) -> (r: Vec<u8>)
@@ -177,6 +368,7 @@ pub fn load_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SD
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
                 Some(sc) => db.dom().contains(name@) && db[name@].schema == sc@ && schema_wf(sc@),
@@ -186,18 +378,24 @@ pub fn load_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SD
         },
 {
     let key = head_exec(false, name);
+    proof {
+        lemma_tags(name@, Seq::empty());
+        lemma_parts(m.view());
+    }
+    let ghost mr = part(m.view(), 2);
     match m.get(key.as_slice()) {
         Err(e) => Err(e),
         Ok(None) => {
             proof {
                 if db.dom().contains(name@) {
-                    assert(has_entry(m.view(), cat_key(name@), enc_vals(schema_row(db[name@].schema))));
+                    assert(has_entry(mr, cat_key(name@), enc_vals(schema_row(db[name@].schema))));
                 }
             }
             Ok(None)
         },
         Ok(Some(b)) => {
             proof {
+                assert(mr.dom().contains(key@));
                 assert(known_key(db, key@));
                 lemma_cat_key(name@);
                 if exists|x: Name| #[trigger] db.dom().contains(x) && key@ == cat_key(x) {
@@ -222,13 +420,14 @@ pub fn create_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost
         !db.dom().contains(name@),
         schema_wf(sc@),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.insert(name@, STable { schema: sc@, rows: Seq::empty() })),
             Err(_) => broken(*final(m)),
         },
 {
     proof {
-        lemma_put_table(m.view(), db, name@, sc@);
+        lemma_store_table(m.view(), db, name@, sc@);
     }
     let key = head_exec(false, name);
     let val = encode_schema(sc);
@@ -242,13 +441,14 @@ pub fn drop_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SDb
         db.dom().contains(name@),
         db[name@].rows.len() == 0,
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.remove(name@)),
             Err(_) => broken(*final(m)),
         },
 {
     proof {
-        lemma_del_table(m.view(), db, name@);
+        lemma_unstore_table(m.view(), db, name@);
     }
     let key = head_exec(false, name);
     m.delete(key.as_slice())
@@ -380,12 +580,18 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(n): Ghost<Nam
         db.dom().contains(n),
         key@ == row_key(n, k),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == has_key(db[n].schema, db[n].rows, k),
             Err(_) => broken(*final(m)),
         },
 {
     let ghost sc = db[n].schema;
+    proof {
+        lemma_tags(n, enc_vals(k));
+        lemma_parts(m.view());
+    }
+    let ghost mr = part(m.view(), 2);
     match m.get(key.as_slice()) {
         Err(e) => Err(e),
         Ok(None) => {
@@ -393,14 +599,14 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(n): Ghost<Nam
                 if has_key(sc, db[n].rows, k) {
                     let i = choose|i: int| 0 <= i < db[n].rows.len() && key_of(sc, #[trigger] db[n].rows[i]) == k;
                     assert(row_at(db, n, i));
+                    assert(has_entry(mr, key_at(db, n, i), enc_vals(db[n].rows[i])));
                 }
             }
             Ok(false)
         },
         Ok(Some(_)) => {
             proof {
-                let _ = lemma_row_known(m.view(), db, n, enc_vals(k));
-                let i = lemma_row_known(m.view(), db, n, enc_vals(k));
+                let i = lemma_row_known(mr, db, n, enc_vals(k));
                 lemma_row_key_cmp(n, key_of(sc, db[n].rows[i]), k);
             }
             Ok(true)
@@ -411,7 +617,7 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(n): Ghost<Nam
 /// A key under a table's head is one of its rows'.
 pub proof fn lemma_row_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, s: Bytes) -> (i: int)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         m.dom().contains(head(true, n) + s),
     ensures
         row_at(db, n, i),
@@ -431,51 +637,70 @@ pub proof fn lemma_row_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, s: Bytes) -
     }
 }
 
-/// Inserts a row whose key is new.
-pub fn put_row<M: OrderedMap>(m: &mut M, key: &Vec<u8>, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
+/// Inserts a row whose key is new, with its index entries.
+pub fn put_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
     (),
     M::Error,
 >)
     requires
         ready(*old(m), db),
         db.dom().contains(n),
-        key@ == row_key(n, key_of(db[n].schema, vals(r@))),
-        row_ok(db[n].schema, vals(r@)),
-        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, vals(r@))),
+        db[n].schema == sc@,
+        hd@ == head(true, n),
+        row_ok(sc@, vals(r@)),
+        !has_key(sc@, db[n].rows, key_of(sc@, vals(r@))),
     ensures
+        final(m).base() == old(m).base(),
         match x {
-            Ok(_) => ready(*final(m), with_rows(db, n, insert_key(db[n].schema, db[n].rows, vals(r@)))),
+            Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
             Err(_) => broken(*final(m)),
         },
 {
+    hide(row_ok);
+    hide(has_key);
     proof {
-        lemma_put_row(m.view(), db, n, vals(r@));
+        assert(table_wf(db[n]));
+        assert(r@.len() == sc@.cols.len()) by {
+            reveal(row_ok);
+        }
+        lemma_store_row(m.view(), db, n, vals(r@));
     }
+    let key = row_key_exec(hd, sc, r, Ghost(n));
     let val = encode(r);
-    m.put(key.as_slice(), val.as_slice())
+    m.put(key.as_slice(), val.as_slice())?;
+    let ks = row_keys_exec(hd, sc, r, Ghost(n));
+    put_keys(m, &ks)
 }
 
 /// Takes the row back out: the map holds `db` with it before, `db` after.
-pub fn del_row<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(r): Ghost<SRow>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
+pub fn del_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
     (),
     M::Error,
 >)
     requires
         db_wf(db),
         db.dom().contains(n),
-        key@ == row_key(n, key_of(db[n].schema, r)),
-        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
-        ready(*old(m), with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
+        db[n].schema == sc@,
+        hd@ == head(true, n),
+        r@.len() == sc@.cols.len(),
+        !has_key(sc@, db[n].rows, key_of(sc@, vals(r@))),
+        ready(*old(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), db),
             Err(_) => broken(*final(m)),
         },
 {
+    hide(has_key);
     proof {
-        lemma_del_row(m.view(), db, n, r);
+        assert(table_wf(db[n]));
+        lemma_unstore_row(m.view(), db, n, vals(r@));
     }
-    m.delete(key.as_slice())
+    let key = row_key_exec(hd, sc, r, Ghost(n));
+    m.delete(key.as_slice())?;
+    let ks = row_keys_exec(hd, sc, r, Ghost(n));
+    del_keys(m, &ks)
 }
 
 // ---- scanning ----
@@ -509,7 +734,7 @@ pub proof fn lemma_scan_next(db: SDb, n: Name, i: int)
     }
 }
 
-fn starts_with(k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
+pub fn starts_with(k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
     ensures
         r <==> exists|s: Bytes| k@ == #[trigger] (p@ + s),
 {
@@ -536,7 +761,7 @@ fn starts_with(k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
 /// What the next key at or after `from` tells: it is row `i`, or it is outside the table.
 proof fn lemma_scan_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes, i: int, k: Bytes)
     requires
-        stores(m, db),
+        stores_rows(m, db),
         db.dom().contains(n),
         scan_at(db, n, from, i),
         is_least_from(m, from, k),
@@ -579,6 +804,23 @@ proof fn lemma_scan_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes, i
     }
 }
 
+/// A scan of rows never meets an index entry: those come before.
+proof fn lemma_scan_part(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes)
+    requires
+        stores(m, db),
+        exists|s: Bytes| from == #[trigger] (head(true, n) + s),
+    ensures
+        forall|k: Bytes| #[trigger] is_least_from(m, from, k) ==> is_least_from(part(m, 2), from, k),
+{
+    let s = choose|s: Bytes| from == #[trigger] (head(true, n) + s);
+    lemma_tags(n, s);
+    lemma_parts(m);
+    assert forall|k: Bytes| #[trigger] is_least_from(m, from, k) implies is_least_from(part(m, 2), from, k) by {
+        assert(from.len() > 0 && k.len() > 0);
+        assert(from[0] == 2 && k[0] >= 2);
+    }
+}
+
 /// The next row of a scan, with its key; `None` after the last.
 pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(i): Ghost<int>, Ghost(db): Ghost<
     SDb,
@@ -589,6 +831,7 @@ pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n)
         hd@ == head(true, n),
         scan_at(db, n, from@, i),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
                 Some((k, x)) => row_at(db, n, i) && k@ == key_at(db, n, i) && vals(x@) == db[n].rows[i] && x@.len()
@@ -598,20 +841,25 @@ pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n)
             Err(_) => broken(*final(m)),
         },
 {
+    proof {
+        lemma_scan_part(m.view(), db, n, from@);
+        lemma_parts(m.view());
+    }
+    let ghost mr = part(m.view(), 2);
     match m.seek(from.as_slice()) {
         Err(e) => Err(e),
         Ok(None) => {
             proof {
                 if i < db[n].rows.len() {
                     assert(row_at(db, n, i));
-                    assert(m.view().dom().contains(key_at(db, n, i)));
+                    assert(mr.dom().contains(key_at(db, n, i)));
                 }
             }
             Ok(None)
         },
         Ok(Some((k, v))) => {
             proof {
-                lemma_scan_found(m.view(), db, n, from@, i, k@);
+                lemma_scan_found(mr, db, n, from@, i, k@);
             }
             if starts_with(&k, hd) {
                 proof {
