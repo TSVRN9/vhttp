@@ -24,7 +24,6 @@ crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
 crypto::hkdf::hkdf_expand_into	DOM-LEN
 crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 loader::load::pem::pem_text_into	DOM-ELEM
-loader::load::pkcs8::pkcs8_fill_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
 loader::load::pratt::key_cert_fill_into	DOM-ELEM
 loader::load::pratt::prime_listed	DOM-ELEM

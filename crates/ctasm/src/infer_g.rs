@@ -1045,27 +1045,121 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: u
     }
 }
 
+/// A link `L(i) - L(j)` of two view lengths.
+fn len_pair(ts: &Vec<(EV, i128)>) -> bool {
+    ts.len() == 2 && matches!((ts[0].0, ts[1].0), (EV::Post(Var::L(_)), EV::Post(Var::L(_)))) && ((ts[0].1 > 0 && ts[1].1 < 0) || (ts[0].1 < 0 && ts[1].1 > 0))
+}
+
+/// `x`'s place in `xs`.
+fn ev_ix(xs: &Vec<(EV, i128)>, x: EV) -> Option<usize> {
+    let mut k = 0;
+    while k < xs.len()
+        invariant k <= xs.len(),
+        decreases xs.len() - k,
+    {
+        if eq_ev(xs[k].0, x) { return Some(k); }
+        k += 1;
+    }
+    None
+}
+
+/// Adds to `f`, first, the facts `L(i) + c <= L(j)` that chains of at most four unit two-term `rows` give and `rows`
+/// lacks: after a conditional jump the link of two lengths may go through registers a call overwrites
+/// (hkdf_expand_into: `info.len() + 33 <= buf.len()` by a spill and `r9`).
+fn view_links(rows: &Vec<Row>, n: usize, f: &mut GRel) {
+    let mut i: usize = 0;
+    while i < n && i < 16
+        decreases n - i,
+    {
+        // `xs`: each `x` with the largest `c` found for `L(i) + c <= x`
+        let mut xs: Vec<(EV, i128)> = Vec::new();
+        xs.push((EV::Post(Var::L(i as u64)), 0));
+        let mut round: u8 = 0;
+        while round < 4
+            invariant i < n,
+            decreases 4 - round,
+        {
+            let mut nx: Vec<(EV, i128)> = Vec::new();
+            let mut k = 0;
+            while k < rows.len()
+                invariant k <= rows.len(), i < n,
+                decreases rows.len() - k,
+            {
+                let r = &rows[k];
+                if r.ts.len() == 2 && -LIM < r.c && r.c < LIM && ((r.ts[0].1 == 1 && r.ts[1].1 == -1) || (r.ts[0].1 == -1 && r.ts[1].1 == 1)) {
+                    let (x, y) = if r.ts[0].1 == 1 { (r.ts[0].0, r.ts[1].0) } else { (r.ts[1].0, r.ts[0].0) };
+                    if let Some(z) = ev_ix(&xs, x) {
+                        if z < xs.len() {
+                            if let Some(c) = xs[z].1.checked_add(r.c) {
+                                match ev_ix(&nx, y) {
+                                    Some(w) => if w < nx.len() && nx[w].1 < c { nx.set(w, (y, c)); },
+                                    None => nx.push((y, c)),
+                                }
+                            }
+                        }
+                    }
+                }
+                k += 1;
+            }
+            let mut k = 0;
+            while k < nx.len()
+                invariant k <= nx.len(), i < n,
+                decreases nx.len() - k,
+            {
+                match ev_ix(&xs, nx[k].0) {
+                    Some(w) => if w < xs.len() && xs[w].1 < nx[k].1 { xs.set(w, nx[k]); },
+                    None => xs.push(nx[k]),
+                }
+                k += 1;
+            }
+            round += 1;
+        }
+        let mut k = 0;
+        while k < xs.len()
+            invariant k <= xs.len(), i < n,
+            decreases xs.len() - k,
+        {
+            if let (EV::Post(Var::L(j)), c) = xs[k] {
+                if j != i as u64 && -LIM < c && c < LIM {
+                    let mut ts: Vec<(Var, i128)> = Vec::new();
+                    ts.push((Var::L(i as u64), 1));
+                    ts.push((Var::L(j), -1));
+                    let pt = post_of(&ts);
+                    if !dominated(rows, &pt, c) && !has_fact(&f.fs, &ts, c) { f.fs.insert(0, GF { ts, c }); }
+                }
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+}
+
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF> = Vec::new();
     // each row's rank once (INF-6), 3 for a row with no variable; `r0` the rows in their own order (rank 0)
     let mut rk: Vec<usize> = Vec::new();
     let mut r0: Vec<usize> = Vec::new();
+    // the links of two view lengths, first at every cap: no step can end one, and each is hard to find again
+    let mut rl: Vec<usize> = Vec::new();
     let mut k = 0;
     while k < e.rows.len()
-        invariant k <= e.rows.len(), rk.len() == k, r0.len() == k,
+        invariant k <= e.rows.len(), rk.len() == k, r0.len() == k, rl.len() == k,
         decreases e.rows.len() - k,
     {
         let g = ts_gcd(&e.rows[k].ts);
+        rl.push(if g > 0 && len_pair(&e.rows[k].ts) { 0 } else { 3 });
         rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
         r0.push(if g > 0 { 0 } else { 3 });
         k += 1;
     }
     // a box-implied row over a point window stays while it fits: the first visit of a loop head has point windows,
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
+    facts_pass(e, bw, &rl, &mut fs, SLOPES, true);
     facts_pass(e, bw, &r0, &mut fs, usize::MAX, false);
     if fs.len() >= FCAP {
         fs = Vec::new();
+        facts_pass(e, bw, &rl, &mut fs, SLOPES, true);
         facts_pass(e, bw, &r0, &mut fs, usize::MAX, true);
     }
     if fs.len() >= FCAP {
@@ -1075,6 +1169,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
         // needs it).
         fs = Vec::new();
+        facts_pass(e, bw, &rl, &mut fs, SLOPES, true);
         facts_pass(e, bw, &rk, &mut fs, SLOPES, true);
     }
     let mut cs: Vec<GC> = Vec::new();
@@ -2651,7 +2746,9 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
                                 },
                                 None => clone_state(&e.nb),
                             };
-                            let f = facts_of(&e, &wins(&nb));
+                            let w = wins(&nb);
+                            let mut f = facts_of(&e, &w);
+                            if matches!(i, Instr::Jcc { .. }) { view_links(&cat_rows(&rows_of(&f), &w), nb.lens.len(), &mut f); }
                             absorb(img, seed, d, &mut st, succ[j].0, nb, f);
                             if !nar { left = 0; }
                             else if let Some(t) = tgt_of(&st.at, succ[j].0, &e.nb) {

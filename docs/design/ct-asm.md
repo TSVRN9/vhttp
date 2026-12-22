@@ -1081,6 +1081,15 @@ already carry callee-saved facts through the callee's body. It is added only if 
       A join proposes the bound by a view length of each number that is a different point on each side (`point_links`),
       and an edge narrowed to its target's window is repeated when the join widens that window
       (docs/rca/2026-12-22-ctasm-point-links.md).
+    - INF-8 (infer only). The link `L(i) + c <= L(j)` of two view lengths is derived at every conditional jump
+      (`view_links`) and is the first fact an entry keeps, as no step can end it (docs/rca/2026-12-22-ctasm-view-links.md).
+      Open: hkdf_expand_into, hkdf_expand_label_into and derive_secret stop in the merged `sete`/`seta`/`or` guard of
+      `crypto::bytes::copy_at`. With the guard as two plain branches and the copy in its own function they get past it
+      (not landed). derive_secret then passes, with a chain depth of 4 and ten times the fuel; hkdf_expand_into stops at
+      `byte_at`'s load two calls down for want of `info.len() + 33 <= buf.len()`, and master_secret, which passes on the
+      shipped source, no longer does. The first is a relation between two callers' views that must survive every join
+      between, which 64 ranked facts do not promise; it wants a fact kept per call path (or proved of the function), not
+      one more rank.
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
       then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its
