@@ -331,6 +331,13 @@ pub fn sys_of(p: &PremX, skip: &Vec<bool>, fuel: u64) -> Sys {
 }
 
 /// `sys_of`, skipping the equalities `skip_e` and the congruences `skip_c` mark as well (`infer_gprune::prune`).
+/// `r` nearest 0 modulo `2^t`: a fact states its residue in `[0, 2^t)`, where `x - y ≡ -513 (mod 2^64)` is past `LIM`.
+pub fn centered(r: i128, t: u8) -> i128 {
+    if t < 1 || t > 64 { return r; }
+    let m = 1i128 << (t as u32);
+    if r > m / 2 && r < m { r - m } else { r }
+}
+
 pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, skip_c: &Vec<bool>, fuel: u64) -> Sys {
     let mut ri: Vec<Row> = Vec::new();
     let mut k = 0;
@@ -365,8 +372,9 @@ pub fn sys_of2(p: &PremX, skip: &Vec<bool>, skip_e: &Vec<bool>, skip_c: &Vec<boo
         decreases p.pc.len() - k,
     {
         let f = &p.pc[k];
-        if !(k < skip_c.len() && skip_c[k]) && f.t <= 64 && sm(f.r) {
-            match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r: f.r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
+        let r = centered(f.r, f.t);
+        if !(k < skip_c.len() && skip_c[k]) && f.t <= 64 && sm(r) {
+            match merge_ts(&f.ts) { Some(ts) => rc.push(CRow { ts, r, t: f.t, kc: unit(k), ke: Vec::new() }), None => {} }
         }
         k += 1;
     }
@@ -939,7 +947,7 @@ fn pair_dead(rows: &Vec<Row>) -> Option<Row> {
                 decreases k - z,
             {
                 if let Some((y2, x2, c2)) = diff_of(&rows[z]) {
-                    if smc(c) && smc(c2) && c + c2 > 0 && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) {
+                    if -CLIM < c && c < CLIM && -CLIM < c2 && c2 < CLIM && c + c2 > 0 && crate::rel_x::eq_var(x, x2) && crate::rel_x::eq_var(y, y2) {
                         if let Some(r) = row_comb(&rows[k], 1, &rows[z], 1) { if r.ts.len() == 0 && r.c > 0 { return Some(r); } }
                     }
                 }

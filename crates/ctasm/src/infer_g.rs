@@ -825,11 +825,12 @@ fn pass_crows(p: &PremX, pass: &Vec<bool>, out: &mut Vec<CRow>) {
         invariant k <= p.pc.len(),
         decreases p.pc.len() - k,
     {
-        if pass[k] && p.pc[k].t <= 64 && sm(p.pc[k].r) {
+        let r = centered(p.pc[k].r, p.pc[k].t);
+        if pass[k] && p.pc[k].t <= 64 && sm(r) {
             if let Some((ts, ke)) = framed(p, &p.pc[k].ts) {
                 let mut kc: Vec<(u64, i128)> = Vec::new();
                 kc.push((k as u64, 1));
-                out.push(CRow { ts, r: p.pc[k].r, t: p.pc[k].t, kc, ke });
+                out.push(CRow { ts, r, t: p.pc[k].t, kc, ke });
             }
         }
         k += 1;
@@ -1104,7 +1105,7 @@ fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
 }
 
 /// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP (`pts`: `boxed`'s).
-fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: usize, pts: bool)
+fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: usize, lim: usize, pts: bool)
     requires rk.len() == e.rows.len(),
 {
     let mut pass: usize = 0;
@@ -1113,7 +1114,7 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: u
         decreases 3 - pass,
     {
     let mut k = 0;
-    while k < e.rows.len() && fs.len() < FCAP
+    while k < e.rows.len() && fs.len() < cap
         invariant k <= e.rows.len(), rk.len() == e.rows.len(),
         decreases e.rows.len() - k,
     {
@@ -1331,6 +1332,34 @@ fn view_links(rows: &Vec<Row>, n: usize, f: &mut GRel) {
 }
 
 /// The facts an edge gives its successor `b`: its rows normalised, less those `b`'s windows give.
+/// Adds the edge's definitions to `fs`: the two-variable equalities, both rows of each (a class member by its name, a
+/// length by its element count). `star` leaves at most one a variable and scale.
+fn def_pass(e: &Edge, fs: &mut Vec<GF>) {
+    let mut k = 0;
+    while k < e.rows.len()
+        invariant k <= e.rows.len(),
+        decreases e.rows.len() - k,
+    {
+        let r = &e.rows[k];
+        if r.ts.len() == 2 && !len_pair(&r.ts) {
+            let mut z = 0;
+            while z < e.rows.len() && !(e.rows[z].ts.len() == 2 && opposite(r, &e.rows[z]))
+                invariant z <= e.rows.len(),
+                decreases e.rows.len() - z,
+            { z += 1; }
+            if z < e.rows.len() {
+                if let Some(ts) = var_of(&r.ts, 1) { if !has_fact(fs, &ts, r.c) { fs.push(GF { ts, c: r.c }); } }
+            }
+        }
+        k += 1;
+    }
+}
+
+/// `y` is `x` negated.
+fn opposite(x: &Row, y: &Row) -> bool {
+    x.c.checked_add(y.c) == Some(0) && match ev_comb(&x.ts, 1, &y.ts, 1) { Some(t) => t.len() == 0, None => false }
+}
+
 fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     let mut fs: Vec<GF>;
     // each row's rank once (INF-6), 3 for a row with no variable; `r0` the rows in their own order (rank 0)
@@ -1351,21 +1380,24 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     }
     // a box-implied row over a point window stays while it fits: the first visit of a loop head has point windows,
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
-    let zs = zone_pass(e, &rl);
+    let mut zs = zone_pass(e, &rl);
+    def_pass(e, &mut zs);
+    // the zone and the definitions are bounded by the views and the live variables: `FCAP` is for the rest
+    let cap = if zs.len() < usize::MAX - FCAP { zs.len() + FCAP } else { FCAP };
     fs = clone_fs(&zs);
-    facts_pass(e, bw, &r0, &mut fs, usize::MAX, false);
-    if fs.len() >= FCAP {
+    facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false);
+    if fs.len() >= cap {
         fs = clone_fs(&zs);
-        facts_pass(e, bw, &r0, &mut fs, usize::MAX, true);
+        facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, true);
     }
-    if fs.len() >= FCAP {
+    if fs.len() >= cap {
         // INF-4: at the cap, unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the
         // denser and scaled combinations a projection makes, not the bounds and equalities they came from
         // (open_ct_into: `offset + 16 <= len` and `rdx = slot` lost on the way to encrypt_rk); NUMB5: and at most
         // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
         // needs it).
         fs = zs;
-        facts_pass(e, bw, &rk, &mut fs, SLOPES, true);
+        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true);
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
@@ -1783,7 +1815,7 @@ fn classes(rows: &Vec<Row>) -> Vec<(Var, Var, i128)> {
             let d = match cy.checked_add(c) { Some(t) => t.checked_sub(cx), None => None };
             if let Some(d) = d {
                 if !crate::rel_x::eq_var(rx, ry) && sm(d) {
-                    if longer(ry, rx) { reroot(&mut out, rx, ry, d); } else { reroot(&mut out, ry, rx, -d); }
+                    if longer(ry, rx) { reroot(&mut out, rx, ry, d); } else if let Some(m) = (0i128).checked_sub(d) { reroot(&mut out, ry, rx, m); }
                 }
             }
         }
@@ -1882,8 +1914,8 @@ fn by_class(rows: &Vec<Row>, cl: &Vec<(Var, Var, i128)>, f: &GF) -> bool {
         None => match f.ts.len() {
             2 => match (class_of(cl, f.ts[0].0), class_of(cl, f.ts[1].0)) {
                 // `a (y + d0) - a (y + d1) + c <= 0`
-                (Some((y, d0)), Some((z, d1))) => crate::rel_x::eq_var(y, z) && sm(d0) && sm(d1) && sm(f.c) && sm(f.ts[0].1)
-                    && f.ts[1].1 == -f.ts[0].1 && match f.ts[0].1.checked_mul(d0 - d1) { Some(p) => sm(p) && p + f.c <= 0, None => false },
+                (Some((y, d0)), Some((z, d1))) => crate::rel_x::eq_var(y, z) && f.ts[0].1.checked_add(f.ts[1].1) == Some(0)
+                    && match d0.checked_sub(d1) { Some(dd) => match f.ts[0].1.checked_mul(dd) { Some(p) => match p.checked_add(f.c) { Some(q) => q <= 0, None => false }, None => false }, None => false },
                 _ => false,
             },
             _ => false,
@@ -1891,40 +1923,78 @@ fn by_class(rows: &Vec<Row>, cl: &Vec<(Var, Var, i128)>, f: &GF) -> bool {
     }
 }
 
-/// The names `x` may take in the join: for each class of `cj` inside `x`'s class of `cg`, `(y, d)` with `x = y + d` and
-/// `y` its name. `x` itself where no join class holds it.
-fn names(x: Var, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>) -> Vec<(Var, i128)> {
+/// The names `x` may take in the join, `(y, d)` with `x = y + d`, at most 4: for each class of `cj` that shares a member
+/// with `x`'s class of `cg`, its name, then each member no class of `cj` holds (a class down to one variable: the bound
+/// `s >= 1` with `r = s + 1` is `r >= 2` where the join has lost the slot `s`). Only names that mean the same on both
+/// sides (`c`, `b`) and in the join `j`. `x` itself where there is none.
+fn names(x: Var, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &AbsState, b: &AbsState, j: &AbsState) -> Vec<(Var, i128)>
+    requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+{
     let mut out: Vec<(Var, i128)> = Vec::new();
-    if let Some((r, c)) = class_of(cg, x) {
-        let mut k = 0;
-        while k < cj.len() && out.len() < 4
-            invariant k <= cj.len(),
-            decreases cj.len() - k,
+    if let Some((r, c0)) = class_of(cg, x) {
+        let mut lone = false;
+        let mut round: u8 = 0;
+        while round < 2
+            invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+            decreases 2 - round,
         {
-            let (y, s, _) = cj[k];
-            if crate::rel_x::eq_var(y, s) {
-                if let Some((r2, d)) = class_of(cg, y) {
-                    if crate::rel_x::eq_var(r, r2) { if let Some(e) = c.checked_sub(d) { out.push((y, e)); } }
+            let mut k = 0;
+            while k < cg.len() && out.len() < 4
+                invariant k <= cg.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+                decreases cg.len() - k,
+            {
+                let (y, s, d) = cg[k];
+                if crate::rel_x::eq_var(r, s) {
+                    let (n, e, one) = match class_of(cj, y) { Some((n, e)) => (n, e, false), None => (y, 0, true) };
+                    if one == lone && !has_name(&out, n) && means(n, c, b, j) {
+                        // `x = r + c0`, `y = r + d`, `y = n + e`
+                        if let Some(z) = c0.checked_sub(d) { if let Some(z) = z.checked_add(e) { out.push((n, z)); } }
+                    }
                 }
+                k += 1;
             }
-            k += 1;
+            lone = true;
+            round += 1;
         }
     }
     if out.len() == 0 { out.push((x, 0)); }
     out
 }
 
+fn has_name(v: &Vec<(Var, i128)>, x: Var) -> bool {
+    let mut k = 0;
+    while k < v.len()
+        invariant k <= v.len(),
+        decreases v.len() - k,
+    {
+        if crate::rel_x::eq_var(v[k].0, x) { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `x` means in `j` what it means on both sides.
+fn means(x: Var, c: &AbsState, b: &AbsState, j: &AbsState) -> bool
+    requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+{
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    ts.push((x, 1));
+    tgt_ok_x(c, j, &ts) && tgt_ok_x(b, j, &ts)
+}
+
 /// `x`'s forms over the join's names (`names`), at most 16.
-fn forms(x: &GF, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>) -> Vec<GF> {
+fn forms(x: &GF, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &AbsState, b: &AbsState, j: &AbsState) -> Vec<GF>
+    requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+{
     let mut out: Vec<GF> = Vec::new();
     out.push(GF { ts: Vec::new(), c: x.c });
     let mut k = 0;
     while k < x.ts.len()
-        invariant k <= x.ts.len(),
+        invariant k <= x.ts.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases x.ts.len() - k,
     {
         let (v, a) = x.ts[k];
-        let ns = names(v, cg, cj);
+        let ns = names(v, cg, cj, c, b, j);
         let mut nx: Vec<GF> = Vec::new();
         let mut q = 0;
         while q < out.len()
@@ -1974,7 +2044,7 @@ fn join_facts(x: &GRel, cx: &Vec<(Var, Var, i128)>, y: &GRel, ry: &Vec<Row>, cy:
         decreases x.fs.len() - k,
     {
         if zone_of(&x.fs[k]).is_none() {
-            let fs = forms(&x.fs[k], cx, cj);
+            let fs = forms(&x.fs[k], cx, cj, c, b, j);
             let mut q = 0;
             while q < fs.len() && out.fs.len() < cap
                 invariant q <= fs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2010,7 +2080,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         decreases cj.len() - k,
     {
         let (x, y, d) = cj[k];
-        if !crate::rel_x::eq_var(x, y) && sm(d) {
+        if !crate::rel_x::eq_var(x, y) && -LIM < d && d < LIM {
             let mut up: Vec<(Var, i128)> = Vec::new();
             up.push((x, 1));
             up.push((y, -1));
@@ -2024,11 +2094,14 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         }
         k += 1;
     }
-    join_facts(g, &cg, f, &rb, &cf, &cj, c, b, j, &wj, if widen { usize::MAX } else { FCAP }, &mut out, fuel);
+    let cap = if out.fs.len() < usize::MAX - FCAP { out.fs.len() + FCAP } else { FCAP };
+    join_facts(g, &cg, f, &rb, &cf, &cj, c, b, j, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
+    end_links(&rb, &cf, c, b, j, cap, &mut out);
     if !widen {
-        len_links(&rc, c, &rb, b, j, &mut out, fuel);
-        point_links(&rc, c, &rb, b, j, &mut out, fuel);
-        join_facts(f, &cf, g, &rc, &cg, &cj, c, b, j, &wj, FCAP, &mut out, fuel);
+        end_links(&rc, &cg, b, c, j, cap, &mut out);
+        len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
+        point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
+        join_facts(f, &cf, g, &rc, &cg, &cj, c, b, j, &wj, cap, &mut out, fuel);
     }
     let mut k = 0;
     while k < g.cs.len()
@@ -2072,9 +2145,42 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     out
 }
 
+/// The ends of `x`'s number windows the join `j` widens, as facts, where the other side `y` states them through a class
+/// (`ry`, classes `cy`): `r >= 1` by its window on one path and by `r = s + 1`, `s >= 1` on the other.
+fn end_links(ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, x: &AbsState, y: &AbsState, j: &AbsState, cap: usize, out: &mut GRel)
+    requires x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+{
+    if x.stk.len() > usize::MAX - 16 { return; }
+    let mut k = 0;
+    while k < 16 + x.stk.len()
+        invariant x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16, k <= 16 + x.stk.len(), x.stk.len() <= usize::MAX - 16,
+        decreases 16 + x.stk.len() - k,
+    {
+        let (v, w, z) = if k < 16 { (Var::G(crate::decode_core::gpr_of_x(k as u8)), x.gpr[k], Some(j.gpr[k])) }
+            else { let (o, w) = x.stk[k - 16]; (Var::S(o), w, crate::taint_ops::slot_at_x(&j.stk, o)) };
+        if let Some(z) = z {
+            if matches!(w.kind, Kind::Num) && matches!(z.kind, Kind::Num) {
+                if w.range.lo > z.range.lo { end_link(ry, cy, x, y, j, v, -1, w.range.lo, cap, out); }
+                if w.range.hi < z.range.hi && w.range.hi > i128::MIN { end_link(ry, cy, x, y, j, v, 1, -w.range.hi, cap, out); }
+            }
+        }
+        k += 1;
+    }
+}
+
+/// Adds `a·v + c <= 0` when the other side states it (`by_class`).
+fn end_link(ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, x: &AbsState, y: &AbsState, j: &AbsState, v: Var, a: i128, c: i128, cap: usize, out: &mut GRel)
+    requires x.gpr.len() == 16, y.gpr.len() == 16, j.gpr.len() == 16,
+{
+    let mut ts: Vec<(Var, i128)> = Vec::new();
+    ts.push((v, a));
+    let f = GF { ts, c };
+    if sm(c) && out.fs.len() < cap && means(v, x, y, j) && !has_fact(&out.fs, &f.ts, f.c) && by_class(ry, cy, &f) { out.fs.push(f); }
+}
+
 /// The equality `x = L(k) + o` (both facts), where both sides give it, of each `x` that is view `k`'s length plus `o` on
 /// one side of a join and a number on the other: the join's number window has forgotten it (LEN-NUM).
-fn len_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsState, out: &mut GRel, fuel: &mut u64) {
+fn len_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsState, lcap: usize, out: &mut GRel, fuel: &mut u64) {
     if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
     let mut xs: Vec<(Var, u64, i128)> = Vec::new();
     let mut k = 0;
@@ -2097,7 +2203,7 @@ fn len_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsSt
         k += 1;
     }
     let mut k = 0;
-    while k < xs.len() && out.fs.len() < FCAP
+    while k < xs.len() && out.fs.len() < lcap
         invariant k <= xs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases xs.len() - k,
     {
@@ -2135,7 +2241,7 @@ fn half_len(x: AbsVal, y: AbsVal) -> Option<(u64, i128)> {
 /// same one (a loop's counter at its head's first two visits), and each view length, where both sides give it. Neither
 /// need hold it as a row: one box gives it, or the other side has it through a slot this one lacks (der_shape_into's
 /// `r14 <= L0`, docs/rca/2026-12-22-ctasm-point-links.md).
-fn point_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsState, out: &mut GRel, fuel: &mut u64) {
+fn point_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsState, lcap: usize, out: &mut GRel, fuel: &mut u64) {
     if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
     let mut xs: Vec<(Var, i128)> = Vec::new();
     let mut k = 0;
@@ -2167,7 +2273,7 @@ fn point_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &Abs
         l.push((EV::Post(Var::L(z as u64)), 1));
         let lo = match bound_of(rc, &l, false) { Some((v, _, _)) => if -LIM < v && v < LIM { v } else { 0 }, None => 0 };
         let mut k = 0;
-        while k < xs.len() && out.fs.len() < FCAP
+        while k < xs.len() && out.fs.len() < lcap
             invariant k <= xs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16, -LIM < lo < LIM,
             decreases xs.len() - k,
         {
@@ -2484,11 +2590,32 @@ fn top3(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64, 
     if single { Some((false, h, li, le)) } else { best }
 }
 
+/// `top3`, or on two terms the lesser of a row on both and one on each.
+fn top_of(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    if ts.len() != 2 { return top3(rows, ts); }
+    let mut x: Vec<(EV, i128)> = Vec::new();
+    x.push(ts[0]);
+    let mut y: Vec<(EV, i128)> = Vec::new();
+    y.push(ts[1]);
+    let sum = match (row_top(rows, &x), row_top(rows, &y)) {
+        (Some((h1, l1, e1)), Some((h2, l2, e2))) => if -CLIM < h1 && h1 < CLIM && -CLIM < h2 && h2 < CLIM {
+            match (ix_comb(&l1, 1, &l2, 1), ix_comb(&e1, 1, &e2, 1)) { (Some(l), Some(e)) => Some((false, h1 + h2, l, e)), _ => None }
+        } else { None },
+        _ => None,
+    };
+    match (row_top(rows, ts), sum) {
+        (Some((h, l, e)), Some(s)) => if h <= s.1 { Some((false, h, l, e)) } else { Some(s) },
+        (Some((h, l, e)), None) => Some((false, h, l, e)),
+        (None, s) => s,
+    }
+}
+
 /// SUB-NB: the equality three unit terms make when `ts ≡ r (mod 2^64)` and a row on two of them leaves one multiple of
-/// 2^64: `n = b - a` with no borrow holds as `n + a <= 2^64 - 1` and `n + a ≡ b`, so `n + a = b` (`&oct[a..b]` in
+/// 2^64 (RNG-WRAP: or two unit terms by their windows: `x = q - 513` with `x >= 2^64 - 512` is `x = q - 513 + 2^64`, the
+/// compiled `1 <= q && q <= 512`): `n = b - a` with no borrow holds as `n + a <= 2^64 - 1` and `n + a ≡ b`, so `n + a = b` (`&oct[a..b]` in
 /// prime_listed; docs/rca/2026-12-22-ctasm-sub-noborrow.md). Only a snap to a point: others cost FM.
 fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option<Snap> {
-    if ts.len() != 3 { return None; }
+    if ts.len() != 3 && ts.len() != 2 { return None; }
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(),
@@ -2498,9 +2625,9 @@ fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option
         k += 1;
     }
     let ng = match ev_comb(ts, -1, ts, 0) { Some(x) => x, None => return None };
-    let (p1, hi, lh, eh) = match top3(rows, ts) { Some(x) => x, None => return None };
-    let (p2, lo, ll, el) = match top3(rows, &ng) { Some(x) => x, None => return None };
-    if (!p1 && !p2) || lo == i128::MIN { return None; }
+    let (p1, hi, lh, eh) = match top_of(rows, ts) { Some(x) => x, None => return None };
+    let (p2, lo, ll, el) = match top_of(rows, &ng) { Some(x) => x, None => return None };
+    if (ts.len() == 3 && !p1 && !p2) || lo == i128::MIN { return None; }
     match snap_ends(ts, 64, r, cw, false, (hi, lh, eh), (-lo, ll, el)) {
         Some(j) => if j.lo2 == j.hi2 { Some(j) } else { None },
         None => None,
@@ -3056,7 +3183,6 @@ fn clone_nars(v: &Vec<Narrow>) -> Vec<Narrow> {
     out
 }
 
-static GCK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// `f` (a successor `b`'s facts) entails every fact of `g` (entry `c`'s), over variables meaning the same.
 fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bool {
     if c.gpr.len() != 16 || b.gpr.len() != 16 { return false; }
@@ -3068,7 +3194,6 @@ fn gcovers(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, fuel: &mut u64) -> bo
         decreases g.fs.len() - k,
     {
         // a span fact `mirror` found by the chain search is covered the same way, or the loop never settles
-        GCK.store(k, std::sync::atomic::Ordering::Relaxed);
         if !(tgt_ok_x(b, c, &g.fs[k].ts) && (by_class(&rb, &cb, &g.fs[k]) || ent(&rb, &g.fs[k], fuel) || chain_in(&rb, &g.fs[k], fuel))) { return false; }
         k += 1;
     }
@@ -3116,10 +3241,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
         invariant lb <= k <= st.at.len(),
         decreases st.at.len() - k,
     {
-        let f0 = st.fuel;
         let cov = k < st.gs.len() && crate::infer_call::chain_eq(&b, &st.at[k].1) && le_base_x(&b, &st.at[k].1) && gcovers(&st.gs[k], &st.at[k].1, &f, &b, &mut st.fuel);
-        #[cfg(not(verus_keep_ghost))]
-        if std::env::var("CT_PROF").is_ok() && f0 - st.fuel > 3000 { eprintln!("G {:x} {} {} {}", pc, f0 - st.fuel, cov, GCK.load(std::sync::atomic::Ordering::Relaxed)); if f0 - st.fuel > 40000 { crate::gdbg::dump(pc, &st.at[k].1, &st.gs[k]); eprintln!("WITH"); crate::gdbg::dump(pc, &b, &f); } }
         if cov { return; }
         k += 1;
     }
@@ -3152,10 +3274,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 if wf_x(&js) && wf_x(&b) && le_base_x(&st.at[k].1, &js) && le_base_x(&b, &js) { j = js; }
                 if st.caps && len_caps(&mut j, &g, &st.at[k].1, &s) { st.used = true; }
                 j.depth = if dd < u64::MAX { dd + 1 } else { dd };
-                let f1 = fuel;
                 mirror(img, seed, d, pc, &mut j, &mut g, &mut fuel);
-                #[cfg(not(verus_keep_ghost))]
-                if std::env::var("CT_PROF").is_ok() && f1 - fuel > 3000 { eprintln!("M {:x} {}", pc, f1 - fuel); }
                 st.fuel = fuel;
                 // a join that changes nothing is a fixpoint: not queued again, whatever the cover test missed
                 let same = le_base_x(&j, &st.at[k].1) && le_base_x(&st.at[k].1, &j) && gsub(&g, &st.gs[k]) && gsub(&st.gs[k], &g);
@@ -3313,6 +3432,8 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
         if let Ok(v) = std::env::var("CT_DUMPAT") { if v.split(',').any(|x| u64::from_str_radix(x, 16) == Ok(pc)) { crate::gdbg::dump(pc, &s, &ga); } }
         #[cfg(not(verus_keep_ghost))]
         if std::env::var("CT_PROF").is_ok() { eprintln!("V {:x} {} {} {}", pc, s.depth, st.fuel, s.gpr[4].range.lo); }
+        #[cfg(not(verus_keep_ghost))]
+        if let Ok(w) = std::env::var("CT_WATCH") { let f = crate::gdbg::facts(&ga); eprintln!("W {:x} d{} sp{} n{} {:?} {}", pc, s.depth, s.gpr[4].range.lo, ga.fs.len(), s.lens, f.split(" | ").filter(|x| x.contains(&w)).collect::<Vec<_>>().join(" | ")); }
         if !wf_x(&s) || !ranges_ok_x(&s) { return Err(fail(b"ctasm: ill-formed state", pc)); }
         if too_deep(&s) { return Err(fail(b"ctasm: recursion or stack bound", pc)); }
         need = stack_need(&s, need);
