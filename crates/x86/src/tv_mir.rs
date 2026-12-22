@@ -1,7 +1,11 @@
 //! Symbolic MIR (docs/x86/design.md §8): statements and terminators of `ctmir::sem` over symbolic frames. Each fn says
 //! what the MIR step did *if it succeeded*: a panic or undefined behaviour has no claim (`refine::fn_refines`), so nothing
 //! here proves a MIR step defined. `None`/`false` refuses a construct and claims nothing.
+#[cfg(verus_keep_ghost)]
+use crate::tv_mir_int::flag_val;
 use crate::tv_mir_rv::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::syntax::BinOp;
 use crate::tv_mir_term::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -191,6 +195,16 @@ proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)
     requires ext(a, b), evs_in(a.ns@, es),
     ensures evs_in(b.ns@, es),
 {
+}
+
+/// Hand-derived results: the carry of `0xff + 1` at 8 bits, the borrow of `0 - 1`, no overflow of `0xff * 0xff` at 16
+/// bits, and the block a switch picks.
+proof fn witness_tv_mir() {
+    assert(flag_val(BinOp::Add, 8, 0xff, 1, 0) == 1) by (compute);
+    assert(flag_val(BinOp::Sub, 64, 0, 1, 0xffff_ffff_ffff_ffff) == 1) by (compute);
+    assert(flag_val(BinOp::Mul, 16, 0xff, 0xff, 0xfe01) == 0) by (compute);
+    assert(sw_to(seq![(1u64, 5usize), (2u64, 6usize)], 9, 2) == 6) by (compute);
+    assert(sw_to(seq![(1u64, 5usize), (2u64, 6usize)], 9, 3) == 9) by (compute);
 }
 
 } // verus!

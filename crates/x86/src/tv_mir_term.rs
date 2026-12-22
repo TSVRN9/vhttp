@@ -531,8 +531,7 @@ proof fn lemma_leaf_step(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, a
     requires
         callee_of(m, func) == Some((j, gargs)), j < m.insts@.len(), is_leaf(m, pol, m.insts@[j as int].key@, gargs),
         eval_ops(m, fr, args, args.len()) matches Some((w, e, k)) ==> w == vs && e == Seq::<Event>::empty(),
-        leaf_call(m, pol, m.insts@[j as int].key@, gargs, place_ty(m, b, dest), vs, fr) matches Some((w, f2, e, x))
-            ==> w == v && f2 == fr && e == Seq::<Event>::empty(),
+        leaf_is(m, pol, m.insts@[j as int].key@, gargs, place_ty(m, b, dest), vs, v),
     ensures
         match call_step(m, pol, b, func, args, dest, tb, fr, fuel) {
             Step::Jump(k, f2, e, _) => k == tb && (eval_place(fr, dest) matches Some((PRes::At(l), e2))
@@ -599,6 +598,49 @@ fn e_wrapping(a: &mut Arena, op: &BinOp, it: &IntTy, x: usize, y: usize) -> (r: 
     Some(t)
 }
 
+/// What `leaf_call` gives on `vs`, in any frame, is `w`, with the frame kept and no events.
+pub open spec fn leaf_is(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericArgs, dty: Option<Ty>, vs: Seq<Val>, w: Val) -> bool {
+    forall|fr: Frame| (#[trigger] leaf_call(m, pol, key, g, dty, vs, fr)) matches Some((z, f2, e, x))
+        ==> z == w && f2 == fr && e == Seq::<Event>::empty()
+}
+
+/// A leaf's result: `ghost_unit` or a `Wrapping` row; `declassify` and the other std rows are refused.
+fn e_leaf_value(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, key: &[u8], g: &GenericArgs, dest: &Place, vs: &Vec<SV>)
+    -> (r: Option<SV>)
+    requires tabs_ok(*m, *tb), old(a).wf(), svs_in(old(a).ns@, vs@),
+    ensures
+        final(a).wf() && ext(*old(a), *final(a)),
+        r matches Some(w) ==> sv_in(final(a).ns@, w) && forall|q: Rho|
+            leaf_is(*m, cpol(*pol), key@, *g, place_ty(*m, *b, *dest), svals(old(a).ns@, q, vs@), #[trigger] sval(final(a).ns@, q, w)),
+{
+    let ghost a1 = *a;
+    if has_exec(&pol.declassify, key) { return None; }
+    if has_exec(&pol.ghost_unit, key) {
+        let c = match e_ghost(m, tb, pol, b, key, g, dest) { Some(c) => c, None => return None };
+        let w = SV::C(c);
+        proof {
+            assert forall|q: Rho| leaf_is(*m, cpol(*pol), key@, *g, place_ty(*m, *b, *dest), svals(a1.ns@, q, vs@), #[trigger] sval(a.ns@, q, w)) by {}
+        }
+        return Some(w);
+    }
+    let (op, it) = match x_std_model(m, key, g) { Some(StdFn::Wrapping(op, it)) => (op, it), _ => return None };
+    if vs.len() != 2 { return None; }
+    let x = match &vs[0] { SV::Int(x) => *x, _ => return None };
+    let y = match &vs[1] { SV::Int(y) => *y, _ => return None };
+    proof { assert(sv_in(a.ns@, vs@[0]) && sv_in(a.ns@, vs@[1])); }
+    let t = match e_wrapping(a, &op, &it, x, y) { Some(t) => t, None => return None };
+    proof {
+        lemma_set_of(pol.declassify@, key@);
+        lemma_set_of(pol.ghost_unit@, key@);
+        assert forall|q: Rho| leaf_is(*m, cpol(*pol), key@, *g, place_ty(*m, *b, *dest), svals(a1.ns@, q, vs@), #[trigger] sval(a.ns@, q, SV::Int(t))) by {
+            let u = svals(a1.ns@, q, vs@);
+            assert(u.len() == 2);
+            assert(u[0] == sval(a1.ns@, q, vs@[0]) && u[1] == sval(a1.ns@, q, vs@[1]));
+        }
+    }
+    Some(SV::Int(t))
+}
+
 fn e_leaf(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &Vec<SE>, func: &Operand,
     args: &Vec<Operand>, dest: &Place, to: usize, j: usize, gargs: &GenericArgs, vs: Vec<SV>, Ghost(a0): Ghost<Arena>) -> (r: Option<ST>)
     requires
@@ -608,27 +650,20 @@ fn e_leaf(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mu
         callee_of(*m, *func) == Some((j as nat, *gargs)), j < m.insts@.len(), is_leaf(*m, cpol(*pol), m.insts@[j as int].key@, *gargs),
         forall|q: Rho| (#[trigger] eval_ops(*m, sframe(a0.ns@, q, *old(f)), args@, args@.len())) matches Some((w, e, k))
             ==> e == Seq::<Event>::empty() && w == svals(old(a).ns@, q, vs@),
-    ensures final(a).wf() && ext(a0, *final(a)) || r is None, ext(*old(a), *final(a)) || r is None,
+    ensures
+        r is Some ==> ext(*old(a), *final(a)),
         term_done(*m, *pol, *b, *t, a0, *old(f), es@, *final(a), *final(f), es@, r),
 {
+    hide(val);
+    hide(eval_ops);
+    hide(leaf_call);
+    hide(is_leaf);
     let ghost a1 = *a;
     let ghost f0 = *f;
     let key = m.insts[j].key.as_slice();
-    if has_exec(&pol.declassify, key) { return None; }
-    let w = if has_exec(&pol.ghost_unit, key) {
-        match e_ghost(m, tb, pol, b, key, gargs, dest) { Some(c) => SV::C(c), None => return None }
-    } else {
-        let (op, it) = match x_std_model(m, key, gargs) { Some(StdFn::Wrapping(op, it)) => (op, it), _ => return None };
-        if vs.len() != 2 { return None; }
-        let x = match &vs[0] { SV::Int(x) => *x, _ => return None };
-        let y = match &vs[1] { SV::Int(y) => *y, _ => return None };
-        proof { assert(sv_in(a.ns@, vs@[0]) && sv_in(a.ns@, vs@[1])); }
-        match e_wrapping(a, &op, &it, x, y) { Some(t) => SV::Int(t), None => return None }
-    };
+    let w = match e_leaf_value(m, tb, pol, b, a, key, gargs, dest, &vs) { Some(w) => w, None => return None };
     proof {
         lemma_ext(a1, *a);
-        lemma_set_of(pol.declassify@, key@);
-        lemma_set_of(pol.ghost_unit@, key@);
         assert forall|q: Rho, fuel: nat| #![trigger step_term(*m, cpol(*pol), *b, *t, sframe(a0.ns@, q, f0), fuel)]
             ({
                 let fr = sframe(a0.ns@, q, f0);
@@ -642,15 +677,7 @@ fn e_leaf(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mu
             let fr = sframe(a0.ns@, q, f0);
             let u = svals(a1.ns@, q, vs@);
             let v = sval(a.ns@, q, w);
-            assert(leaf_call(*m, cpol(*pol), key@, *gargs, place_ty(*m, *b, *dest), u, fr) matches Some((z, f2, e, x))
-                ==> z == v && f2 == fr && e == Seq::<Event>::empty()) by {
-                if !(w is Int) {
-                } else {
-                    assert(u.len() == 2);
-                    assert(u[0] == sval(a1.ns@, q, vs@[0]) && u[1] == sval(a1.ns@, q, vs@[1]));
-                    assert(sv_in(a1.ns@, vs@[0]) && sv_in(a1.ns@, vs@[1]));
-                }
-            }
+            assert(leaf_is(*m, cpol(*pol), key@, *gargs, place_ty(*m, *b, *dest), u, v));
             lemma_leaf_step(*m, cpol(*pol), *b, *func, args@, *dest, to as nat, fr, fuel, j as nat, *gargs, u, v);
         }
     }
