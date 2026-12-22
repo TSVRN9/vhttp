@@ -80,7 +80,7 @@ pub open spec fn waiting(held: Option<(usize, Addr)>, rx: Seq<u8>) -> Seq<Came> 
 /// The history lists exactly what went through `io`: every datagram sent, with its result, and every one received but the
 /// one the server still holds for its next turns. And its turns asked the socket when `io` was asked.
 pub open spec fn carried<'a, U: Units<'a>, I: Io>(s: Server<'a, U>, io: I) -> bool {
-    tallies(io.seen(), s.hist(), s.held_spec()) && asks_of(s.sched().ts) == io.seen().asks
+    tallies(io.seen(), s.hist(), s.held_spec()) && asks_of(s.sched().ts) == io.seen().asks && placed(s.sched())
 }
 
 impl<'a, U: Units<'a>> Server<'a, U> {
@@ -237,6 +237,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
                     lemma_sched_new(s2, false);
                     lemma_new_asks(s2, false);
+                    lemma_placed_new(s2, false);
                     lemma_rested(s2);
                     lemma_woven_new(s2, false, run0, units0);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
@@ -375,6 +376,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_extends_trans(run@, run2, run3);
             lemma_extends_trans(run@, run3, run4);
             lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
+            if placed(sched@) && tallies(old(io).seen(), v0.hist, s.held_spec()) {
+                reveal(run_step);
+                reveal(tallies);
+                lemma_placed_push(sched@, sched2, v0, dgrams_next);
+            }
         }
         Server { u, cfg, last_now: now, dgrams_next: dgrams_next2, sched: Ghost(sched2), used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
@@ -422,6 +428,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             forall|a: Seen| #[trigger]
                 tallies(a, s.hist(), s.held_spec()) ==> tallies(a, r.hist(), r.held_spec()),
             asks_of(r.sched().ts) == asks_of(s.sched().ts),
+            placed(s.sched()) ==> placed(r.sched()),
             server_ok(r.hist(), r.cfg_spec()),
             told_kept(s.view(), r.view()),
             r.mem_len() <= MEM_TOTAL(),
@@ -450,6 +457,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_explained_held(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             lemma_rested(v1);
             lemma_woven_push(sched@, sched2, run@, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), v1);
+            if placed(sched@) {
+                reveal(run_aside);
+                lemma_placed_push(sched@, sched2, v0, dgrams_next);
+            }
             assert forall|a: Seen| #[trigger] tallies(a, v0.hist, s.held_spec()) implies tallies(a, v1.hist, s.held_spec()) by {
                 lemma_tally_seen(a, v0.hist, Ev::Stop, a);
             }
@@ -517,6 +528,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v0.backlog, v0);
                 lemma_extends_push(run@, v0);
                 lemma_woven_push(sched@, sched2, run@, run@, units@, v0);
+            if placed(sched@) {
+                reveal(run_aside);
+                lemma_placed_push(sched@, sched2, v0, dgrams_next);
+            }
             }
             return Server { u, cfg, last_now, dgrams_next, sched: Ghost(sched2), used: Ghost(0), run, units, rx, held };
         }
@@ -543,6 +558,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             sched2 = lemma_sched_aside(sched@, v0, dgrams_next, v3.backlog, v4);
             lemma_extends_trans(run@, r3, run4);
             lemma_woven_push(sched@, sched2, run@, run4, units4, v4);
+            if placed(sched@) {
+                reveal(run_aside);
+                lemma_placed_push(sched@, sched2, v0, dgrams_next);
+            }
         }
         let ghost used: nat = if X_TURN() >= b.n() {
             (X_TURN() - b.n()) as nat
@@ -644,10 +663,11 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
 ) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
     requires
         u.wf(),
-        rested(u.view()),
         last_now == u.view().last_now,
+        rested(u.view()),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
+        r.1@ matches Some(a) ==> a.after == old(io).seen().reads.len(),
         kept(*old(io), *final(io)),
         forall|h: Seq<Ev>| #[trigger]
             tallies(old(io).seen(), h, waiting(held, old(rx)@)) ==> tallies(
@@ -746,13 +766,9 @@ fn part_unit<'a, U: Units<'a>>(
     let ghost mut u3 = Seq::<Unit>::empty();
     proof {
         u.lemma_wf();
-        lemma_unit_preserves_part(v0, run@, units@, c, end, now, vs[0]);
-        let (x, z) = lemma_unit_preserves_tail(run@.push(vs[0]), units@.push(Unit::Part { c, end, now }), tc, vs);
-        lemma_extends_push(run@, vs[0]);
-        lemma_extends_trans(run@, run@.push(vs[0]), x);
+        let (x, z) = lemma_part_run(v0, run@, units@, c, end, now, tc, vs);
         r3 = x;
         u3 = z;
-        lemma_told_trans(v0, vs[0], v3);
         lemma_transmit_budget(v0, v3, 0, b.n());
         reveal(told_kept);
     }
@@ -900,6 +916,29 @@ proof fn lemma_timer_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         lemma_unit_preserves_deferred(v, run, units, p0, vs[0]);
         lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Deferred { pool: p0 }), c, vs)
     };
+    lemma_told_trans(v, vs[0], vs.last());
+    lemma_extends_push(run, vs[0]);
+    lemma_extends_trans(run, run.push(vs[0]), r.0);
+    r
+}
+
+/// The same for a stopping server's step on `c`.
+#[verifier::spinoff_prover]
+proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, end: bool, now: u64, tc: ConnId, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Part { c, end, now }, vs[0]),
+        slot_tail(tc, vs),
+    ensures
+        explained(vs.last(), r.0, r.1),
+        extends(run, r.0),
+        told_kept(v, vs.last()),
+        told_kept(v, vs[0]),
+        told_kept(vs[0], vs.last()),
+        vs.last().hist == vs[0].hist,
+{
+    lemma_unit_preserves_part(v, run, units, c, end, now, vs[0]);
+    let r = lemma_unit_preserves_tail(run.push(vs[0]), units.push(Unit::Part { c, end, now }), tc, vs);
     lemma_told_trans(v, vs[0], vs.last());
     lemma_extends_push(run, vs[0]);
     lemma_extends_trans(run, run.push(vs[0]), r.0);

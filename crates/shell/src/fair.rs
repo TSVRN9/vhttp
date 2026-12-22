@@ -22,13 +22,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
 #[cfg(verus_keep_ghost)]
-use crate::requests::{at_rest, rested};
+use crate::wake::{timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
-use crate::wake::timers_armed;
+use crate::wire::reads_of;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
+#[cfg(verus_keep_ghost)]
+use crate::requests::{at_rest, rested};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
@@ -108,6 +110,41 @@ pub open spec fn asks_of(ts: Seq<Turn>) -> Seq<Ask>
         match ts.last().ask {
             Some(a) => asks_of(ts.drop_last()).push(a),
             None => asks_of(ts.drop_last()),
+        }
+    }
+}
+
+/// Every ask of the run is that of the turn that made it: made after the clock reads of the turns before, and before its own.
+#[verifier::opaque]
+pub open spec fn placed(r: Run) -> bool {
+    forall|k: int| 0 <= k < r.ts.len() ==> ((#[trigger] r.ts[k]).ask matches Some(a) ==> a.after == reads_of(r.views[k].hist).len())
+}
+
+pub proof fn lemma_placed_new(v: SpecServer, next: bool)
+    ensures
+        placed(run_new(v, next)),
+{
+    reveal(placed);
+}
+
+/// One more step.
+pub proof fn lemma_placed_push(r: Run, q: Run, v0: SpecServer, an: bool)
+    requires
+        run_at(r, v0, an),
+        placed(r),
+        q.ts.len() == r.ts.len() + 1 && q == run_push(r, q.ts.last(), q.views.last(), q.nexts.last()),
+        q.ts.last().ask matches Some(a) ==> a.after == reads_of(v0.hist).len(),
+    ensures
+        placed(q),
+{
+    reveal(placed);
+    reveal(run_at);
+    reveal(run_fair);
+    assert forall|k: int| 0 <= k < q.ts.len() implies ((#[trigger] q.ts[k]).ask matches Some(a) ==> a.after == reads_of(
+        q.views[k].hist,
+    ).len()) by {
+        if k < r.ts.len() {
+            assert(q.ts[k] == r.ts[k] && q.views[k] == r.views[k]);
         }
     }
 }
@@ -402,6 +439,7 @@ pub open spec fn step_fair(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn
         &&& turn_tied(v0, v1, t)
         &&& turn_events_ok(v0.hist, v1.hist, v0.last_now)
         &&& sleep_ok(v0, t.ask)
+        &&& timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1)
     }
 }
 
@@ -785,6 +823,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         turn_tied(v0, v1, t),
         turn_events_ok(v0.hist, v1.hist, v0.last_now),
         sleep_ok(v0, t.ask),
+        timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1),
     ensures
         run_at(q, v1, zn),
         run_step(r, q, timer_due(v0, v1.last_now)),
@@ -822,6 +861,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
+        q.ts.last().ask is None,
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
