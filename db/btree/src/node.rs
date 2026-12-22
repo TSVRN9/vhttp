@@ -395,12 +395,23 @@ pub proof fn lemma_enc_cell_at(leaf: bool, c: Seq<CellV>, i: int)
     lemma_cell_parts(c[i]);
     let z = enc_cell(c[i]);
     let y = e.subrange(at, at + w);
-    assert(y =~= e.subrange(4, 4 + size(c) as int).subrange(at - 4, at - 4 + w));
+    lemma_within(e, 4, 4 + size(c) as int, at - 4, at - 4 + w);
     assert(y == z);
-    assert(e.subrange(at, at + 2) =~= y.subrange(0, 2));
-    assert(e.subrange(at + 2, at + 4) =~= y.subrange(2, 4));
-    assert(e.subrange(at + 4, at + 4 + n) =~= y.subrange(4, 4 + n));
-    assert(e.subrange(at + 4 + n, at + w) =~= y.subrange(4 + n, w));
+    lemma_within(e, at, at + w, 0, 2);
+    lemma_within(e, at, at + w, 2, 4);
+    lemma_within(e, at, at + w, 4, 4 + n);
+    lemma_within(e, at, at + w, 4 + n, w);
+}
+
+/// A part of a part is a part.
+proof fn lemma_within(e: Bytes, lo: int, hi: int, a: int, b: int)
+    requires
+        0 <= lo <= hi <= e.len(),
+        0 <= a <= b <= hi - lo,
+    ensures
+        e.subrange(lo, hi).subrange(a, b) == e.subrange(lo + a, lo + b),
+{
+    assert(e.subrange(lo, hi).subrange(a, b) =~= e.subrange(lo + a, lo + b));
 }
 
 /// A page's bytes determine its node.
