@@ -1,4 +1,5 @@
 //! The map with long values against `std`'s, with failures injected, and `check` on its pages, whole and damaged.
+use dbspec::seams::Slot;
 use dbtree::big::{check, BigTree};
 use dbtree::store::{PageStore, PAGE};
 use std::collections::BTreeMap;
@@ -119,7 +120,27 @@ fn run(seed: u64, ops: u64) -> (Pages, BigTree, Model) {
             Err(()) => (s, t) = saved.unwrap(),
         }
         assert_eq!(t.get(&mut s, &k).unwrap().as_ref(), m.get(&k));
-        assert_eq!(t.first(&mut s, &k).unwrap(), m.range(k.clone()..).next().map(|(k, v)| (k.clone(), v.clone())));
+        let r0 = s.reads;
+        let most = 1 + g.below(40) as usize;
+        let (rows, next) = t.outline(&mut s, &k, None, most).unwrap();
+        assert!(s.reads - r0 <= 2 * (m.len() as u64).checked_ilog2().unwrap_or(0) as u64 + 2);
+        assert!(rows.len() <= most);
+        let mut want = m.range(k.clone()..);
+        for (k, v) in &rows {
+            let (a, b) = want.next().unwrap();
+            assert_eq!(k, a);
+            match v {
+                Slot::Here(v) => assert_eq!(v, b),
+                Slot::Long => assert!(b.len() > 400),
+            }
+        }
+        // the next leaf begins between the last row and the next key, not always at a key
+        match (&next, want.next()) {
+            (Some(n), after) => {
+                assert!(rows.last().unwrap().0 < *n && after.is_none_or(|(k, _)| n <= k));
+            }
+            (None, after) => assert_eq!(after, None),
+        }
     }
     assert_eq!(scan_all(&t, &mut s), m);
     (s, t, m)

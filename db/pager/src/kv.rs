@@ -617,26 +617,6 @@ impl<D: Disk> TreeKv<D> {
         (r, Ghost(s.reads()))
     }
 
-    /// `Kv::seek`, and how many pages it read.
-    pub fn seek_counted(&self, from: &[u8]) -> (r: (Result<Option<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            r.0 matches Ok(o) ==> {
-                &&& is_seek(pair_view(o), self.view(), from@)
-                &&& r.1@ <= descents(self.view().len(), 1) + (if o is Some { pages_for((o->0).1@.len()) } else { 0 })
-            },
-            r.0 is Err ==> self.faulty(),
-    {
-        let mut s = Reader::new(&self.p);
-        let r = self.t.first(&mut s, from);
-        proof {
-            lemma_descents(self.t@.len(), 1, 1);
-        }
-        (r, Ghost(s.reads()))
-    }
-
     /// `Kv::scan`, and how many pages it read: a descent for each batch, each batch but the last gives an entry, and the
     /// pages of the long values returned.
     pub fn scan_counted(&self, lo: &[u8], hi: Option<&[u8]>) -> (r: (Result<Vec<(Vec<u8>, Vec<u8>)>, DbError>, Ghost<nat>))
@@ -1027,17 +1007,19 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.scan_counted(lo, hi).0
     }
 
-    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
-        ensures
-            r is Err ==> self.faulty(),
-    {
-        self.seek_counted(from).0
+    open spec fn deep(&self) -> nat {
+        2 * lg(self.view().len()) + 2
     }
 
-    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
+    /// A leaf of the tree begins at `k`.
+    closed spec fn edge(&self, k: Bytes) -> bool {
+        self.t.edge(self.p.live(), k)
+    }
+
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Outline, DbError>) {
         let mut s = Reader::new(&self.p);
-        let b = self.t.scan(&mut s, from, None)?;
-        Ok(Chunk { rows: b.entries, next: b.next })
+        let (rows, next) = self.t.outline(&mut s, from, to, most)?;
+        Ok(Outline { rows, next, pages: Ghost(s.reads()) })
     }
 
     /// No write or flush when the log has room for the batch; if not, those of a `sync` and of a checkpoint.

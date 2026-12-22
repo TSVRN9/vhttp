@@ -204,30 +204,27 @@ pub trait VersionedStore: Sized {
             r is Err ==> self.faulty(),
     ;
 
-    /// The first entry at or after `from`.
-    fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
-        requires
-            self.inv(),
-            !self.view().dead,
-            self.view().holds(ver as int),
-        ensures
-            r matches Ok(o) ==> is_seek(pair_view(o), self.view().at(ver as int), from@),
-            r is Err ==> self.faulty(),
-    ;
+    /// The most pages that a `chunk` reads.
+    spec fn deep(&self) -> nat;
 
     /// What a walk by `chunk` from `from` on has still before it.
     spec fn left(&self, from: Bytes) -> nat;
 
-    /// The entries at and after `from`, as many as come at once; there may be none though more follow.
-    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>)
+    /// The entries from `from` up to `to`, as many as one search for `most` finds, and what was deleted since `ver` with them; so
+    /// there may be more than `most`, or none though more follow. No page is read for a long value.
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize, ver: u64) -> (r: Result<Outline, DbError>)
         requires
             self.inv(),
             !self.view().dead,
             self.view().holds(ver as int),
+            most > 0,
         ensures
             r matches Ok(c) ==> {
-                &&& is_scan(pairs_view(c.rows@), self.view().at(ver as int), from@, c.end())
-                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && self.left(n) < self.left(from@)
+                &&& is_rows(c.rows@, self.view().at(ver as int), from@, ends(c.next, opt_view(to)))
+                &&& goes_on(c.next, from@, opt_view(to))
+                &&& c.next matches Some(n) ==> self.left(n@) < self.left(from@)
+                &&& c.next is Some && ver == self.view().latest() ==> c.rows@.len() > 0
+                &&& c.pages@ <= self.deep()
             },
             r is Err ==> self.faulty(),
     ;

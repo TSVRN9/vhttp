@@ -1,6 +1,6 @@
 //! Runs the engine. The proofs are the guarantee; these check that the specification describes the thing one wants.
 use db_txn::{db::TxnDb, mem::MemKv, mvcc::Mvcc};
-use dbspec::seams::{Chunk, DbError, Kv, WriteV};
+use dbspec::seams::{DbError, Kv, Outline, WriteV};
 use std::collections::BTreeMap;
 
 type Rows = Vec<(Vec<u8>, Vec<u8>)>;
@@ -86,11 +86,8 @@ impl Kv for Failing {
     fn scan(&self, lo: &[u8], hi: Option<&[u8]>) -> Result<Rows, DbError> {
         self.0.scan(lo, hi)
     }
-    fn seek(&self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
-        self.0.seek(from)
-    }
-    fn chunk(&self, from: &[u8]) -> Result<Chunk, DbError> {
-        self.0.chunk(from)
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize) -> Result<Outline, DbError> {
+        self.0.chunk(from, to, most)
     }
     fn append(&mut self, ws: &Vec<WriteV>) -> Result<bool, DbError> {
         if self.1 == 0 {

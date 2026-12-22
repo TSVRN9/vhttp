@@ -5,3 +5,4 @@ pub mod bytes;
 pub mod lift;
 pub mod seams;
 pub mod serial;
+pub mod walk;

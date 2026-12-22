@@ -2,7 +2,7 @@
 //! of a longer one, after a byte 1, its length and the first page of its `chain`. The tree and its proofs know nothing of it.
 use crate::btree::{BTree, Batch, Error};
 #[cfg(verus_only)]
-use crate::btree::{hiv, inset, lemma_foot, lg, lookup, upto};
+use crate::btree::{bulk, hiv, inset, leaf_at, lemma_foot, lg, lookup, upto};
 use crate::chain::*;
 use crate::check::*;
 use crate::node::*;
@@ -625,28 +625,16 @@ proof fn lemma_scan_of(s: Seq<(Bytes, Bytes)>, t: Seq<(Bytes, Bytes)>, tm: KvMap
     }
 }
 
-/// The first entry of a batch is the first there is.
-proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, hi: Option<Bytes>)
+/// What stands for a value is hardly longer than it.
+proof fn lemma_entry_len(p: Pages, s: Bytes, v: Bytes, ids: Seq<u64>)
     requires
-        is_scan(s, m, from, hi),
-        s.len() == 0 ==> hi is None,
+        entry(p, s, v, ids),
     ensures
-        is_seek(if s.len() > 0 { Some(s[0]) } else { None }, m, from),
+        s.len() <= v.len() + 17,
 {
-    assert forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) implies s.len() > 0 && lex_le(s[0].0, j) by {
-        if in_range(j, from, hi) {
-            let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == j;
-            if i > 0 {
-                assert(lex_lt(s[0].0, s[i].0));
-            }
-        } else {
-            let h = hi->0;
-            assert(in_range(s[0].0, from, hi));
-            lemma_lex_total(j, h);
-            if j != h {
-                lemma_lex_trans(s[0].0, h, j);
-            }
-        }
+    if s[0] != 0 {
+        lemma_le_len(v.len(), 8);
+        lemma_le_len(ids[0] as nat, 8);
     }
 }
 
@@ -1062,50 +1050,117 @@ impl BigTree {
         Ok(Batch { entries: out, next: b.next })
     }
 
-    /// The first entry at `from` or after it. Reads no other entry's value.
-    pub fn first<S: PageStore>(&self, store: &mut S, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, S::Err>)
+    /// A leaf of the tree begins at `k`.
+    pub open spec fn edge(&self, p: Pages, k: Bytes) -> bool {
+        leaf_at(p, self.t.root, self.t.m@, self.t.foot@, k)
+    }
+
+    /// The first entries of `[from, to)`, as `BTree::scan` finds them, but `most` at most, and long values left out: so it reads
+    /// no page for a value.
+    pub fn outline<S: PageStore>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<
+        (Vec<(Vec<u8>, Slot)>, Option<Vec<u8>>),
+        S::Err,
+    >)
         requires
             old(store).wf(),
             self.inv(old(store).pages()),
+            most > 0,
         ensures
             final(store).wf(),
             final(store).base() == old(store).base(),
             final(store).pages() == old(store).pages(),
             final(store).writes() == old(store).writes(),
-            r matches Ok(e) ==> {
-                &&& is_seek(pair_view(e), self@, from@)
-                &&& final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + (if e is Some { pages_for((e->0).1@.len()) } else { 0 })
+            final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2,
+            r matches Ok((rows, next)) ==> {
+                &&& is_rows(rows@, self@, from@, ends(next, opt_view(to)))
+                &&& goes_on(next, from@, opt_view(to))
+                &&& next is Some ==> rows@.len() > 0
+                &&& rows@.len() <= most
+                &&& next is Some && rows@.len() < most ==> self.edge(old(store).pages(), next->0@) && (self.edge(
+                    old(store).pages(),
+                    from@,
+                ) ==> heft(filled(rows@, self@)) >= FILL)
             },
             r is Err ==> S::faulty(old(store).base()),
-            r is Err ==> forall|c: nat| #[trigger] small(self@, c) ==> final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2 + c,
     {
+        let ghost p = store.pages();
         proof {
-            self.lemma_len(store.pages());
+            self.lemma_len(p);
         }
-        let mut b = self.t.scan(store, from, None)?;
+        let b = self.t.scan(store, from, to)?;
         let ghost s = pairs_view(b.entries@);
-        proof {
-            lemma_first(s, self.t@, from@, upto(b.next, None));
-        }
-        if b.entries.len() == 0 {
+        let ghost hi = upto(b.next, opt_view(to));
+        let n = if b.entries.len() <= most {
+            b.entries.len()
+        } else {
+            most
+        };
+        let mut out: Vec<(Vec<u8>, Slot)> = Vec::with_capacity(n);
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n <= b.entries@.len(),
+                s == pairs_view(b.entries@),
+                is_scan(s, self.t@, from@, hi),
+                self.inv(p),
+                out@.len() == i,
+                forall|j: int| 0 <= j < i ==> {
+                    &&& (#[trigger] out@[j]).0@ == s[j].0
+                    &&& self@.contains_key(s[j].0)
+                    &&& out@[j].1.shows(self@[s[j].0])
+                },
+                heft(filled(out@, self@)) >= bulk(s.take(i as int)),
+            decreases n - i,
+        {
+            let e = &b.entries[i];
+            let ghost k = e.0@;
+            let ghost o = out@;
             proof {
-                assert forall|j: Bytes| #[trigger] self@.contains_key(j) implies self.t@.contains_key(j) by {}
+                assert(s[i as int] == (e.0@, e.1@));
+                assert(self.t@.contains_pair(s[i as int].0, s[i as int].1));
+                assert(self@.contains_key(k));
+                assert(entry(p, e.1@, self@[k], self.cs@[k]));
+                lemma_entry_len(p, e.1@, self@[k], self.cs@[k]);
             }
-            return Ok(None);
+            let v = match held(&e.1) {
+                Some(Held::Here) => {
+                    let v = slice(&e.1, 1, e.1.len() - 1);
+                    assert(v@ =~= e.1@.skip(1));
+                    Slot::Here(v)
+                },
+                _ => Slot::Long,
+            };
+            out.push((copy(e.0.as_slice()), v));
+            proof {
+                let (f, f2) = (filled(o, self@), filled(out@, self@));
+                assert(f2 =~= f.push((k, self@[k])));
+                assert(f2.drop_last() =~= f);
+                let (t, t2) = (s.take(i as int), s.take(i + 1));
+                assert(t2.drop_last() =~= t);
+                assert(t2.last() == s[i as int]);
+            }
+            i += 1;
         }
-        let e = b.entries.remove(0);
-        let ghost k = e.0@;
         proof {
-            assert(s[0] == (e.0@, e.1@));
-            assert(self.t@.contains_pair(s[0].0, s[0].1));
-            assert(self@.contains_key(k));
-            assert(forall|c: nat| #[trigger] small(self@, c) ==> pages_for(self@[k].len()) <= c);
+            assert forall|k: Bytes| #[trigger] self@.contains_key(k) implies self.t@.contains_key(k) by {}
         }
-        let v = load(store, &e.1, Ghost(self@[k]), Ghost(self.cs@[k]))?;
+        if n < b.entries.len() {
+            let next = copy(b.entries[n].0.as_slice());
+            proof {
+                assert(next@ == s[n as int].0);
+                lemma_scan_start(s, self.t@, from@, hi, n as int);
+                if let (Some(m), Some(t)) = (b.next, opt_view(to)) {
+                    lemma_lex_trans(next@, m@, t);
+                }
+                lemma_scan_of(s.take(n as int), filled(out@, self@), self.t@, self@, from@, Some(next@));
+            }
+            return Ok((out, Some(next)));
+        }
         proof {
-            assert forall|j: Bytes| #[trigger] self@.contains_key(j) implies self.t@.contains_key(j) by {}
+            assert(s.take(n as int) =~= s);
+            lemma_scan_of(s, filled(out@, self@), self.t@, self@, from@, hi);
         }
-        Ok(Some((e.0, v)))
+        Ok((out, b.next))
     }
 
     /// Sets `key` to `val`, or removes it.
