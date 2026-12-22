@@ -475,7 +475,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
                 self.no_slot(Ghost(recv))
             },
-            Some(q) => self.admit(c, q, ev, d, from, now, Ghost(rnd@), Ghost(a), Tracked(b)),
+            Some(q) => self.seat(c, q, ev, d, from, now, Ghost(rnd@), Ghost(a), Tracked(b)),
         }
     }
 
@@ -567,7 +567,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
     /// A new connection into its slot `c` (T6): the accepted one's first events and output through `finish`.
     #[verifier::spinoff_prover]
-    fn admit(
+    fn seat(
         &mut self,
         c: usize,
         q: S,
