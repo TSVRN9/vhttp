@@ -26,8 +26,8 @@ verus! {
 
 /// One thing that happened to the database since it was shared.
 pub ghost enum Step {
-    /// A client was answered.
-    Said(Event),
+    /// A client was answered, and this was the committed state then.
+    Said(Event, KvMap),
     /// The device entered a state that recovers to one of these.
     Went(ISet<Option<KvMap>>),
 }
@@ -37,7 +37,8 @@ pub ghost struct Names {
     pub log: Loc,
     pub txns: Loc,
     pub init: KvMap,
-    /// The history when it was shared, and what the device's states so far recover to.
+    /// The committed state and the history when it was shared, and what the device's states so far recover to.
+    pub now: KvMap,
     pub before: Seq<Event>,
     pub hist: History<KvMap>,
 }
@@ -49,7 +50,7 @@ pub open spec fn said(j: Seq<Step>) -> Seq<Event>
         Seq::empty()
     } else {
         match j.last() {
-            Step::Said(e) => said(j.drop_last()).push(e),
+            Step::Said(e, _) => said(j.drop_last()).push(e),
             Step::Went(_) => said(j.drop_last()),
         }
     }
@@ -62,8 +63,22 @@ pub open spec fn went(j: Seq<Step>) -> History<KvMap>
         Seq::empty()
     } else {
         match j.last() {
-            Step::Said(_) => went(j.drop_last()),
+            Step::Said(..) => went(j.drop_last()),
             Step::Went(s) => went(j.drop_last()).push(s),
+        }
+    }
+}
+
+/// The committed state after `j`.
+pub open spec fn now_at(n: Names, j: Seq<Step>) -> KvMap
+    decreases j.len(),
+{
+    if j.len() == 0 {
+        n.now
+    } else {
+        match j.last() {
+            Step::Said(_, s) => s,
+            Step::Went(_) => now_at(n, j.drop_last()),
         }
     }
 }
@@ -75,13 +90,18 @@ pub open spec fn in_flight(es: Seq<Event>) -> bool {
     ||| es.len() == 2 && es[0] is Commit && es[1] is Sync
 }
 
-/// `s` is what a crash may leave of the history `h`, with or without the call in flight.
-pub open spec fn left_by(h: Seq<Event>, init: KvMap, s: KvMap) -> bool {
-    exists|es: Seq<Event>, now: KvMap| in_flight(es) && #[trigger] crash_consistent(h + es, init, now, s)
+/// Where a call that says `es` after `h` takes the committed state: it stays, or gets what the transaction that commits wrote.
+pub open spec fn leads(h: Seq<Event>, es: Seq<Event>, now: KvMap, to: KvMap) -> bool {
+    to == now || es.len() > 0 && (es[0] matches Event::Commit { t } && to == after(now, calls(h, t)))
 }
 
-pub open spec fn all_left_by(r: ISet<Option<KvMap>>, h: Seq<Event>, init: KvMap) -> bool {
-    forall|x: Option<KvMap>| #[trigger] r.contains(x) ==> x is Some && left_by(h, init, x->0)
+/// `s` is what a crash may leave of the history `h`, which led to the state `now`, with or without the call in flight.
+pub open spec fn left_by(h: Seq<Event>, init: KvMap, now: KvMap, s: KvMap) -> bool {
+    exists|es: Seq<Event>, to: KvMap| in_flight(es) && leads(h, es, now, to) && #[trigger] crash_consistent(h + es, init, to, s)
+}
+
+pub open spec fn all_left_by(r: ISet<Option<KvMap>>, h: Seq<Event>, init: KvMap, now: KvMap) -> bool {
+    forall|x: Option<KvMap>| #[trigger] r.contains(x) ==> x is Some && left_by(h, init, now, x->0)
 }
 
 /// A crash at each step leaves what the history up to that step, and the call in flight, allow.
@@ -90,26 +110,31 @@ pub open spec fn sound(n: Names, j: Seq<Step>) -> bool
 {
     j.len() == 0 || {
         &&& sound(n, j.drop_last())
-        &&& j.last() matches Step::Went(r) ==> all_left_by(r, n.before + said(j.drop_last()), n.init)
+        &&& j.last() matches Step::Went(r) ==> all_left_by(r, n.before + said(j.drop_last()), n.init, now_at(n, j.drop_last()))
     }
 }
 
-/// `s` is what a crash may leave of some history between `p` and `q`, both included, with the call in flight then.
-pub open spec fn left_between(p: Seq<Event>, q: Seq<Event>, init: KvMap, s: KvMap) -> bool {
-    exists|h: Seq<Event>| p.is_prefix_of(h) && h.is_prefix_of(q) && #[trigger] left_by(h, init, s)
+/// `s` is what a crash may leave when the log is somewhere between `p` and `q`, both included, with the call in flight then.
+pub open spec fn left_between(n: Names, p: Seq<Step>, q: Seq<Step>, s: KvMap) -> bool {
+    exists|j: Seq<Step>|
+        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), s)
 }
 
 pub proof fn lemma_push_step(n: Names, j: Seq<Step>, x: Step)
     ensures
         said(j.push(x)) == (match x {
-            Step::Said(e) => said(j).push(e),
+            Step::Said(e, _) => said(j).push(e),
             Step::Went(_) => said(j),
         }),
+        now_at(n, j.push(x)) == (match x {
+            Step::Said(_, s) => s,
+            Step::Went(_) => now_at(n, j),
+        }),
         went(j.push(x)) == (match x {
-            Step::Said(_) => went(j),
+            Step::Said(..) => went(j),
             Step::Went(s) => went(j).push(s),
         }),
-        sound(n, j.push(x)) <==> sound(n, j) && (x matches Step::Went(r) ==> all_left_by(r, n.before + said(j), n.init)),
+        sound(n, j.push(x)) <==> sound(n, j) && (x matches Step::Went(r) ==> all_left_by(r, n.before + said(j), n.init, now_at(n, j))),
 {
     assert(j.push(x).drop_last() =~= j);
 }
@@ -137,31 +162,26 @@ proof fn lemma_left(n: Names, p: Seq<Step>, q: Seq<Step>, k: int)
         sound(n, q),
         went(p).len() <= k < went(q).len(),
     ensures
-        forall|r: Option<KvMap>| #[trigger]
-            went(q)[k].contains(r) ==> r is Some && left_between(n.before + said(p), n.before + said(q), n.init, r->0),
+        forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) ==> r is Some && left_between(n, p, q, r->0),
     decreases q.len(),
 {
-    lemma_prefix(p, q);
     if p.len() == q.len() {
         assert(p =~= q);
     } else {
         let o = q.drop_last();
-        assert(p.is_prefix_of(o));
-        lemma_prefix(p, o);
-        assert(o.is_prefix_of(q));
+        assert(p.is_prefix_of(o) && o.is_prefix_of(q));
         lemma_prefix(o, q);
-        let (hp, ho, hq) = (n.before + said(p), n.before + said(o), n.before + said(q));
-        assert(hp.is_prefix_of(ho) && ho.is_prefix_of(hq));
         if k < went(o).len() {
             lemma_left(n, p, o, k);
-            assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(hp, hq, n.init, r->0) by {
+            assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(n, p, q, r->0) by {
                 assert(went(o)[k].contains(r));
-                let h = choose|h: Seq<Event>| hp.is_prefix_of(h) && h.is_prefix_of(ho) && #[trigger] left_by(h, n.init, r->0);
-                assert(h.is_prefix_of(hq));
+                let j = choose|j: Seq<Step>|
+                    p.is_prefix_of(j) && j.is_prefix_of(o) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), r->0);
+                assert(j.is_prefix_of(q));
             }
         } else {
-            assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(hp, hq, n.init, r->0) by {
-                assert(left_by(ho, n.init, r->0));
+            assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(n, p, q, r->0) by {
+                assert(left_by(n.before + said(o), n.init, now_at(n, o), r->0));
             }
         }
     }
@@ -196,6 +216,7 @@ impl Past {
         &&& self.held.id() == self.names.log
         &&& steps_of(self.log, self.held@)
         &&& sound(self.names, self.log)
+        &&& self.state == now_at(self.names, self.log)
         &&& well_formed(self.history())
         &&& strictly_serializable(self.history(), self.names.init, self.state)
         &&& self.moments.map_values(|m: Media| recovers_to(m)) == self.hist()
@@ -233,6 +254,14 @@ impl Past {
 
     pub open spec fn init(self) -> KvMap {
         self.names().init
+    }
+
+    /// The log has the committed state.
+    pub proof fn lemma_state(tracked &self)
+        ensures
+            self.state() == now_at(self.names(), self.log()),
+    {
+        use_type_invariant(self);
     }
 
     spec fn hist(self) -> History<KvMap> {
@@ -327,15 +356,15 @@ impl Past {
     }
 
     /// If the machine stops while some call of any thread runs, after `p` was known and before `self` was, the device holds
-    /// what a history no shorter than `p`'s allows, with the call in flight then done, half done or not done. With
-    /// `lemma_kept`: every transaction whose sync some client had heard of is there.
+    /// what a history no shorter than `p`'s allows, with the call in flight then done, half done or not done: what `lemma_kept`
+    /// says.
     pub proof fn lemma_power(tracked &self, tracked p: &Past, k: int, n: Media)
         requires
             self.follows(*p),
             p.moments().len() <= k < self.moments().len(),
             self.moments()[k].crashes_to(n),
         ensures
-            reopens(n, |s: KvMap| left_between(p.history(), self.history(), self.init(), s)),
+            reopens(n, |s: KvMap| left_between(self.names(), p.log(), self.log(), s)),
     {
         use_type_invariant(self);
         use_type_invariant(p);
@@ -347,9 +376,9 @@ impl Past {
         assert(self.moments.map_values(f)[k] == recovers_to(self.moments[k]));
         lemma_left(self.names, p.log, self.log, k - c);
         assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && left_between(
-            p.history(),
-            self.history(),
-            self.init(),
+            self.names(),
+            p.log(),
+            self.log(),
             r->0,
         ) by {
             assert(went(self.log)[k - c].contains(r));
@@ -407,18 +436,27 @@ pub proof fn lemma_begun_after(p: Seq<Event>, q: Seq<Event>, u: nat, t: nat)
 }
 
 /// What `left_between` is good for: the state is that after some whole transactions of a serial order, `t`, synced in `p`,
-/// among them.
-pub proof fn lemma_kept(p: Seq<Event>, q: Seq<Event>, init: KvMap, s: KvMap, t: nat)
+/// among them; and the order is one that leads to the committed state there was, or to the one there would have been after the
+/// commit in flight.
+pub proof fn lemma_kept(n: Names, p: Seq<Step>, q: Seq<Step>, s: KvMap, t: nat)
     requires
-        left_between(p, q, init, s),
-        synced(p, t),
+        left_between(n, p, q, s),
+        synced(n.before + said(p), t),
     ensures
-        exists|h: Seq<Event>, now: KvMap| p.is_prefix_of(h) && synced(h, t) && #[trigger] crash_consistent(h, init, now, s),
+        exists|j: Seq<Step>, es: Seq<Event>, to: KvMap|
+            p.is_prefix_of(j) && j.is_prefix_of(q) && in_flight(es) && leads(n.before + said(j), es, now_at(n, j), to) && synced(
+                n.before + said(j) + es,
+                t,
+            ) && #[trigger] crash_consistent(n.before + said(j) + es, n.init, to, s),
 {
-    let h = choose|h: Seq<Event>| p.is_prefix_of(h) && h.is_prefix_of(q) && #[trigger] left_by(h, init, s);
-    let (es, now) = choose|es: Seq<Event>, now: KvMap| in_flight(es) && #[trigger] crash_consistent(h + es, init, now, s);
-    assert(p.is_prefix_of(h + es));
-    lemma_synced(p, h + es);
+    let j = choose|j: Seq<Step>|
+        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), s);
+    let h = n.before + said(j);
+    let (es, to) = choose|es: Seq<Event>, to: KvMap|
+        in_flight(es) && leads(h, es, now_at(n, j), to) && #[trigger] crash_consistent(h + es, n.init, to, s);
+    lemma_prefix(p, j);
+    assert((n.before + said(p)).is_prefix_of(h + es));
+    lemma_synced(n.before + said(p), h + es);
 }
 
 // --- the books behind the lock ---
@@ -439,8 +477,8 @@ pub tracked struct Books {
 }
 
 impl Books {
-    /// The books have `h` as the history and `hist` as what each device state recovers to.
-    pub open spec fn say(self, n: Names, h: Seq<Event>, hist: History<KvMap>) -> bool {
+    /// The books have `h` as the history, `now` as the committed state and `hist` as what each device state recovers to.
+    pub open spec fn say(self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>) -> bool {
         &&& self.log.id() == n.log
         &&& self.known.id() == n.log
         &&& self.txns.id() == n.txns
@@ -448,23 +486,25 @@ impl Books {
         &&& steps_of(self.j, self.known@)
         &&& sound(n, self.j)
         &&& h == n.before + said(self.j)
+        &&& now == now_at(n, self.j)
         &&& hist == n.hist + went(self.j)
     }
 
     /// The books of a database that is shared now.
-    pub proof fn new(init: KvMap, h: Seq<Event>, hist: History<KvMap>) -> (tracked r: (Books, Ghost<Names>))
+    pub proof fn new(init: KvMap, h: Seq<Event>, now: KvMap, hist: History<KvMap>) -> (tracked r: (Books, Ghost<Names>))
         ensures
-            r.0.say(r.1@, h, hist),
+            r.0.say(r.1@, h, now, hist),
             r.0.j.len() == 0,
             r.0.txns@ == Map::<nat, Local>::empty(),
             r.1@.init == init,
             r.1@.before == h,
+            r.1@.now == now,
             r.1@.hist == hist,
     {
         let tracked (log, sub) = GhostMapAuth::<int, Step>::new(Map::empty());
         let tracked (txns, _t) = GhostMapAuth::<nat, Local>::new(Map::empty());
         let tracked known = sub.persist();
-        let n = Names { log: log.id(), txns: txns.id(), init, before: h, hist };
+        let n = Names { log: log.id(), txns: txns.id(), init, now, before: h, hist };
         let j = Seq::<Step>::empty();
         assert(h + said(j) =~= h);
         assert(hist + went(j) =~= hist);
@@ -473,19 +513,24 @@ impl Books {
     }
 
     /// One more step in the log.
-    proof fn step(tracked &mut self, n: Names, h: Seq<Event>, hist: History<KvMap>, x: Step)
+    proof fn step(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, x: Step)
         requires
-            old(self).say(n, h, hist),
-            x matches Step::Went(r) ==> all_left_by(r, h, n.init),
+            old(self).say(n, h, now, hist),
+            x matches Step::Went(r) ==> all_left_by(r, h, n.init, now),
         ensures
             final(self).j == old(self).j.push(x),
             final(self).txns == old(self).txns,
             final(self).say(
                 n,
-                if let Step::Said(e) = x {
+                if let Step::Said(e, _) = x {
                     h.push(e)
                 } else {
                     h
+                },
+                if let Step::Said(_, to) = x {
+                    to
+                } else {
+                    now
                 },
                 if let Step::Went(r) = x {
                     hist.push(r)
@@ -501,32 +546,32 @@ impl Books {
         self.known.combine_points_to(q);
         self.j = j.push(x);
         match x {
-            Step::Said(e) => assert(n.before + said(j).push(e) =~= h.push(e)),
+            Step::Said(e, _) => assert(n.before + said(j).push(e) =~= h.push(e)),
             Step::Went(r) => assert(n.hist + went(j).push(r) =~= hist.push(r)),
         }
     }
 
-    /// The history grew by one event.
-    pub proof fn say_one(tracked &mut self, n: Names, h: Seq<Event>, hist: History<KvMap>, e: Event)
+    /// The history grew by one event, which led to the state `to`.
+    pub proof fn say_one(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, e: Event, to: KvMap)
         requires
-            old(self).say(n, h, hist),
+            old(self).say(n, h, now, hist),
         ensures
-            final(self).say(n, h.push(e), hist),
+            final(self).say(n, h.push(e), to, hist),
             final(self).txns == old(self).txns,
             old(self).j.is_prefix_of(final(self).j),
     {
-        self.step(n, h, hist, Step::Said(e));
+        self.step(n, h, now, hist, Step::Said(e, to));
     }
 
     /// The device moved on to `new`, before the history grew.
-    pub proof fn move_to(tracked &mut self, n: Names, h: Seq<Event>, hist: History<KvMap>, new: History<KvMap>)
+    pub proof fn move_to(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, new: History<KvMap>)
         requires
-            old(self).say(n, h, hist),
+            old(self).say(n, h, now, hist),
             hist.len() <= new.len(),
             forall|k: int| 0 <= k < hist.len() ==> #[trigger] new[k] == hist[k],
-            forall|k: int| hist.len() <= k < new.len() ==> all_left_by(#[trigger] new[k], h, n.init),
+            forall|k: int| hist.len() <= k < new.len() ==> all_left_by(#[trigger] new[k], h, n.init, now),
         ensures
-            final(self).say(n, h, new),
+            final(self).say(n, h, now, new),
             final(self).txns == old(self).txns,
             old(self).j.is_prefix_of(final(self).j),
         decreases new.len() - hist.len(),
@@ -535,15 +580,15 @@ impl Books {
             assert(hist =~= new);
         } else {
             let r = new[hist.len() as int];
-            self.step(n, h, hist, Step::Went(r));
-            self.move_to(n, h, hist.push(r), new);
+            self.step(n, h, now, hist, Step::Went(r));
+            self.move_to(n, h, now, hist.push(r), new);
         }
     }
 
     /// What anyone knows is in the books.
-    pub proof fn lemma_knows(tracked &self, tracked p: &Past, n: Names, h: Seq<Event>, hist: History<KvMap>)
+    pub proof fn lemma_knows(tracked &self, tracked p: &Past, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>)
         requires
-            self.say(n, h, hist),
+            self.say(n, h, now, hist),
             p.names() == n,
         ensures
             p.log().is_prefix_of(self.j),
@@ -571,7 +616,7 @@ impl Books {
     /// The evidence of all there is.
     pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Media>, live: bool) -> (tracked r: Past)
         requires
-            self.say(n, h, ms.map_values(|m: Media| recovers_to(m))),
+            self.say(n, h, state, ms.map_values(|m: Media| recovers_to(m))),
             well_formed(h),
             strictly_serializable(h, n.init, state),
             rests(ms.map_values(|m: Media| recovers_to(m)), h, n.init, state, live),
