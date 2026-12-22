@@ -67,6 +67,7 @@ pub open spec fn no_pp_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
 /// call that left the ClientHello phases while the peer's parameters were unknown, within a TLS extension's 0xffff
 /// bytes (`tls_params_fit`, G11).
 pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
+    &&& !(s.tls.wire.out is Alert)
     &&& tls_params_fit(dv)
     &&& forall|k: int| 0 <= k < dv.len() ==> !spec_send_level(#[trigger] dv[k], Level::OneRtt)
     &&& forall|k: int|
@@ -81,6 +82,12 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
         0 <= k < dv.len() && #[trigger] dv[k] is Complete ==> tp_known(s.h3s.conn)
     &&& s.h3s.conn.v_phase_spec() is Open && past_hello(s.tls.hs.phase) ==> tp_known(s.h3s.conn) || exists|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
+    // A level TLS leaves with this batch gives its keys in it, so `key_changes` sees what is left there.
+    &&& s.h3s.conn.v_phase_spec() is Open ==> readers_empty(s.tls.hs) || (if s.tls.hs.phase is Complete {
+        v_spec_key_events(dv).1
+    } else {
+        v_spec_key_events(dv).0
+    })
 }
 
 /// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
@@ -215,6 +222,7 @@ pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecT
         s.h3s.conn.v_phase_spec() is Open,
         apply_inv(s, v, dv, dv.len() as int),
         conn_inv(v.h3s.conn),
+        readers_empty(s.tls.hs),
     ensures
         qsg_core_ok(v),
 {
@@ -546,6 +554,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if v_spec_key_events(dv).0 || v_spec_key_events(dv).1 {
                 lemma_consumed_initial(s0);
             }
+            assert(readers_empty(s0.tls.hs)) by {
+                assert(!allowed_qs_key_changes_err(s0, dv));
+            }
             lemma_unfold_v_client_scid_spec(s1.h3s.conn);
             reveal(apply_inv);
             assert(apply_inv(s1, s1, dv, 0));
@@ -562,6 +573,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 dv == tls_events(ev@),
                 i <= ev@.len(),
                 events_ok(s1, dv),
+                readers_empty(s1.tls.hs),
                 old(self).tls.ready(dv),
                 s1.h3s.conn.v_phase_spec() is Open,
                 apply_inv(s1, self.view(), dv, i as int),

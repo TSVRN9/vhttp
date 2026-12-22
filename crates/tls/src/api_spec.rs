@@ -9,6 +9,8 @@ use crate::flight::{Level, SpecTlsEvent};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[allow(unused_imports)]
+use crate::handshake::*;
+#[allow(unused_imports)]
 use crate::rfc8446::*;
 #[allow(unused_imports)]
 use crate::server::*;
@@ -23,6 +25,17 @@ pub struct SpecTls {
     pub cfg: Seq<SpecCertChain>,
     pub tp: Seq<u8>,
     pub wire: SpecHsWire,
+}
+
+/// The state against the record: the phase is the record's outcome, and the readers hold what came after a level's last
+/// message, so a level left with an empty reader was read whole (`rfc_levels_read`).
+pub open spec fn tls_left_ok(v: SpecTls) -> bool {
+    &&& v.hs.phase is Failed <==> v.wire.out is Alert
+    &&& v.hs.phase is Complete <==> v.wire.out is Done
+    &&& !(v.hs.phase is Failed) ==> (v.wire.hs is Some <==> v.hs.phase is WaitFinished || v.hs.phase is Complete)
+    &&& !(v.hs.phase is Failed) && v.wire.hs is Some ==> v.hs.initial.len() + rfc_hellos_len(v.wire.rx_i) == v.wire.rx_i.len()
+    &&& v.wire.out is Done ==> (rfc_next_message(v.wire.rx_h, HT_FINISHED) matches Ok(Some(n)) && v.hs.handshake.len() + n
+        == v.wire.rx_h.len())
 }
 
 /// The view after `data` is fed at `level`, with `rand` drawn: `spec_on_crypto`'s state, and the record with this call.

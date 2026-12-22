@@ -27,6 +27,8 @@ use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use tls::rfc8446::rfc_levels_read;
 
 verus! {
 
@@ -180,6 +182,31 @@ pub open spec fn qs_paths(v: SpecQuicServer) -> Set<PathId> {
         Some((_, p)) => set![p],
         None => Set::<PathId>::empty(),
     }
+}
+
+/// `b` is what arrived at the start of level `k`'s CRYPTO stream (RFC 9000 §19.6), byte for byte.
+pub open spec fn v_crypto_starts(c: SpecConn, k: PacketKind, b: Seq<u8>) -> bool {
+    forall|p: nat| p < b.len() ==> #[trigger] c.v_crx_spec(k).arrived().contains_key(p) && c.v_crx_spec(k).arrived()[p]
+        == b[p as int]
+}
+
+/// The bytes TLS's record holds as received are the CRYPTO bytes that arrived, each level's from its first on (RFC 9001
+/// §4.1.3).
+pub open spec fn v_tls_fed(v: SpecQuicServer) -> bool {
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::Initial, v.tls.wire.rx_i)
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::Handshake, v.tls.wire.rx_h)
+    &&& v_crypto_starts(v.h3s.conn, PacketKind::OneRtt, v.tls.wire.rx_1)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection), and no level it has left has a byte unread.
+pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
+    &&& !(v.tls.wire.out is Alert)
+    &&& rfc_levels_read(v.tls.wire)
 }
 
 /// quictls's `loads_ok`, over the view.

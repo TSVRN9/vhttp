@@ -745,6 +745,10 @@ impl Connection {
         &&& self.crypto_end_spec(PacketKind::Initial) >= o.crypto_end_spec(PacketKind::Initial)
         &&& o.complete ==> self.complete
         &&& forall|p: nat| #[trigger] o.crx_i.received(p) ==> self.crx_i.received(p)
+        // No byte that arrived is lost or changed, at any level, through a discard too (RFC 9000 §19.6).
+        &&& crate::crypto_stream::arrived_kept(self.crx_i, o.crx_i)
+        &&& crate::crypto_stream::arrived_kept(self.crx_h, o.crx_h)
+        &&& crate::crypto_stream::arrived_kept(self.crx_1, o.crx_1)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
@@ -752,6 +756,7 @@ impl Connection {
             == o.crx_i.base_spec()
         &&& skip != Some(PacketKind::Handshake) && self.lc.phase_spec() is Open && self.live_h ==> self.crx_h.base_spec()
             == o.crx_h.base_spec()
+        &&& skip != Some(PacketKind::OneRtt) && self.lc.phase_spec() is Open ==> self.crx_1.base_spec() == o.crx_1.base_spec()
     }
 
     /// The three CRYPTO streams, and the handshake's completion, are as in `o`; no transport
@@ -966,6 +971,7 @@ impl Connection {
             ),
             c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(PacketKind::Handshake)
                 == o.crypto_base_spec(PacketKind::Handshake),
+            c.phase_spec() is Open ==> c.crypto_base_spec(PacketKind::OneRtt) == o.crypto_base_spec(PacketKind::OneRtt),
     {
         assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) + (if crypto_open_level(o, k) {
             g
@@ -1001,6 +1007,7 @@ impl Connection {
             ),
             c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(PacketKind::Handshake)
                 == o.crypto_base_spec(PacketKind::Handshake),
+            c.phase_spec() is Open ==> c.crypto_base_spec(PacketKind::OneRtt) == o.crypto_base_spec(PacketKind::OneRtt),
     {
         assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) by {
             match k {
@@ -1990,6 +1997,7 @@ impl Connection {
         // No transport parameters yet: TLS delivers them later (`on_peer_params`).
         &&& r matches Some(c) ==> !c.peer_tp_known_spec()
         &&& r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0
+            && c.crypto_base_spec(PacketKind::OneRtt) == 0
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0

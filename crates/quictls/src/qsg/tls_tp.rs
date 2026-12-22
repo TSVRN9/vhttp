@@ -107,6 +107,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         ensures
             self.mem_len() <= mem_tls() + quic::tp_ids::mem_ids(),
             tls::rfc8446::rfc8446_server(self.view().cfg, self.view().tp, self.view().wire),
+            tls::api_spec::tls_left_ok(self.view()),
     {
         self.tls.lemma_wf();
         if let Some(q) = self.p {

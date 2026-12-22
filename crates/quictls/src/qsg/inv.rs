@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 
 use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]
+use super::rx::*;
 use crate::glue::TlsCall;
 #[cfg(verus_keep_ghost)]
 use crate::glue::level_rank;
@@ -19,6 +21,7 @@ use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
 use tls::flight::Level;
+use tls::server::SpecServerHs;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_rank, SpecPhase};
 #[cfg(verus_keep_ghost)]
@@ -40,7 +43,16 @@ pub open spec fn tp_known(c: SpecConn) -> bool {
 /// Not so between TLS's step and the application of the `PeerParams` it returned (`qsg_batch_ok`).
 #[verifier::opaque]
 pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
+    &&& c.v_phase_spec() is Open && past_hello(t.hs.phase) ==> tp_known(c)
+    // An alert has closed the connection (RFC 9001 §4.8).
+    &&& c.v_phase_spec() is Open ==> !(t.wire.out is Alert)
+    &&& c.v_phase_spec() is Open ==> readers_empty(t.hs)
+}
+
+/// Every level TLS has left was read to its end (RFC 9001 §4.1.3, RFC 8446 §5.1): nothing is left in its reader.
+pub open spec fn readers_empty(s: SpecServerHs) -> bool {
+    &&& past_hello(s.phase) ==> s.initial.len() == 0
+    &&& s.phase is Complete ==> s.handshake.len() == 0
 }
 
 /// A step that neither reopens the connection nor loses the parameters or the streams of one still open.
@@ -138,6 +150,19 @@ pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
 
 /// `qsg_core_ok` less `qsg_known_ok`: what holds while the events of TLS's last step are being applied.
 pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_glue_ok(v)
+    &&& qsg_rx_ok(v.h3s.conn, v.tls.wire, v.fed_i, v.fed_h)
+}
+
+/// `qsg_core_ok` while `data`, read at level `l`, is owed to TLS.
+pub open spec fn qsg_owed_ok(v: SpecQuicServer, l: Level, data: Seq<u8>) -> bool {
+    &&& qsg_glue_ok(v)
+    &&& qsg_rx_ok(v.h3s.conn, rx_owed(v.tls.wire, l, data), v.fed_i, v.fed_h)
+    &&& qsg_known_ok(v.h3s.conn, v.tls)
+}
+
+/// `qsg_batch_ok` less the tie of TLS's record to the CRYPTO streams.
+pub open spec fn qsg_glue_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)
@@ -247,6 +272,8 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_elim(c, o);
+    lemma_rx_kept_of(c, o);
+    lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
@@ -402,7 +429,8 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     }
 }
 
-/// A CRYPTO read of `n` bytes at `l` (at or above TLS's level), counted in the fed counts, keeps `qsg_core_ok`.
+/// A CRYPTO read of `n` bytes at `l` (at or above TLS's level), counted in the fed counts, keeps `qsg_core_ok`'s parts but
+/// the record's tie (`lemma_rx_read`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n: nat)
     requires
@@ -421,7 +449,8 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
         conn_inv(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
-        qsg_core_ok(v1),
+        qsg_glue_ok(v1),
+        qsg_known_ok(v1.h3s.conn, v1.tls),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
@@ -543,6 +572,8 @@ pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_base_elim(c, o);
+    lemma_rx_kept_base(c, o);
+    lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

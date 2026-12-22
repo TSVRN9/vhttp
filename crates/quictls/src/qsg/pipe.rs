@@ -265,6 +265,8 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_g_elim(c, o, g);
+    super::rx::lemma_rx_kept_g(c, o, g);
+    super::rx::lemma_rx_kept(c, o, v0.tls.wire, v0.fed_i, v0.fed_h);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

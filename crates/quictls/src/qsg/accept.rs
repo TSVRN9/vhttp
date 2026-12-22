@@ -96,6 +96,7 @@ pub proof fn lemma_accept_pipe(
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len(),
         ev_load(c) <= d.len(),
         !c.v_peer_tp_known_spec(),
+        c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
@@ -118,6 +119,7 @@ pub proof fn lemma_accept_pipe(
     let g = quic::crypto_count::plains_crypto(rx.packets);
     lemma_kept_g_mono(c, c0, g, d.len());
     lemma_kept_g_elim(c, c0, d.len());
+    super::rx::lemma_rx_kept_g(c, c0, d.len());
 }
 
 /// A fresh connection (no backlog, no event) holds and loads no CRYPTO byte and no event byte.
@@ -157,6 +159,8 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.log == Seq::<TlsCall>::empty(),
         !v.h3s.conn.v_peer_tp_known_spec(),
         v.tls.hs.phase is Start,
+        v.tls.wire == tls::rfc8446::wire_start(),
+        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
         ) == 0,
@@ -170,6 +174,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
     reveal(qsg_known_ok);
+    reveal(super::rx::qsg_rx_ok);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
@@ -393,7 +398,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
             ev_load(c) <= d@.len(),
             !c.v_peer_tp_known_spec(),
-            c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
+            c.v_phase_spec() is Open ==> c.v_crypto_base_spec(PacketKind::OneRtt) == 0,
+        c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
                 == 0,
             old(b).n() >= x_accept_run(d@.len() as nat),

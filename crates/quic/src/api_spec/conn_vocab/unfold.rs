@@ -337,6 +337,9 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
             &&& this.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
             &&& o.live.complete ==> this.live.complete
             &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_i, o.crypto.crx_i)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_h, o.crypto.crx_h)
+            &&& crate::crypto_stream::arrived_kept(this.crypto.crx_1, o.crypto.crx_1)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h
@@ -344,6 +347,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
                 == o.crypto.crx_i.base_spec()
             &&& skip != Some(PacketKind::Handshake) && this.lc.lc.phase_spec() is Open && this.live.live_h ==> this.crypto.crx_h.base_spec()
                 == o.crypto.crx_h.base_spec()
+            &&& skip != Some(PacketKind::OneRtt) && this.lc.lc.phase_spec() is Open ==> this.crypto.crx_1.base_spec() == o.crypto.crx_1.base_spec()
         }),
 {
 }

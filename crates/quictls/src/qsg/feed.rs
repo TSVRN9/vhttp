@@ -18,6 +18,8 @@ use super::cost::*;
 #[cfg(verus_keep_ghost)]
 use super::hello::lemma_hello_order;
 use super::inv::*;
+#[cfg(verus_keep_ghost)]
+use super::rx::*;
 use super::*;
 use byteq::budget::{tick, Budget};
 use tls::api_spec::SpecTls;
@@ -58,6 +60,8 @@ use super::tls_tp::x_tls_tp;
 use tls::api::allowed_tls_err;
 #[cfg(verus_keep_ghost)]
 use tls::server::*;
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::lemma_next_rx;
 #[cfg(verus_keep_ghost)]
 use tls::config::SpecCertChain;
 
@@ -162,15 +166,18 @@ pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level)
 
 /// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake; `qsg_known_ok` waits for its
 /// events.
-pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
+pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
-        qsg_core_ok(v0),
+        qsg_owed_ok(v0, l, data),
+        !(v0.tls.wire.out is Alert),
+        v1.tls == tls_next(v0.tls, l, data, rand),
         qsg_log_ok(v1.log),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
     ensures
         qsg_batch_ok(v1),
 {
+    lemma_rx_tls(v0.h3s.conn, v0.tls, l, data, rand, v0.fed_i, v0.fed_h);
     reveal(qsg_phase_ok);
 }
 
@@ -199,7 +206,7 @@ pub open spec fn feed_tls_post(
     &&& kp_step(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
-    &&& v.tls.cfg == v0.tls.cfg
+    &&& v.tls == tls_next(v0.tls, l, data, rt)
     &&& ok && !(v0.tls.hs.phase is Failed) ==> !(v.tls.hs.phase is Failed)
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
     &&& was ==> v.keys[2] == v0.keys[2]
@@ -325,10 +332,19 @@ pub proof fn lemma_feed_empty(v0: SpecQuicServer, w: SpecQuicServer, l: Level, n
     reveal(feed_read_post);
 }
 
+/// TLS's step keeps its configuration and parameters.
+proof fn lemma_next_cfg(t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    ensures
+        tls_next(t, l, data, rand).cfg == t.cfg,
+        tls_next(t, l, data, rand).tp == t.tp,
+{
+}
+
 /// `feed` with bytes read and handed to TLS: `qs_ensures_feed` of the read, then `feed_tls`.
 pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, now: u64,
     r: SpecRand, was: bool, max: nat, data: Seq<u8>, ok: bool)
     requires
+        data.len() > 0,
         feed_read_post(v0, w, l, max, data),
         feed_tls_post(w, v, l, data, r.tls, was, ok),
         cids_kept(v0.h3s.conn, w.h3s.conn),
@@ -352,6 +368,8 @@ pub proof fn lemma_feed_full(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicS
             ..v0
         }),
 {
+    hide(tls_next);
+    lemma_next_cfg(w.tls, l, data, r.tls);
     reveal(feed_read_post);
     reveal(feed_tls_post);
     lemma_fed_kept_trans(v.h3s.conn, w.h3s.conn, v0.h3s.conn);
@@ -390,7 +408,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().v_fed_spec(l) == old(self).view().v_fed_spec(l) + (if l is OneRtt { 0 } else { r@.len() }),
-            qsg_core_ok(final(self).view()),
+            qsg_owed_ok(final(self).view(), l, r@),
             r.wf(),
             r@.len() <= max,
             old(b).n() - final(b).n() <= x_feed_read(max as nat),
@@ -433,6 +451,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
             lemma_core_read(v0, self.view(), l, r@.len());
+            lemma_rx_read(v0, self.view(), l, max as u64, r@);
         }
         r
     }
@@ -446,7 +465,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).tls.wf(),
             data.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_owed_ok(old(self).view(), l, data@),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
             level_rank(l) >= level_rank(old(self).view().level),
             0 < data@.len() <= MAX_FEED,
             old(b).n() >= x_tls_tp(data@.len() as nat),
@@ -490,7 +510,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
         proof {
-            lemma_core_tls(v0, self.view());
+            lemma_core_tls(v0, self.view(), l, data@, r.tls@);
+            lemma_next_rx(t0, l, data@, r.tls@);
         }
         res
     }
@@ -643,7 +664,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             data.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_owed_ok(old(self).view(), l, data@),
             level_rank(l) >= level_rank(old(self).view().level),
             was ==> l is OneRtt,
             0 < data@.len() <= MAX_FEED,
@@ -697,7 +718,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 fed_h: final(self).view().fed_h,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_owed_ok(final(self).view(), l, r@),
+            r@.len() == 0 ==> qsg_core_ok(final(self).view()),
             feed_read_post(old(self).view(), final(self).view(), l, max as nat, r@),
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             r@.len() > 0 ==> final(self).view().h3s.conn.v_phase_spec() is Open,
@@ -714,6 +736,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_read_feed(v0.h3s.conn, w.h3s.conn, level_kind(l), max as u64, data@);
+            if data@.len() == 0 {
+                lemma_rx_none(w.h3s.conn, w.tls.wire, l, data@, w.fed_i, w.fed_h);
+            }
             assert(feed_read_post(v0, w, l, max as nat, data@)) by {
                 reveal(feed_read_post);
             }

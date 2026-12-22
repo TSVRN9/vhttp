@@ -197,6 +197,7 @@ pub trait TlsApi<'a>: Sized {
             self.mem_len() <= mem_tls(),
             // Clause C: all that was received, sent and derived so far is what RFC 8446 asks of this server.
             crate::rfc8446::rfc8446_server(self.view().cfg, self.view().tp, self.view().wire),
+            tls_left_ok(self.view()),
     ;
 
     fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self)

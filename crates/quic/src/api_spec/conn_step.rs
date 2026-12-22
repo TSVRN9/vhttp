@@ -104,6 +104,7 @@ pub open spec fn conn_step_accept(
     // No transport parameters yet: TLS delivers them later (`on_peer_params`).
     &&& r matches Some(c) ==> !c.v_peer_tp_known_spec()
     &&& r matches Some(c) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0 && c.v_crypto_base_spec(PacketKind::Handshake) == 0
+        && c.v_crypto_base_spec(PacketKind::OneRtt) == 0
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
     // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0

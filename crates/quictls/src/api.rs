@@ -251,6 +251,10 @@ pub trait QuicServerApi<'a>: Sized {
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
             // Clause C: the TLS handshake over what TLS was fed, sent and derived so far is RFC 8446's (tls::rfc8446).
             tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
+            // And the bytes received there are the CRYPTO bytes that arrived, each level's from its first on.
+            v_tls_fed(self.view()),
+            // While the connection is open TLS has sent no alert, and every level it left was read to its end.
+            self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     ;
 
     /// The connection for the client Initial `d`, with TLS run on its CRYPTO data (RFC 9000 §7.2, §14.1).
@@ -660,6 +664,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 {
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
+    tls::rfc8446_run::lemma_fed_none(t, r.tls);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
 }
@@ -717,6 +722,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     let new = SpecQuicServer { stash: stash_after(s1, d, path), ..s1 };
     assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
     assert(qs_aead_close(s1, s1, now));
+    tls::rfc8446_run::lemma_fed_none(t, r.tls);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

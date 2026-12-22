@@ -1,6 +1,8 @@
 //! `rfc8446_server` holds of every handshake: `wire_inv` ties the machine's state (`SpecServerHs`) to the wire record,
 //! `theorem_wire_step` keeps it over `spec_on_crypto`, and `lemma_wire_rfc` reads the statement from it. Proof only.
 #[allow(unused_imports)]
+use crate::api_spec::*;
+#[allow(unused_imports)]
 use crate::ch_ext::*;
 #[allow(unused_imports)]
 use crate::client_hello::*;
@@ -1028,12 +1030,17 @@ pub open spec fn wire_mid(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
             &&& w.rx_h == s.handshake
             &&& w.end_i == w.rx_i.len()
             &&& w.ap is Some
+            &&& w.hs is Some
+            &&& s.initial.len() + rfc_hellos_len(w.rx_i) == w.rx_i.len()
             &&& exists|used: nat| #[trigger] wire_answered(cfg, tp, w, s.client_vd, used)
         },
         SpecPhase::Complete => {
             &&& w.out is Done
             &&& w.end_i == w.rx_i.len()
             &&& w.end_h == w.rx_h.len()
+            &&& w.hs is Some
+            &&& s.initial.len() + rfc_hellos_len(w.rx_i) == w.rx_i.len()
+            &&& rfc_next_message(w.rx_h, HT_FINISHED) matches Ok(Some(n)) && s.handshake.len() + n == w.rx_h.len()
             &&& exists|vd: Seq<u8>, used: nat| #[trigger]
                 wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd, w.end_h)
         },
@@ -1406,6 +1413,7 @@ proof fn lemma_first_flight(
         w.draw.len() == TLS_RAND_LEN,
         rfc_next_message(w.rx_i, HT_CLIENT_HELLO) == Ok::<Option<nat>, u64>(Some(n)),
         n <= w.rx_i.len(),
+        s.initial == w.rx_i.skip(n as int),
         s.handshake.len() == 0,
         spec_step(cfg, tp, s, w.rx_i.take(n as int), w.draw) == Ok::<(SpecServerHs, Seq<SpecTlsEvent>), u64>((s2, evs)),
         s2.phase is WaitFinished,
@@ -1466,6 +1474,7 @@ proof fn lemma_sent_nonempty(
     ensures
         w.tx_h.len() > 0,
         w.ap is Some,
+        w.hs is Some,
 {
     reveal(rfc_flight_sent);
 }
@@ -1656,6 +1665,7 @@ proof fn lemma_second_flight(
         w.draw.len() == TLS_RAND_LEN,
         wire_retried(cfg, s, w, n1),
         s1 == (SpecServerHs { initial: s1.initial, ..s }),
+        s1.initial == s.initial.skip(n as int),
         s.handshake.len() == 0,
         rfc_next_message(s.initial, HT_CLIENT_HELLO) == Ok::<Option<nat>, u64>(Some(n)),
         n <= s.initial.len(),
@@ -1729,6 +1739,7 @@ proof fn lemma_finished(
         s.phase is WaitFinished,
         wire_mid(cfg, tp, s, w),
         s1 == (SpecServerHs { handshake: s1.handshake, ..s }),
+        rfc_next_message(s.handshake, HT_FINISHED) matches Ok(Some(n)) ==> s1.handshake == s.handshake.skip(n as int),
     ensures
         match rfc_next_message(s.handshake, HT_FINISHED) {
             Err(e) => rfc8446_server(cfg, tp, SpecHsWire { out: SpecHsOut::Alert(e), ..w }),
@@ -2045,6 +2056,18 @@ pub proof fn lemma_wire_start(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServe
         wire_inv(cfg, tp, s, wire_start()),
 {
     assert(s.initial =~= seq![]);
+}
+
+/// What the invariant says of the readers.
+pub proof fn lemma_wire_left(v: SpecTls)
+    requires
+        wire_inv(v.cfg, v.tp, v.hs, v.wire),
+    ensures
+        tls_left_ok(v),
+{
+    hide(wire_retried);
+    hide(rfc_hellos_len);
+    hide(rfc_next_message);
 }
 
 /// Every call keeps the invariant.

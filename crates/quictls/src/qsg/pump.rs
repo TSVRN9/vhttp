@@ -79,6 +79,9 @@ use tls::api::TLS_SEND_MAX;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
 
+#[cfg(verus_keep_ghost)]
+use tls::rfc8446_run::{lemma_fed_none, lemma_fed_trans, tls_fed_by};
+
 verus! {
 
 /// h3's part of the measure does not rise: once the connection has left Open, a closed h3 is left as it is (G13);
@@ -470,6 +473,35 @@ pub proof fn lemma_pump_progress(v0: SpecQuicServer, va: SpecQuicServer, v1: Spe
     assert(v1.v_pending_unread() == va.v_pending_unread());
 }
 
+/// `pump_backlog` moves TLS by reading CRYPTO bytes alone: the feed's and the refeed's.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_tls(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+    ensures
+        tls_fed_by(v1.tls, v3.tls, r.tls),
+{
+    hide(qs_ensures_feed);
+    reveal(pump_feed);
+    reveal(pump_refeed);
+    lemma_fed_none(v1.tls, r.tls);
+    lemma_fed_none(v2.tls, r.tls);
+    if v2 != v1 {
+        let (l, ok, w, wb) = choose|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb);
+        lemma_feed_tls(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), B_PUMP as nat, ok, w, wb);
+    }
+    if v3.tls != v2.tls {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb);
+        lemma_feed_tls(s2b, s3, Level::OneRtt, now, r, true, d.len(), ok, w, wb);
+    }
+    lemma_fed_trans(v1.tls, v2.tls, v3.tls, r.tls);
+}
+
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
@@ -510,6 +542,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     reveal(refeed_post2);
     reveal(pump_step);
     lemma_settle_meas(v3, v4, ev);
+    lemma_pump_tls(v1, v2, v3, now, r);
     lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
     reveal(conn_rec_kept);
     assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
@@ -870,6 +903,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
+        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();

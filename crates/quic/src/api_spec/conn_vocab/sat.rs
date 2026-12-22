@@ -35,6 +35,7 @@ verus! {
 
 /// A fresh CRYPTO receive stream: read nothing, holds nothing, its `lemma_wf` facts.
 pub open spec fn sat_crx(s: CryptoStream) -> bool {
+    &&& s.wf()
     &&& s.base_spec() == 0
     &&& crypto_contiguous(s) == 0
     &&& s.held_spec() == 0
@@ -106,6 +107,7 @@ proof fn lemma_sat_crypto(z: SpecConn)
         sat_crx(z.crypto.crx_h),
         sat_crx(z.crypto.crx_1),
     ensures
+        forall|k: PacketKind| (#[trigger] z.v_crx_spec(k)).wf(),
         forall|k: PacketKind| #[trigger] z.v_crypto_base_spec(k) == 0,
         forall|k: PacketKind| #[trigger] z.v_crypto_contiguous_spec(k) == 0,
         forall|k: PacketKind| #[trigger] z.v_crypto_held(k) == 0,
@@ -121,6 +123,13 @@ proof fn lemma_sat_crypto(z: SpecConn)
         z.v_crypto_td_total() == 0,
 {
     lemma_backlog3(z.crypto.crx_i, z.crypto.crx_h, z.crypto.crx_1);
+    assert forall|k: PacketKind| (#[trigger] z.v_crx_spec(k)).wf() by {
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
     assert forall|k: PacketKind|
         #[trigger] z.v_crypto_base_spec(k) <= z.v_crypto_contiguous_spec(k) <= z.v_crypto_end_spec(k) by {
         match k {

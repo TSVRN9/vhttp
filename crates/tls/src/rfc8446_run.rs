@@ -54,6 +54,99 @@ pub open spec fn fed_at(fs: Seq<SpecTlsFeed>, level: Level) -> Seq<u8>
     }
 }
 
+/// TLS came from `o` to `v` by reading CRYPTO bytes alone, each call with the random bytes `rand`: its configuration and
+/// parameters are `o`'s, and its record holds every call (`theorem_run_rfc8446`).
+#[verifier::opaque]
+pub open spec fn tls_fed_by(o: SpecTls, v: SpecTls, rand: Seq<u8>) -> bool {
+    exists|fs: Seq<SpecTlsFeed>| #[trigger] tls_run(o, fs) == v && forall|i: int|
+        0 <= i < fs.len() ==> (#[trigger] fs[i]).rand == rand
+}
+
+/// No call.
+pub proof fn lemma_fed_none(v: SpecTls, rand: Seq<u8>)
+    ensures
+        tls_fed_by(v, v, rand),
+{
+    reveal(tls_fed_by);
+    assert(tls_run(v, Seq::<SpecTlsFeed>::empty()) == v);
+}
+
+/// One call.
+pub proof fn lemma_fed_one(v: SpecTls, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    ensures
+        tls_fed_by(v, tls_next(v, level, data, rand), rand),
+{
+    reveal(tls_fed_by);
+    let e = Seq::<SpecTlsFeed>::empty();
+    let fs = e.push(SpecTlsFeed { level, data, rand });
+    assert(fs.drop_last() =~= e);
+    assert(tls_run(v, e) == v);
+    assert(tls_run(v, fs) == tls_next(v, level, data, rand));
+}
+
+/// A run of `a` then `b` is the run of `b` from where `a` ends.
+pub proof fn lemma_run_add(v: SpecTls, a: Seq<SpecTlsFeed>, b: Seq<SpecTlsFeed>)
+    ensures
+        tls_run(v, a + b) == tls_run(tls_run(v, a), b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_run_add(v, a, b.drop_last());
+    }
+}
+
+/// `tls_fed_by` composes, and keeps the configuration and the parameters.
+pub proof fn lemma_fed_trans(a: SpecTls, b: SpecTls, c: SpecTls, rand: Seq<u8>)
+    requires
+        tls_fed_by(a, b, rand),
+        tls_fed_by(b, c, rand),
+    ensures
+        tls_fed_by(a, c, rand),
+{
+    reveal(tls_fed_by);
+    let f = choose|f: Seq<SpecTlsFeed>| #[trigger] tls_run(a, f) == b && forall|i: int|
+        0 <= i < f.len() ==> (#[trigger] f[i]).rand == rand;
+    let g = choose|g: Seq<SpecTlsFeed>| #[trigger] tls_run(b, g) == c && forall|i: int|
+        0 <= i < g.len() ==> (#[trigger] g[i]).rand == rand;
+    lemma_run_add(a, f, g);
+    assert forall|i: int| 0 <= i < (f + g).len() implies (#[trigger] (f + g)[i]).rand == rand by {
+        if i < f.len() {
+            assert((f + g)[i] == f[i]);
+        } else {
+            assert((f + g)[i] == g[i - f.len()]);
+        }
+    }
+}
+
+/// What a run keeps.
+pub proof fn lemma_fed_same(o: SpecTls, v: SpecTls, rand: Seq<u8>)
+    requires
+        tls_fed_by(o, v, rand),
+    ensures
+        v.cfg == o.cfg,
+        v.tp == o.tp,
+{
+    reveal(tls_fed_by);
+    let f = choose|f: Seq<SpecTlsFeed>| #[trigger] tls_run(o, f) == v && forall|i: int|
+        0 <= i < f.len() ==> (#[trigger] f[i]).rand == rand;
+    lemma_run_same(o, f);
+}
+
+proof fn lemma_run_same(v: SpecTls, fs: Seq<SpecTlsFeed>)
+    ensures
+        tls_run(v, fs).cfg == v.cfg,
+        tls_run(v, fs).tp == v.tp,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_run_same(v, fs.drop_last());
+    }
+}
+
 /// Clause C over a run: whatever the calls, the bytes received, the bytes sent and the secrets are RFC 8446's.
 pub proof fn theorem_run_rfc8446(v: SpecTls, fs: Seq<SpecTlsFeed>)
     requires
@@ -82,11 +175,30 @@ proof fn lemma_events_rx(w: SpecHsWire, evs: Seq<SpecTlsEvent>)
             &&& w2.rx_i == w.rx_i
             &&& w2.rx_h == w.rx_h
             &&& w2.rx_1 == w.rx_1
+            &&& !(w.out is Alert) ==> !(w2.out is Alert)
         }),
     decreases evs.len(),
 {
     if evs.len() > 0 {
         lemma_events_rx(w, evs.drop_last());
+    }
+}
+
+/// One call: until an alert ends it, the record gains the bytes handed over at their level and nothing else received.
+pub proof fn lemma_next_rx(v: SpecTls, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        !(v.wire.out is Alert),
+    ensures
+        ({
+            let w = tls_next(v, level, data, rand).wire;
+            &&& w.rx_i == if level is Initial { v.wire.rx_i + data } else { v.wire.rx_i }
+            &&& w.rx_h == if level is Handshake { v.wire.rx_h + data } else { v.wire.rx_h }
+            &&& w.rx_1 == if level is OneRtt { v.wire.rx_1 + data } else { v.wire.rx_1 }
+            &&& w.out is Alert <==> spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 is Err
+        }),
+{
+    if let Ok(evs) = spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 {
+        lemma_events_rx(wire_rx(v.wire, level, data, rand), evs);
     }
 }
 

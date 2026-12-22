@@ -47,6 +47,8 @@ pub mod paths;
 pub mod pipe;
 pub mod pump;
 pub mod receive;
+#[cfg(verus_keep_ghost)]
+pub mod rx;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
@@ -138,6 +140,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::api::conn::conn_inv(self.view().v_conn_spec()),
             // Clause C (`TlsApi::lemma_wf`).
             tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
+            v_tls_fed(self.view()),
+            self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(self.s.view().conn);
@@ -145,6 +149,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         quic::streams::lemma_events_load_eq(quic::recv_stream::event_views(ev));
         assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
+        reveal(rx::qsg_rx_ok);
+        reveal(inv::qsg_known_ok);
         lemma_qs_mem_parts();
     }
 }

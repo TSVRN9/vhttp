@@ -297,6 +297,10 @@ impl SpecConn {
         &&& self.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
         &&& o.live.complete ==> self.live.complete
         &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> self.crypto.crx_i.received(p)
+        // No byte that arrived is lost or changed, at any level, through a discard too (RFC 9000 §19.6).
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_i, o.crypto.crx_i)
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_h, o.crypto.crx_h)
+        &&& crate::crypto_stream::arrived_kept(self.crypto.crx_1, o.crypto.crx_1)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
@@ -304,6 +308,7 @@ impl SpecConn {
             == o.crypto.crx_i.base_spec()
         &&& skip != Some(PacketKind::Handshake) && self.lc.lc.phase_spec() is Open && self.live.live_h ==> self.crypto.crx_h.base_spec()
             == o.crypto.crx_h.base_spec()
+        &&& skip != Some(PacketKind::OneRtt) && self.lc.lc.phase_spec() is Open ==> self.crypto.crx_1.base_spec() == o.crypto.crx_1.base_spec()
     }
 
     /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):

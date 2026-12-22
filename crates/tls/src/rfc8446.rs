@@ -600,6 +600,40 @@ pub open spec fn rfc_after_retry(
     }
 }
 
+/// How many of the bytes `rx` received at Initial the ClientHellos take: the first, and once a HelloRetryRequest has to
+/// answer it, the second.
+pub open spec fn rfc_hellos_len(rx: Seq<u8>) -> nat {
+    match rfc_next_message(rx, HT_CLIENT_HELLO) {
+        Ok(Some(n)) => if rfc_needs_retry(rfc_ch_fields(rx.take(n as int).skip(4))->Some_0) {
+            match rfc_next_message(rx.skip(n as int), HT_CLIENT_HELLO) {
+                Ok(Some(n2)) => n + n2,
+                _ => n,
+            }
+        } else {
+            n
+        },
+        _ => 0,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+//# Implementations MUST verify that all messages
+//# immediately preceding a key change align with a record boundary; if
+//# not, then they MUST terminate the connection with an
+//# "unexpected_message" alert.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+/// Every level that has ended ended with its last message: no byte came after the ClientHello the flight answers, nor after
+/// the client's Finished. QUIC has no records: an open connection stands for the check (`quictls`), and RFC 9001 gives the
+/// error its code.
+pub open spec fn rfc_levels_read(w: SpecHsWire) -> bool {
+    &&& w.hs is Some ==> w.rx_i.len() == rfc_hellos_len(w.rx_i)
+    &&& w.out is Done ==> rfc_next_message(w.rx_h, HT_FINISHED) == Ok::<Option<nat>, u64>(Some(w.rx_h.len()))
+}
+
 /// Clause C: everything received, sent and derived is what RFC 8446 asks of a server with configuration `cfg` and
 /// transport parameters `tp`. The ClientHello is framed from the bytes received; it is refused exactly when a rule
 /// refuses it; else a HelloRetryRequest or the flight answers it, over the transcript as RFC 8446 §4.4.1 defines it

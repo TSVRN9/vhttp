@@ -1,8 +1,9 @@
 //! `QuicServerApi`'s step relations (design §9.3, §9.10): each composes `H3ServerApi`'s steps (quic's h3s_compose.rs)
 //! with the TLS glue's (today's `QuicServer::tls_step`/`refeed`/`settle` ensures, qs_ensures.rs), with frames.
 //! `receive_step` is spike S8's shape over the real views. Composed relations are opaque (S8 finding 4).
-//! Named gaps (fills, not stated here): the TLS transcript relation of the glue (every byte `crypto_read` takes is fed
-//! to `on_crypto` and its events applied: QT-*, the 9c lift); `accepted_ok`'s Retry clauses (§9.11, SH-9/QT).
+//! TLS moves only by reading CRYPTO bytes (`tls_fed_by`: `lemma_accept_tls`, `lemma_receive_tls`, `pump_step`; every other
+//! step leaves it), and those are the bytes that arrived (`v_tls_fed`, `QuicServerApi::lemma_wf`).
+//! Named gap (a fill, not stated here): `accepted_ok`'s Retry clauses (§9.11, SH-9/QT).
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
@@ -27,7 +28,13 @@ use quic::h3_server_api::h3s_held_ok;
 use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::spec_server_tp_bytes;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use tls::api::tls_start;
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use tls::rfc8446_run::{lemma_fed_none, lemma_fed_one, lemma_fed_same, lemma_fed_trans, tls_fed_by};
 
 verus! {
 
@@ -115,6 +122,66 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
+    // TLS is at its start with the transport parameters this server sends (RFC 9001 §8.2).
+    &&& tls_start(s.tls, s.tls.cfg, spec_server_tp_bytes(c.hs.local_tp@))
+}
+
+/// One feed is a TLS run.
+pub proof fn lemma_feed_tls(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat,
+    ok: bool, w: SpecQuicServer, wb: Seq<u8>)
+    requires
+        qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
+    ensures
+        tls_fed_by(o.tls, n.tls, r.tls),
+{
+    hide(tls::api_spec::tls_next);
+    lemma_fed_none(o.tls, r.tls);
+    lemma_fed_one(o.tls, l, wb, r.tls);
+}
+
+/// `receive` moves TLS by reading CRYPTO bytes alone: with its configuration, its parameters and `theorem_run_rfc8446`,
+/// the handshake over the whole connection is RFC 8446's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        tls_fed_by(old.tls, new.tls, r.tls),
+        new.tls.cfg == old.tls.cfg,
+        new.tls.tp == old.tls.tp,
+{
+    hide(qs_ensures_feed);
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+            qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_feed_tls(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb);
+        lemma_fed_trans(old.tls, s2.tls, s3.tls, r.tls);
+    }
+    lemma_fed_same(old.tls, new.tls, r.tls);
+}
+
+/// `accept`: TLS starts with `tp`'s encoding and moves by reading CRYPTO bytes alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_tls(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>) -> (t0: tls::api_spec::SpecTls)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        tls_start(t0, q.tls.cfg, q.tls.tp),
+        tls_fed_by(t0, q.tls, r.tls),
+        exists|c: SpecConn, k: Seq<Option<SpecKeyPair>>| #[trigger] accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
+            && q.tls.tp == spec_server_tp_bytes(c.hs.local_tp@),
+{
+    reveal(accepted_ok);
+    reveal(accept_mid_kp);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_fed_same(s1.tls, q.tls, r.tls);
+    s1.tls
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -227,7 +294,6 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
 
 /// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure), and on an open connection the
 /// composition above, so a close carries the code its step's relation pins; and the key phase's steps (`pump_mid_kp`).
-/// The TLS transcript part of the composition is the fill QT-*'s.
 #[verifier::opaque]
 pub open spec fn pump_step(
     old: SpecQuicServer,
@@ -245,6 +311,8 @@ pub open spec fn pump_step(
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
+    // TLS moved by reading CRYPTO bytes alone.
+    &&& tls_fed_by(old.tls, new.tls, r.tls)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // RFC 9001 §6: the key phase and its secrets, once 1-RTT is complete, only forgotten with the 1-RTT keys.

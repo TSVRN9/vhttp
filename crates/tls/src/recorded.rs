@@ -45,6 +45,7 @@ impl<'a> TlsApi<'a> for TlsServer<'a> {
         self.hs.lemma_wf();
         lemma_mem_tls_parts();
         lemma_wire_rfc(self.hs.cfg_view(), self.hs.tp_view(), self.hs@, self.wire@);
+        lemma_wire_left(self.view());
     }
 
     fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
