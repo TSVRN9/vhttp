@@ -3,6 +3,8 @@
 //! Both pass: curl 8.18.0 and quiche-client from cloudflare/quiche 0.30.0 (be47c50; build with
 //! `cargo build --release --bin quiche-client`, then set `QUICHE_CLIENT` to it). Each test
 //! skips without its client (curl with HTTP3, `QUICHE_CLIENT`), and panics instead if `INTEROP_STRICT` is set.
+mod common;
+
 use std::net::UdpSocket;
 use std::process::{Child, Command};
 
@@ -21,7 +23,7 @@ impl Drop for Server {
 
 /// Starts the shipped binary on a free loopback port and returns once it holds the port.
 fn start() -> (Server, u16) {
-    let port = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = common::port_for("127.0.0.1");
     let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
     let child = Command::new(env!("CARGO_BIN_EXE_os"))
         .args(["--cert", &format!("{data}cert.pem"), "--key", &format!("{data}key.pem"), &format!("127.0.0.1:{port}")])

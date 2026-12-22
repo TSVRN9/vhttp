@@ -1,4 +1,6 @@
 //! The shipped binary as an operator meets it: what it refuses and says, the socket it makes, and that it answers.
+mod common;
+
 use std::net::UdpSocket;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -60,7 +62,7 @@ fn serve(host: &str) -> Server {
 
 /// The same, started by `cmd`, which is given the server's arguments.
 fn serve_by(mut cmd: Command, host: &str) -> Server {
-    let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
+    let port = common::port_for(host);
     let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
     Server(cmd.args(args).stderr(Stdio::inherit()).spawn().unwrap(), port)
 }
