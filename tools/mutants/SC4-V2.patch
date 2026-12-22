@@ -1,14 +1,14 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index cf969c02..30d07e24 100644
+index cf2bde381..5b3916903 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
-@@ -862,6 +862,9 @@ fn flight_kx_b(
+@@ -905,6 +905,9 @@ fn flight_kx_b(
          None => return Err(ALERT_ILLEGAL_PARAMETER),
      };
      assert(z.deep_view() =~= z@);
 +    if z[0] == 0 && z[31] == 0 {
 +        return Err(ALERT_ILLEGAL_PARAMETER);
 +    }
-     let random = slice_subrange(rand.as_slice(), 0, 32);
-     let sh = ser_server_hello_b(random, pk.as_slice(), Tracked(b));
-     Ok((sh, z, Ghost(pk@)))
+     //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+     //# If (EC)DHE key establishment is in use, then the ServerHello contains
+     //# a "key_share" extension with the server's ephemeral Diffie-Hellman

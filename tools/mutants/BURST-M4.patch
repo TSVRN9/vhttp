@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
-index 073430fa..63f6d806 100644
+index 073430fa3..63f6d806c 100644
 --- a/crates/quic/src/conn/timers.rs
 +++ b/crates/quic/src/conn/timers.rs
 @@ -2536,7 +2536,7 @@ impl Connection {
