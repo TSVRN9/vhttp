@@ -138,7 +138,7 @@ proof fn lemma_msb(w: Width, r: u64)
 
 /// The sign bit of `u & v`, with `u` and `v` XORs of `w`-wide values.
 #[verifier::spinoff_prover]
-proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
+pub proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
     requires !(w is W16), x < wmod(w), y < wmod(w), z < wmod(w), t < wmod(w),
     ensures
         op_val(Op::Shr, (x ^ y) & (z ^ t), top(w))
@@ -264,7 +264,7 @@ pub fn logic_fl(a: &mut Arena, r: usize, w: Width) -> (fl: SFl)
 pub open spec fn fl_for(fl: SFl, q: Rho) -> SFl { fl }
 
 /// The terms CF, ZF, SF, OF and LT of an ADD or SUB of `x` and `y` with result `r`, but for CF and OF's operands.
-fn rest_fl(a: &mut Arena, cf: usize, ov: usize, r: usize, w: Width) -> (fl: SFl)
+pub fn rest_fl(a: &mut Arena, cf: usize, ov: usize, r: usize, w: Width) -> (fl: SFl)
     requires old(a).wf(), old(a).has(cf), old(a).has(ov), old(a).has(r), !(w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -414,7 +414,7 @@ pub proof fn lemma_mod_once(k: int, m: int)
     }
 }
 
-proof fn lemma_sx_msb(w: Width, x: u64)
+pub proof fn lemma_sx_msb(w: Width, x: u64)
     requires x as nat % wmod(w) == x,
     ensures
         sx(w, x as nat) == if x >= (wmod(w) / 2) as int { x - wmod(w) } else { x as int },

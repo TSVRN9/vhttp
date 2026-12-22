@@ -468,7 +468,7 @@ pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
 
 /// Read `n` bytes of a region: the value's term and the address's.
 #[verifier::spinoff_prover]
-fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, w: Width) -> (r: Option<(usize, usize)>)
+pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, w: Width) -> (r: Option<(usize, usize)>)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@), !mm.rip, !(w is W16),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),

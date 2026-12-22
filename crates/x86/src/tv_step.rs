@@ -15,6 +15,7 @@ use crate::step::{at_rip, exec_instr, step_instr};
 use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
 use crate::tv_step_cc::*;
+use crate::tv_step_ext::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
@@ -105,6 +106,7 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     if m.pc > u64::MAX - l {
         return None;
     }
+    if is_ext(i) { return sym_ext(a, stk, gs, fs, m, i, l); }
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
